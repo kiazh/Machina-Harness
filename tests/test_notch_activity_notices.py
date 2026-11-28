@@ -16,7 +16,7 @@ def test_activity_notices_defer_new_events_and_suppress_repeats(tmp_path):
     source = Path(__file__).resolve().parents[1] / "notch/Sources/MachinaNotch/ActivityNotices.swift"
     fixture = tmp_path / "fixture.swift"
     fixture.write_text(
-        """
+        r"""
 import Foundation
 
 @main
@@ -57,6 +57,22 @@ struct NoticeFixture {
         precondition(!ActivityNotices.withinQuietHours(hour: 8, start: 22, end: 8))
         precondition(ActivityNotices.withinQuietHours(hour: 7, start: 22, end: 8))
         precondition(ActivityNotices.withinQuietHours(hour: 13, start: 12, end: 15))
+
+        let secondSuite = UUID().uuidString
+        let quietDefaults = UserDefaults(suiteName: secondSuite)!
+        defer { quietDefaults.removePersistentDomain(forName: secondSuite) }
+        quietDefaults.set(false, forKey: ActivityNotices.enabledKey)
+        quietDefaults.set(false, forKey: ActivityNotices.quietKey)
+        let olderWorker = "worker:previously-shown"
+        let rotating = ActivityNotices(defaults: quietDefaults, deliver: delivery)
+        rotating.observe([olderWorker], now: wake)
+        for index in 0..<80 {
+            rotating.observe([olderWorker, "personal:cycle-\(index)"], now: wake)
+        }
+        quietDefaults.set(true, forKey: ActivityNotices.enabledKey)
+        rotating.observe([olderWorker], now: wake)
+        for _ in 0..<50 { await Task.yield() }
+        precondition(delivered.count == 2, "A visible old result appeared as new")
     }
 }
 """,

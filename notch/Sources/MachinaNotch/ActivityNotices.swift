@@ -57,11 +57,15 @@ final class ActivityNotices {
 
     func observe(_ candidates: [String], now: Date = Date()) {
         let prior = defaults.stringArray(forKey: Self.seenKey)
-        var seen = prior ?? []
+        let seen = Set(prior ?? [])
         let fresh = candidates.filter { !seen.contains($0) }
         if !fresh.isEmpty || prior == nil {
-            seen.append(contentsOf: fresh)
-            defaults.set(Array(seen.suffix(80)), forKey: Self.seenKey)
+            // A completed worker can stay visible while personal events
+            // rotate. Keep visible IDs when trimming unrelated history.
+            let visible = Array(candidates.prefix(80))
+            let visibleIDs = Set(visible)
+            let history = (prior ?? []).filter { !visibleIDs.contains($0) }
+            defaults.set(Array(history.suffix(80 - visible.count)) + visible, forKey: Self.seenKey)
         }
         guard enabled else { return }
         if prior != nil, let latest = fresh.first {
