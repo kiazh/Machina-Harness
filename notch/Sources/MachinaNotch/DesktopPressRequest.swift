@@ -10,10 +10,13 @@ extension DesktopPressRequest {
         if let sequence = requests.first(where: { $0.steps != nil }), let steps = sequence.steps {
             do {
                 guard let token = try await gateway.claimDesktopPress(sequence.id) else { return }
-                let (outcome, count) = await DesktopInput.run(steps, in: sequence.bundle) {
+                let result = await DesktopInput.run(steps, in: sequence.bundle) {
                     try await gateway.desktopActionIsActive(sequence.id, token: token)
                 }
-                try await gateway.finishDesktopPress(sequence.id, token: token, outcome: outcome, stepsDone: count)
+                try await gateway.finishDesktopPress(
+                    sequence.id, token: token, outcome: result.outcome,
+                    stepsDone: result.count, observation: result.observation
+                )
             } catch {
                 let logger = Logger(subsystem: "com.machina.notch", category: "DesktopControl")
                 logger.warning("Desktop sequence receipt \(sequence.id, privacy: .public) did not complete")

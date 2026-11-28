@@ -226,3 +226,7 @@ CREATE INDEX IF NOT EXISTS idx_resident_desktop_pending
 
 ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps JSONB;
 ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps_done INTEGER;
+ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS observation TEXT;
+ALTER TABLE resident_desktop_actions DROP CONSTRAINT IF EXISTS resident_desktop_actions_outcome_check;
+ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_outcome_check
+    CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));

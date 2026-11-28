@@ -225,3 +225,51 @@ async def test_desktop_batch_persists_exact_steps_and_revokes_before_next_step(w
     assert not await desktop.active(action, token)
     assert await desktop.finish(action, token, "changed", 1)
     assert await desktop.steps_done(action) == 1
+
+
+@pytest.mark.asyncio
+async def test_desktop_observation_requires_review_and_is_consumed_once(worker_session):
+    from machina.resident import desktop
+
+    database, worker = worker_session
+    for request in ("with-read", "no-read"):
+        await database.execute(
+            """INSERT INTO permission_approvals
+               (request_id,session_id,agent_id,principal,operation,target,digest,status)
+               VALUES ($1,$2,'harness','notch','tool.resident_desktop_run','','digest','claimed')""",
+            request,
+            worker,
+        )
+    steps = [{"action": "open"}, {"action": "read", "waitMs": 300}]
+    assert (
+        "waitMs"
+        in desktop.sequence_spec({"bundle": "com.google.Chrome", "steps": steps})["content"]
+    )
+    action = await desktop.enqueue(
+        worker,
+        "worker-owner",
+        "with-read",
+        "digest",
+        "com.google.Chrome",
+        "Desktop sequence",
+        steps,
+    )
+    token = await desktop.claim(action)
+    assert await desktop.finish(action, token, "pressed", 2, "Fixture window result")
+    assert await desktop.take_observation(action) == "Fixture window result"
+    assert await desktop.take_observation(action) is None
+
+    no_read = await desktop.enqueue(
+        worker,
+        "worker-owner",
+        "no-read",
+        "digest",
+        "com.google.Chrome",
+        "Desktop sequence",
+        steps[:1],
+    )
+    token = await desktop.claim(no_read)
+    assert not await desktop.finish(no_read, token, "pressed", 1, "Unapproved window contents")
+    await desktop.interrupt(no_read)
+    assert not await desktop.active(no_read, token)
+    assert not await desktop.finish(no_read, token, "pressed", 1)

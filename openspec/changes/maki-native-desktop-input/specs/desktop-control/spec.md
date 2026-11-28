@@ -8,3 +8,9 @@ Machina SHALL execute an exact sequence for one installed application through th
 
 - **WHEN** the operator reviews an exact sequence that opens Chrome, opens a fresh tab, enters a query, and presses Return
 - **THEN** the local notch dispatches those inputs in order and reports the result to the worker
+
+#### Scenario: The operator approves reading the result
+
+- **WHEN** the sequence ends with a reviewed read step and the target app is still in front
+- **THEN** the notch captures only the target window, transcribes it on-device, and gives the worker one bounded, redacted observation
+- **AND** canceling the worker prevents any remaining steps and discards unread observation text

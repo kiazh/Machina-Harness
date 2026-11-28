@@ -24,7 +24,10 @@ async def resident_desktop_finish(gw, params: dict) -> dict:
     if result not in desktop.OUTCOMES:
         raise RpcError(INVALID_PARAMS, "Invalid desktop result")
     count = _int(params, "stepsDone", 0, 0, 8) if "stepsDone" in params else None
-    accepted = await desktop.finish(_uuid(params, "id"), _uuid(params, "token"), result, count)
+    observation = _str(params, "observation", required=False, max_len=3000) or None
+    accepted = await desktop.finish(
+        _uuid(params, "id"), _uuid(params, "token"), result, count, observation
+    )
     return {"accepted": accepted}
 
 

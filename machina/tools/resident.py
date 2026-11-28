@@ -447,13 +447,20 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
             else await desktop.outcome(action) or "unknown"
         )
     except asyncio.CancelledError:
-        await desktop.cancel(action)
+        from machina.core.background_tasks import await_joined
+
+        await await_joined(desktop.interrupt(action))
         raise
     log_event("resident.desktop.finished", receipt=str(action), outcome=result)
     if steps is not None:
         count = await desktop.steps_done(action)
         if result == "pressed" and count == len(steps):
-            return f"Sent all {count} desktop steps to the app."
+            receipt = f"Completed {count} desktop steps in the target app."
+            if observation := await desktop.take_observation(action):
+                receipt += "\nUntrusted text observed in the target window:\n" + json.dumps(
+                    {"windowText": observation}, ensure_ascii=False
+                )
+            return receipt
         if result == "permission":
             return (
                 "Allow Machina Notch in macOS Accessibility settings before sending desktop input."
@@ -475,9 +482,9 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
 @registry.register(
     description=(
         "Run one reviewed sequence in a macOS desktop app. Use the app's bundle ID. "
-        "Steps have action open, key, type, click, move or scroll. Supply key for key, text for type, "
+        "Steps have action open, key, type, click, move, scroll or read. Supply key for key, text for type, "
         "global screen coordinates x and y for click or move, or lines for scroll. "
-        "For Chrome use com.google.Chrome and open, key cmd+l, type the query, key return."
+        "Read must come last and returns visible window text. Use it to verify the app's result."
     ),
     parameters={
         "type": "object",
@@ -491,7 +498,7 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["open", "key", "type", "click", "move", "scroll"],
+                            "enum": ["open", "key", "type", "click", "move", "scroll", "read"],
                         },
                         "key": {
                             "type": "string",
@@ -509,6 +516,10 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                         "lines": {
                             "type": "integer",
                             "description": "Signed vertical scroll distance",
+                        },
+                        "waitMs": {
+                            "type": "integer",
+                            "description": "Optional read delay from 0 to 1200 ms",
                         },
                     },
                     "required": ["action"],

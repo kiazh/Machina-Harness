@@ -181,10 +181,12 @@ struct DesktopStep: Decodable {
     let x: Int?
     let y: Int?
     let lines: Int?
+    let waitMs: Int?
 
     var summary: String {
         switch action {
         case "open": return "Open app"
+        case "read": return "Read text from the front window"
         case "key": return "Press " + (key ?? "")
         case "type": return "Type “" + (text ?? "") + "”"
         case "click", "move": return "\(action.capitalized) at \(x ?? 0), \(y ?? 0)"
@@ -354,10 +356,11 @@ struct GatewayClient {
         return result.token
     }
 
-    func finishDesktopPress(_ id: String, token: String, outcome: String, stepsDone: Int? = nil) async throws {
+    func finishDesktopPress(_ id: String, token: String, outcome: String, stepsDone: Int? = nil, observation: String? = nil) async throws {
         struct Payload: Decodable { let accepted: Bool }
         var params: [String: Any] = ["id": id, "token": token, "outcome": outcome]
         if let stepsDone { params["stepsDone"] = stepsDone }
+        if let observation { params["observation"] = observation }
         let _: Payload = try await call("resident.desktop.finish", params: params)
     }
 

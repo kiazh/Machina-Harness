@@ -65,10 +65,36 @@ enum ScreenCapture {
         }
         let ownApp = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
         let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
+        return try await captureJPEG(filter: filter, size: CGSize(width: display.width, height: display.height))
+    }
+
+    static func readFrontWindow(pid: pid_t) async throws -> String {
+        guard isAuthorized else { throw ScreenCaptureError.permissionRequired }
+        let rawWindows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let windows = rawWindows as? [[String: Any]]
+        let windowID = windows?.first {
+            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+        }?[kCGWindowNumber as String] as? CGWindowID
+        guard let windowID else { throw ScreenCaptureError.noDisplay }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let window = content.windows.first(where: { $0.windowID == windowID && $0.owningApplication?.processID == pid }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw ScreenCaptureError.noDisplay
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let jpeg = try await captureJPEG(filter: filter, size: window.frame.size)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw ScreenCaptureError.noDisplay
+        }
+        return try await recognizedText(in: jpeg)
+    }
+
+    private static func captureJPEG(filter: SCContentFilter, size: CGSize) async throws -> Data {
+        guard size.width > 0, size.height > 0 else { throw ScreenCaptureError.noDisplay }
         let configuration = SCStreamConfiguration()
-        let scale = min(2, 2_560.0 / Double(display.width), 1_600.0 / Double(display.height))
-        configuration.width = max(1, Int(Double(display.width) * scale))
-        configuration.height = max(1, Int(Double(display.height) * scale))
+        let scale = min(2, 2_560.0 / size.width, 1_600.0 / size.height)
+        configuration.width = max(1, Int(size.width * scale))
+        configuration.height = max(1, Int(size.height * scale))
         configuration.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,

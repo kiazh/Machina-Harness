@@ -10,13 +10,23 @@ enum DesktopInput {
     static func run(
         _ steps: [DesktopStep], in bundle: String,
         stillAuthorized: () async throws -> Bool
-    ) async -> (String, Int) {
+    ) async -> (outcome: String, count: Int, observation: String?) {
         var done = 0
+        var observation: String?
         do {
             for step in steps {
                 guard try await stillAuthorized() else { throw Failure.changed }
                 if step.action == "open" {
                     try await open(bundle)
+                } else if step.action == "read" {
+                    let waitMs = step.waitMs ?? 250
+                    if waitMs > 0 { try await Task.sleep(for: .milliseconds(waitMs)) }
+                    guard try await stillAuthorized(),
+                          let front = NSWorkspace.shared.frontmostApplication,
+                          front.bundleIdentifier == bundle else { throw Failure.changed }
+                    let text = try await ScreenCapture.readFrontWindow(pid: front.processIdentifier)
+                    guard try await stillAuthorized() else { throw Failure.changed }
+                    observation = String(text.prefix(2800))
                 } else {
                     guard FocusedControl.isAuthorized else { throw Failure.permission }
                     guard let front = NSWorkspace.shared.frontmostApplication,
@@ -28,13 +38,15 @@ enum DesktopInput {
                     try await Task.sleep(for: .milliseconds(55))
                 }
             }
-            return ("pressed", done)
+            return ("pressed", done, observation)
+        } catch ScreenCaptureError.permissionRequired {
+            return ("screen-permission", done, nil)
         } catch Failure.permission {
-            return ("permission", done)
+            return ("permission", done, nil)
         } catch Failure.changed {
-            return ("changed", done)
+            return ("changed", done, nil)
         } catch {
-            return ("unknown", done)
+            return ("unknown", done, nil)
         }
     }
 

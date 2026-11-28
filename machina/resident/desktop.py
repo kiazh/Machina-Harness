@@ -30,7 +30,7 @@ KEYS = frozenset(
         "right",
     }
 )
-OUTCOMES = frozenset({"pressed", "changed", "permission", "unknown"})
+OUTCOMES = frozenset({"pressed", "changed", "permission", "screen-permission", "unknown"})
 worker_turn: ContextVar[tuple[uuid.UUID, str] | None] = ContextVar(
     "resident_desktop_worker_turn", default=None
 )
@@ -96,7 +96,7 @@ def sequence_spec(args: dict) -> dict:
     action_spec({"bundle": bundle, "label": "Desktop input"})
     if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
         raise ToolError("Supply one to eight desktop steps in order")
-    for step in steps:
+    for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise ToolError("Every desktop step must be an object")
         action = step.get("action")
@@ -118,6 +118,10 @@ def sequence_spec(args: dict) -> dict:
                 continue
         if action == "scroll" and set(step) == {"action", "lines"}:
             if type(step["lines"]) is int and 0 < abs(step["lines"]) <= 12:
+                continue
+        if action == "read" and index == len(steps) - 1 and set(step) <= {"action", "waitMs"}:
+            delay = step.get("waitMs", 250)
+            if type(delay) is int and 0 <= delay <= 1200:
                 continue
         raise ToolError("Invalid desktop step")
     content = json.dumps({"app": bundle, "steps": steps}, ensure_ascii=False, sort_keys=True)
@@ -193,21 +197,45 @@ async def claim(action: uuid.UUID) -> uuid.UUID | None:
 
 
 async def finish(
-    action: uuid.UUID, token: uuid.UUID, result: str, steps_done: int | None = None
+    action: uuid.UUID,
+    token: uuid.UUID,
+    result: str,
+    steps_done: int | None = None,
+    observation: str | None = None,
 ) -> bool:
     from machina.db.connection import db
+    from machina.memory.redaction import redact_secrets
 
-    if result not in OUTCOMES:
+    if result not in OUTCOMES or (observation and not await active(action, token)):
         return False
     return bool(
         await db.fetchval(
-            "UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4 WHERE id=$1 AND claim_token=$2 "
-            "AND outcome IS NULL RETURNING TRUE",
+            """UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4,observation=$5
+            WHERE id=$1 AND claim_token=$2 AND outcome IS NULL
+              AND ($5::text IS NULL OR (
+                  $3='pressed' AND expires_at > clock_timestamp()
+                  AND steps @> '[{"action":"read"}]'::jsonb AND $4=jsonb_array_length(steps)
+              )) RETURNING TRUE""",
             action,
             token,
             result,
             steps_done,
+            redact_secrets(observation).text[:3000] if observation else None,
         )
+    )
+
+
+async def take_observation(action: uuid.UUID) -> str | None:
+    from machina.db.connection import db
+
+    return await db.fetchval(
+        """WITH receipt AS (
+            SELECT id, observation, expires_at FROM resident_desktop_actions
+            WHERE id=$1 AND observation IS NOT NULL FOR UPDATE
+        ) UPDATE resident_desktop_actions item SET observation=NULL FROM receipt
+        WHERE item.id=receipt.id
+        RETURNING CASE WHEN receipt.expires_at > clock_timestamp() THEN receipt.observation END""",
+        action,
     )
 
 
@@ -249,4 +277,15 @@ async def active(action: uuid.UUID, token: uuid.UUID) -> bool:
             action,
             token,
         )
+    )
+
+
+async def interrupt(action: uuid.UUID) -> None:
+    """Stop a claimed sequence before its next step and discard unread window text."""
+    from machina.db.connection import db
+
+    await db.execute(
+        """UPDATE resident_desktop_actions
+        SET outcome=COALESCE(outcome, 'cancelled'), observation=NULL WHERE id=$1""",
+        action,
     )

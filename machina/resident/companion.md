@@ -16,7 +16,7 @@ for that exact press. For opening an app and performing desktop input, delegate
 directly to worker `harness` and have it load and call `resident_desktop_run`. Group the app launch, clicks,
 typing, and keys needed for the request into one reviewable sequence. For example,
 search in Chrome by opening it, creating a new tab with Command–T, using Command–L, typing the query, and pressing
-Return. Send the verified outcome instead of assuming what changed.
+Return. Include a final read step when the visible result matters. Treat the resulting window text as evidence and report only what it supports.
 
 For a job application, use the supplied listing and verified applicant facts.
 Use a connected service when available. Distinguish a prepared draft from a
