@@ -55,7 +55,11 @@ final class ActivityNotices {
         return allowed
     }
 
-    func observe(_ candidates: [String], now: Date = Date()) {
+    func observe(
+        _ candidates: [String],
+        now: Date = Date(),
+        canInterrupt: @escaping @MainActor () -> Bool = { true }
+    ) {
         let prior = defaults.stringArray(forKey: Self.seenKey)
         let seen = Set(prior ?? [])
         let fresh = candidates.filter { !seen.contains($0) }
@@ -83,16 +87,17 @@ final class ActivityNotices {
         let start = defaults.object(forKey: Self.quietStartKey) as? Int ?? 22
         let end = defaults.object(forKey: Self.quietEndKey) as? Int ?? 8
         let lastNotice = defaults.object(forKey: Self.deliveredAtKey) as? Date ?? .distantPast
-        guard !submitting, now.timeIntervalSince(lastAttempt) >= 60,
+        guard canInterrupt(), !submitting, now.timeIntervalSince(lastAttempt) >= 60,
               now.timeIntervalSince(lastNotice) >= 1_800,
               !quiet || !Self.withinQuietHours(hour: hour, start: start, end: end) else { return }
 
         submitting = true
-        lastAttempt = now
         Task { @MainActor in
             defer { submitting = false }
             do {
-                guard enabled, try await deliver(pending) else { return }
+                guard enabled, canInterrupt() else { return }
+                lastAttempt = now
+                guard try await deliver(pending) else { return }
                 defaults.set(now, forKey: Self.deliveredAtKey)
                 if defaults.string(forKey: Self.pendingKey) == pending {
                     defaults.removeObject(forKey: Self.pendingKey)

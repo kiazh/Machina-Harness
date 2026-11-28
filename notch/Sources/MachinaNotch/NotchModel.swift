@@ -241,7 +241,10 @@ final class NotchModel: ObservableObject {
                           let id = activity.id else { return nil }
                     return "personal:\(id)"
                 }
-                self.activityNotices.observe(workerNotices + projectNotices)
+                self.activityNotices.observe(workerNotices + projectNotices) { [weak self] in
+                    guard let self else { return false }
+                    return !self.expanded && !self.listening && !self.busy
+                }
                 self.approvals = approvals
                 self.connection = "live"
                 GatewayLauncher.shared.didConnect()

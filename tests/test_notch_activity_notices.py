@@ -51,9 +51,18 @@ struct NoticeFixture {
         restarted.observe(["personal:new"], now: wake.addingTimeInterval(1_801))
         for _ in 0..<50 where delivered.count < 2 { await Task.yield() }
         precondition(delivered == ["worker:new", "personal:new"])
-        restarted.observe(["personal:new"], now: wake.addingTimeInterval(3_602))
+        var available = true
+        restarted.observe(["worker:later", "personal:new"], now: wake.addingTimeInterval(3_602)) { available }
+        available = false
         for _ in 0..<5 { await Task.yield() }
-        precondition(delivered.count == 2)
+        precondition(delivered.count == 2, "Starting a conversation should defer the pending notice")
+        restarted.observe(["worker:later", "personal:new"], now: wake.addingTimeInterval(3_663)) { available }
+        for _ in 0..<5 { await Task.yield() }
+        precondition(delivered.count == 2, "An active conversation should keep deferring the notice")
+        available = true
+        restarted.observe(["worker:later", "personal:new"], now: wake.addingTimeInterval(3_664)) { available }
+        for _ in 0..<50 where delivered.count < 3 { await Task.yield() }
+        precondition(delivered.last == "worker:later")
         precondition(!ActivityNotices.withinQuietHours(hour: 8, start: 22, end: 8))
         precondition(ActivityNotices.withinQuietHours(hour: 7, start: 22, end: 8))
         precondition(ActivityNotices.withinQuietHours(hour: 13, start: 12, end: 15))
@@ -72,7 +81,7 @@ struct NoticeFixture {
         quietDefaults.set(true, forKey: ActivityNotices.enabledKey)
         rotating.observe([olderWorker], now: wake)
         for _ in 0..<50 { await Task.yield() }
-        precondition(delivered.count == 2, "A visible old result appeared as new")
+        precondition(delivered.count == 3, "A visible old result appeared as new")
     }
 }
 """,
