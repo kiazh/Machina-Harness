@@ -56,6 +56,8 @@ def test_form_parser_rejects_cross_origin_and_dynamic_controls():
         "csrf_rotated",
         "revoked",
         "ambiguous",
+        "negated",
+        "marker_present_before_submit",
     ],
 )
 async def test_public_form_uses_approved_revision_and_one_receipt(
@@ -82,6 +84,8 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
             return httpx.Response(
                 200, html="<script>let confirmation = 'Application received'</script>"
             )
+        if scenario == "negated":
+            return httpx.Response(200, html="<p>Application received: No. Retry later.</p>")
         if scenario in {"redirect", "external_redirect"}:
             return httpx.Response(
                 303,
@@ -125,14 +129,16 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
         assert sent == []
         await permissions.resolve_decision(request.request_id, "approved", "tui")
         await broker.permission_broker.guard(request)
-        if scenario in {"changed", "hidden_changed", "revoked"}:
+        if scenario in {"changed", "hidden_changed", "revoked", "marker_present_before_submit"}:
             if scenario == "changed":
                 page = FORM.replace('name="email"', 'name="preferred_email"')
             elif scenario == "hidden_changed":
                 page = FORM.replace('name="role_id" value="7"', 'name="role_id" value="81"')
+            elif scenario == "marker_present_before_submit":
+                page = "<p>Application received</p>" + FORM
             else:
                 assert await permissions.complete_execution(request.request_id, "cancelled")
-            with pytest.raises(ToolError, match="changed|revoked"):
+            with pytest.raises(ToolError, match="changed|revoked|already shows"):
                 await web_form.web_form_submit(**args)
             assert sent == []
         else:
@@ -141,7 +147,9 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
             first = json.loads(await web_form.web_form_submit(**args))
             second = json.loads(await web_form.web_form_submit(**args))
             assert first["confirmed"] is (scenario in {"success", "redirect", "csrf_rotated"})
-            assert first["outcome_unknown"] is (scenario in {"ambiguous", "external_redirect"})
+            assert first["outcome_unknown"] is (
+                scenario in {"ambiguous", "external_redirect", "negated"}
+            )
             assert second["replayed"] and first["receipt_id"] == second["receipt_id"]
             assert sent == [
                 {

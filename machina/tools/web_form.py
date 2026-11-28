@@ -180,26 +180,32 @@ async def _body(response: httpx.Response) -> str:
     return data.decode("utf-8", "replace")
 
 
-async def _forms(client: httpx.AsyncClient, url: str) -> list[Form]:
+async def _form_page(client: httpx.AsyncClient, url: str) -> str:
     async with asyncio.timeout(15), client.stream("GET", url) as response:
         if not response.is_success:
             raise ToolError("The form page could not be read directly")
-        return Forms(await _body(response), url).forms
+        return await _body(response)
+
+
+def _matches_confirmation(html: str, marker: str) -> bool:
+    from machina.tools.builtins import extract_text_from_html
+
+    expected = " ".join(marker.split())
+    lines = extract_text_from_html("<body>" + html + "</body>", _MAX_BODY).splitlines()
+    return any(" ".join(line.split()) == expected for line in lines)
 
 
 async def _confirmed(
     client: httpx.AsyncClient, response: httpx.Response, action: str, marker: str
 ) -> bool:
-    from machina.tools.builtins import extract_text_from_html
-
     if response.is_success:
-        return marker in extract_text_from_html(await _body(response), _MAX_BODY)
+        return _matches_confirmation(await _body(response), marker)
     if response.status_code == 303 and response.headers.get("location"):
         receipt_url = urljoin(action, response.headers["location"])
         if _public_origin(receipt_url) == _public_origin(action):
             async with client.stream("GET", receipt_url) as receipt:
                 if receipt.is_success:
-                    return marker in extract_text_from_html(await _body(receipt), _MAX_BODY)
+                    return _matches_confirmation(await _body(receipt), marker)
     return False
 
 
@@ -224,7 +230,7 @@ def submit_spec(args: dict) -> dict:
             for name, value in fields.items()
         )
         or not isinstance(marker, str)
-        or not 8 <= len(marker) <= 160
+        or not 8 <= len(marker.strip()) <= 160
         or not marker.isprintable()
         or not receipt_key
     ):
@@ -235,7 +241,10 @@ def submit_spec(args: dict) -> dict:
         field_bytes = sum(len(value.encode()) for value in fields.values())
     except UnicodeEncodeError as error:
         raise ToolError("Form fields must contain valid UTF-8 text") from error
-    if field_bytes > 16_000 or any(marker in value for value in fields.values()):
+    normalized_marker = " ".join(marker.split())
+    if field_bytes > 16_000 or any(
+        normalized_marker in " ".join(value.split()) for value in fields.values()
+    ):
         raise ToolError("The values exceed the form limit or include the expected confirmation")
     return {
         "operation": "tool.web_form_submit",
@@ -259,7 +268,7 @@ def submit_spec(args: dict) -> dict:
 async def web_form_inspect(url: str) -> str:
     _public_origin(url)
     async with _client() as client:
-        forms = await _forms(client, url)
+        forms = Forms(await _form_page(client, url), url).forms
     return json.dumps(
         {
             "untrusted_page": True,
@@ -280,7 +289,7 @@ async def web_form_inspect(url: str) -> str:
 
 
 @registry.register(
-    description="Submit one reviewed static HTTPS form. Supply its inspected action and revision, exact verified field values, a known service confirmation string and a stable receipt key. An uncertain result must be checked with the service before submitting again.",
+    description="Submit one reviewed static HTTPS form. Supply its inspected action and revision, exact verified field values, the complete line of a known service confirmation, and a stable receipt key. An uncertain result must be checked with the service before submitting again.",
     effects=("net",),
 )
 async def web_form_submit(
@@ -322,9 +331,12 @@ async def web_form_submit(
         raise ToolError("The form submission changed after approval")
 
     async with _client() as client:
+        page = await _form_page(client, url)
+        if _matches_confirmation(page, confirmation):
+            raise ToolError("The form page already shows the expected confirmation. Check for an existing submission.")
         forms = [
             form
-            for form in await _forms(client, url)
+            for form in Forms(page, url).forms
             if form.supported and form.action == action and form.revision == revision
         ]
         if len(forms) != 1:
