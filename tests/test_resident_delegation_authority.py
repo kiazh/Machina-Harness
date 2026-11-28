@@ -208,3 +208,114 @@ async def test_notch_worker_history_scope_includes_only_its_own_archived_worker(
     with pytest.raises(HTTPException) as denied:
         await _authorize_notch_session_read(other_session, request)
     assert denied.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_notch_can_review_nested_workers_but_cannot_expand_standing_grants(
+    disposable_postgres, monkeypatch
+):
+    import httpx
+    from fastapi import FastAPI
+
+    from machina.api.routes.rpc import router
+    from machina.gateway.server import Gateway
+    from machina.permissions import store as permissions
+    from machina.permissions.policy import build_request
+    from machina.resident import runtime, store
+
+    database = disposable_postgres
+    monkeypatch.setattr(store, "db", database)
+    monkeypatch.setattr("machina.db.connection.db", database)
+    monkeypatch.setattr("machina.gateway.features.history.db", database)
+    monkeypatch.setattr("machina.core.session.db", database)
+    monkeypatch.setenv("MACHINA_NOTCH_TOKEN", "isolated-maki-nested-token")
+    parent, unrelated = [
+        await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(parent))
+
+    async def worker(owner, ancestors, *, fork=False, linked=True):
+        session = await database.fetchval(
+            "INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids,is_fork) "
+            "VALUES ('coder',$1,$2,$3) RETURNING id",
+            owner,
+            ancestors,
+            fork,
+        )
+        if linked:
+            await database.execute(
+                "INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status) "
+                "VALUES ($1,$2,'harness','coder','Verify nested work','running')",
+                owner,
+                session,
+            )
+        return session
+
+    lead = await worker(parent, [parent])
+    nested = await worker(lead, [lead, parent])
+    fork = await worker(lead, [lead, parent], fork=True)
+    unlinked = await worker(lead, [lead, parent], linked=False)
+    outsider = await worker(unrelated, [unrelated])
+
+    async def approval(session):
+        return await permissions.create_approval(
+            build_request(operation="file.write", agent_id="coder", session_id=str(session)),
+            "tui",
+        )
+
+    pending = await approval(nested)
+    grant = await store.create_grant(
+        operations=["tool.mcp_call"],
+        sessions=[str(parent)],
+        targets=["mcp:fixture-write@aaaaaaaaaaaaaaaaaaaaaaaa"],
+        include_workers=True,
+    )
+    assert not await store.is_owned_worker(str(parent), str(nested))
+    assert not await store.approval_grant_covers(
+        grant, {"operation": "tool.mcp_call", "session_id": str(nested)}
+    )
+
+    async def ensure_session():
+        return {}, SimpleNamespace(id=parent)
+
+    monkeypatch.setattr(runtime, "ensure_session", ensure_session)
+    gateway = Gateway(lambda _: None, lambda *_: None, owns_db=False, local_only=False)
+    gateway.db_ready = True
+    app = FastAPI()
+    app.include_router(router)
+    app.state.gateway = gateway
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://127.0.0.1",
+        headers={"X-Machina-Notch": "isolated-maki-nested-token"},
+    ) as client:
+
+        async def rpc(method, **params):
+            return await client.post("/rpc", json={"method": method, "params": params})
+
+        listing = (await rpc("resident.approval.list")).raise_for_status().json()["result"]
+        assert [row["request_id"] for row in listing["approvals"]] == [pending["request_id"]]
+        assert not listing["approvals"][0]["can_remember_connector"]
+        for session in (fork, unlinked, outsider):
+            other = await approval(session)
+            assert (await rpc("session.history", sessionId=str(session))).status_code == 403
+            assert (
+                await rpc(
+                    "resident.approval.resolve",
+                    sessionId=str(session),
+                    requestId=other["request_id"],
+                    verdict="approved",
+                )
+            ).status_code == 403
+            assert (await permissions.get_approval(other["request_id"]))["status"] == "pending"
+        assert (await rpc("session.history", sessionId=str(nested))).status_code == 200
+        (
+            await rpc(
+                "resident.approval.resolve",
+                sessionId=str(nested),
+                requestId=pending["request_id"],
+                verdict="denied",
+            )
+        ).raise_for_status()
+    assert (await permissions.get_approval(pending["request_id"]))["status"] == "denied"

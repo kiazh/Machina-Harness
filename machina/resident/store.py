@@ -694,8 +694,13 @@ async def worker_history(session_id: str) -> list[dict[str, Any]]:
 
 
 async def is_owned_worker(
-    session_id: str, worker_id: str, *, connection: asyncpg.Connection | None = None
+    session_id: str,
+    worker_id: str,
+    *,
+    include_descendants: bool = False,
+    connection: asyncpg.Connection | None = None,
 ) -> bool:
+    """Check persisted delegation ownership, including nested workers for operator review."""
     try:
         worker = uuid.UUID(worker_id)
         owner = uuid.UUID(session_id)
@@ -705,10 +710,12 @@ async def is_owned_worker(
         await (connection if connection is not None else db).fetchval(
             """SELECT EXISTS (
              SELECT 1 FROM agent_messages m JOIN sessions s ON s.id = m.child_session_id
-             WHERE m.session_id = $1 AND s.id = $2 AND s.parent_session_id = $1 AND NOT s.is_fork
+             WHERE s.id = $2 AND NOT s.is_fork AND m.session_id = s.parent_session_id
+               AND (s.parent_session_id = $1 OR ($3 AND $1 = ANY(s.ancestor_session_ids)))
            )""",
             owner,
             worker,
+            include_descendants,
         )
     )
 

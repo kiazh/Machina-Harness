@@ -53,7 +53,8 @@ async def _authorize_notch_session_read(req: RpcRequest, request: Request) -> No
         if profile and profile.get("session_id") and isinstance(target, str):
             owner = str(profile["session_id"])
             if target == owner or (
-                req.method == "session.history" and await is_owned_worker(owner, target)
+                req.method == "session.history"
+                and await is_owned_worker(owner, target, include_descendants=True)
             ):
                 return
     # Sending both headers is supported, but the API credential must grant any
@@ -101,7 +102,7 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
                     if (
                         req.method != "resident.approval.resolve"
                         or not isinstance(requested, str)
-                        or not await is_owned_worker(session_id, requested)
+                        or not await is_owned_worker(session_id, requested, include_descendants=True)
                     ):
                         raise HTTPException(403, "notch credentials are scoped to the resident")
                 params = {**params, "sessionId": requested}
