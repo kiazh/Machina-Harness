@@ -25,7 +25,7 @@ final class NotchModel: ObservableObject {
     @Published var approvals: [ResidentApproval] = []
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
-    @Published var connection = "demo"
+    @Published var connection = "connecting"
     @Published var draft = ""
     @Published var busy = false
     @Published var muted = SoundPlayer.shared.muted
@@ -297,7 +297,6 @@ final class NotchModel: ObservableObject {
                     showBanner(NotchBanner(style: .attention, title: "Maki", message: "I have a question."))
                 }
             } catch {
-                if self.status == nil { self.loadDemo() }
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
                 self.mascot = .sleeping
@@ -623,40 +622,5 @@ final class NotchModel: ObservableObject {
     nonisolated private static func attentionMessage(for approval: ResidentApproval) -> String {
         let operation = approval.operation.replacingOccurrences(of: "_", with: " ")
         return operation.isEmpty ? "Needs you" : "Needs you · \(operation)"
-    }
-
-    private func loadDemo() {
-        status = ResidentStatus(
-            profile: ResidentProfile(
-                key: "default",
-                name: "Maki",
-                persona: "",
-                autonomyMode: "auto-safe",
-                sharedMemory: true,
-                paused: false
-            ),
-            sessionId: "demo",
-            pendingApprovals: 1,
-            grants: [],
-            coreMemoryCount: 4
-        )
-        approvals = [
-            ResidentApproval(
-                request_id: "demo-approval",
-                session_id: "demo",
-                turn_id: nil,
-                agent_id: "harness",
-                operation: "send_email",
-                target: "gmail:draft:quarterly-update",
-                digest: "demo",
-                status: "pending",
-                created_at: nil
-            )
-        ]
-        if messages.isEmpty {
-            messages = [
-                ChatLine(text: "Morning. I drafted the quarterly update and queued it for you.", fromUser: false)
-            ]
-        }
     }
 }

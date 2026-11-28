@@ -515,7 +515,7 @@ struct NotchView: View {
     }
 
     private var statusHeadline: String {
-        if model.connection != "live" { return "Sleeping" }
+        if model.connection != "live" { return model.connection == "connecting" ? "Connecting" : "Offline" }
         if model.status?.questions?.isEmpty == false { return "I have a question" }
         if agent.status == .waiting { return "Waiting" }
         if agent.status.isBusy { return "Working" }
@@ -765,13 +765,6 @@ struct NotchView: View {
                 model.createGoal(
                     title: "Research the current screen",
                     detail: "Investigate what the user is working on and report concrete findings."
-                )
-                tab = .now
-            }
-            QuickChip(icon: "square.stack.3d.up", title: "Jobs") {
-                model.createGoal(
-                    title: "Review active jobs",
-                    detail: "Check running batches and jobs, then report progress and blockers."
                 )
                 tab = .now
             }
@@ -1248,7 +1241,7 @@ struct NotchView: View {
     private var footer: some View {
         HStack(spacing: 6) {
             statusDot(size: 5)
-            Text(model.connection == "live" ? "connected" : "offline · demo")
+            Text(model.connection == "live" ? "connected" : model.connection)
                 .font(.system(size: 9.5, design: .rounded))
                 .foregroundStyle(Ink.tertiary)
             Text("·")
