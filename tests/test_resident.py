@@ -263,7 +263,8 @@ async def test_resident_prompt_starts_a_turn(monkeypatch) -> None:
     monkeypatch.setattr(resident_runtime, "ensure_session", fake_ensure)
 
     class PromptGateway(_Gateway):
-        async def _prompt_submit(self, params):
+        async def _prompt_submit(self, params, *, resident_receipt):
+            assert resident_receipt
             return await fake_prompt(params)
 
     payload = await feature.resident_prompt(PromptGateway(), {"text": "hello"})
