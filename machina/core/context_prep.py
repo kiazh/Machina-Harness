@@ -130,11 +130,9 @@ class ContextPreparer:
 
         await plugin_registry.dispatch("pre_agent_run", session, user_message)
 
-        screen_evidence = ""
-        if not self.host.delegated:
-            from machina.resident.runtime import screen_text_evidence
+        from machina.resident.runtime import screen_text_evidence
 
-            screen_evidence = screen_text_evidence(session.id)
+        screen_evidence = screen_text_evidence(session.id)
         if not images and not screen_evidence:
             images = await context_manager.get_latest_images(session_id, self.host.agent_id)
         visual_tokens = len(images) * IMAGE_TOKEN_RESERVE

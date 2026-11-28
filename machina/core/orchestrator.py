@@ -523,6 +523,7 @@ class Orchestrator:
         response = None
         claim_token: str | None = None
         desktop_token = None
+        capture_token = None
         ownership = None
         run_completed = False
         agent_cleaned = False
@@ -597,6 +598,10 @@ class Orchestrator:
                 from machina.resident.desktop import worker_turn
 
                 desktop_token = worker_turn.set((child.id, claim_token))
+                if not nested_delegation:
+                    from machina.resident.runtime import inherit_screen_text
+
+                    capture_token = inherit_screen_text(parent_session_id, child.id)
             tools = getattr(agent, "allowed_tools", None)
             child_task = self._build_delegation_prompt(
                 agent_name,
@@ -780,6 +785,10 @@ class Orchestrator:
                     await ownership.stop_renewal()
                 if depth_token is not None:
                     delegation_depth.reset(depth_token)
+                if capture_token is not None:
+                    from machina.resident.runtime import turn_screen_text
+
+                    turn_screen_text.reset(capture_token)
                 if desktop_token is not None:
                     worker_turn.reset(desktop_token)
                 if authority_token is not None:

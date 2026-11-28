@@ -43,3 +43,22 @@ async def test_recognized_screen_text_stays_in_the_requested_resident_turn(monke
         await resident_prompt(
             gateway, {"text": "Read my screen", "screenText": "hello", "images": [{}]}
         )
+
+
+def test_delegated_capture_is_temporary_and_parent_scoped():
+    parent, worker, unrelated = uuid4(), uuid4(), uuid4()
+    captured = runtime.turn_screen_text.set((str(parent), "Start timer"))
+    try:
+        assert runtime.inherit_screen_text(unrelated, worker) is None
+        token = runtime.inherit_screen_text(parent, worker)
+        assert token is not None
+        try:
+            assert "Start timer" in runtime.screen_text_evidence(worker)
+            assert runtime.screen_text_evidence(parent) == ""
+            assert runtime.screen_text_evidence(unrelated) == ""
+        finally:
+            runtime.turn_screen_text.reset(token)
+        assert runtime.screen_text_evidence(worker) == ""
+        assert "Start timer" in runtime.screen_text_evidence(parent)
+    finally:
+        runtime.turn_screen_text.reset(captured)

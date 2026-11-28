@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from typing import Any
 
 from machina.core.session import session_manager
@@ -42,6 +42,16 @@ turn_gateway: ContextVar[Any | None] = ContextVar("resident_turn_gateway", defau
 turn_screen_text: ContextVar[tuple[str, str] | None] = ContextVar(
     "resident_turn_screen_text", default=None
 )
+
+
+def inherit_screen_text(
+    parent: uuid.UUID | None, worker: uuid.UUID
+) -> Token[tuple[str, str] | None] | None:
+    """Make a turn attachment available to its direct resident worker."""
+    captured = turn_screen_text.get()
+    if captured is None or captured[0] != str(parent):
+        return None
+    return turn_screen_text.set((str(worker), captured[1]))
 
 
 def screen_text_evidence(session_id: uuid.UUID | str) -> str:
