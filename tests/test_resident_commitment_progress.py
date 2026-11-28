@@ -57,6 +57,11 @@ async def test_commitment_recovers_only_before_worker_admission(disposable_postg
 
     database = disposable_postgres
     monkeypatch.setattr(store, "db", database)
+    await database.execute("ALTER TABLE resident_goals DROP COLUMN heartbeat_admission_deadline")
+    await database.execute(
+        "UPDATE schema_meta SET value = '2026-11-27.17' WHERE key = 'runtime_schema_version'"
+    )
+    await database.initialize_runtime_schema()
     parent = await database.fetchval("INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id")
     await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
     legacy = await store.create_goal("Legacy dispatch may have executed")
