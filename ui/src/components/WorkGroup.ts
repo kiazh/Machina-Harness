@@ -72,6 +72,10 @@ export class WorkGroup implements Component {
 		return this.children.length === 0;
 	}
 
+	contains(component: Component): boolean {
+		return this.children.includes(component);
+	}
+
 	dissolve(): Component[] {
 		const children = [...this.children];
 		this.children.length = 0;

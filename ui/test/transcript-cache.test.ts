@@ -64,6 +64,27 @@ test("streaming and completed events both update the rendered transcript", () =>
 	assert.equal(view.render(80), completed);
 });
 
+test("the progress shortcut stops targeting work once it leaves retained scrollback", () => {
+	const view = new TranscriptView();
+	const transcript = new Transcript(view, {
+		render: () => [], start() {}, stop() {}, invalidate() {},
+	});
+	const id = { sessionId: "fixture-session", turnId: "fixture-turn" };
+	transcript.apply({ type: "message.start", ...id });
+	for (let index = 0; index < 3; index++) {
+		const tool = `tool-${index}`;
+		transcript.apply({ type: "tool.start", id: tool, name: "terminal", args: {}, ...id });
+		transcript.apply({ type: "tool.complete", id: tool, name: "terminal", result: "done", isError: false, ...id });
+	}
+	transcript.apply({
+		type: "message.complete", text: "Finished work", tokens: 10,
+		iterations: 1, toolCalls: 3, cancelled: false, ...id,
+	});
+	assert.equal(transcript.toggleLastTool(), true);
+	for (let index = 0; index < 2_001; index++) transcript.addUser(`Later prompt ${index}`);
+	assert.equal(transcript.toggleLastTool(), false);
+});
+
 test("finished transcript blocks reuse rendered rows until content, width, or skin changes", () => {
 	const blocks: Component[] = [
 		new AssistantTurn("A **response**"),

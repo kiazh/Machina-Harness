@@ -209,8 +209,8 @@ export class Transcript {
 
 	/**
 	 * Append one retained block, then enforce the scrollback bound. Trimming
-	 * never touches the spinner, the active assistant block, or the single
-	 * trim disclosure; the oldest other block is dropped first.
+	 * preserves the spinner, active work, and the trim disclosure. The oldest
+	 * other block is dropped first.
 	 */
 	private retain(component: Component): void {
 		if (component instanceof ToolTurn && this.container.children.at(-1) instanceof ToolTurn) {
@@ -242,12 +242,15 @@ export class Transcript {
 		if (!children.includes(this.trimNotice)) children.unshift(this.trimNotice);
 		while (children.length > Transcript.MAX_BLOCKS) {
 			const index = children.findIndex(
-				(child) => child !== this.spinner && child !== this.trimNotice && child !== this.current,
+				(child) => child !== this.spinner && child !== this.trimNotice && child !== this.current && child !== this.work,
 			);
 			if (index === -1) break;
 			children.splice(index, 1);
 		}
-		if (this.lastTool && !children.includes(this.lastTool)) this.lastTool = undefined;
+		if (this.lastWork && !children.includes(this.lastWork)) this.lastWork = undefined;
+		if (this.lastTool && !children.includes(this.lastTool) && !this.lastWork?.contains(this.lastTool)) {
+			this.lastTool = undefined;
+		}
 	}
 
 	clear(): void {
