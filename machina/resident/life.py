@@ -215,10 +215,11 @@ async def projects() -> list[dict[str, Any]]:
     rows = await db.fetch(
         """
         SELECT p.id::text, p.title, p.interest, p.status, p.updated_at, p.next_question,
-               latest.observation, latest.reflection,
+               latest.observation, latest.reflection, latest.artifact, latest.revision,
                latest.engagements
         FROM resident_life_projects p LEFT JOIN LATERAL (
-            SELECT observation, reflection, count(*) OVER () AS engagements FROM resident_life_runs
+            SELECT observation, reflection, artifact, revision, count(*) OVER () AS engagements
+            FROM resident_life_runs
             WHERE project_id=p.id AND status='completed'
             ORDER BY finished_at DESC LIMIT 1
         ) latest ON TRUE

@@ -182,6 +182,8 @@ struct ResidentLife: Decodable {
         let interest: String
         let status: String
         let observation: String?
+        let artifact: String?
+        let revision: String?
     }
 
     struct Activity: Decodable {
@@ -195,6 +197,7 @@ struct ResidentLife: Decodable {
     let authorized: Bool?
     let state: String
     let intervalSeconds: Int?
+    let workspace: String?
     let reason: String?
     let projects: [Project]
     let recent: [Activity]

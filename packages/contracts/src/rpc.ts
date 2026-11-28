@@ -505,7 +505,7 @@ export interface ResidentLifeView {
 	nextAt?: string;
 	reason?: string;
 	workspace?: string;
-	projects: { id: string; title: string; interest: string; status: string }[];
+	projects: { id: string; title: string; interest: string; status: string; artifact?: string | null; revision?: string | null }[];
 	recent: { status: string; artifact: string | null; observation: string }[];
 }
 

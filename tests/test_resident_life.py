@@ -117,6 +117,8 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     assert run["status"] == "completed"
     assert run["reflection"] == "The pattern admits another arrangement."
     assert (life.workspace() / run["artifact"]).read_text() == "First pattern"
+    assert first["projects"][0]["artifact"] == run["artifact"]
+    assert first["projects"][0]["revision"] == run["revision"]
     assert calls[0][1]["tools"] == []
     assert await life.cycle(session) is False
 
@@ -127,6 +129,7 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     await ResidentDaemon(gateway).tick()
     second = await life.status()
     assert second["projects"][0]["status"] == "finished"
+    assert second["projects"][0]["artifact"] == second["recent"][0]["artifact"]
     assert len(second["recent"]) == 2
     assert "First pattern" in calls[1][0][1]["content"]
     assert "Does it work for five elements?" in calls[1][0][1]["content"]

@@ -690,6 +690,17 @@ struct NotchView: View {
             approvalsSection
             screenContextCard
             activityCard
+            if let life = model.status?.life, let workspace = life.workspace {
+                ForEach(life.projects) { project in
+                    if let artifact = project.artifact, let revision = project.revision {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(project.title)
+                            PersonalArtifactButton(workspace: workspace, artifact: artifact, revision: revision)
+                                .id(revision)
+                        }
+                    }
+                }
+            }
             notificationSettings
         }
     }
