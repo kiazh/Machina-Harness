@@ -144,9 +144,8 @@ export class ExplorerModel {
 	/** Last known visible index of the selection; the deterministic fallback. */
 	private selectionHint = 0;
 	private lastExclusions: string[] = [];
-	/** One visible-node walk per mutation revision (selection included). */
-	private revisionValue = 0;
-	private visibleCache: { revision: number; nodes: ExplorerVisibleNode[]; hasMore: boolean } | undefined;
+	/** Selection changes reuse the current tree. */
+	private visibleCache: { nodes: ExplorerVisibleNode[]; hasMore: boolean } | undefined;
 
 	constructor(list: ExplorerListFn, options: { includeHidden?: boolean } = {}) {
 		this.list = list;
@@ -198,11 +197,11 @@ export class ExplorerModel {
 
 	private visibleCacheFor(): ExplorerVisibleNode[] {
 		const cached = this.visibleCache;
-		if (cached && cached.revision === this.revisionValue) return cached.nodes;
+		if (cached) return cached.nodes;
 		const nodes: ExplorerVisibleNode[] = [];
 		this.walk("", 0, nodes);
 		const hasMore = nodes.some((node) => node.kind === "load-more");
-		this.visibleCache = { revision: this.revisionValue, nodes, hasMore };
+		this.visibleCache = { nodes, hasMore };
 		return nodes;
 	}
 
@@ -381,7 +380,7 @@ export class ExplorerModel {
 			const index = this.visibleNodes().findIndex((node) => node.id === id);
 			if (index >= 0) this.selectionHint = index;
 		}
-		this.emit();
+		this.emit(false);
 	}
 
 	/** Move the selection among visible nodes; clamps at both ends. */
@@ -472,9 +471,8 @@ export class ExplorerModel {
 		return id.startsWith(`${dirPath}/`);
 	}
 
-	private emit(): void {
-		this.revisionValue += 1;
-		this.visibleCache = undefined;
+	private emit(treeChanged = true): void {
+		if (treeChanged) this.visibleCache = undefined;
 		for (const listener of this.listeners) listener();
 	}
 }
@@ -499,13 +497,12 @@ type PaneRow =
 	| {
 		type: "entry";
 		node: ExplorerEntryNode;
-		selected: boolean;
 		glyphColumn: number;
 		name: string;
 		suffix: string;
 		depth: number;
 	}
-	| { type: "load-more"; node: ExplorerLoadMoreNode; selected: boolean; depth: number; loading: boolean }
+	| { type: "load-more"; node: ExplorerLoadMoreNode; depth: number; loading: boolean }
 	| { type: "placeholder"; depth: number; label: string }
 	| { type: "truncation"; hidden: number }
 	| { type: "footer"; label: string; value: string };
@@ -547,6 +544,11 @@ export class ExplorerPane implements Component {
 	private readonly onChange: (() => void) | undefined;
 	private readonly title: string;
 	private rowBudget: number | undefined;
+	private treeCache: {
+		nodes: ExplorerVisibleNode[];
+		rows: PaneRow[];
+		positions: Map<string, number>;
+	} | undefined;
 	/** Width of the last render, for the right-aligned header hint. */
 	private lastWidth = 0;
 
@@ -571,9 +573,11 @@ export class ExplorerPane implements Component {
 	render(width: number): string[] {
 		const total = Math.max(0, Math.floor(width));
 		this.lastWidth = total;
+		const selectedId = this.model.selectedId();
 		return this.layoutRows().map((row) => {
-			const line = truncateDisplay(this.styleRow(row), total);
-			if ((row.type === "entry" || row.type === "load-more") && row.selected) {
+			const selected = selectedId !== null && rowId(row) === selectedId;
+			const line = truncateDisplay(this.styleRow(row, selected), total);
+			if (selected) {
 				return surfaceLine(selectionBar(line, total), total);
 			}
 			return surfaceLine(line, total);
@@ -673,7 +677,19 @@ export class ExplorerPane implements Component {
 	}
 
 	private layoutRows(): PaneRow[] {
-		const tree = this.windowTree(this.buildTreeRows());
+		const nodes = this.model.visibleNodes();
+		if (this.treeCache?.nodes !== nodes) {
+			const rows = this.buildTreeRows(nodes);
+			const positions = new Map<string, number>();
+			for (const [index, row] of rows.entries()) {
+				const id = rowId(row);
+				if (id !== null) positions.set(id, index);
+			}
+			this.treeCache = { nodes, rows, positions };
+		}
+		const selected = this.model.selectedId();
+		const index = selected === null ? 0 : (this.treeCache.positions.get(selected) ?? 0);
+		const tree = this.windowTree(this.treeCache.rows, index);
 		const rows: PaneRow[] = [
 			{
 				type: "header",
@@ -699,8 +715,7 @@ export class ExplorerPane implements Component {
 		return rows;
 	}
 
-	private buildTreeRows(): PaneRow[] {
-		const selectedId = this.model.selectedId();
+	private buildTreeRows(nodes: ExplorerVisibleNode[]): PaneRow[] {
 		const rows: PaneRow[] = [];
 		const root = this.model.directory("");
 		if (!root || root.state !== "loaded") {
@@ -711,12 +726,11 @@ export class ExplorerPane implements Component {
 			rows.push({ type: "placeholder", depth: 0, label: "(empty)" });
 			return rows;
 		}
-		for (const node of this.model.visibleNodes()) {
+		for (const node of nodes) {
 			if (node.kind === "load-more") {
 				rows.push({
 					type: "load-more",
 					node,
-					selected: node.id === selectedId,
 					depth: node.depth,
 					loading: this.model.directory(node.parentPath)?.loadingMore === true,
 				});
@@ -729,7 +743,6 @@ export class ExplorerPane implements Component {
 			rows.push({
 				type: "entry",
 				node,
-				selected: node.id === selectedId,
 				// Files render name-only (finding 5: no leading `·`); the click
 				// column still anchors at the glyph slot for directories.
 				glyphColumn: PLAIN_PREFIX.length + INDENT.length * node.depth,
@@ -752,13 +765,11 @@ export class ExplorerPane implements Component {
 	 * Bound the tree area to the row budget. The selection stays visible with
 	 * minimal scrolling; hidden rows on each side are disclosed as `+N more`.
 	 */
-	private windowTree(rows: PaneRow[]): PaneRow[] {
+	private windowTree(rows: PaneRow[], selectedIndex: number): PaneRow[] {
 		const budget = this.rowBudget;
 		if (budget === undefined) return rows;
 		const limit = Math.max(3, Math.floor(budget));
 		if (rows.length <= limit) return rows;
-		const selectedId = this.model.selectedId();
-		const selectedIndex = Math.max(0, rows.findIndex((row) => rowId(row) === selectedId));
 		const content = Math.max(1, limit - 2);
 		const start = Math.max(0, Math.min(selectedIndex - content + 1, rows.length - content));
 		const end = Math.min(rows.length, start + content);
@@ -769,7 +780,7 @@ export class ExplorerPane implements Component {
 		return out;
 	}
 
-	private styleRow(row: PaneRow): string {
+	private styleRow(row: PaneRow, selected: boolean): string {
 		switch (row.type) {
 			case "header": {
 				// Finding 5: `workspace` on the left, a dim toggle hint on the
@@ -787,7 +798,7 @@ export class ExplorerPane implements Component {
 				return truncateDisplay(` ${title}${" ".repeat(gap)}${hint} `, this.lastWidth);
 			}
 			case "entry": {
-				const prefix = row.selected ? SELECTED_PREFIX : PLAIN_PREFIX;
+				const prefix = selected ? SELECTED_PREFIX : PLAIN_PREFIX;
 				const indent = INDENT.repeat(row.depth);
 				const suffix = row.suffix ? theme.dim(row.suffix) : "";
 				if (!row.node.expandable) {
@@ -798,7 +809,7 @@ export class ExplorerPane implements Component {
 				return `${prefix}${indent}${theme.accent(glyph)} ${theme.text(row.name)}${suffix}`;
 			}
 			case "load-more": {
-				const prefix = row.selected ? SELECTED_PREFIX : PLAIN_PREFIX;
+				const prefix = selected ? SELECTED_PREFIX : PLAIN_PREFIX;
 				const tail = row.loading ? ` ${ICONS.ellipsisMore}` : "";
 				return `${prefix}${INDENT.repeat(row.depth)}${theme.secondary(`load more${tail}`)}`;
 			}

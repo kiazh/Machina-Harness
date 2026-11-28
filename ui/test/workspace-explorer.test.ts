@@ -581,7 +581,7 @@ test("a stale load-more finisher cannot clear a newer spinner", async () => {
 	assert.equal(model.directory("")?.loadingMore, false);
 });
 
-test("visible nodes are walked once per mutation revision and hasMorePages reuses the walk", async () => {
+test("selection reuses visible nodes and tree changes invalidate the cache", async () => {
 	let loads = 0;
 	const model = new ExplorerModel(async (path) => {
 		loads += 1;
@@ -594,9 +594,11 @@ test("visible nodes are walked once per mutation revision and hasMorePages reuse
 	assert.equal(model.hasMorePages(), true, "the paging flag derives from the cached walk");
 	assert.equal(model.hasMorePages(), true);
 	assert.equal(loads, 1, "reads never re-list");
-	// Selection changes are a model mutation; the next read rebuilds the walk.
 	model.select("src");
+	assert.equal(model.visibleNodes(), first, "moving selection reuses the tree");
+	await model.expand("src");
 	const second = model.visibleNodes();
 	assert.notEqual(second, first);
+	assert.equal(model.selectedId(), "src");
 	assert.deepEqual(second.map((node) => node.id), first.map((node) => node.id));
 });
