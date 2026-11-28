@@ -5,7 +5,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
-	Container,
 	type Component,
 	type Editor,
 	type OverlayOptions,
@@ -69,7 +68,7 @@ export { isKiroQuotaError } from "./app/events.ts";
 export { commandCarriesSecret } from "./app/commands.ts";
 
 import { editorTheme, getSkin, setSkin, SKIN_NAMES, skinDescription } from "./theme.ts";
-import { Transcript } from "./transcript.ts";
+import { Transcript, TranscriptView } from "./transcript.ts";
 import {
 	type ConflictResolution,
 	type SaveConflictDescriptor,
@@ -142,7 +141,7 @@ export class App implements FeatureHost {
 	private readonly tui: TUI;
 	private readonly client: GatewayClient;
 	private readonly options: AppOptions;
-	private readonly transcriptView = new Container();
+	private readonly transcriptView = new TranscriptView();
 	private readonly transcript: Transcript;
 	private readonly composer: ComposerBox;
 	private readonly editor: Editor;

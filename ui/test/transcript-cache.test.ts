@@ -5,10 +5,64 @@ import { AssistantTurn } from "../src/components/AssistantTurn.ts";
 import { Notice } from "../src/components/Notice.ts";
 import { ToolTurn } from "../src/components/ToolTurn.ts";
 import { UserTurn } from "../src/components/UserTurn.ts";
+import { Transcript, TranscriptView } from "../src/transcript.ts";
 
 function plain(component: Component, width = 80): string {
 	return component.render(width).map((line) => stripTerminalSequences(line)).join("\n");
 }
+
+test("settled transcript scrolling reuses its rows and a rendered mouse change invalidates them", () => {
+	const view = new TranscriptView();
+	let text = "collapsed";
+	let renders = 0;
+	view.addChild({
+		render: () => {
+			renders += 1;
+			return [text];
+		},
+		handleMouse: () => {
+			text = "expanded";
+			return { handled: true, render: true };
+		},
+		invalidate() {},
+	});
+	const rows = view.render(80);
+	assert.equal(view.render(80), rows);
+	assert.equal(renders, 1);
+	view.handleMouse({
+		type: "click", button: "left", x: 0, y: 0, screenX: 0, screenY: 0,
+		width: 80, height: 1, shift: false, alt: false, ctrl: false,
+	});
+	assert.deepEqual(view.render(80), ["expanded"]);
+	assert.equal(renders, 2);
+	view.invalidate();
+	assert.notEqual(view.render(80), rows);
+});
+
+test("streaming and completed events both update the rendered transcript", () => {
+	const view = new TranscriptView();
+	const transcript = new Transcript(view, {
+		render: () => ["Waiting…"], start() {}, stop() {}, invalidate() {},
+	});
+	const id = { sessionId: "fixture-session", turnId: "fixture-turn" };
+	transcript.addUser("One prompt");
+	const settled = view.render(80);
+	transcript.apply({ type: "message.start", ...id });
+	assert.match(plain(view), /Waiting/);
+	const live = view.render(80);
+	assert.notEqual(view.render(80), live);
+	transcript.apply({ type: "message.delta", text: "First response", ...id });
+	assert.match(plain(view), /First response/);
+	transcript.apply({
+		type: "message.complete", text: "Canonical response",
+		tokens: 12, iterations: 1, toolCalls: 0, cancelled: false, ...id,
+	});
+	const completed = view.render(80);
+	assert.match(plain(view), /Canonical response/);
+	assert.doesNotMatch(plain(view), /Waiting|First response/);
+	assert.notEqual(completed, settled);
+	assert.equal(view.render(80), completed);
+});
 
 test("finished transcript blocks reuse rendered rows until content, width, or skin changes", () => {
 	const blocks: Component[] = [

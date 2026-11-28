@@ -3,7 +3,7 @@
 // Kept separate from the App so the event -> widget logic can be tested by
 // rendering a plain Container, with no terminal involved.
 
-import type { Component, Container } from "@earendil-works/pi-tui";
+import { Container, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { AssistantTurn } from "./components/AssistantTurn.ts";
 import { Notice } from "./components/Notice.ts";
 import { ToolTurn, type ToolOutcome } from "./components/ToolTurn.ts";
@@ -17,6 +17,55 @@ import { uiLog } from "./debug.ts";
 import type { GatewayEvent, HistoryEntry } from "./protocol.ts";
 
 const log = uiLog.scope("transcript");
+
+/** Retain settled scrollback rows so scrolling doesn't flatten every block on every frame. */
+export class TranscriptView extends Container {
+	private cachedRows: { width: number; rows: string[] } | undefined;
+	private hasLiveRows = () => false;
+
+	setLiveRowSource(hasLiveRows: () => boolean): void {
+		this.hasLiveRows = hasLiveRows;
+		this.invalidateRows();
+	}
+
+	invalidateRows(): void {
+		this.cachedRows = undefined;
+	}
+
+	override addChild(component: Component): void {
+		super.addChild(component);
+		this.invalidateRows();
+	}
+
+	override removeChild(component: Component): void {
+		super.removeChild(component);
+		this.invalidateRows();
+	}
+
+	override clear(): void {
+		super.clear();
+		this.invalidateRows();
+	}
+
+	override invalidate(): void {
+		super.invalidate();
+		this.invalidateRows();
+	}
+
+	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+		const result = super.handleMouse(event);
+		if (result && result.render !== false) this.invalidateRows();
+		return result;
+	}
+
+	override render(width: number): string[] {
+		const live = this.hasLiveRows();
+		if (!live && this.cachedRows?.width === width) return this.cachedRows.rows;
+		const rows = super.render(width);
+		this.cachedRows = live ? undefined : { width, rows };
+		return rows;
+	}
+}
 
 export interface TurnSummary {
 	tokens: number;
@@ -93,6 +142,15 @@ export class Transcript {
 		this.container = container;
 		this.spinner = spinner;
 		this.coordinator = coordinator;
+		if (container instanceof TranscriptView) {
+			container.setLiveRowSource(() =>
+				this.spinnerVisible || this.current !== undefined || this.work !== undefined || this.toolSubs.size > 0,
+			);
+		}
+	}
+
+	private invalidateRows(): void {
+		if (this.container instanceof TranscriptView) this.container.invalidateRows();
 	}
 
 	/** Frame source for widgets: live coordinator or a static stub. */
@@ -124,10 +182,12 @@ export class Transcript {
 	toggleLastTool(): boolean {
 		if (this.lastWork && this.lastWork.toolCount >= 3) {
 			this.lastWork.toggle();
+			this.invalidateRows();
 			return true;
 		}
 		if (!this.lastTool) return false;
 		this.lastTool.toggle();
+		this.invalidateRows();
 		return true;
 	}
 
@@ -226,6 +286,7 @@ export class Transcript {
 
 	/** Re-resolve theme colors without dropping transcript content (skin switch). */
 	restyle(): void {
+		this.invalidateRows();
 		for (const child of this.container.children) {
 			if (child && typeof child === "object" && "refreshSkin" in child) {
 				(child as { refreshSkin(): void }).refreshSkin();
@@ -296,6 +357,7 @@ export class Transcript {
 
 	/** Apply one event. Returns a summary when the turn completes. */
 	apply(event: GatewayEvent): TurnSummary | undefined {
+		this.invalidateRows();
 		switch (event.type) {
 		case "message.start":
 			this.stopAssistant();
@@ -522,6 +584,7 @@ export class Transcript {
 
 	/** Stop activity presentation without clearing content (disconnect/exit/switch). */
 	suspend(phase: "stopping" | "cleanup_pending" = "stopping"): void {
+		this.invalidateRows();
 		this.hideSpinner();
 		this.stopAssistant();
 		this.stopTools();
