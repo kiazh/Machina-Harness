@@ -119,15 +119,30 @@ class ResidentDaemon:
         )
         if goal is not None:
             await self._run_commitment(session, goal)
-        elif not await life.cycle(
-            session,
-            default_provider=getattr(self.gateway, "provider", None),
-            default_model=getattr(self.gateway, "model", None),
-        ):
+        elif not await self._run_personal_cycle(session):
             return
         else:
             self.last_error = ""
         self.last_tick = datetime.now(UTC).isoformat()
+
+    async def _run_personal_cycle(self, session: Any) -> bool:
+        return await life.cycle(
+            session,
+            default_provider=getattr(self.gateway, "provider", None),
+            default_model=getattr(self.gateway, "model", None),
+        )
+
+    async def _personal_while_waiting(self, session: Any) -> None:
+        try:
+            if not self.gateway.turn_running(session.id) and await self._run_personal_cycle(session):
+                self.last_tick = datetime.now(UTC).isoformat()
+        except Exception as error:
+            log_event(
+                "resident.life.review_wait_check_failed",
+                level="warning",
+                session_id=session.id,
+                error=type(error).__name__,
+            )
 
     async def _run_commitment(self, session: Any, goal: dict[str, Any]) -> None:
         from machina.core.agent_factory import resolve_provider_model
@@ -153,6 +168,8 @@ class ResidentDaemon:
         review_count = 0
         review_started = 0.0
         reviewed_seconds = 0.0
+        personal_check: asyncio.Task | None = None
+        next_personal_check = 0.0
 
         @contextmanager
         def waiting_for_operator():
@@ -166,6 +183,8 @@ class ResidentDaemon:
                 review_count -= 1
                 if review_count == 0:
                     reviewed_seconds += monotonic() - review_started
+                    if personal_check is not None and not personal_check.done():
+                        personal_check.cancel()
 
         async def on_started(worker_id: uuid.UUID) -> None:
             if not await store.link_heartbeat_worker(session.id, goal, worker_id):
@@ -229,6 +248,15 @@ class ResidentDaemon:
                         "resident.commitment.cancel_requested", **fields, reason="state_changed"
                     )
                     return
+                if (
+                    review_count
+                    and (personal_check is None or personal_check.done())
+                    and monotonic() >= next_personal_check
+                ):
+                    next_personal_check = monotonic() + self.interval
+                    personal_check = asyncio.create_task(
+                        self._personal_while_waiting(session), name="maki-life-during-review"
+                    )
                 checkpoint = review_started if review_count else monotonic()
                 if checkpoint - compute_started - reviewed_seconds >= COMMITMENT_TIMEOUT_SECONDS:
                     self.last_error = "resident commitment timed out"
@@ -238,9 +266,11 @@ class ResidentDaemon:
             log_event("resident.commitment.cancel_requested", **fields, reason="heartbeat_stopped")
             raise
         finally:
-            if not worker.done():
-                worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+            tasks = [worker] if personal_check is None else [worker, personal_check]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def restore(gateway: Any) -> None:

@@ -235,6 +235,94 @@ async def test_personal_episode_shares_the_work_commit(living_resident, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_personal_work_can_finish_while_a_commitment_waits_for_the_operator(
+    living_resident, monkeypatch
+):
+    import uuid
+    from unittest.mock import AsyncMock
+
+    from machina.core.orchestrator import orchestrator
+    from machina.core.questions import question_wait
+    from machina.resident import daemon
+
+    database, session, replies, _ = living_resident
+    session.agent_id = "harness"
+    release = asyncio.Event()
+    replies.append({
+        "action": "start", "title": "Waiting room", "interest": "shapes", "text": "A real note."
+    })
+
+    async def delegate(*_args, **_kwargs):
+        with question_wait.get()():
+            await release.wait()
+        return SimpleNamespace(status="completed")
+
+    monkeypatch.setattr(daemon, "COMMITMENT_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(store, "heartbeat_goal_current", AsyncMock(return_value=True))
+    monkeypatch.setattr(orchestrator, "delegate", delegate)
+    service = daemon.ResidentDaemon(SimpleNamespace(turn_running=lambda _session: False))
+    goal = {"id": str(uuid.uuid4()), "title": "Wait for the answer", "detail": "Ask a question."}
+    commitment = asyncio.create_task(service._run_commitment(session, goal))
+    try:
+        async with asyncio.timeout(3):
+            while not (artifact := await database.fetchval(
+                "SELECT artifact FROM resident_life_runs WHERE status='completed'"
+            )):
+                await asyncio.sleep(0.02)
+        assert not commitment.done()
+        assert (life.workspace() / artifact).read_text() == "A real note."
+    finally:
+        release.set()
+        await asyncio.wait_for(commitment, 3)
+
+
+@pytest.mark.asyncio
+async def test_personal_inference_yields_when_a_waiting_commitment_resumes(
+    living_resident, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from machina.core.orchestrator import orchestrator
+    from machina.core.questions import question_wait
+    from machina.core.usage import usage_store
+    from machina.resident import daemon
+
+    _, session, _, _ = living_resident
+    session.agent_id = "harness"
+    release_worker = asyncio.Event()
+    inference_started = asyncio.Event()
+    inference_cancelled = asyncio.Event()
+
+    async def delegate(*_args, **_kwargs):
+        with question_wait.get()():
+            await release_worker.wait()
+        return SimpleNamespace(status="completed")
+
+    async def complete(*_args, **_kwargs):
+        inference_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            inference_cancelled.set()
+
+    monkeypatch.setattr(daemon, "COMMITMENT_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(store, "heartbeat_goal_current", AsyncMock(return_value=True))
+    monkeypatch.setattr(orchestrator, "delegate", delegate)
+    monkeypatch.setattr(usage_store, "complete_call", complete)
+    service = daemon.ResidentDaemon(SimpleNamespace(turn_running=lambda _session: False))
+    goal = {"id": "waiting-commitment", "title": "Continue", "detail": "Wait for a reply."}
+    commitment = asyncio.create_task(service._run_commitment(session, goal))
+    try:
+        await asyncio.wait_for(inference_started.wait(), 3)
+    finally:
+        release_worker.set()
+        await asyncio.wait_for(commitment, 3)
+    assert inference_cancelled.is_set()
+    assert (await life.status())["recent"][0]["status"] == "interrupted"
+    assert not life.workspace().exists()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("grant_failure", ["wrong_workspace", "expired", "used"])
 async def test_personal_activity_status_matches_enforced_grant(living_resident, grant_failure):
     database, _, _, calls = living_resident
