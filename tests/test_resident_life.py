@@ -97,6 +97,42 @@ async def living_resident(disposable_postgres, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_personal_cycles_back_off_after_failures_and_reset_after_a_real_rest(
+    living_resident, monkeypatch
+):
+    database, session, replies, calls = living_resident
+    now = life._clock().replace(hour=8, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(life, "_clock", lambda: now)
+    await database.execute(
+        "UPDATE resident_life SET next_at=$1, interval_seconds=300, daily_tokens=100000", now
+    )
+
+    async def fail_and_expect(minutes):
+        replies.append({"action": "not-a-supported-action"})
+        with pytest.raises(ValueError, match="unknown"):
+            await life.cycle(session)
+        status = await life.status()
+        assert status["recent"][0]["status"] == "failed"
+        assert status["nextAt"] == now + timedelta(minutes=minutes)
+
+    await fail_and_expect(10)
+    now += timedelta(minutes=5)
+    assert not await life.cycle(session)
+    assert len(calls) == 1
+    now += timedelta(minutes=5)
+    await fail_and_expect(20)
+
+    now += timedelta(minutes=20)
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    state = await life.status()
+    assert state["recent"][0]["status"] == "rested"
+    assert not state["reason"]
+    now = state["nextAt"]
+    await fail_and_expect(10)
+
+
+@pytest.mark.asyncio
 async def test_personal_timeline_indexes_are_installed_on_runtime_upgrade(living_resident):
     database, _, _, _ = living_resident
     await database.execute(

@@ -962,6 +962,56 @@ async def _think(
         await await_joined(asyncio.gather(task, return_exceptions=True))
 
 
+async def _finish_cycle(run_id: uuid.UUID, outcome: str, reserve_storage: bool) -> str | None:
+    async with db.acquire() as conn, conn.transaction():
+        if outcome == "failed":
+            # Take the settings lock before the run, matching cycle admission.
+            await conn.fetchval(
+                "SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE
+            )
+        status = await conn.fetchval(
+            """
+            UPDATE resident_life_runs
+            SET status=CASE WHEN status='running' THEN $2 ELSE status END,
+                finished_at=COALESCE(finished_at, now()),
+                reserved_bytes=CASE WHEN $3 THEN reserved_bytes ELSE 0 END
+            WHERE id=$1 AND status IN ('running', 'interrupted')
+            RETURNING status
+            """,
+            run_id, outcome, reserve_storage,
+        )
+        if status == "failed":
+            recent = await conn.fetch(
+                "SELECT status FROM resident_life_runs WHERE profile_key=$1 "
+                "ORDER BY started_at DESC LIMIT 7",
+                PROFILE,
+            )
+            factor = 1
+            for row in recent:
+                if row["status"] != "failed":
+                    break
+                factor *= 2
+            next_at = await conn.fetchval(
+                """
+                UPDATE resident_life
+                SET next_at=GREATEST(next_at, $2::timestamptz
+                    + make_interval(secs=>LEAST(86400, interval_seconds*$3))),
+                    reason='Personal activity will retry later'
+                WHERE profile_key=$1 AND enabled
+                RETURNING next_at
+                """,
+                PROFILE, _clock(), factor,
+            )
+            if next_at is not None:
+                log_event(
+                    "resident.life.retry_scheduled",
+                    run_id=run_id, next_at=next_at, interval_multiplier=factor,
+                )
+        if status is None:
+            status = await conn.fetchval("SELECT status FROM resident_life_runs WHERE id=$1", run_id)
+        return status
+
+
 async def cycle(
     session: Any, *, default_provider: str | None = None, default_model: str | None = None
 ) -> bool:
@@ -1068,21 +1118,7 @@ async def cycle(
         async def release() -> None:
             try:
                 if run is not None:
-                    await db.execute(
-                        """
-                        UPDATE resident_life_runs
-                        SET status=CASE WHEN status='running' THEN $2 ELSE status END,
-                            finished_at=COALESCE(finished_at, now()),
-                            reserved_bytes=CASE WHEN $3 THEN reserved_bytes ELSE 0 END
-                        WHERE id=$1 AND status IN ('running', 'interrupted')
-                        """,
-                        run,
-                        outcome,
-                        could_have_written_artifact,
-                    )
-                    status = await db.fetchval(
-                        "SELECT status FROM resident_life_runs WHERE id=$1", run
-                    )
+                    status = await _finish_cycle(run, outcome, could_have_written_artifact)
                     log_event(
                         "resident.life.finished", session_id=session.id, run_id=run, outcome=status
                     )
