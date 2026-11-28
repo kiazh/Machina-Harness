@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import socket
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -67,13 +68,22 @@ def _channel_candidates() -> tuple[str | None, ...]:
     return ("chrome", "msedge", None)
 
 
-async def _launch_browser(playwright):
+async def _launch_browser(playwright, blocked_proxy_port: int):
+    # Browser-level policy also applies to redirected requests, popups,
+    # worker requests and WebSockets. Subtract Chromium's implicit bypass
+    # before adding the same exact hosts accepted by _validate_url.
+    args = [
+        f"--proxy-server=http://127.0.0.1:{blocked_proxy_port}",
+        "--proxy-bypass-list=<-loopback>;localhost;127.0.0.1;[::1]",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--dns-prefetch-disable",
+    ]
     last_error: Exception | None = None
     for channel in _channel_candidates():
         try:
             if channel:
-                return await playwright.chromium.launch(headless=True, channel=channel)
-            return await playwright.chromium.launch(headless=True)
+                return await playwright.chromium.launch(headless=True, channel=channel, args=args)
+            return await playwright.chromium.launch(headless=True, args=args)
         except Exception as error:  # try the next installed channel
             last_error = error
     raise ToolError(f"no usable headless browser: {last_error}")
@@ -258,9 +268,13 @@ async def _verify(
     failed_responses: list[str] = []
     browser = None
     playwright = None
+    # Reserve a local port without listening. Non-loopback requests fail
+    # locally, and no other process can bind this proxy address mid-run.
+    blocked_proxy = socket.socket()
     try:
+        blocked_proxy.bind(("127.0.0.1", 0))
         playwright = await async_playwright().start()
-        browser = await _launch_browser(playwright)
+        browser = await _launch_browser(playwright, blocked_proxy.getsockname()[1])
         page = await browser.new_page(viewport=viewport or {"width": 1280, "height": 800})
         page.on(
             "console",
@@ -327,8 +341,11 @@ async def _verify(
             if browser is not None:
                 await browser.close()
         finally:
-            if playwright is not None:
-                await playwright.stop()
+            try:
+                if playwright is not None:
+                    await playwright.stop()
+            finally:
+                blocked_proxy.close()
 
 
 @registry.register(

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -17,6 +19,48 @@ def test_browser_verify_is_loopback_only() -> None:
         browser._validate_url("http://0.0.0.0:8000")
     assert browser._validate_url("http://127.0.0.1:8000") == "http://127.0.0.1:8000"
     assert browser._validate_url("http://localhost:3000/app") == "http://localhost:3000/app"
+
+
+@pytest.mark.asyncio
+async def test_real_browser_keeps_redirects_in_the_loopback_allowlist() -> None:
+    pytest.importorskip("playwright.async_api")
+    requested = []
+
+    class Fixture(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            if self.path in {"/local", "/out-of-scope"}:
+                host = "localhost" if self.path == "/local" else "fixture.localhost"
+                self.send_response(302)
+                self.send_header("Location", f"http://{host}:{self.server.server_port}/destination")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<p>Local fixture</p>")
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            local = await browser._verify(url + "/local", [], timeout_ms=4_000, viewport=None)
+            if "no usable headless browser" in str(local.get("error") or ""):
+                pytest.skip("No headless Chromium channel is installed")
+            assert local["ok"]
+            assert requested.count("/destination") == 1
+            blocked = await browser._verify(
+                url + "/out-of-scope", [], timeout_ms=4_000, viewport=None
+            )
+            assert not blocked["ok"]
+            assert requested.count("/destination") == 1
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_compact_report_keeps_failures_and_drops_passing_noise() -> None:
