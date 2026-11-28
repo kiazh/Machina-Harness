@@ -69,7 +69,7 @@ Options:
   --dir DIR        Install directory (default: ./machina when cloning,
                    otherwise current directory if already a checkout)
   --dev            Install Python dev extras (pip install -e ".[dev]")
-  --no-ui          Skip UI dependencies (npm install --prefix ui)
+  --no-ui          Skip the terminal UI and local browser verification
   --interactive    Prompt (via /dev/tty) for OPENROUTER_API_KEY and harness
                    interop even when piped via curl
   -y, --yes, --non-interactive
@@ -436,11 +436,12 @@ fi
 
 run_animated "Upgrading pip" "$VENV_PY" -m pip install --quiet --upgrade pip
 
-if [ "$DO_DEV" = "1" ]; then
-  run_animated "Installing Machina (dev extras)" "$VENV_PY" -m pip install -e ".[dev]"
-else
-  run_animated "Installing Machina" "$VENV_PY" -m pip install -e .
-fi
+PYTHON_EXTRAS=""
+if [ "$DO_DEV" = "1" ]; then PYTHON_EXTRAS="dev"; fi
+if [ "$DO_UI" = "1" ]; then PYTHON_EXTRAS="${PYTHON_EXTRAS:+$PYTHON_EXTRAS,}browser"; fi
+PYTHON_PACKAGE="."
+if [ -n "$PYTHON_EXTRAS" ]; then PYTHON_PACKAGE=".[$PYTHON_EXTRAS]"; fi
+run_animated "Installing Machina" "$VENV_PY" -m pip install -e "$PYTHON_PACKAGE"
 # Deliberate F-15 exception: an editable checkout install follows the local
 # pyproject so source edits take effect. CI and container builds use the
 # authoritative `uv.lock` (uv export --frozen) instead; do not copy this
@@ -452,6 +453,7 @@ MACHINA_BIN="$VENV_BIN/machina"
 
 # --- UI deps -------------------------------------------------------------------
 if [ "$DO_UI" = "1" ]; then
+  run_animated "Provisioning and checking the local browser" "$VENV_PY" -m machina.browser_setup
   run_animated "Installing UI dependencies" npm ci --ignore-scripts --prefix ui
 else
   log "Skipping UI dependencies"

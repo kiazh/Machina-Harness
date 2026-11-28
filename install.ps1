@@ -390,11 +390,11 @@ if (-not (Test-Path $venvPython)) {
 Write-Step "Installing Machina"
 & $venvPython -m pip install --quiet --upgrade pip
 if ($LASTEXITCODE -ne 0) { Fail "pip upgrade failed" }
-if ($Dev) {
-    & $venvPython -m pip install -e ".[dev]"
-} else {
-    & $venvPython -m pip install -e .
-}
+$extras = @()
+if ($Dev) { $extras += "dev" }
+if (-not $NoUI) { $extras += "browser" }
+$pythonPackage = if ($extras.Count -gt 0) { ".[$($extras -join ',')]" } else { "." }
+& $venvPython -m pip install -e $pythonPackage
 if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed" }
 
 # A previous interrupted install can leave a partial package in site-packages
@@ -406,7 +406,7 @@ if ($LASTEXITCODE -ne 0) {
     Remove-Item -Recurse -Force $venv
     & $python -m venv $venv
     & $venvPython -m pip install --quiet --upgrade pip
-    if ($Dev) { & $venvPython -m pip install -e ".[dev]" } else { & $venvPython -m pip install -e . }
+    & $venvPython -m pip install -e $pythonPackage
     if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed after rebuilding .venv" }
     & $venvPython -c "import typer, asyncpg, fastapi" 2>$null
     if ($LASTEXITCODE -ne 0) { Fail "Python packages are still broken after rebuilding .venv; check antivirus/Python 3.12 installation and retry." }
@@ -416,6 +416,9 @@ $machina = Join-Path $venv "Scripts\machina.exe"
 if (-not (Test-Path $machina)) { Fail "Installation completed but machina.exe was not created" }
 
 if (-not $NoUI) {
+    Write-Step "Provisioning and checking the local browser"
+    & $venvPython -m machina.browser_setup
+    if ($LASTEXITCODE -ne 0) { Fail "The browser verifier failed its Setup check." }
     Write-Step "Installing UI dependencies"
     $npm = Join-Path (Split-Path $node) "npm.cmd"
     if (-not (Test-Path $npm)) { $npm = "npm" }

@@ -14,6 +14,7 @@ import socket
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -258,8 +259,7 @@ async def _verify(
             "ok": False,
             "status": "unavailable",
             "url": url,
-            "error": "Playwright is not installed",
-            "install": "pip install 'Machina[browser]' && python -m playwright install chromium",
+            "error": "Playwright is unavailable. Run Machina Setup with UI enabled.",
         }
 
     started = time.monotonic()
@@ -274,7 +274,10 @@ async def _verify(
     try:
         blocked_proxy.bind(("127.0.0.1", 0))
         playwright = await async_playwright().start()
-        browser = await _launch_browser(playwright, blocked_proxy.getsockname()[1])
+        try:
+            browser = await _launch_browser(playwright, blocked_proxy.getsockname()[1])
+        except ToolError as error:
+            return {"ok": False, "status": "unavailable", "url": url, "error": str(error)}
         page = await browser.new_page(viewport=viewport or {"width": 1280, "height": 800})
         page.on(
             "console",
@@ -426,6 +429,23 @@ class _QuietStaticHandler(SimpleHTTPRequestHandler):
         return
 
 
+async def _verify_artifact(
+    root: Path, checks: list[dict[str, Any]], *, timeout_ms: int
+) -> dict[str, Any]:
+    handler = functools.partial(_QuietStaticHandler, directory=str(root))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/"
+            report = await _verify(url, checks, timeout_ms=timeout_ms, viewport=None)
+            report["root"] = str(root)
+            return report
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
 @registry.register(
     name="web_verify",
     description=(
@@ -463,24 +483,10 @@ async def web_verify(
         raise ToolError(f"web_verify path is not a directory: {path}")
     if not (root / "index.html").is_file():
         raise ToolError("web_verify requires index.html in the target directory")
-    handler = functools.partial(_QuietStaticHandler, directory=str(root))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/"
-        report = await _verify(
-            url,
-            list(checks or []),
-            timeout_ms=max(100, min(int(timeout_ms or 15_000), 120_000)),
-            viewport=None,
-        )
-        report["root"] = str(root)
-        return json.dumps(_compact_report(report), ensure_ascii=False)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
+    report = await _verify_artifact(
+        root, list(checks or []), timeout_ms=max(100, min(int(timeout_ms or 15_000), 120_000))
+    )
+    return json.dumps(_compact_report(report), ensure_ascii=False)
 
 
 __all__ = ["browser_verify", "web_verify"]
