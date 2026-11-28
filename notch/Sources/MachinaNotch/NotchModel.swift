@@ -448,6 +448,11 @@ final class NotchModel: ObservableObject {
     // MARK: - Approvals
 
     func resolve(_ approval: ResidentApproval, verdict: String) {
+        guard verdict != "approved" || approval.canApprove else { return }
+        if verdict == "approved", let permission = approval.missingDesktopPermission {
+            permission.request()
+            return
+        }
         Task { @MainActor in
             do {
                 try await gateway.resolve(

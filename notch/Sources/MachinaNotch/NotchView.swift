@@ -1866,6 +1866,7 @@ private struct ApprovalCard: View {
     private var pending: PendingPermission { PendingPermission(approval) }
 
     var body: some View {
+        let permission = approval.missingDesktopPermission
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill")
@@ -1970,19 +1971,21 @@ private struct ApprovalCard: View {
                     Button {
                         controller.resolveApproval(approval, verdict: "approved")
                     } label: {
-                        ShortcutLabel(title: "Allow", key: "Y")
+                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow", key: "Y")
                     }
                     .buttonStyle(GradientPill(palette: amberPalette))
                     .keyboardShortcut("y", modifiers: .command)
-                    .accessibilityLabel("Allow \(pending.tool)")
+                    .disabled(!approval.canApprove)
+                    .accessibilityLabel(permission.map { "Enable \($0.label)" } ?? "Allow \(pending.tool)")
                 } else {
                     Button {
                         controller.resolveApproval(approval, verdict: "approved")
                     } label: {
-                        ShortcutLabel(title: "Allow", key: nil)
+                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow", key: nil)
                     }
                     .buttonStyle(GradientPill(palette: amberPalette))
-                    .accessibilityLabel("Allow \(pending.tool)")
+                    .disabled(!approval.canApprove)
+                    .accessibilityLabel(permission.map { "Enable \($0.label)" } ?? "Allow \(pending.tool)")
                 }
             }
         }

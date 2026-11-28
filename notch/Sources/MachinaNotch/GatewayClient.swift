@@ -91,6 +91,30 @@ struct ResidentApproval: Decodable, Identifiable {
         let steps: [DesktopStep]?
     }
 
+    enum DesktopPermission {
+        case accessibility
+        case screenRecording
+
+        var label: String {
+            switch self {
+            case .accessibility: "Accessibility"
+            case .screenRecording: "Screen Recording"
+            }
+        }
+    }
+
+    func missingDesktopPermission(accessibility: Bool, screenRecording: Bool) -> DesktopPermission? {
+        guard let target = desktopTarget else { return nil }
+        let actions = target.steps?.map(\.action) ?? []
+        if !accessibility && (target.press != nil || actions.contains(where: { $0 != "open" && $0 != "read" })) {
+            return .accessibility
+        }
+        if !screenRecording && actions.contains("read") {
+            return .screenRecording
+        }
+        return nil
+    }
+
     var desktopTarget: DesktopTarget? {
         guard ["tool.resident_desktop_press", "tool.resident_desktop_run"].contains(operation), let data = previewText?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DesktopTarget.self, from: data)

@@ -1,6 +1,28 @@
 import AppKit
 import OSLog
 
+extension ResidentApproval {
+    @MainActor
+    var missingDesktopPermission: DesktopPermission? {
+        guard operation == "tool.resident_desktop_press" || operation == "tool.resident_desktop_run"
+        else { return nil }
+        return missingDesktopPermission(
+            accessibility: FocusedControl.isAuthorized,
+            screenRecording: ScreenCapture.isAuthorized
+        )
+    }
+}
+
+extension ResidentApproval.DesktopPermission {
+    @MainActor
+    func request() {
+        switch self {
+        case .accessibility: FocusedControl.requestPermission()
+        case .screenRecording: ScreenCapture.requestPermission()
+        }
+    }
+}
+
 extension DesktopPressRequest {
     @MainActor
     static func deliver(_ requests: [Self], using gateway: GatewayClient) async {
