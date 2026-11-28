@@ -126,6 +126,9 @@ async def test_runtime_upgrade_backfills_only_recoverable_order_once(archive_db)
     await archive_db.execute(
         "ALTER TABLE context_archive DROP COLUMN IF EXISTS original_order_known"
     )
+    await archive_db.execute(
+        "UPDATE schema_meta SET value = '2026-11-27.4' WHERE key = 'runtime_schema_version'"
+    )
     sid = await add_session(archive_db)
     await add_chunk(archive_db, sid, 1, 42, created=None)
     await add_chunk(archive_db, sid, 3, 100)

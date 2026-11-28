@@ -6,6 +6,10 @@ import re
 from pathlib import Path
 
 ADAPTER_DIR = Path(__file__).resolve().parents[1]
+CONTRACT_ROUND = """
+def run_contract_round():
+    return ["--add-host", "host.docker.internal:host-gateway",]
+"""
 
 
 def load_module(filename: str, name: str):
@@ -48,7 +52,7 @@ def render_harness_config(spec):
     return json.dumps(config)
     raise ValueError(f"no config renderer for {spec.harness_id}")
 """
-    patched = installer.patch_runtime(source)
+    patched = installer.patch_runtime(source + CONTRACT_ROUND)
     assert installer.patch_runtime(patched) == patched
     compile(patched, "harness_runtime.py", "exec")
     assert patched.count('"machina": HarnessSpec(') == 1
@@ -56,11 +60,13 @@ def render_harness_config(spec):
     assert 'config_name="config.json"' in patched
     assert 'protocol="chat_completions"' in patched
     assert "trace_complete=False" in patched
+    assert patched.count("def _container_host_gateway(") == 1
 
 
 def test_patched_runtime_renderer_produces_expected_json() -> None:
     installer = load_module("install.py", "machina_harness_bench_renderer")
     source = """import json
+import os
 
 class HarnessSpec:
     def __init__(self, harness_id, **kwargs):
@@ -77,7 +83,7 @@ def render_harness_config(
     base_url = base_url.rstrip("/")
     raise ValueError(f"no config renderer for {spec.harness_id}")
     """
-    patched = installer.patch_runtime(source)
+    patched = installer.patch_runtime(source + CONTRACT_ROUND)
     namespace: dict[str, object] = {"HARNESS_DOCKER_DIR": Path("docker/harnesses")}
     exec(compile(patched, "harness_runtime.py", "exec"), namespace)
     renderer = namespace["render_harness_config"]
