@@ -301,16 +301,8 @@ final class NotchModel: ObservableObject {
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let request = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-        if ["read my screen", "read the text on my screen", "read screen text"].contains(request) {
-            sendScreenshot(textOnly: true)
-            return
-        }
-        if [
-            "look at my screen", "what's on my screen", "what do you see on my screen",
-            "can you see my screen", "can you look at my screen",
-        ].contains(request) {
-            sendScreenshot()
+        if let request = ScreenRequest.classify(text) {
+            sendScreenshot(textOnly: request == .readText)
             return
         }
         draft = ""
