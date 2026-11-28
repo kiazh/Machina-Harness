@@ -281,6 +281,57 @@ async def set_project_status(project_id: str, status: str) -> bool:
     return result.endswith(" 1")
 
 
+def _availability(settings: Any) -> tuple[bool, str]:
+    authorized = settings["session_id"] is not None and _grant_ok(settings, settings["session_id"])
+    if settings["paused"]:
+        return authorized, "Paused by operator"
+    if settings["enabled"] and not authorized:
+        return authorized, "Personal activity access needs review"
+    return authorized, settings["reason"]
+
+
+async def observed_schedule() -> dict[str, Any] | None:
+    """Project only the latest recorded cycle and its scheduling context."""
+    row = await db.fetchrow(
+        """
+        SELECT l.enabled,l.next_at,l.reason,p.paused,p.session_id,
+               g.scope,g.revoked_at,g.expires_at,g.actions_used,g.max_actions,
+               recent.status AS cycle_status,recent.started_at,
+               recent.finished_at,recent.expires_at AS cycle_expires_at
+        FROM resident_life l JOIN resident_profile p USING (profile_key)
+        LEFT JOIN resident_grants g ON g.id=l.grant_id
+        LEFT JOIN LATERAL (
+            SELECT status,started_at,finished_at,expires_at FROM resident_life_runs
+            WHERE profile_key=l.profile_key ORDER BY started_at DESC LIMIT 1
+        ) recent ON TRUE
+        WHERE l.profile_key=$1
+        """,
+        PROFILE,
+    )
+    if row is None:
+        return None
+    now = _clock()
+    authorized, reason = _availability(row)
+    eligible = row["enabled"] and authorized and not row["paused"]
+    cycle_status = row["cycle_status"]
+    if cycle_status == "running" and row["cycle_expires_at"] <= now:
+        cycle_status = "interrupted"
+    return {
+        "enabled": row["enabled"],
+        "authorized": authorized,
+        "nextEligibleCheckAt": row["next_at"].isoformat() if eligible else None,
+        "reason": reason,
+        "latestCycle": (
+            {
+                "status": cycle_status,
+                "startedAt": row["started_at"].isoformat(),
+                "finishedAt": row["finished_at"].isoformat() if row["finished_at"] else None,
+            }
+            if cycle_status else None
+        ),
+    }
+
+
 async def status() -> dict[str, Any]:
     settings = await db.fetchrow(
         """
@@ -306,13 +357,8 @@ async def status() -> dict[str, Any]:
         _clock(),
     )
     active = bool(runs and runs[0]["status"] == "running" and runs[0]["expires_at"] > _clock())
-    authorized = settings["session_id"] is not None and _grant_ok(settings, settings["session_id"])
+    authorized, reason = _availability(settings)
     active = active and settings["enabled"] and authorized and not settings["paused"]
-    reason = settings["reason"]
-    if settings["paused"]:
-        reason = "Paused by operator"
-    elif settings["enabled"] and not authorized:
-        reason = "Personal activity access needs review"
     return {
         "enabled": settings["enabled"],
         "authorized": authorized,

@@ -286,7 +286,12 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     profile = await get_profile()
     if profile is None or str(profile.get("session_id") or "") != str(session_id or ""):
         return ""
-    from machina.resident.life import PERSONA, projects, verified_project_excerpts
+    from machina.resident.life import (
+        PERSONA,
+        observed_schedule,
+        projects,
+        verified_project_excerpts,
+    )
     from machina.resident.rsi import list_rules
     from machina.resident.runtime import COORDINATOR_POLICY
 
@@ -301,13 +306,20 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     )
     if profile.get("persona") and profile["persona"] != DEFAULT_PERSONA:
         context.append("Operator's persona preferences: " + str(profile["persona"])[:1000])
-    learned = await list_rules(status="active", limit=4)
+    learned, personal_projects, schedule = await asyncio.gather(
+        list_rules(status="active", limit=4), projects(limit=3), observed_schedule()
+    )
     if learned:
         context.append(
             "Operator-approved behavioral preferences:\n"
             + "\n".join(f"- {rule['rule'][:200]}" for rule in learned)
         )
-    personal_projects = (await projects())[:3]
+    if schedule is not None:
+        context.append(
+            "Recorded personal schedule for check-ins. An eligible time is an opportunity to "
+            "check again. Rested or interrupted cycles did not complete a project.\n"
+            + json.dumps({"personalSchedule": schedule}, ensure_ascii=False)
+        )
     if personal_projects:
         verified = await asyncio.to_thread(verified_project_excerpts, personal_projects)
         context.append(

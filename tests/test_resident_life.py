@@ -323,6 +323,26 @@ async def test_personal_inference_yields_when_a_waiting_commitment_resumes(
 
 
 @pytest.mark.asyncio
+async def test_companion_context_distinguishes_rest_from_completed_personal_work(living_resident):
+    database, session, replies, _ = living_resident
+    replies.append({"action": "rest", "nextCheckHours": 3})
+    assert await life.cycle(session)
+    await database.execute("UPDATE resident_life SET reason='Personal activity budget exhausted'")
+
+    context = await store.resident_context_block(str(session.id))
+    schedule = next(
+        line for line in context.splitlines() if line.startswith('{"personalSchedule":')
+    )
+    facts = json.loads(schedule)["personalSchedule"]
+    assert facts["latestCycle"]["status"] == "rested"
+    assert facts["latestCycle"]["finishedAt"]
+    assert facts["nextEligibleCheckAt"]
+    assert facts["reason"] == "Personal activity budget exhausted"
+    assert "artifact" not in facts["latestCycle"]
+    assert "personalSchedule" not in await store.resident_context_block(str(session.id), greeting=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("grant_failure", ["wrong_workspace", "expired", "used"])
 async def test_personal_activity_status_matches_enforced_grant(living_resident, grant_failure):
     database, _, _, calls = living_resident
