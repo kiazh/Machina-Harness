@@ -110,8 +110,9 @@ HTTP using the 0600 `~/.machina/notch.token`; the token is accepted only on
 - `resident_core_memory` is always injected into the resident session and,
   when `shared_memory` is on, other chats. It is bounded to 24 rows / 1,600
   characters and rendered as stable facts.
-- Recent frontmost-app context is injected only into the resident session,
-  clearly marked untrusted.
+- The notch records changes in the frontmost app’s name and identifier.
+  Background observations leave window titles, selections, URLs and screen
+  pixels in the source app. Explicit screen requests have their own capture path.
 - Episodic memory continues to use the existing memory tables and
   consolidation pipeline; the resident layer does not duplicate it.
 
@@ -137,8 +138,8 @@ Use `/agent life on` or the notch’s independent-activity control to opt in.
 status and prevents a stale autonomous proposal from overwriting it.
 `/agent stop` pauses the resident heartbeat, including its scheduled goal
 worker. Interactive workers have their own execution lifecycle.
-`/agent kill` also revokes grants. Conversation remains available when
-independent activity is off.
+`/agent kill` also fences detached Maki workers, retires their unused approvals
+and revokes grants. Conversation remains available when independent activity is off.
 
 An enabled profile resumes its heartbeat when the gateway starts. A personal
 cycle can run with an empty goals and events queue. The cycle claims Maki’s

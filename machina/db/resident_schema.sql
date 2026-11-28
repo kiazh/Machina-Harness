@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS resident_events (
 );
 CREATE INDEX IF NOT EXISTS idx_resident_events_queue
     ON resident_events(status, priority DESC, created_at);
+CREATE INDEX IF NOT EXISTS idx_resident_events_frontmost
+    ON resident_events(created_at DESC, id DESC) WHERE source='screen' AND kind='frontmost';
 
 CREATE TABLE IF NOT EXISTS resident_batches (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

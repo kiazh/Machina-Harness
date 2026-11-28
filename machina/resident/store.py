@@ -506,6 +506,25 @@ async def log_event(source: str, kind: str, payload: dict[str, Any]) -> None:
     )
 
 
+async def record_frontmost(payload: dict[str, str]) -> bool:
+    """Keep app transitions instead of collecting repeated polling snapshots."""
+    async with db.acquire() as connection, connection.transaction():
+        await connection.execute("SELECT pg_advisory_xact_lock(hashtext('machina.resident.frontmost'))")
+        return bool(
+            await connection.fetchval(
+                """INSERT INTO resident_events (source, kind, payload)
+                   SELECT 'screen', 'frontmost', $1::jsonb
+                   WHERE $1::jsonb IS DISTINCT FROM (
+                       SELECT jsonb_build_object('app', payload->>'app', 'bundle', payload->>'bundle')
+                       FROM resident_events WHERE source='screen' AND kind='frontmost'
+                       ORDER BY created_at DESC, id DESC LIMIT 1
+                   )
+                   RETURNING TRUE""",
+                json.dumps(payload),
+            )
+        )
+
+
 async def recent_events(*, limit: int = 20) -> list[dict[str, Any]]:
     rows = await db.fetch(
         "SELECT id::text AS id, source, kind, payload, status, created_at "

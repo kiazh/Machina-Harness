@@ -67,6 +67,6 @@ the menu bar, and launches at login when enabled from its menu.
 
 ## Permissions
 
-The app asks for nothing until a feature needs it. Accessibility is required
-for window titles and selected text; Screen Recording will be required for
-screenshots. Both are optional and can be revoked in System Settings.
+The notch records changes in the frontmost app’s name and identifier. Screen
+pixels are captured on an explicit request and require Screen Recording. Native
+input uses Accessibility. Manage both permissions in System Settings.

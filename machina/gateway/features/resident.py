@@ -252,14 +252,10 @@ async def resident_context(gw: Gateway, params: dict[str, Any]) -> dict[str, Any
     payload = {
         "app": _str(params, "app", required=False, max_len=200),
         "bundle": _str(params, "bundle", required=False, max_len=200),
-        "window": _str(params, "window", required=False, max_len=300),
-        "selection": _str(params, "selection", required=False, max_len=2_000),
-        "url": _str(params, "url", required=False, max_len=2_000),
     }
     if not any(payload.values()):
         raise RpcError(INVALID_PARAMS, "context is empty")
-    await resident_store.log_event("screen", "frontmost", payload)
-    return {"recorded": True}
+    return {"recorded": await resident_store.record_frontmost(payload)}
 
 
 async def resident_events(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

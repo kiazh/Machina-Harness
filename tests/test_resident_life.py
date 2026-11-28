@@ -483,6 +483,24 @@ async def test_resident_provider_failure_is_visible_to_the_notch(
         await gateway.close()
 
 
+@pytest.mark.asyncio
+async def test_frontmost_context_coalesces_repeats_and_ignores_private_fields(living_resident):
+    from machina.gateway.features.resident import resident_context
+
+    database, _, _, _ = living_resident
+    gateway = SimpleNamespace(require_db=lambda: None)
+    chrome = {"app": "Chrome", "bundle": "com.google.Chrome"}
+    await resident_context(gateway, {**chrome, "selection": "fixture retained secret"})
+    await resident_context(gateway, {**chrome, "url": "https://private.example.test"})
+    terminal = {"app": "Terminal", "bundle": "com.apple.Terminal"}
+    results = await asyncio.gather(*(resident_context(gateway, terminal) for _ in range(3)))
+    assert sum(result["recorded"] for result in results) == 1
+    await resident_context(gateway, chrome)
+    events = await database.fetch("SELECT payload FROM resident_events")
+    assert len(events) == 3
+    assert all(set(json.loads(event["payload"])) == {"app", "bundle"} for event in events)
+
+
 def test_empty_machina_home_defaults_to_private_workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(life.config, "get", lambda _key: "")
     monkeypatch.setattr(life.Path, "home", lambda: tmp_path)

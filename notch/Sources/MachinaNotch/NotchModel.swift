@@ -69,6 +69,8 @@ final class NotchModel: ObservableObject {
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
     private var contextTimer: Timer?
+    private var lastReportedContext: [String: String] = [:]
+    private var reportingContext = false
     private var goalsTimer: Timer?
     private var bannerWorkItem: DispatchWorkItem?
     private var knownApprovalIDs: Set<String> = []
@@ -107,12 +109,17 @@ final class NotchModel: ObservableObject {
     }
 
     private func sendContext() {
-        guard connection == "live" else { return }
+        guard connection == "live", !reportingContext else { return }
         let snapshot = ContextSensor.snapshot()
-        guard !snapshot.isEmpty else { return }
-        updateContext(snapshot)
+        guard !snapshot.isEmpty, snapshot["bundle"] != Bundle.main.bundleIdentifier,
+              snapshot != lastReportedContext else { return }
+        if context != snapshot { updateContext(snapshot) }
+        reportingContext = true
         Task { @MainActor in
-            try? await gateway.context(snapshot)
+            defer { reportingContext = false }
+            if (try? await gateway.context(snapshot)) != nil {
+                lastReportedContext = snapshot
+            }
         }
     }
 
