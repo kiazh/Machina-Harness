@@ -186,13 +186,16 @@ export const agentCommand: Command = {
 			case "goal": {
 				const [action, ...restWords] = argWords(rest);
 				if (!action || action === "list") {
-					const result = await host.request<{ goals: Array<{ id: string; title: string; status: string }> }>(
+					const result = await host.request<{ goals: Array<{ id: string; title: string; status: string; worker_status?: string | null }> }>(
 						"resident.goal.list",
 						{},
 					);
 					host.print(
 						result.goals.length
-							? result.goals.map((goal) => `${goal.status.padEnd(8)} ${goal.id.slice(0, 8)}  ${goal.title}`).join("\n")
+							? result.goals.map((goal) => {
+									const attempt = goal.worker_status?.replaceAll("_", " ");
+									return `${goal.status.padEnd(8)} ${goal.id.slice(0, 8)}  ${goal.title}${attempt ? ` · worker ${attempt}` : ""}`;
+								}).join("\n")
 							: "No goals.",
 						"plain",
 					);

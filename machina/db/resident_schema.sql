@@ -230,3 +230,4 @@ ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS observation TEXT;
 ALTER TABLE resident_desktop_actions DROP CONSTRAINT IF EXISTS resident_desktop_actions_outcome_check;
 ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_outcome_check
     CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));
+ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID REFERENCES sessions(id) ON DELETE SET NULL;

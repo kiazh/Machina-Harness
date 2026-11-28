@@ -143,11 +143,28 @@ struct ResidentGoal: Decodable, Identifiable {
     let status: String
     let created_at: String?
     let updated_at: String?
+    var heartbeat_dispatched_at: String? = nil
+    var worker_status: String? = nil
+    var worker_response: String? = nil
+    var worker_session_id: String? = nil
+
+    var attemptLabel: String? {
+        guard status == "active" else { return nil }
+        switch worker_status {
+        case "running": return "Working"
+        case "queued", "pending": return "Queued"
+        case "waiting_approval": return "Waiting for approval"
+        case "complete": return "Worker finished"
+        case "interrupted", "cancelled": return "Interrupted"
+        case "error": return "Worker reported an error"
+        default: return heartbeat_dispatched_at == nil ? "Queued" : "Attempt recorded"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, title, detail, status
         case created_at
-        case updated_at
+        case updated_at, heartbeat_dispatched_at, worker_status, worker_response, worker_session_id
     }
 }
 

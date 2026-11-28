@@ -810,7 +810,7 @@ struct NotchView: View {
                         .lineLimit(2)
                     Spacer(minLength: 4)
                     if let goal = model.currentGoal {
-                        Pill(text: goal.status.capitalized, tint: goalTint(goal.status))
+                        Pill(text: goal.attemptLabel ?? goal.status.capitalized, tint: goalTint(goal.status))
                     }
                 }
                 if let detail = model.currentGoal?.detail, !detail.isEmpty {
@@ -818,6 +818,12 @@ struct NotchView: View {
                         .font(.system(size: 10.5, design: .rounded))
                         .foregroundStyle(Ink.secondary)
                         .lineLimit(2)
+                }
+                if let goal = model.currentGoal, let response = goal.worker_response, !response.isEmpty {
+                    Text(response).font(.system(size: 12)).textSelection(.enabled)
+                    if let sessionID = goal.worker_session_id {
+                        WorkerTranscriptButton(sessionID: sessionID)
+                    }
                 }
             } else {
                 Text("No active goal yet.")

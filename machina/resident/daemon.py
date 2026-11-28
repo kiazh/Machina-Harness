@@ -142,6 +142,12 @@ class ResidentDaemon:
             "the result, and any remaining work. Use the permission broker."
         )
 
+        started: asyncio.Future[uuid.UUID] = asyncio.get_running_loop().create_future()
+
+        def on_started(worker_id: uuid.UUID) -> None:
+            if not started.done():
+                started.set_result(worker_id)
+
         async def run_worker() -> Any:
             from machina.gateway.server import _await_approval_decision
             from machina.permissions.broker import set_approval_handler
@@ -172,13 +178,18 @@ class ResidentDaemon:
                 authority={"max_mode": "ask"},
                 provider_override=provider,
                 model_override=model,
+                on_started=on_started,
             )
 
         worker = asyncio.create_task(run_worker(), name=f"maki-commitment-{goal['id']}")
+        linked = False
         try:
             async with asyncio.timeout(COMMITMENT_TIMEOUT_SECONDS):
                 while True:
                     done, _ = await asyncio.wait({worker}, timeout=COMMITMENT_POLL_SECONDS)
+                    if started.done() and not linked:
+                        await store.link_heartbeat_worker(session.id, goal, started.result())
+                        linked = True
                     if done:
                         result = await worker
                         log_event(

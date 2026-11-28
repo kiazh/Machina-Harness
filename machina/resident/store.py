@@ -804,15 +804,40 @@ async def create_goal(
 
 
 async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    from machina.memory.redaction import redact_secrets
+
     rows = await db.fetch(
-        "SELECT id::text AS id, title, detail, status, budget, created_at, updated_at, "
-        "heartbeat_dispatched_at "
-        "FROM resident_goals WHERE ($1::text IS NULL OR status = $1) "
-        "ORDER BY updated_at DESC LIMIT $2",
+        """
+        SELECT g.id::text AS id, g.title, g.detail, g.status, g.budget, g.created_at, g.updated_at,
+               g.heartbeat_dispatched_at, s.id::text AS worker_session_id,
+               CASE WHEN worker.status IN ('queued','pending','running')
+                          AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= now()) THEN 'interrupted'
+                    WHEN worker.status IN ('queued','pending','running') AND EXISTS (
+                        SELECT 1 FROM permission_approvals a WHERE a.session_id=s.id AND a.status='pending'
+                    ) THEN 'waiting_approval'
+                    ELSE worker.status END AS worker_status,
+               left(worker.response, 1500) AS worker_response
+        FROM resident_goals g
+        LEFT JOIN sessions s ON s.id=g.heartbeat_worker_id
+        LEFT JOIN LATERAL (
+            SELECT m.status,m.response FROM agent_messages m
+            WHERE m.child_session_id=s.id AND m.session_id=s.parent_session_id
+            ORDER BY m.created_at DESC,m.id DESC LIMIT 1
+        ) worker ON TRUE
+        WHERE ($1::text IS NULL OR g.status=$1) ORDER BY g.updated_at DESC LIMIT $2
+        """,
         status,
         max(1, limit),
     )
-    return [dict(row) for row in rows]
+    return [
+        {
+            **dict(row),
+            "worker_response": redact_secrets(row["worker_response"]).text
+            if row["worker_response"]
+            else None,
+        }
+        for row in rows
+    ]
 
 
 async def active_goals(*, limit: int = 5) -> list[dict[str, Any]]:
@@ -829,6 +854,8 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
     result = await db.execute(
         "UPDATE resident_goals SET status = $2, updated_at = now(), "
         "heartbeat_requested = $2 = 'active', "
+        "heartbeat_worker_id = CASE WHEN status <> 'active' AND $2 = 'active' "
+        "THEN NULL ELSE heartbeat_worker_id END, "
         "heartbeat_dispatched_at = CASE WHEN status <> 'active' AND $2 = 'active' "
         "THEN NULL ELSE heartbeat_dispatched_at END WHERE id = $1",
         uid,
@@ -860,6 +887,28 @@ async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
             """
         )
         return dict(row) if row else None
+
+
+async def link_heartbeat_worker(
+    session_id: uuid.UUID, goal: dict[str, Any], worker_id: uuid.UUID
+) -> bool:
+    return bool(
+        await db.fetchval(
+            """
+        UPDATE resident_goals g SET heartbeat_worker_id=$3,updated_at=now()
+        WHERE g.id=$1 AND g.heartbeat_dispatched_at=$2 AND g.status='active'
+          AND g.heartbeat_worker_id IS NULL AND EXISTS (
+            SELECT 1 FROM agent_messages m JOIN sessions s ON s.id=m.child_session_id
+            WHERE m.session_id=$4 AND s.parent_session_id=$4 AND s.id=$3 AND NOT s.is_fork
+          )
+        RETURNING TRUE
+        """,
+            goal["id"],
+            goal["heartbeat_dispatched_at"],
+            worker_id,
+            session_id,
+        )
+    )
 
 
 async def heartbeat_goal_current(session_id: uuid.UUID, goal: dict[str, Any]) -> bool:
