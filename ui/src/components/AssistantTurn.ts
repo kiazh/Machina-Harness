@@ -17,6 +17,14 @@ import { markdownTheme, theme } from "../theme.ts";
 /** Per-frame delta coalescing: one sanitize/Markdown update per animation frame. */
 const STREAM_FLUSH_MS = 16;
 
+interface RenderedAssistant {
+	rows: string[];
+	marker: string;
+	streaming: boolean;
+	firstBody: string | undefined;
+	firstBodyIndex: number;
+}
+
 /**
  * Index after the last byte that can be sanitized without risking a control
  * sequence split across two streamed chunks. An unterminated OSC/APC/CSI/ESC
@@ -101,7 +109,7 @@ export class AssistantTurn implements Component {
 	/** Bumps on every committed append/setText; keys the geometry cache. */
 	private revision = 0;
 	private cachedGeometry: { revision: number; paneWidth: number; geometry: ResponseGeometry } | undefined;
-	private readonly cachedRows = new Map<number, string[]>();
+	private readonly cachedRows = new Map<number, RenderedAssistant>();
 	private readonly activity: ActivitySource | undefined;
 	private streaming = false;
 	private startedAt = 0;
@@ -224,24 +232,33 @@ export class AssistantTurn implements Component {
 	render(width: number): string[] {
 		this.flush();
 		const cached = this.cachedRows.get(width);
-		if (!this.streaming && cached) return cached;
+		if (!this.streaming && cached && !cached.streaming) return cached.rows;
 		const geometry = this.responseGeometry(width);
 		if (geometry.span <= 0) return [...BLOCK_GAP];
-		const rows = this.md.render(geometry.contentWidth);
 		const pad = " ".repeat(geometry.indent);
 		const marker = this.streaming
 			? theme.accent(this.activity?.frame(ICONS.workingFrames, ACTIVITY_INTERVAL_MS, this.startedAt) ?? ICONS.workingFrames[0])
 			: theme.secondary("·");
+		if (cached) {
+			if (cached.marker !== marker && cached.firstBody !== undefined) {
+				// An animation frame repaints one cell without rewrapping the prose.
+				cached.rows = cached.rows.slice();
+				cached.rows[cached.firstBodyIndex] = truncateToWidth(`${pad}${marker} ${cached.firstBody}`, width);
+			}
+			cached.marker = marker;
+			cached.streaming = this.streaming;
+			return cached.rows;
+		}
+		const rows = this.md.render(geometry.contentWidth);
 		const output = [...BLOCK_GAP];
 		const label = this.label && this.label !== "assistant" ? theme.secondary(this.label) : "";
 		if (label) output.push(truncateToWidth(`${pad}${label}`, width));
+		const firstBodyIndex = output.length;
 		rows.forEach((line, index) => {
 			output.push(truncateToWidth(`${pad}${index === 0 ? marker : " "} ${line}`, width));
 		});
-		if (!this.streaming) {
-			if (this.cachedRows.size >= 4) this.cachedRows.clear();
-			this.cachedRows.set(width, output);
-		}
+		if (this.cachedRows.size >= 4) this.cachedRows.clear();
+		this.cachedRows.set(width, { rows: output, marker, streaming: this.streaming, firstBody: rows[0], firstBodyIndex });
 		return output;
 	}
 

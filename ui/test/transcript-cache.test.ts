@@ -49,6 +49,24 @@ test("streamed deltas keep a split escape tail out of the visible text", () => {
 	assert.equal(turn.getText(), "visible \x1b]0;hostile-title\x07 tail", "raw text is preserved verbatim");
 });
 
+test("a streaming marker reuses the rendered prose between content changes", () => {
+	let phase = 0;
+	const turn = new AssistantTurn("First paragraph.\n\nSecond paragraph.", {
+		frame: (frames) => frames[phase] ?? "",
+	});
+	turn.setStreaming(true);
+	const before = turn.render(80);
+	assert.equal(turn.render(80), before);
+	phase = 1;
+	const animated = turn.render(80);
+	assert.equal(animated.filter((line, index) => line !== before[index]).length, 1);
+	assert.match(plain(turn), /Second paragraph/);
+	turn.append("\n\nMore arrives.");
+	assert.match(plain(turn), /More arrives/);
+	turn.setStreaming(false);
+	assert.notDeepEqual(turn.render(80), animated);
+});
+
 test("coalesced deltas and the final canonical text never lose or duplicate content", () => {
 	const turn = new AssistantTurn("");
 	turn.append("one ");
