@@ -915,6 +915,8 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
         "heartbeat_requested = $2 = 'active', "
         "heartbeat_worker_id = CASE WHEN status <> 'active' AND $2 = 'active' "
         "THEN NULL ELSE heartbeat_worker_id END, "
+        "heartbeat_admission_deadline = CASE WHEN status <> 'active' AND $2 = 'active' "
+        "THEN NULL ELSE heartbeat_admission_deadline END, "
         "heartbeat_dispatched_at = CASE WHEN status <> 'active' AND $2 = 'active' "
         "THEN NULL ELSE heartbeat_dispatched_at END WHERE id = $1",
         uid,
@@ -924,7 +926,7 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
 
 
 async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
-    """Spend one dispatch attempt for the next explicitly activated commitment."""
+    """Reserve an active commitment before its worker is allowed to run."""
     async with db.acquire() as conn, conn.transaction():
         enabled = await conn.fetchval(
             "SELECT heartbeat_enabled AND NOT paused FROM resident_profile "
@@ -936,10 +938,12 @@ async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
             return None
         row = await conn.fetchrow(
             """
-            UPDATE resident_goals SET heartbeat_dispatched_at = clock_timestamp()
+            UPDATE resident_goals SET heartbeat_dispatched_at = clock_timestamp(),
+                                      heartbeat_admission_deadline = clock_timestamp() + interval '30 seconds'
             WHERE id = (
                 SELECT id FROM resident_goals
-                WHERE status = 'active' AND heartbeat_requested AND heartbeat_dispatched_at IS NULL
+                WHERE status = 'active' AND heartbeat_requested
+                  AND (heartbeat_dispatched_at IS NULL OR heartbeat_admission_deadline <= clock_timestamp())
                 ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             RETURNING id, title, detail, heartbeat_dispatched_at
@@ -951,23 +955,33 @@ async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
 async def link_heartbeat_worker(
     session_id: uuid.UUID, goal: dict[str, Any], worker_id: uuid.UUID
 ) -> bool:
-    return bool(
-        await db.fetchval(
+    async with db.acquire() as conn, conn.transaction():
+        enabled = await conn.fetchval(
+            "SELECT heartbeat_enabled AND NOT paused FROM resident_profile "
+            "WHERE profile_key = $1 AND session_id = $2 FOR SHARE",
+            DEFAULT_PROFILE_KEY,
+            session_id,
+        )
+        if not enabled:
+            return False
+        admitted = await conn.fetchval(
             """
-        UPDATE resident_goals g SET heartbeat_worker_id=$3,updated_at=now()
-        WHERE g.id=$1 AND g.heartbeat_dispatched_at=$2 AND g.status='active'
-          AND g.heartbeat_worker_id IS NULL AND EXISTS (
-            SELECT 1 FROM agent_messages m JOIN sessions s ON s.id=m.child_session_id
-            WHERE m.session_id=$4 AND s.parent_session_id=$4 AND s.id=$3 AND NOT s.is_fork
-          )
-        RETURNING TRUE
-        """,
+            UPDATE resident_goals g
+            SET heartbeat_worker_id=$3, heartbeat_admission_deadline=NULL, updated_at=now()
+            WHERE g.id=$1 AND g.heartbeat_dispatched_at=$2 AND g.status='active'
+              AND g.heartbeat_admission_deadline > clock_timestamp()
+              AND g.heartbeat_worker_id IS NULL AND EXISTS (
+                SELECT 1 FROM agent_messages m JOIN sessions s ON s.id=m.child_session_id
+                WHERE m.session_id=$4 AND s.parent_session_id=$4 AND s.id=$3 AND NOT s.is_fork
+              )
+            RETURNING TRUE
+            """,
             goal["id"],
             goal["heartbeat_dispatched_at"],
             worker_id,
             session_id,
         )
-    )
+        return bool(admitted)
 
 
 async def heartbeat_goal_current(session_id: uuid.UUID, goal: dict[str, Any]) -> bool:

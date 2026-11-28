@@ -12,8 +12,9 @@ from machina.core.orchestrator import Orchestrator, child_observer
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("pause", [False, True])
-async def test_gateway_observer_receives_live_child_and_settlement(monkeypatch, pause):
+@pytest.mark.parametrize("outcome", ["complete", "waiting_approval", "rejected_admission"])
+async def test_gateway_observer_receives_live_child_and_settlement(monkeypatch, outcome):
+    pause = outcome == "waiting_approval"
     child = Session(id=uuid4(), agent_id="coder")
     monkeypatch.setattr(
         module.agent_registry, "get", AsyncMock(return_value=AgentDef(name="coder"))
@@ -29,12 +30,21 @@ async def test_gateway_observer_receives_live_child_and_settlement(monkeypatch, 
         "machina.core.usage.usage_store.summary",
         AsyncMock(return_value={"session": {"chargedTokens": 4}}),
     )
+    admitted = False
+
+    async def admit(session_id):
+        nonlocal admitted
+        assert session_id == child.id
+        if outcome == "rejected_admission":
+            raise RuntimeError("Commitment is no longer current")
+        admitted = True
 
     class ChildAgent:
         async def run(self, *_args, **_kwargs):
             raise AssertionError("observed child must use the streaming path")
 
         async def run_stream(self, *_args, **_kwargs):
+            assert admitted
             yield StreamEvent(type="text", content="Found a file.")
             yield StreamEvent(
                 type="done",
@@ -54,10 +64,15 @@ async def test_gateway_observer_receives_live_child_and_settlement(monkeypatch, 
         lambda session_id, phase, value: seen.append((session_id, phase, value))
     )
     try:
-        result = await orchestration.delegate("coder", "find the file")
+        result = await orchestration.delegate("coder", "find the file", on_started=admit)
     finally:
         child_observer.reset(token)
-    assert result.status == ("waiting_approval" if pause else "complete")
+    if outcome == "rejected_admission":
+        assert not admitted and seen == []
+        assert result.status == "error"
+        assert "Commitment is no longer current" in result.response
+        return
+    assert result.status == outcome
     assert [phase for _, phase, _ in seen] == [
         "start",
         "text",

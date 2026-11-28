@@ -49,3 +49,47 @@ async def test_commitment_progress_survives_worker_completion_and_retry(
     assert not await store.link_heartbeat_worker(parent, first, worker)
     row = (await store.list_goals())[0]
     assert row["worker_status"] is None and row["heartbeat_dispatched_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_commitment_recovers_only_before_worker_admission(disposable_postgres, monkeypatch):
+    import uuid
+
+    database = disposable_postgres
+    monkeypatch.setattr(store, "db", database)
+    parent = await database.fetchval("INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id")
+    await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
+    legacy = await store.create_goal("Legacy dispatch may have executed")
+    await database.execute(
+        "UPDATE resident_goals SET heartbeat_dispatched_at=now()-interval '1 day' WHERE id=$1",
+        uuid.UUID(legacy["id"]),
+    )
+    goal = await store.create_goal("Recover an interruption before work")
+    first = await store.claim_heartbeat_goal(parent)
+    assert str(first["id"]) == goal["id"]
+    assert await store.claim_heartbeat_goal(parent) is None
+
+    worker = await database.fetchval(
+        "INSERT INTO sessions(agent_id,parent_session_id) VALUES ('harness',$1) RETURNING id",
+        parent,
+    )
+    await database.execute(
+        "INSERT INTO agent_messages(session_id,child_session_id,from_agent,to_agent,task,status) "
+        "VALUES ($1,$2,'harness','harness','fixture assignment','pending')",
+        parent,
+        worker,
+    )
+    await database.execute(
+        "UPDATE resident_goals SET heartbeat_admission_deadline=now()-interval '1 second' WHERE id=$1",
+        first["id"],
+    )
+    assert not await store.link_heartbeat_worker(parent, first, worker)
+    recovered = await store.claim_heartbeat_goal(parent)
+    assert recovered["id"] == first["id"]
+    assert recovered["heartbeat_dispatched_at"] != first["heartbeat_dispatched_at"]
+    assert not await store.link_heartbeat_worker(parent, first, worker)
+    await store.update_profile(paused=True)
+    assert not await store.link_heartbeat_worker(parent, recovered, worker)
+    await store.update_profile(paused=False)
+    assert await store.link_heartbeat_worker(parent, recovered, worker)
+    assert await store.claim_heartbeat_goal(parent) is None

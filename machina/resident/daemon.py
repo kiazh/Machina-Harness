@@ -144,15 +144,14 @@ class ResidentDaemon:
         )
 
         loop = asyncio.get_running_loop()
-        started: asyncio.Future[uuid.UUID] = loop.create_future()
         compute_started = monotonic()
         review_count = 0
         review_started = 0.0
         reviewed_seconds = 0.0
 
-        def on_started(worker_id: uuid.UUID) -> None:
-            if not started.done():
-                started.set_result(worker_id)
+        async def on_started(worker_id: uuid.UUID) -> None:
+            if not await store.link_heartbeat_worker(session.id, goal, worker_id):
+                raise RuntimeError("Commitment admission expired or was cancelled before execution")
 
         async def run_worker() -> Any:
             from machina.gateway.server import _await_approval_decision
@@ -195,13 +194,9 @@ class ResidentDaemon:
             )
 
         worker = asyncio.create_task(run_worker(), name=f"maki-commitment-{goal['id']}")
-        linked = False
         try:
             while True:
                 done, _ = await asyncio.wait({worker}, timeout=COMMITMENT_POLL_SECONDS)
-                if started.done() and not linked:
-                    await store.link_heartbeat_worker(session.id, goal, started.result())
-                    linked = True
                 if done:
                     result = await worker
                     log_event(

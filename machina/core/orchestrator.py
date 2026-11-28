@@ -14,7 +14,7 @@ import os
 import stat
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -300,7 +300,7 @@ class Orchestrator:
         expected_output: str | None = None,
         expected_artifact_path: str | None = None,
         resume_session_id: uuid.UUID | None = None,
-        on_started: Callable[[uuid.UUID], None] | None = None,
+        on_started: Callable[[uuid.UUID], Awaitable[None] | None] | None = None,
         provider_override: str | None = None,
         model_override: str | None = None,
         images: list[dict[str, str]] | None = None,
@@ -600,7 +600,9 @@ class Orchestrator:
 
                 owner_task.add_done_callback(forget)
             if on_started is not None:
-                on_started(child.id)
+                admission = on_started(child.id)
+                if admission is not None:
+                    await admission
             nested_delegation = delegation_depth.get() > 0
             depth_token = delegation_depth.set(_hop_count)
             authority_token = parent_authority_var.set(child_authority)

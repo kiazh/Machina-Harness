@@ -2,13 +2,20 @@
 
 ### Requirement: Resident commitments use a worker
 
-The heartbeat SHALL dispatch an explicitly activated goal through the existing Machina worker runtime with brokered authorization and one attempt per activation.
+The heartbeat SHALL dispatch an explicitly activated goal through the existing Machina worker runtime with brokered authorization and at most one admitted worker per activation.
+
+#### Scenario: A restart interrupts dispatch before the worker is admitted
+
+- **WHEN** a scheduled commitment is reserved and its gateway exits before linking a worker
+- **THEN** another heartbeat can reserve the commitment after the admission window expires
+- **AND** an expired reservation cannot start a worker
+- **AND** an already admitted worker is never replayed automatically
 
 #### Scenario: Two gateways observe the same goal
 
 - **WHEN** two gateways try to dispatch an active goal
 - **THEN** at most one worker is started for that activation
-- **AND** a later heartbeat does not replay the activation after a restart
+- **AND** a later heartbeat preserves a linked worker after a restart
 
 #### Scenario: The operator pauses a commitment
 

@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS resident_goals (
 );
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_requested BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_dispatched_at TIMESTAMPTZ;
+ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_admission_deadline TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS resident_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
