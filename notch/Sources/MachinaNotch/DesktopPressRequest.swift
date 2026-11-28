@@ -7,6 +7,7 @@ extension DesktopPressRequest {
         guard !DesktopInput.delivering else { return }
         DesktopInput.delivering = true
         defer { DesktopInput.delivering = false }
+        let logger = Logger(subsystem: "com.machina.notch", category: "DesktopControl")
         if let sequence = requests.first(where: { $0.steps != nil }), let steps = sequence.steps {
             do {
                 guard let token = try await gateway.claimDesktopPress(sequence.id) else { return }
@@ -17,8 +18,8 @@ extension DesktopPressRequest {
                     sequence.id, token: token, outcome: result.outcome,
                     stepsDone: result.count, observation: result.observation
                 )
+                logger.info("Desktop sequence receipt \(sequence.id, privacy: .public) outcome \(result.outcome, privacy: .public), steps \(result.count)")
             } catch {
-                let logger = Logger(subsystem: "com.machina.notch", category: "DesktopControl")
                 logger.warning("Desktop sequence receipt \(sequence.id, privacy: .public) did not complete")
             }
             return
@@ -31,12 +32,13 @@ extension DesktopPressRequest {
         let current = canPress ? try? FocusedControl.capture(in: app) : nil
         guard let request = candidates.first(where: { !canPress || $0.label == current?.label }) else { return }
 
-        let logger = Logger(subsystem: "com.machina.notch", category: "DesktopControl")
         let started = ProcessInfo.processInfo.systemUptime
         do {
             guard let token = try await gateway.claimDesktopPress(request.id) else { return }
             let outcome: String
-            if !FocusedControl.isAuthorized {
+            if try await !gateway.desktopActionIsActive(request.id, token: token) {
+                outcome = "changed"
+            } else if !FocusedControl.isAuthorized {
                 outcome = "permission"
             } else if ProcessInfo.processInfo.systemUptime - started >= 2 {
                 outcome = "changed"
