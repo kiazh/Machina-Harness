@@ -364,14 +364,14 @@ export class SessionController {
 			if (this.host.current()?.id !== sessionId || this.host.turnSession.isInFlight(sessionId)) return;
 			const local = this.host.turnSession.queuedSteering(sessionId)[0];
 			const remote = result.items[0];
-			if (local !== undefined) {
-				await this.host.submitTurn(local);
-				accepted = true;
-				this.host.turnSession.shiftSteering(sessionId);
-			} else if (remote) {
+			if (remote) {
 				await this.host.submitTurn(remote.text, [], remote.id);
 				accepted = true;
 				this.host.activity.setQueue(sessionId, this.host.activity.queue(sessionId).filter((item) => item.id !== remote.id));
+			} else if (local !== undefined) {
+				await this.host.submitTurn(local);
+				accepted = true;
+				this.host.turnSession.shiftSteering(sessionId);
 			}
 			while (this.host.turnSession.isInFlight(sessionId) && this.host.turnSession.queuedSteering(sessionId).length > 0) {
 				const head = this.host.turnSession.queuedSteering(sessionId)[0]!;

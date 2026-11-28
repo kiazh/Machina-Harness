@@ -1056,6 +1056,26 @@ test("a fast delivery event cannot be overwritten by the queue RPC snapshot", as
 	await app.exit();
 });
 
+test("an older gateway follow-up goes before a newer local fallback", async () => {
+	const { app, client } = makeApp(SESSION_A);
+	await app.start();
+	await app.submitTurn("work");
+	client.emit(ev({ type: "message.start" }));
+	const earlier = { id: "earlier", text: "use the earlier follow-up" };
+	client.responses.set("prompt.steering", { items: [earlier] });
+	client.emit(ev({ type: "steering.update", items: [earlier], delivered: [] }));
+	client.responses.set("prompt.steer", { queued: false });
+	await (app as unknown as { submit(text: string): Promise<void> }).submit("later local fallback");
+	client.emit(ev({ type: "message.complete", text: "done", tokens: 0, iterations: 1, toolCalls: 0, cancelled: false }));
+
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const calls = client.requests.filter((request) => request.method === "prompt.submit");
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1]?.params.steeringId, earlier.id);
+	assert.equal(calls[1]?.params.text, earlier.text);
+	await app.exit();
+});
+
 test("a failed follow-up read leaves queued steering available for retry", async () => {
 	const { app, client } = makeApp(SESSION_A);
 	await app.start();
