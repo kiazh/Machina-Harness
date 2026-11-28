@@ -292,6 +292,7 @@ struct ResidentStatus: Decodable {
     let profile: ResidentProfile
     let sessionId: String
     let pendingApprovals: Int
+    var approvalCards: [ResidentApproval]? = nil
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
@@ -479,8 +480,8 @@ struct GatewayClient {
         return response.revoked
     }
 
-    func status() async throws -> ResidentStatus {
-        try await call("resident.status")
+    func status(includeApprovals: Bool = false) async throws -> ResidentStatus {
+        try await call("resident.status", params: includeApprovals ? ["includeApprovals": true] : [:])
     }
 
     func goals(status: String? = nil) async throws -> [ResidentGoal] {

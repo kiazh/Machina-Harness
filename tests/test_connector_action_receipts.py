@@ -232,9 +232,12 @@ async def test_claimed_connector_approval_respects_resident_revocation(
 
 @pytest.mark.asyncio
 async def test_review_can_add_one_exact_connector_grant(disposable_postgres, monkeypatch):
+    from types import SimpleNamespace
+
     from machina.connectors.execution import action_scope_target
     from machina.permissions import store as permissions
     from machina.permissions.policy import build_request
+    from machina.resident import runtime
     from machina.resident import store as resident
 
     database = disposable_postgres
@@ -272,6 +275,17 @@ async def test_review_can_add_one_exact_connector_grant(disposable_postgres, mon
     listed = await resident.family_pending_approvals(str(parent))
     assert listed[0]["request_id"] == request.request_id
     assert listed[0]["can_remember_connector"] is True
+
+    async def ensure_session():
+        return await resident.get_profile(), SimpleNamespace(
+            id=parent, model=None, provider=None, execution_mode="ask"
+        )
+
+    monkeypatch.setattr(runtime, "ensure_session", ensure_session)
+    status = await runtime.profile_status(include_approvals=True)
+    assert status["pendingApprovals"] == 1
+    assert status["approvalCards"] == listed
+    assert "approvalCards" not in await runtime.profile_status()
 
     async def approve(digest):
         return await resident.resolve_connector_with_grant(

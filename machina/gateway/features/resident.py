@@ -43,7 +43,10 @@ def _str_list(params: dict[str, Any], key: str) -> list[str] | None:
 async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.status")
     gw.require_db()
-    payload = await resident_runtime.profile_status()
+    if _bool(params, "includeApprovals"):
+        payload = await resident_runtime.profile_status(include_approvals=True)
+    else:
+        payload = await resident_runtime.profile_status()
     from machina.db.connection import db
     from machina.resident import desktop, life, project_handoffs
 

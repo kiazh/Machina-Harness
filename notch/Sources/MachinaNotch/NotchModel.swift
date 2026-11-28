@@ -68,6 +68,8 @@ final class NotchModel: ObservableObject {
     private let gateway = GatewayClient()
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
+    private var refreshing = false
+    private var approvalRevision = 0
     private var contextTimer: Timer?
     private var lastReportedContext: [String: String] = [:]
     private var reportingContext = false
@@ -203,22 +205,26 @@ final class NotchModel: ObservableObject {
     }
 
     func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        let revision = approvalRevision
         Task { @MainActor in
+            defer { refreshing = false }
             do {
-                let status = try await gateway.status()
-                let residentApprovals = try await gateway.approvals()
-                var approvals = residentApprovals
-
-                // `approvals.list` carries the reviewable proposal and content
-                // preview; `resident.approval.list` is the canonical list.
-                // Merge by request id so richer cards render when available.
-                if let rich = try? await gateway.richApprovals(sessionId: status.sessionId) {
-                    let byRequest = Dictionary(uniqueKeysWithValues: rich.map { ($0.request_id, $0) })
-                    approvals = residentApprovals.map { byRequest[$0.request_id] ?? $0 }
-                    for extra in rich where !approvals.contains(where: { $0.request_id == extra.request_id }) {
-                        approvals.append(extra)
+                let status = try await gateway.status(includeApprovals: true)
+                var fetched = status.approvalCards
+                if fetched == nil {
+                    let residentApprovals = try await gateway.approvals()
+                    if let rich = try? await gateway.richApprovals(sessionId: status.sessionId) {
+                        let byRequest = Dictionary(uniqueKeysWithValues: rich.map { ($0.request_id, $0) })
+                        let known = Set(residentApprovals.map(\.request_id))
+                        fetched = residentApprovals.map { byRequest[$0.request_id] ?? $0 }
+                            + rich.filter { !known.contains($0.request_id) }
+                    } else {
+                        fetched = residentApprovals
                     }
                 }
+                let approvals = approvalRevision == revision ? fetched ?? [] : self.approvals
 
                 let previousCount = self.approvals.count
                 let previousIDs = self.knownApprovalIDs
@@ -470,6 +476,7 @@ final class NotchModel: ObservableObject {
                     verdict: verdict,
                     connectorDigest: rememberConnector ? approval.digest : nil
                 )
+                approvalRevision += 1
                 approvals.removeAll { $0.id == approval.id }
                 knownApprovalIDs.remove(approval.request_id)
                 mascot = approvals.isEmpty

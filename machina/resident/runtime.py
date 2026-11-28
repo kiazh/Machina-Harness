@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from contextvars import ContextVar, Token
@@ -244,11 +245,14 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
         return profile, session
 
 
-async def profile_status() -> dict[str, Any]:
+async def profile_status(*, include_approvals: bool = False) -> dict[str, Any]:
     profile, session = await ensure_session()
-    approvals = await store.pending_approvals(session_id=str(session.id))
-    grants = await store.list_grants()
-    memory = await store.core_memory_rows()
+    list_approvals = store.family_pending_approvals if include_approvals else store.pending_approvals
+    approvals, grants, memory = await asyncio.gather(
+        list_approvals(session_id=str(session.id)),
+        store.list_grants(),
+        store.core_memory_rows(),
+    )
     return {
         "profile": {
             "key": profile.get("profile_key"),
@@ -264,6 +268,7 @@ async def profile_status() -> dict[str, Any]:
         "provider": session.provider,
         "executionMode": session.execution_mode,
         "pendingApprovals": len(approvals),
+        **({"approvalCards": approvals} if include_approvals else {}),
         "grants": [store.grant_view(grant) for grant in grants],
         "coreMemoryCount": len(memory),
     }
