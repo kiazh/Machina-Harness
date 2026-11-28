@@ -88,7 +88,8 @@ async def dispatch_due(
                 h.checks=0 OR s.claim_owner IS NULL OR s.claim_expires_at <= clock_timestamp()
                 OR EXISTS (
                     SELECT 1 FROM permission_approvals a JOIN sessions c ON c.id=a.session_id
-                    WHERE (c.id=s.id OR c.parent_session_id=s.id) AND a.status='pending'
+                    WHERE NOT c.is_fork AND a.status='pending'
+                      AND (c.id=s.id OR c.parent_session_id=s.id OR s.id=ANY(c.ancestor_session_ids))
                 )
               )
             ORDER BY h.next_check_at,h.project_session_id LIMIT 1 FOR UPDATE OF h SKIP LOCKED
@@ -220,11 +221,13 @@ async def finish(resident: uuid.UUID, binding: Binding, status: str, summary: st
           AND h.status='active' AND p.session_id=$4 AND NOT p.paused AND g.id=h.grant_id AND {_LIVE_GRANT}
           AND ($5<>'completed' OR (
             NOT EXISTS (
-                SELECT 1 FROM sessions s WHERE (s.id=$1 OR s.parent_session_id=$1)
+                SELECT 1 FROM sessions s WHERE NOT s.is_fork
+                    AND (s.id=$1 OR s.parent_session_id=$1 OR $1=ANY(s.ancestor_session_ids))
                     AND s.claim_owner IS NOT NULL AND s.claim_expires_at > clock_timestamp()
             ) AND NOT EXISTS (
                 SELECT 1 FROM permission_approvals a JOIN sessions s ON s.id=a.session_id
-                WHERE (s.id=$1 OR s.parent_session_id=$1) AND a.status='pending'
+                WHERE NOT s.is_fork AND a.status='pending'
+                  AND (s.id=$1 OR s.parent_session_id=$1 OR $1=ANY(s.ancestor_session_ids))
             )
           ))
         RETURNING TRUE

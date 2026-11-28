@@ -303,6 +303,26 @@ async def test_handoff_due_checks_resume_once_and_stop_after_checkpoint(
     assert params["sessionId"] == str(maki)
     assert str(project) in params["text"] and "Finish the coding task" in params["text"]
     assert binding is not None
+    child = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id,parent_session_id) VALUES ('harness',$1) RETURNING id",
+        project,
+    )
+    nested = await disposable_postgres.fetchval(
+        """INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids)
+           VALUES ('harness',$1,ARRAY[$1,$2]::uuid[]) RETURNING id""",
+        child,
+        project,
+    )
+    await disposable_postgres.execute(
+        """INSERT INTO permission_approvals
+               (request_id,session_id,agent_id,principal,operation,target,digest)
+           VALUES ('nested-review',$1,'harness','tui','process.exec','','digest')""",
+        nested,
+    )
+    assert not await project_handoffs.finish(maki, binding, "completed", "Tests passed")
+    await disposable_postgres.execute(
+        "UPDATE permission_approvals SET status='denied' WHERE request_id='nested-review'"
+    )
     assert await project_handoffs.finish(maki, binding, "completed", "Tests passed")
 
     await disposable_postgres.execute("UPDATE resident_project_handoffs SET next_check_at = now()")

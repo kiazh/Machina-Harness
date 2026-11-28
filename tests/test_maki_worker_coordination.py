@@ -127,6 +127,12 @@ async def test_worker_receipts_and_approvals_belong_to_resident_family(
         "INSERT INTO sessions (agent_id, parent_session_id) VALUES ('coder', $1) RETURNING id",
         parent,
     )
+    nested = await disposable_postgres.fetchval(
+        """INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids)
+           VALUES ('coder',$1,ARRAY[$1,$2]::uuid[]) RETURNING id""",
+        owned,
+        parent,
+    )
     await disposable_postgres.execute(
         """INSERT INTO agent_messages
            (session_id, from_agent, to_agent, task, status, child_session_id, response)
@@ -134,14 +140,23 @@ async def test_worker_receipts_and_approvals_belong_to_resident_family(
         parent,
         owned,
     )
-    for session in (owned, stray):
+    await disposable_postgres.execute(
+        """INSERT INTO agent_messages
+           (session_id, from_agent, to_agent, task, status, child_session_id, response)
+           VALUES ($1, 'coder', 'coder', 'check nested fixture', 'complete', $2, 'nested verified')""",
+        owned,
+        nested,
+    )
+    for session in (owned, stray, nested):
         request = build_request(operation="file.write", agent_id="coder", session_id=str(session))
         await permissions.create_approval(request, "tui")
     assert await store.is_owned_worker(str(parent), str(owned))
     assert not await store.is_owned_worker(str(parent), str(stray))
-    assert [row["response"] for row in await store.worker_history(str(parent))] == [
-        "fixture verified"
-    ]
-    assert [row["session_id"] for row in await store.family_pending_approvals(str(parent))] == [
-        str(owned)
-    ]
+    assert {row["response"] for row in await store.worker_history(str(parent))} == {
+        "fixture verified",
+        "nested verified",
+    }
+    assert {row["session_id"] for row in await store.family_pending_approvals(str(parent))} == {
+        str(owned),
+        str(nested),
+    }

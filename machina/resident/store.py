@@ -583,7 +583,10 @@ async def worker_history(session_id: str) -> list[dict[str, Any]]:
                   left(m.response, 8000) AS response
            FROM agent_messages m
            LEFT JOIN sessions s ON s.id = m.child_session_id
-           WHERE m.session_id = $1 AND m.child_session_id IS NOT NULL
+           WHERE m.child_session_id IS NOT NULL AND (m.session_id = $1 OR (
+               $1 = ANY(s.ancestor_session_ids) AND m.session_id = s.parent_session_id
+               AND NOT s.is_fork
+           ))
            ORDER BY m.created_at DESC, m.id DESC LIMIT 24""",
         uuid.UUID(session_id),
     )
@@ -651,7 +654,8 @@ async def family_pending_approvals(session_id: str) -> list[dict[str, Any]]:
         """SELECT DISTINCT s.id::text AS id
            FROM sessions s JOIN agent_messages m ON m.child_session_id = s.id
            JOIN permission_approvals p ON p.session_id = s.id
-           WHERE s.parent_session_id = $1 AND m.session_id = $1 AND NOT s.is_fork
+           WHERE (s.parent_session_id = $1 OR $1 = ANY(s.ancestor_session_ids))
+             AND m.session_id = s.parent_session_id AND NOT s.is_fork
              AND p.status = 'pending' LIMIT 24""",
         uuid.UUID(session_id),
     )
