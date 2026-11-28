@@ -294,8 +294,13 @@ async def _db_renew(session_id: uuid.UUID, owner: str, ttl_s: int) -> bool:
     from machina.db.connection import db
 
     result = await db.execute(
-        "UPDATE sessions SET claim_expires_at = now() + ($3 * interval '1 second') "
-        "WHERE id = $1 AND claim_owner = $2 AND claim_expires_at > now()",
+        """
+        WITH locked_claim AS MATERIALIZED (
+            SELECT id, claim_expires_at FROM sessions WHERE id=$1 AND claim_owner=$2 FOR UPDATE
+        )
+        UPDATE sessions SET claim_expires_at=clock_timestamp()+($3 * interval '1 second')
+        WHERE id IN (SELECT id FROM locked_claim WHERE claim_expires_at>clock_timestamp())
+        """,
         session_id,
         owner,
         ttl_s,

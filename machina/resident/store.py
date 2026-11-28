@@ -180,23 +180,31 @@ async def update_profile(
     return dict(row)
 
 
+_FENCE_WORKER_FAMILY = """
+    retired_approvals AS (
+        UPDATE permission_approvals AS approval SET status='cancelled', resolved_at=clock_timestamp()
+        FROM family WHERE approval.session_id=family.id
+          AND approval.status IN ('pending','approved') AND NOT approval.consumed
+    ), fenced_workers AS (
+        UPDATE sessions AS worker SET claim_expires_at=clock_timestamp()
+        FROM family WHERE worker.id=family.id AND worker.claim_kind='turn'
+          AND worker.claim_owner IS NOT NULL AND worker.claim_expires_at>clock_timestamp()
+        RETURNING worker.id
+    )
+"""
+
+
 async def fence_resident_workers(session_id: uuid.UUID) -> list[uuid.UUID]:
     """Expire descendant turns and retire their unspent approvals."""
     rows = await db.fetch(
-        """WITH family AS (
-               SELECT worker.id FROM sessions AS worker
-               JOIN resident_profile AS profile ON profile.profile_key=$2 AND profile.session_id=$1
-               WHERE NOT worker.is_fork
-                 AND (worker.parent_session_id=$1 OR $1=ANY(worker.ancestor_session_ids))
-           ), retired_approvals AS (
-               UPDATE permission_approvals AS approval SET status='cancelled', resolved_at=now()
-               FROM family WHERE approval.session_id=family.id
-                 AND approval.status IN ('pending','approved') AND NOT approval.consumed
-           )
-           UPDATE sessions AS worker SET claim_expires_at=now()
-           FROM family WHERE worker.id=family.id AND worker.claim_kind='turn'
-             AND worker.claim_owner IS NOT NULL AND worker.claim_expires_at>now()
-           RETURNING worker.id""",
+        """
+        WITH family AS (
+            SELECT worker.id FROM sessions AS worker
+            JOIN resident_profile AS profile ON profile.profile_key=$2 AND profile.session_id=$1
+            WHERE NOT worker.is_fork
+              AND (worker.parent_session_id=$1 OR $1=ANY(worker.ancestor_session_ids))
+        ),
+        """ + _FENCE_WORKER_FAMILY + "SELECT id FROM fenced_workers",
         session_id,
         DEFAULT_PROFILE_KEY,
     )
@@ -1058,19 +1066,28 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
         uid = uuid.UUID(str(goal_id))
     except ValueError:
         return False
-    result = await db.execute(
-        "UPDATE resident_goals SET status = $2, updated_at = now(), "
-        "heartbeat_requested = $2 = 'active', "
-        "heartbeat_worker_id = CASE WHEN status <> 'active' AND $2 = 'active' "
-        "THEN NULL ELSE heartbeat_worker_id END, "
-        "heartbeat_admission_deadline = CASE WHEN status <> 'active' AND $2 = 'active' "
-        "THEN NULL ELSE heartbeat_admission_deadline END, "
-        "heartbeat_dispatched_at = CASE WHEN status <> 'active' AND $2 = 'active' "
-        "THEN NULL ELSE heartbeat_dispatched_at END WHERE id = $1",
+    changed = await db.fetchval(
+        """
+        WITH changed_goal AS (
+            UPDATE resident_goals SET status=$2, updated_at=now(), heartbeat_requested=$2='active',
+                heartbeat_worker_id=CASE WHEN status<>'active' AND $2='active'
+                    THEN NULL ELSE heartbeat_worker_id END,
+                heartbeat_admission_deadline=CASE WHEN status<>'active' AND $2='active'
+                    THEN NULL ELSE heartbeat_admission_deadline END,
+                heartbeat_dispatched_at=CASE WHEN status<>'active' AND $2='active'
+                    THEN NULL ELSE heartbeat_dispatched_at END
+            WHERE id=$1 RETURNING heartbeat_worker_id
+        ), family AS (
+            SELECT worker.id FROM sessions AS worker CROSS JOIN changed_goal AS goal
+            WHERE $2<>'active' AND NOT worker.is_fork
+              AND (worker.id=goal.heartbeat_worker_id OR worker.parent_session_id=goal.heartbeat_worker_id
+                   OR goal.heartbeat_worker_id=ANY(worker.ancestor_session_ids))
+        ),
+        """ + _FENCE_WORKER_FAMILY + "SELECT EXISTS (SELECT 1 FROM changed_goal)",
         uid,
         status,
     )
-    return result.endswith(" 1")
+    return bool(changed)
 
 
 async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:

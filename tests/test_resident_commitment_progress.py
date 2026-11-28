@@ -52,6 +52,65 @@ async def test_commitment_progress_survives_worker_completion_and_retry(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["paused", "done", "cancelled"])
+async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
+    disposable_postgres, monkeypatch, status
+):
+    database = disposable_postgres
+    monkeypatch.setattr(store, "db", database)
+    parent = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
+    goal = await store.create_goal("Test the worker cancellation")
+    claim = await store.claim_heartbeat_goal(parent)
+
+    async def worker_for(root, ancestors):
+        return await database.fetchval(
+            """
+            INSERT INTO sessions
+                (agent_id,parent_session_id,ancestor_session_ids,claim_owner,claim_kind,claim_expires_at)
+            VALUES ('harness',$1,$2,'worker','turn',clock_timestamp()+interval '2 minutes')
+            RETURNING id
+            """,
+            root, ancestors,
+        )
+
+    lead = await worker_for(parent, [parent])
+    child = await worker_for(lead, [parent, lead])
+    sibling = await worker_for(parent, [parent])
+    await database.execute(
+        """
+        INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status)
+        VALUES ($1,$2,'harness','harness','fixture','running')
+        """,
+        parent, lead,
+    )
+    assert await store.link_heartbeat_worker(parent, claim, lead)
+
+    for request, worker in (("lead", lead), ("child", child), ("sibling", sibling)):
+        await database.execute(
+            """
+            INSERT INTO permission_approvals
+                (request_id,session_id,agent_id,principal,operation,target,digest,status)
+            VALUES ($1,$2,'harness','notch','file.write','','fixture','pending')
+            """,
+            request, worker,
+        )
+    assert await store.set_goal_status(goal["id"], status)
+    assert not await store.heartbeat_goal_current(parent, claim)
+    assert await database.fetchval(
+        "SELECT array_agg(id) FROM sessions WHERE id=ANY($1) AND claim_expires_at>clock_timestamp()",
+        [lead, child, sibling],
+    ) == [sibling]
+    approvals = await database.fetch("SELECT request_id,status FROM permission_approvals ORDER BY request_id")
+    assert {row["request_id"]: row["status"] for row in approvals} == {
+        "lead": "cancelled", "child": "cancelled", "sibling": "pending",
+    }
+    assert not (await store.get_profile())["paused"]
+    row = (await store.list_goals())[0]
+    assert row["status"] == status and row["worker_status"] == "interrupted"
+
+
+@pytest.mark.asyncio
 async def test_commitment_recovers_only_before_worker_admission(disposable_postgres, monkeypatch):
     import uuid
 
