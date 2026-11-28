@@ -33,6 +33,8 @@ final class NotchModel: ObservableObject {
     @Published var turnStartedAt: Date?
     @Published var lastTurnDuration: TimeInterval?
     @Published var banner: NotchBanner?
+    @Published private(set) var activityNoticesEnabled = false
+    @Published private(set) var activityNoticesDenied = false
     @Published var goals: [ResidentGoal] = []
     @Published var batches: [ResidentBatch] = []
     @Published var context: [String: String] = [:]
@@ -64,6 +66,7 @@ final class NotchModel: ObservableObject {
     }
 
     private let gateway = GatewayClient()
+    private let activityNotices = ActivityNotices()
     private var timer: Timer?
     private var contextTimer: Timer?
     private var goalsTimer: Timer?
@@ -210,6 +213,17 @@ final class NotchModel: ObservableObject {
                 let wasFirstLoad = !self.hasLoadedApprovals
 
                 self.status = status
+                if self.activityNoticesEnabled != self.activityNotices.enabled {
+                    self.activityNoticesEnabled = self.activityNotices.enabled
+                }
+                let workerNotices = (status.workers ?? []).filter { $0.status == "complete" }
+                    .map { "worker:\($0.id)" }
+                let projectNotices = (status.life?.recent ?? []).compactMap { activity -> String? in
+                    guard activity.status == "completed", activity.artifact != nil,
+                          let id = activity.id else { return nil }
+                    return "personal:\(id)"
+                }
+                self.activityNotices.observe(workerNotices + projectNotices)
                 self.approvals = approvals
                 self.connection = "live"
                 self.mascot = listening
@@ -247,6 +261,22 @@ final class NotchModel: ObservableObject {
     }
 
     // MARK: - Turns
+
+    func toggleActivityNotices() {
+        if activityNoticesDenied && !activityNoticesEnabled {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                NSWorkspace.shared.open(url)
+            }
+            activityNoticesDenied = false
+            return
+        }
+        Task { @MainActor in
+            let turnOn = !activityNoticesEnabled
+            activityNoticesEnabled = await activityNotices.setEnabled(turnOn)
+            activityNoticesDenied = turnOn && !activityNoticesEnabled
+        }
+    }
+
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)

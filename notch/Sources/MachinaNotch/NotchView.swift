@@ -102,6 +102,9 @@ struct NotchView: View {
     @State private var morphToken = UUID()
     @State private var recordingStartedAt: Date?
     @State private var tab: DashboardTab = .now
+    @AppStorage(ActivityNotices.quietKey) private var quietHours = true
+    @AppStorage(ActivityNotices.quietStartKey) private var quietFrom = 22
+    @AppStorage(ActivityNotices.quietEndKey) private var quietUntil = 8
 
     private var metrics: IslandMetrics { model.metrics }
     private var agent: MakiAgent { model.makiAgent }
@@ -687,6 +690,36 @@ struct NotchView: View {
             approvalsSection
             screenContextCard
             activityCard
+            notificationSettings
+        }
+    }
+
+    private var notificationSettings: some View {
+        DisclosureGroup("Activity notifications") {
+            VStack(alignment: .leading, spacing: 6) {
+                Button(model.activityNoticesEnabled ? "Turn off"
+                    : model.activityNoticesDenied ? "Open Settings" : "Turn on") {
+                    model.toggleActivityNotices()
+                }
+                if model.activityNoticesEnabled {
+                    Toggle("Quiet hours", isOn: $quietHours)
+                    if quietHours {
+                        HStack {
+                            Picker("From", selection: $quietFrom) {
+                                ForEach(0..<24, id: \.self) { hour in
+                                    Text(String(format: "%02d:00", hour)).tag(hour)
+                                }
+                            }
+                            Picker("Until", selection: $quietUntil) {
+                                ForEach(0..<24, id: \.self) { hour in
+                                    Text(String(format: "%02d:00", hour)).tag(hour)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 6)
         }
     }
 

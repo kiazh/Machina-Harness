@@ -163,6 +163,41 @@ struct ResidentStatus: Decodable {
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
     var handoffs: [ResidentHandoff]? = nil
+    var workers: [ResidentWorker]? = nil
+    var life: ResidentLife? = nil
+}
+
+struct ResidentWorker: Decodable, Identifiable {
+    let id: String
+    let agent: String
+    let task: String
+    let status: String
+    let response: String?
+}
+
+struct ResidentLife: Decodable {
+    struct Project: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let interest: String
+        let status: String
+        let observation: String?
+    }
+
+    struct Activity: Decodable {
+        let id: String?
+        let status: String
+        let artifact: String?
+        let observation: String
+    }
+
+    let enabled: Bool
+    let authorized: Bool?
+    let state: String
+    let intervalSeconds: Int?
+    let reason: String?
+    let projects: [Project]
+    let recent: [Activity]
 }
 
 struct ResidentHandoff: Decodable, Identifiable {
