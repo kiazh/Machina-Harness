@@ -176,3 +176,52 @@ async def test_reviewed_worker_tool_round_trips_through_local_rpc(worker_session
         desktop.worker_turn.reset(owner_token)
         agents.current_session_id.reset(session_token)
         agents.current_agent_id.reset(agent_token)
+
+
+def test_desktop_sequence_binds_every_input_to_one_review():
+    from machina.core.exceptions import ToolError
+    from machina.permissions.tools import action_for_tool
+
+    name = "resident_desktop_run"
+    steps = [
+        {"action": "open"},
+        {"action": "key", "key": "cmd+l"},
+        {"action": "type", "text": "youtube"},
+        {"action": "key", "key": "return"},
+    ]
+    params = {"bundle": "com.google.Chrome", "steps": steps}
+    req = build_request(**action_for_tool(name, params), tool=name, mode="full")
+    assert decide(req).verdict == "pending"
+    assert "youtube" in req.content_preview and "com.google.Chrome" in req.content_preview
+    changed = {**params, "steps": [*steps, {"action": "click", "x": 200, "y": 320}]}
+    assert (
+        build_request(**action_for_tool(name, changed), tool=name, mode="full").digest != req.digest
+    )
+    with pytest.raises(ToolError):
+        action_for_tool(name, {**params, "steps": [{"action": "shell", "text": "open Chrome"}]})
+    with pytest.raises(ToolError):
+        action_for_tool(name, {**params, "steps": [{"action": "click", "x": True, "y": 1}]})
+
+
+@pytest.mark.asyncio
+async def test_desktop_batch_persists_exact_steps_and_revokes_before_next_step(worker_session):
+    from machina.resident import desktop
+
+    database, worker = worker_session
+    await database.execute(
+        """INSERT INTO permission_approvals
+           (request_id,session_id,agent_id,principal,operation,target,digest,status)
+           VALUES ('batch',$1,'harness','notch','tool.resident_desktop_run','','digest','claimed')""",
+        worker,
+    )
+    steps = [{"action": "open"}, {"action": "key", "key": "cmd+l"}]
+    action = await desktop.enqueue(
+        worker, "worker-owner", "batch", "digest", "com.google.Chrome", "Desktop sequence", steps
+    )
+    assert (await desktop.pending())[0]["steps"] == steps
+    token = await desktop.claim(action)
+    assert token and await desktop.active(action, token)
+    await database.execute("UPDATE resident_profile SET paused=true")
+    assert not await desktop.active(action, token)
+    assert await desktop.finish(action, token, "changed", 1)
+    assert await desktop.steps_done(action) == 1

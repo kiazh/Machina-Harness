@@ -223,3 +223,6 @@ CREATE TABLE IF NOT EXISTS resident_desktop_actions (
 );
 CREATE INDEX IF NOT EXISTS idx_resident_desktop_pending
     ON resident_desktop_actions(expires_at) WHERE claim_token IS NULL AND outcome IS NULL;
+
+ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps JSONB;
+ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps_done INTEGER;

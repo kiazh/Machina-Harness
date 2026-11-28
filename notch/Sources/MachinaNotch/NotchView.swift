@@ -1882,15 +1882,26 @@ private struct ApprovalCard: View {
 
             if let target = approval.desktopTarget {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: target.press)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Ink.primary)
+                    if let press = target.press {
+                        Text(verbatim: press)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Ink.primary)
+                    }
+                    if let steps = target.steps {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                            Text(verbatim: step.summary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Ink.primary)
+                        }
+                    }
                     Text(verbatim: target.app)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(Ink.secondary)
-                    Text("After allowing, return to this app and focus that control.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Ink.secondary)
+                    if target.press != nil {
+                        Text("After allowing, return to this app and focus that control.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Ink.secondary)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

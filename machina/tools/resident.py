@@ -283,9 +283,7 @@ async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> 
             raise ToolError("This approval belongs to a different project session")
     grants = await store.list_grants(active_only=True)
     matching = [
-        grant
-        for grant in grants
-        if await store.approval_grant_covers(grant, record, explicit=True)
+        grant for grant in grants if await store.approval_grant_covers(grant, record, explicit=True)
     ]
     if not matching:
         raise ToolError("no active grant covers this approval")
@@ -392,6 +390,10 @@ async def resident_batch_status(batch_id: str) -> str:
     effects=("desktop",),
 )
 async def resident_desktop_press(bundle: str, label: str) -> str:
+    return await _run_desktop_action(bundle, label)
+
+
+async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None = None) -> str:
     from machina.observability.instrumentation import log_event
     from machina.permissions.broker import get_execution_context
     from machina.permissions.policy import build_request
@@ -402,11 +404,22 @@ async def resident_desktop_press(bundle: str, label: str) -> str:
     scope = desktop.worker_turn.get()
     execution = get_execution_context() or {}
     approval = execution.get("approval_id")
-    if scope is None or scope[0] != session or execution.get("session_id") != str(session) or not approval:
+    if (
+        scope is None
+        or scope[0] != session
+        or execution.get("session_id") != str(session)
+        or not approval
+    ):
         raise ToolError("This press requires an approved local Maki worker")
+    if steps is None:
+        spec = desktop.action_spec({"bundle": bundle, "label": label})
+        tool = "resident_desktop_press"
+    else:
+        spec = desktop.sequence_spec({"bundle": bundle, "steps": steps})
+        tool = "resident_desktop_run"
     approved = build_request(
-        **desktop.action_spec({"bundle": bundle, "label": label}),
-        tool="resident_desktop_press",
+        **spec,
+        tool=tool,
         agent_id=agent,
         session_id=str(session),
         workspace=execution["workspace_root"],
@@ -415,22 +428,41 @@ async def resident_desktop_press(bundle: str, label: str) -> str:
     )
     if approved.digest != execution.get("digest"):
         raise ToolError("The requested desktop action changed after approval")
-    action = await desktop.enqueue(session, scope[1], approval, approved.digest, bundle, label)
+    action = await desktop.enqueue(
+        session, scope[1], approval, approved.digest, bundle, label, steps
+    )
     if action is None:
         raise ToolError("The approval is already used or the worker is no longer authorized")
     log_event("resident.desktop.queued", receipt=str(action), session_id=str(session))
     try:
         async with asyncio.timeout(41):
             while True:
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.15)
                 if result := await desktop.outcome(action):
                     break
     except TimeoutError:
-        result = "cancelled" if await desktop.cancel(action) else await desktop.outcome(action) or "unknown"
+        result = (
+            "cancelled"
+            if await desktop.cancel(action)
+            else await desktop.outcome(action) or "unknown"
+        )
     except asyncio.CancelledError:
         await desktop.cancel(action)
         raise
     log_event("resident.desktop.finished", receipt=str(action), outcome=result)
+    if steps is not None:
+        count = await desktop.steps_done(action)
+        if result == "pressed" and count == len(steps):
+            return f"Sent all {count} desktop steps to the app."
+        if result == "permission":
+            return (
+                "Allow Machina Notch in macOS Accessibility settings before sending desktop input."
+            )
+        if result == "cancelled":
+            return "No native client claimed this desktop sequence before it expired."
+        if count is not None:
+            return f"Desktop sequence stopped after {count} of {len(steps)} steps. Check the app before retrying."
+        return "The desktop result is unknown. Check the app before retrying."
     return {
         "pressed": "macOS accepted one press of the requested control. Verify any resulting change separately.",
         "changed": "The focused control changed before the press. No action was attempted.",
@@ -438,3 +470,54 @@ async def resident_desktop_press(bundle: str, label: str) -> str:
         "unknown": "The app did not confirm the press. Check what happened before asking again.",
         "cancelled": "The request expired without a press. Keep the requested control focused after approval and try again.",
     }[result]
+
+
+@registry.register(
+    description=(
+        "Run one reviewed sequence in a macOS desktop app. Use the app's bundle ID. "
+        "Steps have action open, key, type, click, move or scroll. Supply key for key, text for type, "
+        "global screen coordinates x and y for click or move, or lines for scroll. "
+        "For Chrome use com.google.Chrome and open, key cmd+l, type the query, key return."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "bundle": {"type": "string"},
+            "steps": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["open", "key", "type", "click", "move", "scroll"],
+                        },
+                        "key": {
+                            "type": "string",
+                            "description": "Key name, for example cmd+t, cmd+l or return",
+                        },
+                        "text": {"type": "string", "description": "Plain text to type"},
+                        "x": {
+                            "type": "integer",
+                            "description": "Global screen X for click or move",
+                        },
+                        "y": {
+                            "type": "integer",
+                            "description": "Global screen Y for click or move",
+                        },
+                        "lines": {
+                            "type": "integer",
+                            "description": "Signed vertical scroll distance",
+                        },
+                    },
+                    "required": ["action"],
+                },
+            },
+        },
+        "required": ["bundle", "steps"],
+    },
+    effects=("desktop",),
+)
+async def resident_desktop_run(bundle: str, steps: list[dict]) -> str:
+    return await _run_desktop_action(bundle, "Desktop sequence", steps)

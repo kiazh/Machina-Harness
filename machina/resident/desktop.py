@@ -10,6 +10,26 @@ from contextvars import ContextVar
 from machina.core.exceptions import ToolError
 
 OPERATION = "tool.resident_desktop_press"
+SEQUENCE_OPERATION = "tool.resident_desktop_run"
+KEYS = frozenset(
+    {
+        "cmd+l",
+        "cmd+a",
+        "cmd+f",
+        "cmd+t",
+        "cmd+w",
+        "return",
+        "escape",
+        "tab",
+        "shift+tab",
+        "space",
+        "backspace",
+        "up",
+        "down",
+        "left",
+        "right",
+    }
+)
 OUTCOMES = frozenset({"pressed", "changed", "permission", "unknown"})
 worker_turn: ContextVar[tuple[uuid.UUID, str] | None] = ContextVar(
     "resident_desktop_worker_turn", default=None
@@ -21,7 +41,8 @@ _WORKER = """
     JOIN permission_approvals a ON a.session_id=s.id
     WHERE NOT p.paused AND NOT s.is_fork AND m.status='running' AND s.claim_kind='turn'
       AND s.claim_expires_at > clock_timestamp()
-      AND a.operation='tool.resident_desktop_press' AND a.status='claimed'
+      AND a.operation IN ('tool.resident_desktop_press','tool.resident_desktop_run')
+      AND a.status='claimed'
       AND NOT EXISTS (
           SELECT 1 FROM resident_actions r WHERE r.approval_id=a.request_id
           AND r.action='approval.resolve' AND (r.grant_id IS NOT NULL
@@ -68,19 +89,62 @@ def action_spec(args: dict) -> dict:
     }
 
 
+def sequence_spec(args: dict) -> dict:
+    from machina.memory.redaction import redact_secrets
+
+    bundle, steps = args.get("bundle"), args.get("steps")
+    action_spec({"bundle": bundle, "label": "Desktop input"})
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        raise ToolError("Supply one to eight desktop steps in order")
+    for step in steps:
+        if not isinstance(step, dict):
+            raise ToolError("Every desktop step must be an object")
+        action = step.get("action")
+        if action == "open" and set(step) == {"action"}:
+            continue
+        if (
+            action == "key"
+            and set(step) == {"action", "key"}
+            and isinstance(step["key"], str)
+            and step["key"] in KEYS
+        ):
+            continue
+        if action == "type" and set(step) == {"action", "text"}:
+            text = step["text"]
+            if isinstance(text, str) and 0 < len(text) <= 240 and text.isprintable():
+                continue
+        if action in ("click", "move") and set(step) == {"action", "x", "y"}:
+            if all(type(step[axis]) is int and abs(step[axis]) <= 32_768 for axis in ("x", "y")):
+                continue
+        if action == "scroll" and set(step) == {"action", "lines"}:
+            if type(step["lines"]) is int and 0 < abs(step["lines"]) <= 12:
+                continue
+        raise ToolError("Invalid desktop step")
+    content = json.dumps({"app": bundle, "steps": steps}, ensure_ascii=False, sort_keys=True)
+    if len(content) > 3500 or redact_secrets(content).text != content:
+        raise ToolError("The desktop sequence must be bounded and visible in full for review")
+    return {"operation": SEQUENCE_OPERATION, "content": content, "capabilities": ["desktop-input"]}
+
+
 async def enqueue(
-    worker: uuid.UUID, owner: str, approval: str, digest: str, bundle: str, label: str
+    worker: uuid.UUID,
+    owner: str,
+    approval: str,
+    digest: str,
+    bundle: str,
+    label: str,
+    steps: list[dict] | None = None,
 ) -> uuid.UUID | None:
     from machina.db.connection import db
 
     return await db.fetchval(
         """
-        INSERT INTO resident_desktop_actions (approval_id,worker_id,turn_owner,bundle,label)
-        SELECT a.request_id,s.id,s.claim_owner,$5,$6 FROM sessions s
+        INSERT INTO resident_desktop_actions (approval_id,worker_id,turn_owner,bundle,label,steps)
+        SELECT a.request_id,s.id,s.claim_owner,$5,$6,$7::jsonb FROM sessions s
         """
         + _WORKER
         + """
-          AND s.id=$1 AND s.claim_owner=$2 AND a.request_id=$3 AND a.digest=$4
+          AND s.id=$1 AND s.claim_owner=$2 AND a.request_id=$3 AND a.digest=$4 AND a.operation=$8
         LIMIT 1 FOR SHARE OF s,p,m,a
         ON CONFLICT (approval_id) DO NOTHING RETURNING id
         """,
@@ -90,18 +154,29 @@ async def enqueue(
         digest,
         bundle,
         label,
+        json.dumps(steps) if steps is not None else None,
+        SEQUENCE_OPERATION if steps is not None else OPERATION,
     )
 
 
-async def pending() -> list[dict[str, str]]:
+async def pending() -> list[dict]:
     from machina.db.connection import db
 
     rows = await db.fetch(
-        "SELECT DISTINCT q.id,q.bundle,q.label,q.expires_at "
+        "SELECT DISTINCT q.id,q.approval_id,q.bundle,q.label,q.steps,q.expires_at "
         + _PENDING
         + " ORDER BY q.expires_at LIMIT 4"
     )
-    return [{"id": str(row["id"]), "bundle": row["bundle"], "label": row["label"]} for row in rows]
+    return [
+        {
+            "id": str(row["id"]),
+            "approvalId": row["approval_id"],
+            "bundle": row["bundle"],
+            "label": row["label"],
+            "steps": json.loads(row["steps"]) if isinstance(row["steps"], str) else row["steps"],
+        }
+        for row in rows
+    ]
 
 
 async def claim(action: uuid.UUID) -> uuid.UUID | None:
@@ -117,18 +192,21 @@ async def claim(action: uuid.UUID) -> uuid.UUID | None:
     )
 
 
-async def finish(action: uuid.UUID, token: uuid.UUID, result: str) -> bool:
+async def finish(
+    action: uuid.UUID, token: uuid.UUID, result: str, steps_done: int | None = None
+) -> bool:
     from machina.db.connection import db
 
     if result not in OUTCOMES:
         return False
     return bool(
         await db.fetchval(
-            "UPDATE resident_desktop_actions SET outcome=$3 WHERE id=$1 AND claim_token=$2 "
+            "UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4 WHERE id=$1 AND claim_token=$2 "
             "AND outcome IS NULL RETURNING TRUE",
             action,
             token,
             result,
+            steps_done,
         )
     )
 
@@ -137,6 +215,12 @@ async def outcome(action: uuid.UUID) -> str | None:
     from machina.db.connection import db
 
     return await db.fetchval("SELECT outcome FROM resident_desktop_actions WHERE id=$1", action)
+
+
+async def steps_done(action: uuid.UUID) -> int | None:
+    from machina.db.connection import db
+
+    return await db.fetchval("SELECT steps_done FROM resident_desktop_actions WHERE id=$1", action)
 
 
 async def cancel(action: uuid.UUID) -> bool:
@@ -148,5 +232,21 @@ async def cancel(action: uuid.UUID) -> bool:
             "UPDATE resident_desktop_actions SET outcome='cancelled' "
             "WHERE id=$1 AND claim_token IS NULL AND outcome IS NULL RETURNING TRUE",
             action,
+        )
+    )
+
+
+async def active(action: uuid.UUID, token: uuid.UUID) -> bool:
+    from machina.db.connection import db
+
+    return bool(
+        await db.fetchval(
+            """SELECT TRUE FROM resident_desktop_actions q
+        JOIN sessions s ON s.id=q.worker_id AND s.claim_owner=q.turn_owner """
+            + _WORKER
+            + """ AND q.id=$1 AND q.claim_token=$2 AND q.approval_id=a.request_id
+              AND q.outcome IS NULL AND q.expires_at > clock_timestamp() LIMIT 1""",
+            action,
+            token,
         )
     )

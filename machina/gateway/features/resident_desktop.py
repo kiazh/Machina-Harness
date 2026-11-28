@@ -1,7 +1,7 @@
 """Local Notch transport for one approved focused-control press."""
 
 from machina.gateway.errors import INVALID_PARAMS, UNAUTHORIZED, RpcError
-from machina.gateway.features._common import _str, _uuid
+from machina.gateway.features._common import _int, _str, _uuid
 from machina.gateway.local_transport import notch_local
 from machina.resident import desktop
 
@@ -23,5 +23,16 @@ async def resident_desktop_finish(gw, params: dict) -> dict:
     result = _str(params, "outcome", max_len=20)
     if result not in desktop.OUTCOMES:
         raise RpcError(INVALID_PARAMS, "Invalid desktop result")
-    accepted = await desktop.finish(_uuid(params, "id"), _uuid(params, "token"), result)
+    count = _int(params, "stepsDone", 0, 0, 8) if "stepsDone" in params else None
+    accepted = await desktop.finish(_uuid(params, "id"), _uuid(params, "token"), result, count)
     return {"accepted": accepted}
+
+
+async def resident_desktop_pending(gw, params: dict) -> dict:
+    _require_notch(gw)
+    return {"actions": await desktop.pending()}
+
+
+async def resident_desktop_active(gw, params: dict) -> dict:
+    _require_notch(gw)
+    return {"active": await desktop.active(_uuid(params, "id"), _uuid(params, "token"))}

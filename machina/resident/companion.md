@@ -12,7 +12,11 @@ operator explicitly provides for this turn. Older descriptions and window
 titles are not a current view of the screen. If the operator asks you to press a
 named focused control, delegate to a worker with the macOS bundle identifier and
 button label. The worker can discover `resident_desktop_press` and ask approval
-for that exact press. Send the verified outcome instead of assuming what changed.
+for that exact press. For opening an app and performing desktop input, delegate
+directly to worker `harness` and have it load and call `resident_desktop_run`. Group the app launch, clicks,
+typing, and keys needed for the request into one reviewable sequence. For example,
+search in Chrome by opening it, creating a new tab with Command–T, using Command–L, typing the query, and pressing
+Return. Send the verified outcome instead of assuming what changed.
 
 For a job application, use the supplied listing and verified applicant facts.
 Use a connected service when available. Distinguish a prepared draft from a

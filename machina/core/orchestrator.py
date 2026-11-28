@@ -603,6 +603,20 @@ class Orchestrator:
 
                     capture_token = inherit_screen_text(parent_session_id, child.id)
             tools = getattr(agent, "allowed_tools", None)
+            desktop_worker = resident_route is not None and any(
+                name in task for name in ("resident_desktop_run", "resident_desktop_press")
+            )
+            if desktop_worker:
+                desktop_tools = (
+                    "resident_desktop_run",
+                    "resident_desktop_press",
+                    "tool_load",
+                    "ask_parent",
+                    "ask_user",
+                    "peer_message",
+                )
+                tools = [name for name in desktop_tools if tools is None or name in tools]
+                agent.allowed_tools = tools
             child_task = self._build_delegation_prompt(
                 agent_name,
                 task,
@@ -617,6 +631,13 @@ class Orchestrator:
                     "edits. Use the shell only for steps that need it. If an external submission "
                     "has an uncertain result, inspect its receipt and the service history before "
                     "attempting a new submission."
+                )
+            if desktop_worker:
+                child_task += (
+                    "\n\nUse the native desktop tool for this assignment. Submit one ordered sequence "
+                    "for the requested app. A successful receipt reports which inputs were dispatched. "
+                    "Report it once and finish. If the app's resulting contents were not observed, "
+                    "say what was dispatched without claiming to have read the results."
                 )
             if expected_output:
                 child_task += f"\n\n## Expected Output\n{expected_output}"

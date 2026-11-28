@@ -462,9 +462,24 @@ final class NotchModel: ObservableObject {
                     "\(verdict == "approved" ? "Approved" : "Denied") · \(approval.operation.replacingOccurrences(of: "_", with: " "))"
                 )
                 SoundPlayer.shared.play(verdict == "approved" ? .happy : .boop)
+                if verdict == "approved" && approval.operation == "tool.resident_desktop_run" {
+                    await deliverApprovedDesktopSequence(approval.id)
+                }
             } catch {
                 connection = "offline"
             }
+        }
+    }
+
+    private func deliverApprovedDesktopSequence(_ approvalID: String) async {
+        for _ in 0..<10 {
+            guard let actions = try? await gateway.pendingDesktopActions() else { return }
+            let sequences = actions.filter { $0.approvalId == approvalID && $0.steps != nil }
+            if !sequences.isEmpty {
+                await DesktopPressRequest.deliver(sequences, using: gateway)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 

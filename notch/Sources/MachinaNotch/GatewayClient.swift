@@ -87,11 +87,12 @@ struct ResidentApproval: Decodable, Identifiable {
 
     struct DesktopTarget: Decodable {
         let app: String
-        let press: String
+        let press: String?
+        let steps: [DesktopStep]?
     }
 
     var desktopTarget: DesktopTarget? {
-        guard operation == "tool.resident_desktop_press", let data = previewText?.data(using: .utf8) else { return nil }
+        guard ["tool.resident_desktop_press", "tool.resident_desktop_run"].contains(operation), let data = previewText?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DesktopTarget.self, from: data)
     }
 
@@ -173,10 +174,32 @@ private struct ResidentPromptResult: Decodable {
     let turnId: String
 }
 
+struct DesktopStep: Decodable {
+    let action: String
+    let key: String?
+    let text: String?
+    let x: Int?
+    let y: Int?
+    let lines: Int?
+
+    var summary: String {
+        switch action {
+        case "open": return "Open app"
+        case "key": return "Press " + (key ?? "")
+        case "type": return "Type “" + (text ?? "") + "”"
+        case "click", "move": return "\(action.capitalized) at \(x ?? 0), \(y ?? 0)"
+        case "scroll": return "Scroll \(lines ?? 0) lines"
+        default: return action
+        }
+    }
+}
+
 struct DesktopPressRequest: Decodable {
     let id: String
+    let approvalId: String?
     let bundle: String
     let label: String
+    let steps: [DesktopStep]?
 }
 
 struct ResidentStatus: Decodable {
@@ -331,11 +354,23 @@ struct GatewayClient {
         return result.token
     }
 
-    func finishDesktopPress(_ id: String, token: String, outcome: String) async throws {
+    func finishDesktopPress(_ id: String, token: String, outcome: String, stepsDone: Int? = nil) async throws {
         struct Payload: Decodable { let accepted: Bool }
-        let _: Payload = try await call("resident.desktop.finish", params: [
-            "id": id, "token": token, "outcome": outcome,
-        ])
+        var params: [String: Any] = ["id": id, "token": token, "outcome": outcome]
+        if let stepsDone { params["stepsDone"] = stepsDone }
+        let _: Payload = try await call("resident.desktop.finish", params: params)
+    }
+
+    func pendingDesktopActions() async throws -> [DesktopPressRequest] {
+        struct Payload: Decodable { let actions: [DesktopPressRequest] }
+        let result: Payload = try await call("resident.desktop.pending")
+        return result.actions
+    }
+
+    func desktopActionIsActive(_ id: String, token: String) async throws -> Bool {
+        struct Payload: Decodable { let active: Bool }
+        let result: Payload = try await call("resident.desktop.active", params: ["id": id, "token": token])
+        return result.active
     }
 
     func revokeResidentGrant(_ id: String) async throws -> Bool {

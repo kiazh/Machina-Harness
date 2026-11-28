@@ -106,6 +106,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "resident": (
         "resident_remember",
         "resident_desktop_press",
+        "resident_desktop_run",
         "resident_pending_approvals",
         "resident_project_inspect",
         "resident_project_direct",
@@ -243,7 +244,7 @@ def catalog(section: str = "summary") -> dict[str, Any]:
     """Return one catalog section, or ``all`` for the complete inventory."""
     if section not in SECTIONS:
         raise ValueError(f"section must be one of: {', '.join(SECTIONS)}")
-    tools = _tool_entries(description_limit=144 if section == "all" else 160)
+    tools = _tool_entries(description_limit=128 if section == "all" else 160)
     payload: dict[str, Any] = {"tool_effect": "read-only inspection", "section": section}
     if section in {"summary", "all"}:
         payload["tool_groups"] = {group: list(names) for group, names in TOOL_GROUPS.items()}
