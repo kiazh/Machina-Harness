@@ -704,7 +704,39 @@ async def test_expired_life_cycle_releases_only_unused_reservations(
         "SELECT status,reserved_bytes FROM resident_life_runs WHERE id=$1", reserved
     )
     assert previous["status"] == "interrupted"
-    assert previous["reserved_bytes"] == (life.ARTIFACT_LIMIT if may_have_dispatched else 0)
+    assert previous["reserved_bytes"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disk_entry", [None, "artifact", "symlink"])
+async def test_recovery_releases_storage_only_when_the_run_left_no_file(living_resident, disk_entry):
+    database, session, _, _ = living_resident
+    now = life._clock().replace(hour=8, minute=0, second=0, microsecond=0)
+    await database.execute(
+        "UPDATE resident_life SET next_at=$1, storage_bytes=$2", now, life.ARTIFACT_LIMIT
+    )
+    run_id = await life._admit(session.id, now, 100, 10)
+    assert run_id
+    await database.execute("UPDATE resident_life_runs SET may_have_dispatched=TRUE WHERE id=$1", run_id)
+    folder = life.workspace()
+    folder.mkdir(exist_ok=True)
+    path = folder / f"{run_id}.txt"
+    if disk_entry == "artifact":
+        path.write_text("Durable data written before the database reply.", encoding="utf-8")
+    if disk_entry == "symlink":
+        path.symlink_to(folder / "missing")
+
+    next_run = await life._admit(session.id, now + timedelta(hours=5), 100, 10)
+    assert bool(next_run) is (disk_entry is None)
+    previous = await database.fetchrow(
+        "SELECT status,artifact,reserved_bytes FROM resident_life_runs WHERE id=$1", run_id
+    )
+    assert previous["status"] == "interrupted" and previous["artifact"] is None
+    assert previous["reserved_bytes"] == (0 if disk_entry is None else life.ARTIFACT_LIMIT)
+    if disk_entry == "artifact":
+        assert path.read_text(encoding="utf-8") == "Durable data written before the database reply."
+    if disk_entry == "symlink":
+        assert path.is_symlink()
 
 
 @pytest.mark.asyncio

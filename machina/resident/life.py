@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from machina import fsops
 from machina.core.config import config
 from machina.db.connection import db
 from machina.observability.instrumentation import log_event
@@ -61,6 +62,35 @@ def _valid_artifact_name(name: Any, *, run_id: uuid.UUID | None = None) -> bool:
     except ValueError:
         return False
     return stem == str(expected)
+
+
+def _runs_without_artifacts(run_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """Release only reservations whose canonical filenames are all absent."""
+    if not fsops.dir_fd_supported(os.stat):
+        return []
+    try:
+        root = os.open(workspace(), fsops.dir_flags())
+    except FileNotFoundError:
+        return run_ids
+    except OSError:
+        return []
+    try:
+        missing = []
+        for run_id in run_ids:
+            for suffix in ARTIFACT_FORMATS:
+                try:
+                    os.stat(f"{run_id}.{suffix}", dir_fd=root, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    break
+                else:
+                    break
+            else:
+                missing.append(run_id)
+        return missing
+    finally:
+        fsops.close_quietly(root)
 
 
 def _move_verified_artifacts(old_root: Path, new_root: Path, rows: list) -> None:
@@ -403,6 +433,21 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             "SELECT 1 FROM resident_life_runs WHERE profile_key=$1 AND status='running'", PROFILE
         ):
             return None
+        uncertain = await conn.fetch(
+            """
+            SELECT id FROM resident_life_runs WHERE profile_key=$1
+                AND status IN ('interrupted','failed') AND artifact IS NULL AND reserved_bytes>0
+            ORDER BY finished_at DESC LIMIT 32
+            """,
+            PROFILE,
+        )
+        if uncertain:
+            empty = await asyncio.to_thread(_runs_without_artifacts, [row["id"] for row in uncertain])
+            if empty:
+                await conn.execute(
+                    "UPDATE resident_life_runs SET reserved_bytes=0 WHERE id=ANY($1)", empty
+                )
+                log_event("resident.life.storage_reconciled", released_reservations=len(empty))
         day = now.astimezone(UTC).date()
         spent = await conn.fetchrow(
             """
