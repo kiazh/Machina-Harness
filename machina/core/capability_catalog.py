@@ -182,7 +182,7 @@ def _registry_tools() -> dict[str, Any]:
         return {}
 
 
-def _tool_entries() -> list[dict[str, Any]]:
+def _tool_entries(description_limit: int = 160) -> list[dict[str, Any]]:
     tools = _registry_tools()
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -195,7 +195,7 @@ def _tool_entries() -> list[dict[str, Any]]:
                     "name": name,
                     "group": group,
                     "effects": list(getattr(tool, "effects", ())),
-                    "description": _one_line(getattr(tool, "description", "")),
+                    "description": _one_line(getattr(tool, "description", ""), description_limit),
                 }
             )
     for name in sorted(set(tools) - seen):
@@ -204,7 +204,7 @@ def _tool_entries() -> list[dict[str, Any]]:
                 "name": name,
                 "group": "other",
                 "effects": list(getattr(tools[name], "effects", ())),
-                "description": _one_line(getattr(tools[name], "description", "")),
+                "description": _one_line(getattr(tools[name], "description", ""), description_limit),
             }
         )
     return rows
@@ -243,7 +243,7 @@ def catalog(section: str = "summary") -> dict[str, Any]:
     """Return one catalog section, or ``all`` for the complete inventory."""
     if section not in SECTIONS:
         raise ValueError(f"section must be one of: {', '.join(SECTIONS)}")
-    tools = _tool_entries()
+    tools = _tool_entries(description_limit=144 if section == "all" else 160)
     payload: dict[str, Any] = {"tool_effect": "read-only inspection", "section": section}
     if section in {"summary", "all"}:
         payload["tool_groups"] = {group: list(names) for group, names in TOOL_GROUPS.items()}

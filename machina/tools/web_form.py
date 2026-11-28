@@ -237,7 +237,7 @@ def submit_spec(args: dict) -> dict:
 
 
 @registry.register(
-    description="Inspect static HTTPS forms on one public page. Returns their action, field names and revision. Forms with dynamic controls, passwords or uploads need a separate browser workflow.",
+    description="Inspect static HTTPS forms on one public page. Returns actions, field names and revisions. Sign-in pages, uploads and dynamic controls need a browser.",
     effects=("net",),
 )
 async def web_form_inspect(url: str) -> str:
