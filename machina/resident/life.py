@@ -288,27 +288,45 @@ async def projects(*, limit: int = 8) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-async def _cycle_projects() -> list[dict[str, Any]]:
+async def _cycle_projects() -> tuple[list[dict[str, Any]], bool]:
     ranked = await projects(limit=MAX_PROJECTS)
+    can_start = len(ranked) < MAX_PROJECTS or ranked[-1]["status"] != "active"
     alternatives = [project for project in ranked[2:] if project["status"] == "active"]
     if len(alternatives) < 2:
-        return ranked[:3]
+        return ranked[:3], can_start
     runs = await db.fetchval("SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE)
-    return [*ranked[:2], alternatives[runs % len(alternatives)]]
+    return [*ranked[:2], alternatives[runs % len(alternatives)]], can_start
+
+
+async def _at_project_capacity(conn: Any) -> bool:
+    count = await conn.fetchval(
+        "SELECT count(*) FROM resident_life_projects WHERE profile_key=$1 AND status='active'",
+        PROFILE,
+    )
+    return count >= MAX_PROJECTS
 
 
 async def set_project_status(project_id: str, status: str) -> bool:
     identifier = uuid.UUID(project_id)
     if status not in ("active", "finished", "abandoned"):
         raise ValueError("project status must be active, finished or abandoned")
-    result = await db.execute(
-        "UPDATE resident_life_projects SET status=$3, updated_at=now() "
-        "WHERE profile_key=$1 AND id=$2",
-        PROFILE,
-        identifier,
-        status,
-    )
-    return result.endswith(" 1")
+    async with db.acquire() as conn, conn.transaction():
+        await conn.fetchval("SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE)
+        previous = await conn.fetchval(
+            "SELECT status FROM resident_life_projects WHERE profile_key=$1 AND id=$2 FOR UPDATE",
+            PROFILE, identifier,
+        )
+        if previous is None:
+            return False
+        if previous == status:
+            return True
+        if status == "active" and await _at_project_capacity(conn):
+            raise ValueError("Finish or abandon one active project before reopening another")
+        await conn.execute(
+            "UPDATE resident_life_projects SET status=$3, updated_at=now() WHERE profile_key=$1 AND id=$2",
+            PROFILE, identifier, status,
+        )
+        return True
 
 
 def _availability(settings: Any) -> tuple[bool, str]:
@@ -627,7 +645,7 @@ def verified_project_excerpts(projects: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def _messages(
-    projects: list[dict[str, Any]], verified_work: dict[str, str]
+    projects: list[dict[str, Any]], verified_work: dict[str, str], *, can_start: bool
 ) -> list[dict[str, str]]:
     evidence = [
         {
@@ -644,16 +662,21 @@ def _messages(
         }
         for row in projects
     ]
+    start_rule = (
+        'To start, return {"action":"start","title":"…","interest":"…","text":"…"}. '
+        "Title and interest are short labels, each on one line, at most 80 characters. "
+        if can_start
+        else "All active project slots are occupied. Continue, finish, abandon, or rest. "
+    )
     return [
         {
             "role": "system",
-            "content": PERSONA + " This is a private personal cycle. "
-            "Choose rest, start a new project, continue an active project, finish it, or abandon it. "
+            "content": f"{PERSONA} This is a private personal cycle. "
             "Return only one JSON object, without an introduction or markdown fences. "
-            'To start, return {"action":"start","title":"…","interest":"…","text":"…"}. '
-            "Title and interest are short labels, each on one line, at most 80 characters. "
+            f"{start_rule}"
             'To revisit, return {"action":"continue","project":"…","text":"…"} with a displayed '
             'project UUID. To rest, return {"action":"rest"}. '
+            "To finish or abandon a project, use the same project UUID and a brief closing note. "
             "For every non-rest action, text is the actual work product or closing note. "
             "Optionally set format to txt, md, py, js, json, html, or svg. Text is the complete source "
             "for that format. Keep it small enough for one file. Saved source is never run by this cycle. "
@@ -798,11 +821,8 @@ async def _commit(
             return None
         project = activity.project_id
         if activity.action == "start":
-            count = await conn.fetchval(
-                "SELECT count(*) FROM resident_life_projects WHERE profile_key=$1", PROFILE
-            )
-            if count >= MAX_PROJECTS:
-                raise ValueError("personal project limit reached")
+            if await _at_project_capacity(conn):
+                return None
             project = uuid.uuid4()
             await conn.execute(
                 "INSERT INTO resident_life_projects(id,profile_key,title,interest,next_question) "
@@ -957,9 +977,9 @@ async def cycle(
     provider_name, model = resolve_provider_model(
         session, default_provider=default_provider, default_model=default_model
     )
-    displayed = await _cycle_projects()
+    displayed, can_start = await _cycle_projects()
     verified_work = await asyncio.to_thread(verified_project_excerpts, displayed)
-    messages = _messages(displayed, verified_work)
+    messages = _messages(displayed, verified_work, can_start=can_start)
     # UTF-8 bytes conservatively bound ordinary text tokens. Include message
     # framing rather than reserving the maximum prompt size on every call.
     input_bound = len(json.dumps(messages, ensure_ascii=False).encode()) + 256

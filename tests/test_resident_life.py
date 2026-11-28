@@ -97,6 +97,48 @@ async def living_resident(disposable_postgres, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_archived_projects_leave_room_and_reopening_respects_active_capacity(
+    living_resident, monkeypatch
+):
+    database, session, replies, calls = living_resident
+    monkeypatch.setattr(life, "MAX_PROJECTS", 2)
+    archived = [
+        await database.fetchval(
+            "INSERT INTO resident_life_projects (id,profile_key,title,interest,status) "
+            "VALUES (gen_random_uuid(),'default',$1,'Recorded history','finished') RETURNING id",
+            title,
+        )
+        for title in ("Earlier exploration", "Older project")
+    ]
+    replies.append({
+        "action": "start", "title": "Another direction", "interest": "A fresh idea",
+        "text": "A small artifact from the new project.",
+    })
+    assert await life.cycle(session)
+    assert len(list(life.workspace().iterdir())) == 1
+    status = await life.status()
+    assert status["recent"][0]["status"] == "completed"
+    assert len(status["projects"]) == 3
+
+    reopened = await asyncio.gather(
+        *(life.set_project_status(str(project_id), "active") for project_id in archived),
+        return_exceptions=True,
+    )
+    assert sum(answer is True for answer in reopened) == 1
+    assert sum(isinstance(answer, ValueError) for answer in reopened) == 1
+
+    await database.execute("UPDATE resident_life SET next_at=clock_timestamp()")
+    replies.append({
+        "action": "start", "title": "Over capacity", "interest": "An additional idea",
+        "text": "This work should not be published while both slots are in use.",
+    })
+    assert await life.cycle(session)
+    assert "All active project slots are occupied" in calls[-1][0][0]["content"]
+    assert (await life.status())["recent"][0]["status"] == "interrupted"
+    assert len(list(life.workspace().iterdir())) == 1
+
+
+@pytest.mark.asyncio
 async def test_autonomous_activity_writes_and_continues_real_project(living_resident, monkeypatch):
     from machina.resident.daemon import ResidentDaemon
 
