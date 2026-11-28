@@ -258,13 +258,14 @@ final class NotchModel: ObservableObject {
                     self.sendContext()
                 }
 
-                if approvals.count > previousCount {
+                let mayInterrupt = self.activityNotices.interruptionsAllowed()
+                if approvals.count > previousCount && mayInterrupt {
                     SoundPlayer.shared.play(.alert)
                 }
                 if let fresh = approvals.first(where: { freshIDs.contains($0.request_id) }) {
                     self.recordActivity(.approval, "Approval requested · \(fresh.operation.replacingOccurrences(of: "_", with: " "))")
                 }
-                if !freshIDs.isEmpty && !wasFirstLoad {
+                if !freshIDs.isEmpty && !wasFirstLoad && (mayInterrupt || self.expanded) {
                     self.showBanner(
                         NotchBanner(
                             style: .attention,

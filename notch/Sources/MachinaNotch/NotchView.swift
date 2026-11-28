@@ -721,19 +721,17 @@ struct NotchView: View {
                     : model.activityNoticesDenied ? "Open Settings" : "Turn on") {
                     model.toggleActivityNotices()
                 }
-                if model.activityNoticesEnabled {
-                    Toggle("Quiet hours", isOn: $quietHours)
-                    if quietHours {
-                        HStack {
-                            Picker("From", selection: $quietFrom) {
-                                ForEach(0..<24, id: \.self) { hour in
-                                    Text(String(format: "%02d:00", hour)).tag(hour)
-                                }
+                Toggle("Quiet hours", isOn: $quietHours)
+                if quietHours {
+                    HStack {
+                        Picker("From", selection: $quietFrom) {
+                            ForEach(0..<24, id: \.self) { hour in
+                                Text(String(format: "%02d:00", hour)).tag(hour)
                             }
-                            Picker("Until", selection: $quietUntil) {
-                                ForEach(0..<24, id: \.self) { hour in
-                                    Text(String(format: "%02d:00", hour)).tag(hour)
-                                }
+                        }
+                        Picker("Until", selection: $quietUntil) {
+                            ForEach(0..<24, id: \.self) { hour in
+                                Text(String(format: "%02d:00", hour)).tag(hour)
                             }
                         }
                     }

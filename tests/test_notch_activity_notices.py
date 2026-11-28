@@ -35,6 +35,8 @@ struct NoticeFixture {
         let now = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 12, hour: 23))!
         let wake = Calendar.current.date(byAdding: .hour, value: 10, to: now)!
         let original = ActivityNotices(defaults: defaults, deliver: delivery)
+        precondition(!original.interruptionsAllowed(at: now))
+        precondition(original.interruptionsAllowed(at: wake))
         original.observe(["worker:previous"], now: now)
         original.observe(["worker:new", "worker:previous"], now: now)
         precondition(delivered.isEmpty)

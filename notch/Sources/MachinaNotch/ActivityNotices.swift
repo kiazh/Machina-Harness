@@ -82,20 +82,16 @@ final class ActivityNotices {
             defaults.removeObject(forKey: Self.pendingKey)
             return
         }
-        let hour = Calendar.current.component(.hour, from: now)
-        let quiet = defaults.object(forKey: Self.quietKey) as? Bool ?? true
-        let start = defaults.object(forKey: Self.quietStartKey) as? Int ?? 22
-        let end = defaults.object(forKey: Self.quietEndKey) as? Int ?? 8
         let lastNotice = defaults.object(forKey: Self.deliveredAtKey) as? Date ?? .distantPast
         guard canInterrupt(), !submitting, now.timeIntervalSince(lastAttempt) >= 60,
               now.timeIntervalSince(lastNotice) >= 1_800,
-              !quiet || !Self.withinQuietHours(hour: hour, start: start, end: end) else { return }
+              interruptionsAllowed(at: now) else { return }
 
         submitting = true
         Task { @MainActor in
             defer { submitting = false }
             do {
-                guard enabled, canInterrupt() else { return }
+                guard enabled, canInterrupt(), interruptionsAllowed(at: now) else { return }
                 lastAttempt = now
                 guard try await deliver(pending) else { return }
                 defaults.set(now, forKey: Self.deliveredAtKey)
@@ -106,6 +102,14 @@ final class ActivityNotices {
                 logger.error("Could not deliver a Maki activity notification")
             }
         }
+    }
+
+    func interruptionsAllowed(at now: Date = Date()) -> Bool {
+        let quiet = defaults.object(forKey: Self.quietKey) as? Bool ?? true
+        let hour = Calendar.current.component(.hour, from: now)
+        let start = defaults.object(forKey: Self.quietStartKey) as? Int ?? 22
+        let end = defaults.object(forKey: Self.quietEndKey) as? Int ?? 8
+        return !quiet || !Self.withinQuietHours(hour: hour, start: start, end: end)
     }
 
     nonisolated static func withinQuietHours(hour: Int, start: Int, end: Int) -> Bool {

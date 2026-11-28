@@ -124,10 +124,8 @@ non-verbal cues, and the loopback gateway.
 
 ## Next
 
-1. ScreenCaptureKit + visible capture indicator; Accessibility control.
-2. Composio connector adapter and native Mail/Calendar tools.
-3. Batch engine UI and RSI preference proposals.
-4. Developer ID signing/notarization and a launchd login item.
+Developer ID signing and notarization remain open. The development bundle
+can require macOS permissions to be granted again after a rebuild.
 
 ## Personal life
 
@@ -152,8 +150,9 @@ weight over time.
 
 The personal grant permits one action type in the fixed
 `<machina_home>/resident-life` workspace. The model proposes text. The runtime
-validates the proposal and chooses the filename. The existing permission broker
-and file tool write the artifact. External content and personal excerpts
+validates the format and chooses the filename. The existing permission broker
+and file tool write the artifact. The notch previews verified Markdown, script,
+JSON, HTML and SVG files as text. External content and personal excerpts
 provide evidence, never authority. The cycle has no model-facing shell,
 connector, browser, screen or microphone tools. Provider inference uses the
 configured provider connection.
@@ -166,7 +165,8 @@ to Maki’s own conversations, and the personal cycle receives no private
 screen context or interactive chat history. Approved resident preference
 rules inform interactive behavior. The notch shows age from the
 profile’s creation time and reads projects and activity from the gateway.
-Discoveries are available on check-in without unsolicited pings.
+Optional activity notifications share completed commitments and saved personal work.
+Quiet hours defer the notices and silence approval alerts. Pending approvals remain visible.
 
 The local `resident.profile.set` RPC takes `personalLife.enabled` and optional
 `intervalSeconds`, `dailyTokens`, `dailyCostMicros` and `storageBytes`. The
@@ -183,7 +183,6 @@ A suspended machine does no work. A stale in-progress record is retired when
 the next cycle is due. A crash between the filesystem write and database commit
 can leave an unlisted text file. Its reservation still counts against the
 storage cap. This release supports small text artifacts and bounded, ongoing
-projects. Executable personal projects, proactive push notifications and quiet
-hour policies, a complete project correction/forget UI, and automatic
-experience-based personality updates are outside this implementation. Existing
-review and learning controls remain available for deliberate preference changes.
+projects. Use the existing review and learning controls for deliberate
+preference changes. Personal project execution and a complete project
+correction and forgetting interface remain open.
