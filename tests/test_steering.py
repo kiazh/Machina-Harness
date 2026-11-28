@@ -103,6 +103,64 @@ async def test_failed_persistence_retains_undelivered_steering(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("remote_pending", [False, True])
+async def test_local_steering_arriving_during_remote_probe_is_delivered_immediately(
+    monkeypatch, remote_pending
+):
+    from machina.core.steering import apply_steering, steering_inbox
+
+    inbox = SteeringInbox(uuid4(), owner_token="fenced")
+    persist = AsyncMock()
+    deliver = AsyncMock(return_value="Maki's guidance")
+
+    async def pending(*_):
+        inbox.add("Use the operator's new direction")
+        return remote_pending
+
+    monkeypatch.setattr("machina.core.context.context_manager.add_chunk", persist)
+    monkeypatch.setattr("machina.resident.project_guidance.pending", pending)
+    monkeypatch.setattr("machina.resident.project_guidance.deliver", deliver)
+    messages = []
+    token = steering_inbox.set(inbox)
+    try:
+        assert await apply_steering(inbox.session_id, "harness", messages)
+    finally:
+        steering_inbox.reset(token)
+    assert messages == [{"role": "user", "content": "Use the operator's new direction"}]
+    assert not inbox.items
+    persist.assert_awaited_once()
+    deliver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_local_steering_arriving_during_remote_delivery_follows_it(monkeypatch):
+    from machina.core.steering import apply_steering, steering_inbox
+
+    inbox = SteeringInbox(uuid4(), owner_token="fenced")
+    persist = AsyncMock()
+
+    async def deliver(*_):
+        inbox.add("Use the operator's new direction")
+        return "Maki's guidance"
+
+    monkeypatch.setattr("machina.core.context.context_manager.add_chunk", persist)
+    monkeypatch.setattr("machina.resident.project_guidance.pending", AsyncMock(return_value=True))
+    monkeypatch.setattr("machina.resident.project_guidance.deliver", deliver)
+    messages = []
+    token = steering_inbox.set(inbox)
+    try:
+        assert await apply_steering(inbox.session_id, "harness", messages)
+    finally:
+        steering_inbox.reset(token)
+    assert [message["content"] for message in messages] == [
+        "Maki's guidance",
+        "Use the operator's new direction",
+    ]
+    assert not inbox.items
+    persist.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_steering_during_tool_batch_preserves_the_current_action(monkeypatch):
     from machina.core import agent as module
     from machina.core.models import LLMResponse

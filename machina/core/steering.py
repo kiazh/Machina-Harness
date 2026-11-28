@@ -95,16 +95,23 @@ async def apply_steering(session_id: UUID, agent_id: str, messages: list) -> boo
     inbox = steering_inbox.get()
     if inbox is None or inbox.session_id != session_id:
         return False
-    if not inbox.items:
-        if not inbox.owner_token or not await pending_remote_steering(session_id) or inbox.items:
-            return False
+    remote_delivered = False
+    if (
+        not inbox.items
+        and inbox.owner_token
+        and await pending_remote_steering(session_id)
+        and not inbox.items
+    ):
         from machina.resident.project_guidance import deliver
 
         text = await deliver(session_id, inbox.owner_token, agent_id)
-        if text is None:
-            return False
-        messages.append({"role": "user", "content": text})
-        return True
+        if text is not None:
+            messages.append({"role": "user", "content": text})
+            remote_delivered = True
+    # An operator message may have arrived during either database await.
+    # Apply it on this boundary, with the operator's direction last.
+    if not inbox.items:
+        return remote_delivered
     from machina.core.assembler import get_token_count
     from machina.core.context import context_manager
 
