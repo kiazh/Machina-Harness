@@ -9,6 +9,7 @@ the current working directory of unrelated tools.
 
 from __future__ import annotations
 
+from codecs import getincrementaldecoder
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,22 +34,23 @@ class ProjectInstruction:
 
 
 def _read_instruction(path: Path, source: str, remaining: int) -> ProjectInstruction | None:
+    limit = min(MAX_PROJECT_INSTRUCTION_BYTES, remaining)
+    if limit <= 0:
+        return None
     try:
         if not path.is_file():
             return None
-        raw = path.read_bytes()
+        with path.open("rb") as file:
+            raw = file.read(limit + 1)
     except OSError:
         return None
     if not raw:
         return None
     # Keep a safe UTF-8 prefix without splitting a code point. The marker is
     # explicit so the model knows it did not receive the whole file.
-    limit = min(MAX_PROJECT_INSTRUCTION_BYTES, max(0, remaining))
     truncated = len(raw) > limit
-    data = raw[:limit]
-    while data and (data[-1] & 0xC0) == 0x80:
-        data = data[:-1]
-    text = data.decode("utf-8", "replace").strip()
+    decoder = getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(raw[:limit], final=not truncated).strip()
     if not text:
         return None
     try:

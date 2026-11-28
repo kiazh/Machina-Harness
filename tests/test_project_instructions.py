@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
 from machina.core.project_instructions import (
@@ -61,6 +62,34 @@ def test_project_instruction_file_is_byte_bounded(tmp_path: Path) -> None:
     assert len(loaded) == 1
     assert len(loaded[0].text.encode("utf-8")) <= MAX_PROJECT_INSTRUCTION_BYTES + 100
     assert "truncated" in loaded[0].text
+
+
+def test_instruction_read_is_bounded_and_preserves_a_complete_utf8_prefix(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    path = workspace / "AGENTS.md"
+    path.touch()
+    complete_prefix = "x" * (MAX_PROJECT_INSTRUCTION_BYTES - 4) + "é"
+    content = (complete_prefix + "🙂end").encode()
+    original_open = Path.open
+
+    class BoundedInput(BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            assert 0 < size <= MAX_PROJECT_INSTRUCTION_BYTES + 1
+            return super().read(size)
+
+    def open_file(candidate: Path, *args, **kwargs):
+        if candidate == path:
+            return BoundedInput(content)
+        return original_open(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+
+    [loaded] = load_project_instructions(workspace=workspace, home=tmp_path)
+    assert loaded.text.splitlines()[0] == complete_prefix
+    assert "truncated" in loaded.text
 
 
 def test_prompt_builder_accepts_project_instructions_without_loading_them(monkeypatch) -> None:
