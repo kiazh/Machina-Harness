@@ -13,6 +13,72 @@ from machina.resident import runtime, store
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["accept", "reply"])
+async def test_expired_turn_cannot_write_a_resident_receipt_after_waiting_for_a_lock(
+    disposable_postgres, monkeypatch, operation
+):
+    database = disposable_postgres
+    for module in ("machina.db.connection", "machina.core.context", "machina.resident.store"):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    session_id = await database.fetchval(
+        "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
+    )
+    await store.update_profile(session_id=str(session_id))
+    turn_id = uuid4().hex[:12]
+    owner = f"turn:{turn_id}:{uuid4().hex}"
+    request_id = uuid4()
+    cutoff = await database.fetchval(
+        """UPDATE sessions SET claim_owner=$2, claim_kind='turn',
+           claim_expires_at=clock_timestamp()+interval '2 seconds' WHERE id=$1
+           RETURNING claim_expires_at""",
+        session_id,
+        owner,
+    )
+
+    async def write():
+        if operation == "accept":
+            return await runtime.prompt_receipt(
+                session_id,
+                request_id,
+                "fixture",
+                turn_id=turn_id,
+                turn_owner=owner,
+            )
+        mark = runtime.turn_reply.set(runtime.ReplyReceipt(session_id, turn_id))
+        try:
+            await runtime.record_turn_reply(session_id, owner, "An expired reply", failed=True)
+        finally:
+            runtime.turn_reply.reset(mark)
+
+    task = None
+    try:
+        async with database.acquire() as blocker, blocker.transaction():
+            await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", session_id)
+            async with database.acquire() as waiting:
+                waiting_pid = await waiting.fetchval("SELECT pg_backend_pid()")
+            task = asyncio.create_task(write())
+            async with asyncio.timeout(3):
+                while not await blocker.fetchval(
+                    "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", waiting_pid
+                ):
+                    assert not task.done()
+                    await asyncio.sleep(0.01)
+            await blocker.execute("SELECT pg_sleep_until($1::timestamptz)", cutoff)
+        assert await task is None
+        assert (
+            await database.fetchval(
+                "SELECT count(*) FROM context_chunks WHERE session_id=$1", session_id
+            )
+            == 0
+        )
+        assert await runtime.prompt_receipt(session_id, request_id, "fixture") is None
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_resident_cancel_is_bound_to_the_session_and_exact_reply(disposable_postgres, monkeypatch):
     from machina.core.turn_lifecycle import TurnLifecycle
 

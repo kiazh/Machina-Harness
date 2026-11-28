@@ -120,9 +120,11 @@ async def prompt_receipt(
 
     if turn_id is not None:
         row = await db.fetchrow(
-            """WITH owned AS (
-                   SELECT id FROM sessions WHERE id=$1 AND claim_owner=$5 AND claim_kind='turn'
-                     AND claim_expires_at > clock_timestamp() FOR SHARE
+            """WITH locked AS MATERIALIZED (
+                   SELECT id,claim_expires_at FROM sessions
+                   WHERE id=$1 AND claim_owner=$5 AND claim_kind='turn' FOR SHARE
+               ), owned AS (
+                   SELECT id FROM locked WHERE claim_expires_at>clock_timestamp()
                ), prune AS (
                    DELETE FROM resident_prompt_receipts
                    WHERE session_id IN (SELECT id FROM owned) AND client_request_id<>$2
@@ -226,10 +228,12 @@ async def record_turn_reply(
         payload["resident_turn_failed"] = True
     async with db.acquire() as conn, conn.transaction():
         agent_id = await conn.fetchval(
-            """SELECT s.agent_id FROM resident_profile p JOIN sessions s ON s.id=p.session_id
-               WHERE p.profile_key=$1 AND s.id=$2 AND s.claim_owner=$3 AND s.claim_kind='turn'
-                 AND s.claim_expires_at>clock_timestamp()
-               FOR SHARE OF s""",
+            """WITH locked AS MATERIALIZED (
+                   SELECT s.agent_id,s.claim_expires_at
+                   FROM resident_profile p JOIN sessions s ON s.id=p.session_id
+                   WHERE p.profile_key=$1 AND s.id=$2 AND s.claim_owner=$3 AND s.claim_kind='turn'
+                   FOR SHARE OF s
+               ) SELECT agent_id FROM locked WHERE claim_expires_at>clock_timestamp()""",
             store.DEFAULT_PROFILE_KEY,
             session_id,
             owner,
