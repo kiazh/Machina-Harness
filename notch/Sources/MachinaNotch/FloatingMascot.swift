@@ -492,6 +492,14 @@ private struct DesktopBubbleView: View {
                     .font(.system(size: 13))
                     .focused($focused)
                     .onSubmit { submit() }
+                if model.activeReplyTurnID != nil {
+                    Button { model.cancelTurn() } label: {
+                        Image(systemName: "stop.circle")
+                    }
+                    .disabled(!model.canCancelReply)
+                    .accessibilityLabel("Stop current reply")
+                    .help("Stop current reply")
+                }
                 if waiting {
                     ProgressView().controlSize(.small)
                 } else {

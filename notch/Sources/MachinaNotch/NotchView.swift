@@ -1114,6 +1114,18 @@ struct NotchView: View {
                     .onSubmit { model.send() }
                     .accessibilityLabel("Message or task for Maki")
 
+                if model.activeReplyTurnID != nil {
+                    Button { model.cancelTurn() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Ink.secondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.canCancelReply)
+                    .accessibilityLabel("Stop current reply")
+                    .help("Stop current reply")
+                }
                 if voice.isRecording || voice.isStarting {
                     Button {
                         voice.stop()

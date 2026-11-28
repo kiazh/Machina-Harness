@@ -240,6 +240,19 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         resident_runtime.turn_screen_text.reset(token)
 
 
+async def resident_prompt_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.prompt.cancel")
+    gw.require_db()
+    session_id = str(_uuid(params, "sessionId"))
+    turn_id = _str(params, "turnId", max_len=12)
+    if not re.fullmatch(r"[a-f0-9]{12}", turn_id):
+        raise RpcError(INVALID_PARAMS, "turnId must be a resident turn identifier")
+    profile = await resident_store.get_profile()
+    if not profile or profile["session_id"] != session_id:
+        raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
+    return await gw._prompt_cancel({"sessionId": session_id, "turnId": turn_id})
+
+
 async def resident_reply(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.reply")
     gw.require_db()

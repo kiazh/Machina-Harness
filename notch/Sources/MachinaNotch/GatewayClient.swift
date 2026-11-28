@@ -510,6 +510,14 @@ struct GatewayClient {
         return result
     }
 
+    func cancelTurn(sessionID: String, turnID: String) async throws -> Bool {
+        struct Payload: Decodable { let cancelled: Bool }
+        let result: Payload = try await call("resident.prompt.cancel", params: [
+            "sessionId": sessionID, "turnId": turnID
+        ])
+        return result.cancelled
+    }
+
     func claimDesktopPress(_ id: String) async throws -> String? {
         struct Payload: Decodable { let token: String? }
         let result: Payload = try await call("resident.desktop.claim", params: ["id": id])

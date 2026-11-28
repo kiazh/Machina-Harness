@@ -405,6 +405,35 @@ final class NotchModel: ObservableObject {
     }
 
 
+    @Published private var activeReply: (sessionID: String, turnID: String)?
+    @Published private(set) var cancellingReply = false
+    var activeReplyTurnID: String? {
+        guard let activeReply, activeReply.sessionID == status?.sessionId else { return nil }
+        return activeReply.turnID
+    }
+    var canCancelReply: Bool { activeReplyTurnID != nil && !cancellingReply && connection == "live" }
+
+    func cancelTurn() {
+        guard canCancelReply, let turnID = activeReplyTurnID,
+              let sessionID = status?.sessionId else { return }
+        cancellingReply = true
+        Task { @MainActor in
+            defer { cancellingReply = false }
+            do {
+                if try await gateway.cancelTurn(sessionID: sessionID, turnID: turnID) {
+                    recordActivity(.system, "Stop requested")
+                    refresh()
+                }
+            } catch {
+                showBanner(NotchBanner(
+                    style: .attention,
+                    title: "Stop wasn’t confirmed",
+                    message: "Check Maki’s connection and try again."
+                ))
+            }
+        }
+    }
+
     @Published private(set) var waitingToSend = false
     @Published private(set) var queuedMessageCount = 0
     private struct QueuedMessage {
@@ -645,6 +674,8 @@ final class NotchModel: ObservableObject {
     }
 
     private func receiveReply(sessionId: String, receipt: ResidentPromptResult, after checkpoint: ResidentHistoryEntry?) async throws -> ResidentHistoryEntry {
+        activeReply = (sessionId, receipt.turnId)
+        defer { activeReply = nil }
         let lookupByTurn = status?.replyByTurn == true && receipt.correlatedHistory == true
         for attempt in 0..<90 {
             try await Task.sleep(for: .milliseconds(attempt == 0 ? 150 : 1_000))

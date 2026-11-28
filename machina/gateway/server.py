@@ -1388,11 +1388,16 @@ class Gateway:
     async def _prompt_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         session_id = _parse_session_id(params)
         key = str(session_id)
+        expected_turn = params.get("turnId")
+        if expected_turn is not None:
+            owner = self._turn_tokens.get(key, "")
+            if owner.split(":", 2)[1:2] != [expected_turn]:
+                return {"cancelled": False}
         task = self._turns.get(key)
         cancelled = task is not None and not task.done()
         if cancelled:
             task.cancel()
-        if db.connected:
+        if expected_turn is None and db.connected:
             from machina.resident import project_handoffs
 
             try:
