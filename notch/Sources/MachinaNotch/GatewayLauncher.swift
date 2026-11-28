@@ -10,7 +10,7 @@ final class GatewayLauncher {
     private var checkingHealth = false
     private var nextCheck: TimeInterval = 0
     private var restartDelay: TimeInterval = 5
-    private let base = URL(string: "http://127.0.0.1:8000/health")!
+    private let base = GatewayClient.installedURL.appendingPathComponent("health")
 
     func ensureRunning(recoveringManagedService: Bool = false) {
         guard !checkingHealth, ProcessInfo.processInfo.systemUptime >= nextCheck else { return }
@@ -54,11 +54,14 @@ final class GatewayLauncher {
     }
 
     func reachable() async -> Bool {
+        struct Health: Decodable { let status: String; let version: String }
         var request = URLRequest(url: base)
         request.timeoutInterval = 1.5
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
+            let (data, response) = try await LocalGatewayHTTP.session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let health = try? JSONDecoder().decode(Health.self, from: data) else { return false }
+            return health.status == "ok" && !health.version.isEmpty
         } catch {
             return false
         }

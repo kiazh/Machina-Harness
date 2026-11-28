@@ -87,7 +87,7 @@ final class NotchModel: ObservableObject {
 
     init(gateway: GatewayClient = GatewayClient(), outboxDirectory: URL? = nil) {
         self.gateway = gateway
-        let installed = gateway.baseURL == GatewayClient().baseURL ? ResidentOutbox.installedDirectory() : nil
+        let installed = gateway.baseURL == GatewayClient.installedURL ? ResidentOutbox.installedDirectory() : nil
         self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
         queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
         queuedMessageCount = queuedMessages.count
@@ -96,7 +96,7 @@ final class NotchModel: ObservableObject {
     // MARK: - Polling
 
     func start() {
-        GatewayLauncher.shared.ensureRunning()
+        if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.ensureRunning() }
         guard timer == nil else {
             refresh()
             return
@@ -338,7 +338,7 @@ final class NotchModel: ObservableObject {
                 }
                 self.approvals = approvals
                 self.connection = "live"
-                GatewayLauncher.shared.didConnect()
+                if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.didConnect() }
                 if listening {
                     self.mascot = .listening
                 } else if !approvals.isEmpty || status.questions?.isEmpty == false {
@@ -382,7 +382,9 @@ final class NotchModel: ObservableObject {
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
                 self.mascot = .sleeping
-                GatewayLauncher.shared.ensureRunning(recoveringManagedService: true)
+                if gateway.baseURL == GatewayClient.installedURL {
+                    GatewayLauncher.shared.ensureRunning(recoveringManagedService: true)
+                }
             }
         }
     }
@@ -664,6 +666,8 @@ final class NotchModel: ObservableObject {
             return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
         case GatewayError.noToken, GatewayError.http(401), GatewayError.http(403):
             return "Machina needs valid local access. Reconnect Maki before sending another message."
+        case GatewayError.nonlocalEndpoint:
+            return error.localizedDescription
         case _ where isTemporaryGatewayFailure(error):
             return "I lost the connection to Machina. I’ll try to reconnect."
         case is ScreenCaptureError:

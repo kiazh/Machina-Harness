@@ -401,8 +401,31 @@ private struct RPCEnvelope<T: Decodable>: Decodable {
     let error: RPCErrorPayload?
 }
 
+private final class DirectGatewayRequests: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+enum LocalGatewayHTTP {
+    static let session = URLSession(
+        configuration: .ephemeral, delegate: DirectGatewayRequests(), delegateQueue: nil
+    )
+
+    static func accepts(_ url: URL) -> Bool {
+        guard let scheme = url.scheme, scheme == "http" || scheme == "https",
+              let host = url.host()?.lowercased(), url.user() == nil, url.password() == nil,
+              url.query() == nil, url.fragment() == nil else { return false }
+        return ["127.0.0.1", "::1", "[::1]", "localhost"].contains(host)
+    }
+}
+
 enum GatewayError: LocalizedError {
     case noToken
+    case nonlocalEndpoint
     case http(Int)
     case rpc(String)
     case invalidResponse
@@ -414,6 +437,7 @@ enum GatewayError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noToken: return "No MACHINA_API_KEY or ~/.machina/notch.token"
+        case .nonlocalEndpoint: return "This gateway connection must stay on this Mac."
         case .http(let code): return "Gateway HTTP \(code)"
         case .rpc(let message): return message
         case .invalidResponse: return "Invalid gateway response"
@@ -431,7 +455,8 @@ enum GatewayError: LocalizedError {
 /// engine. Resident methods are local-terminal capabilities, so the default
 /// token is the notch token written by the resident setup.
 struct GatewayClient {
-    var baseURL = URL(string: "http://127.0.0.1:8000")!
+    static let installedURL = URL(string: "http://127.0.0.1:8000")!
+    var baseURL = GatewayClient.installedURL
     private static let logger = Logger(subsystem: "com.machina.notch", category: "gateway")
 
     private func apiKey() -> String? {
@@ -472,6 +497,9 @@ struct GatewayClient {
                 Self.logger.error("RPC \(method, privacy: .public) failed phase=\(stage, privacy: .public) status=\(status) ms=\(elapsed)")
             }
         }
+        stage = "endpoint"
+        guard LocalGatewayHTTP.accepts(baseURL) else { throw GatewayError.nonlocalEndpoint }
+        stage = "credentials"
         let key = apiKey()
         let notch = notchToken()
         guard key != nil || notch != nil else { throw GatewayError.noToken }
@@ -488,11 +516,12 @@ struct GatewayClient {
             withJSONObject: ["method": method, "params": params]
         )
         stage = "transport"
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await LocalGatewayHTTP.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
         status = http.statusCode
         stage = "HTTP"
         if method == "resident.prompt", http.statusCode == 409 { throw GatewayError.turnBusy }
+        if http.statusCode == 401 || http.statusCode == 403 { throw GatewayError.http(http.statusCode) }
         if (502...504).contains(http.statusCode) { throw GatewayError.http(http.statusCode) }
         guard (200..<300).contains(http.statusCode) else {
             if let reason = try? JSONDecoder().decode(HTTPFailure.self, from: data) {
