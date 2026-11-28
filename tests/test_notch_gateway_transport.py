@@ -47,6 +47,13 @@ struct GatewayFixture {
         let gateway = GatewayClient(baseURL: URL(string: CommandLine.arguments[1])!)
         let ordinary: Value = try await gateway.call("fixture.ok")
         precondition(ordinary.text == "direct")
+        try await gateway.setGoal(id: "fixture-goal", status: "paused")
+        do {
+            try await gateway.setGoal(id: "fixture-goal", status: "active")
+            preconditionFailure("The client reported a change that the gateway did not apply")
+        } catch GatewayError.rpc(let detail) {
+            precondition(detail == "This task is no longer available.")
+        }
         for (method, expected) in [("fixture.redirect", 307), ("fixture.unauthorized", 401)] {
             do {
                 let _: Value = try await gateway.call(method)
@@ -109,6 +116,12 @@ struct GatewayFixture {
                 elif request["method"] == "fixture.unauthorized":
                     self.send_response(401)
                     body = b'{"detail":"common unauthorized response"}'
+                elif request["method"] == "resident.goal.set":
+                    self.send_response(200)
+                    assert request["params"]["goalId"] == "fixture-goal"
+                    body = json.dumps({
+                        "result": {"changed": request["params"]["status"] == "paused"}
+                    }).encode()
                 else:
                     self.send_response(200)
                     body = b'{"result":{"text":"direct"}}'

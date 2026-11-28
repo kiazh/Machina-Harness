@@ -634,6 +634,15 @@ struct GatewayClient {
         let _: EmptyResult = try await call("question.answer", params: params)
     }
 
+    func setGoal(id: String, status: String) async throws {
+        struct Payload: Decodable { let changed: Bool }
+        let result: Payload = try await call(
+            "resident.goal.set",
+            params: ["goalId": id, "status": status]
+        )
+        guard result.changed else { throw GatewayError.rpc("This task is no longer available.") }
+    }
+
     func goals(status: String? = nil) async throws -> [ResidentGoal] {
         struct Payload: Decodable { let goals: [ResidentGoal] }
         var params: [String: Any] = [:]

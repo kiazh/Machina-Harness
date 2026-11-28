@@ -38,6 +38,8 @@ final class NotchModel: ObservableObject {
     @Published private(set) var activityNoticesEnabled = false
     @Published private(set) var activityNoticesDenied = false
     @Published var goals: [ResidentGoal] = []
+    @Published private(set) var changingGoal = false
+    @Published private var failedGoalAction: (id: String, message: String)?
     @Published var batches: [ResidentBatch] = []
     @Published var context: [String: String] = [:]
     @Published var contextAt: Date?
@@ -172,7 +174,7 @@ final class NotchModel: ObservableObject {
     // MARK: - Goals and dashboard state
 
     var currentGoal: ResidentGoal? {
-        goals.first { $0.status == "active" }
+        goals.first { $0.status == "active" || $0.status == "paused" }
     }
 
     var activeBatch: ResidentBatch? {
@@ -186,6 +188,42 @@ final class NotchModel: ObservableObject {
               let last = Self.isoFormatter.date(from: tick)
         else { return nil }
         return last.addingTimeInterval(TimeInterval(daemon.intervalSeconds ?? 300))
+    }
+
+    func setGoalStatus(_ goal: ResidentGoal, status: String) {
+        guard !changingGoal else { return }
+        changingGoal = true
+        failedGoalAction = nil
+        Task { @MainActor in
+            defer { changingGoal = false }
+            do {
+                try await gateway.setGoal(id: goal.id, status: status)
+                if let index = goals.firstIndex(where: { $0.id == goal.id }) {
+                    goals[index] = ResidentGoal(
+                        id: goal.id,
+                        title: goal.title,
+                        detail: goal.detail,
+                        status: status,
+                        created_at: goal.created_at,
+                        updated_at: goal.updated_at
+                    )
+                }
+                recordActivity(.goal, "Goal \(status) · \(goal.title)")
+                refreshGoals()
+            } catch {
+                let message = (error as? GatewayError).flatMap { failure -> String? in
+                    if case .rpc(let detail) = failure { return detail }
+                    return nil
+                } ?? "Couldn’t update this task. Check the connection and try again."
+                failedGoalAction = (goal.id, message)
+                recordActivity(.system, "Couldn’t update the task")
+            }
+        }
+    }
+
+    var goalActionError: String? {
+        guard let failedGoalAction, failedGoalAction.id == currentGoal?.id else { return nil }
+        return failedGoalAction.message
     }
 
     func createGoal(title: String, detail: String = "") {

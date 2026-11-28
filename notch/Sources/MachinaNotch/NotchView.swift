@@ -828,6 +828,25 @@ struct NotchView: View {
                         .foregroundStyle(Ink.secondary)
                         .lineLimit(2)
                 }
+                if let goal = model.currentGoal {
+                    HStack(spacing: 14) {
+                        Button(goal.status == "paused" ? "Resume task" : "Pause task") {
+                            model.setGoalStatus(goal, status: goal.status == "paused" ? "active" : "paused")
+                        }
+                        if goal.worker_status == "complete" {
+                            Button("Mark done") { model.setGoalStatus(goal, status: "done") }
+                        }
+                        Button("Stop task") { model.setGoalStatus(goal, status: "cancelled") }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(model.changingGoal)
+                }
+                if let error = model.goalActionError {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let goal = model.currentGoal, let response = goal.worker_response, !response.isEmpty {
                     Text(response).font(.system(size: 12)).textSelection(.enabled)
                     if let sessionID = goal.worker_session_id {
