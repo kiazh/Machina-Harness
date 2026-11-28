@@ -472,6 +472,28 @@ test("soft wrap preserves tabs, empty lines and wide glyphs across a pane resize
 	assert.deepEqual(content(10), ["a   bcd", "", "ab界z", "", ""]);
 });
 
+test("a scrolled document keeps its place when wrapping and pane width change", () => {
+	const { store, doc } = freshStore(
+		Array.from({ length: 12 }, (_, i) => `line-${i}: abcdefghijklmnopqrstuvwxyz`).join("\n"),
+	);
+	const { view } = makeView(store, doc.id);
+	view.setViewportRows(4);
+	view.render(30);
+	view.handleMouse(mouseEvent({ type: "wheel", x: 12, y: 2, wheelDelta: 5 }));
+	const first = (width: number): string => (plain(view.render(width))[0] ?? "").slice(4);
+	assert.match(first(30), /^line-5:/);
+
+	view.setSoftWrap(true);
+	assert.match(first(18), /^line-5:/);
+	assert.match(first(25), /^line-5:/);
+
+	view.handleMouse(mouseEvent({ type: "wheel", x: 12, y: 2, wheelDelta: 1 }));
+	assert.match(first(25), /^nopq/);
+	view.setSoftWrap(false);
+	assert.match(first(30), /^line-5:/);
+	assert.equal(store.getViewState(doc.id)?.cursorOffset, 0, "manual scrolling leaves the caret untouched");
+});
+
 test("undo and redo restore text and selection through the store", () => {
 	const { store, doc } = freshStore("");
 	const harness = makeView(store, doc.id);

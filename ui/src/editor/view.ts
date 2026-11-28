@@ -323,6 +323,7 @@ export class EditorView implements Component, Focusable {
 	private viewportRows = DEFAULT_EDITOR_VIEWPORT_ROWS;
 	/** True while the viewport follows the caret; explicit scroll freezes it. */
 	private followCaret = true;
+	private scrollAnchor: { documentId: string; version: number; line: number; cell: number } | undefined;
 	private dragging = false;
 	private lastWidth = 0;
 	private readonly lineCache = new Map<string, { version: number; starts: number[] }>();
@@ -403,7 +404,6 @@ export class EditorView implements Component, Focusable {
 		const next = enabled === true;
 		if (next === this.softWrap) return;
 		this.softWrap = next;
-		this.followCaret = true;
 		this.requestRenderCallback();
 	}
 
@@ -495,6 +495,8 @@ export class EditorView implements Component, Focusable {
 		const maxScroll = Math.max(0, rowCount - rows);
 		if (this.followCaret) {
 			this.ensureCaretVisible(record, starts, contentCells, rowCount, state);
+		} else {
+			state.scrollLine = this.anchoredScrollLine(record, starts, contentCells, state);
 		}
 		state.scrollLine = clamp(state.scrollLine, 0, maxScroll);
 		if (this.softWrap) state.horizontalCellOffset = 0;
@@ -929,27 +931,27 @@ export class EditorView implements Component, Focusable {
 	private rowIndexOfOffset(record: DocumentRecord, starts: number[], contentCells: number, offset: number): number {
 		const position = offsetToPosition(record.text, offset, starts);
 		if (!this.softWrap) return Math.min(starts.length - 1, Math.max(0, position.line));
+		const cell = this.cellInLine(this.lineInfo(record, starts, position.line), offset);
+		return this.rowIndexOfCell(record, starts, contentCells, position.line, cell);
+	}
+
+	private rowIndexOfCell(record: DocumentRecord, starts: number[], contentCells: number, line: number, cell: number): number {
+		if (!this.softWrap) return clamp(line, 0, starts.length - 1);
 		const rows = this.wrapRows(record, starts, contentCells);
 		if (rows.length === 0) return 0;
-		// Rows are ordered by (line, chunk): binary search the line's first row.
+		// Find the last visual row that starts at or before this document cell.
 		let low = 0;
 		let high = rows.length - 1;
-		let first = 0;
 		while (low <= high) {
 			const middle = (low + high) >> 1;
 			const row = rows[middle] as VisualRow;
-			if (row.line < position.line) {
+			if (row.line < line || (row.line === line && row.fromCell <= cell)) {
 				low = middle + 1;
 			} else {
-				first = middle;
 				high = middle - 1;
 			}
 		}
-		const info = this.lineInfo(record, starts, position.line);
-		const per = Math.max(1, contentCells);
-		const chunk = Math.floor(this.cellInLine(info, offset) / per);
-		const chunkCount = Math.max(1, Math.ceil(info.width / per));
-		return Math.min(rows.length - 1, first + Math.min(chunkCount - 1, Math.max(0, chunk)));
+		return Math.max(0, high);
 	}
 
 	/** Row index for a document cell column (soft-wrap aware movement). */
@@ -1428,12 +1430,22 @@ export class EditorView implements Component, Focusable {
 		const contentCells = Math.max(0, this.lastWidth - (String(starts.length).length + GUTTER_RIGHT_PADDING));
 		const rowCount = this.rowCount(record, starts, contentCells);
 		const maxScroll = Math.max(0, rowCount - this.viewportRows);
-		const next = clamp(state.scrollLine + delta, 0, maxScroll);
-		if (next === state.scrollLine) return;
+		const scroll = this.followCaret ? state.scrollLine : this.anchoredScrollLine(record, starts, contentCells, state);
+		const current = clamp(scroll, 0, maxScroll);
+		const next = clamp(current + delta, 0, maxScroll);
+		if (next === current) return;
 		state.scrollLine = next;
-		// Explicit scrolling freezes caret following until the caret moves.
+		// Keep the document location when a later resize changes visual rows.
+		const row = this.rowAt(record, starts, contentCells, next);
+		this.scrollAnchor = row ? { documentId: record.id, version: record.version, line: row.line, cell: row.fromCell } : undefined;
 		this.followCaret = false;
 		this.requestRenderCallback();
+	}
+
+	private anchoredScrollLine(record: DocumentRecord, starts: number[], contentCells: number, state: EditorViewState): number {
+		const anchor = this.scrollAnchor;
+		if (anchor?.documentId !== record.id || anchor.version !== record.version) return state.scrollLine;
+		return this.rowIndexOfCell(record, starts, contentCells, anchor.line, anchor.cell);
 	}
 
 	// -------------------------------------------------------- line editing
