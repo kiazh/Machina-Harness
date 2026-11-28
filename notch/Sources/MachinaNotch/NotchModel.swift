@@ -248,9 +248,17 @@ final class NotchModel: ObservableObject {
                 self.approvals = approvals
                 self.connection = "live"
                 GatewayLauncher.shared.didConnect()
-                self.mascot = listening
-                    ? .listening
-                    : (approvals.isEmpty ? (busy ? .thinking : .idle) : .waiting)
+                if listening {
+                    self.mascot = .listening
+                } else if !approvals.isEmpty {
+                    self.mascot = .waiting
+                } else if busy {
+                    if mascot != .processing { self.mascot = .thinking }
+                } else if status.life?.state == "working" || status.workers?.contains(where: { $0.status == "running" }) == true {
+                    self.mascot = .thinking
+                } else {
+                    self.mascot = status.profile.paused ? .sleeping : .idle
+                }
                 self.knownApprovalIDs = Set(approvals.map(\.request_id))
                 self.hasLoadedApprovals = true
                 if wasFirstLoad {
