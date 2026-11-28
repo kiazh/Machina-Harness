@@ -255,6 +255,18 @@ class PermissionBroker:
                 "denied", req, reason="agents cannot approve their own actions"
             )
             raise ApprovalDenied("agents cannot approve their own actions")
+        if req.tool == "mcp_call":
+            from machina.resident.store import approve_worker_connector
+
+            if approval_id := await approve_worker_connector(req):
+                if not await _store.claim_execution(
+                    approval_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
+                ):
+                    raise ApprovalDenied("approval already consumed")
+                req.approval_id = approval_id
+                _stamp_execution(req)
+                audit_permission_verdict("allowed", req, reason="resident standing connector grant")
+                return req
         audit_permission_verdict("pending", req, reason=decision.reason)
         if handler is None:
             return await self._guard_headless(req)

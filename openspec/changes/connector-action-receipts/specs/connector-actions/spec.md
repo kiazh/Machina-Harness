@@ -17,5 +17,5 @@ A resident connector grant that includes workers SHALL name an owning session an
 #### Scenario: Maki authorizes a new mail worker
 
 - **WHEN** a new worker owned by the authorized resident requests the exact connector action
-- **THEN** Maki can authorize that action against the existing grant and charge its budget
+- **THEN** the broker can authorize it against the existing grant and charge its budget without a repeated prompt
 - **AND** the grant cannot authorize the same action for an unrelated worker or a reconfigured account

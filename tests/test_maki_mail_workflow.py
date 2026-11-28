@@ -60,9 +60,9 @@ for line in sys.stdin:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("standing", [False, True])
+@pytest.mark.parametrize("authority", ["operator", "delegated", "standing"])
 async def test_maki_mail_worker_finds_and_archives_one_message(
-    disposable_postgres, monkeypatch, tmp_path, standing
+    disposable_postgres, monkeypatch, tmp_path, authority
 ):
     from machina.connectors.execution import call_spec
     from machina.connectors.models import ConnectorConfig
@@ -77,6 +77,12 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
     monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     monkeypatch.setattr(agents, "db", disposable_postgres)
     monkeypatch.setattr(resident, "db", disposable_postgres)
+    if authority == "delegated":
+
+        async def no_automatic_grant(_request):
+            return None
+
+        monkeypatch.setattr(resident, "approve_worker_connector", no_automatic_grant)
     root = await disposable_postgres.fetchval(
         "INSERT INTO sessions (agent_id,title) VALUES ('harness','Maki fixture') RETURNING id"
     )
@@ -114,7 +120,7 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
         target = json.loads(await mcp.mcp_describe("mailbox__archive"))["scope_target"]
         assert target.startswith("mcp:mailbox__archive@")
         await resident.update_profile(session_id=str(root))
-        if standing:
+        if authority != "operator":
             with pytest.raises(resident.ResidentError, match="exact connector targets"):
                 await resident.create_grant(
                     operations=["tool.mcp_call"],
@@ -174,12 +180,14 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
             session_id=str(action_worker),
             workspace=str(tmp_path),
         )
-        with pytest.raises(broker.NeedsApproval) as pending:
-            await broker.permission_broker.guard(request)
-        assert not archive.exists()
-        assert pending.value.approval["request_id"] == request.request_id
-        assert pending.value.approval["target"] == target
-        if standing:
+        if authority != "standing":
+            with pytest.raises(broker.NeedsApproval) as pending:
+                await broker.permission_broker.guard(request)
+            assert not archive.exists()
+            assert pending.value.approval["request_id"] == request.request_id
+            assert pending.value.approval["target"] == target
+        if authority == "delegated":
+            # Exercise the explicit coordinator proxy and its ownership checks.
             other = await disposable_postgres.fetchval(
                 "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
             )
@@ -202,14 +210,33 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
                 agents.current_session_id.reset(owner_session)
             assert (await resident.get_grant(grant["id"]))["actions_used"] == 1
             assert (await permissions.get_approval(other_request.request_id))["status"] == "pending"
-        else:
+        elif authority == "operator":
             assert await permissions.resolve_decision(request.request_id, "approved", "tui")
         await broker.permission_broker.guard(request)
+        if authority == "standing":
+            assert request.approval_id == request.request_id
+            record = await permissions.get_approval(request.request_id)
+            assert record["status"] == "claimed" and record["target"] == target
+            assert (await resident.get_grant(grant["id"]))["actions_used"] == 1
+            assert not archive.exists()
 
         first = json.loads(await mcp.mcp_call(**action))
         assert first["structured"] == {"id": "mail-7", "archived": True}
         assert await permissions.complete_execution(request.request_id, "completed")
         assert archive.read_text(encoding="utf-8").splitlines() == ["mail-7"]
+        if authority == "standing":
+            second_action = {**action, "receipt_key": "archive-mail-7-new-intent"}
+            with pytest.raises(broker.NeedsApproval):
+                await broker.permission_broker.guard(
+                    build_request(
+                        **call_spec(service, second_action, agent_id="harness"),
+                        tool="mcp_call",
+                        agent_id="harness",
+                        session_id=str(action_worker),
+                        workspace=str(tmp_path),
+                    )
+                )
+            assert (await resident.get_grant(grant["id"]))["actions_used"] == 1
     finally:
         try:
             await service.disconnect("mailbox")

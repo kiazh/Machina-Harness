@@ -751,7 +751,14 @@ async def live_execution_claim(request_id: str, req: Any) -> bool:
                      WHERE a.approval_id=p.request_id AND a.session_id=p.session_id
                        AND a.action='approval.resolve' AND a.verdict='approved'
                        AND (a.grant_id IS NOT NULL OR a.detail->>'authority'='resident_grant')
-                       AND (g.id IS NULL OR g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp())
+                       AND (g.id IS NULL OR g.revoked_at IS NOT NULL OR
+                            g.expires_at <= clock_timestamp() OR
+                            (a.detail->>'worker_gate'='true' AND NOT EXISTS (
+                                SELECT 1 FROM resident_profile p
+                                JOIN sessions s ON s.id=a.session_id AND s.parent_session_id=p.session_id AND NOT s.is_fork
+                                JOIN agent_messages m ON m.session_id=p.session_id AND m.child_session_id=s.id
+                                WHERE p.profile_key='default' AND NOT p.paused
+                            )))
                  )""",
             request_id,
             req.digest,

@@ -646,6 +646,7 @@ async def resolve_approval(
     session_id: str,
     grant_id: str | None = None,
     expected_digest: str | None = None,
+    require_live_worker: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve an approval as the user or as the resident under a grant."""
     if verdict not in ("approved", "denied", "cancelled", "expired"):
@@ -668,6 +669,12 @@ async def resolve_approval(
                 expected_digest is not None and current["digest"] != expected_digest
             ):
                 raise ResidentError("approval changed; inspect it again")
+            if require_live_worker:
+                owner = await get_profile(lock_with=conn)
+                if owner is None or owner["paused"] or not await is_owned_worker(
+                    owner["session_id"], session_id, connection=conn
+                ):
+                    raise ResidentError("the resident worker is no longer authorized")
             locked = await conn.fetchrow(
                 "SELECT * FROM resident_grants WHERE id = $1 FOR UPDATE", uuid.UUID(grant_id)
             )
@@ -689,6 +696,7 @@ async def resolve_approval(
                     "operation": current["operation"],
                     "agent_id": current["agent_id"],
                     "authority": "resident_grant",
+                    "worker_gate": require_live_worker,
                 },
                 connection=conn,
             )
@@ -713,6 +721,57 @@ async def resolve_approval(
         },
     )
     return resolved
+
+
+async def approve_worker_connector(req: Any) -> str | None:
+    """Apply an explicit standing grant for an exact, owned connector action."""
+    from machina.permissions import store as permissions
+
+    if (
+        req.operation != "tool.mcp_call"
+        or len(req.network) != 1
+        or not _CONNECTOR_ACTION_TARGET.fullmatch(req.network[0])
+        or not db.connected
+    ):
+        return None
+    profile = await get_profile()
+    if profile is None or profile["paused"] or not await is_owned_worker(
+        profile["session_id"], req.session_id
+    ):
+        return None
+    record = {
+        "session_id": req.session_id,
+        "target": req.network[0],
+        "operation": req.operation,
+    }
+    grants = [
+        grant
+        for grant in await list_grants()
+        if (grant.get("scope") or {}).get("workers") is True
+        and await approval_grant_covers(grant, record, explicit=True)
+    ]
+    if not grants:
+        return None
+
+    approval = await permissions.find_pending(req.session_id, req.digest, agent_id=req.agent_id)
+    if approval is None:
+        approval = await permissions.create_approval(req, principal="tui")
+    approval_id = approval["request_id"]
+    for grant in grants:
+        try:
+            resolved = await resolve_approval(
+                approval_id,
+                "approved",
+                session_id=req.session_id,
+                grant_id=grant["id"],
+                expected_digest=req.digest,
+                require_live_worker=True,
+            )
+        except ResidentError:
+            continue
+        if resolved:
+            return approval_id
+    return None
 
 
 # ─── goals and events ───────────────────────────────────────────────────────

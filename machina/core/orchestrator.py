@@ -580,6 +580,14 @@ class Orchestrator:
             depth_token = delegation_depth.set(_hop_count)
             authority_token = parent_authority_var.set(child_authority)
             child_task = self._build_delegation_prompt(agent_name, task, handoff)
+            if resident_route is not None:
+                child_task += (
+                    "\n\nUse direct tools for the assignment. Discover connected accounts with "
+                    "mcp_list and their actions with mcp_describe. Use file tools for ordinary "
+                    "edits. Use the shell only for steps that need it. If an external submission "
+                    "has an uncertain result, inspect its receipt and the service history before "
+                    "attempting a new submission."
+                )
             if expected_output:
                 child_task += f"\n\n## Expected Output\n{expected_output}"
             if expected_artifact_path:
