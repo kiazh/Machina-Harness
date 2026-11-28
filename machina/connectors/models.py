@@ -354,3 +354,4 @@ class CallOutcome:
     error: str = ""
     receipt_id: str | None = None
     replayed: bool = False
+    confirmed: bool = False

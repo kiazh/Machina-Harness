@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from machina.connectors.action_receipts import dispatch_once, validate_key
+from machina.connectors.action_receipts import dispatch_once, previous_receipt, validate_key
 from machina.connectors.http_transport import pinned_http_transport
 from machina.connectors.mcp_client import _classify_host
 from machina.connectors.models import CallOutcome
@@ -288,6 +288,19 @@ async def web_form_inspect(url: str) -> str:
     )
 
 
+def _submission_report(result: CallOutcome, confirmation: str) -> str:
+    return json.dumps(
+        {
+            "confirmed": result.ok and result.confirmed,
+            "receipt_id": result.receipt_id,
+            "replayed": result.replayed,
+            "outcome_unknown": result.outcome_unknown,
+            "confirmation": confirmation if result.ok and result.confirmed else None,
+            "message": result.text or result.error,
+        }
+    )
+
+
 @registry.register(
     description="Submit one reviewed static HTTPS form. Supply its inspected action and revision, exact verified field values, the complete line of a known service confirmation, and a stable receipt key. An uncertain result must be checked with the service before submitting again.",
     effects=("net",),
@@ -330,10 +343,16 @@ async def web_form_submit(
     if snapshot.get("digest") != request.digest:
         raise ToolError("The form submission changed after approval")
 
+    previous = await previous_receipt(session, receipt_key, request.digest)
+    if previous is not None:
+        return _submission_report(previous, confirmation)
+
     async with _client() as client:
         page = await _form_page(client, url)
         if _matches_confirmation(page, confirmation):
-            raise ToolError("The form page already shows the expected confirmation. Check for an existing submission.")
+            raise ToolError(
+                "The form page already shows the expected confirmation. Check for an existing submission."
+            )
         forms = [
             form
             for form in Forms(page, url).forms
@@ -366,7 +385,7 @@ async def web_form_submit(
                         "POST", action, data={**form.hidden, **fields}
                     ) as result:
                         if await _confirmed(client, result, action, confirmation):
-                            return CallOutcome(ok=True, structured={"confirmation": confirmation})
+                            return CallOutcome(ok=True, confirmed=True)
             except (httpx.HTTPError, TimeoutError, ToolError):
                 pass
             return CallOutcome(
@@ -376,13 +395,4 @@ async def web_form_submit(
             )
 
         result = await dispatch_once(str(session), receipt_key, request.digest, send)
-    return json.dumps(
-        {
-            "confirmed": result.ok and not result.replayed,
-            "receipt_id": result.receipt_id,
-            "replayed": result.replayed,
-            "outcome_unknown": result.outcome_unknown,
-            "confirmation": (result.structured or {}).get("confirmation"),
-            "message": result.text or result.error,
-        }
-    )
+    return _submission_report(result, confirmation)

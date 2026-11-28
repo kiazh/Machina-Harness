@@ -10,6 +10,12 @@ Machina SHALL bind a public form submission to its inspected revision, approved 
 - **THEN** Machina can submit the inspected form and report the site's confirmation
 - **AND** a repeat of the same receipt key cannot send a second request
 
+#### Scenario: The job listing closes after its confirmation was verified
+
+- **WHEN** a worker recovers a matching submitted action with a verified receipt
+- **THEN** it can report the previously verified confirmation without opening the old form or sending it again
+- **AND** a receipt for an uncertain submission still calls for a check with the service
+
 #### Scenario: The form changes or points to another origin
 
 - **WHEN** the page changes the reviewed form or attempts to move the submission to another origin

@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
+from machina.connectors.action_receipts import receipt_status
 from machina.core.exceptions import ToolError
 from machina.permissions import broker
 from machina.permissions import store as permissions
@@ -70,12 +71,15 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
     )
     sent = []
     page = FORM
+    page_reads = 0
 
     def handle(request):
+        nonlocal page_reads
         if request.method == "GET":
             if scenario == "redirect" and str(request.url) == ACTION + "/receipt":
                 return httpx.Response(200, html="<p>Application received</p>")
             assert str(request.url) == PAGE
+            page_reads += 1
             return httpx.Response(200, html=page)
         assert str(request.url) == ACTION
         sent.append(parse_qs(request.content.decode()))
@@ -145,12 +149,19 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
             if scenario == "csrf_rotated":
                 page = FORM.replace("one-time-token", "rotated-token")
             first = json.loads(await web_form.web_form_submit(**args))
+            assert page_reads == 2
+            page = "<p>This position is no longer open.</p>"
             second = json.loads(await web_form.web_form_submit(**args))
             assert first["confirmed"] is (scenario in {"success", "redirect", "csrf_rotated"})
             assert first["outcome_unknown"] is (
                 scenario in {"ambiguous", "external_redirect", "negated"}
             )
             assert second["replayed"] and first["receipt_id"] == second["receipt_id"]
+            assert second["confirmed"] == first["confirmed"]
+            assert page_reads == 2
+            status = await receipt_status(session, args["receipt_key"])
+            assert status["status"] == ("confirmed" if first["confirmed"] else "unknown")
+            assert status["verify_in_service"] is first["outcome_unknown"]
             assert sent == [
                 {
                     "csrf": ["rotated-token" if scenario == "csrf_rotated" else "one-time-token"],
@@ -163,3 +174,41 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
         agents.current_agent_id.reset(scoped_agent)
         agents.current_session_id.reset(scoped_session)
         broker.clear_execution_context()
+
+
+@pytest.mark.asyncio
+async def test_receipt_migration_preserves_existing_acknowledgements(
+    disposable_postgres, monkeypatch
+):
+    database = disposable_postgres
+    monkeypatch.setattr("machina.db.connection.db", database)
+    session = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    await database.execute(
+        """ALTER TABLE connector_action_receipts DROP CONSTRAINT connector_action_receipts_status_check;
+           ALTER TABLE connector_action_receipts ADD CONSTRAINT connector_action_receipts_status_check
+             CHECK (status IN ('dispatching','acknowledged','rejected','unknown'));
+           UPDATE schema_meta SET value='2026-11-28.1' WHERE key='runtime_schema_version';"""
+    )
+    from hashlib import sha256
+
+    await database.execute(
+        """INSERT INTO connector_action_receipts (session_id,key_hash,digest,status)
+           VALUES ($1,$2,'fixture','acknowledged')""",
+        session,
+        sha256(b"legacy").hexdigest(),
+    )
+    previous = await receipt_status(session, "legacy")
+    await database.initialize_runtime_schema()
+    assert await receipt_status(session, "legacy") == previous
+    assert previous["verify_in_service"] is True
+    await database.execute(
+        """INSERT INTO connector_action_receipts (session_id,key_hash,digest,status)
+           VALUES ($1,$2,'fixture','confirmed')""",
+        session,
+        sha256(b"verified").hexdigest(),
+    )
+    recovered = await receipt_status(session, "verified")
+    assert recovered["status"] == "confirmed"
+    assert recovered["verify_in_service"] is False

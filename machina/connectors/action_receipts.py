@@ -7,6 +7,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
+from asyncpg import Record
+
 from machina.connectors.models import CallOutcome, ConnectorToolError
 from machina.observability.instrumentation import log_event
 
@@ -21,29 +23,45 @@ def validate_key(key: str | None) -> None:
         raise ConnectorToolError("A receipt key must be 1–180 printable characters.")
 
 
-async def receipt_status(session_id: uuid.UUID, key: str) -> dict:
-    """Read operational evidence for a previous action in the caller's family."""
+async def _find_receipt(session_id: uuid.UUID, key: str) -> Record | None:
     from machina.db.connection import db
 
     validate_key(key)
     if key is None or not db.connected:
         raise ConnectorToolError("A receipt key and durable storage are required.")
-    row = await db.fetchrow(
-        """SELECT r.id::text AS receipt_id, r.status
+    return await db.fetchrow(
+        """SELECT r.id, r.digest, r.status
            FROM sessions s JOIN connector_action_receipts r
              ON r.session_id=COALESCE(s.ancestor_session_ids[array_upper(s.ancestor_session_ids,1)],s.id)
            WHERE s.id=$1 AND r.key_hash=$2""",
         session_id,
         hashlib.sha256(key.encode()).hexdigest(),
     )
+
+
+async def receipt_status(session_id: uuid.UUID, key: str) -> dict:
+    """Read operational evidence for a previous action in the caller's family."""
+    row = await _find_receipt(session_id, key)
     if row is None:
         return {"status": "missing"}
     status = row["status"]
     return {
-        "receipt_id": row["receipt_id"],
+        "receipt_id": str(row["id"]),
         "status": status,
         "verify_in_service": status in {"dispatching", "unknown", "acknowledged"},
     }
+
+
+async def previous_receipt(session_id: uuid.UUID, key: str, digest: str) -> CallOutcome | None:
+    """Recover the receipt for this exact action without contacting its destination."""
+    receipt = await _find_receipt(session_id, key)
+    return _matching_receipt(receipt, digest) if receipt is not None else None
+
+
+def _matching_receipt(receipt: Record | None, digest: str) -> CallOutcome:
+    if receipt is None or receipt["digest"] != digest:
+        raise ConnectorToolError("That receipt key is bound to a different approved action.")
+    return _recorded(receipt["id"], receipt["status"])
 
 
 async def dispatch_once(
@@ -81,15 +99,16 @@ async def dispatch_once(
                 root,
                 key_hash,
             )
-            if not original or original["digest"] != digest:
-                raise ConnectorToolError(
-                    "That receipt key is bound to a different approved action."
-                )
-            return _recorded(original["id"], original["status"])
+            return _matching_receipt(original, digest)
 
     log_event("connector.action.dispatching", session_id=root, receipt_id=receipt_id)
     outcome = await operation()
-    status = "unknown" if outcome.outcome_unknown else "acknowledged" if outcome.ok else "rejected"
+    if outcome.outcome_unknown:
+        status = "unknown"
+    elif outcome.ok:
+        status = "confirmed" if outcome.confirmed else "acknowledged"
+    else:
+        status = "rejected"
     await db.execute(
         "UPDATE connector_action_receipts SET status=$2,finished_at=now() WHERE id=$1",
         receipt_id,
@@ -101,6 +120,8 @@ async def dispatch_once(
 
 def _recorded(receipt_id: uuid.UUID, status: str) -> CallOutcome:
     unknown = status in {"dispatching", "unknown"}
+    if status == "confirmed":
+        return CallOutcome(ok=True, receipt_id=str(receipt_id), replayed=True, confirmed=True)
     if status == "acknowledged":
         return CallOutcome(
             ok=True,
