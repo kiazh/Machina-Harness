@@ -332,13 +332,12 @@ final class NotchModel: ObservableObject {
             var completed = false
             do {
                 let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
-                _ = try await gateway.prompt(sessionId: sessionId, text: text)
+                let receipt = try await gateway.prompt(sessionId: sessionId, text: text)
                 for _ in 0..<90 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: { $0.role == "assistant" }),
-                          !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          reply.id != baseline else { continue }
+                    guard let reply = entries.first(where: receipt.matchesReply),
+                          receipt.correlatedHistory == true || reply.id != baseline else { continue }
                     messages.append(ChatLine(text: reply.content, fromUser: false))
                     completed = reply.failed != true
                     SoundPlayer.shared.play(completed ? .happy : .boop)
@@ -387,7 +386,7 @@ final class NotchModel: ObservableObject {
                     )
                 )
                 let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
-                _ = try await gateway.prompt(
+                let receipt = try await gateway.prompt(
                     sessionId: sessionId,
                     text: prompt,
                     image: textOnly ? nil : image,
@@ -396,9 +395,8 @@ final class NotchModel: ObservableObject {
                 for _ in 0..<90 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: { $0.role == "assistant" }),
-                          !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          reply.id != baseline else { continue }
+                    guard let reply = entries.first(where: receipt.matchesReply),
+                          receipt.correlatedHistory == true || reply.id != baseline else { continue }
                     messages.append(ChatLine(text: reply.content, fromUser: false))
                     completed = reply.failed != true
                     SoundPlayer.shared.play(completed ? .happy : .boop)

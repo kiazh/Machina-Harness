@@ -1105,7 +1105,7 @@ class Gateway:
                     INVALID_PARAMS, "queued steering changed; refresh activity before retrying"
                 )
             inbox.remove(item.id)
-        receipt = {"turnId": turn_id}
+        receipt: dict[str, str | bool] = {"turnId": turn_id}
         if resident_receipt:
             from machina.core.background_tasks import await_joined
             from machina.core.turns import end_turn
@@ -1113,6 +1113,7 @@ class Gateway:
             try:
                 accepted_at = await db.fetchval("SELECT clock_timestamp()")
                 receipt["acceptedAt"] = accepted_at.isoformat()
+                receipt["correlatedHistory"] = True
             except BaseException:
                 await await_joined(end_turn(session.id, token))
                 raise
@@ -1122,9 +1123,15 @@ class Gateway:
 
         self._steering.setdefault(key, SteeringInbox(session.id))
         image_kwargs = {"images": images} if images else {}
-        self._turns[key] = asyncio.create_task(
-            self._run_turn_with_timeout(session.id, turn_id, text, **image_kwargs)
-        )
+        from machina.resident.runtime import ReplyReceipt, turn_reply
+
+        receipt_token = turn_reply.set(ReplyReceipt(session.id, turn_id) if resident_receipt else None)
+        try:
+            self._turns[key] = asyncio.create_task(
+                self._run_turn_with_timeout(session.id, turn_id, text, **image_kwargs)
+            )
+        finally:
+            turn_reply.reset(receipt_token)
         return receipt
 
     async def _run_harness_chat_turn(
@@ -1657,9 +1664,10 @@ class Gateway:
         # this transport's loss event so readers here and the renewal primitive
         # share ONE signal; on_lost cancels owned work via _TurnHooks.
         lifecycle.start(ownership_lost=_ownership_lost)
-        from machina.resident.runtime import turn_gateway
+        from machina.resident.runtime import record_turn_reply, reply_receipt, turn_gateway
 
         gateway_token = turn_gateway.set(self)
+        resident_result = reply_receipt(session_id)
         try:
             turn_scope_token = None
             try:
@@ -1776,6 +1784,16 @@ class Gateway:
                                 emit("usage", **usage_payload)
                             elif turn_event.kind == "done":
                                 final_response = lifecycle.final
+                                if resident_result and not resident_result.persisted and final_response:
+                                    try:
+                                        await record_turn_reply(
+                                            session_id,
+                                            owned_token,
+                                            final_response.content or "I didn’t get a reply. Try again.",
+                                            failed=final_response.outcome != "completed" or not final_response.content,
+                                        )
+                                    except Exception as error:
+                                        record_failure("resident.turn.receipt", error)
                                 self._turn_progress[turn_id] = {
                                     "tokens": (
                                         getattr(final_response, "tokens_used", 0) or engine.tokens
@@ -1794,9 +1812,17 @@ class Gateway:
                 # below — completion means the turn is no longer owned.
                 _cancelled = True
                 emit("message.stopping", reason="cancelled")
+                if resident_result and not resident_result.persisted:
+                    try:
+                        await record_turn_reply(session_id, owned_token, "I stopped this turn.", failed=True)
+                    except Exception as error:
+                        record_failure("resident.turn.cancelled_receipt", error)
             except Exception as exc:
                 _cancelled = _ownership_lost.is_set()
-                logger.exception("Turn %s failed", turn_id)
+                if resident_result:
+                    logger.warning("Resident turn %s failed (%s)", turn_id, type(exc).__name__)
+                else:
+                    logger.exception("Turn %s failed", turn_id)
                 from machina.core.exceptions import ProviderError, ValidationError
                 from machina.memory.redaction import redact_diagnostic
 

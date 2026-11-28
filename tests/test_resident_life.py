@@ -469,17 +469,84 @@ async def test_resident_provider_failure_is_visible_to_the_notch(
         ordinary = await database.fetchval(
             "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
         )
+        resident_receipts = []
         for target in (session.id, session.id, ordinary):
-            await gateway._prompt_submit({"sessionId": str(target), "text": "Hello"})
+            receipt = await gateway._prompt_submit(
+                {"sessionId": str(target), "text": "Hello"},
+                resident_receipt=target == session.id,
+            )
+            if target == session.id:
+                assert receipt["correlatedHistory"] is True
+                resident_receipts.append(receipt["turnId"])
             await asyncio.wait_for(gateway._turns[str(target)], timeout=5)
 
         history = await gateway.call("session.history", {"sessionId": str(session.id)})
         replies = [entry for entry in history["entries"] if entry["role"] == "assistant"]
         assert len({entry["id"] for entry in replies}) == 2
+        assert [entry["turnId"] for entry in reversed(replies)] == resident_receipts
         assert all(entry["failed"] and "model provider" in entry["content"] for entry in replies)
         assert "upstream provisioner" not in str(history)
         harness_history = await gateway.call("session.history", {"sessionId": str(ordinary)})
         assert not any(entry.get("failed") for entry in harness_history["entries"])
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.asyncio
+async def test_resident_history_matches_only_the_terminal_reply(living_resident, monkeypatch):
+    from machina.core.context import context_manager
+    from machina.core.models import AgentResponse, StreamEvent
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.core.turn_phases import TurnPhases
+    from machina.gateway.server import Gateway
+
+    database, session, _, _ = living_resident
+    for module in ("machina.core.session", "machina.core.context", "machina.gateway.server"):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    monkeypatch.setattr(TurnLifecycle, "schedule_auto_compact", lambda *_: None)
+
+    class ScriptedAgent:
+        agent_id = "harness"
+
+        def _schedule_memory_consolidation(self, *_args):
+            pass
+
+        def _schedule_learning_review(self, *_args):
+            pass
+
+        async def _flush_pending_chunks(self, chunks):
+            await context_manager.add_chunks_batch(chunks)
+            return True
+
+        async def run_stream(self, session_id, text, **_kwargs):
+            phases = TurnPhases(self)
+            await phases.append_assistant_content(session_id, "Intermediate progress", [])
+            if text == "First question":
+                response = await phases.finish_turn_completion(
+                    session_id, text, "First answer", [], 0, 1, []
+                )
+            else:
+                response = AgentResponse(content="Second answer")
+            yield StreamEvent(type="done", response=response)
+
+    gateway = Gateway(lambda _: None, lambda *_: ScriptedAgent(), owns_db=False)
+    gateway.db_ready = True
+    try:
+        receipts = []
+        for text in ("First question", "Second question"):
+            receipts.append(
+                await gateway._prompt_submit(
+                    {"sessionId": str(session.id), "text": text}, resident_receipt=True
+                )
+            )
+            await asyncio.wait_for(gateway._turns[str(session.id)], timeout=5)
+        history = await gateway.call("session.history", {"sessionId": str(session.id)})
+        assert [(entry["content"], entry.get("turnId")) for entry in history["entries"]] == [
+            ("Second answer", receipts[1]["turnId"]),
+            ("Intermediate progress", None),
+            ("First answer", receipts[0]["turnId"]),
+            ("Intermediate progress", None),
+        ]
     finally:
         await gateway.close()
 

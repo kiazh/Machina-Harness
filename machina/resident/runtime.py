@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextvars import ContextVar, Token
+from dataclasses import dataclass
 from typing import Any
 
 from machina.core.session import session_manager
@@ -44,6 +45,27 @@ turn_screen_text: ContextVar[tuple[str, str] | None] = ContextVar(
 )
 
 
+@dataclass(slots=True)
+class ReplyReceipt:
+    session_id: uuid.UUID
+    turn_id: str
+    persisted: bool = False
+
+    def metadata(self, *, failed: bool = False) -> dict[str, str | bool]:
+        fields: dict[str, str | bool] = {"resident_turn_id": self.turn_id}
+        if failed:
+            fields["resident_turn_failed"] = True
+        return fields
+
+
+turn_reply: ContextVar[ReplyReceipt | None] = ContextVar("resident_turn_reply", default=None)
+
+
+def reply_receipt(session_id: uuid.UUID) -> ReplyReceipt | None:
+    receipt = turn_reply.get()
+    return receipt if receipt and receipt.session_id == session_id else None
+
+
 def inherit_screen_text(
     parent: uuid.UUID | None, worker: uuid.UUID
 ) -> Token[tuple[str, str] | None] | None:
@@ -77,17 +99,12 @@ async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
 
 async def record_turn_failure(session_id: uuid.UUID, owner: str | None, error: Exception) -> None:
     """Give the local chat a safe terminal reply while its turn still owns the session."""
-    from machina.core.context import context_manager
     from machina.core.exceptions import (
         ProviderError,
         RateLimitError,
         UsageBudgetExceededError,
         ValidationError,
     )
-    from machina.db.connection import db
-
-    if not owner or not db.connected:
-        return
     if isinstance(error, RateLimitError):
         message = "The model provider hit its rate limit. Try again when the limit resets."
     elif isinstance(error, UsageBudgetExceededError):
@@ -98,6 +115,24 @@ async def record_turn_failure(session_id: uuid.UUID, owner: str | None, error: E
         message = "I couldn’t use part of that request. Check the message or attachment and try again."
     else:
         message = "Something interrupted my reply. Check the worker’s progress before retrying any work."
+    await record_turn_reply(session_id, owner, message, failed=True)
+
+
+async def record_turn_reply(
+    session_id: uuid.UUID, owner: str | None, message: str, *, failed: bool
+) -> None:
+    """Persist a terminal outcome that the shared loop did not already record."""
+    from machina.core.context import context_manager
+    from machina.db.connection import db
+
+    receipt = reply_receipt(session_id)
+    if not owner or not db.connected or (receipt and receipt.persisted):
+        return
+    payload: dict[str, str | bool] = {"content": message}
+    if receipt:
+        payload.update(receipt.metadata(failed=failed))
+    elif failed:
+        payload["resident_turn_failed"] = True
     async with db.acquire() as conn, conn.transaction():
         agent_id = await conn.fetchval(
             """SELECT s.agent_id FROM resident_profile p JOIN sessions s ON s.id=p.session_id
@@ -108,15 +143,18 @@ async def record_turn_failure(session_id: uuid.UUID, owner: str | None, error: E
             session_id,
             owner,
         )
-        if agent_id is not None:
-            await context_manager.add_chunk(
-                session_id,
-                agent_id,
-                "assistant_message",
-                {"content": message, "resident_turn_failed": True},
-                token_count=len(message) // 4,
-                connection=conn,
-            )
+        if agent_id is None:
+            return
+        await context_manager.add_chunk(
+            session_id,
+            agent_id,
+            "assistant_message",
+            payload,
+            token_count=len(message) // 4,
+            connection=conn,
+        )
+    if receipt:
+        receipt.persisted = True
 
 
 async def worker_model_route(

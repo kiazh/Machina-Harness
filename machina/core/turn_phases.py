@@ -311,8 +311,16 @@ class TurnPhases:
         ``run`` and ``run_stream`` shared this whole block; only the terminal
         event shape differs at the call sites.
         """
-        pending_chunks.append(_assistant_chunk(session_id, self.agent.agent_id, content))
-        await self.agent._flush_pending_chunks(pending_chunks)
+        from machina.resident.runtime import reply_receipt
+
+        receipt = reply_receipt(session_id)
+        chunk = _assistant_chunk(session_id, self.agent.agent_id, content)
+        if receipt:
+            chunk["payload"].update(receipt.metadata(failed=outcome != "completed"))
+        pending_chunks.append(chunk)
+        flushed = await self.agent._flush_pending_chunks(pending_chunks)
+        if receipt and flushed:
+            receipt.persisted = True
         await session_manager.update_activity(session_id)
         audit_log(
             "agent_run_complete",
@@ -372,6 +380,9 @@ class TurnPhases:
         await await_joined(self.flush_pending_cancellation_joined(pending_chunks, session_id, note))
 
     async def flush_pending_cancellation_joined(self, pending_chunks, session_id, note) -> None:
+        from machina.resident.runtime import reply_receipt
+
+        receipt = reply_receipt(session_id)
         if pending_chunks:
             try:
                 flushed = await asyncio.wait_for(
@@ -385,18 +396,24 @@ class TurnPhases:
                     )
             except Exception as e:
                 logger.warning("Cancellation-safe flush failed: %s", e)
+        if receipt and receipt.persisted:
+            return
         try:
             await asyncio.wait_for(
                 context_manager.add_chunk(
                     session_id=session_id,
                     agent_id=self.agent.agent_id,
                     chunk_type="assistant_message",
-                    payload={
-                        "content": f"[{note}] Turn interrupted; partial effects above are retained."
-                    },
+                    payload=(
+                        {"content": "This turn was interrupted.", **receipt.metadata(failed=True)}
+                        if receipt
+                        else {"content": f"[{note}] Turn interrupted; partial effects above are retained."}
+                    ),
                     token_count=20,
                 ),
                 timeout=10.0,
             )
+            if receipt:
+                receipt.persisted = True
         except Exception as e:
             logger.warning("Could not record interruption marker: %s", e)

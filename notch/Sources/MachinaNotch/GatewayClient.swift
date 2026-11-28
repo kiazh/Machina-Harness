@@ -181,15 +181,25 @@ struct ResidentHistoryEntry: Decodable {
     let id: String
     let role: String
     let content: String
+    let createdAt: String?
     let failed: Bool?
+    let turnId: String?
 }
 
 private struct ResidentHistoryPayload: Decodable {
     let entries: [ResidentHistoryEntry]
 }
 
-private struct ResidentPromptResult: Decodable {
+struct ResidentPromptResult: Decodable {
     let turnId: String
+    let acceptedAt: String?
+    let correlatedHistory: Bool?
+
+    func matchesReply(_ entry: ResidentHistoryEntry) -> Bool {
+        entry.role == "assistant" &&
+            (correlatedHistory != true || entry.turnId == turnId) &&
+            !entry.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 struct DesktopStep: Decodable {
@@ -453,7 +463,7 @@ struct GatewayClient {
 
     func prompt(
         sessionId: String, text: String, image: Data? = nil, screenText: String? = nil
-    ) async throws -> String {
+    ) async throws -> ResidentPromptResult {
         var params: [String: Any] = ["sessionId": sessionId, "text": text]
         if let image {
             params["images"] = [
@@ -468,7 +478,7 @@ struct GatewayClient {
             params["screenText"] = screenText
         }
         let result: ResidentPromptResult = try await call("resident.prompt", params: params)
-        return result.turnId
+        return result
     }
 
     func context(_ payload: [String: String]) async throws {
