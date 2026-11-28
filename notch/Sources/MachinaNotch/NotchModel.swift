@@ -244,6 +244,7 @@ final class NotchModel: ObservableObject {
                 self.activityNotices.observe(workerNotices + projectNotices)
                 self.approvals = approvals
                 self.connection = "live"
+                GatewayLauncher.shared.didConnect()
                 self.mascot = listening
                     ? .listening
                     : (approvals.isEmpty ? (busy ? .thinking : .idle) : .waiting)
@@ -274,6 +275,7 @@ final class NotchModel: ObservableObject {
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
                 self.mascot = .sleeping
+                GatewayLauncher.shared.ensureRunning(recoveringManagedService: true)
             }
         }
     }

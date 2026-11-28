@@ -357,6 +357,7 @@ def _stop(*, quiet: bool = False, force: bool = False) -> bool:
             )
         return False
     pids = {metadata_pid}
+    _write_metadata({**metadata, "stopping": True})
     for pid in pids:
         _terminate(pid)
     remaining = _wait_gone(pids)

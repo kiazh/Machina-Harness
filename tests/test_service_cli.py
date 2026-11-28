@@ -66,7 +66,14 @@ def test_stop_force_terminates_the_recorded_process(monkeypatch) -> None:
     monkeypatch.setattr(service.lifecycle, "_alive", lambda pid: pid == 4242)
     monkeypatch.setattr(service, "_health", lambda host, port: "unreachable (ConnectError)")
     terminated: list[int] = []
-    monkeypatch.setattr(service, "_terminate", lambda pid, force=False: terminated.append(pid))
+    saved = []
+    monkeypatch.setattr(service, "_write_metadata", saved.append)
+
+    def terminate(pid, force=False):
+        assert saved[-1]["stopping"] is True
+        terminated.append(pid)
+
+    monkeypatch.setattr(service, "_terminate", terminate)
     monkeypatch.setattr(service, "_wait_gone", lambda pids, timeout=10.0: set())
     monkeypatch.setattr(service, "_wait_until_stopped", lambda host, port, timeout=5.0: True)
     monkeypatch.setattr(service, "_clear_metadata", lambda: None)

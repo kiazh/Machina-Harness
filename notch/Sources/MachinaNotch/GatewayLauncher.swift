@@ -7,13 +7,50 @@ final class GatewayLauncher {
     static let shared = GatewayLauncher()
 
     private var process: Process?
+    private var checkingHealth = false
+    private var nextCheck: TimeInterval = 0
+    private var restartDelay: TimeInterval = 5
     private let base = URL(string: "http://127.0.0.1:8000/health")!
 
-    func ensureRunning() {
+    func ensureRunning(recoveringManagedService: Bool = false) {
+        guard !checkingHealth, ProcessInfo.processInfo.systemUptime >= nextCheck else { return }
+        checkingHealth = true
         Task { @MainActor in
-            if await reachable() { return }
+            defer { checkingHealth = false }
+            if await reachable() {
+                didConnect()
+                // The HTTP server can be healthy while a client has an
+                // expired token. Avoid probing it on every failed RPC.
+                nextCheck = ProcessInfo.processInfo.systemUptime + 15
+                return
+            }
+            if recoveringManagedService && !managedServiceShouldRecover() {
+                nextCheck = ProcessInfo.processInfo.systemUptime + 15
+                return
+            }
+            nextCheck = ProcessInfo.processInfo.systemUptime + restartDelay
+            restartDelay = min(120, restartDelay * 2)
             start()
         }
+    }
+
+    func didConnect() {
+        restartDelay = 5
+        nextCheck = 0
+    }
+
+    private func managedServiceShouldRecover() -> Bool {
+        let configured = (ProcessInfo.processInfo.environment["MACHINA_HOME"] ?? "") as NSString
+        let home = configured.expandingTildeInPath
+        let directory = home.hasPrefix("/")
+            ? URL(fileURLWithPath: home)
+            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".machina")
+        let metadata = directory.appendingPathComponent("run/service.json")
+        guard let bytes = try? Data(contentsOf: metadata),
+              let record = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let port = record["port"] as? Int, port == base.port,
+              let pid = record["pid"] as? Int, pid > 0 else { return false }
+        return record["stopping"] as? Bool != true
     }
 
     func reachable() async -> Bool {
@@ -40,7 +77,7 @@ final class GatewayLauncher {
         }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: executable)
-        task.arguments = ["serve", "--port", "8000"]
+        task.arguments = ["service", "start", "--port", "8000"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         do {
