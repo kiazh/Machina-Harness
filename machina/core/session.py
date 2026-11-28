@@ -212,7 +212,9 @@ class SessionManager:
         )
         await self._cache_invalidate(session_id)
 
-    async def update_state_fields(self, session_id: uuid.UUID, fields: dict) -> dict:
+    async def update_state_fields(
+        self, session_id: uuid.UUID, fields: dict, *, claim_token: str | None = None
+    ) -> dict:
         """Transactionally merge *fields* into session state (AH-AUDIT-018).
 
         The row is locked (SELECT ... FOR UPDATE) so concurrent writers
@@ -228,6 +230,12 @@ class SessionManager:
             raise ValueError("fields must be a dict")
         async with db.acquire() as conn:
             async with conn.transaction():
+                if claim_token is not None:
+                    from machina.core.exceptions import StaleOwnershipError
+                    from machina.core.turns import lock_live_turn
+
+                    if not await lock_live_turn(conn, session_id, claim_token):
+                        raise StaleOwnershipError("turn ownership expired before saving state")
                 row = await conn.fetchrow(
                     "SELECT state_msgpack FROM sessions WHERE id = $1 FOR UPDATE",
                     session_id,

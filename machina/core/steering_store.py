@@ -8,16 +8,7 @@ from typing import Any
 import asyncpg
 
 from machina.core.steering import SteeringItem
-
-# Check the database clock after taking the session lock. An expired turn
-# cannot enqueue or consume a message even when it waited on an unchanged row.
-_OWNED_TURN = """
-    WITH turn AS MATERIALIZED (
-        SELECT claim_owner, claim_expires_at FROM sessions WHERE id=$1 AND claim_kind='turn'
-        FOR UPDATE
-    )
-    SELECT TRUE FROM turn WHERE claim_owner=$2 AND claim_expires_at>clock_timestamp()
-"""
+from machina.core.turns import lock_live_turn
 
 
 async def enqueue(
@@ -26,7 +17,7 @@ async def enqueue(
     from machina.db.connection import db
 
     async with db.acquire() as conn, conn.transaction():
-        if not await conn.fetchval(_OWNED_TURN, session_id, turn_owner):
+        if not await lock_live_turn(conn, session_id, turn_owner):
             return None
         count = await conn.fetchval(
             "SELECT count(*) FROM session_steering WHERE session_id=$1", session_id
@@ -98,7 +89,7 @@ async def deliver_turn(session_id: uuid.UUID, turn_owner: str, agent_id: str) ->
     from machina.db.connection import db
 
     async with db.acquire() as conn, conn.transaction():
-        if not await conn.fetchval(_OWNED_TURN, session_id, turn_owner):
+        if not await lock_live_turn(conn, session_id, turn_owner):
             return []
         rows = await conn.fetch(
             """SELECT id,body FROM session_steering
@@ -106,7 +97,7 @@ async def deliver_turn(session_id: uuid.UUID, turn_owner: str, agent_id: str) ->
             session_id,
             turn_owner,
         )
-        if not rows or not await conn.fetchval(_OWNED_TURN, session_id, turn_owner):
+        if not rows or not await lock_live_turn(conn, session_id, turn_owner):
             return []
         for row in rows:
             await context_manager.add_chunk(
@@ -137,7 +128,7 @@ async def record_followup(
     from machina.db.connection import db
 
     async with db.acquire() as conn, conn.transaction():
-        if not await conn.fetchval(_OWNED_TURN, session_id, turn_owner):
+        if not await lock_live_turn(conn, session_id, turn_owner):
             return None
         earlier = await conn.fetchrow(
             """SELECT turn_owner,position FROM session_steering
@@ -146,7 +137,7 @@ async def record_followup(
             identifier,
             payload["content"],
         )
-        if earlier is None or not await conn.fetchval(_OWNED_TURN, session_id, turn_owner):
+        if earlier is None or not await lock_live_turn(conn, session_id, turn_owner):
             return None
         await context_manager.add_chunk(
             session_id,

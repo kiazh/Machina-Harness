@@ -255,6 +255,82 @@ async def test_stop_external_harness_chat_joins_the_actual_process(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replace_owner", [False, True])
+async def test_external_harness_output_cannot_overwrite_a_successor(
+    disposable_postgres, monkeypatch, replace_owner
+):
+    import importlib
+    import threading
+
+    from machina import interop
+    from machina.core import harness_jobs
+    from machina.core.context import context_manager
+
+    database = disposable_postgres
+    for module in ("machina.db.connection", "machina.core.session", "machina.core.context"):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    session = await session_manager.create("Fixture harness chat", "harness")
+    owner = await turns.try_begin_turn(session.id, turn_id="first")
+    assert owner
+    started = asyncio.Event()
+    released = threading.Event()
+    loop = asyncio.get_running_loop()
+    state_writes = asyncio.Event()
+    writes = 0
+    update = session_manager.update_state_fields
+
+    async def observe_write(*args, **kwargs):
+        nonlocal writes
+        try:
+            return await update(*args, **kwargs)
+        finally:
+            writes += 1
+            if writes >= 2:
+                state_writes.set()
+
+    def fixture(platform, _text, *, on_session_id, **_options):
+        loop.call_soon_threadsafe(started.set)
+        assert released.wait(3)
+        on_session_id("external-first")
+        return interop.RunResult(platform, [], 0, "Late external output", "", True)
+
+    monkeypatch.setattr(interop, "run_task", fixture)
+    monkeypatch.setattr(session_manager, "update_state_fields", observe_write)
+    job = await harness_jobs.start(
+        session_id=str(session.id),
+        platform="opencode",
+        task="fixture",
+        timeout=10,
+        reuse_session=True,
+        turn_owner=owner,
+    )
+    successor = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if replace_owner:
+            assert await turns.end_turn(session.id, owner)
+            successor = await turns.try_begin_turn(session.id, turn_id="successor")
+            assert successor
+            await update(session.id, {"harness_session_id": "external-successor"})
+        released.set()
+        completed = await harness_jobs.wait(job["id"], timeout=3)
+        assert completed is not None
+        assert completed["status"] == ("stopped" if replace_owner else "complete")
+        await asyncio.wait_for(state_writes.wait(), timeout=2)
+        after = await session_manager.get_fresh(session.id)
+        expected = "external-successor" if replace_owner else "external-first"
+        assert after is not None and after.state["harness_session_id"] == expected
+        history = await context_manager.get_recent_context(session.id)
+        assert [chunk["payload"]["content"] for chunk in history] == (
+            [] if replace_owner else ["Late external output"]
+        )
+    finally:
+        released.set()
+        await harness_jobs.wait(job["id"], timeout=3)
+        await turns.end_turn(session.id, successor or owner)
+
+
+@pytest.mark.asyncio
 async def test_http_headless_stream_emits_one_pause_frame_and_terminal_summary(
     monkeypatch, tmp_path
 ):

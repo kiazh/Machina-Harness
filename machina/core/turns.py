@@ -34,10 +34,14 @@ import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from machina.core.metrics import metrics
 from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrumented, log_event
+
+if TYPE_CHECKING:
+    import asyncpg
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +446,18 @@ async def owns_claim(session_id: uuid.UUID, token: str | None) -> bool:
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("turns.owns_claim.expiry", _boundary_error)
         return False
+
+
+async def lock_live_turn(connection: asyncpg.Connection, session_id: uuid.UUID, token: str) -> bool:
+    """Within a transaction, lock the session and check the exact turn before a write."""
+    return bool(await connection.fetchval(
+        """WITH locked AS MATERIALIZED (
+               SELECT claim_owner,claim_expires_at FROM sessions
+               WHERE id=$1 AND claim_kind='turn' FOR UPDATE
+           ) SELECT TRUE FROM locked WHERE claim_owner=$2 AND claim_expires_at>clock_timestamp()""",
+        session_id,
+        token,
+    ))
 
 
 async def _acquire_claim(

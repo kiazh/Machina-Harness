@@ -1099,18 +1099,16 @@ class Gateway:
 
                 await _end(session.id, token)
                 raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
-            try:
-                from machina.core.context import context_manager
+            from machina.core.background_tasks import await_joined
+            from machina.core.harness_jobs import _append_message
+            from machina.core.turns import end_turn
 
-                await context_manager.add_chunk(
-                    session.id,
-                    session.agent_id,
-                    "user_message",
-                    {"content": text},
-                    token_count=max(1, len(text) // 4),
-                )
-            except Exception:
-                logger.exception("harness chat could not persist the user message")
+            try:
+                if not await _append_message(key, "user", text, turn_owner=token):
+                    raise RpcError(OPERATION_FAILED, "Could not record this Harness prompt. Try again.")
+            except BaseException:
+                await await_joined(end_turn(session.id, token))
+                raise
             logger.info("Harness turn %s started for session %s", turn_id, session.id)
             self._turn_tokens[key] = token
             self._starting_turns[key] = turn_id
@@ -1307,6 +1305,7 @@ class Gateway:
                 record_user=False,
                 on_progress=on_progress,
                 resume_session=resume or None,
+                turn_owner=token,
             )
             job_id = job["id"]
             final = await harness_jobs.wait(job_id, timeout=HARNESS_CHAT_TIMEOUT_SECONDS + 30.0)
@@ -1322,6 +1321,7 @@ class Gateway:
                     or final.get("error")
                     or "(no output)"
                 )
+                cancelled = final.get("status") == "stopped"
                 if final.get("status") != "complete" and not status_note:
                     status_note = f"Harness {platform} {final.get('status')}"
         except asyncio.CancelledError:

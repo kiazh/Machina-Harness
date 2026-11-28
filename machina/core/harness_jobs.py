@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
+from machina.observability.instrumentation import log_event
+
 MAX_JOBS = 64
 MAX_RUNNING_PER_SESSION = 8
 MAX_STDOUT_CHARS = 16_000
@@ -124,6 +126,7 @@ class HarnessJob:
     session_ref: str = ""
     on_resume: Callable[[str], None] | None = None
     cancel_requested: threading.Event = field(default_factory=threading.Event)
+    turn_owner: str | None = None
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -202,29 +205,61 @@ async def _create_child_session(
         return None
 
 
-async def _append_message(session_id: str, role: str, content: str) -> None:
+async def _append_message(
+    session_id: str, role: str, content: str, *, turn_owner: str | None = None
+) -> bool | None:
     try:
         from machina.core.context import context_manager
+        from machina.core.turns import lock_live_turn
+        from machina.db.connection import db
 
-        await context_manager.add_chunk(
-            uuid.UUID(session_id),
+        identifier = uuid.UUID(session_id)
+        args = (
+            identifier,
             "harness",
             f"{role}_message",
             {"content": content},
-            token_count=max(1, len(content) // 4),
+            max(1, len(content) // 4),
         )
-    except Exception:
-        # The child is an inspection aid; a store failure never fails the run.
-        pass
+        if turn_owner is not None and db.connected:
+            async with db.acquire() as conn, conn.transaction():
+                if not await lock_live_turn(conn, identifier, turn_owner):
+                    return False
+                await context_manager.add_chunk(*args, connection=conn)
+        else:
+            await context_manager.add_chunk(*args)
+        return True
+    except Exception as error:
+        if turn_owner is not None:
+            log_event(
+                "harness.chat.transcript_failed",
+                level="warning",
+                session_id=session_id,
+                error=type(error).__name__,
+            )
+        return None
 
 
-async def _set_child_state(session_id: str, **fields: Any) -> None:
+async def _set_child_state(
+    session_id: str, *, turn_owner: str | None = None, **fields: Any
+) -> None:
     try:
+        from machina.core.exceptions import StaleOwnershipError
         from machina.core.session import session_manager
 
-        await session_manager.update_state_fields(uuid.UUID(session_id), fields)
-    except Exception:
-        pass
+        await session_manager.update_state_fields(
+            uuid.UUID(session_id), fields, claim_token=turn_owner
+        )
+    except StaleOwnershipError:
+        log_event("harness.chat.state_ownership_lost", level="debug", session_id=session_id)
+    except Exception as error:
+        if turn_owner is not None:
+            log_event(
+                "harness.chat.state_failed",
+                level="warning",
+                session_id=session_id,
+                error=type(error).__name__,
+            )
 
 
 async def start(
@@ -239,6 +274,7 @@ async def start(
     on_progress: Callable[[str], None] | None = None,
     resume_session: str | None = None,
     on_session_id: Callable[[str], None] | None = None,
+    turn_owner: str | None = None,
 ) -> dict[str, Any]:
     """Create the child chat (or reuse it), schedule the run, return snapshot."""
     if not session_id:
@@ -268,6 +304,7 @@ async def start(
     job.on_progress = on_progress
     job.resume_session = (resume_session or "").strip()
     job.on_resume = on_session_id
+    job.turn_owner = turn_owner
     _JOBS[job.id] = job
     _prune()
     if record_user and child_id:
@@ -316,7 +353,10 @@ async def _run(job: HarnessJob, cwd: Any) -> None:
             # later turn can resume even if this run is interrupted.
             try:
                 asyncio.run_coroutine_threadsafe(
-                    _set_child_state(job.session_id, harness_session_id=session), loop
+                    _set_child_state(
+                        job.session_id, turn_owner=job.turn_owner, harness_session_id=session
+                    ),
+                    loop,
                 )
             except Exception:
                 pass
@@ -391,13 +431,26 @@ async def _run(job: HarnessJob, cwd: Any) -> None:
                 body = f"{log}\n\n{answer}"
             else:
                 body = log or answer
-            await _append_message(job.session_id, "assistant", body[:MAX_STDOUT_CHARS])
+            saved = await _append_message(
+                job.session_id, "assistant", body[:MAX_STDOUT_CHARS], turn_owner=job.turn_owner
+            )
+            if job.turn_owner is not None and saved is False:
+                final_status = "stopped"
+                job.error = "Harness turn ownership ended before the reply was saved."
+                job.needs_input = False
+                log_event(
+                    "harness.chat.result_ownership_lost", session_id=job.session_id, job_id=job.id
+                )
+            elif job.turn_owner is not None and saved is None:
+                final_status = "error"
+                job.error = "Harness finished but its reply could not be saved."
             extra: dict[str, Any] = {}
             session_ref = job.session_ref or job.resume_session
             if session_ref:
                 extra["harness_session_id"] = session_ref
             await _set_child_state(
                 job.session_id,
+                turn_owner=job.turn_owner,
                 harness_status=final_status,
                 harness_needs_input=job.needs_input,
                 harness_job_id=job.id,
