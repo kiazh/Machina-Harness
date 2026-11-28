@@ -1,0 +1,23 @@
+# Spec-driven work
+
+## Plan
+
+Use this workflow for behavior changes that need a spec or several tasks. Direct fixes can stay in the normal edit-and-test flow. Reuse the relevant active change or start `openspec/changes/<id>/`. Put the motivation and scope in `proposal.md`, implementation decisions in `design.md`, and behavior changes in `specs/<capability>/spec.md`. Use ADDED, MODIFIED, REMOVED, or RENAMED Requirements sections and observable scenarios. Read existing baselines in `openspec/specs/` before drafting deltas.
+
+## Turn the plan into work
+
+Draft testable vertical slices in `tasks.md` as unchecked Markdown tasks with unique, descriptive titles. Sequence wide mechanical migrations as expand, migrate, then contract. Review true blockers before publishing. Run `openspec_inspect` (load it with `tool_load` if needed) and resolve its missing artifacts and errors before publishing. For a change without a behavior delta, set `skip_specs: true` in the change's `.openspec.yaml`.
+
+For GitHub-tracked work, confirm the target repository and publish only when authorized. Use the configured tracker and its native blockers. Each issue owns the slice, links back to the OpenSpec change, and points to the acceptance scenarios it covers. Keep the full spec in OpenSpec. Preserve the issued task's marker in its issue body. Before creating an issue, check the approved repository for an existing issue with that marker. If publishing times out, find and reuse the issue before retrying. Replace each task checkbox with a plain bullet link as soon as the issue exists:
+
+`- [Add restart coverage](https://github.com/OWNER/REPO/issues/123)`
+
+GitHub is authoritative for the linked task's state, ownership, and blockers. Local checkboxes are for work that stays local and for unpublished drafts. A linked issue needs no second checkbox.
+
+Use the inspection tool's next offsets to review larger task lists. Start at the first page again after editing or linking tasks because the offsets reflect the current file.
+
+## Implement and finish
+
+Work on tasks whose blockers are closed. Read the linked change and acceptance scenarios before editing. Verify each slice and record its outcome on its issue when authorized. Re-read issue state when resuming. Keep local-only tasks in the same change and check them off after verification. Archive the change only after all local tasks and linked issues are complete and the integrated behavior is verified. Apply its deltas to the baseline specs as part of archiving. Leave an existing issue-based spec in place until its requirements have been explicitly migrated.
+
+When delegating a slice, include its change path, issue link, and acceptance scenarios. Use `peer_message` to see running siblings' assignments and share relevant findings. Ask the parent through `ask_parent` only for a blocking decision. Record decisions that affect the change in OpenSpec and put verification evidence on the issue or in the parent result.

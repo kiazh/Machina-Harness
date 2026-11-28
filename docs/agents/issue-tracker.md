@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+GitHub issues track ownership, blockers, and completion. Use the `gh` CLI for tracker operations. Requirements and design live under `openspec/`. Follow the [shared spec workflow](../../machina/core/openspec_workflow.md) when drafting a spec, publishing tasks, or resuming a change.
 
 ## Conventions
 
@@ -32,7 +32,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Create a GitHub issue for the authorized task. Link to its OpenSpec change when applicable.
 
 ## When a skill says "fetch the relevant ticket"
 

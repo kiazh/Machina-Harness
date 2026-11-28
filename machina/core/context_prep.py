@@ -17,6 +17,8 @@ from machina.core.continuity import (
 )
 from machina.core.exceptions import SessionNotFoundError
 from machina.core.images import IMAGE_TOKEN_RESERVE, validate_images
+from machina.core.openspec import context_hint as openspec_context_hint
+from machina.core.project_instructions import _workspace_root
 from machina.core.projection import project_retrieved
 from machina.core.prompt import (
     _effective_turn_budget,
@@ -370,11 +372,21 @@ class ContextPreparer:
                         meta_route_hint = meta_route.prompt_hint() or None
             except Exception as _boundary_error:
                 record_failure("agent.meta_harness.prepare", _boundary_error)
+        spec_hint = ""
+        if self.host.allowed_tools is None or "openspec_inspect" in self.host.allowed_tools:
+            try:
+                spec_hint = await asyncio.to_thread(
+                    openspec_context_hint, _workspace_root(session), user_message
+                )
+            except (OSError, ValueError, RuntimeError) as error:
+                record_failure("agent.openspec.context", error)
         if self.host.delegated:
-            system_prompt = self.host.system_prompt
+            system_prompt = "\n\n".join(filter(None, (self.host.system_prompt, spec_hint)))
         else:
             await query_expansion.prepare_turn(user_message)
             _project_role, project_instructions = build_project_instruction_section(session)
+            if spec_hint:
+                project_instructions = "\n\n".join(filter(None, (project_instructions, spec_hint)))
             system_prompt = build_system_prompt(
                 self.host.soul_spec,
                 self.host.allowed_tools,

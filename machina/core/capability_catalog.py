@@ -69,6 +69,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "repo_stage",
         "repo_activate",
         "learn_directory",
+        "openspec_inspect",
     ),
     "terminal": ("terminal", "terminal_job"),
     "web and browser": (

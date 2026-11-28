@@ -24,6 +24,7 @@ _TOOL_MODULES = (
     "code_intelligence",  # read-only workspace code intelligence
     "file",  # read_file, write_file, list_files
     "harness",  # read-only feature/configuration/learning inspection
+    "openspec",  # workspace spec inspection
     "mcp",  # lazy connector catalogs and exact remote calls
     "memory",  # remember, recall
     "questions",  # ask_user (interactive multiple-choice pause)

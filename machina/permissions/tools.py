@@ -47,6 +47,8 @@ def action_for_tool(name: str, args: dict) -> dict:
         return disconnect_spec(args)
     if name in ("read_file",):
         return {"operation": "file.read", "targets": [str(args.get("path", ""))]}
+    if name == "openspec_inspect":
+        return {"operation": "file.read", "targets": ["openspec"]}
     if name == "code_intelligence":
         # T10 least-risk mapping: a read-only query of the workspace's own
         # code intelligence is the same *kind* of action as read_file — a
