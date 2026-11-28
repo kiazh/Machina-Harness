@@ -7,6 +7,7 @@ core-memory edits must never be reachable through the shared HTTP surface.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -19,6 +20,7 @@ from machina.gateway.features._common import (
     _int,
     _require_local_transport,
     _str,
+    _uuid,
 )
 from machina.gateway.local_transport import notch_local
 from machina.observability.diagnostics import record_failure
@@ -56,6 +58,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
     if db.connected:
         payload["idempotentPrompts"] = True
+        payload["replyByTurn"] = True
         from machina.core.agent_factory import resolve_provider_model
         from machina.core.turns import turn_active
 
@@ -235,6 +238,18 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         return await gw._prompt_submit(payload, **options)
     finally:
         resident_runtime.turn_screen_text.reset(token)
+
+
+async def resident_reply(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.reply")
+    gw.require_db()
+    session_id = _uuid(params, "sessionId")
+    turn_id = _str(params, "turnId", max_len=12)
+    if not re.fullmatch(r"[a-f0-9]{12}", turn_id):
+        raise RpcError(INVALID_PARAMS, "turnId must be a resident turn identifier")
+    from machina.gateway.features.history import resident_reply_entry
+
+    return await resident_reply_entry(session_id, turn_id)
 
 
 async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

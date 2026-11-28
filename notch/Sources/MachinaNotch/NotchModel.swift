@@ -624,7 +624,7 @@ final class NotchModel: ObservableObject {
 
     private func requestErrorText(_ error: Error, fallback: String = "Resident request failed") -> String {
         switch error {
-        case GatewayError.turnBusy, GatewayError.waitingForApproval:
+        case GatewayError.turnBusy, GatewayError.waitingForApproval, GatewayError.replyUnavailable:
             return error.localizedDescription
         case GatewayError.replyTimeout:
             return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
@@ -640,11 +640,30 @@ final class NotchModel: ObservableObject {
     }
 
     private func receiveReply(sessionId: String, receipt: ResidentPromptResult, after checkpoint: ResidentHistoryEntry?) async throws -> ResidentHistoryEntry {
-        for _ in 0..<90 {
-            try await Task.sleep(for: .seconds(1))
+        let lookupByTurn = status?.replyByTurn == true && receipt.correlatedHistory == true
+        for attempt in 0..<90 {
+            try await Task.sleep(for: .milliseconds(attempt == 0 ? 150 : 1_000))
+            guard status?.sessionId == sessionId else { throw GatewayError.rpc("Maki’s session changed.") }
             let entries: [ResidentHistoryEntry]
+            let endedWithoutReply: Bool
             do {
-                entries = try await gateway.history(sessionId: sessionId)
+                if lookupByTurn {
+                    let result = try await gateway.reply(sessionId: sessionId, turnId: receipt.turnId)
+                    switch result.state {
+                    case .running:
+                        continue
+                    case .finished:
+                        entries = result.entry.map { [$0] } ?? []
+                    case .missing:
+                        // Older replies used arbitrary transcript IDs. The
+                        // compact history still supports those receipts.
+                        entries = try await gateway.history(sessionId: sessionId, limit: 40)
+                    }
+                    endedWithoutReply = true
+                } else {
+                    entries = try await gateway.history(sessionId: sessionId)
+                    endedWithoutReply = false
+                }
             } catch where isTemporaryGatewayFailure(error) {
                 // The server already accepted the message. Wait for its reply
                 // through a short outage without submitting the message again.
@@ -667,7 +686,10 @@ final class NotchModel: ObservableObject {
             } else {
                 newer = entries[...]
             }
-            guard let reply = newer.first(where: receipt.matchesReply) else { continue }
+            guard let reply = newer.first(where: receipt.matchesReply) else {
+                if endedWithoutReply { throw GatewayError.replyUnavailable }
+                continue
+            }
             if !messages.contains(where: { $0.historyID == reply.id }) {
                 messages.append(ChatLine(
                     text: reply.content, fromUser: false, historyID: reply.id, turnID: reply.turnId

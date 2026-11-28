@@ -277,6 +277,8 @@ class ContextManager:
     async def add_chunks_batch(
         self,
         chunks: list[dict[str, Any]],
+        *,
+        connection: asyncpg.Connection | None = None,
     ) -> list[ContextChunk]:
         """Insert multiple context chunks in a single batch operation.
 
@@ -289,6 +291,7 @@ class ContextManager:
         if not chunks:
             log_event("context.batch.empty", level="debug")
             return []
+        writer = connection if connection is not None else db
 
         chunk_types = sorted({str(c.get("chunk_type")) for c in chunks})
         log_event(
@@ -339,7 +342,7 @@ class ContextManager:
         # batch's user/tool/assistant events replay out of order. Sequence
         # values are allocated in one round-trip and sorted ascending so the
         # i-th chunk gets the i-th ordinal regardless of nextval call order.
-        seq_rows = await db.fetch(
+        seq_rows = await writer.fetch(
             "SELECT nextval('context_chunks_event_seq') AS v FROM generate_series(1, $1::int)",
             len(records),
         )
@@ -376,12 +379,12 @@ class ContextManager:
             [r[9] for r in records_with_ids],
         )
         if not image_updates:
-            rows = await db.fetch(query, *base_args)
+            rows = await writer.fetch(query, *base_args)
         else:
             for key in image_updates:
                 _NO_LEGACY_IMAGES.discard(key)
             try:
-                rows = await db.fetch(
+                rows = await writer.fetch(
                     _ADD_CHUNKS_BATCH_WITH_IMAGES_SQL,
                     *base_args,
                     [key[0] for key in image_updates],
@@ -395,7 +398,7 @@ class ContextManager:
                     "session_image_context missing; stored batch payloads intact without image-cache update",
                     exc_info=True,
                 )
-                rows = await db.fetch(query, *base_args)
+                rows = await writer.fetch(query, *base_args)
         # C1: ON CONFLICT (id) DO NOTHING makes a retried batch a no-op for ids
         # that are already persisted, so RETURNING reports only the newly
         # inserted rows. Fetch the missing rows by id and verify the session
@@ -404,7 +407,7 @@ class ContextManager:
         by_id = {row["id"]: row for row in rows}
         missing = [cid for cid in chunk_ids if cid not in by_id]
         if missing:
-            persisted = await db.fetch(
+            persisted = await writer.fetch(
                 "SELECT id, session_id, agent_id, chunk_type, payload_msgpack, token_count, "
                 "embedding, created_at, accessed_at, document_source "
                 "FROM context_chunks WHERE id = ANY($1::uuid[])",

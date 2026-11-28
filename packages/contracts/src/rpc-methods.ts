@@ -152,6 +152,7 @@ export const RPC_METHODS = [
   "resident.profile.set",
   "resident.project.handoff",
   "resident.prompt",
+  "resident.reply",
   "resident.rsi.list",
   "resident.rsi.propose",
   "resident.rsi.review",

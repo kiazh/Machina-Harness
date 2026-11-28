@@ -316,6 +316,7 @@ class TurnPhases:
         receipt = reply_receipt(session_id)
         chunk = _assistant_chunk(session_id, self.agent.agent_id, content)
         if receipt:
+            chunk["id"] = str(receipt.chunk_id)
             chunk["payload"].update(receipt.metadata(failed=outcome != "completed"))
         pending_chunks.append(chunk)
         flushed = await self.agent._flush_pending_chunks(pending_chunks)
@@ -399,21 +400,23 @@ class TurnPhases:
         if receipt and receipt.persisted:
             return
         try:
-            await asyncio.wait_for(
-                context_manager.add_chunk(
-                    session_id=session_id,
-                    agent_id=self.agent.agent_id,
-                    chunk_type="assistant_message",
-                    payload=(
-                        {"content": "This turn was interrupted.", **receipt.metadata(failed=True)}
-                        if receipt
-                        else {"content": f"[{note}] Turn interrupted; partial effects above are retained."}
-                    ),
-                    token_count=20,
-                ),
-                timeout=10.0,
+            marker = _assistant_chunk(
+                session_id, self.agent.agent_id,
+                "This turn was interrupted." if receipt
+                else f"[{note}] Turn interrupted; partial effects above are retained.",
             )
             if receipt:
+                marker["id"] = str(receipt.chunk_id)
+                marker["payload"].update(receipt.metadata(failed=True))
+                await asyncio.wait_for(context_manager.add_chunks_batch([marker]), timeout=10.0)
                 receipt.persisted = True
+            else:
+                await asyncio.wait_for(
+                    context_manager.add_chunk(
+                        session_id=session_id, agent_id=self.agent.agent_id,
+                        chunk_type="assistant_message", payload=marker["payload"], token_count=20,
+                    ),
+                    timeout=10.0,
+                )
         except Exception as e:
             logger.warning("Could not record interruption marker: %s", e)

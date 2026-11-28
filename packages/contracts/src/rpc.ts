@@ -487,6 +487,7 @@ export interface ResidentStatusResult {
 	coreMemoryCount: number;
 	daemon: ResidentDaemonView;
 	life?: ResidentLifeView;
+	replyByTurn?: boolean;
 	handoffs?: ResidentHandoffView[];
 }
 

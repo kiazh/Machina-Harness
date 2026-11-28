@@ -196,6 +196,7 @@ from machina.gateway.features.resident import (
     resident_start,
     resident_stop,
     resident_prompt,
+    resident_reply,
     resident_status,
 )
 from machina.gateway.features.resident_desktop import (
@@ -394,6 +395,7 @@ METHODS: dict[str, Handler] = {
     "resident.goal.list": resident_goal_list,
     "resident.goal.set": resident_goal_set,
     "resident.prompt": resident_prompt,
+    "resident.reply": resident_reply,
     "resident.project.handoff": resident_project_handoff,
     "resident.context": resident_context,
     "resident.events": resident_events,

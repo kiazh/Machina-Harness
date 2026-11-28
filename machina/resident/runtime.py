@@ -78,6 +78,10 @@ class ReplyReceipt:
     turn_id: str
     persisted: bool = False
 
+    @property
+    def chunk_id(self) -> uuid.UUID:
+        return uuid.uuid5(self.session_id, f"resident-reply:{self.turn_id}")
+
     def metadata(self, *, failed: bool = False) -> dict[str, str | bool]:
         fields: dict[str, str | bool] = {"resident_turn_id": self.turn_id}
         if failed:
@@ -228,14 +232,19 @@ async def record_turn_reply(
         )
         if agent_id is None:
             return
-        await context_manager.add_chunk(
-            session_id,
-            agent_id,
-            "assistant_message",
-            payload,
-            token_count=len(message) // 4,
-            connection=conn,
-        )
+        if receipt:
+            await context_manager.add_chunks_batch([
+                {
+                    "id": receipt.chunk_id, "session_id": session_id, "agent_id": agent_id,
+                    "chunk_type": "assistant_message", "payload": payload,
+                    "token_count": len(message) // 4,
+                }
+            ], connection=conn)
+        else:
+            await context_manager.add_chunk(
+                session_id, agent_id, "assistant_message", payload,
+                token_count=len(message) // 4, connection=conn,
+            )
     if receipt:
         receipt.persisted = True
 

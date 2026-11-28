@@ -245,6 +245,12 @@ private struct ResidentHistoryPayload: Decodable {
     let entries: [ResidentHistoryEntry]
 }
 
+struct ResidentTurnReply: Decodable {
+    enum State: String, Decodable { case running, finished, missing }
+    let state: State
+    let entry: ResidentHistoryEntry?
+}
+
 struct ResidentPromptResult: Decodable {
     let turnId: String
     let acceptedAt: String?
@@ -311,6 +317,7 @@ struct ResidentStatus: Decodable {
     var approvalCards: [ResidentApproval]? = nil
     var questions: [ResidentQuestion]? = nil
     var idempotentPrompts: Bool? = nil
+    var replyByTurn: Bool? = nil
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
@@ -400,6 +407,7 @@ enum GatewayError: LocalizedError {
     case rpc(String)
     case invalidResponse
     case replyTimeout
+    case replyUnavailable
     case turnBusy
     case waitingForApproval
 
@@ -410,6 +418,7 @@ enum GatewayError: LocalizedError {
         case .rpc(let message): return message
         case .invalidResponse: return "Invalid gateway response"
         case .replyTimeout: return "No new reply arrived within 90 seconds"
+        case .replyUnavailable: return "The turn ended without a saved reply. Check any work it started before retrying."
         case .turnBusy: return "Maki is finishing another turn. Your draft is saved."
         case .waitingForApproval: return "Maki needs you to review an approval. Your draft is saved."
         }
@@ -635,5 +644,9 @@ struct GatewayClient {
             params: ["sessionId": sessionId, "limit": limit]
         )
         return payload.entries
+    }
+
+    func reply(sessionId: String, turnId: String) async throws -> ResidentTurnReply {
+        try await call("resident.reply", params: ["sessionId": sessionId, "turnId": turnId])
     }
 }
