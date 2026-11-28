@@ -430,13 +430,17 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
         )
         if not settings or not settings["enabled"] or settings["next_at"] > now:
             return None
-        paused = await conn.fetchval(
-            "SELECT paused FROM resident_profile WHERE profile_key=$1 FOR UPDATE", PROFILE
+        current_profile = await conn.fetchval(
+            "SELECT NOT paused FROM resident_profile WHERE profile_key=$1 AND session_id=$2 FOR UPDATE",
+            PROFILE,
+            session_id,
         )
+        if not current_profile:
+            return None
         grant = await conn.fetchrow(
             "SELECT * FROM resident_grants WHERE id=$1", settings["grant_id"]
         )
-        if paused is not False or not _grant_ok(grant, session_id):
+        if not _grant_ok(grant, session_id):
             return None
         await conn.execute(
             """
@@ -736,21 +740,24 @@ def _quote(provider: str, model: str, input_bound: int) -> tuple[int, int] | Non
 async def _allowed(
     conn: Any, run: uuid.UUID, session_id: uuid.UUID, owner: str, *, lock: bool = False
 ) -> bool:
-    suffix = " FOR UPDATE OF l, p, g, r FOR SHARE OF s" if lock else ""
-    row = await conn.fetchrow(
-        """
-        SELECT g.*, p.paused, l.enabled, r.status, r.expires_at AS run_expires_at
+    query = """
+        SELECT g.*, p.paused, l.enabled, r.status, r.expires_at AS run_expires_at,
+               s.claim_expires_at AS session_claim_expires_at
         FROM resident_life_runs r JOIN resident_life l USING (profile_key)
         JOIN resident_profile p USING (profile_key) JOIN resident_grants g ON g.id=l.grant_id
         JOIN sessions s ON s.id=p.session_id AND s.claim_kind='turn' AND s.claim_owner=$3
-            AND s.claim_expires_at > clock_timestamp()
         WHERE r.id=$1 AND p.session_id=$2
-        """
-        + suffix,
-        run,
-        session_id,
-        owner,
-    )
+    """
+    if lock:
+        # Check the live clock after acquiring the session lock. Waiting for
+        # another transaction can exhaust the lease without changing the row.
+        query = (
+            "WITH locked AS MATERIALIZED (" + query + " FOR UPDATE OF l, p, g, r FOR SHARE OF s)"
+            " SELECT * FROM locked WHERE session_claim_expires_at > clock_timestamp()"
+        )
+    else:
+        query += " AND s.claim_expires_at > clock_timestamp()"
+    row = await conn.fetchrow(query, run, session_id, owner)
     return bool(
         row
         and not row["paused"]

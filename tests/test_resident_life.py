@@ -630,6 +630,52 @@ async def test_authority_loss_during_provider_call_cannot_publish(
 
 
 @pytest.mark.asyncio
+async def test_personal_admission_cannot_spend_the_replacement_profiles_schedule(living_resident):
+    database, old_session, _replies, _calls = living_resident
+    replacement = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    await store.update_profile(session_id=str(replacement))
+    initial = await database.fetchval("SELECT next_at FROM resident_life")
+    assert await life._admit(old_session.id, life._clock(), 4_000, 1_000) is None
+    assert await database.fetchval("SELECT next_at FROM resident_life") == initial
+    assert await life._admit(replacement, life._clock(), 4_000, 1_000) is not None
+
+
+@pytest.mark.asyncio
+async def test_personal_publication_rechecks_claim_expiry_after_waiting_for_ownership(living_resident):
+    database, session, _replies, _calls = living_resident
+    run = await life._admit(session.id, life._clock(), 4_000, 1_000)
+    assert run is not None
+    expires_at = await database.fetchval(
+        """UPDATE sessions SET claim_owner='life-fixture',claim_kind='turn',
+                  claim_expires_at=clock_timestamp()+interval '2 seconds'
+           WHERE id=$1 RETURNING claim_expires_at""",
+        session.id,
+    )
+    activity = life.Activity("start", title="A study", interest="Patterns", text="Draft.")
+    publication = None
+    try:
+        async with database.acquire() as blocker, blocker.transaction():
+            await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", session.id)
+            async with database.acquire() as waiting_connection:
+                waiting_pid = await waiting_connection.fetchval("SELECT pg_backend_pid()")
+            publication = asyncio.create_task(life._commit(run, session.id, "life-fixture", activity))
+            async with asyncio.timeout(3):
+                while not await blocker.fetchval(
+                    "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", waiting_pid
+                ):
+                    assert not publication.done(), "Publication did not wait for the session row"
+                    await asyncio.sleep(0.01)
+            await blocker.execute("SELECT pg_sleep_until($1::timestamptz)", expires_at)
+        assert await publication is None
+        assert not life.workspace().exists()
+        assert await database.fetchval("SELECT count(*) FROM resident_life_projects") == 0
+    finally:
+        if publication is not None and not publication.done():
+            publication.cancel()
+            await asyncio.gather(publication, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_expired_run_recovers_without_claiming_missed_cycles(living_resident, monkeypatch):
     database, session, replies, calls = living_resident
     now = life._clock()
