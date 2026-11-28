@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
@@ -153,49 +154,61 @@ class ResidentDaemon:
         review_started = 0.0
         reviewed_seconds = 0.0
 
+        @contextmanager
+        def waiting_for_operator():
+            nonlocal review_count, review_started, reviewed_seconds
+            if review_count == 0:
+                review_started = monotonic()
+            review_count += 1
+            try:
+                yield
+            finally:
+                review_count -= 1
+                if review_count == 0:
+                    reviewed_seconds += monotonic() - review_started
+
         async def on_started(worker_id: uuid.UUID) -> None:
             if not await store.link_heartbeat_worker(session.id, goal, worker_id):
                 raise RuntimeError("Commitment admission expired or was cancelled before execution")
 
         async def run_worker() -> Any:
+            from machina.core.questions import question_wait
             from machina.gateway.server import _await_approval_decision
             from machina.permissions.broker import set_approval_handler
 
             turn_id = uuid.uuid4().hex
 
             async def wait_for_operator(card: dict) -> str:
-                nonlocal review_count, review_started, reviewed_seconds
                 request_id = card["request_id"]
                 future: asyncio.Future[str] = loop.create_future()
                 pending = getattr(self.gateway, "_pending_approvals", None)
                 entry = (future, turn_id, card.get("session_id"))
                 if pending is not None:
                     pending[request_id] = entry
-                if review_count == 0:
-                    review_started = monotonic()
-                review_count += 1
                 try:
-                    return await _await_approval_decision(future, request_id)
+                    with waiting_for_operator():
+                        return await _await_approval_decision(future, request_id)
                 finally:
-                    review_count -= 1
-                    if review_count == 0:
-                        reviewed_seconds += monotonic() - review_started
                     if pending is not None and pending.get(request_id) is entry:
                         pending.pop(request_id)
                     if not future.done():
                         future.cancel()
 
             set_approval_handler(wait_for_operator, principal="tui", turn_id=turn_id)
-            return await orchestrator.delegate(
-                "harness",
-                task,
-                from_agent=session.agent_id,
-                parent_session_id=session.id,
-                authority={"max_mode": "ask"},
-                provider_override=provider,
-                model_override=model,
-                on_started=on_started,
-            )
+            wait_token = question_wait.set(waiting_for_operator)
+            try:
+                return await orchestrator.delegate(
+                    "harness",
+                    task,
+                    from_agent=session.agent_id,
+                    parent_session_id=session.id,
+                    authority={"max_mode": "ask"},
+                    provider_override=provider,
+                    model_override=model,
+                    on_started=on_started,
+                )
+            finally:
+                question_wait.reset(wait_token)
 
         worker = asyncio.create_task(run_worker(), name=f"maki-commitment-{goal['id']}")
         try:

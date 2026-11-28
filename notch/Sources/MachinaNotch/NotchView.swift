@@ -516,6 +516,7 @@ struct NotchView: View {
 
     private var statusHeadline: String {
         if model.connection != "live" { return "Sleeping" }
+        if model.status?.questions?.isEmpty == false { return "I have a question" }
         if agent.status == .waiting { return "Waiting" }
         if agent.status.isBusy { return "Working" }
         if model.listening || voice.isRecording { return "Listening" }
@@ -660,6 +661,10 @@ struct NotchView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let question = model.status?.questions?.first {
+                        ResidentQuestionView(question: question, answer: model.answerQuestion)
+                            .id(question.id)
+                    }
                     if tab == .now {
                         nowDashboard
                     } else {

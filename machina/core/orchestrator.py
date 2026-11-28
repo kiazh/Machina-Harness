@@ -531,6 +531,7 @@ class Orchestrator:
         claim_token: str | None = None
         desktop_token = None
         capture_token = None
+        resident_question_bound = False
         ownership = None
         run_completed = False
         agent_cleaned = False
@@ -614,6 +615,11 @@ class Orchestrator:
                     from machina.resident.runtime import inherit_screen_text
 
                     capture_token = inherit_screen_text(parent_session_id, child.id)
+                    if parent_session_id is not None:
+                        from machina.core.questions import question_broker
+
+                        question_broker.bind(child.id, None, owner_session_id=parent_session_id)
+                        resident_question_bound = True
             tools = getattr(agent, "allowed_tools", None)
             desktop_worker = resident_route is not None and any(name in task for name in TOOL_NAMES)
             if desktop_worker:
@@ -815,6 +821,10 @@ class Orchestrator:
             )
         finally:
             try:
+                if resident_question_bound:
+                    from machina.core.questions import question_broker
+
+                    question_broker.unbind(child.id)
                 # The remaining cleanup is bounded. Stop renewal first so its
                 # loss callback cannot cancel the owner during teardown.
                 if ownership is not None:

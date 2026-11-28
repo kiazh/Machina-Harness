@@ -21,6 +21,7 @@ final class NotchModel: ObservableObject {
     @Published var expanded = false
     @Published var metrics = IslandMetrics()
     @Published var status: ResidentStatus?
+    private var questionRevision = 0
     @Published var approvals: [ResidentApproval] = []
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
@@ -208,10 +209,11 @@ final class NotchModel: ObservableObject {
         guard !refreshing else { return }
         refreshing = true
         let revision = approvalRevision
+        let questionRevision = self.questionRevision
         Task { @MainActor in
             defer { refreshing = false }
             do {
-                let status = try await gateway.status(includeApprovals: true)
+                var status = try await gateway.status(includeApprovals: true, includeQuestions: true)
                 var fetched = status.approvalCards
                 if fetched == nil {
                     let residentApprovals = try await gateway.approvals()
@@ -231,6 +233,8 @@ final class NotchModel: ObservableObject {
                 let freshIDs = Set(approvals.map(\.request_id)).subtracting(previousIDs)
                 let wasFirstLoad = !self.hasLoadedApprovals
 
+                if questionRevision != self.questionRevision { status.questions = self.status?.questions }
+                let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status
                 if let requests = status.desktopActions, !requests.isEmpty {
                     Task { [gateway] in
@@ -256,7 +260,7 @@ final class NotchModel: ObservableObject {
                 GatewayLauncher.shared.didConnect()
                 if listening {
                     self.mascot = .listening
-                } else if !approvals.isEmpty {
+                } else if !approvals.isEmpty || status.questions?.isEmpty == false {
                     self.mascot = .waiting
                 } else if busy {
                     if mascot != .processing { self.mascot = .thinking }
@@ -287,6 +291,10 @@ final class NotchModel: ObservableObject {
                             message: approvals.first.map(Self.attentionMessage(for:)) ?? "Needs you"
                         )
                     )
+                }
+                if status.questions?.contains(where: { !previousQuestions.contains($0.id) }) == true,
+                   approvals.isEmpty, !expanded, !listening, mayInterrupt {
+                    showBanner(NotchBanner(style: .attention, title: "Maki", message: "I have a question."))
                 }
             } catch {
                 if self.status == nil { self.loadDemo() }
@@ -459,7 +467,15 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    // MARK: - Approvals
+    // MARK: - Questions and approvals
+
+    func answerQuestion(_ question: ResidentQuestion, answer: String?) async throws {
+        try await gateway.answerQuestion(question, answer: answer)
+        questionRevision += 1
+        status?.questions?.removeAll { $0.id == question.id }
+        refresh()
+    }
+
 
     func resolve(_ approval: ResidentApproval, verdict: String, rememberConnector: Bool = false) {
         guard verdict != "approved" || approval.canApprove else { return }

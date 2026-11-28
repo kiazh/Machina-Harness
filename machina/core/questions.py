@@ -11,8 +11,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
+
+from machina.observability.instrumentation import log_event
 
 # Keep a question bounded so a foreground turn cannot wait forever. This is
 # deliberately longer than the default tool timeout: waiting for a human is
@@ -21,6 +25,9 @@ QUESTION_TIMEOUT_SECONDS = 600.0
 MAX_QUESTION_CHARS = 2_000
 MAX_OPTIONS = 6
 MAX_ANSWER_CHARS = 4_000
+question_wait: ContextVar[Callable[[], AbstractContextManager[None]]] = ContextVar(
+    "question_wait", default=nullcontext
+)
 
 
 @dataclass(frozen=True)
@@ -34,7 +41,9 @@ class QuestionOption:
 class PendingQuestion:
     request_id: str
     session_id: str
+    owner_session_id: str
     future: asyncio.Future[str]
+    payload: dict[str, Any]
 
 
 class QuestionBroker:
@@ -46,11 +55,19 @@ class QuestionBroker:
     """
 
     def __init__(self) -> None:
-        self._listeners: dict[str, Callable[[dict[str, Any]], None]] = {}
+        self._listeners: dict[str, tuple[str, Callable[[dict[str, Any]], None] | None]] = {}
         self._pending: dict[str, PendingQuestion] = {}
 
-    def bind(self, session_id: Any, listener: Callable[[dict[str, Any]], None]) -> None:
-        self._listeners[str(session_id)] = listener
+    def bind(
+        self,
+        session_id: Any,
+        listener: Callable[[dict[str, Any]], None] | None,
+        *,
+        owner_session_id: Any = None,
+    ) -> None:
+        session = str(session_id)
+        owner = str(owner_session_id) if owner_session_id is not None else session
+        self._listeners[session] = (owner, listener)
 
     def unbind(self, session_id: Any) -> None:
         self._listeners.pop(str(session_id), None)
@@ -70,18 +87,24 @@ class QuestionBroker:
         plain text so it remains understandable to every provider.
         """
         session = str(session_id)
-        listener = self._listeners.get(session)
-        if listener is None:
+        binding = self._listeners.get(session)
+        if binding is None:
             return (
                 "No interactive client is connected to ask the user. "
                 "Do not block; continue with the best available option or ask in your final response."
             )
+        if any(
+            pending.session_id == session and not pending.future.done()
+            for pending in self._pending.values()
+        ):
+            return "A question is already waiting for an answer in this session."
         text = " ".join(str(question or "").split())
         if not text:
             return "Error: ask_user requires a non-empty question."
         if len(text) > MAX_QUESTION_CHARS:
             return f"Error: question is too long (max {MAX_QUESTION_CHARS} characters)."
         cleaned: list[QuestionOption] = []
+        labels: set[str] = set()
         for index, option in enumerate(options):
             if isinstance(option, str):
                 label, description = option, ""
@@ -97,6 +120,9 @@ class QuestionBroker:
             label = " ".join(label.split())
             if len(label) > 200:
                 label = label[:197] + "..."
+            if label.casefold() in labels:
+                continue
+            labels.add(label.casefold())
             if len(description) > 500:
                 description = description[:497] + "..."
             cleaned.append(QuestionOption(f"option-{index + 1}", label, description))
@@ -108,7 +134,7 @@ class QuestionBroker:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[str] = loop.create_future()
         request_id = uuid.uuid4().hex
-        self._pending[request_id] = PendingQuestion(request_id, session, future)
+        owner, listener = binding
         payload = {
             "requestId": request_id,
             "question": text,
@@ -118,17 +144,24 @@ class QuestionBroker:
             ],
             "allowOther": bool(allow_other),
         }
+        self._pending[request_id] = PendingQuestion(request_id, session, owner, future, payload)
+        if owner != session:
+            log_event("resident.question.waiting", session_id=session, request_id=request_id)
         try:
             try:
-                listener(payload)
+                if listener is not None:
+                    listener(payload)
             except Exception as error:
                 from machina.observability.diagnostics import record_failure
 
                 record_failure("questions.emit", error)
                 return "No interactive client is available to answer the question. Continue without blocking."
-            return await asyncio.wait_for(asyncio.shield(future), timeout=QUESTION_TIMEOUT_SECONDS)
+            with question_wait.get()():
+                return await asyncio.wait_for(
+                    asyncio.shield(future), timeout=QUESTION_TIMEOUT_SECONDS
+                )
         except TimeoutError:
-            return "The user did not answer in time. Continue with your best judgment."
+            return "The user did not answer in time. Stop if the decision is required to proceed."
         except asyncio.CancelledError:
             raise
         finally:
@@ -136,18 +169,47 @@ class QuestionBroker:
             if not future.done():
                 future.cancel()
 
-    def answer(self, session_id: Any, request_id: str, answer: str) -> bool:
+    def pending_for(self, owner_session_id: Any) -> list[dict[str, Any]]:
+        return [
+            {**pending.payload, "sessionId": pending.session_id}
+            for pending in self._pending.values()
+            if pending.owner_session_id == str(owner_session_id) and not pending.future.done()
+        ]
+
+    def can_answer(self, owner_session_id: Any, session_id: Any, request_id: str) -> bool:
+        pending = self._pending.get(request_id)
+        return bool(
+            pending is not None
+            and pending.owner_session_id == str(owner_session_id)
+            and pending.session_id == str(session_id)
+            and not pending.future.done()
+        )
+
+    def answer(
+        self, session_id: Any, request_id: str, answer: str, *, cancelled: bool = False
+    ) -> bool:
         pending = self._pending.get(str(request_id))
         if pending is None or pending.session_id != str(session_id):
             return False
         if pending.future.done():
             return False
         cleaned = " ".join(str(answer or "").split())
-        if not cleaned:
-            cleaned = "User skipped the question. Continue with your best judgment."
+        if cancelled or not cleaned:
+            cleaned = "The user skipped this question. Stop if the decision is required to proceed."
+        elif not pending.payload["allowOther"] and all(
+            cleaned != option["label"] for option in pending.payload["options"]
+        ):
+            return False
         if len(cleaned) > MAX_ANSWER_CHARS:
             cleaned = cleaned[:MAX_ANSWER_CHARS]
         pending.future.set_result(cleaned)
+        if pending.owner_session_id != pending.session_id:
+            log_event(
+                "resident.question.answered",
+                session_id=pending.session_id,
+                request_id=request_id,
+                skipped=cancelled or not answer.strip(),
+            )
         return True
 
     def cancel_session(self, session_id: Any) -> None:
@@ -156,7 +218,7 @@ class QuestionBroker:
             if pending.session_id == session and not pending.future.done():
                 pending.future.set_result(
                     "The question was cancelled because the interactive client closed. "
-                    "Continue with your best judgment."
+                    "Stop if the decision is required to proceed."
                 )
                 self._pending.pop(pending.request_id, None)
 

@@ -9,11 +9,19 @@ agent runtime.
 
 ## Autonomy
 
-`/agent start` unpauses Maki and starts a durable heartbeat. It ticks only when
-there is an active goal or a queued non-screen event, never while another turn
-is running, and marks claimed events after submitting so context observations
-do not wake it forever. `/agent stop` pauses it; `/agent kill` also revokes
-grants. Goals are durable rows:
+`/agent start` unpauses Maki and starts the heartbeat. Explicitly creating
+a goal also enables the heartbeat without lifting an operator pause.
+An active goal gets one bounded worker attempt, with permissions checked in
+Ask mode. The worker leaves Maki’s chat available and records its result in
+For you. Pause and resume a goal to request another attempt after reviewing
+the previous result. Goals saved before this change need explicit
+reactivation. Incoming observations do not start a worker. `/agent stop`
+pauses the heartbeat, and `/agent kill` also revokes grants.
+
+When a worker needs your decision, its question appears in the notch. You
+can select an answer, type one where offered, or skip. The worker waits up
+to ten minutes in its current turn, leaving Maki's chat available. A gateway
+restart interrupts that turn, including any unanswered question.
 
 ```text
 /agent goal add ship the refactor

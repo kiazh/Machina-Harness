@@ -28,6 +28,13 @@ The heartbeat SHALL dispatch an explicitly activated goal through the existing M
 - **THEN** the decision remains available under the configured approval timeout
 - **AND** the worker resumes within its remaining compute allowance after approval
 
+#### Scenario: A worker needs a choice before it can continue
+
+- **WHEN** a direct Maki worker asks a structured question during an owned turn
+- **THEN** the notch can show the question and return the operator's answer to that worker
+- **AND** waiting for the answer does not consume a scheduled commitment's compute allowance
+- **AND** an interrupted turn stops waiting and does not generate an answer
+
 ### Requirement: Opt-in survives a gateway restart
 
 The gateway SHALL restore resident heartbeat operation for a started and unpaused profile or for enabled and unpaused personal life.

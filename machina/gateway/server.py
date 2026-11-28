@@ -1322,11 +1322,10 @@ class Gateway:
         if not question_broker.answer(
             session.id,
             request_id,
-            "User cancelled the question. Continue with your best judgment."
-            if cancelled
-            else str(answer),
+            str(answer or ""),
+            cancelled=cancelled,
         ):
-            raise RpcError(INVALID_PARAMS, "this question is no longer pending")
+            raise RpcError(INVALID_PARAMS, "this question is no longer pending or the answer is invalid")
         return {"answered": True}
 
     async def _prompt_cancel(self, params: dict[str, Any]) -> dict[str, Any]:

@@ -288,11 +288,27 @@ struct DesktopPressRequest: Decodable {
     let steps: [DesktopStep]?
 }
 
+struct ResidentQuestion: Decodable, Identifiable {
+    struct Option: Decodable, Identifiable {
+        let id: String
+        let label: String
+        let description: String
+    }
+
+    var id: String { requestId }
+    let requestId: String
+    let sessionId: String
+    let question: String
+    let options: [Option]
+    let allowOther: Bool
+}
+
 struct ResidentStatus: Decodable {
     let profile: ResidentProfile
     let sessionId: String
     let pendingApprovals: Int
     var approvalCards: [ResidentApproval]? = nil
+    var questions: [ResidentQuestion]? = nil
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
@@ -480,8 +496,18 @@ struct GatewayClient {
         return response.revoked
     }
 
-    func status(includeApprovals: Bool = false) async throws -> ResidentStatus {
-        try await call("resident.status", params: includeApprovals ? ["includeApprovals": true] : [:])
+    func status(includeApprovals: Bool = false, includeQuestions: Bool = false) async throws -> ResidentStatus {
+        try await call("resident.status", params: ["includeApprovals": includeApprovals, "includeQuestions": includeQuestions])
+    }
+
+    func answerQuestion(_ question: ResidentQuestion, answer: String?) async throws {
+        var params: [String: Any] = ["sessionId": question.sessionId, "requestId": question.requestId]
+        if let answer {
+            params["answer"] = answer
+        } else {
+            params["cancelled"] = true
+        }
+        let _: EmptyResult = try await call("question.answer", params: params)
     }
 
     func goals(status: String? = nil) async throws -> [ResidentGoal] {

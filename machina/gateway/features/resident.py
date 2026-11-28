@@ -47,6 +47,10 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         payload = await resident_runtime.profile_status(include_approvals=True)
     else:
         payload = await resident_runtime.profile_status()
+    if _bool(params, "includeQuestions"):
+        from machina.core.questions import question_broker
+
+        payload["questions"] = question_broker.pending_for(payload["sessionId"])
     from machina.db.connection import db
     from machina.resident import desktop, life, project_handoffs
 

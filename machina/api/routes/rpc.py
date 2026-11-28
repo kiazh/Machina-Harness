@@ -28,6 +28,22 @@ _NOTCH_SESSION_READS = frozenset({"session.history", "approvals.list"})
 _NOTCH_RESIDENT_APPROVALS = frozenset({"resident.approval.list", "resident.approval.resolve"})
 
 
+async def _authorize_notch_question_answer(req: RpcRequest) -> None:
+    from machina.core.questions import question_broker
+    from machina.resident.store import get_profile
+
+    profile = await get_profile()
+    session, request_id = req.params.get("sessionId"), req.params.get("requestId")
+    if not (
+        profile
+        and not profile["paused"]
+        and isinstance(session, str)
+        and isinstance(request_id, str)
+        and question_broker.can_answer(profile["session_id"], session, request_id)
+    ):
+        raise HTTPException(403, "this question is unavailable to Maki")
+
+
 async def _authorize_notch_session_read(req: RpcRequest, request: Request) -> None:
     if req.method in _NOTCH_SESSION_READS:
         from machina.resident.store import get_profile, is_owned_worker
@@ -93,7 +109,10 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
                 result = await gw.call(req.method, params)
         else:
             if notch:
-                await _authorize_notch_session_read(req, request)
+                if req.method == "question.answer":
+                    await _authorize_notch_question_answer(req)
+                else:
+                    await _authorize_notch_session_read(req, request)
             result = await gw.call(req.method, req.params)
         # AH-002: REST context previews are redacted, so the generic RPC
         # bridge must apply the same policy — otherwise context.get
