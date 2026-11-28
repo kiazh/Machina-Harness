@@ -785,6 +785,12 @@ class ToolBatchExecutor:
             check_mode_cap(_inherited, _ambient["max_mode"])
         _merged = merge_authority(_inherited, _ambient)
         _parent_tools = _merged.get("tools")
+        tool_limit = self.agent.allowed_tools
+        if run.tool_name == "delegate" and getattr(self.agent, "resident_coordinator", False):
+            # The coordinator's conversation surface limits what it can
+            # invoke directly. Its workers still inherit the actual session
+            # authority, including any durable or ambient restriction.
+            tool_limit = getattr(self.agent, "resident_worker_tools", tool_limit)
         # Terminal authority includes observing/stopping its own session jobs;
         # this adds no launch capability.
         if (
@@ -794,11 +800,11 @@ class ToolBatchExecutor:
         ):
             _parent_tools = [*_parent_tools, "terminal_job"]
         if _parent_tools is None:
-            _merged["tools"] = self.agent.allowed_tools
-        elif self.agent.allowed_tools is None:
+            _merged["tools"] = tool_limit
+        elif tool_limit is None:
             _merged["tools"] = list(_parent_tools)
         else:
-            _merged["tools"] = [t for t in self.agent.allowed_tools if t in _parent_tools]
+            _merged["tools"] = [t for t in tool_limit if t in _parent_tools]
         run.merged = _merged
         run.authority_token = _pav.set(_merged)
 

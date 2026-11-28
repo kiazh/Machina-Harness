@@ -395,7 +395,11 @@ class Orchestrator:
                     break
 
         from machina.core.agent_factory import resolve_provider_model
+        from machina.resident.runtime import worker_model_route
 
+        resident_route = await worker_model_route(
+            parent_session_id, default_provider=provider_override, default_model=model_override
+        )
         created_child = resume_session_id is None
         if resume_session_id is not None:
             child = await session_manager.get_fresh(resume_session_id)
@@ -428,10 +432,10 @@ class Orchestrator:
                 if parent_route is not None:
                     parent_provider = getattr(parent_route, "provider", None)
                     parent_model = getattr(parent_route, "model", None)
-            routed_provider = provider_override
-            routed_model = model_override
+            routed_provider, routed_model = provider_override, model_override
             if (
-                not routed_provider
+                resident_route is None
+                and not routed_provider
                 and not routed_model
                 and not getattr(definition, "provider", None)
                 and not getattr(definition, "model", None)
@@ -459,19 +463,19 @@ class Orchestrator:
                         routed_model = worker_route.profile.model
                 except Exception as _route_error:
                     record_failure("orchestrator.model_route", _route_error)
-            routed_provider, routed_model = keep_free_hermes_parent_route(
-                parent_provider,
-                parent_model,
-                routed_provider,
-                routed_model,
-            )
-            child_provider, child_model = resolve_provider_model(
-                definition=definition,
-                provider_override=routed_provider,
-                model_override=routed_model,
-                default_provider=parent_provider,
-                default_model=parent_model,
-            )
+            if resident_route is not None:
+                child_provider, child_model = resident_route
+            else:
+                routed_provider, routed_model = keep_free_hermes_parent_route(
+                    parent_provider, parent_model, routed_provider, routed_model
+                )
+                child_provider, child_model = resolve_provider_model(
+                    definition=definition,
+                    provider_override=routed_provider,
+                    model_override=routed_model,
+                    default_provider=parent_provider,
+                    default_model=parent_model,
+                )
             child = await session_manager.create(
                 title=f"{agent_name}: {task[:50]}",
                 agent_id=agent_name,
@@ -533,6 +537,11 @@ class Orchestrator:
             ownership = TurnOwnership(child.id, uuid.uuid4().hex, claim_token)
             running_task = asyncio.current_task()
             ownership.start_renewal(on_lost=running_task.cancel if running_task else None)
+            if not created_child and resident_route is not None and resident_route[1] is not None:
+                provider, model = resident_route
+                if (child.provider, child.model) != resident_route:
+                    await session_manager.set_model(child.id, model=model, provider=provider)
+                    child.provider, child.model = resident_route
             if inherited_grant is not None and created_child:
                 await permission_store.save_grant(
                     {

@@ -183,6 +183,7 @@ async def build_agent_for_session(
         agent_id = session.agent_id
 
     resident_coordinator = False
+    resident_worker_tools = allowed_tools
     if not delegated and requested == "harness":
         from machina.resident.runtime import COORDINATOR_TOOLS, PROJECT_TOOLS, is_coordinator
 
@@ -253,6 +254,9 @@ async def build_agent_for_session(
             delegated=delegated,
             dynamic_tools=not resident_coordinator and bool(config.get("dynamic_tool_loading")),
         )
+        agent.resident_coordinator = resident_coordinator
+        if resident_coordinator:
+            agent.resident_worker_tools = resident_worker_tools
     except BaseException:
         from machina.core.background_tasks import await_joined
 

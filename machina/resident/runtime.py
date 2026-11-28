@@ -65,6 +65,38 @@ async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
     return bool(profile and profile.get("session_id") == str(session_id))
 
 
+async def worker_model_route(
+    parent_id: uuid.UUID | None,
+    *,
+    default_provider: str | None = None,
+    default_model: str | None = None,
+) -> tuple[str, str | None] | None:
+    """Use the coordinator's actual Harness route for its worker family."""
+    from machina.core.agent_factory import resolve_provider_model
+    from machina.db.connection import db
+
+    if parent_id is None or not db.connected:
+        return None
+    root = await db.fetchrow(
+        """SELECT root.provider,root.model FROM sessions parent
+           JOIN resident_profile p ON p.profile_key=$2 AND p.session_id=COALESCE(
+               parent.ancestor_session_ids[array_upper(parent.ancestor_session_ids,1)],parent.id)
+           JOIN sessions root ON root.id=p.session_id
+           WHERE parent.id=$1 AND NOT parent.is_fork""",
+        parent_id,
+        store.DEFAULT_PROFILE_KEY,
+    )
+    if root is None:
+        return None
+    gateway = turn_gateway.get()
+    return resolve_provider_model(
+        provider_override=root["provider"],
+        model_override=root["model"],
+        default_provider=getattr(gateway, "provider", None) or default_provider,
+        default_model=getattr(gateway, "model", None) or default_model,
+    )
+
+
 def _apply_mode(profile: dict[str, Any], session: Any) -> None:
     from machina.core.session_mode import set_session_mode
 
