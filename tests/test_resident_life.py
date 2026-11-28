@@ -171,6 +171,39 @@ async def test_short_personal_proposals_disable_thinking_only_when_supported(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("review", [False, True])
+async def test_personal_episode_shares_the_work_commit(living_resident, monkeypatch, review):
+    from machina.memory.approval import memory_approval_gate
+    from machina.memory.store import memory_store
+
+    database, session, replies, _ = living_resident
+    monkeypatch.setattr(memory_approval_gate, "enabled", review)
+    original_add = memory_store.add
+    transaction_observed = []
+
+    async def observe_add(*args, **kwargs):
+        connection = kwargs.get("connection")
+        if connection is not None:
+            assert await connection.fetchval("SELECT count(*) FROM resident_life_runs WHERE status='completed'") == 1
+            assert await database.fetchval("SELECT count(*) FROM resident_life_runs WHERE status='completed'") == 0
+        transaction_observed.append(connection is not None)
+        return await original_add(*args, **kwargs)
+
+    monkeypatch.setattr(memory_store, "add", observe_add)
+    replies.append(
+        {"action": "start", "title": "A folded grid", "interest": "Geometry", "text": "First crease."}
+    )
+    assert await life.cycle(session)
+    assert transaction_observed == [True]
+    counts = await database.fetchrow(
+        """SELECT (SELECT count(*) FROM memories WHERE agent_id='maki-life') AS stored,
+                  (SELECT count(*) FROM pending_memories WHERE agent_id='maki-life' AND status='pending') AS pending"""
+    )
+    expected_counts = (0, 1) if review else (1, 0)
+    assert tuple(counts) == expected_counts
+
+
+@pytest.mark.asyncio
 async def test_opt_out_budget_and_grant_revoke_prevent_inference(living_resident):
     database, session, replies, calls = living_resident
     await life.configure(True, tokens=1)

@@ -41,6 +41,12 @@ The gateway SHALL restore resident heartbeat operation for a started and unpause
 
 A later personal cycle SHALL read a bounded excerpt of the previous artifact after verifying its recorded revision. Completed activity SHALL record a personal episode through Machina's memory controls.
 
+#### Scenario: Maki records a personal episode
+
+- **WHEN** Maki saves an artifact and records its episode
+- **THEN** the project checkpoint and the episode or pending memory review commit together
+- **AND** an unavailable memory index does not prevent saving the artifact
+
 #### Scenario: An artifact changed outside Maki
 
 - **WHEN** the personal workspace contains bytes that differ from a recorded revision

@@ -692,18 +692,20 @@ async def _commit(
                 activity.interest,
                 activity.question,
             )
+            title, interest = activity.title, activity.interest
         else:
             status = {"finish": "finished", "abandon": "abandoned"}.get(activity.action, "active")
-            changed = await conn.fetchval(
+            updated = await conn.fetchrow(
                 "UPDATE resident_life_projects SET status=$2, updated_at=now(), next_question=$4 "
-                "WHERE id=$1 AND profile_key=$3 AND status='active' RETURNING id",
+                "WHERE id=$1 AND profile_key=$3 AND status='active' RETURNING title,interest",
                 project,
                 status,
                 PROFILE,
                 activity.question,
             )
-            if changed is None:
+            if updated is None:
                 return None
+            title, interest = updated["title"], updated["interest"]
         artifact = await _write_artifact(run, session_id, activity)
         await conn.execute(
             """
@@ -725,46 +727,47 @@ async def _commit(
             """,
             PROFILE,
         )
+        await _remember(conn, session_id, activity, title=title, interest=interest, artifact=artifact)
         return artifact
 
 
-async def _remember(session_id: uuid.UUID, run: uuid.UUID, action: str) -> None:
+async def _remember(
+    connection: Any,
+    session_id: uuid.UUID,
+    activity: Activity,
+    *,
+    title: str,
+    interest: str,
+    artifact: str,
+) -> None:
     from machina.memory.store import memory_store
     from machina.observability.diagnostics import record_failure
 
+    verb = {
+        "start": "started",
+        "continue": "continued",
+        "finish": "finished",
+        "abandon": "abandoned",
+    }[activity.action]
+    episode = [
+        f"Maki {verb} the personal project {title} ({interest}).",
+        f"Saved artifact {artifact}.",
+        f"Work excerpt: {activity.text[:160]}",
+    ]
+    if activity.reflection:
+        episode.append(f"Reflection: {activity.reflection}")
+    if activity.question:
+        episode.append(f"Open question: {activity.question}")
     try:
-        record = await db.fetchrow(
-            """
-            SELECT p.title,p.interest,p.next_question,r.artifact,r.observation,r.reflection
-            FROM resident_life_runs r JOIN resident_life_projects p ON r.project_id=p.id
-            WHERE r.id=$1 AND r.status='completed'
-            """,
-            run,
-        )
-        if not record:
-            return
-        verb = {
-            "start": "started",
-            "continue": "continued",
-            "finish": "finished",
-            "abandon": "abandoned",
-        }[action]
-        episode = [
-            f"Maki {verb} the personal project {record['title']} ({record['interest']}).",
-            f"Saved artifact {record['artifact']}.",
-            f"Work excerpt: {record['observation'][:160]}",
-        ]
-        if record["reflection"]:
-            episode.append(f"Reflection: {record['reflection']}")
-        if record["next_question"]:
-            episode.append(f"Open question: {record['next_question']}")
-        await memory_store.add(
-            session_id,
-            "maki-life",
-            "\n".join(episode),
-            category="event",
-            importance=0.6,
-        )
+        async with connection.transaction():
+            await memory_store.add(
+                session_id,
+                "maki-life",
+                "\n".join(episode),
+                category="event",
+                importance=0.6,
+                connection=connection,
+            )
     except Exception as error:
         record_failure("resident.life.memory", error)
 
@@ -885,7 +888,6 @@ async def cycle(
                     run_id=run,
                     action=activity.action,
                 )
-                await _remember(session.id, run, activity.action)
             outcome = "interrupted"  # Graceful no-op if authority changed before publish.
         finally:
             await await_joined(provider.close())

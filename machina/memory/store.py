@@ -156,6 +156,7 @@ class MemoryStore:
                     base_strength=base_strength,
                     embedding=embedding,
                     embedding_space=embedding_space,
+                    connection=connection,
                 )
                 logger.info(
                     "Memory write routed to approval gate: pending %s (agent %s)",

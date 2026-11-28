@@ -183,6 +183,8 @@ class MemoryApprovalGate:
         base_strength: float = 1.0,
         embedding: list[float] | None = None,
         embedding_space: str | None = None,
+        *,
+        connection: Any | None = None,
     ) -> PendingMemory | MemoryEntry:
         """Submit a memory for approval.
 
@@ -190,6 +192,7 @@ class MemoryApprovalGate:
         audit) but immediately approves it and returns the durable
         ``MemoryEntry`` — the truthful "stored" outcome. While enabled it
         returns the ``PendingMemory`` awaiting review.
+        A caller that already chose the review path may share its transaction.
         """
         # Step 1: Redact secrets
         redaction_result = self.redactor.redact(content)
@@ -209,6 +212,7 @@ class MemoryApprovalGate:
         pending_id = uuid.uuid4()
         now = datetime.now(UTC)
         embedding_str = embedding_to_str(embedding) if embedding else None
+        executor = db if connection is None else connection
 
         # H08 follow-up: the pending row carries the space of the vector it
         # was submitted with, so approval completes it under the ORIGINAL
@@ -218,7 +222,7 @@ class MemoryApprovalGate:
         if embedding:
             space_id = embedding_space if embedding_space is not None else embedding_space_id()
         if space_id is not None and not await self._ensure_pending_embedding_space(
-            db, durable=True
+            executor, durable=connection is None
         ):
             space_id = None
 
@@ -251,7 +255,7 @@ class MemoryApprovalGate:
         params.append(embedding_str)
 
         insert_sql = f"INSERT INTO pending_memories ({columns}) VALUES ({values})"  # nosec B608 # Fixed column/placeholder fragments; values are bound parameters.
-        await db.execute(
+        await executor.execute(
             insert_sql,
             *params,
         )
@@ -280,7 +284,7 @@ class MemoryApprovalGate:
         # Step 3: If the gate is disabled, complete the write now and return
         # the durable result. Returning the stale PENDING record would claim
         # status=pending with memory_id=None after a real memory was stored.
-        if not self.is_enabled():
+        if connection is None and not self.is_enabled():
             approved = await self.approve(pending_id, auto_approved=True)
             if approved is not None:
                 return approved
