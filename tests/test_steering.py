@@ -233,6 +233,7 @@ async def test_queued_followup_is_consumed_when_the_new_turn_is_accepted(monkeyp
         require_db=lambda: None,
         get_session=AsyncMock(return_value=session),
         _turns={},
+        _starting_turns={},
         _turn_tokens={},
         _steering={str(session.id): inbox},
         _run_turn_with_timeout=start,

@@ -290,6 +290,7 @@ class Gateway:
         self._hermes_task = None
         self._connector_autoconnect_task = None
         self._turns: dict[str, asyncio.Task[None]] = {}
+        self._starting_turns: dict[str, str] = {}
         from machina.gateway.operations import Operations
 
         self.operations = Operations(self)
@@ -393,6 +394,13 @@ class Gateway:
     def turn_running(self, session_id: uuid.UUID) -> bool:
         task = self._turns.get(str(session_id))
         return (task is not None and not task.done()) or self.operations.session_running(session_id)
+
+    def _cancel_starting_turn(self, session_id: str) -> bool:
+        turn_id = self._starting_turns.get(session_id)
+        if turn_id is None:
+            return False
+        self._cancel_requested.add(turn_id)
+        return True
 
     def _record_stage(self, turn_id: str, stage: str, **details: Any) -> None:
         """Record a progress stage for hang diagnosis (H-07).
@@ -594,11 +602,19 @@ class Gateway:
 
         harness_job_store.listeners.discard(self._harness_listener)
         shell_jobs.closing = True
-        tasks = [t for t in self._turns.values() if not t.done()]
-        if tasks:
-            leftovers = await _bounded_join(tasks, timeout=timeout, label="gateway turns")
-            for t in leftovers:
-                logger.warning("gateway turn task quarantined on close: %s", t.get_name())
+        starting, running = [], []
+        for sid, turn in self._turns.items():
+            if not turn.done():
+                (starting if self._cancel_starting_turn(sid) else running).append(turn)
+        deadline = asyncio.get_running_loop().time() + timeout
+        leftovers = await _bounded_join(running, timeout=timeout, label="gateway turns")
+        if starting:
+            _, remaining = await asyncio.wait(
+                starting, timeout=max(0, deadline - asyncio.get_running_loop().time())
+            )
+            leftovers.extend(remaining)
+        for turn in leftovers:
+            logger.warning("gateway turn task quarantined on close: %s", turn.get_name())
         await shell_jobs.close()
         # Retired workspace LSP managers keep stopping in the background after
         # a workspace reopen; join them bounded (never cancelled) before the
@@ -1097,6 +1113,7 @@ class Gateway:
                 logger.exception("harness chat could not persist the user message")
             logger.info("Harness turn %s started for session %s", turn_id, session.id)
             self._turn_tokens[key] = token
+            self._starting_turns[key] = turn_id
             task = asyncio.create_task(
                 self._run_harness_chat_turn(session, turn_id, text, harness_platform, token)
             )
@@ -1202,6 +1219,7 @@ class Gateway:
         receipt_token = turn_reply.set(ReplyReceipt(session.id, turn_id) if resident_receipt else None)
         steering_token = steering_followup.set(followup)
         try:
+            self._starting_turns[key] = turn_id
             self._turns[key] = asyncio.create_task(
                 self._run_turn_with_timeout(session.id, turn_id, text, **image_kwargs)
             )
@@ -1234,6 +1252,7 @@ class Gateway:
         body = ""
         streamed: list[str] = []
         status_note = ""
+        cancelled = False
 
         def on_progress(chunk: str) -> None:
             # The live log is the transcript: keep it visible instead of
@@ -1242,6 +1261,9 @@ class Gateway:
             emit("message.delta", text=chunk)
 
         try:
+            self._starting_turns.pop(key, None)
+            if turn_id in self._cancel_requested:
+                raise asyncio.CancelledError
             from machina.core import harness_jobs
             from machina.gateway.features.interop import _workspace_cwd
 
@@ -1276,6 +1298,7 @@ class Gateway:
                 if final.get("status") != "complete":
                     status_note = f"Harness {platform} {final.get('status')}"
         except asyncio.CancelledError:
+            cancelled = True
             status_note = "Harness turn cancelled."
             raise
         except Exception as exc:
@@ -1304,7 +1327,7 @@ class Gateway:
                     tokens=0,
                     iterations=1,
                     toolCalls=0,
-                    cancelled=False,
+                    cancelled=cancelled,
                 )
             finally:
                 from machina.core.turns import end_turn as _end
@@ -1313,10 +1336,12 @@ class Gateway:
                     await _end(session.id, token)
                 except Exception:
                     logger.exception("harness chat could not release its turn claim")
-                self._turn_tokens.pop(key, None)
+                if self._turn_tokens.get(key) == token:
+                    self._turn_tokens.pop(key, None)
                 current = self._turns.get(key)
                 if current is not None and current is asyncio.current_task():
                     self._turns.pop(key, None)
+                self._cancel_requested.discard(turn_id)
 
     async def _shell_jobs(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()
@@ -1463,7 +1488,7 @@ class Gateway:
                 return {"cancelled": False}
         task = self._turns.get(key)
         cancelled = task is not None and not task.done()
-        if cancelled:
+        if cancelled and not self._cancel_starting_turn(key):
             task.cancel()
         if expected_turn is None and db.connected:
             from machina.resident import project_handoffs
@@ -1816,6 +1841,11 @@ class Gateway:
         try:
             turn_scope_token = None
             try:
+                # A just-accepted turn must cross this boundary before task
+                # cancellation can run the receipt and claim cleanup below.
+                self._starting_turns.pop(sid, None)
+                if turn_id in self._cancel_requested:
+                    raise asyncio.CancelledError
                 # AH-021/AH-022: resolve the session's stored model/provider and
                 # agent definition (allowed_tools/persona). Resumed sessions
                 # execute with their own settings, not the gateway globals;
@@ -2097,7 +2127,8 @@ class Gateway:
 
         async def request_stop(reason: str) -> None:
             self._cancel_requested.add(turn_id)
-            inner.cancel()
+            if self._starting_turns.get(sid) != turn_id:
+                inner.cancel()
             done, _ = await asyncio.wait({inner}, timeout=CANCEL_JOIN_TIMEOUT_SECONDS)
             if inner not in done:
                 self._write(

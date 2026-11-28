@@ -150,6 +150,39 @@ async def test_gateway_ownership_loss_cancels_turn_and_releases_claim(gateway, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wrapper_started", [False, True])
+async def test_gateway_can_cancel_immediately_after_accepting_a_turn(
+    gateway, wrapper_started, monkeypatch
+):
+    target = gateway.test_session
+
+    async def get_session(_params):
+        return target
+
+    monkeypatch.setattr(gateway, "get_session", get_session)
+    agent = StreamingAgent([], gate=asyncio.Event())
+    gateway._agent_factory = lambda _model, _provider: agent
+    accepted = await gateway._prompt_submit({"sessionId": str(target.id), "text": "hello"})
+    if wrapper_started:
+        # The watchdog has started and queued the turn, but the inner task
+        # hasn't established its cleanup and ownership lifecycle yet.
+        await asyncio.sleep(0)
+
+    assert await gateway._prompt_cancel({"sessionId": str(target.id)}) == {"cancelled": True}
+    assert not agent.prompts
+    terminal = [
+        frame.get("params", {})
+        for frame in gateway.test_frames
+        if frame.get("params", {}).get("type") == "message.complete"
+    ]
+    assert len(terminal) == 1 and terminal[0]["cancelled"]
+    assert terminal[0]["turnId"] == accepted["turnId"]
+    token = await TurnLifecycle.acquire_claim(target.id, turn_id="next")
+    assert token
+    await turns.end_turn(target.id, token)
+
+
+@pytest.mark.asyncio
 async def test_http_headless_stream_emits_one_pause_frame_and_terminal_summary(
     monkeypatch, tmp_path
 ):
