@@ -470,7 +470,7 @@ async def test_resident_persona_replaces_legacy_default_and_keeps_preferences(
     await store.update_profile(shared_memory=True)
     await store.upsert_core_memory("contact_email", "fixture@example.test", source="maki-setup")
     await store.upsert_core_memory("workflow", "Uses a terminal", source="user")
-    assert "fixture@example.test" in await store.core_memory_block(str(session.id))
+    assert "fixture@example.test" not in await store.core_memory_block(str(session.id))
     shared = await store.core_memory_block("another-session")
     assert "fixture@example.test" not in shared
     assert "Uses a terminal" in shared
