@@ -595,13 +595,27 @@ async def resident_batch_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str
 async def resident_kill(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.kill")
     gw.require_db()
+    from machina.core.orchestrator import cancel_live_delegations
+    from machina.core.session import session_manager
+    from machina.core.session_mode import activate_durable_mode
+
     daemon = getattr(gw, "_maki_daemon", None)
     if daemon is not None:
         daemon.stop()
+    profile = await resident_store.update_profile(paused=True, autonomy_mode="ask")
+    workers = []
+    if session_id := profile.get("session_id"):
+        workers = await resident_store.fence_resident_workers(uuid.UUID(session_id))
+        cancel_live_delegations(workers)
+        session = await session_manager.get_fresh(uuid.UUID(session_id))
+        if session is not None:
+            await activate_durable_mode(session_id, session.agent_id, "ask")
+        await gw._prompt_cancel({"sessionId": session_id})
     revoked = 0
     for grant in await resident_store.list_grants(active_only=True):
         if await resident_store.revoke_grant(str(grant.get("id") or "")):
             revoked += 1
-    await resident_store.update_profile(paused=True)
-    await resident_store.log_action("resident.kill", detail={"revoked_grants": revoked})
+    await resident_store.log_action(
+        "resident.kill", detail={"revoked_grants": revoked, "fenced_workers": len(workers)}
+    )
     return {"revokedGrants": revoked, "paused": True}

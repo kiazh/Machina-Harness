@@ -180,6 +180,29 @@ async def update_profile(
     return dict(row)
 
 
+async def fence_resident_workers(session_id: uuid.UUID) -> list[uuid.UUID]:
+    """Expire descendant turns and retire their unspent approvals."""
+    rows = await db.fetch(
+        """WITH family AS (
+               SELECT worker.id FROM sessions AS worker
+               JOIN resident_profile AS profile ON profile.profile_key=$2 AND profile.session_id=$1
+               WHERE NOT worker.is_fork
+                 AND (worker.parent_session_id=$1 OR $1=ANY(worker.ancestor_session_ids))
+           ), retired_approvals AS (
+               UPDATE permission_approvals AS approval SET status='cancelled', resolved_at=now()
+               FROM family WHERE approval.session_id=family.id
+                 AND approval.status IN ('pending','approved') AND NOT approval.consumed
+           )
+           UPDATE sessions AS worker SET claim_expires_at=now()
+           FROM family WHERE worker.id=family.id AND worker.claim_kind='turn'
+             AND worker.claim_owner IS NOT NULL AND worker.claim_expires_at>now()
+           RETURNING worker.id""",
+        session_id,
+        DEFAULT_PROFILE_KEY,
+    )
+    return [row["id"] for row in rows]
+
+
 # ─── core memory ────────────────────────────────────────────────────────────
 
 

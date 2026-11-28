@@ -157,11 +157,23 @@ def _record_resume_wait(approval: object) -> None:
         pass
 
 
+async def _require_live_resident_worker(req: ActionRequest) -> None:
+    from machina.core.turns import owns_claim
+    from machina.resident.desktop import worker_turn
+
+    owner = worker_turn.get()
+    if owner is not None and not await owns_claim(*owner):
+        reason = "Maki's worker no longer owns this turn"
+        audit_permission_verdict("denied", req, reason=reason)
+        raise ApprovalDenied(reason)
+
+
 class PermissionBroker:
     @instrumented("permissions", "guard")
     async def guard(self, req: ActionRequest) -> ActionRequest:
         """Evaluate *req*; allow, await human approval, or raise."""
         req.turn_id = req.turn_id or _turn.get()
+        await _require_live_resident_worker(req)
         if req.operation in ("tool.resident_desktop_press", "tool.resident_desktop_run"):
             import sys
 
@@ -398,6 +410,7 @@ class PermissionBroker:
         if rec.get("digest") != req.digest:
             audit_permission_verdict("denied", req, reason="action changed after approval")
             raise ApprovalDenied("action changed after approval; re-approval required") from None
+        await _require_live_resident_worker(req)
         # Execution claim: exactly one executor per approval (LP-01).
         if not await _store.claim_execution(
             req.request_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
@@ -446,6 +459,7 @@ class PermissionBroker:
                 _notify_resolution({**approval, "status": "expired"})
             raise NeedsApproval({**approval, "status": "expired"}) from None
         if state == "approved" and not current.get("consumed"):
+            await _require_live_resident_worker(req)
             if current.get("digest") == req.digest and await _store.claim_execution(
                 req.request_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
             ):

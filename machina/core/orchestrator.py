@@ -101,6 +101,13 @@ _delegate_capacity = _DelegateCapacity()
 _live_delegations: dict[uuid.UUID, asyncio.Task] = {}
 
 
+def cancel_live_delegations(session_ids: list[uuid.UUID]) -> None:
+    for session_id in session_ids:
+        task = _live_delegations.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
+
+
 def _delegation_is_live(child_session_id: uuid.UUID) -> bool:
     task = _live_delegations.get(child_session_id)
     return task is not None and not task.done()
@@ -551,7 +558,10 @@ class Orchestrator:
                 raise ValueError("delegated child session is already running")
             ownership = TurnOwnership(child.id, uuid.uuid4().hex, claim_token)
             running_task = asyncio.current_task()
-            ownership.start_renewal(on_lost=running_task.cancel if running_task else None)
+            ownership.start_renewal(
+                interval_s=5.0 if resident_route is not None else 60.0,
+                on_lost=running_task.cancel if running_task else None,
+            )
             if not created_child and resident_route is not None and resident_route[1] is not None:
                 provider, model = resident_route
                 if (child.provider, child.model) != resident_route:
