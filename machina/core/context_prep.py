@@ -74,9 +74,15 @@ class ContextPreparer:
         """
         if not getattr(self.host, "dynamic_tools", False):
             return False
-        from machina.core.tool_projection import reset_dynamic_tool_state
+        from machina.core.tool_projection import mark_tools_loaded, reset_dynamic_tool_state
 
         reset_dynamic_tool_state()
+        allowed = getattr(self.host, "allowed_tools", None)
+        if allowed and getattr(self.host, "delegated", False):
+            from machina.resident.desktop import TOOL_NAMES, worker_turn
+
+            if worker_turn.get() is not None:
+                mark_tools_loaded(list(TOOL_NAMES), set(allowed))
         return True
 
     async def prepare(

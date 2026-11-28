@@ -595,7 +595,7 @@ class Orchestrator:
             depth_token = delegation_depth.set(_hop_count)
             authority_token = parent_authority_var.set(child_authority)
             if resident_route is not None:
-                from machina.resident.desktop import worker_turn
+                from machina.resident.desktop import TOOL_NAMES, worker_turn
 
                 desktop_token = worker_turn.set((child.id, claim_token))
                 if not nested_delegation:
@@ -604,7 +604,7 @@ class Orchestrator:
                     capture_token = inherit_screen_text(parent_session_id, child.id)
             tools = getattr(agent, "allowed_tools", None)
             desktop_worker = resident_route is not None and any(
-                name in task for name in ("resident_desktop_run", "resident_desktop_press")
+                name in task for name in TOOL_NAMES
             )
             if desktop_worker:
                 desktop_tools = (
