@@ -103,6 +103,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "resident": (
         "resident_remember",
         "resident_pending_approvals",
+        "resident_project_inspect",
+        "resident_project_direct",
         "resident_proxy_resolve",
         "resident_batch_create",
         "resident_batch_claim",
