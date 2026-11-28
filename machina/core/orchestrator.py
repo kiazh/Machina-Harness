@@ -415,11 +415,12 @@ class Orchestrator:
                     break
 
         from machina.core.agent_factory import resolve_provider_model
-        from machina.resident.runtime import worker_model_route
+        from machina.resident.runtime import worker_runtime
 
-        resident_route = await worker_model_route(
+        resident_worker = await worker_runtime(
             parent_session_id, default_provider=provider_override, default_model=model_override
         )
+        resident_route = resident_worker.route if resident_worker is not None else None
         created_child = resume_session_id is None
         if resume_session_id is not None:
             child = await session_manager.get_fresh(resume_session_id)
@@ -607,19 +608,17 @@ class Orchestrator:
             nested_delegation = delegation_depth.get() > 0
             depth_token = delegation_depth.set(_hop_count)
             authority_token = parent_authority_var.set(child_authority)
-            if resident_route is not None:
+            if resident_worker is not None:
+                from machina.core.questions import question_broker
                 from machina.resident.desktop import TOOL_NAMES, worker_turn
 
                 desktop_token = worker_turn.set((child.id, claim_token))
-                if not nested_delegation:
+                question_broker.bind(child.id, None, owner_session_id=resident_worker.coordinator_id)
+                resident_question_bound = True
+                if parent_session_id == resident_worker.coordinator_id:
                     from machina.resident.runtime import inherit_screen_text
 
                     capture_token = inherit_screen_text(parent_session_id, child.id)
-                    if parent_session_id is not None:
-                        from machina.core.questions import question_broker
-
-                        question_broker.bind(child.id, None, owner_session_id=parent_session_id)
-                        resident_question_bound = True
             tools = getattr(agent, "allowed_tools", None)
             desktop_worker = resident_route is not None and any(name in task for name in TOOL_NAMES)
             if desktop_worker:

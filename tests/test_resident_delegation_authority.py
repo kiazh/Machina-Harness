@@ -62,10 +62,12 @@ async def test_worker_family_uses_the_live_harness_route(disposable_postgres, mo
         SimpleNamespace(provider="opencode-go", model="deepseek-v4.1-flash")
     )
     try:
-        expected = ("opencode-go", "deepseek-v4.1-flash")
-        assert await runtime.worker_model_route(coordinator) == expected
-        assert await runtime.worker_model_route(worker) == expected
-        assert await runtime.worker_model_route(harness) is None
+        expected = runtime.ResidentWorkerRuntime(
+            coordinator, ("opencode-go", "deepseek-v4.1-flash")
+        )
+        assert await runtime.worker_runtime(coordinator) == expected
+        assert await runtime.worker_runtime(worker) == expected
+        assert await runtime.worker_runtime(harness) is None
     finally:
         runtime.turn_gateway.reset(gateway)
 

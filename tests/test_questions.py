@@ -83,7 +83,10 @@ async def test_resident_worker_question_is_visible_only_to_its_owner():
 
 
 @pytest.mark.asyncio
-async def test_notch_question_resumes_only_its_delegated_worker(disposable_postgres, monkeypatch):
+@pytest.mark.parametrize("nested", [False, True])
+async def test_notch_question_resumes_only_its_delegated_worker(
+    disposable_postgres, monkeypatch, nested
+):
     import httpx
     from fastapi import FastAPI
 
@@ -116,10 +119,22 @@ async def test_notch_question_resumes_only_its_delegated_worker(disposable_postg
     unrelated = await session_manager.create(title="Harness test")
     await store.update_profile(session_id=str(parent.id))
 
+    asking_worker = None
+
     class Child:
-        async def run(self, session_id, _task, **_kwargs):
+        async def run(self, session_id, task, **_kwargs):
+            nonlocal asking_worker
             session = current_session_id.set(session_id)
             try:
+                if nested and "\n## Assignment\nDelegate the question\n" in task:
+                    result = await orchestration.delegate(
+                        "harness",
+                        "Ask which fixture profile to use",
+                        parent_session_id=session_id,
+                        _hop_count=2,
+                    )
+                    return AgentResponse(content=result.response, tokens_used=0)
+                asking_worker = session_id
                 answer = await ask_user(
                     "Which fixture profile should I use?",
                     [{"label": "Work"}, {"label": "Personal"}],
@@ -137,7 +152,10 @@ async def test_notch_question_resumes_only_its_delegated_worker(disposable_postg
     orchestration = Orchestrator(agent_factory=lambda _: Child())
     worker = asyncio.create_task(
         orchestration.delegate(
-            "harness", "Use the chosen fixture profile", parent_session_id=parent.id
+            "harness",
+            "Delegate the question" if nested else "Use the chosen fixture profile",
+            parent_session_id=parent.id,
+            _hop_count=1,
         )
     )
     question_broker.bind(unrelated.id, lambda _payload: None)
@@ -187,7 +205,8 @@ async def test_notch_question_resumes_only_its_delegated_worker(disposable_postg
                 "result": {"answered": True}
             }
             result = await asyncio.wait_for(worker, 5)
-            assert str(result.session_id) == question["sessionId"]
+            assert str(asking_worker) == question["sessionId"]
+            assert (result.session_id != asking_worker) is nested
             assert result.status == "complete" and result.response == "User answered: Work"
             assert (await rpc("question.answer", **options, answer="Work")).status_code == 403
             assert not other_question.done()
