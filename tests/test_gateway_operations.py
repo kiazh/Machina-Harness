@@ -281,6 +281,48 @@ async def test_cancellation_resistant_runner_reports_its_actual_completion(gatew
 
 
 @pytest.mark.asyncio
+async def test_local_activity_can_stop_only_the_selected_sessions_harness_job(gateway, monkeypatch):
+    from machina import interop
+    from machina.core import harness_jobs
+    from machina.gateway.errors import NOT_FOUND, UNAUTHORIZED
+
+    owner = str(uuid.uuid4())
+    started = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def run_fixture(platform, _text, *, cancel_event, **_kwargs):
+        loop.call_soon_threadsafe(started.set)
+        stopped = cancel_event.wait(3)
+        return interop.RunResult(platform, [], -15 if stopped else 0, "", "", not stopped)
+
+    monkeypatch.setattr(interop, "run_task", run_fixture)
+    job = await harness_jobs.start(
+        session_id=owner,
+        platform="opencode",
+        task="Fixture Harness work",
+        timeout=4,
+        reuse_session=True,
+        record_user=False,
+    )
+    target = {"sessionId": owner, "stopJobId": job["id"]}
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        wrong = await rpc(gateway, "interop.jobs", {**target, "sessionId": str(uuid.uuid4())})
+        assert wrong["error"]["code"] == NOT_FOUND
+        with monkeypatch.context() as remote:
+            remote.setattr(gateway, "_local_only", False)
+            denied = await rpc(gateway, "interop.jobs", target)
+            assert denied["error"]["code"] == UNAUTHORIZED
+        assert harness_jobs.get(job["id"])["status"] == "running"
+        result = await rpc(gateway, "interop.jobs", target)
+        assert result["result"]["job"]["status"] == "stopped"
+        assert result["result"]["job"]["exit_code"] == -15
+        assert await harness_jobs.stop(owner, job["id"]) == result["result"]["job"]
+    finally:
+        await harness_jobs.stop(owner, job["id"])
+
+
+@pytest.mark.asyncio
 async def test_interop_thread_stop_waits_for_actual_worker_through_shutdown(gateway):
     import threading
 

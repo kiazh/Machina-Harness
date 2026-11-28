@@ -201,7 +201,9 @@ Authenticated human management methods for the external-harness surface:
 | `interop.list` | `{}` | `{harnesses: [{key, label, installed, version, running, registered, scope, runSupported, runHint}], stateFile, runTimeoutSeconds}` |
 | `interop.enable` | `{platform, scope?, dry_run?}` | `machina.interop.ActionResult` (`platform`, `action`, `ok`, `changed`, `message`, `steps`, `verify`, `argv`) |
 | `interop.disable` | `{platform}` | `machina.interop.ActionResult` |
-| `interop.run` | `{platform, prompt, timeout?}` | `{ok, exitCode, command, stdout, stderr, unsupportedReason}` |
+| `interop.run` | `{platform, prompt, timeout?, background?, sessionId?}` | A foreground outcome or a background job ID |
+| `interop.jobs` | `{sessionId?}` | `{jobs}` |
+| `interop.jobs` | `{sessionId, stopJobId}` | `{job}` with the final outcome after teardown |
 
 `interop.list` takes one on-demand detection pass, then reports each supported
 harness with `runSupported`/`runHint` from `machina.interop.supported_runs`;
@@ -216,8 +218,9 @@ Register, Unregister, Run a task): it reads `runTimeoutSeconds`, passes it back
 as the explicit `timeout`, and sizes its client clock past it so a still-running
 harness is never abandoned early; without the field it refuses to start a run.
 Register and unregister edit platform config outside this repository behind an
-explicit confirmation. Streaming harness output is not in scope — one bounded
-result per invocation.
+explicit confirmation. The TUI starts runs in the background and shows progress
+and output in Activity. Selecting **Stop run** asks that job's process group to
+stop. The local terminal request must name the session that owns the job.
 
 ## Meta-harness routing (2026-11-08)
 

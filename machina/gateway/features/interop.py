@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from machina.core.execution_context import configured_workspace
 from machina.core.provider import audit_log
-from machina.gateway.errors import INVALID_PARAMS, RpcError
+from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, RpcError
 from machina.gateway.features._common import (
     _bool,
     _int,
@@ -495,9 +495,19 @@ async def _run_harness(platform: str, prompt: str, options: dict[str, Any]) -> d
 
 
 async def interop_jobs(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    """List this session's background harness jobs (bounded, no spawns)."""
+    """List background harness jobs or stop a run owned by the selected session."""
     from machina.core import harness_jobs
 
+    if "stopJobId" in params:
+        _require_local_transport(gw, "interop.jobs stop")
+        session = str(_uuid(params, "sessionId"))
+        job_id = _str(params, "stopJobId", max_len=12)
+        if not re.fullmatch(r"[a-f0-9]{12}", job_id):
+            raise RpcError(INVALID_PARAMS, "stopJobId must be a Harness job identifier")
+        job = await harness_jobs.stop(session, job_id)
+        if job is None:
+            raise RpcError(NOT_FOUND, "Harness job not found in this session")
+        return {"job": job}
     session = str(_uuid(params, "sessionId")) if params.get("sessionId") is not None else None
     return {"jobs": harness_jobs.list_jobs(session)}
 

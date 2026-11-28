@@ -336,13 +336,15 @@ export class App implements FeatureHost {
 		this.shell.setActivityBar(new ActivityBar(() => this.activitySummary(), () => { void this.inspectActivity(); }, () => this.commandActions()));
 		this.statusPage = new StatusPage(this.tui, () => this.status.snapshot(), (row) => {
 			const id = row.id ?? "";
+			if (id.startsWith("harness-job:")) {
+				void this.status.openHarnessJob(id.slice("harness-job:".length));
+				return true;
+			}
 			const sessionId = id.startsWith("agent:")
 				? id.slice("agent:".length)
 				: id.startsWith("session:")
 					? id.slice("session:".length)
-					: id.startsWith("harness-job:")
-						? (this.status.harnessSessionId(id.slice("harness-job:".length)) ?? "")
-						: "";
+					: "";
 			if (!sessionId) return false;
 			if (sessionId === this.current?.id) {
 				this.closeScreen();

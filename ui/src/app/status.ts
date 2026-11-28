@@ -563,9 +563,35 @@ export class StatusController {
 		this.harnessJobs.set(job.id, job);
 	}
 
-	/** The child session a harness-job row opens, if the row is still live. */
-	harnessSessionId(rowId: string): string | undefined {
-		return this.harnessJobs.get(rowId)?.session_id;
+	/** Inspect a run from Activity or stop its process while it is still working. */
+	async openHarnessJob(jobId: string): Promise<void> {
+		const job = this.harnessJobs.get(jobId);
+		if (!job) return;
+		const source = this.host.current()?.id;
+		if (job.status === "running") {
+			const choice = await this.host.pickCentered("Harness run", [
+				{ value: "open", label: "Open conversation", description: "See the task and its output" },
+				{ value: "stop", label: "Stop run", description: "End this background process" },
+			]);
+			if (!choice || this.host.current()?.id !== source || this.host.isExiting()) return;
+			if (choice.value === "stop") {
+				try {
+					const result = await this.host.request<{ job: HarnessJobView }>("interop.jobs", {
+						sessionId: job.owner_session_id,
+						stopJobId: job.id,
+					});
+					this.setHarnessJob(result.job);
+					this.host.print(result.job.status === "stopped" ? "Harness run stopped." : "Harness run already ended.", "info");
+				} catch (error) {
+					this.host.print(`Could not stop this Harness run. ${sanitizeDisplay(message(error))}`, "error");
+				} finally {
+					this.host.tui.requestRender();
+				}
+				return;
+			}
+		}
+		await this.host.openFamily(job.session_id);
+		if (this.host.screen() !== "chat") this.closeScreen();
 	}
 }
 
