@@ -21,6 +21,7 @@ DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
 COMMITMENT_TIMEOUT_SECONDS = 300
 COMMITMENT_POLL_SECONDS = 1
+HEARTBEAT_RETRY_MESSAGE = "Couldn’t check for scheduled work. Maki will retry."
 
 
 def configured_interval() -> int:
@@ -78,12 +79,15 @@ class ResidentDaemon:
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:  # keep the resident alive
-                    self.last_error = f"{type(error).__name__}: {error}"[:300]
+                    self.last_error = HEARTBEAT_RETRY_MESSAGE
                     log_event(
                         "resident.heartbeat.tick_failed",
                         level="warning",
                         error=type(error).__name__,
                     )
+                else:
+                    if self.last_error == HEARTBEAT_RETRY_MESSAGE:
+                        self.last_error = ""
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=self.interval)
                 except TimeoutError:

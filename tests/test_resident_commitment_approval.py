@@ -11,6 +11,36 @@ from machina.permissions.policy import build_request
 from machina.resident import daemon, store
 
 
+@pytest.mark.asyncio
+async def test_heartbeat_status_reports_and_clears_a_safe_failure(monkeypatch):
+    service = daemon.ResidentDaemon(SimpleNamespace())
+    failed = asyncio.Event()
+    recovered = asyncio.Event()
+
+    async def tick():
+        if not failed.is_set():
+            raise RuntimeError("raw provider response with a private document")
+        recovered.set()
+
+    def observe(event, **details):
+        if event == "resident.heartbeat.tick_failed":
+            assert details["error"] == "RuntimeError"
+            failed.set()
+
+    monkeypatch.setattr(service, "tick", tick)
+    monkeypatch.setattr(daemon, "log_event", observe)
+    service.start()
+    try:
+        async with asyncio.timeout(2):
+            await failed.wait()
+            assert service.status()["lastError"] == "Couldn’t check for scheduled work. Maki will retry."
+            service.start()
+            await recovered.wait()
+            assert service.status()["lastError"] == ""
+    finally:
+        await asyncio.gather(service.stop())
+
+
 @pytest.mark.parametrize("approve", [True, False])
 @pytest.mark.asyncio
 async def test_heartbeat_worker_waits_for_and_uses_operator_approval(
