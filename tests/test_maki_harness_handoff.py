@@ -405,6 +405,73 @@ async def test_remote_steering_delivers_once_to_the_owner_and_respects_revocatio
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("expires", "lock"), [("turn", "turn"), ("turn", "grant"), ("grant", "grant")]
+)
+async def test_project_guidance_rechecks_deadlines_after_lock_wait(
+    disposable_postgres, monkeypatch, expires, lock
+):
+    import asyncio
+
+    from machina.core.context import context_manager
+    from machina.resident import project_guidance
+
+    database = disposable_postgres
+    monkeypatch.setattr(store, "db", database)
+    monkeypatch.setattr("machina.db.connection.db", database)
+    monkeypatch.setattr("machina.core.context.db", database)
+    maki, target = [
+        await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(maki))
+    await database.execute(
+        "UPDATE sessions SET claim_owner='active', claim_kind='turn', "
+        "claim_expires_at=now()+interval '1 minute' WHERE id=$1",
+        target,
+    )
+    grant = await store.create_grant(operations=["harness.project.steer"], sessions=[str(target)])
+    grant_id = uuid.UUID(grant["id"])
+    assert await project_guidance.enqueue(maki, target, "Use the saved fixture.")
+    if expires == "turn":
+        cutoff = await database.fetchval(
+            "UPDATE sessions SET claim_expires_at=clock_timestamp()+interval '2 seconds' "
+            "WHERE id=$1 RETURNING claim_expires_at",
+            target,
+        )
+    else:
+        cutoff = await database.fetchval(
+            "UPDATE resident_grants SET expires_at=clock_timestamp()+interval '2 seconds' "
+            "WHERE id=$1 RETURNING expires_at",
+            grant_id,
+        )
+
+    delivery = None
+    try:
+        async with database.acquire() as blocker, blocker.transaction():
+            if lock == "turn":
+                await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", target)
+            else:
+                await blocker.fetchval("SELECT id FROM resident_grants WHERE id=$1 FOR UPDATE", grant_id)
+            async with database.acquire() as waiting_connection:
+                waiting_pid = await waiting_connection.fetchval("SELECT pg_backend_pid()")
+            delivery = asyncio.create_task(project_guidance.deliver(target, "active", "harness"))
+            async with asyncio.timeout(3):
+                while not await blocker.fetchval(
+                    "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", waiting_pid
+                ):
+                    assert not delivery.done(), "Delivery did not wait for the locked row"
+                    await asyncio.sleep(0.01)
+            await blocker.execute("SELECT pg_sleep_until($1::timestamptz)", cutoff)
+        assert await delivery is None
+        assert not await context_manager.get_recent_context(target)
+    finally:
+        if delivery is not None and not delivery.done():
+            delivery.cancel()
+            await asyncio.gather(delivery, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_handoff_due_checks_resume_once_and_stop_after_checkpoint(
     disposable_postgres, monkeypatch
 ):

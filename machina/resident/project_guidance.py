@@ -16,9 +16,12 @@ OPERATION = "harness.project.steer"
 SUBMIT_OPERATION = "harness.project.submit"
 
 _LOCKED_TURN = """
-    SELECT claim_owner FROM sessions WHERE id=$1 AND claim_kind='turn'
-        AND claim_expires_at > clock_timestamp() AND status='active'
-        AND agent_id='harness' AND NOT is_fork AND parent_session_id IS NULL FOR UPDATE
+    WITH owned_turn AS MATERIALIZED (
+        SELECT claim_owner,claim_expires_at FROM sessions WHERE id=$1 AND claim_kind='turn'
+            AND status='active' AND agent_id='harness' AND NOT is_fork
+            AND parent_session_id IS NULL FOR UPDATE
+    )
+    SELECT claim_owner FROM owned_turn WHERE claim_expires_at > clock_timestamp()
 """
 
 
@@ -196,8 +199,13 @@ async def deliver(project: uuid.UUID, token: str, agent_id: str) -> str | None:
         if not row:
             return None
         grant_live = await conn.fetchval(
-            "SELECT TRUE FROM resident_grants WHERE id=$1 AND revoked_at IS NULL "
-            "AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE",
+            """
+            WITH locked_grant AS MATERIALIZED (
+                SELECT expires_at FROM resident_grants
+                WHERE id=$1 AND revoked_at IS NULL FOR SHARE
+            )
+            SELECT TRUE FROM locked_grant WHERE expires_at IS NULL OR expires_at > clock_timestamp()
+            """,
             row["grant_id"],
         )
         if (
@@ -205,6 +213,7 @@ async def deliver(project: uuid.UUID, token: str, agent_id: str) -> str | None:
             or not profile
             or profile["paused"]
             or profile["session_id"] != row["resident_session_id"]
+            or await conn.fetchval(_LOCKED_TURN, project) != token
         ):
             return None
         text = "Maki's guidance under the operator's project handoff:\n" + row["guidance"]
