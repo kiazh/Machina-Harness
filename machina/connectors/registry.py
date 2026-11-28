@@ -34,6 +34,7 @@ class ConnectorRegistry:
     def __init__(self) -> None:
         self._connectors: dict[str, ConnectorConfig] = {}
         self._tools: dict[str, DiscoveredTool] = {}
+        self._truncated_catalogs: set[str] = set()
         self.revision = 0
 
     def _bump(self) -> None:
@@ -82,7 +83,9 @@ class ConnectorRegistry:
     def list(self) -> list[ConnectorConfig]:
         return sorted(self._connectors.values(), key=lambda c: c.id)
 
-    def set_tools(self, connector_id: str, tools: list[DiscoveredTool]) -> list[DiscoveredTool]:
+    def set_tools(
+        self, connector_id: str, tools: list[DiscoveredTool], *, truncated: bool = False
+    ) -> list[DiscoveredTool]:
         """Replace one connector's catalog (bounded); other connectors untouched."""
         if connector_id not in self._connectors:
             raise ConfigError(f"unknown connector: {connector_id}")
@@ -110,10 +113,13 @@ class ConnectorRegistry:
         self._drop_tools(connector_id)
         for tool in stored:
             self._tools[tool.name] = tool
+        if truncated:
+            self._truncated_catalogs.add(connector_id)
         self._bump()
         return stored
 
     def _drop_tools(self, connector_id: str) -> None:
+        self._truncated_catalogs.discard(connector_id)
         for name in [n for n, t in self._tools.items() if t.connector_id == connector_id]:
             del self._tools[name]
 
@@ -126,3 +132,6 @@ class ConnectorRegistry:
             (t for t in self._tools.values() if t.connector_id == connector_id),
             key=lambda t: t.name,
         )
+
+    def catalog_truncated(self, connector_id: str) -> bool:
+        return connector_id in self._truncated_catalogs

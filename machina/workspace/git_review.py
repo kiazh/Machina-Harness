@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import difflib
+import io
 import os
 import re
 import shutil
@@ -246,18 +247,22 @@ def _render_patch(
             truncated = True
             patch += "Diff omitted because the file exceeds the review line limit.\n"
         else:
+            parts = [patch]
+            size = len(patch.encode("utf-8"))
             for line in difflib.unified_diff(
-                left.splitlines(keepends=True),
-                right.splitlines(keepends=True),
+                list(io.StringIO(left)),
+                list(io.StringIO(right)),
                 fromfile=f"a/{old}",
                 tofile=f"b/{new}",
             ):
-                patch += line
                 if line and not line.endswith("\n"):
-                    patch += "\n\\ No newline at end of file\n"
-                if len(patch.encode("utf-8")) > MAX_PATCH_BYTES:
+                    line += "\n\\ No newline at end of file\n"
+                parts.append(line)
+                size += len(line.encode("utf-8"))
+                if size > MAX_PATCH_BYTES:
                     truncated = True
                     break
+            patch = "".join(parts)
     encoded = patch.encode("utf-8")
     if len(encoded) > MAX_PATCH_BYTES:
         patch = encoded[:MAX_PATCH_BYTES].decode("utf-8", errors="ignore")

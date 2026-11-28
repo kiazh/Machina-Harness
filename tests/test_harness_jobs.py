@@ -82,6 +82,37 @@ async def test_background_job_records_bounded_result(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_overlapping_starts_share_the_session_limit_before_creating_children(monkeypatch):
+    creating_child = asyncio.Event()
+
+    async def create_child(*args):
+        creating_child.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(harness_jobs, "MAX_RUNNING_PER_SESSION", 1)
+    monkeypatch.setattr(harness_jobs, "_create_child_session", create_child)
+    args = {"session_id": "session-a", "platform": "hermes", "task": "hi", "timeout": 30}
+    first = asyncio.create_task(harness_jobs.start(**args))
+    try:
+        await asyncio.wait_for(creating_child.wait(), timeout=1)
+        with pytest.raises(ValueError, match="already has 1 background harness job"):
+            await asyncio.wait_for(harness_jobs.start(**args), timeout=0.5)
+    finally:
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+
+    creating_child.clear()
+    next_start = asyncio.create_task(harness_jobs.start(**args))
+    try:
+        assert await asyncio.wait_for(creating_child.wait(), timeout=1)
+    finally:
+        next_start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await next_start
+
+
+@pytest.mark.asyncio
 async def test_background_job_retains_live_output_lines(monkeypatch):
     from machina import interop
 

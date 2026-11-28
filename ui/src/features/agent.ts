@@ -200,7 +200,7 @@ async function grant(host: FeatureHost, args: string): Promise<void> {
 export const agentCommand: Command = {
 	name: "agent",
 	description: "Maki: resident companion, inbox, memory, grants, autonomy",
-	argumentHint: "[status|open|inbox|approve|deny|memory|remember|grants|grant|revoke|autonomy|kill]",
+	argumentHint: "[setup|status|open|inbox|memory|grants|autonomy|kill]",
 	getArgumentCompletions: (prefix: string) => {
 		const typed = prefix.trimStart().toLowerCase();
 		if (/\s/.test(typed)) return null;
@@ -237,9 +237,9 @@ export const agentCommand: Command = {
 					);
 					host.print(
 						result.goals.length
-							? result.goals.map((goal) => {
+								? result.goals.map((goal) => {
 									const attempt = goal.worker_status?.replaceAll("_", " ");
-									return `${goal.status.padEnd(8)} ${goal.id.slice(0, 8)}  ${goal.title}${attempt ? ` · worker ${attempt}` : ""}`;
+									return `${goal.status.padEnd(8)} ${goal.id}  ${goal.title}${attempt ? ` · worker ${attempt}` : ""}`;
 								}).join("\n")
 							: "No goals.",
 						"plain",
@@ -250,20 +250,24 @@ export const agentCommand: Command = {
 					const title = restWords.join(" ").trim();
 					if (!title) throw new Error("Usage: /agent goal add <title>");
 					const result = await host.request<{ goal: { id: string; title: string } }>("resident.goal.create", { title });
-					host.print(`Goal ${result.goal.id.slice(0, 8)}: ${result.goal.title}`, "success");
+					host.print(`Goal ${result.goal.id}: ${result.goal.title}`, "success");
 					return;
 				}
-				if (action === "done" || action === "cancel" || action === "pause") {
+				if (action === "done" || action === "cancel" || action === "pause" || action === "resume") {
 					const goalId = restWords[0];
 					if (!goalId) throw new Error(`Usage: /agent goal ${action} <goalId>`);
-					await host.request("resident.goal.set", {
+					const result = await host.request<{ changed: boolean }>("resident.goal.set", {
 						goalId,
-						status: action === "done" ? "done" : action === "cancel" ? "cancelled" : "paused",
+						status: { done: "done", cancel: "cancelled", pause: "paused", resume: "active" }[action],
 					});
+					if (!result.changed) {
+						host.print("Goal not found. Use /agent goal list to get its ID.", "warning");
+						return;
+					}
 					host.print(`Goal ${goalId.slice(0, 8)} ${action}.`, "success");
 					return;
 				}
-				throw new Error("Usage: /agent goal add <title> | done|pause|cancel <id> | list");
+				throw new Error("Usage: /agent goal add <title> | done|pause|resume|cancel <id> | list");
 			}
 			case "":
 			case "setup": {

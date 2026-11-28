@@ -1904,7 +1904,7 @@ export class App implements FeatureHost {
 
 	private setRunning(running: boolean): void {
 		this.running = running;
-		this.composer.placeholder = running ? "Queue a message · applies at next tool boundary" : "Ask anything, or type / for commands.";
+		this.composer.queueing = running;
 		// AH-031: do NOT disable the composer while a turn runs — safe
 		// slash commands (/sessions, /new, /exit, /help, …) must stay
 		// usable. Prompt submits are guarded in submit()/submitTurn().

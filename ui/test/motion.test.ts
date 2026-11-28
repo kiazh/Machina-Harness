@@ -99,6 +99,12 @@ test("working footer pulses without relying on thinking or tool subscriptions", 
 	const [next] = footer.chatStatus.render(80);
 	assert.equal(renders(), 4, "working motion redraws every 33ms");
 	assert.notEqual(next, lit, "the ripple expands and changes color");
+	footer.setChatStatusVisible(false);
+	t.mock.timers.tick(132);
+	assert.equal(renders(), 4, "hidden status stops requesting frames");
+	footer.setChatStatusVisible(true);
+	t.mock.timers.tick(33);
+	assert.equal(renders(), 5, "returning to chat resumes the animation");
 	assert.equal(
 		stripTerminalSequences(next!).indexOf("esc×2"),
 		stripTerminalSequences(lit!).indexOf("esc×2"),

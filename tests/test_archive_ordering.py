@@ -2,51 +2,20 @@
 
 import asyncio
 import json
-import os
-import re
 import uuid
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
 
 import msgpack
 import pytest
-import pytest_asyncio
 
 from machina.core.context import ContextManager
-from machina.db.connection import Database
 
 NOW = datetime(2026, 11, 2, tzinfo=UTC)
 
 
-@pytest_asyncio.fixture
-async def archive_db():
-    """Only the acceptance harness's local disposable database may be written."""
-    dsn = os.environ.get("MACHINA_TEST_DATABASE_URL", "")
-    parts = urlsplit(dsn)
-    if not dsn or os.environ.get("MACHINA_HISTORY_SQL_TEST") != "1":
-        pytest.skip("requires the disposable local PostgreSQL acceptance harness")
-    if parts.hostname not in {"localhost", "127.0.0.1", "::1"} or not re.fullmatch(
-        r"/machina_desktop_test_[0-9a-f]{32}", parts.path
-    ):
-        pytest.fail("archive SQL test requires a disposable localhost UUID database")
-    import asyncpg
-
-    schema = "archive_order_" + uuid.uuid4().hex
-    admin = await asyncpg.connect(dsn)
-    database = Database(dsn)
-    try:
-        await admin.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
-        await admin.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
-        await admin.execute(f'CREATE SCHEMA "{schema}"')
-        database._pool = await asyncpg.create_pool(
-            dsn, min_size=1, max_size=2, server_settings={"search_path": schema + ",public"}
-        )
-        await database.initialize_schema()
-        yield database
-    finally:
-        await database.close()
-        await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-        await admin.close()
+@pytest.fixture
+def archive_db(disposable_postgres):
+    return disposable_postgres
 
 
 async def add_session(database):
@@ -72,16 +41,20 @@ async def add_chunk(database, sid, number, seq, created=NOW, content=None):
 async def archive_old_style(database, sid):
     """Model already-running CLI/gateway code that does not know the new fields."""
     async with database.acquire() as connection, connection.transaction():
-        await connection.execute(
-            """INSERT INTO context_archive
-               (session_id, chunk_id, agent_id, chunk_type, payload_msgpack,
-                token_count, original_created_at)
-               SELECT session_id, id, agent_id, chunk_type, payload_msgpack,
-                      token_count, created_at
-               FROM context_chunks WHERE session_id = $1""",
-            sid,
-        )
-        await connection.execute("DELETE FROM context_chunks WHERE session_id = $1", sid)
+        await move_to_archive(connection, sid)
+
+
+async def move_to_archive(connection, sid):
+    await connection.execute(
+        """INSERT INTO context_archive
+           (session_id, chunk_id, agent_id, chunk_type, payload_msgpack,
+            token_count, original_created_at)
+           SELECT session_id, id, agent_id, chunk_type, payload_msgpack,
+                  token_count, created_at
+           FROM context_chunks WHERE session_id = $1""",
+        sid,
+    )
+    await connection.execute("DELETE FROM context_chunks WHERE session_id = $1", sid)
 
 
 @pytest.mark.asyncio
@@ -114,6 +87,82 @@ async def test_transcript_position_survives_archival_with_ties_and_nulls(archive
     assert [chunk.id.int for chunk in after] == [1, 2, 4, 3]
     assert [chunk.event_seq for chunk in after] == [2, 1, None, None]
     assert after[-1].created_at is None
+
+
+@pytest.mark.asyncio
+async def test_fork_preserves_archived_transcript_order(archive_db, monkeypatch):
+    from machina.core import context, session
+
+    monkeypatch.setattr(context, "db", archive_db)
+    monkeypatch.setattr(session, "db", archive_db)
+    sid = await add_session(archive_db)
+    await add_chunk(archive_db, sid, 1, 42, created=None)
+    await add_chunk(archive_db, sid, 2, 20)
+    await add_chunk(archive_db, sid, 3, 21)
+    await archive_old_style(archive_db, sid)
+
+    fork = await session.SessionManager().fork(sid)
+    chunks = await ContextManager().get_transcript_chunks(fork.id, include_embedding=False)
+
+    assert [chunk.id.int for chunk in chunks] == [3, 2, 1]
+    assert [chunk.event_seq for chunk in chunks] == [21, 20, 42]
+    assert chunks[-1].created_at is None
+
+
+@pytest.mark.asyncio
+async def test_fork_copies_a_chunk_once_during_concurrent_eviction(archive_db, monkeypatch):
+    from machina.core import context, session
+
+    monkeypatch.setattr(context, "db", archive_db)
+    monkeypatch.setattr(session, "db", archive_db)
+    sid = await add_session(archive_db)
+    await add_chunk(archive_db, sid, 1, 42, content="one message")
+    await archive_db.execute("""
+        CREATE FUNCTION hold_fork_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_advisory_xact_lock(hashtext(TG_TABLE_SCHEMA));
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER hold_fork_insert BEFORE INSERT ON context_chunks
+        FOR EACH ROW EXECUTE FUNCTION hold_fork_insert();
+    """)
+
+    fork_task = None
+    try:
+        async with archive_db.acquire() as evictor, evictor.transaction():
+            await evictor.execute("SELECT pg_advisory_xact_lock(hashtext(current_schema()))")
+            fork_task = asyncio.create_task(session.SessionManager().fork(sid))
+            # The fork has started its live copy. Commit the source eviction
+            # before allowing that copy, and any subsequent reads, to finish.
+            async with asyncio.timeout(5):
+                while not await evictor.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+                ):
+                    if fork_task.done():
+                        await fork_task
+                        pytest.fail("fork did not reach the live insert")
+                    await asyncio.sleep(0.01)
+            await move_to_archive(evictor, sid)
+        fork = await asyncio.wait_for(fork_task, timeout=5)
+    finally:
+        if fork_task is not None:
+            fork_task.cancel()
+            await asyncio.gather(fork_task, return_exceptions=True)
+
+    chunks = await ContextManager().get_transcript_chunks(fork.id, include_embedding=False)
+    assert [chunk.payload["content"] for chunk in chunks] == ["one message"]
+
+
+@pytest.mark.asyncio
+async def test_runtime_upgrade_adds_peer_mailbox_on_existing_database(archive_db):
+    await archive_db.execute("DROP TABLE delegation_peer_messages")
+    await archive_db.execute(
+        "UPDATE schema_meta SET value = '2026-11-27.4' WHERE key = 'runtime_schema_version'"
+    )
+    await archive_db.initialize_runtime_schema()
+    assert await archive_db.fetchval("SELECT to_regclass('delegation_peer_messages')") is not None
 
 
 @pytest.mark.asyncio

@@ -72,7 +72,15 @@ def container_host_gateway() -> str | None:
         return None
     try:
         hosts = subprocess.run(
-            ["limactl", "shell", context[len("lima-") :], "--", "getent", "hosts", "host.lima.internal"],
+            [
+                "limactl",
+                "shell",
+                context[len("lima-") :],
+                "--",
+                "getent",
+                "hosts",
+                "host.lima.internal",
+            ],
             capture_output=True,
             text=True,
             check=True,
@@ -113,17 +121,17 @@ def main(argv: list[str] | None = None) -> int:
         if len(wheels) != 1:
             raise RuntimeError(f"expected one Machina wheel, found {len(wheels)}")
         wheel_in_context = checkout / "docker" / "harnesses" / "machina" / wheels[0].name
+        run(
+            [
+                sys.executable,
+                str(adapter_dir / "install.py"),
+                str(checkout),
+                "--wheel",
+                str(wheels[0]),
+            ],
+            cwd=repo_root,
+        )
         try:
-            run(
-                [
-                    sys.executable,
-                    str(adapter_dir / "install.py"),
-                    str(checkout),
-                    "--wheel",
-                    str(wheels[0]),
-                ],
-                cwd=repo_root,
-            )
             run(
                 [
                     "docker",

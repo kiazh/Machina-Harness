@@ -545,6 +545,36 @@ test("composer is a raised input dock with one accent marker", async () => {
 	assert.equal(typed.at(-1)!.trim(), "");
 });
 
+test("the queue hint stays readable in narrow panes", async () => {
+	const { ComposerBox } = await import("../src/components.ts");
+	const { editorTheme } = await import("../src/theme.ts");
+	const composer = new ComposerBox({ terminal: { rows: 24 } } as never, editorTheme);
+	composer.queueing = true;
+	assert.equal(composer.render(38).map(stripTerminalSequences)[1]?.trim(), "❯ Queue a message");
+	assert.match(composer.render(80).map(stripTerminalSequences)[1] ?? "", /Queue a message · after the current step/);
+});
+
+test("composer height follows a height-only resize and keeps the draft", async () => {
+	const { ComposerBox } = await import("../src/components.ts");
+	const { editorTheme } = await import("../src/theme.ts");
+	const terminal = { rows: 12 };
+	const composer = new ComposerBox({ terminal } as never, editorTheme);
+	const draft = "日本語 👩‍💻 café مرحبا";
+	composer.editor.setText(draft);
+	composer.setMaxRows(1);
+	assert.equal(composer.measureRows(40), 3);
+
+	terminal.rows = 11;
+	composer.setMaxRows(1);
+	assert.equal(composer.measureRows(40), 1);
+	assert.equal(composer.editor.getText(), draft);
+
+	terminal.rows = 12;
+	composer.setMaxRows(1);
+	assert.equal(composer.measureRows(40), 3);
+	assert.equal(composer.editor.getText(), draft);
+});
+
 test("the composer wraps at its visible edge without dropping draft cells", async () => {
 	const { ComposerBox } = await import("../src/components.ts");
 	const { editorTheme } = await import("../src/theme.ts");

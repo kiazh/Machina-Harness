@@ -200,8 +200,7 @@ test("160x48 split composes chat | divider | editor | grip, composer docked in c
 			"EDITOR".padEnd(geometry.editor.columns, "·"),
 			"editor pane occupies exactly its geometry columns",
 		);
-		// The grip: faint top notch in the far-right column, never wider.
-		assert.equal(screen[0]!.charAt(gripX), "▐");
+		assert.equal(screen[0]!.charAt(gripX), "‹");
 		for (const line of screen) assert.ok(line.length <= 160);
 		// The composer is docked inside the chat column, above the footer.
 		const composerRow = screen.findIndex((line) => line.includes("Ask anything"));
@@ -380,6 +379,9 @@ test("the far-right grip toggles the explorer and never widens past its column",
 		assert.equal(geometry.grip!.columns, 1);
 		const before = h.explorerToggles();
 		const inject = h.term.onInput!;
+		inject(sgr(0, gripX, 24));
+		inject(sgr(0, gripX, 24, true));
+		assert.equal(h.explorerToggles(), before, "the blank edge has no toggle target");
 		inject(sgr(0, gripX, 0));
 		assert.equal(h.explorerToggles(), before, "a bare press never toggles");
 		inject(sgr(0, gripX, 0, true));
@@ -393,7 +395,8 @@ test("the far-right grip toggles the explorer and never widens past its column",
 		const editorGeometry = computeLayout({ ...h.state, requestedMode: "editor" });
 		assert.equal(editorGeometry.grip!.x, 159);
 		const screen = plain(h.tui.getScreenLines());
-		assert.equal(screen[0]!.charAt(159), "▐");
+		assert.equal(screen[0]!.charAt(159), "‹");
+		assert.ok(screen.slice(1).every((row) => !/[‹›]/u.test(row.charAt(159))), "arrows only appear at the top");
 		assert.equal(screen[0]!.length, 160, "the grip never widens the frame");
 		const togglesBefore = h.explorerToggles();
 		inject(sgr(0, 159, 0));
@@ -468,7 +471,7 @@ test("editor mode gives the editor the full top row and keeps the composer full 
 		assert.equal(geometry.editor!.columns, 160 - LAYOUT_BUDGETS.gripColumns);
 		const screen = plain(h.tui.getScreenLines());
 		assert.ok(screen[0]!.startsWith("EDITOR"), "editor pane starts at column 0");
-		assert.equal(screen[0]!.charAt(159), "▐", "the grip closes the editor row");
+		assert.equal(screen[0]!.charAt(159), "‹", "the toggle opens the explorer");
 		assert.doesNotMatch(screen.join("\n"), /chat transcript row/, "chat transcript hidden but retained");
 		const composerRow = screen.findIndex((line) => line.includes("Ask anything"));
 		assert.ok(composerRow > 0, "the full-width composer stays available in editor mode");
@@ -536,7 +539,7 @@ test("a docked explorer takes its column off the editor, not the chat", () => {
 			screen[0]!.slice(geometry.explorer!.x, geometry.explorer!.x + geometry.explorer!.columns),
 			"EXPLORER".padEnd(geometry.explorer!.columns, "·"),
 		);
-		assert.equal(screen[0]!.charAt(159), "▐", "the grip stays at the far right");
+		assert.equal(screen[0]!.charAt(159), "›", "the open drawer has a collapse toggle");
 		assert.equal(geometry.explorer!.x + geometry.explorer!.columns, 159, "the drawer reaches the grip");
 	} finally {
 		teardown(h);
@@ -659,7 +662,7 @@ test("a 40x9 editor-mode frame keeps the full-width composer and the grip", () =
 		assert.ok(composerRow > 0, "the composer survives at the reduced density");
 		const geometry = computeLayout({ ...h.state, columns: 40, rows: 9 });
 		assert.equal(geometry.editor!.columns, 39, "the grip takes exactly its column");
-		assert.equal(screen[0]!.charAt(39), "▐");
+		assert.equal(screen[0]!.charAt(39), "‹");
 		assert.match(screen[8] ?? "", /test-model/);
 	} finally {
 		teardown(h);

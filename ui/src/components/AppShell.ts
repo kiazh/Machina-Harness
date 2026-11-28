@@ -136,6 +136,7 @@ export class AppShell {
 	/** Swap the whole viewport for a page (status tab). Undefined restores chat. */
 	setPage(page?: Component): void {
 		this.page = page;
+		this.footer.setChatStatusVisible(page === undefined);
 		this.invalidateChrome();
 		this.rebuild();
 	}

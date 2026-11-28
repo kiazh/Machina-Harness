@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import secrets
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -175,9 +176,16 @@ def load(workspace: Path, snapshot_id: str) -> dict[str, Any] | None:
 def save(workspace: Path, review: dict[str, Any]) -> dict[str, Any]:
     target = _path(workspace, str(review.get("snapshotId") or ""))
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(review, indent=2, sort_keys=True), encoding="utf-8")
-    temporary.replace(target)
+    stream = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=target.parent, delete=False
+    )
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(review, stream, indent=2, sort_keys=True)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
     return review
 
 
@@ -248,7 +256,7 @@ def _added_lines(text: str):
     path = ""
     line_number = 0
     in_hunk = False
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if not in_hunk and line.startswith("+++ "):
             path = line[4:].strip()
             if path.startswith("b/"):
@@ -497,8 +505,6 @@ def _normalized_path(value: Any) -> str:
     path = str(value or "").strip().replace("\\", "/")
     while path.startswith("./"):
         path = path[2:]
-    if path.startswith("b/"):
-        path = path[2:]
     return path.lstrip("/")
 
 
@@ -507,7 +513,7 @@ def _numbered_diff(text: str) -> tuple[list[str], dict[int, str]]:
     lines: dict[int, str] = {}
     line_number = 0
     in_hunk = False
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if not in_hunk and (line.startswith("--- ") or line.startswith("+++ ")):
             continue
         match = _HUNK_RE.match(line)
@@ -551,7 +557,7 @@ def _model_prompt(
     for item in diff.get("files") or []:
         if not isinstance(item, dict) or item.get("binary"):
             continue
-        path = _normalized_path(item.get("path"))
+        path = str(item.get("path") or "")
         if not path or str(item.get("change") or "") == "deleted":
             continue
         if any(ord(char) < 32 for char in path):
@@ -650,7 +656,11 @@ def _model_findings(
         if not isinstance(item, dict):
             invalid += 1
             continue
-        path = _normalized_path(item.get("file"))
+        path = str(item.get("file") or "")
+        if path not in line_map:
+            path = _normalized_path(path)
+        if path not in line_map and path.startswith("b/"):
+            path = path[2:]
         if path not in line_map:
             invalid += 1
             continue
@@ -760,11 +770,14 @@ def failed_model(
     provider: str,
     model: str,
     error: str,
+    force: bool = False,
 ) -> dict[str, Any]:
     snapshot_id = str(snapshot.get("snapshot_id") or "")
     existing = load(workspace, snapshot_id) if _SNAPSHOT_ID_RE.fullmatch(snapshot_id) else None
-    if existing is not None and existing.get("status") in {"queued", "running"}:
-        return existing
+    if existing is not None:
+        status = existing.get("status")
+        if status in {"queued", "running"} or (status == "complete" and not force):
+            return existing
     review = _model_review(snapshot, provider=provider, model=model, status="failed")
     review["startedAt"] = review["createdAt"]
     review["finishedAt"] = review["createdAt"]

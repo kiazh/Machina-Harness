@@ -542,6 +542,12 @@ fi
 # Provisioning primitives live in tools/install-helpers.sh (sourced above)
 # so tests can drive them with mocked commands.
 
+# Both init and doctor can acquire a managed Docker database lease. Apply
+# the installer options to those child processes as well as the Bash fallback.
+if [ "$SKIP_INIT" = "1" ] || [ "$DB_AUTO" = "no" ] || [ "$DOCKER_DB" = "no" ]; then
+  export MACHINA_DB_MANAGE=0
+fi
+
 INIT_STATE="failed"
 if [ "$SKIP_INIT" = "1" ]; then
   INIT_STATE="skipped"

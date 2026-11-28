@@ -132,6 +132,7 @@ def _startup_env_path() -> str | None:
         return None
 
 
+_inherited_env_names = set(os.environ)
 try:
     _env_path = _startup_env_path()
     if _env_path:
@@ -146,6 +147,21 @@ except Exception:
     except Exception as _boundary_error:
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("config.module", _boundary_error)
+_dotenv_names = os.environ.keys() - _inherited_env_names
+del _inherited_env_names
+
+
+def reload_environment_file(path: Path) -> None:
+    """Reload file-owned values after Setup saves a new environment file."""
+    for name in _dotenv_names:
+        os.environ.pop(name, None)
+    inherited_names = set(os.environ)
+    try:
+        load_dotenv(path, override=False)
+    finally:
+        _dotenv_names.clear()
+        _dotenv_names.update(os.environ.keys() - inherited_names)
+
 
 # Resolve after dotenv loading so a MACHINA_HOME defined only in .env is
 # honored. The exported constant remains the explicit test/tool override seam;

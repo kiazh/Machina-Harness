@@ -436,7 +436,11 @@ def _normalize_models(models: Any) -> list[dict[str, Any]]:
         context: int | None = None
         max_context: int | None = None
         if isinstance(item, dict):
-            identifier = str(item.get("id") or item.get("model") or "").strip()
+            for key in ("id", "model"):
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    identifier = value.strip()
+                    break
             for key in (
                 "contextWindow",
                 "contextLength",
@@ -467,7 +471,7 @@ def _normalize_models(models: Any) -> list[dict[str, Any]]:
     return normalized
 
 
-def save_models(name: str, models: Any) -> list[dict[str, Any]]:
+def save_models(name: str, models: Any, *, base_url: str | None = None) -> list[dict[str, Any]]:
     """Persist a pulled model catalog (bounded) for one provider."""
     normalized = str(name or "").strip().lower()
     with _store_lock():
@@ -475,7 +479,11 @@ def save_models(name: str, models: Any) -> list[dict[str, Any]]:
         entry = _entry_or_none(store, normalized)
         if entry is None:
             raise ProviderStoreError(f"provider {normalized!r} is not registered")
+        if base_url is not None and entry.get("base_url") != base_url:
+            raise ProviderStoreError("provider endpoint changed during model discovery")
         rows = _normalize_models(models)
+        if not rows and (entry.get("models") or entry.get("default_model")):
+            raise ProviderStoreError("empty model discovery; keeping cached catalog")
         entry["models"] = rows
         entry["models_fetched_at"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         if entry.get("default_model") not in {row["id"] for row in rows}:
@@ -563,10 +571,7 @@ def fetch_models(
         rows = payload
     if not isinstance(rows, list):
         raise ProviderStoreError("model list response had no 'data' array")
-    models: list[dict[str, Any]] = []
-    for item in rows:
-        models.append(item if isinstance(item, dict) else {"id": str(item)})
-    return _normalize_models(models)
+    return _normalize_models(rows)
 
 
 def pulled_at_age_seconds(entry: dict[str, Any]) -> float | None:

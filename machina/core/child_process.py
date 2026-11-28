@@ -28,6 +28,7 @@ __all__ = [
     "CHILD_ENV_ALLOWLIST",
     "group_members",
     "kill_tree",
+    "process_start_marker",
     "run_bounded",
     "sanitized_env",
 ]
@@ -86,6 +87,59 @@ def sanitized_env(extra_env_var: str | None = None) -> dict[str, str]:
     if os.name != "nt" and not env.get("PATH"):
         env["PATH"] = "/usr/bin:/bin"
     return env
+
+
+def process_start_marker(pid: int) -> str | None:
+    """Stable process birth marker used to reject a recycled PID."""
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return None
+            try:
+                creation = wintypes.FILETIME()
+                exited = wintypes.FILETIME()
+                kernel = wintypes.FILETIME()
+                user = wintypes.FILETIME()
+                if not kernel32.GetProcessTimes(
+                    handle,
+                    ctypes.byref(creation),
+                    ctypes.byref(exited),
+                    ctypes.byref(kernel),
+                    ctypes.byref(user),
+                ):
+                    return None
+                return str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return None
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        fields = stat.rsplit(") ", 1)[1].split()
+        return fields[19]
+    except (OSError, IndexError):
+        pass
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return " ".join(result.stdout.split()) or None
 
 
 def group_members(pgid: int | None, process: subprocess.Popen[str]) -> bool:

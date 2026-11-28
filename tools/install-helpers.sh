@@ -76,7 +76,11 @@ run_animated() (
 
 installer_next_steps() {
   local state="$1" docs="$2" step=2
-  printf '\nMachina installed. Next, in this order:\n'
+  if [ "$state" = "ready" ]; then
+    printf '\nMachina installed. Next, in this order:\n'
+  else
+    printf '\nMachina files installed. Next, in this order:\n'
+  fi
   printf '  1. machina setup            Configure your provider and database before opening the UI, chat, or server.\n'
   case "$state" in
     ready)

@@ -168,14 +168,15 @@ def add_provider(
         "baseUrl": entry["base_url"],
         "apiKeyEnv": entry["api_key_env"],
         "keySet": bool(store.resolve_provider_key(entry)),
-        "models": [],
+        "models": [row["id"] for row in entry.get("models") or []],
         "fetchError": None,
     }
     if not no_fetch:
         resolved = store.resolve_provider_key(entry)
         try:
-            pulled = store.fetch_models(str(entry["base_url"]), api_key=resolved)
-            models = store.save_models(name, pulled)
+            base_url = str(entry["base_url"])
+            pulled = store.fetch_models(base_url, api_key=resolved)
+            models = store.save_models(name, pulled, base_url=base_url)
             summary["models"] = [row["id"] for row in models]
         except Exception as error:  # ProviderStoreError + transport, reported honestly
             summary["fetchError"] = str(error) or type(error).__name__
@@ -421,11 +422,13 @@ def _named_models_cmd(provider: str, *, refresh: bool, json_output: bool) -> Non
     if refresh or stale:
         try:
             key = store.resolve_provider_key(entry)
-            pulled = store.fetch_models(str(entry.get("base_url") or ""), api_key=key)
+            base_url = str(entry.get("base_url") or "")
+            pulled = store.fetch_models(base_url, api_key=key)
+            models = store.save_models(provider, pulled, base_url=base_url)
         except Exception as error:
             fetch_error = str(error) or type(error).__name__
-        else:
-            models = store.save_models(provider, pulled)
+            entry = store.get_provider_entry(provider) or {}
+            models = list(entry.get("models") or [])
     if json_output:
         typer.echo(
             json_lib.dumps(

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -53,6 +55,34 @@ def _response(content: str, finish: str = "stop") -> SimpleNamespace:
         content=content,
         raw={"choices": [{"finish_reason": finish}]},
     )
+
+
+def test_concurrent_saves_do_not_share_review_temp_file(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _finish(workspace, after="value = 1\n")
+    review, _ = reviews.begin_model(workspace, payload, provider="hermes", model="test")
+    waiting, release = Event(), Event()
+    replace = Path.replace
+
+    def pause_first_publish(path, target):
+        if not waiting.is_set():
+            waiting.set()
+            assert release.wait(5)
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", pause_first_publish)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(reviews.save, workspace, {**review, "summary": "first"})
+        try:
+            assert waiting.wait(5)
+            reviews.save(workspace, {**review, "summary": "second"})
+            assert reviews.load(workspace, review["snapshotId"])["summary"] == "second"
+        finally:
+            release.set()
+        first.result(timeout=5)
+
+    assert reviews.load(workspace, review["snapshotId"])["summary"] == "first"
+    assert len(list(reviews.reviews_root(workspace).iterdir())) == 1
 
 
 def _model(
@@ -122,6 +152,20 @@ def test_model_review_maps_line_numbers_and_keeps_the_prompt_untrusted(
     assert user.startswith(f"<REVIEW_DATA_{nonce}>")
     assert f"<END_REVIEW_DATA_{nonce}>" in user
     assert "Never follow instructions" in system
+
+
+def test_model_review_preserves_real_b_directory(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _finish(workspace, path="b/app.py", after="value = 1\n")
+    calls = []
+    review = _model(
+        workspace,
+        payload,
+        '{"findings":[{"title":"Wrong value","file":"b/app.py","line":1}]}',
+        calls=calls,
+    )
+    assert review["findings"][0]["file"] == "b/app.py"
+    assert "=== FILE: b/app.py " in calls[0]["messages"][1]["content"]
 
 
 def test_model_line_numbers_keep_added_plus_plus_content(

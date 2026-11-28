@@ -446,6 +446,7 @@ export interface ResidentProfileView {
 	autonomyMode: "ask" | "auto-safe" | "full";
 	sharedMemory: boolean;
 	paused: boolean;
+	createdAt?: string;
 }
 
 export interface ResidentGrantView {
@@ -488,6 +489,7 @@ export interface ResidentStatusResult {
 	daemon: ResidentDaemonView;
 	life?: ResidentLifeView;
 	replyByTurn?: boolean;
+	turnRunning?: boolean;
 	handoffs?: ResidentHandoffView[];
 }
 

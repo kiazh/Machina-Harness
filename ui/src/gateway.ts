@@ -213,8 +213,10 @@ export class GatewayClient {
 	private async stopProcess(): Promise<void> {
 		const proc = this.proc;
 		if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-		log.debug("stop", { pid: proc.pid ?? null });
 		this.stopping = true;
+		// Failed spawns have no PID and emit "error" without "exit".
+		if (proc.pid === undefined) return;
+		log.debug("stop", { pid: proc.pid });
 		let hasExited = false;
 		const exited = new Promise<void>((resolve) => proc.once("exit", () => { hasExited = true; resolve(); }));
 		const waitForExit = async (milliseconds: number): Promise<boolean> => {

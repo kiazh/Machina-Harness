@@ -24,10 +24,12 @@ from machina.core.provider import LLMProvider
 from machina.core.session import session_manager
 from machina.memory.consolidator import MemoryConsolidator
 from machina.observability.diagnostics import record_failure
+from machina.observability.instrumentation import log_event
 
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_LEARNING_REVIEWS = 16
+MAX_PENDING_CONSOLIDATIONS = 16
 
 __all__ = ["PostTurn", "MAX_PENDING_LEARNING_REVIEWS"]
 
@@ -71,10 +73,17 @@ class PostTurn:
         if running is not None and not running.done():
             logger.debug("consolidation already running for session, skipping duplicate")
             return
+        if len(consolidation_inflight) >= MAX_PENDING_CONSOLIDATIONS:
+            log_event("memory.consolidation.deferred", session_id=session_id, reason="capacity")
+            return
         task = asyncio.create_task(self.consolidate(session_id))
         consolidation_inflight[key] = task
-        self._consolidation_tasks.add(task)
-        task.add_done_callback(self._consolidation_tasks.discard)
+        if not (
+            isinstance(self.memory_consolidator, MemoryConsolidator)
+            and self.memory_consolidator.owns_extraction_provider
+        ):
+            self._consolidation_tasks.add(task)
+            task.add_done_callback(self._consolidation_tasks.discard)
 
         def _drop(_t: asyncio.Task) -> None:
             if consolidation_inflight.get(key) is _t:
@@ -130,6 +139,7 @@ class PostTurn:
         consolidator = self.memory_consolidator
         if consolidator is None:
             return
+        log_event("memory.consolidation.started", session_id=session_id, agent_id=self.agent_id)
         try:
             if isinstance(consolidator, MemoryConsolidator):
                 result = await consolidator.consolidate_session(
@@ -181,6 +191,13 @@ class PostTurn:
                 if checkpoint:
                     await self.persist_cursor(session_id, checkpoint)
             new_memories = result.entries if hasattr(result, "entries") else (result or [])
+            log_event(
+                "memory.consolidation.finished",
+                session_id=session_id,
+                agent_id=self.agent_id,
+                memory_count=len(new_memories),
+                checkpoint_written=getattr(result, "checkpoint", None) is not None,
+            )
             if new_memories:
                 logger.info(
                     "Consolidated %d new memories for session %s",
@@ -188,8 +205,19 @@ class PostTurn:
                     session_id,
                 )
                 notify_growth(session_id, "consolidation_done", f"{len(new_memories)} new memories")
+        except asyncio.CancelledError:
+            log_event(
+                "memory.consolidation.cancelled", session_id=session_id, agent_id=self.agent_id
+            )
+            raise
         except Exception as exc:
-            logger.warning("Memory consolidation failed for session %s: %s", session_id, exc)
+            log_event(
+                "memory.consolidation.failed",
+                level="warning",
+                session_id=session_id,
+                agent_id=self.agent_id,
+                error=type(exc).__name__,
+            )
 
     def schedule_learning_review(
         self, session_id: uuid.UUID, user_message: str, response: AgentResponse

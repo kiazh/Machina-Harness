@@ -50,6 +50,19 @@ test("/agent handoff grants only the current Harness session and starts Maki", a
 	assert.match(h.printed[0] ?? "", /Maki accepted/);
 });
 
+test("/agent goal resume reports the actual result and lists usable IDs", async () => {
+	const id = "c450f984-11fe-4bc4-bbaa-b64b2159356a";
+	const h = host({
+		"resident.goal.list": () => ({ goals: [{ id, title: "Draft notes", status: "paused" }] }),
+		"resident.goal.set": () => ({ changed: false }),
+	});
+	await agentCommand.run("goal list", h.host);
+	assert.ok(h.printed[0]?.includes(id));
+	await agentCommand.run(`goal resume ${id}`, h.host);
+	assert.deepEqual(h.calls[1]?.params, { goalId: id, status: "active" });
+	assert.match(h.printed[1] ?? "", /Goal not found/);
+});
+
 test("/agent status prints the resident profile", async () => {
 	const h = host({ "resident.status": () => status });
 

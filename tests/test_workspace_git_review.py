@@ -13,10 +13,26 @@ from types import SimpleNamespace
 
 import pytest
 
+from machina.workspace.git_review import Content, _render_patch
 from machina.workspace.models import WorkspaceError
+from machina.workspace.reviews import _added_lines, _numbered_diff
 from machina.workspace.service import WorkspaceService
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
+
+
+def test_review_line_numbers_follow_git_for_unicode_line_separators():
+    patch = _render_patch(
+        Content("a\u2028b\n".encode()),
+        Content("a\u2028c\n".encode()),
+        "notes.txt",
+        None,
+        "worktree",
+    )["patch"]
+    assert "@@ -1 +1 @@" in patch
+    assert "No newline" not in patch
+    assert list(_added_lines(patch)) == [("notes.txt", 1, "a\u2028c")]
+    assert _numbered_diff(patch)[1] == {1: "a\u2028c"}
 
 
 def git(root: Path, *args: str) -> bytes:

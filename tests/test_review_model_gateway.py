@@ -218,3 +218,73 @@ def test_gateway_provider_failure_is_a_failed_review_not_a_clean_one(
     assert started["review"]["status"] == "failed"
     assert "provider key missing" in started["review"]["error"]
     assert "failed" in started["review"]["summary"]
+
+
+@pytest.mark.asyncio
+async def test_review_retry_runs_while_cancelled_provider_is_closing(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _snapshot(workspace)
+    monkeypatch.setattr(changes, "configured_workspace", lambda: workspace)
+    closing, release = asyncio.Event(), asyncio.Event()
+
+    class SlowClose(_Provider):
+        async def close(self):
+            closing.set()
+            await release.wait()
+            await super().close()
+
+    previous, replacement = SlowClose(wait=True), _Provider()
+    providers = iter([previous, replacement])
+    monkeypatch.setattr("machina.core.provider.get_provider", lambda **kwargs: next(providers))
+    params = {"snapshotId": payload["snapshot_id"], "sessionId": "session-model", "engine": "model"}
+    await changes.review_start(_Gateway(), params)
+    await asyncio.sleep(0)
+    previous_task = next(iter(changes._REVIEW_TASKS.values()))
+    try:
+        await changes.review_cancel(_Gateway(), params)
+        await asyncio.wait_for(closing.wait(), 2)
+        retry = await changes.review_start(_Gateway(), params)
+        assert retry["review"]["status"] == "queued"
+    finally:
+        release.set()
+        await asyncio.gather(previous_task, return_exceptions=True)
+        await _settle()
+
+    stored = reviews.load(workspace, str(payload["snapshot_id"]))
+    assert stored is not None and stored["status"] == "complete"
+    assert previous.closed and replacement.closed
+
+
+@pytest.mark.asyncio
+async def test_cached_review_survives_provider_initialization_failure(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _snapshot(workspace)
+    monkeypatch.setattr(changes, "configured_workspace", lambda: workspace)
+    params = {"snapshotId": payload["snapshot_id"], "sessionId": "session-model"}
+    completed = await changes.review_start(_Gateway(), {**params, "engine": "rules"})
+
+    def fail(**kwargs):
+        raise ValueError("provider unavailable")
+
+    monkeypatch.setattr("machina.core.provider.get_provider", fail)
+    cached = await changes.review_start(_Gateway(), {**params, "engine": "model"})
+
+    assert cached["review"]["id"] == completed["review"]["id"]
+    assert cached["review"]["status"] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_worker_starts_still_closes_provider(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _snapshot(workspace)
+    monkeypatch.setattr(changes, "configured_workspace", lambda: workspace)
+    provider = _Provider(wait=True)
+    monkeypatch.setattr("machina.core.provider.get_provider", lambda **kwargs: provider)
+    params = {"snapshotId": payload["snapshot_id"], "sessionId": "session-model", "engine": "model"}
+
+    await changes.review_start(_Gateway(), params)
+    cancelled = await changes.review_cancel(_Gateway(), params)
+    await _settle()
+
+    assert cancelled["review"]["status"] == "cancelled"
+    assert provider.closed

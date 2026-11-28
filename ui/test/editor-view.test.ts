@@ -381,6 +381,54 @@ test("wheel scrolls the viewport and freezes caret following until the caret mov
 	assert.equal(harness.view.getViewState()?.scrollLine, 0);
 });
 
+test("soft wrap keeps a wide character intact at the pane edge", () => {
+	const { store, doc } = freshStore("aaaa界x");
+	const { view } = makeView(store, doc.id, { softWrap: true });
+	const rows = plain(view.render(8));
+	assert.match(rows[0] ?? "", /aaaa\s*$/);
+	assert.match(rows[1] ?? "", /界x/);
+});
+
+test("wrapped vertical motion keeps the visible column and can cross early wrap boundaries", () => {
+	const first = freshStore("abcdefghijklmnop");
+	first.store.setSelection(first.doc.id, { cursorOffset: 2 });
+	const a = makeView(first.store, first.doc.id, { softWrap: true }).view;
+	a.focused = true;
+	a.render(8);
+	a.handleInput("\x1b[B");
+	assert.equal(a.getViewState()?.cursorOffset, 7);
+
+	const second = freshStore("01234\naaaa界x");
+	second.store.setSelection(second.doc.id, { cursorOffset: 10 });
+	const b = makeView(second.store, second.doc.id, { softWrap: true }).view;
+	b.focused = true;
+	b.render(8);
+	b.handleInput("\x1b[A");
+	assert.equal(b.getViewState()?.cursorOffset, 6);
+	b.handleInput("\x1b[A");
+	assert.equal(b.getViewState()?.cursorOffset, 0);
+});
+
+test("scrolling reuses unchanged viewport rows and matches a fresh render", () => {
+	const { store, doc } = freshStore(Array.from({ length: 40 }, (_, i) => `const line${i} = "日本語 👩‍💻";`).join("\n"));
+	const { view } = makeView(store, doc.id);
+	view.setViewportRows(10);
+	view.render(60);
+	let painted = 0;
+	const target = view as unknown as { composeRow: (...args: unknown[]) => string };
+	const composeRow = target.composeRow.bind(view);
+	target.composeRow = (...args) => {
+		painted++;
+		return composeRow(...args);
+	};
+
+	view.handleMouse(mouseEvent({ type: "wheel", x: 5, y: 3, wheelDelta: 3 }));
+	const scrolled = view.render(60);
+	assert.equal(painted, 3);
+	view.invalidate();
+	assert.deepEqual(scrolled, view.render(60));
+});
+
 test("resizing the allocated rows keeps the caret visible and the scroll bounded", () => {
 	const text = Array.from({ length: 60 }, (_, index) => `row ${index}`).join("\n");
 	const { store, doc } = freshStore(text);
@@ -462,16 +510,6 @@ test("soft wrap renders every visual row and keeps the caret visible", () => {
 	for (const row of rows) assert.ok(visibleWidth(row) <= 8);
 });
 
-test("soft wrap preserves tabs, empty lines and wide glyphs across a pane resize", () => {
-	const { store, doc } = freshStore("a\tbcd\r\n\r\nab界z");
-	const { view } = makeView(store, doc.id, { softWrap: true, tabWidth: 4 });
-	view.setViewportRows(6);
-	const content = (width: number): string[] => plain(view.render(width))
-		.slice(0, 5).map((row) => row.slice(3).trimEnd());
-	assert.deepEqual(content(8), ["a   b", "cd", "", "ab界z", ""]);
-	assert.deepEqual(content(10), ["a   bcd", "", "ab界z", "", ""]);
-});
-
 test("a scrolled document keeps its place when wrapping and pane width change", () => {
 	const { store, doc } = freshStore(
 		Array.from({ length: 12 }, (_, i) => `line-${i}: abcdefghijklmnopqrstuvwxyz`).join("\n"),
@@ -492,6 +530,16 @@ test("a scrolled document keeps its place when wrapping and pane width change", 
 	view.setSoftWrap(false);
 	assert.match(first(30), /^line-5:/);
 	assert.equal(store.getViewState(doc.id)?.cursorOffset, 0, "manual scrolling leaves the caret untouched");
+});
+
+test("soft wrap preserves tabs, empty lines and wide glyphs across a pane resize", () => {
+	const { store, doc } = freshStore("a\tbcd\r\n\r\nab界z");
+	const { view } = makeView(store, doc.id, { softWrap: true, tabWidth: 4 });
+	view.setViewportRows(6);
+	const content = (width: number): string[] => plain(view.render(width))
+		.slice(0, 5).map((row) => row.slice(3).trimEnd());
+	assert.deepEqual(content(8), ["a   b", "cd", "", "ab界z", ""]);
+	assert.deepEqual(content(10), ["a   bcd", "", "ab界z", "", ""]);
 });
 
 test("undo and redo restore text and selection through the store", () => {

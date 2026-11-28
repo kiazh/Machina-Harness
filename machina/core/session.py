@@ -27,6 +27,13 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+_SELECT_SESSION_BY_ID = """
+    SELECT id, title, agent_id, status, state_msgpack, goal, model, provider,
+           context_budget, execution_mode, parent_session_id, is_fork,
+           delegation_authority, created_at, last_activity
+    FROM sessions WHERE id = $1
+"""
+
 
 def _ancestor_count(session: Session, parent_session_id: uuid.UUID | None = None) -> int:
     """Known ancestor count for a session (best effort; never queries)."""
@@ -145,13 +152,7 @@ class SessionManager:
 
     async def _fetch_and_cache(self, session_id: uuid.UUID) -> Session | None:
         """Read one session row and refresh the cache (miss path)."""
-        row = await db.fetchrow(
-            """
-            SELECT id, title, agent_id, status, state_msgpack, goal, model, provider, context_budget, execution_mode, parent_session_id, is_fork, delegation_authority, created_at, last_activity
-            FROM sessions WHERE id = $1
-            """,
-            session_id,
-        )
+        row = await db.fetchrow(_SELECT_SESSION_BY_ID, session_id)
         if row is None:
             return None
         session = self._row_to_session(row)
@@ -341,6 +342,14 @@ class SessionManager:
             )
         await self._cache_invalidate(session_id)
 
+    async def clear_model(self, session_id: uuid.UUID) -> None:
+        """Return the session to the Harness provider and model defaults."""
+        await db.execute(
+            "UPDATE sessions SET model = NULL, provider = NULL, last_activity = now() WHERE id = $1",
+            session_id,
+        )
+        await self._cache_invalidate(session_id)
+
     async def archive(self, session_id: uuid.UUID, *, claim_token: str | None = None) -> None:
         """Archive a session."""
         if claim_token is None:
@@ -411,23 +420,28 @@ class SessionManager:
     async def fork(self, session_id: uuid.UUID, title: str | None = None) -> Session:
         """Fork a session — create a new session with copied state and context.
 
-        Atomic: session creation and the INSERT ... SELECT chunk copy run in
-        a single transaction, so a copy failure cannot leave an orphan fork.
+        Read the source state and both context tables from a single snapshot.
+        Commit the new session only after all copies succeed.
         """
-        source = await self.get_fresh(session_id)
-        if source is None:
-            raise ValueError(f"Session {session_id} not found")
-
-        fork_title = title or f"Fork of {source.title or 'untitled'}"
-        # Internal cursors point at source-session chunk ids/state; a fork
-        # copies chunks under new ids, so carrying them would corrupt the
-        # branch's consolidation/compaction bookkeeping (combined #33).
-        fork_state = dict(source.state or {})
-        for key in ("mem_consolidated_up_to", "stagnation_stop", "last_auto_compact_tokens"):
-            fork_state.pop(key, None)
-        state_msgpack = msgpack.packb(fork_state, use_bin_type=True)
         async with db.acquire() as conn:
-            async with conn.transaction():
+            # A chunk evicted between copy statements must appear just once,
+            # in the table where the transaction's snapshot first saw it.
+            async with conn.transaction(isolation="repeatable_read"):
+                source_row = await conn.fetchrow(_SELECT_SESSION_BY_ID, session_id)
+                if source_row is None:
+                    raise ValueError(f"Session {session_id} not found")
+                source = self._row_to_session(source_row)
+                fork_title = title or f"Fork of {source.title or 'untitled'}"
+                # Copied live chunks get new IDs, so source cursors would
+                # corrupt the fork's consolidation and compaction bookkeeping.
+                fork_state = dict(source.state or {})
+                for key in (
+                    "mem_consolidated_up_to",
+                    "stagnation_stop",
+                    "last_auto_compact_tokens",
+                ):
+                    fork_state.pop(key, None)
+                state_msgpack = msgpack.packb(fork_state, use_bin_type=True)
                 row = await conn.fetchrow(
                     """
                     INSERT INTO sessions (title, agent_id, state_msgpack, status, goal, model, provider, context_budget, execution_mode, parent_session_id, is_fork, delegation_authority, ancestor_session_ids, ancestor_agent_ids)
@@ -477,12 +491,14 @@ class SessionManager:
                         session_id, chunk_id, payload_msgpack, embedding,
                         archived_at, archive_reason, resurrection_count,
                         last_resurrected, agent_id, chunk_type, token_count,
-                        original_created_at, search_text
+                        original_created_at, search_text, original_event_seq,
+                        original_order_known
                     )
                     SELECT $2, chunk_id, payload_msgpack, embedding,
                            archived_at, archive_reason, resurrection_count,
                            last_resurrected, agent_id, chunk_type, token_count,
-                           original_created_at, search_text
+                           original_created_at, search_text, original_event_seq,
+                           original_order_known
                     FROM context_archive
                     WHERE session_id = $1
                     """,

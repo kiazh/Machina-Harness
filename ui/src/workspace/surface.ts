@@ -659,6 +659,7 @@ export class WorkspaceSurface {
 		this.host.setWorkspaceHints(integration.controller.identity ? WORKSPACE_FOOTER_HINTS : "");
 		const layout = computeLayout({ ...input, columns, rows });
 		this.layout = layout;
+		integration.view.setExplorerDocked(layout.explorer !== undefined);
 		// Composer + optional approval dock + footer are full-width rows under
 		// the panes row; chromeRows sums their heights and gaps from the same
 		// budgets the root VStack uses.
@@ -666,10 +667,7 @@ export class WorkspaceSurface {
 		this.lastShellKey = workspaceShellKey(input, columns, rows, chrome);
 		if (layout.editor) integration.pane.layout(Math.max(1, layout.editor.rows - chrome));
 		if (layout.explorer) {
-			// The docked tree owns its own windowing inside a bounded panel:
-			// the drawer gets the rows the panes area can spare, capped so a
-			// long tree never paints a full-page surface rectangle. Keep the
-			// selection visible inside that budget.
+			// Reserve space for the Files header and optional exclusions line.
 			integration.explorerPane.setRowBudget(explorerTreeRowBudget(layout.explorer.rows - chrome - 2));
 		}
 		// Focus reconciliation (finding 1): the recomposed geometry may have

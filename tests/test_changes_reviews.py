@@ -186,6 +186,26 @@ def test_a_large_first_file_does_not_hide_later_diffs(
     assert "line 000 yyyy" in selected["files"][0]["text"]
 
 
+def test_single_file_diff_cap_is_visible_in_rules_review(monkeypatch, tmp_path):
+    workspace = _workspace(monkeypatch, tmp_path)
+    payload = _finish_turn(
+        workspace,
+        session="file-cap",
+        prompt="Change file",
+        path="app.py",
+        before="old\n",
+        after="".join(f"value = {i}\n" for i in range(30)),
+    )
+    monkeypatch.setattr(snapshots, "MAX_FILE_DIFF_BYTES", 128)
+    diff = snapshots.diff_files(payload)
+    assert diff["files"][0]["truncated"]
+    assert diff["truncated"]
+    assert any(
+        item["rule"] == "diff-truncated"
+        for item in reviews.run_rules(workspace, payload)["findings"]
+    )
+
+
 def test_gateway_lists_prompt_changes_and_starts_a_review(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

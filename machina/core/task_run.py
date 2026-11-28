@@ -76,6 +76,7 @@ REPAIR_TOOL_NAMES = frozenset(
         "terminal_job",
         "code_intelligence",
         "learn_directory",
+        "openspec_inspect",
         "artifact_read",
         "artifact_search",
         "artifact_describe",

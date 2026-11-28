@@ -123,9 +123,9 @@ def _launch_notch() -> bool:
     override = os.environ.get("MACHINA_NOTCH_APP", "").strip()
     candidates = [
         Path(override).expanduser() if override else None,
-        Path(__file__).resolve().parents[3] / "notch" / "build" / "MachinaNotch.app",
         Path.home() / "Applications" / "MachinaNotch.app",
         Path("/Applications/MachinaNotch.app"),
+        Path(__file__).resolve().parents[3] / "notch" / "build" / "MachinaNotch.app",
     ]
     app = next((path for path in candidates if path and path.exists()), None)
     if app is None:
@@ -196,9 +196,7 @@ async def resident_goal_set(gw: Gateway, params: dict[str, Any]) -> dict[str, An
 async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.prompt")
     gw.require_db()
-    profile, session = await resident_runtime.ensure_session()
-    if profile.get("paused"):
-        raise RpcError(INVALID_PARAMS, "the resident is paused; resume it before prompting")
+    _, session = await resident_runtime.ensure_session()
     if "sessionId" in params:
         try:
             requested = uuid.UUID(_str(params, "sessionId", max_len=64))
@@ -280,8 +278,11 @@ async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[
     if profile.get("paused"):
         raise RpcError(INVALID_PARAMS, "Resume Maki before handing over a project")
     if (
-        project.id == resident.id or project.status != "active" or project.is_fork
-        or project.parent_session_id is not None or project.agent_id != "harness"
+        project.id == resident.id
+        or project.status != "active"
+        or project.is_fork
+        or project.parent_session_id is not None
+        or project.agent_id != "harness"
     ):
         raise RpcError(INVALID_PARAMS, "Choose an existing Harness project")
     grant_id = await project_handoffs.create(resident.id, project.id, goal, minutes)

@@ -68,36 +68,37 @@ async def create_batch(
     if not items:
         raise ValueError("batch needs at least one item")
     grant = _uid(grant_id) if grant_id else None
-    batch = await db.fetchrow(
-        "INSERT INTO resident_batches (goal, total, grant_id) VALUES ($1, $2, $3) "
-        "RETURNING id::text AS id, goal, plan, status, total, done, failed, "
-        "grant_id, created_at, updated_at",
-        title,
-        len(items),
-        grant,
-    )
-    if batch is None:  # pragma: no cover
-        raise RuntimeError("batch write failed")
-    batch_id = batch["id"]
-    inserted = 0
-    for payload in items:
-        if not isinstance(payload, dict):
-            raise ValueError("batch items must be objects")
-        key = idempotency_key(payload, prefix=key_prefix)
-        result = await db.execute(
-            "INSERT INTO resident_batch_items (batch_id, payload, idempotency_key) "
-            "VALUES ($1, $2::jsonb, $3) ON CONFLICT (batch_id, idempotency_key) DO NOTHING",
-            uuid.UUID(batch_id),
-            json.dumps(payload, default=str),
-            key,
+    if any(not isinstance(payload, dict) for payload in items):
+        raise ValueError("batch items must be objects")
+    async with db.acquire() as conn, conn.transaction():
+        batch = await conn.fetchrow(
+            "INSERT INTO resident_batches (goal, total, grant_id) VALUES ($1, $2, $3) "
+            "RETURNING id::text AS id, goal, plan, status, total, done, failed, "
+            "grant_id, created_at, updated_at",
+            title,
+            len(items),
+            grant,
         )
-        if result.endswith(" 1"):
-            inserted += 1
-    await db.execute(
-        "UPDATE resident_batches SET total = $2, updated_at = now() WHERE id = $1",
-        uuid.UUID(batch_id),
-        inserted,
-    )
+        if batch is None:  # pragma: no cover
+            raise RuntimeError("batch write failed")
+        batch_id = uuid.UUID(batch["id"])
+        inserted = 0
+        for payload in items:
+            key = idempotency_key(payload, prefix=key_prefix)
+            result = await conn.execute(
+                "INSERT INTO resident_batch_items (batch_id, payload, idempotency_key) "
+                "VALUES ($1, $2::jsonb, $3) ON CONFLICT (batch_id, idempotency_key) DO NOTHING",
+                batch_id,
+                json.dumps(payload, default=str),
+                key,
+            )
+            if result.endswith(" 1"):
+                inserted += 1
+        await conn.execute(
+            "UPDATE resident_batches SET total = $2, updated_at = now() WHERE id = $1",
+            batch_id,
+            inserted,
+        )
     batch = dict(batch)
     batch["total"] = inserted
     return _batch_view(batch)

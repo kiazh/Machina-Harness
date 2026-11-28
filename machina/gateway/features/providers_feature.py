@@ -217,7 +217,7 @@ async def _named_models(provider: str, refresh: bool, *, fast: bool = False) -> 
     age = store.pulled_at_age_seconds(entry)
     fresh_enough = age is not None and age < 3600
     fetch_error: str | None = None
-    source = "cache"
+    source = "cache" if models else "none"
     if fast:
         # Picker path: cached rows only. A stale/empty cache keeps the
         # provider's curated fallback rows; an explicit catalog refresh or
@@ -232,11 +232,14 @@ async def _named_models(provider: str, refresh: bool, *, fast: bool = False) -> 
         key = store.resolve_provider_key(entry)
         try:
             pulled = await asyncio.to_thread(store.fetch_models, base_url, api_key=key)
-            models = await asyncio.to_thread(store.save_models, provider, pulled)
+            models = await asyncio.to_thread(store.save_models, provider, pulled, base_url=base_url)
             entry = store.get_provider_entry(provider) or entry
             source = "live"
         except Exception as exc:  # ProviderStoreError and transport failures
             fetch_error = str(exc) or type(exc).__name__
+            entry = store.get_provider_entry(provider) or {}
+            models = entry.get("models") if isinstance(entry.get("models"), list) else []
+            source = "cache" if models else "none"
     return _models_payload(
         provider,
         source=source,
@@ -460,9 +463,9 @@ async def providers_add(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     models: list[dict[str, Any]] = list(entry.get("models") or [])
     try:
         pulled = await asyncio.to_thread(store.fetch_models, entry["base_url"], api_key=key)
-        if not pulled and models:
-            raise store.ProviderStoreError("empty model discovery; keeping cached catalog")
-        models = await asyncio.to_thread(store.save_models, name, pulled)
+        models = await asyncio.to_thread(
+            store.save_models, name, pulled, base_url=entry["base_url"]
+        )
     except Exception as exc:
         fetch_error = str(exc) or type(exc).__name__
     return {

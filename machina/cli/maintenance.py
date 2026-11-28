@@ -19,7 +19,14 @@ from machina.cli.common import (
     _sync_env_shadow,
 )
 from machina.cli.output import console
-from machina.core.config import DEFAULTS, SECRET_KEYS, config, is_configured_secret, validate_value
+from machina.core.config import (
+    DEFAULTS,
+    SECRET_KEYS,
+    config,
+    is_configured_secret,
+    reload_environment_file,
+    validate_value,
+)
 from machina.core.provider.specs import provider_names
 from machina.db.connection import db
 
@@ -570,20 +577,20 @@ def setup(
         except (OSError, ValueError) as error:
             output.error(f"Could not write {target}: {type(error).__name__}.")
             raise typer.Exit(1) from None
-        # Make the freshly written values visible to the in-process
-        # provisioning step. A real environment value still wins.
-        for _key, _value in updates.items():
-            os.environ.setdefault(_key, _value)
-        if "DATABASE_URL" in updates:
-            from machina.db.connection import db as _db
-
-            _db.dsn = updates["DATABASE_URL"]
         changed = ", ".join(sorted(updates))
         console.print(f"\n[green]✓ Wrote {len(updates)} value(s) to .env:[/green] {changed}")
     elif overwriting:
         console.print(f"\n[green]✓ Replaced {escape(str(target))} with a fresh .env.[/green]")
     else:
         console.print("\n[dim]No changes written.[/dim]")
+
+    if updates or overwriting:
+        try:
+            reload_environment_file(target)
+        except (OSError, ValueError) as error:
+            output.error(f"Could not reload {target}: {type(error).__name__}.")
+            raise typer.Exit(1) from None
+        db.dsn = config.get("database_url") or db.dsn
 
     # Show key status without ever printing values.
     stored = read_env_values(target)

@@ -22,11 +22,15 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
+
+from machina.core.child_process import process_start_marker
+from machina.security.store_fence import store_lock
 
 logger = logging.getLogger(__name__)
 _CONTAINER = "machina-db"
@@ -61,15 +65,12 @@ def _managed_port() -> int:
 
 
 def _database_url() -> str:
-    value = os.environ.get("DATABASE_URL", "").strip()
-    if value:
-        return value
     try:
         from machina.core.config import config
 
         value = str(config.get("database_url") or "").strip()
     except Exception:
-        value = ""
+        value = os.environ.get("DATABASE_URL", "").strip()
     return value or _DEFAULT_DB
 
 
@@ -81,6 +82,7 @@ def _managed_container() -> str | None:
         return None
     try:
         parsed = urlparse(_database_url())
+        configured_port = parsed.port
     except ValueError:
         return None
     if (parsed.hostname or "").lower() not in {"127.0.0.1", "localhost", "::1"}:
@@ -88,9 +90,8 @@ def _managed_container() -> str | None:
     if (parsed.path or "").lstrip("/") not in {"machina", ""}:
         return None
     managed_port = _managed_port()
-    configured_port = parsed.port or 5432
     allowed_ports = {managed_port} if "MACHINA_DB_PORT" in os.environ else {5432}
-    if configured_port not in allowed_ports:
+    if (5432 if configured_port is None else configured_port) not in allowed_ports:
         return None
     container = os.environ.get("MACHINA_DB_CONTAINER", _CONTAINER).strip() or _CONTAINER
     return container
@@ -201,15 +202,10 @@ def _create_container(container: str) -> bool:
         time.sleep(1)
     else:
         logger.warning("database container did not become ready")
+        _remove_failed_container(container)
         return False
     if not _initialize_schema(url):
-        with suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(
-                ["docker", "rm", "-f", container],
-                capture_output=True,
-                timeout=20,
-                check=False,
-            )
+        _remove_failed_container(container)
         return False
     try:
         from machina.security.env_file import find_env_file, set_env_values
@@ -219,13 +215,7 @@ def _create_container(container: str) -> bool:
         # Do not advertise credentials that were not persisted: the next
         # start would use the default URL and fail.
         logger.warning("could not persist the generated database URL; removing container")
-        with suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(
-                ["docker", "rm", "-f", container],
-                capture_output=True,
-                timeout=20,
-                check=False,
-            )
+        _remove_failed_container(container)
         return False
     os.environ["DATABASE_URL"] = url
     os.environ["MACHINA_DB_PORT"] = str(port)
@@ -236,6 +226,13 @@ def _create_container(container: str) -> bool:
     except Exception:
         logger.debug("could not refresh in-process database URL")
     return True
+
+
+def _remove_failed_container(container: str) -> None:
+    with suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(
+            ["docker", "rm", "-f", container], capture_output=True, timeout=20, check=False
+        )
 
 
 def _initialize_schema(url: str) -> bool:
@@ -286,34 +283,48 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def live_clients() -> list[dict[str, object]]:
+def live_clients(directory: Path | None = None) -> list[dict[str, object]]:
     """Live client leases (pid, role, path), pruning dead/stale files."""
-    directory = _state_dir()
+    directory = directory if directory is not None else _state_dir()
     live: list[dict[str, object]] = []
     now = time.time()
     if not directory.is_dir():
         return live
     for path in directory.glob("*.json"):
         try:
-            if now - path.stat().st_mtime > _STALE_SECONDS:
-                path.unlink(missing_ok=True)
-                continue
             data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("lease must be a JSON object")
             pid = int(data.get("pid") or 0)
             role = str(data.get("role") or "tui")
             child_pid = int(data.get("child_pid") or 0)
-        except (OSError, ValueError, TypeError):
+            alive = _alive(pid)
+            if alive:
+                recorded = data.get("start_marker")
+                current = process_start_marker(pid) if recorded else None
+                if current:
+                    alive = current == recorded
+                elif not recorded:
+                    alive = now - path.stat().st_mtime <= _STALE_SECONDS
+        except (OSError, ValueError, TypeError, OverflowError):
             path.unlink(missing_ok=True)
             continue
-        if _alive(pid):
+        if alive:
             live.append({"path": path, "pid": pid, "role": role, "child_pid": child_pid})
         else:
             path.unlink(missing_ok=True)
     return live
 
 
-def _live_leases(directory: Path) -> list[Path]:
-    return [Path(str(item["path"])) for item in live_clients()]
+def _write_lease(path: Path, data: dict) -> None:
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(data, stream)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def acquire(role: str = "tui") -> DbLease | None:
@@ -323,32 +334,36 @@ def acquire(role: str = "tui") -> DbLease | None:
         return None
     if not _start_docker_daemon():
         return None
+    directory = _state_dir()
     try:
-        probe = subprocess.run(
-            ["docker", "inspect", "--format", "{{.State.Status}}", container],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if probe.returncode != 0:
-            if not _create_container(container):
-                return None
-        elif probe.stdout.strip() != "running":
-            started = subprocess.run(
-                ["docker", "start", container],
+        # Serialize the container transition and lease registration with idle
+        # shutdown. Otherwise a new client can lease a container about to stop.
+        with store_lock(directory / "lifecycle"):
+            probe = subprocess.run(
+                ["docker", "inspect", "--format", "{{.State.Status}}", container],
                 capture_output=True,
-                timeout=30,
-                check=False,
+                text=True,
+                timeout=10,
             )
-            if started.returncode != 0:
-                return None
-        directory = _state_dir()
-        directory.mkdir(parents=True, exist_ok=True)
-        lease_path = directory / f"{os.getpid()}-{secrets.token_hex(6)}.json"
-        lease_path.write_text(
-            json.dumps({"pid": os.getpid(), "role": role, "created_at": time.time()}),
-            encoding="utf-8",
-        )
+            if probe.returncode != 0:
+                if not _create_container(container):
+                    return None
+            elif probe.stdout.strip() != "running":
+                started = subprocess.run(
+                    ["docker", "start", container], capture_output=True, timeout=30, check=False
+                )
+                if started.returncode != 0:
+                    return None
+            lease_path = directory / f"{os.getpid()}-{secrets.token_hex(6)}.json"
+            _write_lease(
+                lease_path,
+                {
+                    "pid": os.getpid(),
+                    "role": role,
+                    "created_at": time.time(),
+                    "start_marker": process_start_marker(os.getpid()),
+                },
+            )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         logger.warning("database lifecycle lease failed: %s", type(error).__name__)
         return None
@@ -361,8 +376,10 @@ def set_child_pid(lease: DbLease | None, pid: int) -> None:
         return
     try:
         data = json.loads(lease.path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return
         data["child_pid"] = pid
-        lease.path.write_text(json.dumps(data), encoding="utf-8")
+        _write_lease(lease.path, data)
     except (OSError, ValueError):
         logger.debug("could not record child pid for database lease")
 
@@ -372,15 +389,16 @@ def release(lease: DbLease | None) -> None:
     if lease is None:
         return
     try:
-        lease.path.unlink(missing_ok=True)
-        if _live_leases(lease.path.parent):
-            return
-        subprocess.run(
-            ["docker", "stop", "--time", "10", lease.container],
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
+        directory = lease.path.parent
+        with store_lock(directory / "lifecycle"):
+            lease.path.unlink(missing_ok=True)
+            if not live_clients(directory):
+                subprocess.run(
+                    ["docker", "stop", "--time", "10", lease.container],
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         logger.warning("database lifecycle stop failed: %s", type(error).__name__)
 
@@ -388,23 +406,27 @@ def release(lease: DbLease | None) -> None:
 def stop_if_idle() -> bool:
     """Stop the managed container only when no live Machina client remains."""
     container = _managed_container()
-    if container is None or live_clients():
+    if container is None:
         return False
     try:
-        probe = subprocess.run(
-            ["docker", "inspect", "--format", "{{.State.Status}}", container],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if probe.returncode != 0 or probe.stdout.strip() != "running":
-            return False
-        result = subprocess.run(
-            ["docker", "stop", "--time", "10", container],
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-        return result.returncode == 0
+        directory = _state_dir()
+        with store_lock(directory / "lifecycle"):
+            if live_clients(directory):
+                return False
+            probe = subprocess.run(
+                ["docker", "inspect", "--format", "{{.State.Status}}", container],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if probe.returncode != 0 or probe.stdout.strip() != "running":
+                return False
+            result = subprocess.run(
+                ["docker", "stop", "--time", "10", container],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False

@@ -732,8 +732,10 @@ async def approval_grant_covers(
     sessions = _scope_list(scope, "sessions")
     subject = session
     if scope.get("workers") is True and session not in sessions:
-        if len(sessions) != 1 or operation != "tool.mcp_call" or not await is_owned_worker(
-            sessions[0], session, connection=connection
+        if (
+            len(sessions) != 1
+            or operation != "tool.mcp_call"
+            or not await is_owned_worker(sessions[0], session, connection=connection)
         ):
             return False
         subject = sessions[0]
@@ -956,8 +958,10 @@ async def approve_worker_connector(req: Any) -> str | None:
     ):
         return None
     profile = await get_profile()
-    if profile is None or profile["paused"] or not await is_owned_worker(
-        profile["session_id"], req.session_id
+    if (
+        profile is None
+        or profile["paused"]
+        or not await is_owned_worker(profile["session_id"], req.session_id)
     ):
         return None
     record = {

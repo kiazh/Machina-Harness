@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import time
 import uuid
@@ -34,6 +35,47 @@ from machina.core.provider.usage_map import parse_ollama_usage
 from machina.core.usage import usage_store
 
 
+def _base_url(explicit: str | None) -> str:
+    endpoint = (explicit or os.environ.get("OLLAMA_HOST", "")).strip()
+    if not endpoint:
+        return "http://localhost:11434"
+    if "://" in endpoint:
+        return endpoint
+    parsed = urlparse(f"http://{endpoint}")
+    if parsed.port is None:
+        parsed = parsed._replace(netloc=f"{parsed.netloc}:11434")
+    return parsed.geturl()
+
+
+def _chat_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert Machina's replayed tool calls to the native Ollama chat format."""
+    converted = ollama_messages(messages)
+    names: dict[str, str] = {}
+    for message in converted:
+        if message["role"] == "assistant" and message.get("tool_calls"):
+            calls = []
+            for call in message["tool_calls"]:
+                function = call.get("function") or {}
+                name = function.get("name")
+                if call.get("id") and name:
+                    names[call["id"]] = name
+                arguments = function.get("arguments")
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except ValueError:
+                        arguments = None
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                calls.append({**call, "function": {**function, "arguments": arguments}})
+            message["tool_calls"] = calls
+        elif message["role"] == "tool" and not message.get("tool_name"):
+            name = names.get(message.get("tool_call_id"))
+            if name:
+                message["tool_name"] = name
+    return converted
+
+
 # ---------------------------------------------------------------------------
 # Ollama provider
 # ---------------------------------------------------------------------------
@@ -43,7 +85,7 @@ class OllamaProvider(LLMProvider, RateLimitBinding):
     owns_usage_reservation = True
 
     @staticmethod
-    def reachable(base_url: str = "http://localhost:11434", timeout: float = 0.5) -> bool:
+    def reachable(base_url: str | None = None, timeout: float = 0.5) -> bool:
         """Return True when something is listening on the Ollama endpoint.
 
         Routing probes readiness synchronously while it builds the model
@@ -53,26 +95,28 @@ class OllamaProvider(LLMProvider, RateLimitBinding):
         A short TCP connect is enough to distinguish a running daemon from a
         stopped one without issuing a model call.
         """
-        parsed = urlparse(base_url or "http://localhost:11434")
-        host = parsed.hostname or "localhost"
-        port = parsed.port or (443 if parsed.scheme == "https" else 11434)
         try:
+            parsed = urlparse(_base_url(base_url))
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                return False
+            host = parsed.hostname
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
             with socket.create_connection((host, port), timeout=timeout):
                 return True
-        except OSError:
+        except (OSError, ValueError):
             return False
 
     def __init__(
         self,
         model: str = "llama3.1",
-        base_url: str = "http://localhost:11434",
+        base_url: str | None = None,
         reasoning_effort: str | None = None,
     ) -> None:
         self.model = model
-        self.base_url = base_url
+        self.base_url = _base_url(base_url)
         self._default_effort = normalize_reasoning_effort(reasoning_effort)
         self._rate_limit_key = "ollama"
-        self.client = httpx.AsyncClient(base_url=base_url, timeout=120.0)
+        self.client = httpx.AsyncClient(base_url=self.base_url, timeout=120.0)
 
     @staticmethod
     def _think_flag(effort: str) -> bool | None:
@@ -109,7 +153,7 @@ class OllamaProvider(LLMProvider, RateLimitBinding):
 
         payload: dict[str, Any] = {
             "model": model or self.model,
-            "messages": ollama_messages(messages),
+            "messages": _chat_messages(messages),
             "stream": False,
             "options": {
                 "temperature": temperature,
@@ -236,7 +280,7 @@ class OllamaProvider(LLMProvider, RateLimitBinding):
 
         payload: dict[str, Any] = {
             "model": model or self.model,
-            "messages": ollama_messages(messages),
+            "messages": _chat_messages(messages),
             "stream": True,
             "options": {
                 "temperature": temperature,

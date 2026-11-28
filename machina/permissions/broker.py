@@ -275,6 +275,14 @@ class PermissionBroker:
                 "denied", req, reason="agents cannot approve their own actions"
             )
             raise ApprovalDenied("agents cannot approve their own actions")
+        if (
+            req.session_id
+            and req.turn_id
+            and await _store.denied_in_turn(req.session_id, req.turn_id, req.agent_id, req.digest)
+        ):
+            reason = "the operator already denied this action in this turn"
+            audit_permission_verdict("denied", req, reason=reason)
+            raise ApprovalDenied(reason)
         if req.tool == "mcp_call":
             from machina.resident.store import approve_worker_connector
 

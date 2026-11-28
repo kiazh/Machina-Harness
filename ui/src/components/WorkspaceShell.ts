@@ -171,10 +171,8 @@ export class WorkspaceDivider implements Component {
 }
 
 /**
- * One-column explorer grip at the viewport's far right: a faint notch at the
- * top and a mid-row hint; a click toggles the explorer through the host's
- * callback. Deliberately tiny chrome: it never takes focus and never widens
- * beyond its single geometry column.
+ * Explorer toggle beside the top row. Its arrow points in the direction
+ * the drawer moves, and its hit target ends with the control.
  */
 export class ExplorerGrip implements Component {
 	private readonly options: WorkspaceShellOptions;
@@ -192,7 +190,7 @@ export class ExplorerGrip implements Component {
 		if (event.button !== "left") return undefined;
 		// Completed clicks only: a press falls through to the renderer's click
 		// synthesis, so one gesture is exactly one toggle.
-		if (event.type !== "click") return undefined;
+		if (event.type !== "click" || event.y !== 0) return undefined;
 		if (!this.options.onExplorerToggle) return undefined;
 		this.options.onExplorerToggle();
 		return { handled: true, render: true };
@@ -200,13 +198,8 @@ export class ExplorerGrip implements Component {
 
 	render(width: number): string[] {
 		if (width <= 0) return [];
-		const rows = this.result?.editor?.rows ?? this.result?.chat?.rows ?? 0;
-		if (rows <= 0) return [];
-		const lines = Array.from({ length: rows }, () => " ");
-		lines[0] = theme.dim("▐");
-		const mid = Math.floor(rows / 2);
-		if (mid > 0 && mid < rows) lines[mid] = theme.dim("‹");
-		return lines;
+		if (!this.result?.grip) return [];
+		return [theme.accent(this.result.explorer || this.result.explorerOverlay ? "›" : "‹")];
 	}
 
 	invalidate(): void {}

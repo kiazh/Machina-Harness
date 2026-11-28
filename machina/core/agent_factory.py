@@ -115,6 +115,8 @@ async def build_agent_for_session(
     *,
     provider_override: str | None = None,
     model_override: str | None = None,
+    default_provider: str | None = None,
+    default_model: str | None = None,
     authority: dict | None = None,
     delegated: bool | None = None,
 ):
@@ -170,7 +172,12 @@ async def build_agent_for_session(
         definition = builtin
 
     provider_name, model = resolve_provider_model(
-        session, definition, provider_override=provider_override, model_override=model_override
+        session,
+        definition,
+        provider_override=provider_override,
+        model_override=model_override,
+        default_provider=default_provider,
+        default_model=default_model,
     )
     if definition is not None:
         system_prompt = definition.system_prompt or None
@@ -215,7 +222,9 @@ async def build_agent_for_session(
                 try:
                     from machina.memory.consolidator import MemoryConsolidator
 
-                    memory_consolidator = MemoryConsolidator(llm_provider=llm)
+                    memory_consolidator = MemoryConsolidator(
+                        provider_factory=lambda: get_provider(provider=provider_name, model=model)
+                    )
                 except Exception:
                     memory_consolidator = None
 

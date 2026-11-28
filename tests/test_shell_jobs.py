@@ -200,6 +200,54 @@ async def test_cancel_during_background_spawn_cannot_release_the_command(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_repeated_cancellation_reaps_a_command_still_being_spawned(tmp_path, monkeypatch):
+    from machina.core import shell_jobs as module
+
+    original = module.subprocess.Popen
+    started, release = threading.Event(), threading.Event()
+    spawned = []
+
+    def delayed(*args, **kwargs):
+        process = original(*args, **kwargs)
+        spawned.append(process)
+        started.set()
+        release.wait(3)
+        return process
+
+    monkeypatch.setattr(module.subprocess, "Popen", delayed)
+    jobs = ShellJobs()
+    cleanup = threading.Event()
+    task = asyncio.create_task(
+        jobs.start(
+            uuid4(),
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            str(tmp_path),
+            {},
+            cleanup=cleanup.set,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 15)
+        assert spawned[0].poll() is not None
+        assert cleanup.is_set()
+        assert not jobs.jobs
+    finally:
+        release.set()
+        for process in spawned:
+            if process.poll() is None:
+                process.kill()
+                await asyncio.to_thread(process.wait, timeout=5)
+        await jobs.close()
+
+
+@pytest.mark.asyncio
 async def test_shutdown_joins_a_command_still_being_spawned(tmp_path, monkeypatch):
     from machina.core import shell_jobs as module
 

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
-
 import importlib
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -51,15 +50,27 @@ def test_daily_series_fills_zero_days() -> None:
 
 @pytest.mark.asyncio
 async def test_usage_report_assembles_the_wire_payload(monkeypatch) -> None:
-    today = date.today()
+    timestamp = datetime(2026, 11, 28, 0, 30, tzinfo=UTC)
+    today = date(2026, 11, 27)
+
+    class Clock:
+        @staticmethod
+        def now(timezone):
+            return timestamp.astimezone(timezone)
+
+    monkeypatch.setattr(report, "datetime", Clock)
 
     async def active(_tz: str) -> list[date]:
         return [today, today - timedelta(days=1)]
 
-    async def daily(_tz: str, days: int) -> list[dict]:
+    async def daily(tz: str, start: date, end: date) -> list[dict]:
+        assert tz == "America/Toronto"
+        assert start == today - timedelta(days=6)
+        assert end == today + timedelta(days=1)
         return [{"day": today, "tokens": 500}, {"day": today - timedelta(days=1), "tokens": 250}]
 
-    async def totals() -> dict[str, int]:
+    async def totals(tz: str) -> dict[str, int]:
+        assert tz == "America/Toronto"
         return {
             "lifetimeTokens": 750,
             "requests": 12,
@@ -70,7 +81,14 @@ async def test_usage_report_assembles_the_wire_payload(monkeypatch) -> None:
         }
 
     async def models() -> list[dict]:
-        return [{"provider": "opencode-go", "model": "deepseek-v4.1-flash", "requests": 12, "tokens": 750}]
+        return [
+            {
+                "provider": "opencode-go",
+                "model": "deepseek-v4.1-flash",
+                "requests": 12,
+                "tokens": 750,
+            }
+        ]
 
     def skills() -> dict:
         return {
@@ -80,7 +98,9 @@ async def test_usage_report_assembles_the_wire_payload(monkeypatch) -> None:
             "explored": 2,
             "uses": 9,
             "views": 4,
-            "top": [{"name": "review", "uses": 6, "views": 2, "sourceType": "user", "enabled": True}],
+            "top": [
+                {"name": "review", "uses": 6, "views": 2, "sourceType": "user", "enabled": True}
+            ],
         }
 
     monkeypatch.setattr(report, "_active_days", active)
@@ -89,10 +109,12 @@ async def test_usage_report_assembles_the_wire_payload(monkeypatch) -> None:
     monkeypatch.setattr(report, "_models", models)
     monkeypatch.setattr(report, "_skills_report", skills)
     monkeypatch.setattr(
-        report, "_account", lambda: {"name": "Machina", "email": "user@example.test", "plan": "OpenCode Go"}
+        report,
+        "_account",
+        lambda: {"name": "Machina", "email": "user@example.test", "plan": "OpenCode Go"},
     )
 
-    payload = await report.usage_report(_Gateway(), {"timezone": "UTC", "days": 7})
+    payload = await report.usage_report(_Gateway(), {"timezone": "America/Toronto", "days": 7})
 
     assert payload["account"] == {
         "name": "Machina",
@@ -105,6 +127,7 @@ async def test_usage_report_assembles_the_wire_payload(monkeypatch) -> None:
     assert payload["currentStreakDays"] == 2
     assert payload["longestChatSeconds"] == 3_600
     assert len(payload["daily"]) == 7
+    assert payload["generatedAt"] == "2026-11-27T19:30:00-05:00"
     assert payload["daily"][-1] == {"date": today.isoformat(), "tokens": 500}
     assert payload["models"][0]["model"] == "deepseek-v4.1-flash"
     assert payload["skills"]["uses"] == 9
@@ -116,3 +139,29 @@ async def test_usage_report_rejects_an_unknown_timezone() -> None:
         await report.usage_report(_Gateway(), {"timezone": "Not/A_Zone"})
 
     assert error.value.code == -32602
+
+
+@pytest.mark.asyncio
+async def test_daily_usage_uses_local_midnights_across_dst(
+    disposable_postgres, monkeypatch
+) -> None:
+    monkeypatch.setattr(report, "db", disposable_postgres)
+    await disposable_postgres.execute(
+        """
+        INSERT INTO llm_usage (session_id, agent_id, provider, model, status,
+                               reserved_tokens, accounted_tokens, created_at)
+        SELECT gen_random_uuid(), 'agent', 'provider', 'model', 'complete', 0, tokens, stamp
+        FROM (VALUES
+            (1, TIMESTAMPTZ '2026-03-08 04:59:59+00'),
+            (2, TIMESTAMPTZ '2026-03-08 05:00:00+00'),
+            (4, TIMESTAMPTZ '2026-03-09 03:59:59+00'),
+            (8, TIMESTAMPTZ '2026-03-09 04:00:00+00')
+        ) AS entries(tokens, stamp)
+        """
+    )
+
+    rows = await report._daily("America/Toronto", date(2026, 3, 8), date(2026, 3, 9))
+    totals = await report._totals("America/Toronto")
+
+    assert rows == [{"day": date(2026, 3, 8), "tokens": 6}]
+    assert totals["peakTokens"] == 8

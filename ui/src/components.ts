@@ -329,6 +329,7 @@ export class ComposerInput extends Editor {
 
 /** Muted composer placeholder (the Editor cannot render its own). */
 export const COMPOSER_PLACEHOLDER = "Ask anything, or type / for commands.";
+const QUEUE_PLACEHOLDER = "Queue a message · after the current step";
 
 /**
  * Docked input on a raised surface. Rendering and hit-testing share the
@@ -336,11 +337,11 @@ export const COMPOSER_PLACEHOLDER = "Ask anything, or type / for commands.";
  */
 export class ComposerBox extends Box {
 	readonly editor: ComposerInput;
-	placeholder = COMPOSER_PLACEHOLDER;
+	queueing = false;
 	private readonly tui: TUI;
 	private degradedMode = false;
 	/** Last measured chrome height, keyed by the inputs that can change it. */
-	private measuredRows: { width: number; text: string; windowRows: number; degraded: boolean; popupHeight: number; rows: number } | undefined;
+	private measuredRows: { width: number; framed: boolean; text: string; windowRows: number; degraded: boolean; popupHeight: number; rows: number } | undefined;
 
 	constructor(tui: TUI, editorTheme: EditorTheme, options?: EditorOptions) {
 		super(0, 0, theme.userBg);
@@ -371,6 +372,7 @@ export class ComposerBox extends Box {
 		if (
 			cached &&
 			cached.width === width &&
+			cached.framed === this.geometry(width).framed &&
 			cached.text === text &&
 			cached.windowRows === this.editor.windowRows &&
 			cached.degraded === this.degradedMode &&
@@ -405,13 +407,16 @@ export class ComposerBox extends Box {
 				`${theme.accent("❯ ")}${theme.muted(truncateToWidth("Too small - resize to continue (draft kept)", inner))}`,
 				total,
 			)]);
-			this.rememberMeasurement(width, rows.length);
+			this.rememberMeasurement(width, framed, rows.length);
 			return rows;
 		}
 		let body: string[];
 		let inputStart = 0;
 		if (this.editor.getText() === "") {
-			body = [theme.muted(truncateToWidth(this.placeholder, inner))];
+			const placeholder = this.queueing
+				? (inner >= visibleWidth(QUEUE_PLACEHOLDER) ? QUEUE_PLACEHOLDER : "Queue a message")
+				: COMPOSER_PLACEHOLDER;
+			body = [theme.muted(truncateToWidth(placeholder, inner))];
 		} else {
 			const rendered = this.editor.render(inner);
 			const { renderedAutocompleteHeight: popupHeight } = this.editor as unknown as EditorPopupLayout;
@@ -427,7 +432,7 @@ export class ComposerBox extends Box {
 		const rows = withDock(body.map((line, index) =>
 			truncateToWidth(`${index === inputStart ? prefix(0) : "  "}${line}`, total),
 		));
-		this.rememberMeasurement(width, rows.length);
+		this.rememberMeasurement(width, framed, rows.length);
 		return rows;
 	}
 
@@ -438,9 +443,10 @@ export class ComposerBox extends Box {
 		return { framed, inset, outer, editorWidth: Math.max(1, outer - (framed ? 6 : 2)) };
 	}
 
-	private rememberMeasurement(width: number, rows: number): void {
+	private rememberMeasurement(width: number, framed: boolean, rows: number): void {
 		this.measuredRows = {
 			width,
+			framed,
 			text: this.editor.getText(),
 			windowRows: this.editor.windowRows,
 			degraded: this.degradedMode,

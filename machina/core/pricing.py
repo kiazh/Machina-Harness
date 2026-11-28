@@ -42,7 +42,7 @@ __all__ = [
 ]
 
 # Bump when the built-in table changes; stored on every priced row.
-PRICE_TABLE_VERSION = "2026-10-16"
+PRICE_TABLE_VERSION = "2026-11-27"
 
 
 @dataclass(frozen=True)

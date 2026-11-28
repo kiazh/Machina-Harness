@@ -26,6 +26,7 @@ import typer
 
 from machina.cli import output
 from machina.cli.output import console
+from machina.core.child_process import process_start_marker as _process_start_marker
 from machina.db import lifecycle
 
 app = typer.Typer(help="Manage the background Machina HTTP service.")
@@ -50,45 +51,6 @@ def _trusted_executable(name: str) -> str | None:
         return None
     resolved = Path(path).resolve()
     return str(resolved) if resolved.is_absolute() else None
-
-
-def _process_start_marker(pid: int) -> str | None:
-    """Stable process birth marker used to reject a recycled PID."""
-    if pid <= 0:
-        return None
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(0x1000, False, pid)
-            if not handle:
-                return None
-            try:
-                creation = wintypes.FILETIME()
-                exited = wintypes.FILETIME()
-                kernel = wintypes.FILETIME()
-                user = wintypes.FILETIME()
-                if not kernel32.GetProcessTimes(
-                    handle,
-                    ctypes.byref(creation),
-                    ctypes.byref(exited),
-                    ctypes.byref(kernel),
-                    ctypes.byref(user),
-                ):
-                    return None
-                return str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
-            finally:
-                kernel32.CloseHandle(handle)
-        except Exception:
-            return None
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        fields = stat.rsplit(") ", 1)[1].split()
-        return fields[19]
-    except (OSError, IndexError):
-        return None
 
 
 def _metadata_path() -> Path:
@@ -141,23 +103,35 @@ def _serve_pid(item: dict[str, Any]) -> int:
     return int(item.get("child_pid") or item.get("pid") or 0)
 
 
-def _health_url(host: str, port: int) -> str:
+def _health_url(host: str, port: int, endpoint: str = "health") -> str:
     probe_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host  # nosec B104 - probe alias, not a bind
-    return f"http://{probe_host}:{port}/health"
+    if ":" in probe_host and not probe_host.startswith("["):
+        probe_host = f"[{probe_host}]"
+    return f"http://{probe_host}:{port}/{endpoint}"
+
+
+def _probe(host: str, port: int, endpoint: str, status: str) -> tuple[dict[str, Any], str]:
+    try:
+        response = httpx.get(_health_url(host, port, endpoint), timeout=1.0, trust_env=False)
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
+        return {}, f"unreachable ({type(error).__name__})"
+    if response.status_code != 200:
+        return {}, f"HTTP {response.status_code}"
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or body.get("status") != status:
+        return {}, f"unexpected /{endpoint} response"
+    return body, ""
 
 
 def _health(host: str, port: int) -> str:
-    try:
-        response = httpx.get(_health_url(host, port), timeout=1.0)
-    except httpx.HTTPError as error:
-        return f"unreachable ({type(error).__name__})"
-    if response.status_code == 200:
-        try:
-            version = response.json().get("version", "")
-        except ValueError:
-            version = ""
-        return f"healthy{' v' + version if version else ''}"
-    return f"HTTP {response.status_code}"
+    body, error = _probe(host, port, "health", "ok")
+    if error:
+        return error
+    version = body.get("version")
+    return f"healthy v{version}" if isinstance(version, str) and version else "healthy"
 
 
 def _wait_until_ready(process: subprocess.Popen[Any], host: str, port: int) -> bool:
@@ -165,10 +139,11 @@ def _wait_until_ready(process: subprocess.Popen[Any], host: str, port: int) -> b
     while time.monotonic() < deadline:
         if process.poll() is not None:
             return False
-        if _health(host, port).startswith("healthy"):
+        _, error = _probe(host, port, "ready", "ready")
+        if not error:
             return True
         time.sleep(0.2)
-    return process.poll() is None
+    return False
 
 
 def _wait_until_stopped(host: str, port: int, timeout: float = 5.0) -> bool:
@@ -193,7 +168,6 @@ def _spawn(host: str, port: int) -> subprocess.Popen[Any]:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = log_path.open("a", encoding="utf-8")
     command = [
-        # Keep the virtualenv launcher path so Python finds pyvenv.cfg.
         sys.executable,
         "-m",
         "machina",
@@ -276,21 +250,28 @@ def _start(host: str, port: int, *, quiet: bool = False) -> bool:
                 "not managed by `machina service`; refusing to start a duplicate."
             )
         return False
-    process = _spawn(host, port)
+    try:
+        process = _spawn(host, port)
+    except OSError as error:
+        output.error(f"Failed to start Machina service: {error}")
+        return False
     ready = _wait_until_ready(process, host, port)
+    log_path = _home() / "run" / "service.log"
     if process.poll() is not None:
         output.error(f"Machina service exited with code {process.returncode}.")
-        tail = _log_tail(Path(_read_metadata().get("log", "")))
+        tail = _log_tail(log_path)
         if tail:
             console.print(tail, markup=False, highlight=False)
         _clear_metadata()
         return False
-    state = "ready" if ready else "still starting"
+    if not ready:
+        output.error(f"Machina service did not become ready. PID {process.pid}. Log: {log_path}")
+        return False
     if not quiet:
-        console.print(f"[green]Machina service {state}[/green]")
+        console.print("[green]Machina service ready[/green]")
         console.print(f"  PID: {process.pid}")
-        console.print(f"  URL: http://{host}:{port}")
-        console.print(f"  Log: {_read_metadata().get('log', '')}")
+        console.print(f"  URL: {_health_url(host, port).removesuffix('/health')}", markup=False)
+        console.print(f"  Log: {log_path}", markup=False)
     return True
 
 

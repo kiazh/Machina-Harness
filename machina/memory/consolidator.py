@@ -5,6 +5,7 @@ Pipeline: raw chunks → LLM extraction → importance scoring → dedup → wri
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
@@ -132,11 +133,33 @@ class MemoryConsolidator:
         importance_scorer: ImportanceScorer | None = None,
         store: MemoryStore | None = None,
         dedup_threshold: float = DEFAULT_DEDUP_THRESHOLD,
+        *,
+        provider_factory: Callable[[], LLMProvider] | None = None,
     ) -> None:
         self.llm = llm_provider
+        self._provider_factory = provider_factory
         self.scorer = importance_scorer or ImportanceScorer()
         self.store = store or memory_store
         self.dedup_threshold = dedup_threshold
+
+    @property
+    def owns_extraction_provider(self) -> bool:
+        return self._provider_factory is not None
+
+    @asynccontextmanager
+    async def _extraction_provider(self) -> AsyncGenerator[LLMProvider]:
+        if self._provider_factory is None:
+            if self.llm is None:
+                raise RuntimeError("no LLM provider available for memory extraction")
+            yield self.llm
+            return
+        from machina.core.agent_factory import _close_orphaned_provider
+
+        provider = self._provider_factory()
+        try:
+            yield provider
+        finally:
+            await _close_orphaned_provider(provider)
 
     async def consolidate_session(
         self,
@@ -755,23 +778,21 @@ class MemoryConsolidator:
         extraction (retryable, no checkpoint) from successful empty
         extraction (checkpoint valid).
         """
-        if not self.llm:
-            raise RuntimeError("no LLM provider available for memory extraction")
-
         try:
             from machina.core.usage import usage_store
 
-            response = await usage_store.complete_call(
-                self.llm,
-                session_id,
-                agent_id,
-                messages=[
-                    {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
-                    {"role": "user", "content": conversation},
-                ],
-                tools=[],
-                purpose="memory_consolidation",
-            )
+            async with self._extraction_provider() as provider, asyncio.timeout(30):
+                response = await usage_store.complete_call(
+                    provider,
+                    session_id,
+                    agent_id,
+                    messages=[
+                        {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
+                        {"role": "user", "content": conversation},
+                    ],
+                    tools=[],
+                    purpose="memory_consolidation",
+                )
             # Parse LLM response as JSON array
             content = response.content.strip()
             # Handle markdown code blocks

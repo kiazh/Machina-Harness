@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,6 +20,68 @@ def test_installer_fails_when_schema_is_not_ready() -> None:
     block = script.split(marker, 1)[1].split("\nfi", 1)[0]
     assert "exit 1" in block
     assert "NOT created" in block
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a POSIX installer fixture")
+@pytest.mark.parametrize(
+    ("option", "calls"),
+    [
+        ("--no-docker-db", ["init:0", "doctor:0"]),
+        ("--no-auto-db", ["init:0", "doctor:0"]),
+        ("--skip-init", ["doctor:0"]),
+    ],
+)
+def test_installer_passes_database_opt_out_to_cli(tmp_path, option, calls) -> None:
+    checkout = tmp_path / "checkout"
+    bin_dir = checkout / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("machina", "ui", "tools"):
+        (checkout / name).mkdir()
+    (checkout / "pyproject.toml").touch()
+    shutil.copyfile(ROOT / "tools/install-helpers.sh", checkout / "tools/install-helpers.sh")
+    (checkout / ".env.example").write_text(
+        "DATABASE_URL=postgresql://localhost/machina\n"
+        "MACHINA_API_KEY=test\nMACHINA_PROVENANCE_KEY=test\nMACHINA_OAUTH_MASTER_KEY=test\n"
+    )
+    venv_python = bin_dir / "python"
+    venv_python.write_text('#!/bin/sh\nif [ "$1" = "-c" ]; then echo 1; fi\n')
+    venv_python.chmod(0o755)
+    machina = bin_dir / "machina"
+    machina.write_text('#!/bin/sh\nprintf "%s:%s\\n" "$1" "$MACHINA_DB_MANAGE" >> "$CALLS"\n')
+    machina.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    call_log = tmp_path / "calls"
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "install.sh"),
+            "--dir",
+            str(checkout),
+            "--no-ui",
+            "--no-shell-rc",
+            "--interop",
+            "none",
+            "--yes",
+            option,
+        ],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "MACHINA_ENV_FILE": str(checkout / ".env"),
+            "MACHINA_DB_MANAGE": "auto",
+            "CALLS": str(call_log),
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert call_log.read_text().splitlines() == calls
 
 
 def test_release_workflow_checks_the_tag_and_runs_tests() -> None:

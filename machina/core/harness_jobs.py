@@ -13,6 +13,7 @@ import asyncio
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from contextvars import copy_context
 from dataclasses import dataclass, field
@@ -154,6 +155,7 @@ class HarnessJob:
 
 _JOBS: dict[str, HarnessJob] = {}
 _TASKS: dict[str, asyncio.Task[None]] = {}
+_STARTING: Counter[str] = Counter()
 
 
 def _emit(job: HarnessJob) -> None:
@@ -279,7 +281,7 @@ async def start(
     """Create the child chat (or reuse it), schedule the run, return snapshot."""
     if not session_id:
         raise ValueError("background harness jobs require a session")
-    running = sum(
+    running = _STARTING[session_id] + sum(
         1
         for job in _JOBS.values()
         if job.owner_session_id == session_id and job.status == "running"
@@ -289,9 +291,19 @@ async def start(
             f"this session already has {running} background harness job(s); "
             "wait for one to finish first"
         )
-    child_id = (
-        None if reuse_session else await _create_child_session(session_id, platform, task, cwd)
-    )
+    # Reserve capacity before either child-session write yields to another start.
+    _STARTING[session_id] += 1
+    try:
+        child_id = (
+            None if reuse_session else await _create_child_session(session_id, platform, task, cwd)
+        )
+        if record_user and child_id:
+            await _append_message(child_id, "user", f"[{platform}] {task}")
+    finally:
+        _STARTING[session_id] -= 1
+        if not _STARTING[session_id]:
+            del _STARTING[session_id]
+
     job = HarnessJob(
         id=uuid.uuid4().hex[:12],
         owner_session_id=session_id,
@@ -307,8 +319,6 @@ async def start(
     job.turn_owner = turn_owner
     _JOBS[job.id] = job
     _prune()
-    if record_user and child_id:
-        await _append_message(child_id, "user", f"[{platform}] {task}")
     _TASKS[job.id] = asyncio.create_task(_run(job, cwd))
     _emit(job)
     return job.snapshot()

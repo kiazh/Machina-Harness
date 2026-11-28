@@ -4,10 +4,14 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from machina.api import auth
+from machina.api.routes import rpc
+from machina.api.routes.models import RpcRequest
 from machina.gateway.errors import RpcError
 from machina.gateway.features._common import _require_local_transport
 from machina.gateway.local_transport import allow_notch_local
@@ -126,3 +130,34 @@ async def test_rpc_auth_accepts_the_notch_token(tmp_path: Path, monkeypatch) -> 
     value = token.ensure_notch_token()
 
     await auth.require_rpc_auth(None, None, value)
+
+
+@pytest.mark.asyncio
+async def test_notch_rpc_reads_are_scoped_to_the_resident(monkeypatch) -> None:
+    from machina.resident import store
+
+    session_id = "846a633f-60d9-42f5-80fe-b381835fafb4"
+
+    async def get_profile():
+        return {"session_id": session_id}
+
+    async def call(method, params):
+        return {"method": method}
+
+    monkeypatch.setattr(store, "get_profile", get_profile)
+    monkeypatch.setattr(rpc, "is_notch_token", lambda value: value == "test-notch")
+    request = SimpleNamespace(
+        headers={"x-machina-notch": "test-notch"},
+        app=SimpleNamespace(state=SimpleNamespace(gateway=SimpleNamespace(call=call))),
+    )
+    for method in ("session.history", "approvals.list"):
+        result = await rpc.rpc_dispatch(
+            RpcRequest(method=method, params={"sessionId": session_id}), request
+        )
+        assert result == {"result": {"method": method}}
+        with pytest.raises(HTTPException) as error:
+            await rpc.rpc_dispatch(RpcRequest(method=method), request)
+        assert error.value.status_code == 403
+    with pytest.raises(HTTPException) as error:
+        await rpc.rpc_dispatch(RpcRequest(method="session.create"), request)
+    assert error.value.status_code == 403

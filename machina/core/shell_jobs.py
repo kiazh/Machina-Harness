@@ -145,6 +145,8 @@ class ShellJobs:
         foreground: bool = False,
         timeout: int | None = None,
     ) -> ShellJob:
+        from machina.core.background_tasks import CompletedOnCancellation, await_joined
+
         if (
             self.starting + sum(job.status in {"running", "stopping"} for job in self.jobs.values())
             >= 16
@@ -188,13 +190,10 @@ class ShellJobs:
             )
         )
         try:
-            process = await asyncio.shield(launch)
-        except asyncio.CancelledError:
-            process = await asyncio.shield(launch)
-            from machina.core.background_tasks import await_joined
-
-            await await_joined(self._retire_unadmitted(process, cleanup))
-            raise
+            process = await await_joined(launch, capture_result=True)
+        except CompletedOnCancellation as cancellation:
+            await await_joined(self._retire_unadmitted(cancellation.result, cleanup))
+            raise asyncio.CancelledError from None
         finally:
             self.starting -= 1
         if self.closing:

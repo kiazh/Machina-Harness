@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Starts the local HTTP gateway when the notch is opened and no gateway is
 /// listening. The notch is a client; this only ensures the brain is running.
@@ -11,6 +12,7 @@ final class GatewayLauncher {
     private var nextCheck: TimeInterval = 0
     private var restartDelay: TimeInterval = 5
     private let base = GatewayClient.installedURL.appendingPathComponent("health")
+    private let logger = Logger(subsystem: "com.machina.notch", category: "gateway-launch")
 
     func ensureRunning(recoveringManagedService: Bool = false) {
         guard !checkingHealth, ProcessInfo.processInfo.systemUptime >= nextCheck else { return }
@@ -83,6 +85,7 @@ final class GatewayLauncher {
             "/usr/local/bin/machina",
         ].compactMap { $0 }
         guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            logger.error("Machina executable was not found")
             return
         }
         let task = Process()
@@ -106,10 +109,15 @@ final class GatewayLauncher {
         task.arguments = ["service", "start", "--port", "8000"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
+        let logger = self.logger
+        task.terminationHandler = { process in
+            logger.log("Gateway launcher exited with status \(process.terminationStatus)")
+        }
         do {
             try task.run()
             process = task
         } catch {
+            logger.error("Could not start the Machina service")
             process = nil
         }
     }

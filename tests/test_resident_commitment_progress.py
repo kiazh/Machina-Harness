@@ -58,7 +58,9 @@ async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
 ):
     database = disposable_postgres
     monkeypatch.setattr(store, "db", database)
-    parent = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    parent = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
     await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
     goal = await store.create_goal("Test the worker cancellation")
     claim = await store.claim_heartbeat_goal(parent)
@@ -71,7 +73,8 @@ async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
             VALUES ('harness',$1,$2,'worker','turn',clock_timestamp()+interval '2 minutes')
             RETURNING id
             """,
-            root, ancestors,
+            root,
+            ancestors,
         )
 
     lead = await worker_for(parent, [parent])
@@ -82,7 +85,8 @@ async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
         INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status)
         VALUES ($1,$2,'harness','harness','fixture','running')
         """,
-        parent, lead,
+        parent,
+        lead,
     )
     assert await store.link_heartbeat_worker(parent, claim, lead)
 
@@ -93,7 +97,8 @@ async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
                 (request_id,session_id,agent_id,principal,operation,target,digest,status)
             VALUES ($1,$2,'harness','notch','file.write','','fixture','pending')
             """,
-            request, worker,
+            request,
+            worker,
         )
     assert await store.set_goal_status(goal["id"], status)
     assert not await store.heartbeat_goal_current(parent, claim)
@@ -101,9 +106,13 @@ async def test_stopping_a_commitment_immediately_fences_only_its_worker_family(
         "SELECT array_agg(id) FROM sessions WHERE id=ANY($1) AND claim_expires_at>clock_timestamp()",
         [lead, child, sibling],
     ) == [sibling]
-    approvals = await database.fetch("SELECT request_id,status FROM permission_approvals ORDER BY request_id")
+    approvals = await database.fetch(
+        "SELECT request_id,status FROM permission_approvals ORDER BY request_id"
+    )
     assert {row["request_id"]: row["status"] for row in approvals} == {
-        "lead": "cancelled", "child": "cancelled", "sibling": "pending",
+        "lead": "cancelled",
+        "child": "cancelled",
+        "sibling": "pending",
     }
     assert not (await store.get_profile())["paused"]
     row = (await store.list_goals())[0]
@@ -121,7 +130,9 @@ async def test_commitment_recovers_only_before_worker_admission(disposable_postg
         "UPDATE schema_meta SET value = '2026-11-27.17' WHERE key = 'runtime_schema_version'"
     )
     await database.initialize_runtime_schema()
-    parent = await database.fetchval("INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id")
+    parent = await database.fetchval(
+        "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
+    )
     await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
     legacy = await store.create_goal("Legacy dispatch may have executed")
     await database.execute(

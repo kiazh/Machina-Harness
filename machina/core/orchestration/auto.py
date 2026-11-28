@@ -9,6 +9,7 @@ from machina.core.config import config
 from machina.core.orchestration.executor import run_plan
 from machina.core.orchestration.plan import DelegationPlan, fallback_plan
 from machina.core.orchestration.planner import plan_parallel_tasks
+from machina.core.parent_questions import parent_question_scope
 from machina.core.routing import build_inventory, detect_parallel_intent, route_from_session
 from machina.observability.diagnostics import record_failure
 
@@ -266,17 +267,18 @@ async def maybe_auto_parallel(
         from machina.core.orchestrator import orchestrator as default_orchestrator
 
         active_orchestrator = orchestrator or default_orchestrator
-        result = await run_plan(
-            plan,
-            parent_session_id=session_id,
-            from_agent=getattr(agent, "agent_id", "harness"),
-            authority=authority,
-            config=config,
-            inventory=inventory,
-            parent_provider=getattr(session, "provider", None),
-            parent_model=getattr(session, "model", None),
-            orchestrator=active_orchestrator,
-        )
+        with parent_question_scope(agent, session_id, user_message) as questions:
+            result = await run_plan(
+                plan,
+                parent_session_id=session_id,
+                from_agent=getattr(agent, "agent_id", "harness"),
+                authority=authority,
+                config=config,
+                inventory=inventory,
+                parent_provider=getattr(session, "provider", None),
+                parent_model=getattr(session, "model", None),
+                orchestrator=active_orchestrator,
+            )
     except Exception as error:
         record_failure("orchestration.auto.execute", error)
         from machina.core.provider import audit_log
@@ -318,7 +320,9 @@ async def maybe_auto_parallel(
         )
         if synthesis:
             content = synthesis
-    total_tokens = planner_tokens + result.tokens + supervisor_tokens
+    total_tokens = (
+        planner_tokens + result.tokens + supervisor_tokens + (questions.tokens if questions else 0)
+    )
     return await agent._finish_turn_completion(
         session_id,
         user_message,

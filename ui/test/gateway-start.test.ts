@@ -34,3 +34,14 @@ test("GatewayClient.start is idempotent", { timeout: 15_000 }, async () => {
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("GatewayClient stops immediately after a failed spawn", { timeout: 2_000 }, async () => {
+	const dir = await mkdtemp(join(tmpdir(), "machina-gateway-missing-"));
+	try {
+		const client = new GatewayClient({ python: join(dir, "missing-python"), cwd: dir });
+		client.start();
+		await client.stop();
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

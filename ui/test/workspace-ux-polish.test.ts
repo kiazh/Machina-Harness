@@ -102,14 +102,16 @@ test("explorer header groups the title with the current hidden-entries hint (fin
 	const pane = new ExplorerPane(model);
 	await model.load();
 	const header = plain(pane.render(50))[0] ?? "";
-	assert.match(header, /^\s*workspace\s+h: show hidden\s*$/, `title left, hint right: ${header}`);
+	assert.match(header, /^\s*Files\s+h Show hidden files\s*$/, `title left, hint right: ${header}`);
 	assert.equal(visibleWidth(stripTerminalSequences(header)), 50, "the row fills the pane width");
+	assert.match(plain(pane.render(20))[0] ?? "", /^\s*Files\s+h Hidden off\s*$/);
 	await model.setHidden(true);
-	assert.match(plain(pane.render(50))[0] ?? "", /^\s*workspace\s+h: hide hidden\s*$/);
-	// Files drop the leading glyph (indent only); directories keep ▸/▾.
+	assert.match(plain(pane.render(50))[0] ?? "", /^\s*Files\s+h Hide hidden files\s*$/);
 	const rows = plain(pane.render(50));
-	assert.ok(rows.some((row) => /^❯ ▸ src\s*$|^❯ ▸ src /u.test(row) || row.includes("▸ src")), "directory keeps its glyph");
-	assert.ok(rows.some((row) => row.includes("main.ts") && !row.includes("· main.ts")), "files render without ·");
+	const dir = rows.find((row) => row.includes("▸ src"));
+	const file = rows.find((row) => row.includes("main.ts"));
+	assert.ok(dir && file, "directory and file both render");
+	assert.equal(dir.indexOf("src"), file.indexOf("main.ts"), "sibling names align after the disclosure cells");
 	// The exclusion footer shortens to two names plus a count.
 	assert.match(rows.join("\n"), /excluded: \.git, node_modules, \+3/);
 });

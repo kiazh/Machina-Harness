@@ -45,7 +45,7 @@ import {
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { normalizeWidth, padRow, truncateDisplay } from "../design/text.ts";
+import { normalizeWidth, truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "../editor/display.ts";
 import { isOpaqueBackground, selectionBar, surfaceLine, chromeLine, theme } from "../design/theme.ts";
 import type { DocumentRecord } from "../editor/model.ts";
@@ -534,9 +534,15 @@ export class EditorPane implements Component, Focusable {
 		}
 		if (problemsDivider > 0) lines.push(theme.border("─".repeat(safeWidth)));
 		lines.push(...problemLines);
-		return lines.slice(0, this.allocatedRows).map((line) =>
-			padRow(truncateDisplay(line, safeWidth), safeWidth),
-		);
+		return lines.slice(0, this.allocatedRows).map((line) => {
+			if (safeWidth === 0) return "";
+			const cells = visibleWidth(line);
+			// Most editor rows already fit. Avoid re-slicing their ANSI and
+			// grapheme runs on every frame, including when only chat changes.
+			return cells <= safeWidth
+				? line + " ".repeat(safeWidth - cells)
+				: truncateToWidth(line, safeWidth, "...", true);
+		});
 	}
 
 	invalidate(): void {

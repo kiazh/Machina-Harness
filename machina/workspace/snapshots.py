@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import io
 import json
 import logging
 import os
@@ -130,15 +131,18 @@ def _decode(payload: bytes | None) -> tuple[str, bool]:
 
 
 def _count_lines(text: str) -> int:
-    return len(text.splitlines())
+    return text.count("\n") + int(bool(text) and not text.endswith("\n"))
 
 
 def _diff_counts(before: str, after: str) -> tuple[int, int]:
     additions = deletions = 0
-    for line in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""):
-        if line.startswith("+") and not line.startswith("+++"):
+    diff = difflib.unified_diff(list(io.StringIO(before)), list(io.StringIO(after)))
+    next(diff, None)  # Old file header
+    next(diff, None)  # New file header
+    for line in diff:
+        if line.startswith("+"):
             additions += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif line.startswith("-"):
             deletions += 1
     return additions, deletions
 
@@ -915,7 +919,8 @@ def _read_text(path: Path | None) -> str:
     if path is None:
         return ""
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        with path.open(encoding="utf-8", errors="replace", newline="") as stream:
+            return stream.read()
     except OSError:
         return ""
 
@@ -956,13 +961,20 @@ def _file_diff(raw: dict[str, Any], workspace: Path) -> str:
     before = _read_text(_backup_path(raw.get("backup"), workspace))
     after = _after_text(raw, workspace)
     relative = _relative(target, workspace)
+    change = raw.get("change")
     diff = difflib.unified_diff(
-        before.splitlines(keepends=True),
-        after.splitlines(keepends=True),
-        fromfile=f"a/{relative}",
-        tofile=f"b/{relative}",
+        list(io.StringIO(before)),
+        list(io.StringIO(after)),
+        fromfile="/dev/null" if change == "added" else f"a/{relative}",
+        tofile="/dev/null" if change == "deleted" else f"b/{relative}",
     )
-    return "".join(diff)
+    return "".join(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in diff
+    )
+
+
+def _clip_diff(text: str, limit: int) -> str:
+    return text[: text.rfind("\n", 0, limit) + 1]
 
 
 def diff_snapshot(
@@ -999,7 +1011,8 @@ def diff_snapshot(
             if remaining <= 0:
                 break
             if len(text) > remaining:
-                text = text[:remaining].rsplit("\n", 1)[0] + "\n"
+                chunks.append(_clip_diff(text, remaining))
+                break
         chunks.append(text)
         size += len(text)
     return "".join(chunks)
@@ -1047,13 +1060,14 @@ def diff_files(
         text = _file_diff(raw, workspace)
         file_truncated = len(text) > MAX_FILE_DIFF_BYTES
         if file_truncated:
-            text = text[:MAX_FILE_DIFF_BYTES].rsplit("\n", 1)[0] + "\n"
+            text = _clip_diff(text, MAX_FILE_DIFF_BYTES)
+            truncated = True
         remaining = max_chars - total
         if remaining <= 0:
             truncated = True
             break
         if len(text) > remaining:
-            text = text[:remaining].rsplit("\n", 1)[0] + "\n"
+            text = _clip_diff(text, remaining)
             truncated = True
             file_truncated = True
         files.append(

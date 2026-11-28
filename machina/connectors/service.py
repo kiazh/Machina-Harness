@@ -282,8 +282,8 @@ class ConnectorService:
         await self.manager.connect(connector_id, secrets, launch_config=launch_config)
         connection = self._live_connection(connector_id)
         try:
-            tools, _ = await connection.list_tools()
-            return self.registry.set_tools(connector_id, tools)
+            tools, truncated = await connection.list_tools()
+            return self.registry.set_tools(connector_id, tools, truncated=truncated)
         except BaseException:
             await self.manager.disconnect(connector_id)
             raise
@@ -303,7 +303,7 @@ class ConnectorService:
         await self.refresh()
         connection = self._live_connection(connector_id)
         tools, truncated = await connection.list_tools()
-        stored = self.manager.registry.set_tools(connector_id, tools)
+        stored = self.registry.set_tools(connector_id, tools, truncated=truncated)
         return self._tool_page(connector_id, stored, truncated=bool(truncated))
 
     async def cached_tools_list(self, connector_id: str) -> dict[str, Any]:
@@ -315,7 +315,11 @@ class ConnectorService:
         """
         await self.refresh()
         self._config(connector_id)
-        return self._tool_page(connector_id, self.registry.tools_for(connector_id), truncated=False)
+        return self._tool_page(
+            connector_id,
+            self.registry.tools_for(connector_id),
+            truncated=self.registry.catalog_truncated(connector_id),
+        )
 
     def _tool_page(self, connector_id: str, tools, *, truncated: bool) -> dict[str, Any]:
         return {

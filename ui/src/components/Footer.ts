@@ -53,6 +53,7 @@ export class Footer implements Component {
 	private growthSub: AnimationSubscription | undefined;
 	private workingSub: AnimationSubscription | undefined;
 	private workingStart = -Infinity;
+	private chatStatusVisible = true;
 
 	constructor(activity: AnimationCoordinator) {
 		this.activity = activity;
@@ -63,14 +64,19 @@ export class Footer implements Component {
 	}
 
 	set status(status: FooterStatus) {
+		if (status === "working" && this.currentStatus !== "working") this.workingStart = Date.now();
 		this.currentStatus = status;
-		if (status === "working") {
-			// Text deltas retire the thinking indicator. Keep render demand
-			// for the whole visible working phase, without restarting on deltas.
-			if (!this.workingSub) {
-				this.workingStart = Date.now();
-				this.workingSub = this.activity.subscribe("footer:working", WORK_INTERVAL_MS);
-			}
+		this.syncWorkingAnimation();
+	}
+
+	setChatStatusVisible(visible: boolean): void {
+		this.chatStatusVisible = visible;
+		this.syncWorkingAnimation();
+	}
+
+	private syncWorkingAnimation(): void {
+		if (this.currentStatus === "working" && this.chatStatusVisible) {
+			this.workingSub ??= this.activity.subscribe("footer:working", WORK_INTERVAL_MS);
 		} else {
 			this.workingSub?.stop();
 			this.workingSub = undefined;

@@ -288,6 +288,7 @@ interface VisualRow {
 
 interface FrameCache {
 	key: string;
+	scrollLine: number;
 	lines: string[];
 }
 
@@ -310,7 +311,8 @@ export class EditorView implements Component, Focusable {
 	private readonly clipboard: EditorClipboard;
 	/** Host-owned blink phase (see {@link EditorViewOptions.isCursorBlockVisible}). */
 	private readonly isCursorBlockVisible: () => boolean;
-	private softWrap: boolean;
+	private softWrapPreference: boolean;
+	private explorerDocked = false;
 	private tabWidth: number;
 	/** Language-aware highlighting; off by default (the app opts in via prefs). */
 	private syntaxEnabled = false;
@@ -338,7 +340,7 @@ export class EditorView implements Component, Focusable {
 		this.requestRenderCallback = options.requestRender;
 		this.clipboard = options.clipboard;
 		this.isCursorBlockVisible = options.isCursorBlockVisible ?? (() => true);
-		this.softWrap = options.softWrap ?? false;
+		this.softWrapPreference = options.softWrap ?? false;
 		const tabWidth = options.tabWidth ?? EDITOR_TAB_WIDTH;
 		this.tabWidth = Number.isFinite(tabWidth) ? Math.max(1, Math.floor(tabWidth)) : EDITOR_TAB_WIDTH;
 		const state: EditorViewState = { ...options.view };
@@ -401,9 +403,24 @@ export class EditorView implements Component, Focusable {
 
 	/** Toggle soft wrap (persisted editor preference). */
 	setSoftWrap(enabled: boolean): void {
-		const next = enabled === true;
-		if (next === this.softWrap) return;
-		this.softWrap = next;
+		const previous = this.softWrap;
+		this.softWrapPreference = enabled;
+		this.onSoftWrapChanged(previous);
+	}
+
+	/** Reflow code to the narrower editor while the Files column is docked. */
+	setExplorerDocked(docked: boolean): void {
+		const previous = this.softWrap;
+		this.explorerDocked = docked;
+		this.onSoftWrapChanged(previous);
+	}
+
+	private get softWrap(): boolean {
+		return this.softWrapPreference || this.explorerDocked;
+	}
+
+	private onSoftWrapChanged(previous: boolean): void {
+		if (previous === this.softWrap) return;
 		this.requestRenderCallback();
 	}
 
@@ -525,8 +542,6 @@ export class EditorView implements Component, Focusable {
 			record.id,
 			String(record.version),
 			String(safeWidth),
-			String(rows),
-			String(state.scrollLine),
 			String(state.horizontalCellOffset),
 			String(cursor),
 			String(anchor ?? -1),
@@ -539,13 +554,24 @@ export class EditorView implements Component, Focusable {
 			this.syntaxEnabled ? "s" : "p",
 			JSON.stringify(ghost),
 		].join(":");
-		if (this.lastFrame && this.lastFrame.key === cacheKey) return [...this.lastFrame.lines];
+		const previous = this.lastFrame?.key === cacheKey ? this.lastFrame : undefined;
+		const scrollLine = state.scrollLine;
+		if (previous?.scrollLine === scrollLine && previous.lines.length === rows) {
+			return [...previous.lines];
+		}
 
 		const language = languageForId(record.languageId);
 		const highlight = this.syntaxEnabled && language !== "plain";
 		const lines: string[] = [];
 		for (let slot = 0; slot < rows; slot++) {
-			const rowIndex = state.scrollLine + slot;
+			const rowIndex = scrollLine + slot;
+			// The paint key covers the document and caret state. Vertical
+			// scrolling changes only where an existing visual row is drawn.
+			const cached = previous && previous.lines[rowIndex - previous.scrollLine];
+			if (cached !== undefined) {
+				lines.push(cached);
+				continue;
+			}
 			const row = rowIndex >= 0 && rowIndex < rowCount ? this.rowAt(record, starts, contentCells, rowIndex) : undefined;
 			if (!row) {
 				lines.push(" ".repeat(safeWidth));
@@ -560,7 +586,7 @@ export class EditorView implements Component, Focusable {
 			const content = this.composeRow(info, windowFrom, contentCells, selection, caretCell, marker, spans, blockVisible, rowIndex === caretRow ? ghost : undefined);
 			lines.push(padRow(truncateDisplay(`${gutter}  ${content}`, safeWidth), safeWidth));
 		}
-		this.lastFrame = { key: cacheKey, lines };
+		this.lastFrame = { key: cacheKey, scrollLine, lines };
 		return [...lines];
 	}
 
@@ -900,11 +926,20 @@ export class EditorView implements Component, Focusable {
 				}
 				continue;
 			}
-			const width = this.lineInfo(record, starts, line).width;
-			const count = Math.max(1, Math.ceil(width / per));
-			for (let chunk = 0; chunk < count; chunk++) {
-				rows.push({ line, fromCell: chunk * per, toCell: Math.min(width, (chunk + 1) * per) });
-			}
+			const { segments, width } = this.lineInfo(record, starts, line);
+			let fromCell = 0;
+			let segmentIndex = 0;
+			do {
+				let toCell = Math.min(width, fromCell + per);
+				while (segmentIndex < segments.length && segments[segmentIndex]!.col + segments[segmentIndex]!.width <= toCell) segmentIndex++;
+				const next = segments[segmentIndex];
+				if (next && next.col > fromCell && next.col < toCell && next.text.trim() !== "") {
+					// Start the next row before a wide grapheme that straddles the edge.
+					toCell = next.col;
+				}
+				rows.push({ line, fromCell, toCell });
+				fromCell = toCell;
+			} while (fromCell < width);
 		}
 		this.wrapCache.set(record.id, {
 			version: record.version,
@@ -965,7 +1000,9 @@ export class EditorView implements Component, Focusable {
 		const row = this.rowAt(record, starts, contentCells, rowIndex);
 		if (!row) return record.text.length;
 		const info = this.lineInfo(record, starts, row.line);
-		const cell = Math.min(Math.max(column, row.fromCell), Math.min(row.toCell, info.width));
+		const continues = this.rowAt(record, starts, contentCells, rowIndex + 1)?.line === row.line;
+		const end = Math.min(info.width, continues ? row.toCell - 1 : row.toCell);
+		const cell = Math.min(row.fromCell + column, end);
 		const inLine = displayColumnToOffset(info.projected, cell, this.tabWidth);
 		return info.start + Math.min(inLine, info.end - info.start);
 	}
@@ -979,13 +1016,8 @@ export class EditorView implements Component, Focusable {
 		contentCol: number,
 	): number {
 		const rowIndex = Math.min(this.rowCount(record, starts, contentCells) - 1, Math.max(0, state.scrollLine + y));
-		const row = this.rowAt(record, starts, contentCells, rowIndex);
-		if (!row) return record.text.length;
-		const info = this.lineInfo(record, starts, row.line);
-		const cell =
-			(this.softWrap ? row.fromCell : state.horizontalCellOffset) + Math.max(0, contentCol);
-		const inLine = displayColumnToOffset(info.projected, cell, this.tabWidth);
-		return info.start + Math.min(inLine, info.end - info.start);
+		const column = Math.max(0, contentCol) + (this.softWrap ? 0 : state.horizontalCellOffset);
+		return this.offsetForVisualRow(record, starts, contentCells, rowIndex, column);
 	}
 
 	private ensureCaretVisible(
@@ -1412,7 +1444,8 @@ export class EditorView implements Component, Focusable {
 		const caretRow = this.rowIndexOfOffset(record, starts, contentCells, state.cursorOffset);
 		const position = offsetToPosition(record.text, state.cursorOffset, starts);
 		const info = this.lineInfo(record, starts, position.line);
-		const preferred = state.preferredColumn ?? this.cellInLine(info, state.cursorOffset);
+		const rowStart = this.rowAt(record, starts, contentCells, caretRow)?.fromCell ?? 0;
+		const preferred = state.preferredColumn ?? this.cellInLine(info, state.cursorOffset) - rowStart;
 		const targetRow = clamp(caretRow + amount, 0, rowCount - 1);
 		if (targetRow !== caretRow) {
 			const offset = this.offsetForVisualRow(record, starts, contentCells, targetRow, preferred);

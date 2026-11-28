@@ -50,13 +50,14 @@ def _streaks(days: set[date], today: date) -> tuple[int, int]:
 
 def _daily_series(rows: list[dict[str, Any]], *, days: int, today: date) -> list[dict[str, Any]]:
     by_day = {
-        row["day"]: int(row.get("tokens") or 0)
-        for row in rows
-        if isinstance(row.get("day"), date)
+        row["day"]: int(row.get("tokens") or 0) for row in rows if isinstance(row.get("day"), date)
     }
     start = today - timedelta(days=days - 1)
     return [
-        {"date": (start + timedelta(days=offset)).isoformat(), "tokens": by_day.get(start + timedelta(days=offset), 0)}
+        {
+            "date": (start + timedelta(days=offset)).isoformat(),
+            "tokens": by_day.get(start + timedelta(days=offset), 0),
+        }
         for offset in range(days)
     ]
 
@@ -104,7 +105,7 @@ def _skills_report() -> dict[str, Any]:
         return empty
 
 
-async def _totals() -> dict[str, int]:
+async def _totals(tz: str) -> dict[str, int]:
     row = await db.fetchrow(
         "SELECT COALESCE(SUM(accounted_tokens), 0)::bigint AS lifetime_tokens, "
         "COUNT(*)::bigint AS requests, "
@@ -115,8 +116,9 @@ async def _totals() -> dict[str, int]:
     peak = await db.fetchrow(
         "SELECT COALESCE(MAX(day_tokens), 0)::bigint AS peak_tokens FROM ("
         "SELECT SUM(accounted_tokens) AS day_tokens FROM llm_usage "
-        "WHERE status = 'complete' GROUP BY date_trunc('day', created_at)"
-        ") AS days"
+        "WHERE status = 'complete' GROUP BY (created_at AT TIME ZONE $1)::date"
+        ") AS days",
+        tz,
     )
     longest = await db.fetchrow(
         "SELECT COALESCE(MAX(EXTRACT(EPOCH FROM finished - started)), 0)::bigint AS seconds FROM ("
@@ -135,15 +137,17 @@ async def _totals() -> dict[str, int]:
     }
 
 
-async def _daily(tz: str, days: int) -> list[dict[str, Any]]:
+async def _daily(tz: str, start: date, end: date) -> list[dict[str, Any]]:
     rows = await db.fetch(
         "SELECT (created_at AT TIME ZONE $1)::date AS day, "
         "COALESCE(SUM(accounted_tokens), 0)::bigint AS tokens "
         "FROM llm_usage WHERE status = 'complete' "
-        "AND created_at >= now() - make_interval(days => $2) "
+        "AND created_at >= ($2::date::timestamp AT TIME ZONE $1) "
+        "AND created_at < ($3::date::timestamp AT TIME ZONE $1) "
         "GROUP BY day ORDER BY day",
         tz,
-        days,
+        start,
+        end,
     )
     return [dict(row) for row in rows]
 
@@ -197,18 +201,21 @@ async def usage_report(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     gw.require_db()
     timezone = _parse_timezone(params.get("timezone"))
     days = _int(params, "days", 365, 7, 730)
-    today = datetime.now(timezone).date()
+    generated_at = datetime.now(timezone)
+    today = generated_at.date()
+    start = today - timedelta(days=days - 1)
+    end = today + timedelta(days=1)
     active, daily_rows, models, skills, account = await asyncio.gather(
         _active_days(str(timezone)),
-        _daily(str(timezone), days),
+        _daily(str(timezone), start, end),
         _models(),
         asyncio.to_thread(_skills_report),
         asyncio.to_thread(_account),
     )
-    totals = await _totals()
+    totals = await _totals(str(timezone))
     current, longest = _streaks(set(active), today)
     return {
-        "generatedAt": datetime.now(timezone).isoformat(),
+        "generatedAt": generated_at.isoformat(),
         "timezone": str(timezone),
         "days": days,
         "account": account,

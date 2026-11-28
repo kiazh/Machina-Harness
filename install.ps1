@@ -477,13 +477,28 @@ if (-not $SkipInit) {
     Write-Step "Skipping database initialization"
 }
 
-& $machina doctor
+if ($SkipInit) {
+    # Doctor can provision the managed database unless lifecycle management is disabled.
+    $previousDbManage = $env:MACHINA_DB_MANAGE
+    try {
+        $env:MACHINA_DB_MANAGE = "0"
+        & $machina doctor
+    } finally {
+        $env:MACHINA_DB_MANAGE = $previousDbManage
+    }
+} else {
+    & $machina doctor
+}
 Ensure-UserPath (Join-Path $venv "Scripts")
 if ($databaseReady -eq $false) {
     Fail "Machina files were installed, but the database is not ready. Fix the database issue above, then run: `"$machina`" init"
 }
 Write-Host ""
-Write-Host "Machina is installed." -ForegroundColor Green
+if ($SkipInit) {
+    Write-Host "Machina files installed. Database initialization skipped."
+} else {
+    Write-Host "Machina is installed." -ForegroundColor Green
+}
 Write-Host "Next:"
 Write-Host "  machina setup"
 Write-Host "  machina"

@@ -160,6 +160,8 @@ async def _complete_model_review(
     provider: Any,
     model: str | None,
 ) -> None:
+    from machina.core.background_tasks import await_joined
+
     try:
         await reviews.run_model(
             workspace,
@@ -170,7 +172,7 @@ async def _complete_model_review(
         )
     finally:
         with contextlib.suppress(Exception):
-            await provider.close()
+            await await_joined(provider.close())
 
 
 def _review_done(key: tuple[str, str], task: asyncio.Task[Any]) -> None:
@@ -181,6 +183,13 @@ def _review_done(key: tuple[str, str], task: asyncio.Task[Any]) -> None:
     error = task.exception()
     if error is not None:
         logger.warning("review.task.failed snapshot=%s error=%s", key[1], error)
+
+
+def _cancel_review_task(key: tuple[str, str]) -> None:
+    task = _REVIEW_TASKS.get(key)
+    if task is not None and not task.done() and not task.cancelling():
+        # Give a newly queued worker its first step so it owns provider cleanup.
+        asyncio.get_running_loop().call_soon(task.cancel)
 
 
 async def review_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -198,9 +207,7 @@ async def review_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     if engine == "rules":
         review = reviews.run_rules(workspace, payload, force=force)
         if review.get("engine") == "rules":
-            task = _REVIEW_TASKS.get((str(workspace), str(payload.get("snapshot_id") or "")))
-            if task is not None and not task.done():
-                task.cancel()
+            _cancel_review_task((str(workspace), _snapshot_id))
     else:
         provider_name, model = await _model_route(gw, params, payload)
         try:
@@ -214,19 +221,22 @@ async def review_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
                 provider=provider_name,
                 model=model or "",
                 error=f"{type(error).__name__}: {error}",
+                force=force,
             )
         else:
             resolved_model = str(getattr(provider, "model", "") or model or "")
-            review, _queued = reviews.begin_model(
+            review, queued = reviews.begin_model(
                 workspace,
                 payload,
                 provider=provider_name,
                 model=resolved_model,
                 force=force,
             )
-            key = (str(workspace), str(payload.get("snapshot_id") or ""))
+            key = (str(workspace), _snapshot_id)
             task = _REVIEW_TASKS.get(key)
-            if review.get("status") in {"queued", "running"} and (task is None or task.done()):
+            if review.get("status") in {"queued", "running"} and (
+                queued or task is None or task.done()
+            ):
                 task = asyncio.create_task(
                     _complete_model_review(workspace, payload, review, provider, model),
                     name=f"review-model-{payload.get('snapshot_id')}",
@@ -269,8 +279,7 @@ async def review_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     review = reviews.cancel(workspace, snapshot_id)
     if review is None:
         raise RpcError(NOT_FOUND, "no review run for this snapshot")
-    task = _REVIEW_TASKS.get((str(workspace), snapshot_id))
-    if task is not None and not task.done():
-        task.cancel()
+    if review.get("status") == "cancelled":
+        _cancel_review_task((str(workspace), snapshot_id))
     logger.debug("review.cancel snapshot=%s status=%s", snapshot_id, review.get("status"))
     return {"review": review}

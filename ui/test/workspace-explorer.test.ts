@@ -131,7 +131,7 @@ test("root listing loads lazily and only expanded directories are requested", as
 	const model = new ExplorerModel(list);
 	const pane = new ExplorerPane(model);
 	assert.equal(calls.length, 0, "no request before load");
-	assert.match(plain(pane), /^\s*workspace/, "header renders the root label");
+	assert.match(plain(pane), /^\s*Files/, "header identifies the file explorer");
 	await model.load();
 	assert.deepEqual(calls.map((call) => call.path), [""]);
 	assert.deepEqual(
@@ -199,7 +199,7 @@ test("pagination loads the next page on demand and keeps backend order", async (
 		"a truncated page exposes a selectable load-more row",
 	);
 	assert.match(plain(pane), /load more/);
-	assert.match(plain(pane), /more entries/, "footer carries the paging affordance");
+	assert.doesNotMatch(plain(pane), /more entries/, "paging is shown once, inline with its folder");
 	await model.loadMore("src/paged");
 	assert.deepEqual(calls.at(-1), { path: "src/paged", cursor: "3", hidden: false });
 	assert.deepEqual(pagedIds(), [
@@ -304,7 +304,7 @@ test("hidden toggle re-requests listings with the flag and updates the affordanc
 	await model.load();
 	await model.expand("src");
 	assert.doesNotMatch(plain(pane), /\.env/);
-	assert.match(plain(pane), /h: show hidden/, "the hint states the current mode (hidden entries excluded)");
+	assert.match(plain(pane), /h Show hidden files/, "the hint states the current mode (hidden entries excluded)");
 	await model.setHidden(true);
 	assert.equal(model.hidden, true);
 	assert.equal(calls.at(-1)?.hidden, true, "the root is re-requested with includeHidden");
@@ -313,7 +313,7 @@ test("hidden toggle re-requests listings with the flag and updates the affordanc
 		"expanded directories are re-requested too",
 	);
 	assert.match(plain(pane), /\.env/, "hidden entries appear after the toggle");
-	assert.match(plain(pane), /h: hide hidden/);
+	assert.match(plain(pane), /h Hide hidden files/);
 	await model.toggleHidden();
 	assert.equal(model.hidden, false);
 	assert.doesNotMatch(plain(pane), /\.env/);

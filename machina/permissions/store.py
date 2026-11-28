@@ -400,8 +400,8 @@ def proposal_of(req: Any) -> dict:
         "operation": getattr(req, "operation", ""),
         "tool": getattr(req, "tool", ""),
         "argv": [_redact_public_text(a) for a in (getattr(req, "argv", None) or [])],
-        "shell": _redact_public_text(getattr(req, "shell", "")),
-        "cwd": getattr(req, "cwd", ""),
+        "shell": _redact_public_text(getattr(req, "shell_payload", "")),
+        "cwd": _redact_public_text(getattr(req, "cwd", "")),
         "backend": getattr(req, "backend", ""),
         "mode": getattr(req, "mode", ""),
         "targets": [_redact_public_text(t) for t in (getattr(req, "targets", None) or [])],
@@ -444,7 +444,7 @@ def public_view(rec: dict | None) -> dict | None:
             values = redacted.get(key)
             if isinstance(values, list):
                 redacted[key] = [_redact_public_text(v) for v in values]
-        for key in ("shell",):
+        for key in ("shell", "cwd"):
             if isinstance(redacted.get(key), str):
                 redacted[key] = _redact_public_text(redacted[key])
         out["proposal"] = redacted
@@ -925,6 +925,30 @@ async def find_pending(session_id: str, digest: str, *, agent_id: str | None = N
             ):
                 return public_view(dict(rec))
     return None
+
+
+async def denied_in_turn(session_id: str, turn_id: str, agent_id: str, digest: str) -> bool:
+    """Keep an exact denial in force for retries of the same action in this turn."""
+    db = await _db()
+    if db is not None:
+        return await db.fetchval(
+            """SELECT EXISTS (SELECT 1 FROM permission_approvals
+               WHERE session_id = $1 AND turn_id = $2 AND agent_id = $3
+                 AND digest = $4 AND status = 'denied')""",
+            uuid.UUID(session_id),
+            turn_id,
+            agent_id,
+            digest,
+        )
+    async with _mem.lock:
+        return any(
+            rec.get("session_id") == session_id
+            and rec.get("turn_id") == turn_id
+            and rec.get("agent_id") == agent_id
+            and rec.get("digest") == digest
+            and rec.get("status") == "denied"
+            for rec in _mem.approvals.values()
+        )
 
 
 async def find_approved_unclaimed(

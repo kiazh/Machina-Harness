@@ -736,13 +736,9 @@ def _rows_for_provider(name: str, config: Any) -> list[dict[str, Any]]:
             return []
         except Exception:
             return []
-    if name in {"custom", "ollama"} or name in provider_names():
-        default_model = ""
-        try:
-            default_model = str(config.get("model") or "").strip()
-        except Exception:
-            default_model = ""
-        if default_model and (name in {"custom", "ollama"} or name == config.get("provider")):
+    if _config_value(config, "provider") == name:
+        default_model = _config_value(config, "model")
+        if default_model:
             return [
                 {
                     "id": default_model,

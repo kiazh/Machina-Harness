@@ -279,7 +279,9 @@ async def test_desktop_batch_persists_exact_steps_and_revokes_before_next_step(w
 
 
 @pytest.mark.asyncio
-async def test_pending_desktop_lookup_can_find_the_approved_action_beyond_the_first_page(worker_session):
+async def test_pending_desktop_lookup_can_find_the_approved_action_beyond_the_first_page(
+    worker_session,
+):
     from machina.gateway.features.resident_desktop import resident_desktop_pending
     from machina.gateway.local_transport import allow_notch_local
     from machina.resident import desktop
@@ -299,7 +301,8 @@ async def test_pending_desktop_lookup_can_find_the_approved_action_beyond_the_fi
         )
         await database.execute(
             "UPDATE resident_desktop_actions SET expires_at=now()+make_interval(secs=>$2) WHERE id=$1",
-            action, 20 + index,
+            action,
+            20 + index,
         )
     assert "approval-4" not in {row["approvalId"] for row in await desktop.pending()}
     gateway = SimpleNamespace(require_db=lambda: None)
@@ -369,9 +372,12 @@ async def test_desktop_observation_requires_review_and_is_consumed_once(worker_s
     assert await desktop.finish(revoked, token, "pressed", 2, "Captured before pause")
     await database.execute("UPDATE resident_profile SET paused=TRUE")
     assert await desktop.take_observation(revoked) is None
-    assert await database.fetchval(
-        "SELECT observation FROM resident_desktop_actions WHERE id=$1", revoked
-    ) is None
+    assert (
+        await database.fetchval(
+            "SELECT observation FROM resident_desktop_actions WHERE id=$1", revoked
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio

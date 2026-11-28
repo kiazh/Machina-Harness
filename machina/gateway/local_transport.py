@@ -8,9 +8,9 @@ without weakening the shared API key for remote clients.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 _notch_local: ContextVar[bool] = ContextVar("machina_notch_local", default=False)
 

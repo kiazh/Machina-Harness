@@ -1,6 +1,8 @@
 # Maki, the resident companion
 
-Status: **foundation implemented; connectors and screen control are next.**
+Status: **resident foundation and opt-in personal activity implemented.**
+
+For the product target and end-to-end checks, see [what done looks like](MAKI_AND_HARNESS_DONE.md).
 
 Maki is a dedicated Machina session with a stable profile,
 always-injected core memory, autonomy grants, and a native macOS notch client.
@@ -125,9 +127,15 @@ A changed connector or reauthorized account needs a new target.
 `resident.kill`.
 
 All are local-terminal capabilities. The notch reaches them over loopback
-HTTP using the 0600 `~/.machina/notch.token`; the token is accepted only on
-`/rpc` and enables the `resident.*` surface. `host.credentials` and
-`interop.run` remain unavailable even with it.
+HTTP using the 0600 `~/.machina/notch.token`. On `/rpc` the token enables
+`resident.*` and the resident session’s read-only history and approval
+views. The token scopes approval listing and decisions to Maki’s session.
+Other RPCs require their usual API authorization.
+
+Terminal approval cards show the reviewed command and its working folder.
+Allow once applies to that exact action. Denying an action also denies exact
+retries in the same turn. Routine workspace commands proceed under the
+existing permission policy.
 
 ## Memory
 

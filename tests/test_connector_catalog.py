@@ -1,11 +1,33 @@
 """Built-in connector starters remain explicit, non-secret setup choices."""
 
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import pytest
 
+from machina.connectors.models import ConnectionState, ConnectorConfig, DiscoveredTool
+from machina.connectors.service import ConnectorService
 from machina.connectors.store import ConnectorStore
 from machina.gateway.features import METHODS
+
+
+@pytest.mark.asyncio
+async def test_cached_catalog_preserves_truncation_until_next_discovery(monkeypatch):
+    service = ConnectorService()
+    service.registry.add(ConnectorConfig(id="demo", command="fixture"))
+    truncated = True
+
+    async def list_tools():
+        return [DiscoveredTool("demo", "demo__read", "read", schema={"type": "object"})], truncated
+
+    connection = SimpleNamespace(state=ConnectionState.CONNECTED, list_tools=list_tools)
+    monkeypatch.setattr(service.manager, "connection", lambda _: connection)
+    live = await service.tools_list("demo")
+    assert live["truncated"] is True
+    assert await service.cached_tools_list("demo") == live
+    truncated = False
+    await service.tools_list("demo")
+    assert (await service.cached_tools_list("demo"))["truncated"] is False
 
 
 @pytest.mark.asyncio

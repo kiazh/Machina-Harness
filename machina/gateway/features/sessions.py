@@ -15,7 +15,7 @@ from machina.gateway.serializers import chunk_preview, json_safe_payload, sessio
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
 
-from machina.gateway.features._common import _int, _iso, _str, _uuid
+from machina.gateway.features._common import _bool, _int, _iso, _str, _uuid
 
 
 async def session_fork(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -82,20 +82,26 @@ async def session_set_model(gw: Gateway, params: dict[str, Any]) -> dict[str, An
     session = await gw.get_session(params)
     raw_model = params.get("model")
     raw_provider = params.get("provider")
+    inherit = _bool(params, "inherit")
+    if inherit and (raw_model is not None or raw_provider is not None):
+        raise RpcError(INVALID_PARAMS, "inherit cannot be combined with a model or provider")
     model = str(raw_model).strip() if raw_model is not None else None
     provider = str(raw_provider).strip().lower() if raw_provider is not None else None
     if (model is not None and (not model or len(model) > 200)) or (
         provider is not None and (not provider or len(provider) > 32 or provider not in PROVIDERS)
     ):
         raise RpcError(INVALID_PARAMS, "model or provider is invalid")
-    if model is None and provider is None:
+    if not inherit and model is None and provider is None:
         raise RpcError(INVALID_PARAMS, "model or provider is required")
     from machina.core.turns import mutation_scope
 
     async with mutation_scope(session.id) as token:
         if token is None:
             raise RpcError(TURN_IN_PROGRESS, "stop the running reply before changing this session")
-        await session_manager.set_model(session.id, model=model, provider=provider)
+        if inherit:
+            await session_manager.clear_model(session.id)
+        else:
+            await session_manager.set_model(session.id, model=model, provider=provider)
         updated = await session_manager.get(session.id)
         return {
             "sessionId": str(session.id),

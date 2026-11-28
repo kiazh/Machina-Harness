@@ -26,6 +26,7 @@ import {
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { App } from "../src/app.ts";
+import type { AppShell } from "../src/components/AppShell.ts";
 import { isOpaqueBackground, setOpaqueBackground, theme } from "../src/design/theme.ts";
 import { runCommand } from "../src/features/index.ts";
 import { parseCommand } from "../src/commands.ts";
@@ -33,7 +34,7 @@ import { RpcError } from "../src/protocol.ts";
 import type { GatewayClient } from "../src/gateway.ts";
 import type { GatewayEvent, SessionInfo } from "../src/protocol.ts";
 import type { WorkspaceEvent } from "../src/workspace/protocol.ts";
-import { LAYOUT_BUDGETS } from "../src/workspace/state.ts";
+import type { LayoutResult } from "../src/workspace/state.ts";
 
 const SESSION_A: SessionInfo = {
 	id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
@@ -297,7 +298,7 @@ function internals(app: App): {
 		};
 		problemsModel: { rows(): Array<{ message: string }> };
 	};
-	workspaceLayout?: { effectiveMode: string; editor?: { columns: number; x: number }; chat?: { columns: number; x: number }; grip?: { columns: number; x: number }; explorer?: { columns: number; x: number } };
+	workspaceLayout?: LayoutResult;
 	workspaceLayoutActive: boolean;
 	activeRegion: string;
 	setFocusForRegion(region: string): void;
@@ -308,7 +309,7 @@ function internals(app: App): {
 	running: boolean;
 	exiting: boolean;
 	editor: object;
-	shell: { onWorkspaceExplorerToggle?: () => void };
+	shell: Pick<AppShell, "onWorkspaceExplorerToggle" | "chromeRows">;
 	openWorkspacePath(path: string, options?: { preview?: boolean }): Promise<void>;
 	/** Roots switch through the same `/workspace open` entry point. */
 	switchWorkspaceRoot(path: string): Promise<{ ok: boolean; message: string }>;
@@ -1880,7 +1881,7 @@ function listMany(count: number) {
 	});
 }
 
-test("a populated docked explorer paints a bounded panel, never a full-page rectangle", async () => {
+test("a populated docked explorer uses the available height beside the editor", async () => {
 	const { app, tui, client } = await bootFramed(160, 48);
 	try {
 		await internals(app).openWorkspacePath("src/a.ts");
@@ -1894,41 +1895,43 @@ test("a populated docked explorer paints a bounded panel, never a full-page rect
 		const layout = internals(app).workspaceLayout;
 		if (!layout?.explorer) assert.fail("the drawer is docked at 160 cols");
 		const { x: explorerX, columns: explorerWidth } = layout.explorer;
-		assert.equal(
-			explorerPane.getRowBudget(),
-			LAYOUT_BUDGETS.explorerMaxTreeRows,
-			"the docked tree budget is capped",
-		);
-
+		const paneRows = layout.explorer.rows - internals(app).shell.chromeRows();
+		assert.equal(explorerPane.getRowBudget(), paneRows - 2);
 		const rendered = explorerPane.render(explorerWidth);
-		const panelRows = rendered.length;
-		const plain = rendered.map(stripTerminalSequences).join("\n");
-		assert.match(plain, /^\s*workspace/m, "the header stays");
-		assert.match(plain, /\+\d+ more/, "hidden rows are disclosed, not dropped");
-		assert.ok(
-			panelRows <= LAYOUT_BUDGETS.explorerMaxTreeRows + 2,
-			`the painted panel is bounded by the cap + at most two markers: ${panelRows}`,
-		);
-		assert.ok(panelRows < 42, `the panel is shorter than the panes area: ${panelRows}`);
-
-		// The explorer column below the painted panel stays blank: the surface
-		// fill never stretches to the composer (no full-page rectangle).
+		assert.ok(rendered.length >= paneRows - 2, "a long tree fills the dock");
+		assert.ok(rendered.length <= paneRows, "the tree stays above the composer and footer");
 		const frame = tui.getScreenLines().map(stripTerminalSequences);
-		assert.equal(frame.length, 48);
-		const composerRow = frame.findIndex((line) => line.includes("Ask anything"));
-		const explorerTop = frame.findIndex((line) => line.slice(explorerX, explorerX + explorerWidth).includes("workspace"));
-		assert.ok(explorerTop >= 0, "the explorer header starts the panel");
-		assert.ok(composerRow > explorerTop + panelRows, "the composer sits below the panel");
-		for (let row = explorerTop + panelRows; row < composerRow - 1; row++) {
-			const cell = frame[row]!.slice(explorerX, explorerX + explorerWidth);
-			assert.equal(cell.trim(), "", `explorer column blank below the panel at row ${row}: <${cell}>`);
-		}
+		const explorerColumn = frame.map((line) => line.slice(explorerX, explorerX + explorerWidth));
+		assert.match(explorerColumn.join("\n"), /Files/);
+		assert.match(explorerColumn.join("\n"), /file30\.ts/, "files below the old cap are visible");
+		assert.match(explorerColumn.join("\n"), /\+\d+ more/, "overflow is still disclosed");
 	} finally {
 		await app.exit();
 	}
 });
 
-test("a short docked explorer stays content-sized while its budget stays capped", async () => {
+test("docking Files wraps long code lines until the drawer closes", async () => {
+	const { app, tui, client } = await bootFramed(160, 48);
+	try {
+		const text = `${"a".repeat(144)} WRAPPED_END\nnext_line`;
+		client.handlers.set("workspace.read", (params) => ({ ...readResult(String(params.uri)), text }));
+		const state = internals(app);
+		await state.openWorkspacePath("src/a.ts");
+		const frame = () => {
+			tui.renderNow(true);
+			return tui.getScreenLines().map(stripTerminalSequences).join("\n");
+		};
+		assert.doesNotMatch(frame(), /WRAPPED_END/);
+		state.shell.onWorkspaceExplorerToggle?.();
+		assert.match(frame(), /WRAPPED_END[^\n]*\n[^\n]*next_line/);
+		state.shell.onWorkspaceExplorerToggle?.();
+		assert.doesNotMatch(frame(), /WRAPPED_END/);
+	} finally {
+		await app.exit();
+	}
+});
+
+test("a short docked explorer stays content-sized in a tall pane", async () => {
 	const { app, tui } = await bootFramed(160, 48);
 	try {
 		await internals(app).openWorkspacePath("src/a.ts");
@@ -1937,10 +1940,10 @@ test("a short docked explorer stays content-sized while its budget stays capped"
 		const layout = internals(app).workspaceLayout;
 		if (!layout?.explorer) assert.fail("the drawer is docked at 160 cols");
 		const { explorerPane } = explorerInternals(app);
-		assert.equal(explorerPane.getRowBudget(), LAYOUT_BUDGETS.explorerMaxTreeRows, "the cap is still applied");
+		assert.ok((explorerPane.getRowBudget() ?? 0) > 16, "the pane can show more than the old cap");
 		const rendered = explorerPane.render(layout.explorer.columns);
-		assert.ok(rendered.length <= LAYOUT_BUDGETS.explorerMaxTreeRows, "the tree stays inside its budget");
-		assert.match(rendered.map(stripTerminalSequences).join("\n"), /workspace/, "the header stays visible");
+		assert.ok(rendered.length < 16, "short content uses only the rows it needs");
+		assert.match(rendered.map(stripTerminalSequences).join("\n"), /Files/, "the header stays visible");
 	} finally {
 		await app.exit();
 	}

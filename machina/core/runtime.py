@@ -584,15 +584,9 @@ def _named_provider_readiness(name: str) -> tuple[bool, str] | None:
 
 def _ollama_reachable(timeout: float = 1.5) -> bool:
     """Cheap TCP probe of the Ollama daemon (never a model call)."""
-    import os
+    from machina.core.provider.ollama import OllamaProvider
 
-    raw = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-    try:
-        parsed = urlparse(raw if "://" in raw else f"http://{raw}")
-        host, port = parsed.hostname or "localhost", parsed.port or 11434
-    except ValueError:
-        return False
-    return _tcp_reachable(host, port, timeout)
+    return OllamaProvider.reachable(timeout=timeout)
 
 
 def _detect_sandbox() -> dict[str, Any]:

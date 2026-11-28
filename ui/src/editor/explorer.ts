@@ -22,8 +22,7 @@
 //   outside-root link arrives as a non-expandable file, and a structured
 //   refusal renders `(denied)`.
 // - Two truncation disclosures are kept distinct:
-//   * a backend page past its bound keeps a selectable `load more` row and a
-//     footer paging affordance;
+//   * a backend page past its bound keeps a selectable `load more` row;
 //   * loaded rows hidden by the pane's optional row budget are disclosed as
 //     `+N more` rows (N is the exact hidden-row count on that side).
 //   The pane renders every loaded row when no row budget is set (the host
@@ -32,6 +31,7 @@
 import {
 	Key,
 	matchesKey,
+	stripTerminalSequences,
 	type Component,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
@@ -39,7 +39,7 @@ import {
 import { ICONS } from "../design/icons.ts";
 import { displayWidth, truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "./display.ts";
-import { selectionBar, surfaceLine, theme } from "../theme.ts";
+import { chromeInner, selectionBar, surfaceLine, theme } from "../theme.ts";
 import type { WorkspaceListEntry, WorkspaceListResult } from "../workspace/protocol.ts";
 
 /** Disclosure and marker glyphs; every state also carries text, never color alone. */
@@ -555,7 +555,7 @@ export class ExplorerPane implements Component {
 	constructor(model: ExplorerModel, options: ExplorerPaneOptions = {}) {
 		this.model = model;
 		this.onChange = options.onChange;
-		this.title = options.title ?? "workspace";
+		this.title = options.title ?? "Files";
 		this.rowBudget = options.rowBudget;
 		model.subscribe(() => this.onChange?.());
 	}
@@ -578,9 +578,9 @@ export class ExplorerPane implements Component {
 			const selected = selectedId !== null && rowId(row) === selectedId;
 			const line = truncateDisplay(this.styleRow(row, selected), total);
 			if (selected) {
-				return surfaceLine(selectionBar(line, total), total);
+				return surfaceLine(selectionBar(stripTerminalSequences(line), total), total);
 			}
-			return surfaceLine(line, total);
+			return surfaceLine(line, total, row.type === "header");
 		});
 	}
 
@@ -709,9 +709,6 @@ export class ExplorerPane implements Component {
 				value: `${shown.join(", ")}${more}`,
 			});
 		}
-		if (this.model.hasMorePages()) {
-			rows.push({ type: "footer", label: "paging:", value: 'more entries — select "load more"' });
-		}
 		return rows;
 	}
 
@@ -783,15 +780,12 @@ export class ExplorerPane implements Component {
 	private styleRow(row: PaneRow, selected: boolean): string {
 		switch (row.type) {
 			case "header": {
-				// Finding 5: `workspace` on the left, a dim toggle hint on the
-				// right stating the current hidden-entries mode (press h or
-				// click the row to flip it). One cell of padding each side keeps
-				// the row off the pane border; a narrow drawer shortens the hint
-				// instead of clipping it.
-				const inner = Math.max(1, this.lastWidth - 2);
-				const full = row.hidden ? "h: hide hidden" : "h: show hidden";
-				const short = row.hidden ? "h: hide" : "h: show";
-				const hintText = inner - displayWidth(this.title) - 3 >= displayWidth(full) ? full : short;
+				// Keep the heading and toggle legible as the drawer narrows.
+				const inner = Math.max(1, chromeInner(this.lastWidth) - 2);
+				const full = row.hidden ? "h Hide hidden files" : "h Show hidden files";
+				const short = row.hidden ? "h Hidden on" : "h Hidden off";
+				const room = inner - displayWidth(this.title) - 1;
+				const hintText = [full, short, "h"].find((text) => displayWidth(text) <= room) ?? "";
 				const hint = theme.dim(hintText);
 				const title = theme.bold(theme.text(this.title));
 				const gap = Math.max(1, inner - displayWidth(this.title) - displayWidth(hintText));
@@ -802,8 +796,8 @@ export class ExplorerPane implements Component {
 				const indent = INDENT.repeat(row.depth);
 				const suffix = row.suffix ? theme.dim(row.suffix) : "";
 				if (!row.node.expandable) {
-					// Files drop the leading glyph (finding 5): indent only.
-					return `${prefix}${indent}${theme.text(row.name)}${suffix}`;
+					// Reserve the disclosure cells so sibling names align.
+					return `${prefix}${indent}  ${theme.text(row.name)}${suffix}`;
 				}
 				const glyph = row.node.expanded ? EXPLORER_GLYPHS.expanded : EXPLORER_GLYPHS.collapsed;
 				return `${prefix}${indent}${theme.accent(glyph)} ${theme.text(row.name)}${suffix}`;

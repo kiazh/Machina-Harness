@@ -22,7 +22,7 @@ HOST_GATEWAY_HELPER = '''def _container_host_gateway() -> str:
 '''
 
 PROXY_MARKER = "_machina_opencode_session"
-PROXY_BLOCK = '''                # MACHINA HARNESS-BENCH ADAPTER: OpenCode Go requires a
+PROXY_BLOCK = """                # MACHINA HARNESS-BENCH ADAPTER: OpenCode Go requires a
                 # stable session header on chat traffic and identifies
                 # clients by user agent. The task harness uses a plain
                 # OpenAI-compatible provider, so the trusted proxy supplies
@@ -34,7 +34,7 @@ PROXY_BLOCK = '''                # MACHINA HARNESS-BENCH ADAPTER: OpenCode Go re
                         setattr(owner, "_machina_opencode_session", session)
                     headers.setdefault("x-opencode-session", session)
                     headers.setdefault("User-Agent", "machina-harness-bench/1.0")
-'''
+"""
 
 SPEC_BLOCK = """    # MACHINA HARNESS-BENCH ADAPTER
     "machina": HarnessSpec(
@@ -111,9 +111,7 @@ def patch_runtime(source: str) -> str:
         literal = '"host.docker.internal:host-gateway",'
         if literal not in source:
             raise ValueError("could not find host.docker.internal add-host argument")
-        source = source.replace(
-            literal, 'f"host.docker.internal:{_container_host_gateway()}",', 1
-        )
+        source = source.replace(literal, 'f"host.docker.internal:{_container_host_gateway()}",', 1)
     return source
 
 
@@ -126,7 +124,9 @@ def patch_model_proxy(source: str) -> str:
     )
     if PROXY_MARKER in source:
         return source
-    insertion_point = "                if body:\n                    headers[\"Content-Length\"] = str(len(body))\n"
+    insertion_point = (
+        '                if body:\n                    headers["Content-Length"] = str(len(body))\n'
+    )
     if insertion_point not in source:
         raise ValueError("could not find header assembly in model_budget_proxy.py")
     return source.replace(insertion_point, PROXY_BLOCK + insertion_point, 1)
@@ -144,27 +144,27 @@ def install(checkout: Path, wheel: Path) -> None:
     if not wheel.is_file() or wheel.suffix != ".whl":
         raise FileNotFoundError(f"Machina wheel does not exist: {wheel}")
 
+    original = runtime_path.read_text(encoding="utf-8")
+    patched = patch_runtime(original)
+    proxy_source = proxy_path.read_text(encoding="utf-8")
+    patched_proxy = patch_model_proxy(proxy_source)
+
     adapter_dir = Path(__file__).resolve().parent
     docker_dir = checkout / "docker" / "harnesses" / "machina"
     docker_dir.mkdir(parents=True, exist_ok=True)
-    for stale_wheel in docker_dir.glob("machina-*.whl"):
-        if stale_wheel.resolve() != wheel:
-            stale_wheel.unlink()
     for filename in ("Dockerfile", "entrypoint.sh"):
         shutil.copy2(adapter_dir / filename, docker_dir / filename)
     copied_wheel = docker_dir / wheel.name
     if wheel.resolve() != copied_wheel.resolve():
         shutil.copy2(wheel, copied_wheel)
 
-    original = runtime_path.read_text(encoding="utf-8")
-    patched = patch_runtime(original)
     if patched != original:
         runtime_path.write_text(patched, encoding="utf-8")
-
-    proxy_source = proxy_path.read_text(encoding="utf-8")
-    patched_proxy = patch_model_proxy(proxy_source)
     if patched_proxy != proxy_source:
         proxy_path.write_text(patched_proxy, encoding="utf-8")
+    for stale_wheel in docker_dir.glob("machina-*.whl"):
+        if stale_wheel != copied_wheel:
+            stale_wheel.unlink()
 
 
 def build_parser() -> argparse.ArgumentParser:

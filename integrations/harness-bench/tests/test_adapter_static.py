@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ADAPTER_DIR = Path(__file__).resolve().parents[1]
 CONTRACT_ROUND = """
 def run_contract_round():
@@ -106,6 +108,26 @@ def render_harness_config(
     }
 
 
+def test_incompatible_checkout_is_left_untouched(tmp_path: Path) -> None:
+    installer = load_module("install.py", "machina_harness_bench_install_incompatible")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "harness_runtime.py").write_text("incompatible runtime\n", encoding="utf-8")
+    (tools / "model_budget_proxy.py").write_text("incompatible proxy\n", encoding="utf-8")
+    docker_dir = tmp_path / "docker" / "harnesses" / "machina"
+    docker_dir.mkdir(parents=True)
+    existing_wheel = docker_dir / "machina-old.whl"
+    existing_wheel.write_bytes(b"old wheel")
+    wheel = tmp_path / "machina-new.whl"
+    wheel.write_bytes(b"new wheel")
+
+    with pytest.raises(ValueError, match="SPECS insertion point"):
+        installer.install(tmp_path, wheel)
+
+    assert list(docker_dir.iterdir()) == [existing_wheel]
+    assert existing_wheel.read_bytes() == b"old wheel"
+
+
 def test_entrypoint_uses_no_embedded_upstream_secret() -> None:
     source = (ADAPTER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
     assert 'CUSTOM_API_KEY="local-vllm-no-auth"' in source
@@ -121,3 +143,26 @@ def test_run_script_defaults() -> None:
     assert args.base_url == "https://api.deepseek.com/v1"
     assert args.workers == 4
     assert args.tasks is None
+
+
+def test_runner_preserves_existing_wheel_on_install_failure(tmp_path: Path, monkeypatch) -> None:
+    runner = load_module("run.py", "machina_harness_bench_run_failure")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "run_benchmark.py").touch()
+    docker_dir = tmp_path / "docker" / "harnesses" / "machina"
+    docker_dir.mkdir(parents=True)
+    existing_wheel = docker_dir / "machina-test.whl"
+    existing_wheel.write_bytes(b"old wheel")
+
+    def run(command, **kwargs):
+        if command[:2] == ["uv", "build"]:
+            (Path(command[-1]) / existing_wheel.name).write_bytes(b"new wheel")
+        else:
+            raise RuntimeError("install failed")
+
+    monkeypatch.setattr(runner, "run", run)
+    with pytest.raises(RuntimeError, match="install failed"):
+        runner.main(["--harness-bench", str(tmp_path)])
+
+    assert existing_wheel.read_bytes() == b"old wheel"

@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from machina.core import tool_batch as batch_module
 from machina.core.models import LLMResponse, StreamEvent
+from machina.core.parent_questions import current_parent_questions
 from machina.core.prompt import append_tool_messages
 from machina.core.tool_results import ToolResultRecorder
 
@@ -90,6 +92,32 @@ async def _run(host, response, *, allowed=None, pending=None):
         )
     ]
     return events, messages, made, pending
+
+
+@pytest.mark.asyncio
+async def test_manual_delegation_records_parent_reply_usage(monkeypatch):
+    host = _Host()
+    host._call_llm_with_retry = AsyncMock(
+        return_value=SimpleNamespace(
+            content="Use the existing contract.", usage={"total_tokens": 7}
+        )
+    )
+
+    async def execute(_executor, run):
+        channel = current_parent_questions.get()
+        assert channel is not None
+        await channel.answer(uuid.uuid4(), "Check the contract", "Which contract?")
+        run.result = "Worker finished"
+        run.item["_delegated_tokens"] = 20
+        return True
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_authorize_and_execute", execute)
+    _, _, made, _ = await _run(
+        host,
+        _response(_call("delegate", '{"agent":"coder","task":"Check the contract"}', "child")),
+    )
+    assert made[0]["delegated_tokens"] == 20
+    assert made[0]["parent_question_tokens"] == 7
 
 
 def _kinds(events: list[StreamEvent]) -> list[tuple[str, str]]:
