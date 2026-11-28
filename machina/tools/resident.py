@@ -387,7 +387,7 @@ async def resident_batch_finish(item_id: str, status: str, error: str = "") -> s
     from machina.resident import batches
 
     ok = await batches.finish_item(item_id, status=status, error=error)
-    return f"{status} {item_id}" if ok else f"unknown item {item_id}"
+    return f"{status} {item_id}" if ok else "This item was not claimed or already has a different result."
 
 
 @registry.register(

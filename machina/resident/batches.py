@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from typing import Any
 
@@ -43,15 +44,15 @@ async def resolve_batch_id(value: str) -> str | None:
     uid = _uid(value)
     if uid is not None:
         return str(uid)
-    prefix = str(value or "").strip()
-    if len(prefix) < 6:
+    prefix = str(value or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f-]{6,35}", prefix):
         return None
-    row = await db.fetchrow(
+    rows = await db.fetch(
         "SELECT id::text AS id FROM resident_batches WHERE id::text LIKE $1 "
-        "ORDER BY created_at DESC LIMIT 1",
+        "LIMIT 2",
         prefix + "%",
     )
-    return str(row["id"]) if row is not None else None
+    return str(rows[0]["id"]) if len(rows) == 1 else None
 
 
 async def create_batch(
@@ -152,18 +153,32 @@ async def claim_items(batch_id: str, *, limit: int = 10) -> list[dict[str, Any]]
     if resolved is None:
         return []
     uid = uuid.UUID(resolved)
-    rows = await db.fetch(
-        "WITH picked AS ("
-        "  SELECT id FROM resident_batch_items WHERE batch_id = $1 AND status = 'queued' "
-        "  ORDER BY updated_at LIMIT $2 FOR UPDATE SKIP LOCKED"
-        ") UPDATE resident_batch_items AS item SET status = 'running', "
-        "attempts = item.attempts + 1, updated_at = now() FROM picked "
-        "WHERE item.id = picked.id "
-        "RETURNING item.id::text AS id, item.payload, item.idempotency_key, "
-        "item.status, item.attempts, item.result, item.error",
-        uid,
-        max(1, limit),
-    )
+    # Cancellation takes the same parent row lock before changing status.
+    async with db.acquire() as conn, conn.transaction():
+        active = await conn.fetchval(
+            "SELECT id FROM resident_batches WHERE id = $1 "
+            "AND status IN ('queued', 'running') FOR UPDATE",
+            uid,
+        )
+        if active is None:
+            return []
+        rows = await conn.fetch(
+            "WITH picked AS ("
+            "  SELECT id FROM resident_batch_items WHERE batch_id = $1 AND status = 'queued' "
+            "  ORDER BY updated_at, id LIMIT $2 FOR UPDATE SKIP LOCKED"
+            ") UPDATE resident_batch_items AS item SET status = 'running', "
+            "attempts = item.attempts + 1, updated_at = now() FROM picked "
+            "WHERE item.id = picked.id "
+            "RETURNING item.id::text AS id, item.payload, item.idempotency_key, "
+            "item.status, item.attempts, item.result, item.error",
+            uid,
+            max(1, limit),
+        )
+        if rows:
+            await conn.execute(
+                "UPDATE resident_batches SET status='running', updated_at=now() WHERE id=$1",
+                uid,
+            )
     return [dict(row) for row in rows]
 
 
@@ -179,24 +194,39 @@ async def finish_item(
     uid = _uid(item_id)
     if uid is None:
         return False
-    row = await db.fetchrow(
-        "UPDATE resident_batch_items SET status = $2, result = $3::jsonb, error = $4, "
-        "updated_at = now() WHERE id = $1 "
-        "RETURNING batch_id::text AS batch_id",
-        uid,
-        status,
-        json.dumps(result) if result is not None else None,
-        error[:2_000],
-    )
-    if row is None:
-        return False
-    batch = _uid(row["batch_id"])
-    if batch is not None:
-        await db.execute(
+    serialized = json.dumps(result) if result is not None else None
+    error = error[:2_000]
+    async with db.acquire() as conn, conn.transaction():
+        # Serialize completion with other items and cancellation so the counts
+        # reflect every committed result and the batch keeps its terminal state.
+        batch = await conn.fetchval(
+            "SELECT batch.id FROM resident_batches AS batch "
+            "JOIN resident_batch_items AS item ON item.batch_id = batch.id "
+            "WHERE item.id = $1 FOR UPDATE OF batch",
+            uid,
+        )
+        if batch is None:
+            return False
+        updated = await conn.fetchval(
+            "UPDATE resident_batch_items SET status = $2, result = $3::jsonb, error = $4, "
+            "updated_at = now() WHERE id = $1 AND status = 'running' RETURNING TRUE",
+            uid,
+            status,
+            serialized,
+            error,
+        )
+        if not updated:
+            return bool(await conn.fetchval(
+                "SELECT TRUE FROM resident_batch_items "
+                "WHERE id=$1 AND status=$2 AND result IS NOT DISTINCT FROM $3::jsonb AND error=$4",
+                uid, status, serialized, error,
+            ))
+        await conn.execute(
             "UPDATE resident_batches SET "
             "done = (SELECT count(*) FROM resident_batch_items WHERE batch_id = $1 AND status = 'done'), "
             "failed = (SELECT count(*) FROM resident_batch_items WHERE batch_id = $1 AND status IN ('failed','skipped')), "
-            "status = CASE WHEN (SELECT count(*) FROM resident_batch_items WHERE batch_id = $1 AND status IN ('queued','running')) = 0 "
+            "status = CASE WHEN status <> 'cancelled' AND NOT EXISTS ("
+            "SELECT 1 FROM resident_batch_items WHERE batch_id = $1 AND status IN ('queued','running')) "
             "THEN 'done' ELSE status END, updated_at = now() WHERE id = $1",
             batch,
         )

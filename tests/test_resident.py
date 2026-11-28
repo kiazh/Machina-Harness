@@ -553,3 +553,71 @@ async def test_resident_approval_budget_is_atomic(disposable_postgres, monkeypat
     assert await disposable_postgres.fetchval(
         "SELECT count(*) FROM resident_actions WHERE grant_id=$1", uuid.UUID(grant["id"])
     ) == 1
+
+
+@pytest.fixture
+def resident_batch_db(disposable_postgres, monkeypatch):
+    monkeypatch.setattr(batches, "db", disposable_postgres)
+    return disposable_postgres
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["paused", "cancelled"])
+async def test_inactive_batch_items_are_not_claimable(resident_batch_db, status):
+    batch = await batches.create_batch("deliver messages", [{"message": "first"}])
+    if status == "cancelled":
+        assert await batches.cancel_batch(batch["id"])
+    else:
+        await resident_batch_db.execute(
+            "UPDATE resident_batches SET status = $2 WHERE id = $1::text::uuid", batch["id"], status
+        )
+
+    assert await batches.claim_items(batch["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_inflight_item_completion_preserves_cancelled_batch(resident_batch_db):
+    batch = await batches.create_batch("deliver messages", [{"message": "first"}])
+    (item,) = await batches.claim_items(batch["id"])
+    assert await batches.cancel_batch(batch["id"])
+
+    assert await batches.finish_item(item["id"], status="done")
+
+    saved = await batches.batch_status(batch["id"])
+    assert saved["status"] == "cancelled"
+    assert saved["done"] == 1
+    assert saved["items"][0]["status"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_batch_results_require_a_claim_and_cannot_be_overwritten(resident_batch_db):
+    batch = await batches.create_batch("Evaluate documents", [{"document": "first"}])
+    queued = await batches.batch_status(batch["id"])
+    item_id = queued["items"][0]["id"]
+    assert not await batches.finish_item(item_id, status="done", result={"answer": "before claim"})
+
+    (claimed,) = await batches.claim_items(batch["id"])
+    assert claimed["id"] == item_id
+    assert (await batches.batch_status(batch["id"]))["status"] == "running"
+    observed = {"answer": "verified"}
+    assert await batches.finish_item(item_id, status="done", result=observed)
+    assert await batches.finish_item(item_id, status="done", result=observed)
+    assert not await batches.finish_item(item_id, status="done", result={"answer": "overwritten"})
+    assert not await batches.finish_item(item_id, status="failed", error="conflicting retry")
+
+    completed = await batches.batch_status(batch["id"])
+    assert (completed["status"], completed["done"], completed["failed"]) == ("done", 1, 0)
+    assert json.loads(completed["items"][0]["result"]) == observed
+
+
+@pytest.mark.asyncio
+async def test_batch_prefix_must_identify_exactly_one_batch(resident_batch_db):
+    first = uuid.UUID("01234511-0000-0000-0000-000000000000")
+    second = uuid.UUID("01234522-0000-0000-0000-000000000000")
+    for batch_id in (first, second):
+        await resident_batch_db.execute(
+            "INSERT INTO resident_batches (id, goal) VALUES ($1, 'fixture')", batch_id
+        )
+    assert await batches.resolve_batch_id("012345") is None
+    assert await batches.resolve_batch_id("012345%") is None
+    assert await batches.resolve_batch_id("01234511") == str(first)
