@@ -120,7 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     from machina.resident.token import ensure_notch_token
 
-    ensure_notch_token()
+    await asyncio.to_thread(ensure_notch_token)
     from machina.core.runtime import runtime_services
     from machina.plugins.loader import load_plugins
 
