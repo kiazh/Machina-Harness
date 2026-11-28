@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -140,8 +141,30 @@ class ResidentDaemon:
             "Make a bounded attempt at this operator request. Report what you did, "
             "the result, and any remaining work. Use the permission broker."
         )
-        worker = asyncio.create_task(
-            orchestrator.delegate(
+
+        async def run_worker() -> Any:
+            from machina.gateway.server import _await_approval_decision
+            from machina.permissions.broker import set_approval_handler
+
+            turn_id = uuid.uuid4().hex
+
+            async def wait_for_operator(card: dict) -> str:
+                request_id = card["request_id"]
+                future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                pending = getattr(self.gateway, "_pending_approvals", None)
+                entry = (future, turn_id, card.get("session_id"))
+                if pending is not None:
+                    pending[request_id] = entry
+                try:
+                    return await _await_approval_decision(future, request_id)
+                finally:
+                    if pending is not None and pending.get(request_id) is entry:
+                        pending.pop(request_id)
+                    if not future.done():
+                        future.cancel()
+
+            set_approval_handler(wait_for_operator, principal="tui", turn_id=turn_id)
+            return await orchestrator.delegate(
                 "harness",
                 task,
                 from_agent=session.agent_id,
@@ -149,9 +172,9 @@ class ResidentDaemon:
                 authority={"max_mode": "ask"},
                 provider_override=provider,
                 model_override=model,
-            ),
-            name=f"maki-commitment-{goal['id']}",
-        )
+            )
+
+        worker = asyncio.create_task(run_worker(), name=f"maki-commitment-{goal['id']}")
         try:
             async with asyncio.timeout(COMMITMENT_TIMEOUT_SECONDS):
                 while True:
