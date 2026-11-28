@@ -24,6 +24,7 @@ private final class SpeechAudioFeeder: @unchecked Sendable {
 /// microphone is never open unless the button is held.
 @MainActor
 final class VoiceInput: ObservableObject {
+    private static weak var activeInput: VoiceInput?
     private let logger = Logger(subsystem: "com.machina.notch", category: "dictation")
     @Published var isRecording = false
     @Published private(set) var isFinalizing = false
@@ -62,7 +63,8 @@ final class VoiceInput: ObservableObject {
     }
 
     func start() {
-        guard !isRecording, !isStarting, !isFinalizing else { return }
+        guard Self.activeInput == nil, !isRecording, !isStarting, !isFinalizing else { return }
+        Self.activeInput = self
         let id = UUID()
         startupID = id
         error = ""
@@ -70,7 +72,13 @@ final class VoiceInput: ObservableObject {
         finalDelivered = false
         finalReceived = false
         Task { @MainActor in
-            defer { if startupID == id { startupID = nil } }
+            guard startupID == id else { return }
+            defer {
+                if startupID == id {
+                    startupID = nil
+                    releaseIfIdle()
+                }
+            }
             let microphone = await microphoneAllowed()
             guard startupID == id else { return }
             guard microphone else {
@@ -128,6 +136,7 @@ final class VoiceInput: ObservableObject {
         startupID = nil
         guard isRecording || isFinalizing || engine != nil else {
             transcript = ""
+            releaseIfIdle()
             return
         }
         finalDelivered = true
@@ -227,6 +236,7 @@ final class VoiceInput: ObservableObject {
     }
 
     private func cleanup() {
+        recognitionID = UUID()
         finalization?.cancel()
         finalization = nil
         stopAudio()
@@ -234,6 +244,13 @@ final class VoiceInput: ObservableObject {
         task = nil
         isRecording = false
         isFinalizing = false
+        releaseIfIdle()
+    }
+
+    private func releaseIfIdle() {
+        if Self.activeInput === self, !isStarting, !isRecording, !isFinalizing {
+            Self.activeInput = nil
+        }
     }
 
     private func microphoneAllowed() async -> Bool {
