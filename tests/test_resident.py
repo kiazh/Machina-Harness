@@ -271,19 +271,21 @@ async def test_resident_prompt_starts_a_turn(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_resident_context_records_an_event(monkeypatch) -> None:
+async def test_resident_context_records_only_app_identity(monkeypatch) -> None:
     seen: dict = {}
 
-    async def fake_log(source, kind, payload):
-        seen.update({"source": source, "kind": kind, "payload": payload})
+    async def fake_record(payload):
+        seen.update(payload)
+        return True
 
-    monkeypatch.setattr(store, "log_event", fake_log)
+    monkeypatch.setattr(store, "record_frontmost", fake_record)
     payload = await feature.resident_context(
-        _Gateway(), {"app": "Safari", "window": "Inbox", "selection": "hello"}
+        _Gateway(), {
+            "app": "Safari", "bundle": "com.apple.Safari", "window": "Inbox", "selection": "hello"
+        }
     )
     assert payload["recorded"] is True
-    assert seen["payload"]["app"] == "Safari"
-    assert seen["payload"]["selection"] == "hello"
+    assert seen == {"app": "Safari", "bundle": "com.apple.Safari"}
 
 
 def test_batch_idempotency_key_is_stable_and_order_independent() -> None:
