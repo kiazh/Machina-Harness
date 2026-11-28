@@ -38,6 +38,7 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 
 - **WHEN** the personal workspace contains bytes that differ from a recorded revision
 - **THEN** Maki withholds those bytes from its autonomous prompt and marks the prior artifact unavailable
+- **AND** interactive conversation can describe the recorded project while marking the file unavailable
 
 #### Scenario: Maki has several active interests
 

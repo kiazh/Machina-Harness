@@ -57,6 +57,7 @@ async def living_resident(disposable_postgres, monkeypatch, tmp_path):
     monkeypatch.setattr(usage_module, "db", database)
     monkeypatch.setattr(life, "db", database)
     monkeypatch.setattr(store, "db", database)
+    monkeypatch.setattr("machina.resident.rsi.db", database)
     monkeypatch.setattr(life, "workspace", lambda: tmp_path / "personal")
     session = SimpleNamespace(
         id=await database.fetchval(
@@ -567,6 +568,9 @@ async def test_personal_revision_and_episode_survive_to_the_next_cycle(
     )
     assert "Experiment notebook" in episode and "I found a second arrangement." in episode
     assert run["artifact"] in episode
+    conversation_context = await store.resident_context_block(str(session.id))
+    assert '"artifactStatus": "verified"' in conversation_context
+    assert "Known beginning" in conversation_context
 
     tomorrow = life._clock() + timedelta(days=1)
     monkeypatch.setattr(life, "_clock", lambda: tomorrow)
@@ -576,6 +580,10 @@ async def test_personal_revision_and_episode_survive_to_the_next_cycle(
 
     path = life.workspace() / run["artifact"]
     path.write_text("Unexpected external change")
+    conversation_context = await store.resident_context_block(str(session.id))
+    assert '"artifactStatus": "unavailable"' in conversation_context
+    assert "Known beginning" not in conversation_context
+    assert "Unexpected external change" not in conversation_context
     monkeypatch.setattr(life, "_clock", lambda: tomorrow + timedelta(days=1))
     replies.append({"action": "rest"})
     assert await life.cycle(session)

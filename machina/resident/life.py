@@ -462,7 +462,8 @@ def parse_activity(raw: str, projects: list[dict[str, Any]]) -> Activity:
     )
 
 
-def _verified_previous_work(projects: list[dict[str, Any]]) -> dict[str, str]:
+def verified_project_excerpts(projects: list[dict[str, Any]]) -> dict[str, str]:
+    """Read bounded excerpts of artifacts that still match their saved revisions."""
     from machina.workspace.files import WorkspaceFiles
     from machina.workspace.models import WorkspaceError
 
@@ -790,7 +791,7 @@ async def cycle(
         session, default_provider=default_provider, default_model=default_model
     )
     displayed = await _cycle_projects()
-    verified_work = await asyncio.to_thread(_verified_previous_work, displayed)
+    verified_work = await asyncio.to_thread(verified_project_excerpts, displayed)
     messages = _messages(displayed, verified_work)
     # UTF-8 bytes conservatively bound ordinary text tokens. Include message
     # framing rather than reserving the maximum prompt size on every call.
