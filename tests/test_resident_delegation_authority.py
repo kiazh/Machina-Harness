@@ -68,3 +68,91 @@ async def test_worker_family_uses_the_live_harness_route(disposable_postgres, mo
         assert await runtime.worker_model_route(harness) is None
     finally:
         runtime.turn_gateway.reset(gateway)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("coordinator", [True, False])
+async def test_queued_worker_leaves_a_single_acknowledgement_step(coordinator):
+    from machina.core.models import LLMResponse
+    from machina.core.react_phases import ModelPlan, ModelResult, prepare_model_step, run_model_step
+    from machina.core.request_gate import RequestGate
+    from machina.core.task_run import TaskRunPolicy
+    from machina.core.tool_results import ToolResultRecorder
+    from machina.core.turn_state import TurnBudget, TurnState
+
+    prompt = "Please queue this task."
+    delegate_status = SimpleNamespace(name="delegate_status")
+
+    async def call_provider(*, tools, **_kwargs):
+        assert tools == ([] if coordinator else [delegate_status])
+        return LLMResponse(content="", model="test", tool_calls=[{"id": "poll"}])
+
+    agent = SimpleNamespace(
+        agent_id="harness",
+        resident_coordinator=coordinator,
+        provider=object(),
+        _tool_defs=lambda: [delegate_status],
+        _condense_history=lambda *_, **__: None,
+        _call_llm_with_retry=call_provider,
+    )
+    state = TurnState(
+        session_id=uuid.uuid4(),
+        messages=[{"role": "user", "content": prompt}],
+        pending_chunks=[],
+        task_run=TaskRunPolicy(prompt),
+        budget=TurnBudget.for_turn(prompt),
+    )
+    recorder = ToolResultRecorder(agent)
+    state.tool_calls_made.append(
+        recorder.tool_entry(
+            {
+                "name": "delegate",
+                "args": {},
+                "result": "Worker queued",
+                "_delegation_status": "queued",
+            }
+        )
+    )
+    state.tool_calls_made.append(
+        recorder.tool_entry(
+            {
+                "name": "delegate",
+                "args": {},
+                "result": "Worker completed",
+                "_delegation_status": "complete",
+            }
+        )
+    )
+
+    async def gate(messages, **_kwargs):
+        return RequestGate(messages=messages, effective_budget=10000, request_tokens=50)
+
+    plan = ModelPlan()
+    async for _ in prepare_model_step(
+        agent,
+        state,
+        None,
+        user_message=prompt,
+        verbose=False,
+        gate_fn=gate,
+        audit=lambda *_, **__: None,
+        result=plan,
+    ):
+        pass
+    assert plan.queued_workers == (1 if coordinator else 0)
+    result = ModelResult()
+    async for _ in run_model_step(
+        agent,
+        state,
+        plan,
+        stream=False,
+        metrics=SimpleNamespace(record_tokens=lambda *_: None),
+        audit=lambda *_, **__: None,
+        result=result,
+    ):
+        pass
+    if coordinator:
+        assert not result.response.tool_calls
+        assert "handed that to a worker" in result.response.content
+    else:
+        assert result.response.tool_calls == [{"id": "poll"}]

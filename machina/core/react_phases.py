@@ -192,6 +192,8 @@ async def prepare_turn(
     # mode: the plan is structured, validated, and executed in the
     # first wave without relying on the model to emit N delegate
     # tool calls. A failure here falls back to the normal loop.
+    if getattr(agent, "resident_coordinator", False):
+        return session, None
     try:
         from machina.core.orchestration.auto import maybe_auto_parallel
 
@@ -220,6 +222,7 @@ class ModelPlan:
     gate: RequestGate | None = None
     tool_defs: list[Any] = field(default_factory=list)
     terminal: bool = False
+    queued_workers: int = 0
 
 
 @dataclass
@@ -422,9 +425,21 @@ async def prepare_model_step(
         # the holistic report; a tool call on this step becomes a terminal stop.
         state.exploration.inject_final_directive(state.messages)
         state.exploration.note_answer_step()
+    if getattr(agent, "resident_coordinator", False):
+        result.queued_workers = sum(entry.get("worker_queued") is True for entry in state.tool_calls_made)
+        if result.queued_workers:
+            state.messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "The worker batch is queued. Give the operator a brief acknowledgement "
+                        "and end this turn. Report only what the worker receipts establish."
+                    ),
+                }
+            )
     tool_defs = (
         []
-        if force_exploration_answer
+        if result.queued_workers or force_exploration_answer
         or (state.task_run.active and state.task_run.edited and state.task_run.verified)
         else state.task_run.filter_tool_defs(agent._tool_defs())
     )
@@ -569,6 +584,14 @@ async def run_model_step(
         state.advance_iteration()
         result.replanned = True
         return
+    if plan.queued_workers:
+        response.tool_calls = []
+        if not (response.content or "").strip():
+            response.content = (
+                "I’ve handed that to a worker. You can keep talking to me while it runs."
+                if plan.queued_workers == 1
+                else f"I’ve queued {plan.queued_workers} workers. You can keep talking to me while they run."
+            )
     result.response = response
 
 

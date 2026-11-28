@@ -150,8 +150,8 @@ async def react_loop(
                             response,
                             plan.tool_defs,
                             user_message=user_message,
-                            repair_guard=repair_guard,
-                            repair_verify_guard=repair_verify_guard,
+                            repair_guard=None if plan.queued_workers else repair_guard,
+                            repair_verify_guard=None if plan.queued_workers else repair_verify_guard,
                             audit=audit_log,
                             result=answer,
                         )
