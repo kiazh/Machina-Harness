@@ -493,8 +493,10 @@ final class NotchModel: ObservableObject {
         defer { waitingToSend = false }
         let requestId = status?.idempotentPrompts == true ? UUID() : nil
         for attempt in 0...10 {
-            let checkpoint = try await gateway.history(sessionId: sessionId, limit: 1).first
             do {
+                let checkpoint = requestId == nil
+                    ? try await gateway.history(sessionId: sessionId, limit: 1).first
+                    : nil
                 return (try await gateway.prompt(
                     sessionId: sessionId, text: text, image: image, screenText: screenText,
                     clientRequestId: requestId
@@ -508,12 +510,23 @@ final class NotchModel: ObservableObject {
                 }
                 if attempt == 10 { throw GatewayError.turnBusy }
                 try await Task.sleep(for: .seconds(1))
-            } catch let error as URLError where requestId != nil && attempt < 3
-                && [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code) {
+            } catch where requestId != nil && attempt < 3 && isTemporaryGatewayFailure(error) {
                 try await Task.sleep(for: .milliseconds(350 * (attempt + 1)))
             }
         }
         throw GatewayError.turnBusy
+    }
+
+    private func isTemporaryGatewayFailure(_ error: Error) -> Bool {
+        switch error {
+        case GatewayError.http(502), GatewayError.http(503), GatewayError.http(504):
+            return true
+        case let network as URLError:
+            return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet]
+                .contains(network.code)
+        default:
+            return false
+        }
     }
 
     private func requestErrorText(_ error: Error, fallback: String = "Resident request failed") -> String {
@@ -524,7 +537,7 @@ final class NotchModel: ObservableObject {
             return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
         case GatewayError.noToken, GatewayError.http(401), GatewayError.http(403):
             return "Machina needs valid local access. Reconnect Maki before sending another message."
-        case is URLError:
+        case _ where isTemporaryGatewayFailure(error):
             return "I lost the connection to Machina. I’ll try to reconnect."
         case is ScreenCaptureError:
             return error.localizedDescription
@@ -536,7 +549,14 @@ final class NotchModel: ObservableObject {
     private func receiveReply(sessionId: String, receipt: ResidentPromptResult, after checkpoint: ResidentHistoryEntry?) async throws -> ResidentHistoryEntry {
         for _ in 0..<90 {
             try await Task.sleep(for: .seconds(1))
-            let entries = try await gateway.history(sessionId: sessionId)
+            let entries: [ResidentHistoryEntry]
+            do {
+                entries = try await gateway.history(sessionId: sessionId)
+            } catch where isTemporaryGatewayFailure(error) {
+                // The server already accepted the message. Wait for its reply
+                // through a short outage without submitting the message again.
+                continue
+            }
             guard status?.sessionId == sessionId else { throw GatewayError.rpc("Maki’s session changed.") }
             let newer: ArraySlice<ResidentHistoryEntry>
             if receipt.correlatedHistory == true {

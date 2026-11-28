@@ -484,6 +484,7 @@ struct GatewayClient {
         status = http.statusCode
         stage = "HTTP"
         if method == "resident.prompt", http.statusCode == 409 { throw GatewayError.turnBusy }
+        if (502...504).contains(http.statusCode) { throw GatewayError.http(http.statusCode) }
         guard (200..<300).contains(http.statusCode) else {
             if let reason = try? JSONDecoder().decode(HTTPFailure.self, from: data) {
                 throw GatewayError.rpc(reason.detail)
