@@ -10,8 +10,8 @@ enum ScreenRequest: Equatable {
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!? "))
-        // Match whole requests so discussion, quotations and negated
-        // instructions do not cause a screen capture.
+        // Require an explicit capture request even when it includes a
+        // follow-up question. Discussion, quotes and negation are inert.
         let command = words.replacingOccurrences(
             of: #"^(?:(?:hey )?maki[:,]? )?(?:please )?(?:(?:can|could|would) you )?(?:please )?"#,
             with: "", options: .regularExpression
@@ -19,11 +19,14 @@ enum ScreenRequest: Equatable {
             of: #"(?: right now| now| for me| please)+$"#,
             with: "", options: .regularExpression
         )
-        switch command {
+        let request = command.range(of: " and tell me ").map { String(command[..<$0.lowerBound]) }
+            ?? command
+        switch request {
         case "read my screen", "read the screen", "read screen text", "read text on my screen",
              "read the text on my screen", "read the text from my screen":
             return .readText
-        case "look at my screen", "look at the screen", "see my screen", "describe my screen",
+        case "look at my screen", "look at the screen", "take a look at my screen", "see my screen",
+             "describe my screen",
              "what's on my screen", "what is on my screen", "what do you see on my screen",
              "what can you see on my screen":
             return .describe
