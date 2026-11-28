@@ -50,6 +50,8 @@ final class NotchModel: ObservableObject {
         let id = UUID()
         let text: String
         let fromUser: Bool
+        var historyID: String? = nil
+        var turnID: String? = nil
     }
 
     struct ActivityItem: Identifiable {
@@ -68,6 +70,7 @@ final class NotchModel: ObservableObject {
     }
 
     private let gateway: GatewayClient
+    private let outbox: ResidentOutbox
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
     private var refreshing = false
@@ -82,8 +85,12 @@ final class NotchModel: ObservableObject {
     private var restoredConversationFor: String?
     private static let isoFormatter = ISO8601DateFormatter()
 
-    init(gateway: GatewayClient = GatewayClient()) {
+    init(gateway: GatewayClient = GatewayClient(), outboxDirectory: URL? = nil) {
         self.gateway = gateway
+        let installed = gateway.baseURL == GatewayClient().baseURL ? ResidentOutbox.installedDirectory() : nil
+        self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
+        queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
+        queuedMessageCount = queuedMessages.count
     }
 
     // MARK: - Polling
@@ -396,18 +403,18 @@ final class NotchModel: ObservableObject {
     @Published private(set) var waitingToSend = false
     @Published private(set) var queuedMessageCount = 0
     private struct QueuedMessage {
-        let sessionId: String
-        let text: String
-        let spoken: Bool
+        let entry: ResidentOutbox.Entry
+        let durable: Bool
         let onReply: ((String) -> Void)?
     }
     private var queuedMessages: [QueuedMessage] = []
+    private var nextQueueAttempt = Date.distantPast
 
     func send(spoken: Bool = false, dictation: String? = nil, onReply: ((String) -> Void)? = nil) {
         let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let screenRequest = ScreenRequest.classify(text)
-        if busy {
+        if busy || !queuedMessages.isEmpty {
             if screenRequest != nil {
                 // The screen can change while another turn runs. Keep the
                 // request as a draft until the operator can send it explicitly.
@@ -417,13 +424,22 @@ final class NotchModel: ObservableObject {
                 onReply?(message)
                 return
             }
-            guard queuedMessages.count < 12, let sessionId = status?.sessionId else {
+            guard queuedMessages.count < ResidentOutbox.limit, let sessionId = status?.sessionId else {
                 if dictation != nil { keepUnsentDictation(text) }
                 return
             }
-            queuedMessages.append(QueuedMessage(sessionId: sessionId, text: text, spoken: spoken, onReply: onReply))
+            let entry = ResidentOutbox.Entry(
+                id: UUID(), sessionId: sessionId, text: text, spoken: spoken, queuedAt: Date()
+            )
+            let durable = status?.idempotentPrompts == true
+            if durable {
+                do { try outbox.save(entry) }
+                catch { recordActivity(.system, "This follow-up is queued for the current run only.") }
+            }
+            queuedMessages.append(QueuedMessage(entry: entry, durable: durable, onReply: onReply))
             queuedMessageCount = queuedMessages.count
             if dictation == nil { draft = "" }
+            sendNextQueuedMessage()
             return
         }
         if let request = screenRequest {
@@ -445,6 +461,13 @@ final class NotchModel: ObservableObject {
         }
 
         if dictation == nil { draft = "" }
+        sendPlainText(text, sessionId: sessionId, spoken: spoken, fromSeparateDraft: dictation != nil, onReply: onReply)
+    }
+
+    private func sendPlainText(
+        _ text: String, sessionId: String, spoken: Bool, fromSeparateDraft: Bool,
+        queued: QueuedMessage? = nil, onReply: ((String) -> Void)?
+    ) {
         let started = Date()
         turnStartedAt = started
         busy = true
@@ -452,10 +475,18 @@ final class NotchModel: ObservableObject {
         Task { @MainActor in
             var completed = false
             var submitted = false
+            defer { finishTurn(startedAt: started, completed: completed) }
             do {
-                let (receipt, checkpoint) = try await submitResident(sessionId: sessionId, text: text)
+                let queuedID = queued?.durable == true ? queued?.entry.id : nil
+                let (receipt, checkpoint) = try await submitResident(
+                    sessionId: sessionId, text: text, queuedID: queuedID
+                )
                 submitted = true
-                messages.append(ChatLine(text: text, fromUser: true))
+                if let queued { removeQueuedMessage(queued) }
+                guard status?.sessionId == sessionId else { return }
+                if !messages.contains(where: { $0.turnID == receipt.turnId }) {
+                    messages.append(ChatLine(text: text, fromUser: true))
+                }
                 recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
                 SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
                 let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
@@ -463,7 +494,14 @@ final class NotchModel: ObservableObject {
                 completed = reply.failed != true
             } catch {
                 if !submitted {
-                    if dictation != nil { keepUnsentDictation(text) }
+                    if let queued {
+                        if queued.durable && isTemporaryGatewayFailure(error) {
+                            nextQueueAttempt = Date().addingTimeInterval(5)
+                            return
+                        }
+                        removeQueuedMessage(queued)
+                    }
+                    if fromSeparateDraft { keepUnsentDictation(text) }
                     else if draft.isEmpty { draft = text }
                 }
                 let message = requestErrorText(error)
@@ -473,7 +511,6 @@ final class NotchModel: ObservableObject {
                 recordActivity(.system, "Turn failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
             }
-            finishTurn(startedAt: started, completed: completed)
         }
     }
 
@@ -542,10 +579,12 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    private func submitResident(sessionId: String, text: String, image: Data? = nil, screenText: String? = nil) async throws
+    private func submitResident(
+        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil, queuedID: UUID? = nil
+    ) async throws
         -> (ResidentPromptResult, ResidentHistoryEntry?) {
         defer { waitingToSend = false }
-        let requestId = status?.idempotentPrompts == true ? UUID() : nil
+        let requestId = queuedID ?? (status?.idempotentPrompts == true ? UUID() : nil)
         for attempt in 0...10 {
             do {
                 let checkpoint = requestId == nil
@@ -629,7 +668,11 @@ final class NotchModel: ObservableObject {
                 newer = entries[...]
             }
             guard let reply = newer.first(where: receipt.matchesReply) else { continue }
-            messages.append(ChatLine(text: reply.content, fromUser: false))
+            if !messages.contains(where: { $0.historyID == reply.id }) {
+                messages.append(ChatLine(
+                    text: reply.content, fromUser: false, historyID: reply.id, turnID: reply.turnId
+                ))
+            }
             SoundPlayer.shared.play(reply.failed == true ? .boop : .reply)
             return reply
         }
@@ -665,24 +708,47 @@ final class NotchModel: ObservableObject {
         restoredConversationFor = sessionId
         messages = entries.reversed().compactMap { entry in
             guard ["user", "assistant"].contains(entry.role), !entry.content.isEmpty else { return nil }
-            return ChatLine(text: entry.content, fromUser: entry.role == "user")
+            return ChatLine(
+                text: entry.content, fromUser: entry.role == "user", historyID: entry.id, turnID: entry.turnId
+            )
         }
-        let stale = queuedMessages.filter { $0.sessionId != sessionId }
-        guard !stale.isEmpty else { return }
-        queuedMessages.removeAll { $0.sessionId != sessionId }
+        holdQueuedMessages(
+            queuedMessages.filter { $0.entry.sessionId != sessionId },
+            notice: "Maki’s session changed. Your queued messages are saved as a draft."
+        )
+    }
+
+    private func removeQueuedMessage(_ message: QueuedMessage) {
+        queuedMessages.removeAll { $0.entry.id == message.entry.id }
         queuedMessageCount = queuedMessages.count
-        draft = ([draft] + stale.map(\.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let notice = "Maki’s session changed. Your queued messages are saved as a draft."
+        guard message.durable else { return }
+        do { try outbox.remove(message.entry.id) }
+        catch { recordActivity(.system, "Could not clean up a local queued message.") }
+    }
+
+    private func holdQueuedMessages(_ items: [QueuedMessage], notice: String) {
+        guard !items.isEmpty else { return }
+        draft = ([draft] + items.map(\.entry.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
         messages.append(ChatLine(text: notice, fromUser: false))
-        for item in stale { item.onReply?(notice) }
+        for item in items {
+            removeQueuedMessage(item)
+            item.onReply?(notice)
+        }
     }
 
     private func sendNextQueuedMessage() {
-        guard !busy, connection == "live", let first = queuedMessages.first,
-              first.sessionId == status?.sessionId else { return }
-        let next = queuedMessages.removeFirst()
-        queuedMessageCount = queuedMessages.count
-        send(spoken: next.spoken, dictation: next.text, onReply: next.onReply)
+        let now = Date()
+        guard !busy, connection == "live", now >= nextQueueAttempt else { return }
+        holdQueuedMessages(
+            queuedMessages.filter { !$0.entry.canReplay(at: now) || ScreenRequest.classify($0.entry.text) != nil },
+            notice: "I kept an older or screen-related follow-up as a draft for you to review."
+        )
+        guard let next = queuedMessages.first, next.entry.sessionId == status?.sessionId,
+              !next.durable || status?.idempotentPrompts == true else { return }
+        sendPlainText(
+            next.entry.text, sessionId: next.entry.sessionId, spoken: next.entry.spoken,
+            fromSeparateDraft: true, queued: next, onReply: next.onReply
+        )
     }
 
     func pet(playSound: Bool = true) {
