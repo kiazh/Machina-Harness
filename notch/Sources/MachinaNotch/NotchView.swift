@@ -538,7 +538,7 @@ struct NotchView: View {
             return "Hold the mic to talk, or press Stop"
         }
         if model.connection != "live" {
-            return "Resident offline"
+            return model.connectionDetail ?? "Connecting to Machina…"
         }
         if let last = agent.lastTurn {
             return "Standing by · last turn \(NotchModel.durationLabel(last))"
@@ -1284,14 +1284,11 @@ struct NotchView: View {
                 .font(.system(size: 9.5, design: .rounded))
                 .foregroundStyle(Ink.tertiary)
             if model.connection != "live" {
-                Button("Start") {
-                    GatewayLauncher.shared.ensureRunning()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.refresh() }
-                }
+                Button("Reconnect") { model.reconnect() }
                 .buttonStyle(.plain)
                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(Ink.secondary)
-                .accessibilityLabel("Start the gateway")
+                .accessibilityLabel("Reconnect to Machina")
             }
             Spacer()
             Text("esc close")

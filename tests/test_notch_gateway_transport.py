@@ -53,6 +53,10 @@ struct GatewayFixture {
                 preconditionFailure("The gateway unexpectedly accepted \\(method)")
             } catch GatewayError.http(let status) {
                 precondition(status == expected)
+                if status == 401 {
+                    precondition(GatewayError.connectionDetail(for: GatewayError.http(status))
+                        == "Machina couldn’t verify local access.")
+                }
             }
         }
     }

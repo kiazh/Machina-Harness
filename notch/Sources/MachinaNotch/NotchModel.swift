@@ -26,6 +26,7 @@ final class NotchModel: ObservableObject {
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
     @Published var connection = "connecting"
+    @Published private(set) var connectionDetail: String?
     @Published var draft = ""
     @Published var busy = false
     @Published var muted = SoundPlayer.shared.muted
@@ -113,6 +114,11 @@ final class NotchModel: ObservableObject {
         }
         sendContext()
         refreshGoals()
+    }
+
+    func reconnect() {
+        if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.ensureRunning() }
+        refresh()
     }
 
     func stop() {
@@ -337,6 +343,7 @@ final class NotchModel: ObservableObject {
                     return !self.expanded && !self.listening && !self.busy
                 }
                 self.approvals = approvals
+                if self.connectionDetail != nil { self.connectionDetail = nil }
                 self.connection = "live"
                 if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.didConnect() }
                 if listening {
@@ -379,6 +386,8 @@ final class NotchModel: ObservableObject {
                 }
                 self.sendNextQueuedMessage()
             } catch {
+                let detail = GatewayError.connectionDetail(for: error)
+                if self.connectionDetail != detail { self.connectionDetail = detail }
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
                 self.mascot = .sleeping

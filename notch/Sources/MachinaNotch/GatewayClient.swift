@@ -434,6 +434,25 @@ enum GatewayError: LocalizedError {
     case turnBusy
     case waitingForApproval
 
+    static func connectionDetail(for error: Error) -> String {
+        switch error {
+        case GatewayError.noToken:
+            return "Machina is setting up local access."
+        case GatewayError.http(401), GatewayError.http(403):
+            return "Machina couldn’t verify local access."
+        case GatewayError.http(502), GatewayError.http(503), GatewayError.http(504):
+            return "Machina’s gateway is still getting ready."
+        case GatewayError.nonlocalEndpoint:
+            return "Maki connects to the local Machina gateway."
+        case GatewayError.invalidResponse, is DecodingError:
+            return "Machina’s gateway returned an unexpected response."
+        case is URLError:
+            return "Waiting for the local Machina service."
+        default:
+            return "Couldn’t connect to Machina."
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .noToken: return "No MACHINA_API_KEY or ~/.machina/notch.token"
