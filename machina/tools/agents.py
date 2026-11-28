@@ -233,8 +233,9 @@ async def delegate(
         if resident_background:
             from machina.resident.runtime import turn_images
 
-            if images := turn_images.get():
-                _contract_kwargs["images"] = images
+            captured = turn_images.get()
+            if captured is not None and captured[0] == parent_session_id:
+                _contract_kwargs["images"] = captured[1]
         operation = asyncio.create_task(
             orchestrator.delegate(
                 agent,

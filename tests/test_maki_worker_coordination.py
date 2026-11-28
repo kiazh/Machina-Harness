@@ -22,6 +22,7 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
     from machina.permissions import store as permissions
     from machina.permissions.broker import PermissionBroker
     from machina.permissions.policy import build_request
+    from machina.resident.runtime import turn_images
 
     database = disposable_postgres
     monkeypatch.setattr(TurnLifecycle, "schedule_auto_compact", lambda *_args: None)
@@ -49,6 +50,8 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
         worker,
     )
     delegated = []
+    observed_images = []
+    image = {"mediaType": "image/gif", "data": "R0lGODlhAQABAIAAAAUEBA==", "name": "fixture.gif"}
     broker = PermissionBroker()
     request = build_request(
         operation="process.exec",
@@ -68,6 +71,7 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
         agent_id = "harness"
 
         async def run_stream(self, _session, _text, **_kwargs):
+            observed_images.append(turn_images.get())
             if not delegated:
                 delegated.append(asyncio.create_task(await_review()))
                 async with asyncio.timeout(2):
@@ -79,11 +83,15 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
     gateway.db_ready = True
     try:
         for text in ("Start the fixture", "Are you still there?"):
-            await gateway.call("resident.prompt", {"text": text})
+            params = {"text": text}
+            if not delegated:
+                params["images"] = [image]
+            await gateway.call("resident.prompt", params)
             async with asyncio.timeout(5):
                 while gateway.turn_running(parent):
                     await asyncio.sleep(0.01)
             assert delegated and not delegated[0].done()
+        assert observed_images == [(parent, [image]), None]
         assert (await permissions.get_approval(request.request_id))["status"] == "pending"
         assert await gateway.call(
             "resident.approval.resolve",
@@ -141,6 +149,7 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
         monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
     from machina.core.agent_factory import parent_authority_var
     from machina.core.orchestrator import orchestrator
+    from machina.resident.runtime import turn_images
     from machina.tools import agents
 
     async def new_session():
@@ -154,10 +163,13 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
     release = asyncio.Event()
     finished = set()
     authorities = {}
+    images_received = {}
+    image = [{"mediaType": "image/gif", "data": "R0lGODlhAQABAIAAAAUEBA==", "name": "fixture.gif"}]
 
     async def worker(name, task, *, on_started, authority, **_kwargs):
         child = uuid.uuid4()
         authorities[task] = authority
+        images_received[task] = _kwargs.get("images")
         on_started(child)
         started.put_nowait(child)
         await release.wait()
@@ -183,6 +195,7 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
             agents.current_session_id.reset(session_token)
 
     ordinary = asyncio.create_task(delegate_as(harness, "regular task"))
+    image_token = turn_images.set((resident, image))
     try:
         receipts = await asyncio.wait_for(
             asyncio.gather(
@@ -198,9 +211,13 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
         assert not ordinary.done()
         assert authorities["connected account task"]["tools"] == ["mcp_call"]
         assert authorities["regular task"] is None
+        assert images_received["first task"] == image
+        assert images_received["connected account task"] == image
+        assert images_received["regular task"] is None
         with pytest.raises(agents.ToolError, match="Maki"):
             await delegate_as(harness, "restricted task", connector_only=True)
     finally:
+        turn_images.reset(image_token)
         release.set()
         await asyncio.wait_for(ordinary, 5)
     assert ordinary.result().delegation_status == "complete"

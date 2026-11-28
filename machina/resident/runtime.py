@@ -52,7 +52,7 @@ COORDINATOR_POLICY = (
     "resident_project_direct under the operator's project grant. Review exact pending "
     "actions before applying an approval grant. Relay decisions outside your grant."
 )
-turn_images: ContextVar[list[dict[str, str]] | None] = ContextVar(
+turn_images: ContextVar[tuple[uuid.UUID, list[dict[str, str]]] | None] = ContextVar(
     "resident_turn_images", default=None
 )
 turn_gateway: ContextVar[Any | None] = ContextVar("resident_turn_gateway", default=None)

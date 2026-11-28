@@ -89,3 +89,20 @@ async def test_model_inventory_is_read_only_serializable(monkeypatch) -> None:
     payload = await routing_feature.model_inventory(None, {})
 
     assert payload == {"inventory": {"profiles": [], "providers": {}}}
+
+
+@pytest.mark.asyncio
+async def test_native_turn_passes_live_gateway_route_as_a_default(monkeypatch):
+    from machina.gateway.server import Gateway
+
+    calls = []
+
+    async def build(session, **kwargs):
+        calls.append((session, kwargs))
+        return "built"
+
+    monkeypatch.setattr("machina.core.agent_factory.build_agent_for_session", build)
+    gateway = SimpleNamespace(provider="deepseek", model="live-default")
+    session = SimpleNamespace(provider="openrouter", model="pinned")
+    assert await Gateway._build_native_agent(gateway, session) == "built"
+    assert calls == [(session, {"default_provider": "deepseek", "default_model": "live-default"})]

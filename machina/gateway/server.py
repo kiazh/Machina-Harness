@@ -751,6 +751,13 @@ class Gateway:
             raise RpcError(INVALID_PARAMS, "model must be a non-empty string")
         self.model = value.strip()
 
+    async def _build_native_agent(self, session: Any) -> Any:
+        from machina.core.agent_factory import build_agent_for_session
+
+        return await build_agent_for_session(
+            session, default_provider=self.provider, default_model=self.model
+        )
+
     # ─── methods ────────────────────────────────────────────────────────────
     async def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         version = params.get("protocolVersion", 1)
@@ -1673,9 +1680,15 @@ class Gateway:
         # this transport's loss event so readers here and the renewal primitive
         # share ONE signal; on_lost cancels owned work via _TurnHooks.
         lifecycle.start(ownership_lost=_ownership_lost)
-        from machina.resident.runtime import record_turn_reply, reply_receipt, turn_gateway
+        from machina.resident.runtime import (
+            record_turn_reply,
+            reply_receipt,
+            turn_gateway,
+            turn_images,
+        )
 
         gateway_token = turn_gateway.set(self)
+        images_token = turn_images.set((session_id, images) if images else None)
         resident_result = reply_receipt(session_id)
         try:
             turn_scope_token = None
@@ -1700,19 +1713,9 @@ class Gateway:
                     _trace_set_attrs(turn_id, agent_id=getattr(session, "agent_id", ""))
                 except Exception:
                     pass
-                try:
-                    from machina.core.agent_factory import build_agent_for_session
-                except Exception:
-                    # Fail closed (Pattern C/5.4): no silent fallback to a weaker
-                    # global factory. Surface the error; the turn cannot run.
-                    logger.exception("Agent factory unavailable")
-                    # W1: terminal is emitted once by the outer finally, after
-                    # renewal join + claim release.
-                    emit("error", message="agent factory unavailable; turn aborted")
-                    return
                 self._record_stage(turn_id, "building_agent", session_id=sid)
                 if self._agent_factory is _default_agent_factory:
-                    agent = await lifecycle.prepare(session, builder=build_agent_for_session)
+                    agent = await lifecycle.prepare(session, builder=self._build_native_agent)
                 else:
                     # Explicit in-process dependency injection is trusted code,
                     # never a fallback after a default factory failure. Resolve
@@ -1914,6 +1917,7 @@ class Gateway:
             finally:
                 child_observer.reset(child_observer_token)
                 turn_gateway.reset(gateway_token)
+                turn_images.reset(images_token)
                 steering_inbox.reset(steering_token)
                 inbox.changed = None
                 question_broker.unbind(sid)
