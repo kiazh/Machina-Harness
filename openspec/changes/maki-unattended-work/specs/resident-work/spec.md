@@ -15,6 +15,12 @@ The heartbeat SHALL dispatch an explicitly activated goal through the existing M
 - **WHEN** the operator pauses or stops a running unattended commitment
 - **THEN** the heartbeat cancels the worker and keeps its recorded result or interruption
 
+#### Scenario: A scheduled commitment needs review
+
+- **WHEN** its worker waits for an operator decision longer than the compute allowance
+- **THEN** the decision remains available under the configured approval timeout
+- **AND** the worker resumes within its remaining compute allowance after approval
+
 ### Requirement: Opt-in survives a gateway restart
 
 The gateway SHALL restore resident heartbeat operation for a started and unpaused profile or for enabled and unpaused personal life.

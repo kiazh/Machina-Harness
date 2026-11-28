@@ -20,6 +20,8 @@ async def test_heartbeat_worker_waits_for_and_uses_operator_approval(
     monkeypatch.setattr("machina.db.connection.db", database)
     monkeypatch.setattr(store, "db", database)
     monkeypatch.setattr(daemon, "COMMITMENT_POLL_SECONDS", 0.02)
+    current_time = 0.0
+    monkeypatch.setattr(daemon, "monotonic", lambda: current_time)
     session = SimpleNamespace(
         id=await database.fetchval(
             "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
@@ -64,6 +66,10 @@ async def test_heartbeat_worker_waits_for_and_uses_operator_approval(
                 await asyncio.sleep(0.01)
             assert not completed.is_set()
             request_id = approvals[0]["request_id"]
+            current_time += daemon.COMMITMENT_TIMEOUT_SECONDS + 1
+            await asyncio.sleep(0.05)
+            assert not worker.done()
+            assert (await permissions.get_approval(request_id))["status"] == "pending"
             if approve:
                 assert await permissions.resolve_decision(request_id, "approved", "tui")
             else:

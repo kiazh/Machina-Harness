@@ -11,6 +11,7 @@ import asyncio
 import os
 import uuid
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 
 from machina.observability.instrumentation import log_event
@@ -142,7 +143,12 @@ class ResidentDaemon:
             "the result, and any remaining work. Use the permission broker."
         )
 
-        started: asyncio.Future[uuid.UUID] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        started: asyncio.Future[uuid.UUID] = loop.create_future()
+        compute_started = monotonic()
+        review_count = 0
+        review_started = 0.0
+        reviewed_seconds = 0.0
 
         def on_started(worker_id: uuid.UUID) -> None:
             if not started.done():
@@ -155,15 +161,22 @@ class ResidentDaemon:
             turn_id = uuid.uuid4().hex
 
             async def wait_for_operator(card: dict) -> str:
+                nonlocal review_count, review_started, reviewed_seconds
                 request_id = card["request_id"]
-                future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                future: asyncio.Future[str] = loop.create_future()
                 pending = getattr(self.gateway, "_pending_approvals", None)
                 entry = (future, turn_id, card.get("session_id"))
                 if pending is not None:
                     pending[request_id] = entry
+                if review_count == 0:
+                    review_started = monotonic()
+                review_count += 1
                 try:
                     return await _await_approval_decision(future, request_id)
                 finally:
+                    review_count -= 1
+                    if review_count == 0:
+                        reviewed_seconds += monotonic() - review_started
                     if pending is not None and pending.get(request_id) is entry:
                         pending.pop(request_id)
                     if not future.done():
@@ -184,30 +197,31 @@ class ResidentDaemon:
         worker = asyncio.create_task(run_worker(), name=f"maki-commitment-{goal['id']}")
         linked = False
         try:
-            async with asyncio.timeout(COMMITMENT_TIMEOUT_SECONDS):
-                while True:
-                    done, _ = await asyncio.wait({worker}, timeout=COMMITMENT_POLL_SECONDS)
-                    if started.done() and not linked:
-                        await store.link_heartbeat_worker(session.id, goal, started.result())
-                        linked = True
-                    if done:
-                        result = await worker
-                        log_event(
-                            "resident.commitment.finished",
-                            **fields,
-                            worker_id=getattr(result, "session_id", None),
-                            outcome=getattr(result, "status", "unknown"),
-                        )
-                        self.last_error = ""
-                        return
-                    if not await store.heartbeat_goal_current(session.id, goal):
-                        log_event(
-                            "resident.commitment.cancel_requested", **fields, reason="state_changed"
-                        )
-                        return
-        except TimeoutError:
-            self.last_error = "resident commitment timed out"
-            log_event("resident.commitment.timed_out", level="warning", **fields)
+            while True:
+                done, _ = await asyncio.wait({worker}, timeout=COMMITMENT_POLL_SECONDS)
+                if started.done() and not linked:
+                    await store.link_heartbeat_worker(session.id, goal, started.result())
+                    linked = True
+                if done:
+                    result = await worker
+                    log_event(
+                        "resident.commitment.finished",
+                        **fields,
+                        worker_id=getattr(result, "session_id", None),
+                        outcome=getattr(result, "status", "unknown"),
+                    )
+                    self.last_error = ""
+                    return
+                if not await store.heartbeat_goal_current(session.id, goal):
+                    log_event(
+                        "resident.commitment.cancel_requested", **fields, reason="state_changed"
+                    )
+                    return
+                checkpoint = review_started if review_count else monotonic()
+                if checkpoint - compute_started - reviewed_seconds >= COMMITMENT_TIMEOUT_SECONDS:
+                    self.last_error = "resident commitment timed out"
+                    log_event("resident.commitment.timed_out", level="warning", **fields)
+                    return
         except asyncio.CancelledError:
             log_event("resident.commitment.cancel_requested", **fields, reason="heartbeat_stopped")
             raise
