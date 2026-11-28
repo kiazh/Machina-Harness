@@ -333,7 +333,8 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             return None
         await conn.execute(
             """
-            UPDATE resident_life_runs SET status='interrupted', finished_at=$2
+            UPDATE resident_life_runs SET status='interrupted', finished_at=$2,
+                reserved_bytes=CASE WHEN may_have_dispatched THEN reserved_bytes ELSE 0 END
             WHERE profile_key=$1 AND status='running' AND expires_at <= $2
             """,
             PROFILE,
@@ -346,9 +347,11 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
         day = now.astimezone(UTC).date()
         spent = await conn.fetchrow(
             """
-            SELECT COALESCE(sum(COALESCE(meter.tokens,r.reserved_tokens))
+            SELECT COALESCE(sum(COALESCE(meter.tokens,
+                           CASE WHEN r.may_have_dispatched THEN r.reserved_tokens ELSE 0 END))
                        FILTER (WHERE r.budget_day=$2),0) AS tokens,
-                   COALESCE(sum(COALESCE(meter.cost,r.reserved_cost_micros))
+                   COALESCE(sum(COALESCE(meter.cost,
+                           CASE WHEN r.may_have_dispatched THEN r.reserved_cost_micros ELSE 0 END))
                        FILTER (WHERE r.budget_day=$2),0) AS cost,
                    COALESCE(sum(r.reserved_bytes),0) AS bytes
             FROM resident_life_runs r
@@ -395,8 +398,8 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             """
             INSERT INTO resident_life_runs
                 (id,profile_key,status,budget_day,reserved_tokens,reserved_cost_micros,
-                 reserved_bytes,started_at,expires_at)
-            VALUES ($1,$2,'running',$3,$4,$5,$6,$7,$8)
+                 reserved_bytes,started_at,expires_at,may_have_dispatched)
+            VALUES ($1,$2,'running',$3,$4,$5,$6,$7,$8,FALSE)
             """,
             run_id,
             PROFILE,
@@ -797,6 +800,15 @@ async def _think(
 ) -> str:
     from machina.core.background_tasks import await_joined
     from machina.core.usage import usage_store
+
+    # Only a reservation that crossed this fence may have spent model budget.
+    # Commit the marker before the provider can take an external action.
+    async with db.acquire() as conn, conn.transaction():
+        if not await _allowed(conn, run, session_id, owner, lock=True):
+            raise PermissionError("personal activity interrupted before inference")
+        await conn.execute(
+            "UPDATE resident_life_runs SET may_have_dispatched=TRUE WHERE id=$1", run
+        )
 
     # This is a bounded artifact proposal. On the inherited DeepSeek route,
     # default thinking can spend the entire output allowance before JSON ends.

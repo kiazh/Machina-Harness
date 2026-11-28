@@ -193,6 +193,7 @@ CREATE TABLE IF NOT EXISTS resident_life_runs (
     finished_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_resident_life_runs_day ON resident_life_runs(profile_key, budget_day);
+ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS may_have_dispatched BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_resident_life_one_run
     ON resident_life_runs(profile_key) WHERE status = 'running';
 

@@ -257,7 +257,7 @@ async def test_short_cycles_can_use_two_intervals_on_the_default_daily_budget(
     living_resident,
     monkeypatch,
 ):
-    _, session, replies, calls = living_resident
+    database, session, replies, calls = living_resident
     start = life._clock()
     replies.extend(
         [
@@ -274,6 +274,7 @@ async def test_short_cycles_can_use_two_intervals_on_the_default_daily_budget(
     monkeypatch.setattr(life, "_clock", lambda: start + timedelta(hours=5))
     assert await life.cycle(session)
     assert len(calls) == 2
+    assert await database.fetchval("SELECT bool_and(may_have_dispatched) FROM resident_life_runs")
 
 
 @pytest.mark.asyncio
@@ -524,13 +525,40 @@ async def test_resident_life_reuses_verified_unused_reservations(
         now + timedelta(seconds=2),
     )
     await database.execute(
-        "UPDATE resident_life_runs SET status='failed', finished_at=$2 WHERE id=$1",
+        """UPDATE resident_life_runs SET status='failed', finished_at=$2, may_have_dispatched=TRUE
+           WHERE id=$1""",
         run,
         now + timedelta(seconds=3),
     )
     next_cycle = now + timedelta(hours=5)
     monkeypatch.setattr(life, "_clock", lambda: next_cycle)
     assert bool(await life._admit(session.id, next_cycle, 7_000, 20_000)) is admitted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("may_have_dispatched", [False, True])
+async def test_expired_life_cycle_releases_only_unused_reservations(
+    living_resident, may_have_dispatched
+):
+    database, session, _, _ = living_resident
+    now = life._clock().replace(hour=8, minute=0, second=0, microsecond=0)
+    await database.execute("UPDATE resident_life SET next_at=$1", now)
+    reserved = await life._admit(session.id, now, 10_000, 40_000)
+    assert reserved
+    if may_have_dispatched:
+        await database.execute(
+            """ALTER TABLE resident_life_runs DROP COLUMN may_have_dispatched;
+               UPDATE schema_meta SET value='2026-11-28.3' WHERE key='runtime_schema_version';"""
+        )
+        await database.initialize_runtime_schema()
+
+    recovered = await life._admit(session.id, now + timedelta(hours=5), 7_000, 20_000)
+    assert bool(recovered) is not may_have_dispatched
+    previous = await database.fetchrow(
+        "SELECT status,reserved_bytes FROM resident_life_runs WHERE id=$1", reserved
+    )
+    assert previous["status"] == "interrupted"
+    assert previous["reserved_bytes"] == (life.ARTIFACT_LIMIT if may_have_dispatched else 0)
 
 
 @pytest.mark.asyncio
