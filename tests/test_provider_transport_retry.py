@@ -370,6 +370,43 @@ async def test_direct_stream_retries_before_the_first_event(monkeypatch) -> None
     assert events[0].content == "hello"
 
 
+async def test_direct_stream_retries_a_truncated_stream_before_output(monkeypatch) -> None:
+    calls = _patch_stream(monkeypatch, [_SSEResponse([]), _SSEResponse(_HELLO_STREAM)])
+    provider = _provider()
+    try:
+        events = [
+            event async for event in provider.stream_complete([{"role": "user", "content": "hi"}])
+        ]
+    finally:
+        await provider.close()
+
+    assert len(calls) == 2
+    assert [event.type for event in events] == ["text", "done"]
+    assert events[0].content == "hello"
+
+
+async def test_direct_stream_does_not_retry_a_truncated_stream_after_output(monkeypatch) -> None:
+    calls = _patch_stream(
+        monkeypatch,
+        [
+            _SSEResponse(['data: {"choices":[{"delta":{"content":"partial"}}]}']),
+            _SSEResponse(_HELLO_STREAM),
+        ],
+    )
+    provider = _provider()
+    try:
+        stream = provider.stream_complete([{"role": "user", "content": "hi"}])
+        first = await anext(stream)
+        assert first.content == "partial"
+        with pytest.raises(transport.TruncatedStreamError):
+            await anext(stream)
+        await stream.aclose()
+    finally:
+        await provider.close()
+
+    assert len(calls) == 1
+
+
 async def test_direct_stream_does_not_retry_after_the_first_event(monkeypatch) -> None:
     calls = _patch_stream(
         monkeypatch,

@@ -42,6 +42,15 @@ _TRANSPORT_BASE_DELAY = 0.5  # seconds; doubles each attempt, then jittered
 _TRANSPORT_MAX_DELAY = 4.0
 
 
+class TruncatedStreamError(ProviderError):
+    """A stream ended cleanly without a terminal frame or finish_reason.
+
+    Kept as a distinct type so the caller can retry only when nothing has
+    been emitted yet; a truncated stream after visible output must stay fatal
+    rather than duplicate the partial answer.
+    """
+
+
 def _is_free_model(model: str) -> bool:
     m = (model or "").lower()
     return m == "openrouter/free" or m.endswith((":free", "/free"))
@@ -324,7 +333,7 @@ def _truncated_stream_error(provider: str, model: str) -> ProviderError:
     A clean EOF is not a completion: reporting ``done`` for a truncated
     stream would persist partial content as a successful turn.
     """
-    return ProviderError(
+    return TruncatedStreamError(
         f"{provider} stream ended without a terminal frame ([DONE] or finish_reason) for {model}"
     )
 

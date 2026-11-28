@@ -32,6 +32,7 @@ from machina.core.provider.streaming import (
 from machina.core.provider.transport import (
     _MAX_TRANSPORT_RETRIES,
     ReservationSettlement,
+    TruncatedStreamError,
     _is_retryable_transport_error,
     _post_with_retry,
     _stream_with_retry,
@@ -307,17 +308,21 @@ class DirectProvider(LLMProvider, RateLimitBinding):
                     # keepalive connection: retry from scratch on a fresh socket.
                     # httpcore closes the failed connection, so the next open
                     # cannot reuse it. Anything after output is never replayed.
+                    truncated = isinstance(exc, TruncatedStreamError)
                     if (
                         emitted
                         or transport_attempt >= _MAX_TRANSPORT_RETRIES
-                        or not _is_retryable_transport_error(exc)
+                        or not (truncated or _is_retryable_transport_error(exc))
                     ):
                         raise
                     delay = _transport_retry_delay(transport_attempt)
                     transport_attempt += 1
                     logger.warning(
-                        "transient stream transport error (%s, provider=%s, model=%s), "
-                        "retrying from scratch in %.1fs (attempt %d/%d).",
+                        "%s (%s, provider=%s, model=%s), retrying from scratch in "
+                        "%.1fs (attempt %d/%d).",
+                        "truncated stream before output"
+                        if truncated
+                        else "transient stream transport error",
                         type(exc).__name__,
                         self.spec.name,
                         state.resolved_model,
