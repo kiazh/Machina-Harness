@@ -22,6 +22,10 @@ def action_for_tool(name: str, args: dict) -> dict:
         from machina.core.runtime import runtime_services
 
         return call_spec(runtime_services.get_connector_service(), args)
+    if name == "web_form_submit":
+        from machina.tools.web_form import submit_spec
+
+        return submit_spec(args)
     if name in ("mcp_list", "mcp_describe", "mcp_receipt_status"):
         return {"operation": "context.read", "targets": []}
     if name == "mcp_connect":
@@ -106,7 +110,7 @@ def action_for_tool(name: str, args: dict) -> dict:
         return {"operation": "file.read", "targets": [str(args.get("path", ""))]}
     if name == "search_documents":
         return {"operation": "context.read", "targets": []}
-    if name in ("web_search", "web_extract", "web_research", "web_crawl"):
+    if name in ("web_search", "web_extract", "web_research", "web_crawl", "web_form_inspect"):
         return {
             "operation": "network.fetch",
             # FM3-F4: the full URL/query is bound and digested; the card

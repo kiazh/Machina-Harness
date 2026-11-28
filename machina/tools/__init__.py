@@ -36,6 +36,7 @@ _TOOL_MODULES = (
     "skills",  # skill discovery and reading
     "terminal",  # terminal
     "web_crawl",  # bounded multi-page crawl into session RAG
+    "web_form",  # inspect and review static public form submissions
     "web_research",  # session-scoped public web research
     "tool_loader",  # on-demand schemas for the rest of the registry
 )

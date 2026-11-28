@@ -253,7 +253,7 @@ async def mcp_describe(name: str) -> str:
 
 @registry.register(
     description=(
-        "Check a previous MCP action's receipt key within this session family. "
+        "Check a previous connector or public-form receipt key within this session family. "
         "This never contacts the connector or resends the action. If advised to "
         "verify in service, use the connector's own history before making any new submission."
     ),

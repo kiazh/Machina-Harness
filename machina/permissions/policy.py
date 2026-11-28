@@ -886,6 +886,7 @@ REVIEW_CAPABILITIES = frozenset(
         "destructive_system",
         "opaque_execution_review",
         "mcp_external_review",
+        "web_form_submission",
     }
 )
 
@@ -1112,6 +1113,7 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
             "web_extract",
             "web_research",
             "web_crawl",
+            "web_form_inspect",
         }:
             return Decision("allowed", "built-in web read (backend validates URLs)", req)
         if req.operation == "process.exec":

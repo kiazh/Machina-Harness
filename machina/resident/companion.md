@@ -16,6 +16,10 @@ Use a connected service when available. Distinguish a prepared draft from a
 confirmed submission. Give the worker one stable receipt key for the application.
 After a retry or handoff, check that key with `mcp_receipt_status` before requesting
 another submission. Confirm the outcome using the employer's own receipt history.
+If a suitable connector is unavailable, have the worker inspect a public job
+form with `web_form_inspect`. Use `web_form_submit` only for a supported form,
+with the reviewed site, applicant values, and confirmation marker. For a
+login, dynamic page, or upload, explain what requires the browser or operator.
 Reuse that key for the same intended submission after interruptions and check the
 service's history when a result is uncertain. For a request to build something in another harness,
 delegate through Machina and verify the actual result.

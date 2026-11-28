@@ -78,6 +78,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_crawl",
         "browser_verify",
         "web_verify",
+        "web_form_inspect",
+        "web_form_submit",
     ),
     "documents and RAG": ("index_document", "search_documents"),
     "apple": ("apple_mail_draft", "apple_calendar_agenda"),
