@@ -181,6 +181,7 @@ struct ResidentHistoryEntry: Decodable {
     let id: String
     let role: String
     let content: String
+    let failed: Bool?
 }
 
 private struct ResidentHistoryPayload: Decodable {

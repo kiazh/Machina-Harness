@@ -443,6 +443,46 @@ async def test_resident_life_reuses_verified_unused_reservations(
     assert bool(await life._admit(session.id, next_cycle, 7_000, 20_000)) is admitted
 
 
+@pytest.mark.asyncio
+async def test_resident_provider_failure_is_visible_to_the_notch(
+    living_resident, monkeypatch
+):
+    from machina.core.exceptions import ProviderError
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.gateway.server import Gateway
+
+    database, session, _, _ = living_resident
+    for module in ("machina.core.session", "machina.core.context", "machina.gateway.server"):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    monkeypatch.setattr(TurnLifecycle, "schedule_auto_compact", lambda *_: None)
+
+    class BrokenAgent:
+        async def run_stream(self, *_args, **_kwargs):
+            if False:
+                yield
+            raise ProviderError("upstream provisioner detail must stay out of Talk")
+
+    gateway = Gateway(lambda _: None, lambda *_: BrokenAgent(), owns_db=False)
+    gateway.db_ready = True
+    try:
+        ordinary = await database.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for target in (session.id, session.id, ordinary):
+            await gateway._prompt_submit({"sessionId": str(target), "text": "Hello"})
+            await asyncio.wait_for(gateway._turns[str(target)], timeout=5)
+
+        history = await gateway.call("session.history", {"sessionId": str(session.id)})
+        replies = [entry for entry in history["entries"] if entry["role"] == "assistant"]
+        assert len({entry["id"] for entry in replies}) == 2
+        assert all(entry["failed"] and "model provider" in entry["content"] for entry in replies)
+        assert "upstream provisioner" not in str(history)
+        harness_history = await gateway.call("session.history", {"sessionId": str(ordinary)})
+        assert not any(entry.get("failed") for entry in harness_history["entries"])
+    finally:
+        await gateway.close()
+
+
 def test_empty_machina_home_defaults_to_private_workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(life.config, "get", lambda _key: "")
     monkeypatch.setattr(life.Path, "home", lambda: tmp_path)

@@ -327,18 +327,17 @@ final class NotchModel: ObservableObject {
         Task { @MainActor in
             var completed = false
             do {
+                let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
                 _ = try await gateway.prompt(sessionId: sessionId, text: text)
-                let lastAssistant = messages.last(where: { !$0.fromUser })?.text
                 for _ in 0..<90 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: { $0.role == "assistant" })?.content,
-                          !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          reply != lastAssistant else { continue }
-                    messages.append(ChatLine(text: reply, fromUser: false))
-                    mascot = .happy
-                    SoundPlayer.shared.play(.happy)
-                    completed = true
+                    guard let reply = entries.first(where: { $0.role == "assistant" }),
+                          !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          reply.id != baseline else { continue }
+                    messages.append(ChatLine(text: reply.content, fromUser: false))
+                    completed = reply.failed != true
+                    SoundPlayer.shared.play(completed ? .happy : .boop)
                     break
                 }
             } catch {
@@ -383,23 +382,22 @@ final class NotchModel: ObservableObject {
                         fromUser: true
                     )
                 )
+                let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
                 _ = try await gateway.prompt(
                     sessionId: sessionId,
                     text: prompt,
                     image: textOnly ? nil : image,
                     screenText: screenText
                 )
-                let baseline = messages.last(where: { !$0.fromUser })?.text
                 for _ in 0..<90 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: { $0.role == "assistant" })?.content,
-                          !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          reply != baseline else { continue }
-                    messages.append(ChatLine(text: reply, fromUser: false))
-                    mascot = .happy
-                    SoundPlayer.shared.play(.happy)
-                    completed = true
+                    guard let reply = entries.first(where: { $0.role == "assistant" }),
+                          !reply.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          reply.id != baseline else { continue }
+                    messages.append(ChatLine(text: reply.content, fromUser: false))
+                    completed = reply.failed != true
+                    SoundPlayer.shared.play(completed ? .happy : .boop)
                     break
                 }
             } catch {

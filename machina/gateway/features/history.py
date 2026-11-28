@@ -197,6 +197,8 @@ def _entry(row: Any) -> tuple[dict[str, Any], str, bool]:
     }
     if tool is not None:
         entry["tool"] = _PROJECTOR.redacted(tool)[:256]
+    if kind == "assistant_message" and payload.get("resident_turn_failed") is True:
+        entry["failed"] = True
     if truncated:
         entry["truncated"] = True
     return entry, search, search_complete

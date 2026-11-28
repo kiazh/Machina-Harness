@@ -75,6 +75,50 @@ async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
     return bool(profile and profile.get("session_id") == str(session_id))
 
 
+async def record_turn_failure(session_id: uuid.UUID, owner: str | None, error: Exception) -> None:
+    """Give the local chat a safe terminal reply while its turn still owns the session."""
+    from machina.core.context import context_manager
+    from machina.core.exceptions import (
+        ProviderError,
+        RateLimitError,
+        UsageBudgetExceededError,
+        ValidationError,
+    )
+    from machina.db.connection import db
+
+    if not owner or not db.connected:
+        return
+    if isinstance(error, RateLimitError):
+        message = "The model provider hit its rate limit. Try again when the limit resets."
+    elif isinstance(error, UsageBudgetExceededError):
+        message = "This session reached its usage budget. Check your limit before retrying."
+    elif isinstance(error, ProviderError):
+        message = "The model provider couldn’t complete my reply. Check its status before trying again."
+    elif isinstance(error, ValidationError):
+        message = "I couldn’t use part of that request. Check the message or attachment and try again."
+    else:
+        message = "Something interrupted my reply. Check the worker’s progress before retrying any work."
+    async with db.acquire() as conn, conn.transaction():
+        agent_id = await conn.fetchval(
+            """SELECT s.agent_id FROM resident_profile p JOIN sessions s ON s.id=p.session_id
+               WHERE p.profile_key=$1 AND s.id=$2 AND s.claim_owner=$3 AND s.claim_kind='turn'
+                 AND s.claim_expires_at>clock_timestamp()
+               FOR SHARE OF s""",
+            store.DEFAULT_PROFILE_KEY,
+            session_id,
+            owner,
+        )
+        if agent_id is not None:
+            await context_manager.add_chunk(
+                session_id,
+                agent_id,
+                "assistant_message",
+                {"content": message, "resident_turn_failed": True},
+                token_count=len(message) // 4,
+                connection=conn,
+            )
+
+
 async def worker_model_route(
     parent_id: uuid.UUID | None,
     *,

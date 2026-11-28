@@ -1813,6 +1813,13 @@ class Gateway:
                     # left with a bare class name.
                     suffix = f" ({type(exc).__name__}); run `machina debug logs` for the traceback"
                 emit("error", message="agent turn failed" + suffix)
+                if not _cancelled and lifecycle.final is None:
+                    try:
+                        from machina.resident.runtime import record_turn_failure
+
+                        await record_turn_failure(session_id, owned_token, exc)
+                    except Exception as error:
+                        record_failure("resident.turn.failure_reply", error)
             finally:
                 if turn_scope_token is not None:
                     end_turn_scope(turn_scope_token)
