@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from contextvars import Context
 
 from machina.core.exceptions import ToolError
 from machina.resident import store
@@ -134,7 +136,10 @@ async def resident_project_direct(session_id: str, text: str) -> str:
         return f"Guidance queued for the running project. Receipt {receipt}."
     await _spend_project_grant(session_id, "harness.project.submit")
     try:
-        result = await gateway._prompt_submit(params)
+        # The granted target is a separate root turn. The gateway loads its
+        # persisted authority. Maki's tool caps, approvals, and transient
+        # evidence belong to the coordinator turn that requested it.
+        result = await asyncio.create_task(gateway._prompt_submit(params), context=Context())
     except RpcError:
         raise ToolError(
             "The Harness could not accept this turn. Inspect the project again."

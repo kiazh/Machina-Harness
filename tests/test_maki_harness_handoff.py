@@ -59,11 +59,15 @@ async def test_maki_handoff_uses_the_existing_owned_harness_session(
 
 @pytest.mark.asyncio
 async def test_handoff_grants_project_and_steers_the_gateway_queue(
-    disposable_postgres, monkeypatch
+    disposable_postgres, monkeypatch, tmp_path
 ):
+    from machina.core.agent_factory import parent_authority_var
     from machina.core.steering import SteeringInbox, apply_steering, steering_inbox
     from machina.gateway.features.resident import resident_project_handoff
     from machina.gateway.server import Gateway
+    from machina.permissions.broker import clear_execution_context, permission_broker
+    from machina.permissions.policy import build_request
+    from machina.resident import project_handoffs
 
     monkeypatch.setenv("MACHINA_GATEWAY_NO_SCHEDULER", "1")
     monkeypatch.setattr(store, "db", disposable_postgres)
@@ -87,6 +91,23 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
         return project
 
     async def submit(params):
+        if params["sessionId"] == str(target):
+            assert project_handoffs.active_handoff.get() is None
+            assert runtime.turn_screen_text.get() is None
+            assert agents.current_session_id.get() is None
+            try:
+                await permission_broker.guard(
+                    build_request(
+                        operation="file.write",
+                        targets=[str(tmp_path / "answer.py")],
+                        workspace=str(tmp_path),
+                        session_id=str(target),
+                        agent_id="harness",
+                        tool="write_file",
+                    )
+                )
+            finally:
+                clear_execution_context()
         sent.append(params)
         return {"turnId": "handoff-turn"}
 
@@ -123,6 +144,10 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
     turn = agents.current_session_id.set(maki)
     gateway_token = runtime.turn_gateway.set(gateway)
     inbox_token = steering_inbox.set(inbox)
+    parent_token = parent_authority_var.set({"tools": ["resident_project_direct"]})
+    handoff = project_handoffs.Binding(target, uuid.UUID(grant["id"]), 1)
+    bound = project_handoffs.active_handoff.set(handoff)
+    captured = runtime.turn_screen_text.set((str(maki), "Resident-only evidence"))
     try:
         await Gateway._prompt_steer(
             gateway, {"sessionId": str(target), "text": "Operator guidance"}
@@ -141,7 +166,12 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
         reply = await resident.resident_project_direct(str(target), "Review the test results")
         assert "handoff-turn" in reply
         assert sent[-1] == {"sessionId": str(target), "text": "Review the test results"}
+        assert project_handoffs.active_handoff.get() == handoff
+        assert parent_authority_var.get()["tools"] == ["resident_project_direct"]
     finally:
+        runtime.turn_screen_text.reset(captured)
+        project_handoffs.active_handoff.reset(bound)
+        parent_authority_var.reset(parent_token)
         steering_inbox.reset(inbox_token)
         runtime.turn_gateway.reset(gateway_token)
         agents.current_session_id.reset(turn)
