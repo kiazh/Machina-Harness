@@ -5,6 +5,18 @@ import pytest
 from machina.connectors.models import CallOutcome, ConnectorToolError
 
 
+def test_connector_scope_survives_refresh_but_changes_with_the_account():
+    from machina.connectors.execution import action_scope_target
+
+    target = "mail__archive"
+    original = {"id": "mail", "oauth": {"grantId": "account-a", "generation": 1}}
+    refreshed = {"id": "mail", "oauth": {"grantId": "account-a", "generation": 2}}
+    changed = {"id": "mail", "oauth": {"grantId": "account-b", "generation": 1}}
+    assert action_scope_target(original, target) == action_scope_target(refreshed, target)
+    assert action_scope_target(original, target) != action_scope_target(changed, target)
+    assert action_scope_target(original, target) != action_scope_target(original, "mail__send")
+
+
 @pytest.mark.asyncio
 async def test_application_receipt_prevents_replay_after_uncertainty(
     disposable_postgres, monkeypatch

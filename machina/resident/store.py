@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -39,7 +40,7 @@ DEFAULT_PERSONA = (
 CORE_MEMORY_MAX_ROWS = 24
 CORE_MEMORY_MAX_CHARS = 1_600
 
-_GRANT_SCOPE_KEYS = frozenset({"operations", "sessions", "targets"})
+_CONNECTOR_ACTION_TARGET = re.compile(r"mcp:[A-Za-z0-9._-]{1,196}@[0-9a-f]{24}")
 _AUTONOMY_MODES = frozenset({"ask", "auto-safe", "full"})
 
 
@@ -326,15 +327,33 @@ def _clean_scope(
     operations: list[str],
     sessions: list[str] | None,
     targets: list[str] | None,
-) -> dict[str, list[str]]:
+    include_workers: bool,
+) -> dict[str, Any]:
     ops = [item.strip() for item in operations if item and item.strip()]
     if not ops:
         raise ResidentError("a grant needs at least one operation pattern")
-    return {
+    scope: dict[str, Any] = {
         "operations": ops,
         "sessions": [item.strip() for item in (sessions or ["*"]) if item.strip()] or ["*"],
         "targets": [item.strip() for item in (targets or ["*"]) if item.strip()] or ["*"],
     }
+    if include_workers:
+        try:
+            exact_session = len(scope["sessions"]) == 1 and (
+                str(uuid.UUID(scope["sessions"][0])) == scope["sessions"][0]
+            )
+        except ValueError:
+            exact_session = False
+        if (
+            not exact_session
+            or scope["operations"] != ["tool.mcp_call"]
+            or not all(_CONNECTOR_ACTION_TARGET.fullmatch(target) for target in scope["targets"])
+        ):
+            raise ResidentError(
+                "A worker grant requires one session ID, tool.mcp_call, and exact connector targets"
+            )
+        scope["workers"] = True
+    return scope
 
 
 async def create_grant(
@@ -344,11 +363,12 @@ async def create_grant(
     targets: list[str] | None = None,
     max_actions: int | None = None,
     hours: float | None = None,
+    include_workers: bool = False,
     reason: str = "",
     created_by: str = "user",
     connection: asyncpg.Connection | None = None,
 ) -> dict[str, Any]:
-    scope = _clean_scope(operations, sessions, targets)
+    scope = _clean_scope(operations, sessions, targets, include_workers)
     expires = _now() + timedelta(hours=float(hours)) if hours and hours > 0 else None
     row = await (connection if connection is not None else db).fetchrow(
         "INSERT INTO resident_grants (scope, max_actions, expires_at, created_by, reason) "
@@ -554,14 +574,16 @@ async def worker_history(session_id: str) -> list[dict[str, Any]]:
     ]
 
 
-async def is_owned_worker(session_id: str, worker_id: str) -> bool:
+async def is_owned_worker(
+    session_id: str, worker_id: str, *, connection: asyncpg.Connection | None = None
+) -> bool:
     try:
         worker = uuid.UUID(worker_id)
         owner = uuid.UUID(session_id)
     except (ValueError, TypeError):
         return False
     return bool(
-        await db.fetchval(
+        await (connection if connection is not None else db).fetchval(
             """SELECT EXISTS (
              SELECT 1 FROM agent_messages m JOIN sessions s ON s.id = m.child_session_id
              WHERE m.session_id = $1 AND s.id = $2 AND s.parent_session_id = $1 AND NOT s.is_fork
@@ -569,6 +591,35 @@ async def is_owned_worker(session_id: str, worker_id: str) -> bool:
             owner,
             worker,
         )
+    )
+
+
+async def approval_grant_covers(
+    grant: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    explicit: bool = False,
+    connection: asyncpg.Connection | None = None,
+) -> bool:
+    scope = _normalize_grant(dict(grant)).get("scope") or {}
+    session = str(record.get("session_id") or "")
+    operation = str(record.get("operation") or "")
+    sessions = _scope_list(scope, "sessions")
+    subject = session
+    if scope.get("workers") is True and session not in sessions:
+        if len(sessions) != 1 or operation != "tool.mcp_call" or not await is_owned_worker(
+            sessions[0], session, connection=connection
+        ):
+            return False
+        subject = sessions[0]
+    if explicit and subject not in sessions:
+        return False
+    proposal = record.get("proposal") or {}
+    if isinstance(proposal, str):
+        proposal = json.loads(proposal)
+    return all(
+        grant_allows(grant, operation=operation, session_id=subject, target=target)
+        for target in [str(record.get("target") or ""), *proposal.get("targets", [])]
     )
 
 
@@ -609,12 +660,7 @@ async def resolve_approval(
 
     if grant_id:
         grant = await get_grant(grant_id)
-        if grant is None or not grant_allows(
-            grant,
-            operation=str(record.get("operation") or ""),
-            session_id=str(record.get("session_id") or ""),
-            target=str(record.get("target") or ""),
-        ):
+        if grant is None or not await approval_grant_covers(grant, record):
             raise ResidentError("no active grant covers this approval")
 
         async def authorize(conn: asyncpg.Connection, current: dict) -> None:
@@ -625,16 +671,8 @@ async def resolve_approval(
             locked = await conn.fetchrow(
                 "SELECT * FROM resident_grants WHERE id = $1 FOR UPDATE", uuid.UUID(grant_id)
             )
-            proposal = current.get("proposal") or {}
-            if isinstance(proposal, str):
-                proposal = json.loads(proposal)
-            targets = [current["target"], *proposal.get("targets", [])]
-            if locked is None or not all(
-                grant_allows(
-                    dict(locked), operation=current["operation"], session_id=session_id,
-                    target=target,
-                )
-                for target in targets
+            if locked is None or not await approval_grant_covers(
+                dict(locked), current, connection=conn
             ):
                 raise ResidentError("no active grant covers this approval")
             if not await conn.fetchval(

@@ -127,22 +127,24 @@ async function grant(host: FeatureHost, args: string): Promise<void> {
 	const minutes = Number(words.shift() ?? "");
 	const operations = (words.shift() ?? "").split(",").filter(Boolean);
 	if (!Number.isFinite(minutes) || minutes <= 0 || !operations.length) {
-		throw new Error("Usage: /agent grant <minutes> <operation,...> [--sessions ...] [--targets ...] [--max N]");
+		throw new Error("Usage: /agent grant <minutes> <operation,...> [--sessions ...] [--targets ...] [--max N] [--workers]");
 	}
 	let sessions: string[] | undefined;
 	let targets: string[] | undefined;
 	let maxActions: number | undefined;
+	let includeWorkers: boolean | undefined;
 	for (let index = 0; index < words.length; index++) {
 		const word = words[index];
 		const next = words[index + 1];
 		if (word === "--sessions" && next) { sessions = next.split(",").filter(Boolean); index += 1; }
 		else if (word === "--targets" && next) { targets = next.split(",").filter(Boolean); index += 1; }
 		else if (word === "--max" && next) { maxActions = Number(next); index += 1; }
+		else if (word === "--workers") includeWorkers = true;
 		else throw new Error(`Unknown grant option "${word}".`);
 	}
 	const result = await host.request<{ grant: { id: string; scope: { operations?: string[] } } }>(
 		"resident.grant.create",
-		{ operations, sessions, targets, maxActions, hours: minutes / 60, reason: "created from /agent" },
+		{ operations, sessions, targets, ...(includeWorkers ? { includeWorkers } : {}), maxActions, hours: minutes / 60, reason: "created from /agent" },
 	);
 	host.print(
 		`Grant ${result.grant.id.slice(0, 8)} active for ${minutes} min: ${(result.grant.scope.operations ?? []).join(", ")}.`,

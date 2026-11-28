@@ -374,13 +374,17 @@ class ConnectorService:
         if tool is None:
             raise ConnectorToolError(f"unknown tool (discover first): {name}")
         self._live_connection(tool.connector_id)
+        from machina.connectors.execution import _identity, action_scope_target
+
+        config = self._config(tool.connector_id)
         return {
             "name": tool.name,
             "remote_name": tool.remote_name,
             "description": tool.description,
             "schema": tool.schema,
             "schema_revision": tool.schema_revision,
-            "verdict": classify_tool(self._config(tool.connector_id), tool),
+            "verdict": classify_tool(config, tool),
+            "scope_target": action_scope_target(_identity(config, self), tool.name),
         }
 
     def _config(self, connector_id: str):

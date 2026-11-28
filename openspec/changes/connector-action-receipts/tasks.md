@@ -2,3 +2,4 @@
 
 - [x] Add a durable, scope-bound MCP receipt and verify concurrency and uncertainty with an application fixture.
 - [x] Discover a local test mailbox over the real MCP transport, search as a read-only worker, and archive a specific message through a separate brokered action.
+- [x] Apply an exact connector action grant across future owned workers and reject foreign workers or changed connector authorization.

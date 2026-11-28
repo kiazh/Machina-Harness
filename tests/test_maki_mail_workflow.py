@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from machina.core.exceptions import ToolError
+
 MAIL_SERVER = """
 import json
 import sys
@@ -58,8 +60,9 @@ for line in sys.stdin:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("standing", [False, True])
 async def test_maki_mail_worker_finds_and_archives_one_message(
-    disposable_postgres, monkeypatch, tmp_path
+    disposable_postgres, monkeypatch, tmp_path, standing
 ):
     from machina.connectors.execution import call_spec
     from machina.connectors.models import ConnectorConfig
@@ -67,10 +70,13 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
     from machina.permissions import broker
     from machina.permissions import store as permissions
     from machina.permissions.policy import build_request
+    from machina.resident import store as resident
     from machina.tools import agents, mcp
+    from machina.tools.resident import resident_proxy_resolve
 
     monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     monkeypatch.setattr(agents, "db", disposable_postgres)
+    monkeypatch.setattr(resident, "db", disposable_postgres)
     root = await disposable_postgres.fetchval(
         "INSERT INTO sessions (agent_id,title) VALUES ('harness','Maki fixture') RETURNING id"
     )
@@ -105,6 +111,24 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
         assert {tool.name for tool in discovered} == {"mailbox__search", "mailbox__archive"}
         assert json.loads(await mcp.mcp_list())["servers"][0]["state"] == "connected"
         assert json.loads(await mcp.mcp_describe("mailbox__search"))["untrusted_catalog"]
+        target = json.loads(await mcp.mcp_describe("mailbox__archive"))["scope_target"]
+        assert target.startswith("mcp:mailbox__archive@")
+        await resident.update_profile(session_id=str(root))
+        if standing:
+            with pytest.raises(resident.ResidentError, match="exact connector targets"):
+                await resident.create_grant(
+                    operations=["tool.mcp_call"],
+                    sessions=[str(root)],
+                    targets=["mcp:mailbox__archive@*"],
+                    include_workers=True,
+                )
+            grant = await resident.create_grant(
+                operations=["tool.mcp_call"],
+                sessions=[str(root)],
+                targets=[target],
+                max_actions=1,
+                include_workers=True,
+            )
 
         search = {"name": "mailbox__search", "arguments": {"query": "travel confirmation"}}
         await broker.permission_broker.guard(
@@ -125,6 +149,12 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
             "INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids) "
             "VALUES ('harness',$1,ARRAY[$1::uuid]) RETURNING id",
             root,
+        )
+        await disposable_postgres.execute(
+            "INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status) "
+            "VALUES ($1,$2,'harness','harness','Archive the test message','running')",
+            root,
+            action_worker,
         )
         tokens.extend(
             [
@@ -148,7 +178,32 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
             await broker.permission_broker.guard(request)
         assert not archive.exists()
         assert pending.value.approval["request_id"] == request.request_id
-        assert await permissions.resolve_decision(request.request_id, "approved", "tui")
+        assert pending.value.approval["target"] == target
+        if standing:
+            other = await disposable_postgres.fetchval(
+                "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+            )
+            other_request = build_request(
+                **call_spec(service, action, agent_id="harness"),
+                tool="mcp_call",
+                agent_id="harness",
+                session_id=str(other),
+                workspace=str(tmp_path),
+            )
+            await permissions.create_approval(other_request, "tui")
+            owner_session = agents.current_session_id.set(root)
+            try:
+                with pytest.raises(ToolError, match="no active grant"):
+                    await resident_proxy_resolve(
+                        other_request.request_id, "approved", other_request.digest
+                    )
+                await resident_proxy_resolve(request.request_id, "approved", request.digest)
+            finally:
+                agents.current_session_id.reset(owner_session)
+            assert (await resident.get_grant(grant["id"]))["actions_used"] == 1
+            assert (await permissions.get_approval(other_request.request_id))["status"] == "pending"
+        else:
+            assert await permissions.resolve_decision(request.request_id, "approved", "tui")
         await broker.permission_broker.guard(request)
 
         first = json.loads(await mcp.mcp_call(**action))

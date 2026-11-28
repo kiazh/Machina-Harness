@@ -280,13 +280,7 @@ async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> 
     matching = [
         grant
         for grant in grants
-        if session_id in (grant.get("scope") or {}).get("sessions", [])
-        and store.grant_allows(
-            grant,
-            operation=str(record.get("operation") or ""),
-            session_id=str(record.get("session_id") or ""),
-            target=str(record.get("target") or ""),
-        )
+        if await store.approval_grant_covers(grant, record, explicit=True)
     ]
     if not matching:
         raise ToolError("no active grant covers this approval")

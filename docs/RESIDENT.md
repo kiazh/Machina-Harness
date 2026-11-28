@@ -50,6 +50,19 @@ release. Recognition uses Apple's on-device Speech framework, so audio stays on
 the machine. A final transcript fills the composer and sends the turn. No wake
 word and no always-on microphone.
 
+## Screen and connector access
+
+Use **Read screen text** for local text recognition. Only the recognized
+text is sent with the current Maki turn. **Look at screen** includes an image
+when layout or visual details matter. Both actions use macOS Screen Recording
+permission.
+
+For a repeatable connector action, copy the exact target from the approval
+or from the tool's description. A grant can cover that connector and
+account for new workers owned by its specified session. For example, use
+`/agent grant 60 tool.mcp_call --sessions <session-id> --targets <connector-target> --workers --max 3`.
+A changed connector or reauthorized account needs a new target.
+
 ## Pieces
 
 | Piece | Location |

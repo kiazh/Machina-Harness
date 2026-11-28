@@ -379,6 +379,9 @@ async def resident_grant_create(gw: Gateway, params: dict[str, Any]) -> dict[str
     operations = _str_list(params, "operations") or []
     sessions = _str_list(params, "sessions")
     targets = _str_list(params, "targets")
+    include_workers = params.get("includeWorkers", False)
+    if type(include_workers) is not bool:
+        raise RpcError(INVALID_PARAMS, "includeWorkers must be a boolean")
     max_actions = params.get("maxActions")
     if max_actions is not None:
         try:
@@ -396,6 +399,7 @@ async def resident_grant_create(gw: Gateway, params: dict[str, Any]) -> dict[str
             operations=operations,
             sessions=sessions,
             targets=targets,
+            include_workers=include_workers,
             max_actions=max_actions,
             hours=hours,
             reason=_str(params, "reason", required=False, max_len=1_000) or "",

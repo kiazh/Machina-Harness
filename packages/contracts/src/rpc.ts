@@ -450,7 +450,7 @@ export interface ResidentProfileView {
 
 export interface ResidentGrantView {
 	id: string;
-	scope: { operations?: string[]; sessions?: string[]; targets?: string[] };
+	scope: { operations?: string[]; sessions?: string[]; targets?: string[]; workers?: boolean };
 	maxActions: number | null;
 	actionsUsed: number;
 	expiresAt: string | null;

@@ -109,6 +109,24 @@ test("/agent grant parses duration, operations, and budget", async () => {
 	assert.match(h.printed.join("\n"), /Grant grant-u/);
 });
 
+test("/agent grant forwards explicit worker coverage and its exact connector target", async () => {
+	const h = host({
+		"resident.grant.create": () => ({ grant: { id: "grant-uuid", scope: {} } }),
+	});
+	const session = "de086f2b-ad4b-476e-b4ff-ce90745b7cd1";
+	const target = "mcp:mail__archive@614b2b023223c5e49f33045b";
+	await agentCommand.run(`grant 60 tool.mcp_call --sessions ${session} --targets ${target} --workers`, h.host);
+	assert.deepEqual(h.calls[0]?.params, {
+		operations: ["tool.mcp_call"],
+		sessions: [session],
+		targets: [target],
+		includeWorkers: true,
+		maxActions: undefined,
+		hours: 1,
+		reason: "created from /agent",
+	});
+});
+
 test("/agent open resumes the resident session", async () => {
 	const h = host({
 		"resident.status": () => status,

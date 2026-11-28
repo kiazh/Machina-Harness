@@ -7,6 +7,7 @@ preview through the same broker, with the human decision durably recorded.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import shutil
@@ -70,6 +71,18 @@ def _owner(config, agent_id: str) -> None:
         raise ConnectorToolError("connector is disabled")
 
 
+def action_scope_target(identity: dict, name: str) -> str:
+    """An exact target for a connector, tool and authorized account."""
+    binding = dict(identity)
+    oauth = binding.get("oauth")
+    if isinstance(oauth, dict):
+        # Token refresh keeps the account and OAuth grant. Reauthorization
+        # changes the grant identity, even when the connector name is reused.
+        binding["oauth"] = {key: value for key, value in oauth.items() if key != "generation"}
+    digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+    return f"mcp:{name}@{digest[:24]}"
+
+
 def call_spec(service, arguments: dict[str, Any], *, agent_id: str | None = None) -> dict:
     name = arguments.get("name")
     tool = service.registry.lookup(name) if isinstance(name, str) else None
@@ -86,9 +99,10 @@ def call_spec(service, arguments: dict[str, Any], *, agent_id: str | None = None
     receipt_key = arguments.get("receipt_key")
     validate_key(receipt_key)
     validate_arguments(tool.remote_name, supplied, tool.schema)
+    identity = _identity(config, service)
     content = json.dumps(
         {
-            "connector": _identity(config, service),
+            "connector": identity,
             "remote_tool": tool.remote_name,
             "schema": tool.schema,
             "schema_revision": tool.schema_revision,
@@ -101,6 +115,7 @@ def call_spec(service, arguments: dict[str, Any], *, agent_id: str | None = None
     return {
         "operation": "tool.mcp_call",
         "targets": [],
+        "network": [action_scope_target(identity, tool.name)],
         "content": content,
         "timeout": math.ceil(config.call_timeout),
         "capabilities": []

@@ -482,6 +482,8 @@ async def create_approval(req: Any, principal: str) -> dict:
     global _last_durable
     proposal = proposal_of(req)
     display = display_of(req)
+    targets = req.network if req.operation == "tool.mcp_call" else req.targets
+    target = "|".join(targets)[:500]
     rec = {
         "id": str(uuid.uuid4()),
         "request_id": req.request_id,
@@ -490,7 +492,7 @@ async def create_approval(req: Any, principal: str) -> dict:
         "agent_id": str(req.agent_id),
         "principal": principal,
         "operation": req.operation,
-        "target": "|".join(req.targets)[:500],
+        "target": target,
         "digest": req.digest,
         "status": "pending",
         "consumed": False,
@@ -530,7 +532,7 @@ async def create_approval(req: Any, principal: str) -> dict:
                     req.agent_id,
                     principal,
                     req.operation,
-                    "|".join(req.targets)[:500],
+                    target,
                     req.digest,
                     _json.dumps(proposal),
                     display,
