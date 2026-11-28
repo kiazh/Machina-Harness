@@ -327,7 +327,7 @@ final class NotchModel: ObservableObject {
                           let id = activity.id else { return nil }
                     return "personal:\(id)"
                 }
-                self.activityNotices.observe(workerNotices + projectNotices) { [weak self] in
+                self.activityNotices.observe(workerNotices + projectNotices, sessionID: status.sessionId) { [weak self] in
                     guard let self else { return false }
                     return !self.expanded && !self.listening && !self.busy
                 }

@@ -10,26 +10,26 @@ final class ActivityNotices {
     static let quietEndKey = "maki.quietHoursEnd"
 
     private let defaults: UserDefaults
-    private let deliver: @MainActor (String) async throws -> Bool
+    private let deliver: @MainActor (String, @MainActor () -> Bool) async throws -> Bool
     private let logger = Logger(subsystem: "com.machina.notch", category: "activityNotices")
+    private static let sessionKey = "maki.activityNoticesSession"
     private static let seenKey = "maki.activityNoticesSeen"
     private static let pendingKey = "maki.activityNoticePending"
     private static let queuedAtKey = "maki.activityNoticeQueuedAt"
     private static let deliveredAtKey = "maki.activityNoticeDeliveredAt"
     private var submitting = false
     private var lastAttempt = Date.distantPast
+    private var sessionRevision = 0
 
     init(
         defaults: UserDefaults = .standard,
-        deliver: (@MainActor (String) async throws -> Bool)? = nil
+        deliver: (@MainActor (String, @MainActor () -> Bool) async throws -> Bool)? = nil
     ) {
         self.defaults = defaults
-        self.deliver = deliver ?? { pending in
+        self.deliver = deliver ?? { pending, canDeliver in
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
-            guard defaults.bool(forKey: Self.enabledKey),
-                  settings.authorizationStatus == .authorized,
-                  defaults.string(forKey: Self.pendingKey) == pending else { return false }
+            guard settings.authorizationStatus == .authorized, canDeliver() else { return false }
             let content = UNMutableNotificationContent()
             let personal = pending.hasPrefix("personal:")
             content.title = personal ? "Maki saved something new" : "Maki finished a task"
@@ -57,9 +57,17 @@ final class ActivityNotices {
 
     func observe(
         _ candidates: [String],
+        sessionID: String,
         now: Date = Date(),
         canInterrupt: @escaping @MainActor () -> Bool = { true }
     ) {
+        if defaults.string(forKey: Self.sessionKey) != sessionID {
+            sessionRevision &+= 1
+            defaults.set(sessionID, forKey: Self.sessionKey)
+            defaults.removeObject(forKey: Self.seenKey)
+            defaults.removeObject(forKey: Self.pendingKey)
+            defaults.removeObject(forKey: Self.queuedAtKey)
+        }
         let prior = defaults.stringArray(forKey: Self.seenKey)
         let seen = Set(prior ?? [])
         let fresh = candidates.filter { !seen.contains($0) }
@@ -88,14 +96,21 @@ final class ActivityNotices {
               interruptionsAllowed(at: now) else { return }
 
         submitting = true
+        let revision = sessionRevision
         Task { @MainActor in
             defer { submitting = false }
+            let canDeliver: @MainActor () -> Bool = {
+                self.sessionRevision == revision &&
+                    self.defaults.string(forKey: Self.sessionKey) == sessionID &&
+                    self.defaults.string(forKey: Self.pendingKey) == pending &&
+                    self.enabled && canInterrupt() && self.interruptionsAllowed(at: now)
+            }
             do {
-                guard enabled, canInterrupt(), interruptionsAllowed(at: now) else { return }
+                guard canDeliver() else { return }
                 lastAttempt = now
-                guard try await deliver(pending) else { return }
+                guard try await deliver(pending, canDeliver) else { return }
                 defaults.set(now, forKey: Self.deliveredAtKey)
-                if defaults.string(forKey: Self.pendingKey) == pending {
+                if sessionRevision == revision, defaults.string(forKey: Self.pendingKey) == pending {
                     defaults.removeObject(forKey: Self.pendingKey)
                 }
             } catch {
