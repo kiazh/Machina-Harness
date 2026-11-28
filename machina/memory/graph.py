@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -188,7 +189,7 @@ class MemoryGraph:
         except Exception:
             return True
 
-    async def ingest(self, memory: MemoryEntry) -> None:
+    async def ingest(self, memory: MemoryEntry, *, connection: Any | None = None) -> None:
         """Index one durable memory. Failures degrade retrieval, not the write."""
         if not self.enabled() or memory.quarantined:
             return
@@ -197,7 +198,11 @@ class MemoryGraph:
             return
         relations = extract_relations(memory.content, entities)
         try:
-            async with self.db.acquire() as conn, conn.transaction():
+            # A record supplied by the caller may be uncommitted. Use its
+            # connection so graph foreign keys never wait for our own write.
+            # The nested transaction isolates optional index failures.
+            acquire = self.db.acquire() if connection is None else nullcontext(connection)
+            async with acquire as conn, conn.transaction():
                 entity_ids: dict[str, Any] = {}
                 for entity in entities:
                     entity_id = await conn.fetchval(

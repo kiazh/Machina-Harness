@@ -278,7 +278,7 @@ class MemoryStore:
             try:
                 from machina.memory.graph import memory_graph
 
-                await memory_graph.ingest(memory)
+                await memory_graph.ingest(memory, connection=connection)
             except Exception as error:
                 logger.debug("memory graph indexing skipped: %s", type(error).__name__)
         audit_log(

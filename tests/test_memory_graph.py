@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 
@@ -185,3 +186,34 @@ async def test_quarantined_memory_is_not_indexed() -> None:
     )
     await graph.ingest(memory)
     assert database.connection.entities == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("graph_available", [True, False])
+async def test_memory_write_in_transaction_does_not_block_on_its_graph(
+    disposable_postgres, monkeypatch, graph_available
+):
+    from machina.memory.graph import memory_graph
+    from machina.memory.store import MemoryStore
+
+    database = disposable_postgres
+    monkeypatch.setattr(memory_graph, "db", database)
+    monkeypatch.setattr(memory_graph, "enabled", lambda: True)
+    async with database.acquire() as connection, connection.transaction():
+        if not graph_available:
+            await connection.execute("ALTER TABLE memory_entity_mentions RENAME TO unavailable_fixture")
+        async with asyncio.timeout(2):
+            memory = await MemoryStore().add(
+                None,
+                "maki-life",
+                "Alice uses PostgreSQL.",
+                "event",
+                connection=connection,
+                bypass_approval=True,
+            )
+        assert await connection.fetchval("SELECT id FROM memories WHERE id=$1", memory.id)
+        if graph_available:
+            assert await connection.fetchval(
+                "SELECT count(*) FROM memory_entity_mentions WHERE memory_id=$1", memory.id
+            ) == 2
+    assert await database.fetchval("SELECT id FROM memories WHERE id=$1", memory.id)
