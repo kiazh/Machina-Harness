@@ -465,6 +465,11 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
             return (
                 "Allow Machina Notch in macOS Accessibility settings before sending desktop input."
             )
+        if result == "screen-permission":
+            return (
+                f"Sent {count or 0} desktop steps. Allow Machina Notch under "
+                "Screen & System Audio Recording to verify the result."
+            )
         if result == "cancelled":
             return "No native client claimed this desktop sequence before it expired."
         if count is not None:

@@ -33,13 +33,16 @@ async def test_commitment_progress_survives_worker_completion_and_retry(
     row = (await store.list_goals())[0]
     assert row["worker_status"] == "running" and row["worker_session_id"] == str(worker)
 
-    await database.execute(
-        "UPDATE agent_messages SET status='complete', response='Fixture result' WHERE child_session_id=$1",
+    finished_at = await database.fetchval(
+        """UPDATE agent_messages SET status='complete', response='Fixture result',
+            completed_at=clock_timestamp()+interval '1 second' WHERE child_session_id=$1
+            RETURNING completed_at""",
         worker,
     )
     row = (await store.list_goals())[0]
     assert row["status"] == "active" and row["worker_status"] == "complete"
     assert row["worker_response"] == "Fixture result"
+    assert row["updated_at"] == finished_at
 
     assert await store.set_goal_status(goal["id"], "paused")
     assert await store.set_goal_status(goal["id"], "active")

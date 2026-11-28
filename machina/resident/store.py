@@ -808,8 +808,8 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
 
     rows = await db.fetch(
         """
-        SELECT g.id::text AS id, g.title, g.detail, g.status, g.budget, g.created_at, g.updated_at,
-               g.heartbeat_dispatched_at, s.id::text AS worker_session_id,
+        SELECT g.id::text AS id, g.title, g.detail, g.status, g.budget, g.created_at,
+               greatest(g.updated_at, worker.completed_at) AS updated_at, g.heartbeat_dispatched_at, s.id::text AS worker_session_id,
                CASE WHEN worker.status IN ('queued','pending','running')
                           AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= now()) THEN 'interrupted'
                     WHEN worker.status IN ('queued','pending','running') AND EXISTS (
@@ -820,11 +820,11 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
         FROM resident_goals g
         LEFT JOIN sessions s ON s.id=g.heartbeat_worker_id
         LEFT JOIN LATERAL (
-            SELECT m.status,m.response FROM agent_messages m
+            SELECT m.status,m.response,m.completed_at FROM agent_messages m
             WHERE m.child_session_id=s.id AND m.session_id=s.parent_session_id
             ORDER BY m.created_at DESC,m.id DESC LIMIT 1
         ) worker ON TRUE
-        WHERE ($1::text IS NULL OR g.status=$1) ORDER BY g.updated_at DESC LIMIT $2
+        WHERE ($1::text IS NULL OR g.status=$1) ORDER BY updated_at DESC LIMIT $2
         """,
         status,
         max(1, limit),
