@@ -188,7 +188,15 @@ async def restore(gateway: Any) -> None:
         return
     from machina.db.connection import db
 
-    if db.connected and await db.fetchval(
+    if not db.connected:
+        return
+    try:
+        await life.repair_legacy_workspace()
+    except (OSError, ValueError) as error:
+        log_event(
+            "resident.life.workspace_repair_failed", level="warning", error=type(error).__name__
+        )
+    if await db.fetchval(
         """
         SELECT NOT p.paused AND (p.heartbeat_enabled OR COALESCE(l.enabled, FALSE) OR EXISTS (
             SELECT 1 FROM resident_project_handoffs h JOIN resident_grants g ON g.id=h.grant_id

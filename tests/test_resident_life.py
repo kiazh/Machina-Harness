@@ -378,3 +378,47 @@ async def test_resident_life_reuses_verified_unused_reservations(
     next_cycle = now + timedelta(hours=5)
     monkeypatch.setattr(life, "_clock", lambda: next_cycle)
     assert bool(await life._admit(session.id, next_cycle, 7_000, 20_000)) is admitted
+
+
+def test_empty_machina_home_defaults_to_private_workspace(monkeypatch, tmp_path):
+    monkeypatch.setattr(life.config, "get", lambda _key: "")
+    monkeypatch.setattr(life.Path, "home", lambda: tmp_path)
+    assert life.workspace() == tmp_path / ".machina" / "resident-life"
+
+
+@pytest.mark.asyncio
+async def test_legacy_workspace_repair_moves_only_verified_artifacts(living_resident, tmp_path):
+    import hashlib
+    import uuid
+
+    database, session, _, _ = living_resident
+    old = tmp_path / "legacy" / "resident-life"
+    old.mkdir(parents=True)
+    run = uuid.uuid4()
+    name = f"{run}.txt"
+    text = b"Verified personal work"
+    (old / name).write_bytes(text)
+    (old / "unrelated.txt").write_text("keep this")
+    await database.execute(
+        """UPDATE resident_grants SET scope=jsonb_set(scope,'{targets}',to_jsonb(ARRAY[$1::text]))
+           WHERE id=(SELECT grant_id FROM resident_life)""",
+        str(old),
+    )
+    await database.execute(
+        """INSERT INTO resident_life_runs(id,profile_key,status,budget_day,reserved_tokens,
+           reserved_cost_micros,reserved_bytes,started_at,expires_at,finished_at,artifact,revision)
+           VALUES ($1,'default','completed',CURRENT_DATE,100,0,$2,now(),now(),now(),$3,$4)""",
+        run,
+        len(text),
+        name,
+        hashlib.sha256(text).hexdigest(),
+    )
+    assert await life.repair_legacy_workspace()
+    assert (life.workspace() / name).read_bytes() == text
+    assert not (old / name).exists()
+    assert (old / "unrelated.txt").is_file()
+    grant = await database.fetchrow(
+        "SELECT g.* FROM resident_grants g JOIN resident_life l ON l.grant_id=g.id"
+    )
+    assert life._grant_ok(grant, session.id)
+    assert not await life.repair_legacy_workspace()
