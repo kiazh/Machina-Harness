@@ -582,6 +582,17 @@ struct NotchView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            if let age = model.daysOld {
+                VStack(spacing: 3) {
+                    DotText(text: String(format: "%02d", age), pitch: 2.2, colors: [.white])
+                    Text("Days old")
+                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .foregroundStyle(Ink.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(age) days old")
+                .help("Time since Maki’s resident profile was created")
+            }
             if model.connection == "live" {
                 ZStack {
                     ContextRing(

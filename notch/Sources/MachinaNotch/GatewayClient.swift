@@ -8,6 +8,16 @@ struct ResidentProfile: Decodable {
     let autonomyMode: String
     let sharedMemory: Bool
     var paused: Bool
+    let createdAt: String?
+
+    func ageInDays(at now: Date = Date(), calendar: Calendar = .current) -> Int? {
+        guard let createdAt else { return nil }
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let ordinary = Date.ISO8601FormatStyle()
+        guard let created = (try? fractional.parse(createdAt)) ?? (try? ordinary.parse(createdAt))
+        else { return nil }
+        return max(0, calendar.dateComponents([.day], from: created, to: now).day ?? 0)
+    }
 }
 
 struct ResidentGrant: Decodable, Identifiable {

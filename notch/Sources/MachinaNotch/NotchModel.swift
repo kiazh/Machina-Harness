@@ -173,6 +173,8 @@ final class NotchModel: ObservableObject {
 
     // MARK: - Goals and dashboard state
 
+    var daysOld: Int? { status?.profile.ageInDays() }
+
     var currentGoal: ResidentGoal? {
         goals.first { $0.status == "active" || $0.status == "paused" }
     }

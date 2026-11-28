@@ -41,6 +41,14 @@ struct GatewayFixture {
     struct Value: Decodable { let text: String }
 
     static func main() async throws {
+        let profileJSON = #"{"key":"default","name":"Maki","persona":"","autonomyMode":"ask","sharedMemory":false,"paused":false,"createdAt":"2020-01-01T00:00:00.123456+00:00"}"#
+        let profile = try JSONDecoder().decode(ResidentProfile.self, from: Data(profileJSON.utf8))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let born = Date(timeIntervalSince1970: 1_577_836_800)
+        precondition(profile.ageInDays(at: born.addingTimeInterval(146 * 86_400 + 10),
+                                      calendar: calendar) == 146)
+        precondition(profile.ageInDays(at: born, calendar: calendar) == 0)
         precondition(!LocalGatewayHTTP.accepts(URL(string: "https://example.test")!))
         precondition(!LocalGatewayHTTP.accepts(URL(string: "http://localhost@127.0.0.1:8000")!))
         precondition(LocalGatewayHTTP.accepts(URL(string: "http://[::1]:8000")!))
