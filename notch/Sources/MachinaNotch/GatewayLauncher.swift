@@ -40,7 +40,9 @@ final class GatewayLauncher {
     }
 
     private func managedServiceShouldRecover() -> Bool {
-        let configured = (ProcessInfo.processInfo.environment["MACHINA_HOME"] ?? "") as NSString
+        let configured = (
+            ProcessInfo.processInfo.environment["MACHINA_HOME"] ?? GatewayClient.setupPath("MachinaHome") ?? ""
+        ) as NSString
         let home = configured.expandingTildeInPath
         let directory = home.hasPrefix("/")
             ? URL(fileURLWithPath: home)
@@ -69,17 +71,38 @@ final class GatewayLauncher {
 
     private func start() {
         guard process == nil || process?.isRunning == false else { return }
-        let paths = [
+        let bundleRoot = Bundle.main.bundleURL.deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let checkout = FileManager.default.fileExists(atPath: bundleRoot.appendingPathComponent("notch/Package.swift").path)
+            ? bundleRoot : nil
+        let paths: [String] = [
+            GatewayClient.setupPath("MachinaLauncher"),
+            checkout?.appendingPathComponent(".venv/bin/machina").path,
             NSHomeDirectory() + "/.local/bin/machina",
             "/opt/homebrew/bin/machina",
             "/usr/local/bin/machina",
-            FileManager.default.currentDirectoryPath + "/.venv/bin/machina",
-        ]
+        ].compactMap { $0 }
         guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             return
         }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: executable)
+        var environment = ProcessInfo.processInfo.environment
+        let setupSettings = [
+            "MachinaHome": "MACHINA_HOME",
+            "MachinaEnvFile": "MACHINA_ENV_FILE",
+            "MachinaTokenFile": "MACHINA_NOTCH_TOKEN_FILE",
+        ]
+        for (key, variable) in setupSettings {
+            if let value = GatewayClient.setupPath(key), environment[variable] == nil {
+                environment[variable] = value
+            }
+        }
+        task.environment = environment
+        let envDirectory = GatewayClient.setupPath("MachinaEnvFile").map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent()
+        }
+        task.currentDirectoryURL = checkout ?? envDirectory
         task.arguments = ["service", "start", "--port", "8000"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice

@@ -4,7 +4,17 @@ The notch is a native SwiftUI/AppKit client for the resident Machina session.
 It is a satellite, not a second brain: the Python gateway owns turns, memory,
 tools, approvals, and authority.
 
-## Run
+## Setup
+
+On macOS 14 or later, `machina setup` installs Maki in your Applications
+folder and verifies its connection to the local gateway. If Apple developer
+tools are missing, Setup opens Apple's installation dialog and continues
+after you approve it. Screen Recording, Accessibility, microphone and speech
+access remain in macOS System Settings.
+
+On a headless installation, use Setup's `--without-desktop` option.
+
+## Development
 
 ```bash
 machina serve --port 8000     # the gateway the notch talks to
@@ -62,8 +72,7 @@ the menu bar, and launches at login when enabled from its menu.
   current engine).
 - Composio and Apple Mail/Calendar connectors.
 - Batch dashboard and RSI review surfaces.
-- Developer ID signing/notarization; the bundle script uses an ad-hoc
-  signature for local use.
+- Notarization of release builds.
 
 ## Permissions
 

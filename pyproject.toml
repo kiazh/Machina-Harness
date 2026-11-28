@@ -96,10 +96,14 @@ exclude = [
 # selection honors `exclude`) instead of force-include; member paths are
 # unchanged.
 [tool.hatch.build.targets.wheel]
-packages = ["machina", "skills"]
+packages = ["machina", "skills", "notch"]
 # Same built-in skills allowlist as the sdist (F-13): untracked local skills
 # and machine-local telemetry must not ship in any artifact.
 exclude = [
+    "notch/.build/**",
+    "notch/build/**",
+    "notch/Tests/**",
+    "notch/test-native.sh",
     "skills/telemetry.json",
     "skills/telemetry.json.lock",
     "skills/*",
@@ -195,6 +199,12 @@ exclude = [
 # leave local evidence, tests, and agent/CI metadata out.
 include = [
     "machina/**",
+    "notch/Package.swift",
+    "notch/Info.plist",
+    "notch/README.md",
+    "notch/THIRD_PARTY_NOTICES.md",
+    "notch/bundle.sh",
+    "notch/Sources/**",
     "skills/**",
     "package.json",
     "package-lock.json",

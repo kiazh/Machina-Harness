@@ -379,6 +379,9 @@ def setup(
         "--skip-init",
         help="Write .env only; do not create/verify the database schema",
     ),
+    without_desktop: bool = typer.Option(
+        False, "--without-desktop", help="Set up Machina without installing the macOS companion"
+    ),
 ):
     """First-launch setup — write .env, then provision and verify the schema.
 
@@ -386,8 +389,9 @@ def setup(
     ``$MACHINA_ENV_FILE``) with one entry per model family you use, plus the
     default provider and model. Existing values are kept when you press
     Enter; ``--force`` starts over. Setup then runs the same managed-database
-    provisioning as ``machina init`` and fails if the schema is not ready, so
-    a successful Setup is an install that can actually start. Finally detects
+    provisioning as ``machina init`` and fails if the schema is not ready.
+    On supported Macs, Setup also installs and verifies the native companion.
+    It detects
     external agent harnesses (OpenCode, Codex, Hermes) and offers to register
     Machina's MCP server with them (``--interop auto|all|none``).
     """
@@ -606,6 +610,19 @@ def setup(
     else:
         console.print()
         output.muted("Skipped schema creation (--skip-init). Run `machina init` when ready.")
+
+    if not skip_init and not without_desktop:
+        from machina.resident import setup as desktop
+
+        if desktop.supported():
+            console.print("[bold]Setting up Maki on this Mac…[/bold]")
+            try:
+                with output.spinner("Verifying the desktop companion…"):
+                    app = desktop.setup_desktop(target, allow_consent=not non_interactive)
+            except desktop.DesktopSetupError as error:
+                output.error(str(error))
+                raise typer.Exit(1) from None
+            output.success(f"Maki is running and connected from {app}.")
 
     console.print()
     if skip_init:

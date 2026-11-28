@@ -23,6 +23,13 @@ cp ".build/release/MachinaNotch" "$next/Contents/MacOS/MachinaNotch"
 cp "Info.plist" "$next/Contents/Info.plist"
 cp "THIRD_PARTY_NOTICES.md" "$next/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
+if [[ -n "${MACHINA_NOTCH_SETUP_HOME:-}" ]]; then
+    /usr/bin/plutil -insert MachinaHome -string "$MACHINA_NOTCH_SETUP_HOME" "$next/Contents/Info.plist"
+    /usr/bin/plutil -insert MachinaEnvFile -string "$MACHINA_NOTCH_SETUP_ENV" "$next/Contents/Info.plist"
+    /usr/bin/plutil -insert MachinaTokenFile -string "$MACHINA_NOTCH_SETUP_TOKEN" "$next/Contents/Info.plist"
+    /usr/bin/plutil -insert MachinaLauncher -string "$MACHINA_NOTCH_SETUP_LAUNCHER" "$next/Contents/Info.plist"
+fi
+
 identity="${MACHINA_NOTCH_SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then
     # Prefer a single eligible keychain identity so future builds keep the

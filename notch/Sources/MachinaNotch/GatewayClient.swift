@@ -488,6 +488,12 @@ struct GatewayClient {
     var baseURL = GatewayClient.installedURL
     private static let logger = Logger(subsystem: "com.machina.notch", category: "gateway")
 
+    static func setupPath(_ key: String) -> String? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+              value.hasPrefix("/") else { return nil }
+        return value
+    }
+
     private func apiKey() -> String? {
         let value = ProcessInfo.processInfo.environment["MACHINA_API_KEY"] ?? ""
         return value.isEmpty ? nil : value
@@ -501,7 +507,7 @@ struct GatewayClient {
         }
         if let token = setting("MACHINA_NOTCH_TOKEN") { return token }
         let path: URL
-        if let override = setting("MACHINA_NOTCH_TOKEN_FILE") {
+        if let override = setting("MACHINA_NOTCH_TOKEN_FILE") ?? Self.setupPath("MachinaTokenFile") {
             path = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
         } else {
             let home = setting("MACHINA_HOME").map {
