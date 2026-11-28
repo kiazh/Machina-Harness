@@ -425,3 +425,42 @@ async def test_legacy_workspace_repair_moves_only_verified_artifacts(living_resi
     )
     assert life._grant_ok(grant, session.id)
     assert not await life.repair_legacy_workspace()
+
+
+@pytest.mark.asyncio
+async def test_personal_revision_and_episode_survive_to_the_next_cycle(
+    living_resident, monkeypatch
+):
+    database, session, replies, calls = living_resident
+    artifact = "Known beginning. " + "x" * 340 + "Verified result across restarts."
+    replies.append(
+        {
+            "action": "start",
+            "title": "Experiment notebook",
+            "interest": "Patterns",
+            "text": artifact,
+            "reflection": "I found a second arrangement.",
+        }
+    )
+    assert await life.cycle(session)
+    run = (await life.status())["recent"][0]
+    episode = await database.fetchval(
+        "SELECT content FROM memories WHERE session_id=$1 AND agent_id='maki-life'", session.id
+    )
+    assert "Experiment notebook" in episode and "I found a second arrangement." in episode
+    assert run["artifact"] in episode
+
+    tomorrow = life._clock() + timedelta(days=1)
+    monkeypatch.setattr(life, "_clock", lambda: tomorrow)
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    assert "Verified result across restarts." in calls[-1][0][1]["content"]
+
+    path = life.workspace() / run["artifact"]
+    path.write_text("Unexpected external change")
+    monkeypatch.setattr(life, "_clock", lambda: tomorrow + timedelta(days=1))
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    prompt = calls[-1][0][1]["content"]
+    assert "Unexpected external change" not in prompt
+    assert 'lastArtifactStatus": "unavailable' in prompt

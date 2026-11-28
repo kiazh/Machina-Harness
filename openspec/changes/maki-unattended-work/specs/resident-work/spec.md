@@ -23,3 +23,12 @@ The gateway SHALL restore resident heartbeat operation for a started and unpause
 
 - **WHEN** only a sensor or connector observation is queued
 - **THEN** no commitment worker runs and the event is not recorded as completed
+
+### Requirement: Revisit recorded personal work
+
+A later personal cycle SHALL read a bounded excerpt of the previous artifact after verifying its recorded revision. Completed activity SHALL record a personal episode through Machina's memory controls.
+
+#### Scenario: An artifact changed outside Maki
+
+- **WHEN** the personal workspace contains bytes that differ from a recorded revision
+- **THEN** Maki withholds those bytes from its autonomous prompt and marks the prior artifact unavailable
