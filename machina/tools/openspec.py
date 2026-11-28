@@ -14,6 +14,7 @@ from machina.core.openspec import (
     MAX_FILE_BYTES,
     SpecTask,
     capabilities,
+    compare_delta,
     directories,
     is_slug,
     tasks,
@@ -67,10 +68,11 @@ def _inspect(change: str, capability: str, draft_offset: int = 0, issue_offset: 
 
     report: dict = {"files": [], "errors": {}, "missing": []}
 
-    def read(path: str) -> str | None:
+    def read(path: str, *, optional: bool = False) -> str | None:
         try:
             if not resolve_path(path, probe=False).exists():
-                report["missing"].append(path)
+                if not optional:
+                    report["missing"].append(path)
                 return None
             text = _read(path)
         except (OSError, ValueError) as error:
@@ -137,7 +139,20 @@ def _inspect(change: str, capability: str, draft_offset: int = 0, issue_offset: 
         if not skip_specs:
             report["missing"].append(f"{base}/specs/<capability>/spec.md")
     for spec in specs:
-        check(f"{base}/specs/{spec}/spec.md", delta=True)
+        delta_path = f"{base}/specs/{spec}/spec.md"
+        delta = read(delta_path)
+        if delta is None:
+            continue
+        errors = validate_spec(delta, delta=True)
+        if not errors:
+            baseline_path = f"openspec/specs/{spec}/spec.md"
+            baseline = read(baseline_path, optional=True)
+            if baseline is not None and (baseline_errors := validate_spec(baseline, delta=False)):
+                report["errors"][baseline_path] = baseline_errors[:5]
+            elif baseline_path not in report["errors"]:
+                errors = compare_delta(delta, baseline or "")
+        if errors:
+            report["errors"][delta_path] = errors[:5]
     return report
 
 
@@ -145,7 +160,7 @@ def _inspect(change: str, capability: str, draft_offset: int = 0, issue_offset: 
     name="openspec_inspect",
     description=(
         "List OpenSpec changes and baseline specs in the current workspace, or inspect one ID. "
-        "Check Requirement/Scenario and delta headings, identify missing artifacts, and map "
+        "Check Requirement/Scenario headings and baseline conflicts, identify missing artifacts, and map "
         "unlinked tasks to GitHub issue drafts. Reports linked issues separately because GitHub "
         "owns their status. Drafts require approval before publication."
     ),

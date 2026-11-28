@@ -13,7 +13,7 @@ from pathlib import Path
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}\Z")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _REQUIREMENT = re.compile(r"^### Requirement:\s*(.+)$")
-_SCENARIO = re.compile(r"^#### Scenario:\s*\S")
+_SCENARIO = re.compile(r"^#### Scenario:\s*(\S.*)$")
 _TASK = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+(\S.*)$")
 _ISSUE = re.compile(
     r"\[(?P<title>[^\]]+)\]\((?P<url>https://github\.com/[A-Za-z0-9_.-]+/"
@@ -21,6 +21,7 @@ _ISSUE = re.compile(
 )
 _ISSUE_BULLET = re.compile(r"^\s*[-*+]\s+(.+?)\s*$")
 _DELTA = re.compile(r"^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$")
+_RENAME = re.compile(r"-\s+(FROM|TO):\s*(\S.*)")
 _WORKFLOW_QUERY = re.compile(
     r"\b(?:openspec|spec-driven|to-spec|to-tickets|implement-spec"
     r"|(?:write|draft|create|plan|implement|resume|archive)\s+(?:an?\s+|the\s+|this\s+)?"
@@ -124,6 +125,10 @@ def markdown_lines(text: str) -> Iterator[tuple[int, str]]:
             yield number, line
 
 
+def _fold_name(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
 def validate_spec(text: str, *, delta: bool) -> list[str]:
     errors: list[str] = []
     operation = ""
@@ -160,7 +165,7 @@ def validate_spec(text: str, *, delta: bool) -> list[str]:
         elif match := _REQUIREMENT.fullmatch(line):
             finish_requirement()
             requirement = (number, match[1])
-            name = " ".join(match[1].split()).casefold()
+            name = _fold_name(match[1])
             if not name:
                 errors.append(f"Line {number}: requirement needs a name.")
             elif name in seen_requirements:
@@ -180,7 +185,7 @@ def validate_spec(text: str, *, delta: bool) -> list[str]:
                 errors.append(f"Line {number}: scenario has no requirement.")
             has_scenario = True
         elif operation == "RENAMED":
-            entry = re.fullmatch(r"-\s+(FROM|TO):\s*(\S.*)", line.strip())
+            entry = _RENAME.fullmatch(line.strip())
             if entry and entry[1] == "FROM":
                 if rename_from is not None:
                     errors.append(f"Line {rename_from}: rename FROM needs a TO entry.")
@@ -197,6 +202,106 @@ def validate_spec(text: str, *, delta: bool) -> list[str]:
         errors.append("Expected an ADDED, MODIFIED, REMOVED, or RENAMED Requirements section.")
     if not delta and not requirements:
         errors.append("Expected at least one Requirement heading.")
+    return errors
+
+
+@dataclass(frozen=True)
+class _RequirementContent:
+    operation: str
+    line: int
+    name: str
+    body: str
+    scenarios: frozenset[str]
+
+
+def _requirements(text: str) -> Iterator[_RequirementContent]:
+    source = text.splitlines()
+    boundaries = [
+        (number, line)
+        for number, line in markdown_lines(text)
+        if line.startswith("## ") or _REQUIREMENT.fullmatch(line)
+    ]
+    section = ""
+    for index, (number, heading) in enumerate(boundaries):
+        if heading.startswith("## "):
+            match = _DELTA.fullmatch(heading)
+            section = match[1] if match else ""
+            continue
+        match = _REQUIREMENT.fullmatch(heading)
+        assert match is not None
+        name = match[1].strip()
+        end = boundaries[index + 1][0] - 1 if index + 1 < len(boundaries) else len(source)
+        raw_body = "\n".join(source[number:end])
+        scenarios = frozenset(
+            match[1].strip()
+            for _, line in markdown_lines(raw_body)
+            if (match := _SCENARIO.fullmatch(line))
+        )
+        body = "\n".join(line.rstrip() for line in raw_body.splitlines()).strip("\n")
+        yield _RequirementContent(section, number, name, body, scenarios)
+
+
+def _renames(text: str) -> Iterator[tuple[int, str, str]]:
+    active = False
+    source = None
+    for number, line in markdown_lines(text):
+        if line.startswith("## "):
+            match = _DELTA.fullmatch(line)
+            active = bool(match and match[1] == "RENAMED")
+            source = None
+        elif active and (entry := _RENAME.fullmatch(line.strip())):
+            name = entry[2].strip().strip("`").removeprefix("### Requirement:").strip()
+            if entry[1] == "FROM":
+                source = name
+            elif source is not None:
+                yield number, source, name
+                source = None
+
+
+def compare_delta(text: str, baseline: str) -> list[str]:
+    """Check supported delta conflicts without writing the baseline."""
+    current = {item.name: item for item in _requirements(baseline)}
+    spellings = {_fold_name(name): name for name in current}
+    items = list(_requirements(text))
+    errors = []
+    rename_sources: set[str] = set()
+    rename_targets: set[str] = set()
+    for number, source, target in _renames(text):
+        source_key, target_key = _fold_name(source), _fold_name(target)
+        rename_sources.add(source_key)
+        rename_targets.add(target_key)
+        old = current.get(source)
+        if old is None:
+            if target not in current or spellings.get(source_key) not in {None, target}:
+                errors.append(f"Line {number}: rename source {source!r} is missing from the baseline.")
+        elif target == source or spellings.get(target_key) not in {None, source}:
+            errors.append(f"Line {number}: rename target {target!r} already exists in the baseline.")
+        else:
+            current[target] = current.pop(source)
+            spellings.pop(source_key)
+            spellings[target_key] = target
+    for item in items:
+        if item.operation == "REMOVED":
+            folded = _fold_name(item.name)
+            if folded in rename_sources:
+                errors.append(f"Line {item.line}: {item.name!r} is both removed and renamed.")
+            elif current.pop(item.name, None) is not None:
+                spellings.pop(folded)
+            elif known := spellings.get(folded):
+                errors.append(f"Line {item.line}: removal must use the baseline name {known!r}.")
+    for item in items:
+        original = current.get(item.name)
+        if item.operation == "MODIFIED":
+            if original is None:
+                errors.append(f"Line {item.line}: modified requirement {item.name!r} is missing from the baseline.")
+            elif missing := original.scenarios - item.scenarios:
+                errors.append(f"Line {item.line}: modification drops scenario(s) {', '.join(sorted(missing))}.")
+        elif item.operation == "ADDED":
+            folded = _fold_name(item.name)
+            if folded in rename_targets:
+                errors.append(f"Line {item.line}: added requirement {item.name!r} overlaps a rename target.")
+            elif folded in spellings and (original is None or original.body != item.body):
+                errors.append(f"Line {item.line}: added requirement {item.name!r} already exists in the baseline.")
     return errors
 
 

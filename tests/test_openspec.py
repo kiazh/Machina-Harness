@@ -84,6 +84,46 @@ async def test_invalid_and_incomplete_change(workspace):
     assert list(change["errors"].values()) == [["Line 2: requirement needs a Scenario heading."]]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation", "replacement", "expected"),
+    [
+        ("ADDED", {"retain the draft.": "clear the draft."}, "already exists"),
+        ("ADDED", {"Retain a draft": "retain   a draft"}, "already exists"),
+        ("MODIFIED", {"Retain a draft": "Recover a window"}, "missing from the baseline"),
+        ("MODIFIED", {"Scenario: Restart": "Scenario: First launch"}, "drops scenario"),
+    ],
+)
+async def test_open_spec_checks_deltas_against_the_existing_spec(workspace, operation, replacement, expected):
+    base = workspace / "openspec/changes/keep-drafts"
+    path = base / "specs/editor/drafts/spec.md"
+    delta = SPEC.replace("## Requirements", f"## {operation} Requirements")
+    for before, after in replacement.items():
+        delta = delta.replace(before, after)
+    path.write_text(delta)
+
+    report = json.loads(await openspec_inspect(change="keep-drafts"))
+    assert expected in " ".join(report["errors"][str(path.relative_to(workspace))])
+    assert "openspec/specs/editor/drafts/spec.md" in report["files"]
+
+
+@pytest.mark.asyncio
+async def test_open_spec_resolves_an_already_synced_add_and_a_rename_then_modify(workspace):
+    path = workspace / "openspec/changes/keep-drafts/specs/editor/drafts/spec.md"
+    path.write_text(SPEC.replace("## Requirements", "## ADDED Requirements"))
+    assert not json.loads(await openspec_inspect(change="keep-drafts"))["errors"]
+
+    delta = SPEC.replace("## Requirements", "## MODIFIED Requirements").replace(
+        "Retain a draft", "Restore the draft"
+    )
+    path.write_text(
+        delta + "\n## RENAMED Requirements\n"
+        "- FROM: `### Requirement: Retain a draft`\n"
+        "- TO: `### Requirement: Restore the draft`\n"
+    )
+    assert not json.loads(await openspec_inspect(change="keep-drafts"))["errors"]
+
+
 def test_fenced_headings_do_not_validate_an_empty_spec():
     assert validate_spec(f"```md\n{SPEC}```", delta=False)
     assert not validate_spec("## REMOVED Requirements\n### Requirement: Retired\n", delta=True)
