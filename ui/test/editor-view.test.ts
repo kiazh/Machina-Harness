@@ -462,6 +462,16 @@ test("soft wrap renders every visual row and keeps the caret visible", () => {
 	for (const row of rows) assert.ok(visibleWidth(row) <= 8);
 });
 
+test("soft wrap preserves tabs, empty lines and wide glyphs across a pane resize", () => {
+	const { store, doc } = freshStore("a\tbcd\r\n\r\nab界z");
+	const { view } = makeView(store, doc.id, { softWrap: true, tabWidth: 4 });
+	view.setViewportRows(6);
+	const content = (width: number): string[] => plain(view.render(width))
+		.slice(0, 5).map((row) => row.slice(3).trimEnd());
+	assert.deepEqual(content(8), ["a   b", "cd", "", "ab界z", ""]);
+	assert.deepEqual(content(10), ["a   bcd", "", "ab界z", "", ""]);
+});
+
 test("undo and redo restore text and selection through the store", () => {
 	const { store, doc } = freshStore("");
 	const harness = makeView(store, doc.id);

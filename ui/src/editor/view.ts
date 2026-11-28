@@ -230,6 +230,19 @@ function segmentsOfLine(projected: string, tabWidth: number): Segment[] {
 	return segments;
 }
 
+/** Printable ASCII fits cell boundaries, including spaces expanded from tabs. */
+function asciiLineWidth(raw: string, tabWidth: number): number | undefined {
+	if (/[^\t\x20-\x7e]/.test(raw)) return undefined;
+	let width = 0;
+	let offset = 0;
+	for (let tab = raw.indexOf("\t"); tab !== -1; tab = raw.indexOf("\t", offset)) {
+		width += tab - offset;
+		width += tabWidth - (width % tabWidth);
+		offset = tab + 1;
+	}
+	return width + raw.length - offset;
+}
+
 /** Offset just before the line's terminator (content end). */
 function contentEndOf(text: string, start: number): number {
 	let index = start;
@@ -878,6 +891,13 @@ export class EditorView implements Component, Focusable {
 		const per = Math.max(1, contentCells);
 		const rows: VisualRow[] = [];
 		for (let line = 0; line < starts.length; line++) {
+			const asciiWidth = asciiLineWidth(this.rawLineAt(record.text, starts, line), this.tabWidth);
+			if (asciiWidth !== undefined) {
+				for (let fromCell = 0; fromCell < Math.max(1, asciiWidth); fromCell += per) {
+					rows.push({ line, fromCell, toCell: Math.min(asciiWidth, fromCell + per) });
+				}
+				continue;
+			}
 			const width = this.lineInfo(record, starts, line).width;
 			const count = Math.max(1, Math.ceil(width / per));
 			for (let chunk = 0; chunk < count; chunk++) {
