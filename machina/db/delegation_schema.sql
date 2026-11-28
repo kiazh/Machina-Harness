@@ -64,3 +64,9 @@ CREATE TABLE IF NOT EXISTS delegation_peer_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_peer_inbox
     ON delegation_peer_messages (recipient_session_id, id DESC);
+
+ALTER TABLE delegation_peer_messages ADD COLUMN IF NOT EXISTS question_turn_owner TEXT;
+ALTER TABLE delegation_peer_messages ADD COLUMN IF NOT EXISTS parent_reply TEXT;
+CREATE INDEX IF NOT EXISTS idx_delegation_parent_questions
+    ON delegation_peer_messages (recipient_session_id, id DESC)
+    WHERE question_turn_owner IS NOT NULL AND parent_reply IS NULL;

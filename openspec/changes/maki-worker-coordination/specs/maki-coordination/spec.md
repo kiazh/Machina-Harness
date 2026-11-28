@@ -18,6 +18,13 @@ Regular Harness sessions SHALL retain their existing execution behavior.
 - **WHEN** a user sends another message while Maki is responding
 - **THEN** the notch queues that message for the next coordinator turn
 
+#### Scenario: An independent worker asks for a decision
+- **WHEN** a live Maki worker queues a blocking question after its inline parent channel closes
+- **THEN** Maki can see the question and answer its exact mailbox entry
+- **AND** the answer is available only to the worker's owning turn
+- **AND** answered or expired questions stop appearing as pending
+- **AND** the answer cannot grant new permissions
+
 #### Scenario: Finish work within a connected account
 - **WHEN** the operator asks Maki to complete and verify an action within a configured account
 - **THEN** Maki delegates the full outcome and retains the requested account boundary for the worker

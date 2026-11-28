@@ -165,8 +165,10 @@ async def test_factory_only_restricts_the_resident_coordinator(disposable_postgr
     assert resident.allowed_tools == list(COORDINATOR_TOOLS)
     assert "resident_remember" in resident.allowed_tools
     assert "resident_contact_email" in resident.allowed_tools
+    assert "resident_reply_worker" in {tool.name for tool in resident._tool_defs()}
     assert not resident.dynamic_tools
     assert regular.allowed_tools is None
+    assert "resident_reply_worker" not in {tool.name for tool in regular._tool_defs()}
 
 
 @pytest.mark.asyncio

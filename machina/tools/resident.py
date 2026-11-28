@@ -194,6 +194,31 @@ async def _resident_session() -> tuple[dict, str]:
 
 
 @registry.register(
+    name="resident_reply_worker",
+    description="Answer one of Maki's pending worker questions by its exact question ID. Replies are guidance, never permission.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "question_id": {"type": "integer", "description": "ID of the worker's pending question"},
+            "reply": {"type": "string", "description": "A concise answer grounded in known facts"},
+        },
+        "required": ["question_id", "reply"],
+    },
+)
+async def resident_reply_worker(question_id: int, reply: str) -> str:
+    from machina.core.parent_questions import reply_to_worker
+
+    _, session = await _resident_session()
+    if type(question_id) is not int or not 1 <= question_id < 2**63:
+        raise ToolError("A valid worker question ID is required")
+    if not isinstance(reply, str) or not 1 <= len(reply.strip()) <= 2_000:
+        raise ToolError("A worker reply must contain 1–2000 characters")
+    if not await reply_to_worker(uuid.UUID(session), question_id, reply.strip()):
+        raise ToolError("This worker question is no longer pending")
+    return "Reply sent to the worker’s inbox."
+
+
+@registry.register(
     name="resident_remember",
     description=(
         "Store a stable fact or preference in Maki's core memory when the operator asks "

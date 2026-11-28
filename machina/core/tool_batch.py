@@ -175,6 +175,8 @@ class ToolBatchExecutor:
             defs = [d for d in defs if d.name != "learn_personality"]
         if not self.agent.delegated:
             defs = [d for d in defs if d.name != "peer_message"]
+        if not getattr(self.agent, "resident_coordinator", False):
+            defs = [d for d in defs if d.name != "resident_reply_worker"]
         if self.agent.allowed_tools is not None:
             allowed = set(self.agent.allowed_tools)
             defs = [d for d in defs if d.name in allowed]

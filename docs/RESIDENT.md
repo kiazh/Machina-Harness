@@ -21,15 +21,20 @@ these details, or `/agent forget contact_email` to remove the address.
 a goal also enables the heartbeat without lifting an operator pause.
 An active goal gets one bounded worker attempt, with permissions checked in
 Ask mode. The worker leaves Maki’s chat available and records its result in
-For you. Pause and resume a goal to request another attempt after reviewing
-the previous result. Goals saved before this change need explicit
-reactivation. Incoming observations do not start a worker. `/agent stop`
+For you. Pause and resume a goal to continue in its saved worker session.
+Review the previous result before asking Maki to retry. Older goals need
+explicit reactivation. Incoming observations do not start a worker. `/agent stop`
 pauses the heartbeat, and `/agent kill` also revokes grants.
 
 When a worker needs your decision, its question appears in the notch. You
 can select an answer, type one where offered, or skip. The worker waits up
 to ten minutes in its current turn, leaving Maki's chat available. A gateway
 restart interrupts that turn, including any unanswered question.
+
+Workers can also ask Maki for a decision. If Maki's immediate reply channel
+has closed, the question stays in the worker mailbox while that turn is live.
+On Maki's next conversation turn, it can answer from known facts or ask you
+for the missing decision. The worker can read the answer in its inbox.
 
 ```text
 /agent goal add ship the refactor

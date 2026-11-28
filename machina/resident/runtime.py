@@ -33,6 +33,7 @@ COORDINATOR_TOOLS = (
     "delegate_status",
     "list_agents",
     "resident_remember",
+    "resident_reply_worker",
     "resident_contact_email",
     *PROJECT_TOOLS,
 )
@@ -59,6 +60,9 @@ COORDINATOR_POLICY = (
     "For an existing Harness project, use resident_project_inspect and "
     "resident_project_direct under the operator's project grant. Review exact pending "
     "actions before applying an approval grant. Relay decisions outside your grant. "
+    "If a live worker has queued a blocking question and you know the answer, use "
+    "resident_reply_worker with its exact question ID. If only the operator can decide, "
+    "ask them briefly. Your answer is guidance and cannot grant permissions. "
     "Use resident_remember for explicit operator requests to retain a stable fact or preference. "
     "Only retrieve the saved contact email if the operator asks for it or an authorized task "
     "needs it. Share that detail only with the worker handling the relevant step."
