@@ -2,110 +2,31 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// A transient notification that drops below the notch. Completion and
-/// attention banners are silent data; the view decides whether to show them.
-struct NotchBanner: Identifiable, Equatable {
-    enum Style: Equatable {
-        case done
-        case attention
-    }
-
-    let id = UUID()
-    let style: Style
-    let title: String
-    let message: String
-}
-
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var expanded = false
-    @Published var metrics = IslandMetrics()
     @Published var status: ResidentStatus?
-    private var questionRevision = 0
     @Published var approvals: [ResidentApproval] = []
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
-    @Published var connection = "connecting"
-    @Published private(set) var connectionDetail: String?
+    @Published var connection = "demo"
     @Published var draft = ""
     @Published var busy = false
     @Published var muted = SoundPlayer.shared.muted
     @Published var listening = false
-    @Published var composerFocused = false
-    @Published var turnStartedAt: Date?
-    @Published var lastTurnDuration: TimeInterval?
-    @Published var banner: NotchBanner?
-    @Published private(set) var activityNoticesEnabled = false
-    @Published private(set) var activityNoticesDenied = false
-    @Published var goals: [ResidentGoal] = []
-    @Published private(set) var changingGoal = false
-    @Published private var failedGoalAction: (id: String, message: String)?
-    @Published var batches: [ResidentBatch] = []
-    @Published var context: [String: String] = [:]
-    @Published var contextAt: Date?
-    @Published var lastLookAt: Date?
-    @Published var activity: [ActivityItem] = []
-    /// Bumped by the controller when a click (not a hover) opens the island.
-    @Published var focusComposerTick = 0
-    @Published var showTalkTick = 0
 
     struct ChatLine: Identifiable {
         let id = UUID()
         let text: String
         let fromUser: Bool
-        var historyID: String? = nil
-        var turnID: String? = nil
     }
 
-    struct ActivityItem: Identifiable {
-        enum Kind: Equatable {
-            case message
-            case approval
-            case goal
-            case screen
-            case system
-        }
-
-        let id = UUID()
-        let kind: Kind
-        let text: String
-        let date: Date
-    }
-
-    private let gateway: GatewayClient
-    private let outbox: ResidentOutbox
-    private let activityNotices = ActivityNotices()
-    var desktopConversationVisible = false
+    private let gateway = GatewayClient()
     private var timer: Timer?
-    private var refreshing = false
-    private var approvalRevision = 0
     private var contextTimer: Timer?
-    private var lastReportedContext: [String: String] = [:]
-    private var reportingContext = false
-    private var goalsTimer: Timer?
-    private var bannerWorkItem: DispatchWorkItem?
-    private var knownApprovalIDs: Set<String> = []
-    private var hasLoadedApprovals = false
-    private var restoredConversationFor: String?
-    private static let isoFormatter = ISO8601DateFormatter()
-
-    init(gateway: GatewayClient = GatewayClient(), outboxDirectory: URL? = nil) {
-        self.gateway = gateway
-        let installed = gateway.baseURL == GatewayClient.installedURL
-            ? ResidentOutbox.installedDirectory(setupHome: GatewayClient.setupPath("MachinaHome")) : nil
-        self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
-        queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
-        queuedMessageCount = queuedMessages.count
-    }
-
-    // MARK: - Polling
 
     func start() {
-        if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.ensureRunning() }
-        guard timer == nil else {
-            refresh()
-            return
-        }
+        GatewayLauncher.shared.ensureRunning()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -113,16 +34,7 @@ final class NotchModel: ObservableObject {
         contextTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sendContext() }
         }
-        goalsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshGoals() }
-        }
         sendContext()
-        refreshGoals()
-    }
-
-    func reconnect() {
-        if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.ensureRunning() }
-        refresh()
     }
 
     func stop() {
@@ -130,971 +42,206 @@ final class NotchModel: ObservableObject {
         timer = nil
         contextTimer?.invalidate()
         contextTimer = nil
-        goalsTimer?.invalidate()
-        goalsTimer = nil
     }
 
     private func sendContext() {
-        guard connection == "live", !reportingContext else { return }
-        let snapshot = ContextSensor.snapshot()
-        guard !snapshot.isEmpty, snapshot["bundle"] != Bundle.main.bundleIdentifier,
-              snapshot != lastReportedContext else { return }
-        if context != snapshot { updateContext(snapshot) }
-        reportingContext = true
-        Task { @MainActor in
-            defer { reportingContext = false }
-            if (try? await gateway.context(snapshot)) != nil {
-                lastReportedContext = snapshot
-            }
-        }
-    }
-
-    private func updateContext(_ snapshot: [String: String]) {
-        // When the island is key, the frontmost app is Maki itself. Keep the
-        // last real work context instead of showing our own window.
-        let bundle = Bundle.main.bundleIdentifier ?? ""
-        if let appBundle = snapshot["bundle"], !bundle.isEmpty, appBundle == bundle {
-            return
-        }
-        if let app = snapshot["app"], app == "Machina Notch" {
-            return
-        }
-        context = snapshot
-        contextAt = Date()
-    }
-
-    func refreshGoals() {
         guard connection == "live" else { return }
+        let snapshot = ContextSensor.snapshot()
+        guard !snapshot.isEmpty else { return }
         Task { @MainActor in
-            async let goalList = try? gateway.goals()
-            async let batchList = try? gateway.batches()
-            if let newGoals = await goalList { self.goals = newGoals }
-            if let newBatches = await batchList { self.batches = newBatches }
+            try? await gateway.context(snapshot)
         }
-    }
-
-    // MARK: - Goals and dashboard state
-
-    var daysOld: Int? { status?.profile.ageInDays() }
-
-    var currentGoal: ResidentGoal? {
-        goals.first { $0.status == "active" || $0.status == "paused" }
-    }
-
-    var activeBatch: ResidentBatch? {
-        let terminal = ["done", "cancelled", "failed"]
-        return batches.first { !terminal.contains($0.status) }
-    }
-
-    var nextHeartbeat: Date? {
-        guard let daemon = status?.daemon,
-              let tick = daemon.lastTick,
-              let last = Self.isoFormatter.date(from: tick)
-        else { return nil }
-        return last.addingTimeInterval(TimeInterval(daemon.intervalSeconds ?? 300))
-    }
-
-    func setGoalStatus(_ goal: ResidentGoal, status: String) {
-        guard !changingGoal else { return }
-        changingGoal = true
-        failedGoalAction = nil
-        Task { @MainActor in
-            defer { changingGoal = false }
-            do {
-                try await gateway.setGoal(id: goal.id, status: status)
-                if let index = goals.firstIndex(where: { $0.id == goal.id }) {
-                    goals[index] = ResidentGoal(
-                        id: goal.id,
-                        title: goal.title,
-                        detail: goal.detail,
-                        status: status,
-                        created_at: goal.created_at,
-                        updated_at: goal.updated_at
-                    )
-                }
-                recordActivity(.goal, "Goal \(status) · \(goal.title)")
-                refreshGoals()
-            } catch {
-                let message = (error as? GatewayError).flatMap { failure -> String? in
-                    if case .rpc(let detail) = failure { return detail }
-                    return nil
-                } ?? "Couldn’t update this task. Check the connection and try again."
-                failedGoalAction = (goal.id, message)
-                recordActivity(.system, "Couldn’t update the task")
-            }
-        }
-    }
-
-    var goalActionError: String? {
-        guard let failedGoalAction, failedGoalAction.id == currentGoal?.id else { return nil }
-        return failedGoalAction.message
-    }
-
-    func createGoal(title: String, detail: String = "") {
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        if goals.contains(where: {
-            $0.status == "active" && $0.title.caseInsensitiveCompare(name) == .orderedSame
-        }) {
-            recordActivity(.goal, "Goal already active · \(name)")
-            return
-        }
-        guard connection == "live" else {
-            recordActivity(.system, "Goal not created · resident offline")
-            return
-        }
-        Task { @MainActor in
-            do {
-                let goal = try await gateway.createGoal(title: name, detail: detail)
-                goals.insert(goal, at: 0)
-                recordActivity(.goal, "Goal created · \(goal.title)")
-                SoundPlayer.shared.play(.chirp)
-            } catch {
-                recordActivity(.system, "Goal creation failed · \(error.localizedDescription)")
-            }
-        }
-    }
-
-    func revokeGrant(_ id: String) async throws -> Bool {
-        let revoked = try await gateway.revokeResidentGrant(id)
-        refresh()
-        return revoked
-    }
-
-    var independentPaused: Bool {
-        connection != "live" || status?.profile.paused == true
-            || status?.life?.enabled != true || status?.life?.authorized != true
-    }
-
-    var independentLabel: String {
-        if connection != "live" { return "Offline" }
-        if status?.profile.paused == true { return "Paused" }
-        guard let life = status?.life else { return "Unavailable" }
-        if !life.enabled { return "Off" }
-        if life.authorized != true { return "Access needs review" }
-        return life.state == "working" ? "Exploring" : "Resting"
-    }
-
-    var independentActionLabel: String {
-        if status?.life?.enabled == true && status?.life?.authorized == false {
-            return "Restore personal access"
-        }
-        return independentPaused ? "Enable independent activity" : "Pause independent activity"
-    }
-
-    @Published private(set) var changingIndependentActivity = false
-    @Published private(set) var changingPersonalProjectID: String?
-    @Published private var failedProjectUpdate: (id: String, message: String)?
-    private var lifeRevision = 0
-
-    var canToggleIndependentActivity: Bool {
-        connection == "live" && status?.life != nil && status?.profile.paused != true
-            && !changingIndependentActivity && changingPersonalProjectID == nil
-    }
-
-    var canUpdatePersonalProject: Bool {
-        connection == "live" && status?.life != nil
-            && changingPersonalProjectID == nil && !changingIndependentActivity
-    }
-
-    func personalProjectError(_ id: String) -> String? {
-        guard failedProjectUpdate?.id == id else { return nil }
-        return failedProjectUpdate?.message
-    }
-
-    func updatePersonalProject(_ project: ResidentLife.Project, status target: String) {
-        guard canUpdatePersonalProject, let sessionID = status?.sessionId else { return }
-        changingPersonalProjectID = project.id
-        failedProjectUpdate = nil
-        Task { @MainActor in
-            defer { changingPersonalProjectID = nil }
-            do {
-                let life = try await gateway.setPersonalProject(id: project.id, status: target)
-                guard status?.sessionId == sessionID else { return }
-                lifeRevision += 1
-                status?.life = life
-                refresh()
-            } catch {
-                guard status?.sessionId == sessionID else { return }
-                let detail: String
-                if let failure = error as? GatewayError, case .rpc(let message) = failure {
-                    detail = message
-                } else {
-                    detail = "Couldn’t update this project. Check the connection and try again."
-                }
-                failedProjectUpdate = (project.id, detail)
-                recordActivity(.system, "Couldn’t update the personal project")
-            }
-        }
-    }
-
-    func toggleIndependentActivity() {
-        guard canToggleIndependentActivity, let sessionID = status?.sessionId else { return }
-        let enable = independentPaused
-        changingIndependentActivity = true
-        Task { @MainActor in
-            defer { changingIndependentActivity = false }
-            do {
-                let life = try await gateway.setPersonalActivity(enable)
-                guard status?.sessionId == sessionID else { return }
-                lifeRevision += 1
-                self.status?.life = life
-                if life.enabled && life.authorized == false {
-                    recordActivity(.system, "Independent activity access still needs review")
-                } else {
-                    recordActivity(.system, life.enabled ? "Independent activity enabled" : "Independent activity paused")
-                }
-                self.refresh()
-            } catch {
-                recordActivity(.system, "Independent activity change failed · \(error.localizedDescription)")
-            }
-        }
-    }
-
-    var commitmentRunning: Bool {
-        busy || activeBatch?.status == "running"
-            || (status?.turnRunning == true && status?.life?.state != "working")
-    }
-
-    func recordActivity(_ kind: ActivityItem.Kind, _ text: String) {
-        activity.insert(ActivityItem(kind: kind, text: text, date: Date()), at: 0)
-        if activity.count > 8 { activity.removeLast(activity.count - 8) }
     }
 
     func refresh() {
-        guard !refreshing else { return }
-        refreshing = true
-        let revision = approvalRevision
-        let lifeRevision = self.lifeRevision
-        let heartbeatRevision = self.heartbeatRevision
-        let questionRevision = self.questionRevision
         Task { @MainActor in
-            defer { refreshing = false }
             do {
-                var status = try await gateway.status(includeApprovals: true, includeQuestions: true)
-                let previousSession = self.status?.sessionId
-                let sameSession = previousSession == status.sessionId
-                if previousSession != nil && !sameSession { messages.removeAll() }
-                var fetched = status.approvalCards
-                if fetched == nil {
-                    let residentApprovals = try await gateway.approvals()
-                    if let rich = try? await gateway.richApprovals(sessionId: status.sessionId) {
-                        let byRequest = Dictionary(uniqueKeysWithValues: rich.map { ($0.request_id, $0) })
-                        let known = Set(residentApprovals.map(\.request_id))
-                        fetched = residentApprovals.map { byRequest[$0.request_id] ?? $0 }
-                            + rich.filter { !known.contains($0.request_id) }
-                    } else {
-                        fetched = residentApprovals
-                    }
-                }
-                await restoreConversation(for: status.sessionId)
-                let approvals = approvalRevision == revision ? fetched ?? [] : (sameSession ? self.approvals : [])
-
-                let previousCount = self.approvals.count
-                let previousIDs = self.knownApprovalIDs
-                let freshIDs = Set(approvals.map(\.request_id)).subtracting(previousIDs)
-                let wasFirstLoad = !self.hasLoadedApprovals
-
-                if sameSession && lifeRevision != self.lifeRevision { status.life = self.status?.life }
-                if sameSession && heartbeatRevision != self.heartbeatRevision,
-                   let paused = self.status?.profile.paused {
-                    status.profile.paused = paused
-                }
-                if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
-                let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
+                let status = try await gateway.status()
+                let approvals = try await gateway.approvals()
+                let previous = self.approvals.count
                 self.status = status
-                if let requests = status.desktopActions, !requests.isEmpty {
-                    Task { [gateway] in
-                        await DesktopPressRequest.deliver(requests, using: gateway)
-                    }
-                }
-                if self.activityNoticesEnabled != self.activityNotices.enabled {
-                    self.activityNoticesEnabled = self.activityNotices.enabled
-                }
-                let workerNotices = (status.workers ?? []).filter { $0.status == "complete" }
-                    .map { "worker:\($0.id)" }
-                let projectNotices = (status.life?.recent ?? []).compactMap { activity -> String? in
-                    guard activity.status == "completed", activity.artifact != nil,
-                          let id = activity.id else { return nil }
-                    return "personal:\(id)"
-                }
-                self.activityNotices.observe(workerNotices + projectNotices, sessionID: status.sessionId) { [weak self] in
-                    guard let self else { return false }
-                    return !self.expanded && !self.desktopConversationVisible
-                        && !self.listening && !self.busy
-                }
                 self.approvals = approvals
-                if self.connectionDetail != nil { self.connectionDetail = nil }
                 self.connection = "live"
-                if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.didConnect() }
-                if listening {
-                    self.mascot = .listening
-                } else if !approvals.isEmpty || status.questions?.isEmpty == false {
-                    self.mascot = .waiting
-                } else if busy {
-                    if mascot != .processing { self.mascot = .thinking }
-                } else if status.life?.state == "working" || status.workers?.contains(where: { $0.status == "running" }) == true {
-                    self.mascot = .thinking
-                } else {
-                    self.mascot = status.profile.paused ? .sleeping : .idle
-                }
-                self.knownApprovalIDs = Set(approvals.map(\.request_id))
-                self.hasLoadedApprovals = true
-                if wasFirstLoad {
-                    self.refreshGoals()
-                    self.sendContext()
-                }
-
-                let mayInterrupt = self.activityNotices.interruptionsAllowed()
-                if approvals.count > previousCount && mayInterrupt {
-                    SoundPlayer.shared.play(.alert)
-                }
-                if let fresh = approvals.first(where: { freshIDs.contains($0.request_id) }) {
-                    self.recordActivity(.approval, "Approval requested · \(fresh.operation.replacingOccurrences(of: "_", with: " "))")
-                }
-                if !freshIDs.isEmpty && !wasFirstLoad && (mayInterrupt || self.expanded) {
-                    self.showBanner(
-                        NotchBanner(
-                            style: .attention,
-                            title: "Maki",
-                            message: approvals.first.map(Self.attentionMessage(for:)) ?? "Needs you"
-                        )
-                    )
-                }
-                if status.questions?.contains(where: { !previousQuestions.contains($0.id) }) == true,
-                   approvals.isEmpty, !expanded, !listening, mayInterrupt {
-                    showBanner(NotchBanner(style: .attention, title: "Maki", message: "I have a question."))
-                }
-                self.sendNextQueuedMessage()
+                self.mascot = listening ? .listening : (approvals.isEmpty ? (busy ? .thinking : .idle) : .waiting)
+                if approvals.count > previous { SoundPlayer.shared.play(.alert) }
             } catch {
-                let detail = GatewayError.connectionDetail(for: error)
-                if self.connectionDetail != detail { self.connectionDetail = detail }
+                if self.status == nil { self.loadDemo() }
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
                 self.mascot = .sleeping
-                if gateway.baseURL == GatewayClient.installedURL {
-                    GatewayLauncher.shared.ensureRunning(recoveringManagedService: true)
-                }
             }
         }
     }
 
-    // MARK: - Turns
-
-    func toggleActivityNotices() {
-        if activityNoticesDenied && !activityNoticesEnabled {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-                NSWorkspace.shared.open(url)
-            }
-            activityNoticesDenied = false
-            return
-        }
-        Task { @MainActor in
-            let turnOn = !activityNoticesEnabled
-            activityNoticesEnabled = await activityNotices.setEnabled(turnOn)
-            activityNoticesDenied = turnOn && !activityNoticesEnabled
-        }
-    }
-
-
-    @Published private var activeReply: (sessionID: String, turnID: String)?
-    @Published private(set) var cancellingReply = false
-    var activeReplyTurnID: String? {
-        guard let activeReply, activeReply.sessionID == status?.sessionId else { return nil }
-        return activeReply.turnID
-    }
-    var canCancelReply: Bool { activeReplyTurnID != nil && !cancellingReply && connection == "live" }
-
-    func cancelTurn() {
-        guard canCancelReply, let turnID = activeReplyTurnID,
-              let sessionID = status?.sessionId else { return }
-        cancellingReply = true
-        Task { @MainActor in
-            defer { cancellingReply = false }
-            do {
-                if try await gateway.cancelTurn(sessionID: sessionID, turnID: turnID) {
-                    recordActivity(.system, "Stop requested")
-                    refresh()
-                }
-            } catch {
-                showBanner(NotchBanner(
-                    style: .attention,
-                    title: "Stop wasn’t confirmed",
-                    message: "Check Maki’s connection and try again."
-                ))
-            }
-        }
-    }
-
-    @Published private(set) var waitingToSend = false
-    @Published private(set) var queuedMessageCount = 0
-    private struct QueuedMessage {
-        let entry: ResidentOutbox.Entry
-        let durable: Bool
-        let onReply: ((String) -> Void)?
-    }
-    private var queuedMessages: [QueuedMessage] = []
-    private var nextQueueAttempt = Date.distantPast
-
-    func send(spoken: Bool = false, dictation: String? = nil, onReply: ((String) -> Void)? = nil) {
-        let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+    func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let screenRequest = ScreenRequest.classify(text)
-        if busy || !queuedMessages.isEmpty {
-            if screenRequest != nil {
-                // The screen can change while another turn runs. Keep the
-                // request as a draft until the operator can send it explicitly.
-                if dictation != nil { keepUnsentDictation(text) }
-                let message = "I’m still answering. Send the draft again when you’re ready to share the screen."
-                messages.append(ChatLine(text: message, fromUser: false))
-                onReply?(message)
-                return
-            }
-            guard queuedMessages.count < ResidentOutbox.limit, let sessionId = status?.sessionId else {
-                if dictation != nil { keepUnsentDictation(text) }
-                return
-            }
-            let entry = ResidentOutbox.Entry(
-                id: UUID(), sessionId: sessionId, text: text, spoken: spoken, queuedAt: Date()
-            )
-            let durable = status?.idempotentPrompts == true
-            if durable {
-                do { try outbox.save(entry) }
-                catch { recordActivity(.system, "This follow-up is queued for the current run only.") }
-            }
-            queuedMessages.append(QueuedMessage(entry: entry, durable: durable, onReply: onReply))
-            queuedMessageCount = queuedMessages.count
-            if dictation == nil { draft = "" }
-            sendNextQueuedMessage()
-            return
-        }
-        if let request = screenRequest {
-            sendScreenshot(textOnly: request == .readText, dictation: dictation, onReply: onReply)
-            return
-        }
+        draft = ""
+        messages.append(ChatLine(text: text, fromUser: true))
+        SoundPlayer.shared.play(.chirp)
+
         guard let sessionId = status?.sessionId, connection == "live" else {
-            if dictation != nil { keepUnsentDictation(text) }
-            let message = "The resident is offline. Your draft is saved here."
             messages.append(
                 ChatLine(
-                    text: message,
+                    text: "The resident is offline. Start the gateway with `machina serve`, then try again.",
                     fromUser: false
                 )
             )
-            onReply?(message)
             mascot = .sleeping
             return
         }
 
-        if dictation == nil { draft = "" }
-        sendPlainText(text, sessionId: sessionId, spoken: spoken, fromSeparateDraft: dictation != nil, onReply: onReply)
-    }
-
-    private func sendPlainText(
-        _ text: String, sessionId: String, spoken: Bool, fromSeparateDraft: Bool,
-        queued: QueuedMessage? = nil, onReply: ((String) -> Void)?
-    ) {
-        let started = Date()
-        turnStartedAt = started
         busy = true
         mascot = .thinking
         Task { @MainActor in
-            var completed = false
-            var submitted = false
-            defer { finishTurn(startedAt: started, completed: completed) }
             do {
-                let queuedID = queued?.durable == true ? queued?.entry.id : nil
-                let (receipt, checkpoint) = try await submitResident(
-                    sessionId: sessionId, text: text, queuedID: queuedID
-                )
-                submitted = true
-                if let queued { removeQueuedMessage(queued) }
-                guard status?.sessionId == sessionId else { return }
-                if !messages.contains(where: { $0.turnID == receipt.turnId }) {
-                    messages.append(ChatLine(text: text, fromUser: true))
+                _ = try await gateway.prompt(sessionId: sessionId, text: text)
+                let lastAssistant = messages.last(where: { !$0.fromUser })?.text
+                for _ in 0..<90 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let entries = try await gateway.history(sessionId: sessionId)
+                    guard let reply = entries.first(where: { $0.role == "assistant" })?.content,
+                          !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          reply != lastAssistant else { continue }
+                    messages.append(ChatLine(text: reply, fromUser: false))
+                    mascot = .happy
+                    SoundPlayer.shared.play(.happy)
+                    break
                 }
-                recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
-                SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
-                let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
-                onReply?(reply.content)
-                completed = reply.failed != true
             } catch {
-                if !submitted {
-                    if let queued {
-                        if queued.durable && isTemporaryGatewayFailure(error) {
-                            nextQueueAttempt = Date().addingTimeInterval(5)
-                            return
-                        }
-                        removeQueuedMessage(queued)
-                    }
-                    if fromSeparateDraft { keepUnsentDictation(text) }
-                    else if draft.isEmpty { draft = text }
-                }
-                let message = requestErrorText(error)
-                messages.append(ChatLine(text: message, fromUser: false))
-                onReply?(message)
-                mascot = .surprised
-                recordActivity(.system, "Turn failed · \(error.localizedDescription)")
-                SoundPlayer.shared.play(.boop)
-            }
-        }
-    }
-
-    private func keepUnsentDictation(_ text: String) {
-        draft = [draft, text].filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    func sendScreenshot(
-        textOnly: Bool = false,
-        onSubmitted: (() -> Void)? = nil,
-        onFinished: (() -> Void)? = nil,
-        dictation: String? = nil,
-        onReply: ((String) -> Void)? = nil
-    ) {
-        guard !busy else { return }
-        guard let sessionId = status?.sessionId, connection == "live" else {
-            if let dictation { keepUnsentDictation(dictation) }
-            let message = "Start the gateway before capturing the screen."
-            messages.append(ChatLine(text: message, fromUser: false))
-            onReply?(message)
-            mascot = .sleeping
-            return
-        }
-        let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        if dictation == nil { draft = "" }
-        let started = Date()
-        turnStartedAt = started
-        busy = true
-        mascot = .processing
-        let snapshot = ContextSensor.snapshot()
-        updateContext(snapshot)
-        Task { @MainActor in
-            defer { onFinished?() }
-            var completed = false
-            var submitted = false
-            do {
-                let image = try await ScreenCapture.jpeg()
-                let screenText = textOnly ? try await ScreenCapture.recognizedText(in: image) : nil
-                lastLookAt = Date()
-                recordActivity(.screen, textOnly ? "Read screen text" : "Looked at the screen")
-                let prompt = text.isEmpty ? (textOnly ? "Read my screen" : "What do you see on my screen?") : text
-                let (receipt, checkpoint) = try await submitResident(
-                    sessionId: sessionId, text: prompt, image: textOnly ? nil : image, screenText: screenText
-                )
-                submitted = true
-                onSubmitted?()
                 messages.append(
-                    ChatLine(text: prompt, fromUser: true)
+                    ChatLine(text: "I couldn't reach the resident: \(error.localizedDescription)", fromUser: false)
                 )
-                let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
-                onReply?(reply.content)
-                completed = reply.failed != true
-            } catch {
-                if !submitted {
-                    if dictation != nil { keepUnsentDictation(text) }
-                    else if draft.isEmpty { draft = text }
-                }
-                let message = requestErrorText(error, fallback: "Screen request failed")
-                messages.append(ChatLine(text: message, fromUser: false))
-                onReply?(message)
                 mascot = .surprised
-                recordActivity(.system, "Screen capture failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
             }
-            finishTurn(startedAt: started, completed: completed)
+            busy = false
+            if mascot != .waiting { mascot = .idle }
         }
     }
 
-    private func submitResident(
-        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil, queuedID: UUID? = nil
-    ) async throws
-        -> (ResidentPromptResult, ResidentHistoryEntry?) {
-        defer { waitingToSend = false }
-        let requestId = queuedID ?? (status?.idempotentPrompts == true ? UUID() : nil)
-        for attempt in 0...10 {
-            do {
-                let checkpoint = requestId == nil
-                    ? try await gateway.history(sessionId: sessionId, limit: 1).first
-                    : nil
-                return (try await gateway.prompt(
-                    sessionId: sessionId, text: text, image: image, screenText: screenText,
-                    clientRequestId: requestId
-                ), checkpoint)
-            } catch GatewayError.turnBusy {
-                waitingToSend = true
-                if let current = try? await gateway.approvals(sessionId: sessionId),
-                   current.contains(where: { $0.session_id == sessionId }) {
-                    refresh()
-                    throw GatewayError.waitingForApproval
-                }
-                if attempt == 10 { throw GatewayError.turnBusy }
-                try await Task.sleep(for: .seconds(1))
-            } catch where requestId != nil && attempt < 3 && isTemporaryGatewayFailure(error) {
-                try await Task.sleep(for: .milliseconds(350 * (attempt + 1)))
-            }
-        }
-        throw GatewayError.turnBusy
-    }
-
-    private func isTemporaryGatewayFailure(_ error: Error) -> Bool {
-        switch error {
-        case GatewayError.http(502), GatewayError.http(503), GatewayError.http(504):
-            return true
-        case let network as URLError:
-            return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet]
-                .contains(network.code)
-        default:
-            return false
-        }
-    }
-
-    private func requestErrorText(_ error: Error, fallback: String = "Resident request failed") -> String {
-        switch error {
-        case GatewayError.turnBusy, GatewayError.waitingForApproval, GatewayError.replyUnavailable:
-            return error.localizedDescription
-        case GatewayError.replyTimeout:
-            return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
-        case GatewayError.noToken, GatewayError.http(401), GatewayError.http(403):
-            return "Machina needs valid local access. Reconnect Maki before sending another message."
-        case GatewayError.nonlocalEndpoint:
-            return error.localizedDescription
-        case _ where isTemporaryGatewayFailure(error):
-            return "I lost the connection to Machina. I’ll try to reconnect."
-        case is ScreenCaptureError:
-            return error.localizedDescription
-        default:
-            return "\(fallback). Check Maki’s activity before retrying."
-        }
-    }
-
-    private func receiveReply(sessionId: String, receipt: ResidentPromptResult, after checkpoint: ResidentHistoryEntry?) async throws -> ResidentHistoryEntry {
-        activeReply = (sessionId, receipt.turnId)
-        defer { activeReply = nil }
-        let lookupByTurn = status?.replyByTurn == true && receipt.correlatedHistory == true
-        for attempt in 0..<90 {
-            try await Task.sleep(for: .milliseconds(attempt == 0 ? 150 : 1_000))
-            guard status?.sessionId == sessionId else { throw GatewayError.rpc("Maki’s session changed.") }
-            let entries: [ResidentHistoryEntry]
-            let endedWithoutReply: Bool
-            do {
-                if lookupByTurn {
-                    let result = try await gateway.reply(sessionId: sessionId, turnId: receipt.turnId)
-                    switch result.state {
-                    case .running:
-                        continue
-                    case .finished:
-                        entries = result.entry.map { [$0] } ?? []
-                    case .missing:
-                        // Older replies used arbitrary transcript IDs. The
-                        // compact history still supports those receipts.
-                        entries = try await gateway.history(sessionId: sessionId, limit: 40)
-                    }
-                    endedWithoutReply = true
-                } else {
-                    entries = try await gateway.history(sessionId: sessionId)
-                    endedWithoutReply = false
-                }
-            } catch where isTemporaryGatewayFailure(error) {
-                // The server already accepted the message. Wait for its reply
-                // through a short outage without submitting the message again.
-                continue
-            }
-            guard status?.sessionId == sessionId else { throw GatewayError.rpc("Maki’s session changed.") }
-            let newer: ArraySlice<ResidentHistoryEntry>
-            if receipt.correlatedHistory == true {
-                newer = entries[...]
-            } else if let acceptedAt = receipt.acceptedAt {
-                newer = entries.prefix { ($0.createdAt ?? "") >= acceptedAt }
-            } else if let checkpoint {
-                if let index = entries.firstIndex(where: { $0.id == checkpoint.id }) {
-                    newer = entries[..<index]
-                } else if let timestamp = checkpoint.createdAt {
-                    newer = entries.prefix { ($0.createdAt ?? "") > timestamp }
-                } else {
-                    continue
-                }
-            } else {
-                newer = entries[...]
-            }
-            guard let reply = newer.first(where: receipt.matchesReply) else {
-                if endedWithoutReply { throw GatewayError.replyUnavailable }
-                continue
-            }
-            if !messages.contains(where: { $0.historyID == reply.id }) {
-                messages.append(ChatLine(
-                    text: reply.content, fromUser: false, historyID: reply.id, turnID: reply.turnId
-                ))
-            }
-            SoundPlayer.shared.play(reply.failed == true ? .boop : .reply)
-            return reply
-        }
-        throw GatewayError.replyTimeout
-    }
-
-    private func finishTurn(startedAt: Date, completed: Bool) {
-        defer { sendNextQueuedMessage() }
-        turnStartedAt = nil
-        busy = false
-        if approvals.isEmpty {
-            mascot = completed ? .happy : .idle
-        } else {
-            mascot = .waiting
-        }
-        guard completed else { return }
-        let elapsed = max(0, Date().timeIntervalSince(startedAt))
-        lastTurnDuration = elapsed
-        recordActivity(.message, "Turn completed · \(Self.durationLabel(elapsed))")
-        showBanner(
-            NotchBanner(
-                style: .done,
-                title: "Maki",
-                message: "Done in \(Self.durationLabel(elapsed))"
-            )
-        )
-    }
-
-    private func restoreConversation(for sessionId: String) async {
-        guard !busy, restoredConversationFor != sessionId,
-              let entries = try? await gateway.history(sessionId: sessionId, limit: 40),
-              !busy else { return }
-        restoredConversationFor = sessionId
-        messages = entries.reversed().compactMap { entry in
-            guard ["user", "assistant"].contains(entry.role), !entry.content.isEmpty else { return nil }
-            return ChatLine(
-                text: entry.content, fromUser: entry.role == "user", historyID: entry.id, turnID: entry.turnId
-            )
-        }
-        holdQueuedMessages(
-            queuedMessages.filter { $0.entry.sessionId != sessionId },
-            notice: "Maki’s session changed. Your queued messages are saved as a draft."
-        )
-    }
-
-    private func removeQueuedMessage(_ message: QueuedMessage) {
-        queuedMessages.removeAll { $0.entry.id == message.entry.id }
-        queuedMessageCount = queuedMessages.count
-        guard message.durable else { return }
-        do { try outbox.remove(message.entry.id) }
-        catch { recordActivity(.system, "Could not clean up a local queued message.") }
-    }
-
-    private func holdQueuedMessages(_ items: [QueuedMessage], notice: String) {
-        guard !items.isEmpty else { return }
-        draft = ([draft] + items.map(\.entry.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        messages.append(ChatLine(text: notice, fromUser: false))
-        for item in items {
-            removeQueuedMessage(item)
-            item.onReply?(notice)
-        }
-    }
-
-    private func sendNextQueuedMessage() {
-        let now = Date()
-        guard !busy, connection == "live", now >= nextQueueAttempt else { return }
-        holdQueuedMessages(
-            queuedMessages.filter { !$0.entry.canReplay(at: now) || ScreenRequest.classify($0.entry.text) != nil },
-            notice: "I kept an older or screen-related follow-up as a draft for you to review."
-        )
-        guard let next = queuedMessages.first, next.entry.sessionId == status?.sessionId,
-              !next.durable || status?.idempotentPrompts == true else { return }
-        sendPlainText(
-            next.entry.text, sessionId: next.entry.sessionId, spoken: next.entry.spoken,
-            fromSeparateDraft: true, queued: next, onReply: next.onReply
-        )
-    }
-
-    func pet(playSound: Bool = true) {
+    func pet() {
         mascot = .happy
-        if playSound { SoundPlayer.shared.play(.happy) }
+        SoundPlayer.shared.play(.happy)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, !self.busy else { return }
             self.mascot = self.listening ? .listening : (self.approvals.isEmpty ? .idle : .waiting)
         }
     }
 
-    // MARK: - Questions and approvals
-
-    func answerQuestion(_ question: ResidentQuestion, answer: String?) async throws {
-        try await gateway.answerQuestion(question, answer: answer)
-        questionRevision += 1
-        status?.questions?.removeAll { $0.id == question.id }
-        refresh()
-    }
-
-
-    func resolve(_ approval: ResidentApproval, verdict: String, rememberConnector: Bool = false) {
-        guard verdict != "approved" || approval.canApprove else { return }
-        guard !rememberConnector || (verdict == "approved" && approval.can_remember_connector == true) else { return }
-        if verdict == "approved", let permission = approval.missingDesktopPermission {
-            permission.request()
+    func sendScreenshot() {
+        guard let sessionId = status?.sessionId, connection == "live" else {
+            messages.append(
+                ChatLine(text: "Start the gateway before capturing the screen.", fromUser: false)
+            )
+            mascot = .sleeping
             return
         }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        busy = true
+        mascot = .processing
+        Task { @MainActor in
+            do {
+                let image = try await ScreenCapture.jpeg()
+                messages.append(
+                    ChatLine(
+                        text: text.isEmpty ? "What do you see on my screen?" : text,
+                        fromUser: true
+                    )
+                )
+                _ = try await gateway.prompt(
+                    sessionId: sessionId,
+                    text: text.isEmpty ? "What do you see on my screen?" : text,
+                    image: image
+                )
+                let baseline = messages.last(where: { !$0.fromUser })?.text
+                for _ in 0..<90 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let entries = try await gateway.history(sessionId: sessionId)
+                    guard let reply = entries.first(where: { $0.role == "assistant" })?.content,
+                          !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          reply != baseline else { continue }
+                    messages.append(ChatLine(text: reply, fromUser: false))
+                    mascot = .happy
+                    SoundPlayer.shared.play(.happy)
+                    break
+                }
+            } catch {
+                messages.append(
+                    ChatLine(text: "Screen capture failed: \(error.localizedDescription)", fromUser: false)
+                )
+                mascot = .surprised
+                SoundPlayer.shared.play(.boop)
+            }
+            busy = false
+            if mascot != .waiting { mascot = .idle }
+        }
+    }
+
+    func resolve(_ approval: ResidentApproval, verdict: String) {
         Task { @MainActor in
             do {
                 try await gateway.resolve(
                     requestId: approval.request_id,
                     sessionId: approval.session_id,
-                    verdict: verdict,
-                    connectorDigest: rememberConnector ? approval.digest : nil
+                    verdict: verdict
                 )
-                approvalRevision += 1
                 approvals.removeAll { $0.id == approval.id }
-                knownApprovalIDs.remove(approval.request_id)
-                mascot = approvals.isEmpty
-                    ? (verdict == "approved" ? .happy : .idle)
-                    : .waiting
-                recordActivity(
-                    .approval,
-                    "\(verdict == "approved" ? "Approved" : "Denied") · \(approval.operation.replacingOccurrences(of: "_", with: " "))"
-                )
+                mascot = verdict == "approved" ? .happy : .idle
                 SoundPlayer.shared.play(verdict == "approved" ? .happy : .boop)
-                if verdict == "approved" && approval.isDesktopAction {
-                    await deliverApprovedDesktopAction(approval.id)
-                }
             } catch {
-                showBanner(NotchBanner(
-                    style: .attention,
-                    title: "Approval wasn’t saved",
-                    message: "Review the request and try again."
-                ))
+                connection = "offline"
             }
         }
     }
 
-    private func deliverApprovedDesktopAction(_ approvalID: String) async {
-        for _ in 0..<10 {
-            guard !Task.isCancelled else { return }
-            if !DesktopInput.delivering,
-               let actions = try? await gateway.pendingDesktopActions(approvalID: approvalID) {
-                let matching = actions.filter { $0.approvalId == approvalID }
-                if !matching.isEmpty {
-                    await DesktopPressRequest.deliver(matching, using: gateway)
-                    return
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-    }
-
-    // MARK: - Banners and sound
-
-    func showBanner(_ banner: NotchBanner) {
-        guard !muted else { return }
-        bannerWorkItem?.cancel()
-        setBanner(banner)
-        let id = banner.id
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.banner?.id == id else { return }
-            self.setBanner(nil)
-            self.bannerWorkItem = nil
-        }
-        bannerWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
-    }
-
-    func dismissBanner() {
-        bannerWorkItem?.cancel()
-        bannerWorkItem = nil
-        setBanner(nil)
-    }
-
-    private func setBanner(_ value: NotchBanner?) {
-        let animation = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandMotion.morph
-        withAnimation(animation) {
-            banner = value
-        }
-    }
-
-    @Published private(set) var changingHeartbeat = false
-    private var heartbeatRevision = 0
-    var canToggleHeartbeat: Bool { connection == "live" && status != nil && !changingHeartbeat }
-    var heartbeatIsPaused: Bool { status?.profile.paused == true }
-    var heartbeatActionLabel: String { heartbeatIsPaused ? "Resume heartbeat" : "Pause heartbeat" }
-
-    func toggleHeartbeat() {
-        guard canToggleHeartbeat, let sessionID = status?.sessionId else { return }
-        let paused = !heartbeatIsPaused
-        changingHeartbeat = true
-        Task { @MainActor in
-            defer { changingHeartbeat = false }
-            do {
-                try await gateway.setHeartbeatPaused(paused, sessionID: sessionID)
-                guard status?.sessionId == sessionID else { return }
-                heartbeatRevision &+= 1
-                status?.profile.paused = paused
-                if !listening && !busy && approvals.isEmpty {
-                    mascot = paused ? .sleeping : .idle
-                }
-                if paused { SoundPlayer.shared.play(.sleep) }
-                refresh()
-            } catch {
-                showBanner(NotchBanner(
-                    style: .attention,
-                    title: "Heartbeat update wasn’t confirmed",
-                    message: "Check Maki’s connection and try again."
-                ))
-                refresh()
-            }
-        }
+    func pause() {
+        status = nil
+        approvals = []
+        messages.append(ChatLine(text: "Resident paused. Grants are unchanged.", fromUser: false))
+        mascot = .sleeping
+        SoundPlayer.shared.play(.sleep)
     }
 
     func toggleMute() {
         muted.toggle()
         SoundPlayer.shared.muted = muted
-        if muted {
-            dismissBanner()
-        } else {
-            SoundPlayer.shared.play(.chirp)
+        if !muted { SoundPlayer.shared.play(.chirp) }
+    }
+
+    private func loadDemo() {
+        status = ResidentStatus(
+            profile: ResidentProfile(
+                key: "default",
+                name: "Maki",
+                persona: "",
+                autonomyMode: "auto-safe",
+                sharedMemory: true,
+                paused: false
+            ),
+            sessionId: "demo",
+            pendingApprovals: 1,
+            grants: [],
+            coreMemoryCount: 4
+        )
+        approvals = [
+            ResidentApproval(
+                request_id: "demo-approval",
+                session_id: "demo",
+                turn_id: nil,
+                agent_id: "harness",
+                operation: "send_email",
+                target: "gmail:draft:quarterly-update",
+                digest: "demo",
+                status: "pending",
+                created_at: nil
+            )
+        ]
+        if messages.isEmpty {
+            messages = [
+                ChatLine(text: "Morning. I drafted the quarterly update and queued it for you.", fromUser: false)
+            ]
         }
-    }
-
-    // MARK: - Menu summary
-
-    var agentStateLabel: String {
-        if connection != "live" { return "Offline" }
-        if status?.profile.paused == true { return "Paused" }
-        if !approvals.isEmpty { return approvals.count == 1 ? "Waiting for you" : "\(approvals.count) approvals waiting" }
-        if busy { return "Working" }
-        if listening { return "Listening" }
-        if mascot == .sleeping { return "Sleeping" }
-        return "Idle"
-    }
-
-    var daemonLabel: String {
-        guard let daemon = status?.daemon else { return "Unknown" }
-        if heartbeatIsPaused { return "Paused" }
-        guard daemon.running else { return "Stopped" }
-        guard let seconds = daemon.intervalSeconds, seconds > 0 else { return "Running" }
-        return "Running · every \(Self.intervalLabel(seconds))"
-    }
-
-    nonisolated static func durationLabel(_ interval: TimeInterval) -> String {
-        let seconds = max(0, Int(interval.rounded()))
-        if seconds >= 3600 {
-            return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
-        }
-        if seconds >= 60 {
-            return "\(seconds / 60)m \(seconds % 60)s"
-        }
-        return "\(seconds)s"
-    }
-
-    nonisolated static func elapsedLabel(_ interval: TimeInterval) -> String {
-        let seconds = max(0, Int(interval))
-        if seconds >= 3600 {
-            return String(format: "%d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60)
-        }
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
-    nonisolated private static func intervalLabel(_ seconds: Int) -> String {
-        if seconds >= 3600 { return "\(seconds / 3600)h" }
-        if seconds >= 60 { return "\(seconds / 60)m" }
-        return "\(seconds)s"
-    }
-
-    nonisolated private static func attentionMessage(for approval: ResidentApproval) -> String {
-        let operation = approval.operation.replacingOccurrences(of: "_", with: " ")
-        return operation.isEmpty ? "Needs you" : "Needs you · \(operation)"
     }
 }

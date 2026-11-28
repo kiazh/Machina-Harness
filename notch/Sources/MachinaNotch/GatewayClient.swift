@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 struct ResidentProfile: Decodable {
     let key: String
@@ -7,74 +6,21 @@ struct ResidentProfile: Decodable {
     let persona: String
     let autonomyMode: String
     let sharedMemory: Bool
-    var paused: Bool
-    let createdAt: String?
-
-    func ageInDays(at now: Date = Date(), calendar: Calendar = .current) -> Int? {
-        guard let createdAt else { return nil }
-        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        let ordinary = Date.ISO8601FormatStyle()
-        guard let created = (try? fractional.parse(createdAt)) ?? (try? ordinary.parse(createdAt))
-        else { return nil }
-        return max(0, calendar.dateComponents([.day], from: created, to: now).day ?? 0)
-    }
+    let paused: Bool
 }
 
 struct ResidentGrant: Decodable, Identifiable {
-    struct Scope: Decodable {
-        let operations: [String]?
-        let targets: [String]?
-        let workers: Bool?
-    }
-
     let id: String
-    var scope: Scope? = nil
     let maxActions: Int?
     let actionsUsed: Int
     let expiresAt: String?
     let reason: String
 
     enum CodingKeys: String, CodingKey {
-        case id, reason, scope
+        case id, reason
         case maxActions = "maxActions"
         case actionsUsed = "actionsUsed"
         case expiresAt = "expiresAt"
-    }
-}
-
-/// Reviewable diff carried by file-write approvals.
-struct ApprovalFileDiff: Decodable, Equatable {
-    var currentPreview: String = ""
-    var diff: String = ""
-    var truncated: Bool = false
-
-    enum CodingKeys: String, CodingKey {
-        case currentPreview = "current_preview"
-        case diff
-        case truncated
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        currentPreview = (try? container.decodeIfPresent(String.self, forKey: .currentPreview)) ?? ""
-        diff = (try? container.decodeIfPresent(String.self, forKey: .diff)) ?? ""
-        truncated = (try? container.decodeIfPresent(Bool.self, forKey: .truncated)) ?? false
-    }
-}
-
-/// The stored proposal includes the redacted content preview used by the
-/// approval card. `approvals.list` returns it alongside the raw record.
-struct ApprovalProposal: Decodable, Equatable {
-    var contentPreview: String?
-    var contentLength: Int?
-    var argv: [String]?
-    var shell: String?
-    var cwd: String?
-
-    enum CodingKeys: String, CodingKey {
-        case argv, shell, cwd
-        case contentPreview = "content_preview"
-        case contentLength = "content_length"
     }
 }
 
@@ -89,311 +35,27 @@ struct ResidentApproval: Decodable, Identifiable {
     let digest: String
     let status: String
     let created_at: String?
-    var can_remember_connector: Bool? = nil
-
-    // Rich review data is present on `approvals.list` and on
-    // `needs_approval` event cards. Both camelCase (events) and snake_case
-    // (stored records) spellings are accepted so the card works either way.
-    var fileDiff: ApprovalFileDiff? = nil
-    var file_diff: ApprovalFileDiff? = nil
-    var contentPreview: String? = nil
-    var content_preview: String? = nil
-    var proposal: ApprovalProposal? = nil
-    var display: String? = nil
-
-    struct DesktopTarget: Decodable {
-        let app: String
-        let press: String?
-        let steps: [DesktopStep]?
-    }
-
-    enum DesktopPermission {
-        case accessibility
-        case screenRecording
-
-        var label: String {
-            switch self {
-            case .accessibility: "Accessibility"
-            case .screenRecording: "Screen Recording"
-            }
-        }
-    }
-
-    func missingDesktopPermission(accessibility: Bool, screenRecording: Bool) -> DesktopPermission? {
-        guard let target = desktopTarget else { return nil }
-        let actions = target.steps?.map(\.action) ?? []
-        if !accessibility && (target.press != nil || actions.contains(where: { !["open", "navigate", "read"].contains($0) })) {
-            return .accessibility
-        }
-        if !screenRecording && actions.contains("read") {
-            return .screenRecording
-        }
-        return nil
-    }
-
-    var desktopTarget: DesktopTarget? {
-        guard ["tool.resident_desktop_press", "tool.resident_desktop_run"].contains(operation), let data = previewText?.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(DesktopTarget.self, from: data)
-    }
-
-    var command: String? {
-        guard operation == "process.exec" else { return nil }
-        if let shell = proposal?.shell, !shell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return shell
-        }
-        guard let argv = proposal?.argv, let executable = argv.first, !executable.isEmpty else { return nil }
-        return argv.map { argument in
-            if !argument.isEmpty && argument.utf8.allSatisfy({
-                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
-                    || "-_./:=@+".utf8.contains($0)
-            }) {
-                return argument
-            }
-            return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }.joined(separator: " ")
-    }
-
-    var canApprove: Bool {
-        switch operation {
-        case "process.exec": return command != nil
-        case "tool.resident_desktop_press", "tool.resident_desktop_run": return desktopTarget != nil
-        default: return true
-        }
-    }
-
-    /// Best available unified diff for the compact review area.
-    var diffText: String? {
-        let value = (fileDiff ?? file_diff)?.diff ?? ""
-        return value.isEmpty ? nil : value
-    }
-
-    /// Best available proposed-content preview when no unified diff exists.
-    var previewText: String? {
-        let candidates = [
-            contentPreview,
-            content_preview,
-            proposal?.contentPreview,
-            displayPreview,
-        ]
-        return candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-    }
-
-    var previewTruncated: Bool {
-        (fileDiff ?? file_diff)?.truncated == true
-    }
-
-    /// Older gateway builds only expose the redacted display JSON. Pull out
-    /// its content_preview without depending on the richer record fields.
-    private var displayPreview: String? {
-        guard let display,
-              let data = display.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return object["content_preview"] as? String
-    }
-}
-
-struct ResidentDaemon: Decodable {
-    let running: Bool
-    let intervalSeconds: Int?
-    let lastTick: String?
-    let lastError: String?
-}
-
-struct ResidentGoal: Decodable, Identifiable {
-    let id: String
-    let title: String
-    let detail: String?
-    let status: String
-    let created_at: String?
-    let updated_at: String?
-    var heartbeat_dispatched_at: String? = nil
-    var worker_status: String? = nil
-    var worker_response: String? = nil
-    var worker_session_id: String? = nil
-
-    var attemptLabel: String? {
-        guard status == "active" else { return nil }
-        switch worker_status {
-        case "running": return "Working"
-        case "queued", "pending": return "Queued"
-        case "waiting_approval": return "Waiting for approval"
-        case "complete": return "Worker finished"
-        case "interrupted", "cancelled": return "Interrupted"
-        case "error": return "Worker reported an error"
-        default: return heartbeat_dispatched_at == nil ? "Queued" : "Attempt recorded"
-        }
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id, title, detail, status
-        case created_at
-        case updated_at, heartbeat_dispatched_at, worker_status, worker_response, worker_session_id
-    }
-}
-
-struct ResidentBatch: Decodable, Identifiable {
-    let id: String
-    let goal: String
-    let status: String
-    let total: Int
-    let done: Int
-    let failed: Int?
 }
 
 struct ResidentHistoryEntry: Decodable {
-    let id: String
     let role: String
     let content: String
-    let createdAt: String?
-    let failed: Bool?
-    let turnId: String?
 }
 
 private struct ResidentHistoryPayload: Decodable {
     let entries: [ResidentHistoryEntry]
 }
 
-struct ResidentTurnReply: Decodable {
-    enum State: String, Decodable { case running, finished, missing }
-    let state: State
-    let entry: ResidentHistoryEntry?
-}
-
-struct ResidentPromptResult: Decodable {
+private struct ResidentPromptResult: Decodable {
     let turnId: String
-    let acceptedAt: String?
-    let correlatedHistory: Bool?
-
-    func matchesReply(_ entry: ResidentHistoryEntry) -> Bool {
-        entry.role == "assistant" &&
-            (correlatedHistory != true || entry.turnId == turnId) &&
-            !entry.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
-struct DesktopStep: Decodable {
-    let action: String
-    let url: String?
-    let key: String?
-    let text: String?
-    let x: Int?
-    let y: Int?
-    let lines: Int?
-    let waitMs: Int?
-
-    var summary: String {
-        switch action {
-        case "open": return "Open app"
-        case "navigate": return "Open " + (url ?? "")
-        case "read": return "Read text from the front window"
-        case "key": return "Press " + (key ?? "")
-        case "type": return "Type “" + (text ?? "") + "”"
-        case "click", "move": return "\(action.capitalized) at \(x ?? 0), \(y ?? 0)"
-        case "scroll": return "Scroll \(lines ?? 0) lines"
-        default: return action
-        }
-    }
-}
-
-struct DesktopPressRequest: Decodable {
-    let id: String
-    let approvalId: String?
-    let bundle: String
-    let label: String
-    let steps: [DesktopStep]?
-}
-
-struct ResidentQuestion: Decodable, Identifiable {
-    struct Option: Decodable, Identifiable {
-        let id: String
-        let label: String
-        let description: String
-    }
-
-    var id: String { requestId }
-    let requestId: String
-    let sessionId: String
-    let question: String
-    let options: [Option]
-    let allowOther: Bool
 }
 
 struct ResidentStatus: Decodable {
-    var profile: ResidentProfile
+    let profile: ResidentProfile
     let sessionId: String
     let pendingApprovals: Int
-    var approvalCards: [ResidentApproval]? = nil
-    var questions: [ResidentQuestion]? = nil
-    var idempotentPrompts: Bool? = nil
-    var replyByTurn: Bool? = nil
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
-    var daemon: ResidentDaemon? = nil
-    var turnRunning: Bool? = nil
-    var handoffs: [ResidentHandoff]? = nil
-    var desktopActions: [DesktopPressRequest]? = nil
-    var workers: [ResidentWorker]? = nil
-    var life: ResidentLife? = nil
-}
-
-struct ResidentWorker: Decodable, Identifiable {
-    let id: String
-    let sessionId: String?
-    let agent: String
-    let task: String
-    let status: String
-    let response: String?
-}
-
-struct ResidentLife: Decodable {
-    struct Project: Decodable, Identifiable {
-        let id: String
-        let title: String
-        let interest: String
-        let status: String
-        let observation: String?
-        let artifact: String?
-        let revision: String?
-    }
-
-    struct Activity: Decodable {
-        let id: String?
-        let status: String
-        let artifact: String?
-        let observation: String
-    }
-
-    let enabled: Bool
-    let authorized: Bool?
-    let state: String
-    let intervalSeconds: Int?
-    let workspace: String?
-    let reason: String?
-    let projects: [Project]
-    let recent: [Activity]
-}
-
-struct ResidentHandoff: Decodable, Identifiable {
-    let sessionId: String
-    let title: String?
-    let goal: String
-    let summary: String
-    let status: String
-
-    var id: String { sessionId }
-    var label: String {
-        switch status {
-        case "active": "In progress"
-        case "waiting": "Waiting for you"
-        case "completed": "Complete"
-        case "expired": "Grant expired"
-        case "returned": "Control returned"
-        case "check_limit": "Check limit reached"
-        default: status
-        }
-    }
 }
 
 private struct EmptyResult: Decodable {}
@@ -402,78 +64,23 @@ private struct RPCErrorPayload: Decodable {
     let message: String?
 }
 
-private struct HTTPFailure: Decodable {
-    let detail: String
-}
-
 private struct RPCEnvelope<T: Decodable>: Decodable {
     let result: T?
     let error: RPCErrorPayload?
 }
 
-private final class DirectGatewayRequests: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
-}
-
-enum LocalGatewayHTTP {
-    static let session = URLSession(
-        configuration: .ephemeral, delegate: DirectGatewayRequests(), delegateQueue: nil
-    )
-
-    static func accepts(_ url: URL) -> Bool {
-        guard let scheme = url.scheme, scheme == "http" || scheme == "https",
-              let host = url.host()?.lowercased(), url.user() == nil, url.password() == nil,
-              url.query() == nil, url.fragment() == nil else { return false }
-        return ["127.0.0.1", "::1", "[::1]", "localhost"].contains(host)
-    }
-}
-
 enum GatewayError: LocalizedError {
     case noToken
-    case nonlocalEndpoint
     case http(Int)
     case rpc(String)
     case invalidResponse
-    case replyTimeout
-    case replyUnavailable
-    case turnBusy
-    case waitingForApproval
-
-    static func connectionDetail(for error: Error) -> String {
-        switch error {
-        case GatewayError.noToken:
-            return "Machina is setting up local access."
-        case GatewayError.http(401), GatewayError.http(403):
-            return "Machina couldn’t verify local access."
-        case GatewayError.http(502), GatewayError.http(503), GatewayError.http(504):
-            return "Machina’s gateway is still getting ready."
-        case GatewayError.nonlocalEndpoint:
-            return "Maki connects to the local Machina gateway."
-        case GatewayError.invalidResponse, is DecodingError:
-            return "Machina’s gateway returned an unexpected response."
-        case is URLError:
-            return "Waiting for the local Machina service."
-        default:
-            return "Couldn’t connect to Machina."
-        }
-    }
 
     var errorDescription: String? {
         switch self {
         case .noToken: return "No MACHINA_API_KEY or ~/.machina/notch.token"
-        case .nonlocalEndpoint: return "This gateway connection must stay on this Mac."
         case .http(let code): return "Gateway HTTP \(code)"
         case .rpc(let message): return message
         case .invalidResponse: return "Invalid gateway response"
-        case .replyTimeout: return "No new reply arrived within 90 seconds"
-        case .replyUnavailable: return "The turn ended without a saved reply. Check any work it started before retrying."
-        case .turnBusy: return "Maki is finishing another turn. Your draft is saved."
-        case .waitingForApproval: return "Maki needs you to review an approval. Your draft is saved."
         }
     }
 }
@@ -484,15 +91,7 @@ enum GatewayError: LocalizedError {
 /// engine. Resident methods are local-terminal capabilities, so the default
 /// token is the notch token written by the resident setup.
 struct GatewayClient {
-    static let installedURL = URL(string: "http://127.0.0.1:8000")!
-    var baseURL = GatewayClient.installedURL
-    private static let logger = Logger(subsystem: "com.machina.notch", category: "gateway")
-
-    static func setupPath(_ key: String) -> String? {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              value.hasPrefix("/") else { return nil }
-        return value
-    }
+    var baseURL = URL(string: "http://127.0.0.1:8000")!
 
     private func apiKey() -> String? {
         let value = ProcessInfo.processInfo.environment["MACHINA_API_KEY"] ?? ""
@@ -500,41 +99,14 @@ struct GatewayClient {
     }
 
     private func notchToken() -> String? {
-        let environment = ProcessInfo.processInfo.environment
-        func setting(_ key: String) -> String? {
-            let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return value.isEmpty ? nil : value
-        }
-        if let token = setting("MACHINA_NOTCH_TOKEN") { return token }
-        let path: URL
-        if let override = setting("MACHINA_NOTCH_TOKEN_FILE") ?? Self.setupPath("MachinaTokenFile") {
-            path = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
-        } else {
-            let home = setting("MACHINA_HOME").map {
-                URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true)
-            } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".machina")
-            path = home.appendingPathComponent("notch.token")
-        }
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".machina/notch.token")
         guard let value = try? String(contentsOf: path, encoding: .utf8) else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
     func call<T: Decodable>(_ method: String, params: [String: Any] = [:]) async throws -> T {
-        let started = Date()
-        var stage = "credentials"
-        var status = 0
-        defer {
-            let elapsed = Int(Date().timeIntervalSince(started) * 1_000)
-            if stage == "complete" {
-                Self.logger.debug("RPC \(method, privacy: .public) status=\(status) ms=\(elapsed)")
-            } else {
-                Self.logger.error("RPC \(method, privacy: .public) failed phase=\(stage, privacy: .public) status=\(status) ms=\(elapsed)")
-            }
-        }
-        stage = "endpoint"
-        guard LocalGatewayHTTP.accepts(baseURL) else { throw GatewayError.nonlocalEndpoint }
-        stage = "credentials"
         let key = apiKey()
         let notch = notchToken()
         guard key != nil || notch != nil else { throw GatewayError.noToken }
@@ -550,183 +122,36 @@ struct GatewayClient {
         request.httpBody = try JSONSerialization.data(
             withJSONObject: ["method": method, "params": params]
         )
-        stage = "transport"
-        let (data, response) = try await LocalGatewayHTTP.session.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
-        status = http.statusCode
-        stage = "HTTP"
-        if method == "resident.prompt", http.statusCode == 409 { throw GatewayError.turnBusy }
-        if http.statusCode == 401 || http.statusCode == 403 { throw GatewayError.http(http.statusCode) }
-        if (502...504).contains(http.statusCode) { throw GatewayError.http(http.statusCode) }
-        guard (200..<300).contains(http.statusCode) else {
-            if let reason = try? JSONDecoder().decode(HTTPFailure.self, from: data) {
-                throw GatewayError.rpc(reason.detail)
-            }
-            throw GatewayError.http(http.statusCode)
-        }
-        stage = "response decoding"
+        guard (200..<300).contains(http.statusCode) else { throw GatewayError.http(http.statusCode) }
         let envelope = try JSONDecoder().decode(RPCEnvelope<T>.self, from: data)
         if let error = envelope.error {
             throw GatewayError.rpc(error.message ?? "RPC failed")
         }
         guard let result = envelope.result else { throw GatewayError.invalidResponse }
-        stage = "complete"
         return result
     }
 
-    func cancelTurn(sessionID: String, turnID: String) async throws -> Bool {
-        struct Payload: Decodable { let cancelled: Bool }
-        let result: Payload = try await call("resident.prompt.cancel", params: [
-            "sessionId": sessionID, "turnId": turnID
-        ])
-        return result.cancelled
+    func status() async throws -> ResidentStatus {
+        try await call("resident.status")
     }
 
-    func claimDesktopPress(_ id: String) async throws -> String? {
-        struct Payload: Decodable { let token: String? }
-        let result: Payload = try await call("resident.desktop.claim", params: ["id": id])
-        return result.token
-    }
-
-    func finishDesktopPress(_ id: String, token: String, outcome: String, stepsDone: Int? = nil, observation: String? = nil) async throws {
-        struct Payload: Decodable { let accepted: Bool }
-        var params: [String: Any] = ["id": id, "token": token, "outcome": outcome]
-        if let stepsDone { params["stepsDone"] = stepsDone }
-        if let observation { params["observation"] = observation }
-        let receipt: Payload = try await call("resident.desktop.finish", params: params)
-        guard receipt.accepted else { throw GatewayError.rpc("Desktop receipt was not accepted.") }
-    }
-
-    func setHeartbeatPaused(_ paused: Bool, sessionID: String) async throws {
-        struct RawProfile: Decodable {
-            let paused: Bool
-            let session_id: String?
-        }
-        struct Payload: Decodable { let profile: RawProfile }
-        let result: Payload = try await call("resident.profile.set", params: ["paused": paused])
-        guard result.profile.session_id == sessionID, result.profile.paused == paused else {
-            throw GatewayError.rpc("Maki’s heartbeat update could not be confirmed.")
-        }
-    }
-
-    func setPersonalActivity(_ enabled: Bool) async throws -> ResidentLife {
-        struct Payload: Decodable { let life: ResidentLife }
-        let payload: Payload = try await call("resident.profile.set", params: [
-            "personalLife": ["enabled": enabled]
-        ])
-        return payload.life
-    }
-
-    func pendingDesktopActions(approvalID: String? = nil) async throws -> [DesktopPressRequest] {
-        struct Payload: Decodable { let actions: [DesktopPressRequest] }
-        let params = approvalID.map { ["approvalId": $0] } ?? [:]
-        let result: Payload = try await call("resident.desktop.pending", params: params)
-        return result.actions
-    }
-
-    func desktopActionIsActive(_ id: String, token: String) async throws -> Bool {
-        struct Payload: Decodable { let active: Bool }
-        let result: Payload = try await call("resident.desktop.active", params: ["id": id, "token": token])
-        return result.active
-    }
-
-    func revokeResidentGrant(_ id: String) async throws -> Bool {
-        struct Result: Decodable { let revoked: Bool }
-        let response: Result = try await call("resident.grant.revoke", params: ["grantId": id])
-        return response.revoked
-    }
-
-    func status(includeApprovals: Bool = false, includeQuestions: Bool = false) async throws -> ResidentStatus {
-        try await call("resident.status", params: ["includeApprovals": includeApprovals, "includeQuestions": includeQuestions])
-    }
-
-    func answerQuestion(_ question: ResidentQuestion, answer: String?) async throws {
-        var params: [String: Any] = ["sessionId": question.sessionId, "requestId": question.requestId]
-        if let answer {
-            params["answer"] = answer
-        } else {
-            params["cancelled"] = true
-        }
-        let _: EmptyResult = try await call("question.answer", params: params)
-    }
-
-    func setGoal(id: String, status: String) async throws {
-        struct Payload: Decodable { let changed: Bool }
-        let result: Payload = try await call(
-            "resident.goal.set",
-            params: ["goalId": id, "status": status]
-        )
-        guard result.changed else { throw GatewayError.rpc("This task is no longer available.") }
-    }
-
-    func setPersonalProject(id: String, status: String) async throws -> ResidentLife {
-        struct Receipt: Decodable { let id: String; let status: String }
-        struct Payload: Decodable { let life: ResidentLife; let project: Receipt }
-        let result: Payload = try await call("resident.profile.set", params: [
-            "personalProject": ["id": id, "status": status]
-        ])
-        guard result.project.id == id, result.project.status == status else {
-            throw GatewayError.rpc("The update couldn’t be confirmed. Check the project before retrying.")
-        }
-        return result.life
-    }
-
-    func goals(status: String? = nil) async throws -> [ResidentGoal] {
-        struct Payload: Decodable { let goals: [ResidentGoal] }
-        var params: [String: Any] = [:]
-        if let status { params["status"] = status }
-        let payload: Payload = try await call("resident.goal.list", params: params)
-        return payload.goals
-    }
-
-    func createGoal(title: String, detail: String = "") async throws -> ResidentGoal {
-        struct Payload: Decodable { let goal: ResidentGoal }
-        let payload: Payload = try await call(
-            "resident.goal.create",
-            params: ["title": title, "detail": detail]
-        )
-        return payload.goal
-    }
-
-    func batches(limit: Int = 20) async throws -> [ResidentBatch] {
-        struct Payload: Decodable { let batches: [ResidentBatch] }
-        let payload: Payload = try await call("resident.batch.list", params: ["limit": limit])
-        return payload.batches
-    }
-
-    func approvals(sessionId: String? = nil) async throws -> [ResidentApproval] {
+    func approvals() async throws -> [ResidentApproval] {
         struct Payload: Decodable { let approvals: [ResidentApproval] }
-        let params = sessionId.map { ["sessionId": $0] } ?? [:]
-        let payload: Payload = try await call("resident.approval.list", params: params)
+        let payload: Payload = try await call("resident.approval.list")
         return payload.approvals
     }
 
-    /// Per-session approval records include the reviewable proposal and
-    /// `content_preview`; the resident listing is intentionally lean.
-    func richApprovals(sessionId: String) async throws -> [ResidentApproval] {
-        struct Payload: Decodable { let approvals: [ResidentApproval] }
-        let payload: Payload = try await call(
-            "approvals.list",
-            params: ["sessionId": sessionId]
+    func resolve(requestId: String, sessionId: String, verdict: String) async throws {
+        let _: EmptyResult = try await call(
+            "resident.approval.resolve",
+            params: ["requestId": requestId, "sessionId": sessionId, "verdict": verdict]
         )
-        return payload.approvals
     }
 
-    func resolve(requestId: String, sessionId: String, verdict: String, connectorDigest: String? = nil) async throws {
-        var params: [String: Any] = ["requestId": requestId, "sessionId": sessionId, "verdict": verdict]
-        if let connectorDigest {
-            params["rememberConnector"] = true
-            params["expectedDigest"] = connectorDigest
-        }
-        let _: EmptyResult = try await call("resident.approval.resolve", params: params)
-    }
-
-    func prompt(
-        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil,
-        clientRequestId: UUID? = nil
-    ) async throws -> ResidentPromptResult {
+    func prompt(sessionId: String, text: String, image: Data? = nil) async throws -> String {
         var params: [String: Any] = ["sessionId": sessionId, "text": text]
-        if let clientRequestId { params["clientRequestId"] = clientRequestId.uuidString }
         if let image {
             params["images"] = [
                 [
@@ -736,8 +161,8 @@ struct GatewayClient {
                 ]
             ]
         }
-        if let screenText { params["screenText"] = screenText }
-        return try await call("resident.prompt", params: params)
+        let result: ResidentPromptResult = try await call("resident.prompt", params: params)
+        return result.turnId
     }
 
     func context(_ payload: [String: String]) async throws {
@@ -750,9 +175,5 @@ struct GatewayClient {
             params: ["sessionId": sessionId, "limit": limit]
         )
         return payload.entries
-    }
-
-    func reply(sessionId: String, turnId: String) async throws -> ResidentTurnReply {
-        try await call("resident.reply", params: ["sessionId": sessionId, "turnId": turnId])
     }
 }
