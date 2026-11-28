@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -168,6 +169,29 @@ def test_run_task_retries_hermes_with_the_suggested_model(monkeypatch):
         ["/usr/bin/hermes", "-m", "deepseek/deepseek-chat", "--oneshot=research planes"],
     ]
     assert result.command == calls[1]
+
+
+def test_operator_cancellation_prevents_launch_and_model_retry(monkeypatch):
+    cancellation = threading.Event()
+    calls = []
+
+    def run(argv, **_options):
+        calls.append(argv)
+        cancellation.set()
+        return interop._ProcessResult(
+            2, "", "HTTP 404. Switch to 'deepseek/deepseek-chat'.", False, False
+        )
+
+    monkeypatch.setattr(interop, "_which", lambda _spec: "/usr/bin/hermes")
+    monkeypatch.setattr(interop, "_run", run)
+    monkeypatch.setattr(
+        interop, "_hermes_free_models", lambda: pytest.fail("cancelled runs cannot retry")
+    )
+    result = interop.run_task("hermes", "test", cancel_event=cancellation)
+    assert not result.ok and len(calls) == 1
+    not_started = interop.run_task("hermes", "test", cancel_event=cancellation)
+    assert not not_started.ok and len(calls) == 1
+    assert not_started.stderr == "Harness run cancelled."
 
 
 def test_run_task_hermes_streams_tokens_as_one_answer(monkeypatch):

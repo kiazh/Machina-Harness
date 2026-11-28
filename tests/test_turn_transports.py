@@ -183,6 +183,78 @@ async def test_gateway_can_cancel_immediately_after_accepting_a_turn(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ownership_lost", [False, True])
+async def test_stop_external_harness_chat_joins_the_actual_process(
+    gateway, monkeypatch, tmp_path, ownership_lost
+):
+    import sys
+    from unittest.mock import AsyncMock
+
+    from machina import interop
+    from machina.core import harness_jobs
+    from machina.core.child_process import run_bounded
+
+    target = gateway.test_session
+    target.state = {"harness_platform": "opencode"}
+    monkeypatch.setattr(gateway, "get_session", AsyncMock(return_value=target))
+    monkeypatch.setattr(harness_jobs, "_append_message", AsyncMock())
+    monkeypatch.setattr(harness_jobs, "_set_child_state", AsyncMock())
+    monkeypatch.setattr("machina.core.context.context_manager.add_chunk", AsyncMock())
+    started = tmp_path / "started"
+    finished = tmp_path / "finished"
+    lose_claim = asyncio.Event()
+
+    if ownership_lost:
+
+        async def lose(*_args):
+            await lose_claim.wait()
+            return False
+
+        monkeypatch.setattr(turns, "renew_turn", lose)
+        monkeypatch.setattr("machina.gateway.server.CLAIM_RENEW_INTERVAL_SECONDS", 0.01)
+
+    def run_fixture(platform, prompt, *, timeout, cancel_event=None, **_options):
+        code = (
+            "import pathlib, sys, time; "
+            "pathlib.Path(sys.argv[1]).touch(); time.sleep(5); "
+            "pathlib.Path(sys.argv[2]).touch()"
+        )
+        result = run_bounded(
+            [sys.executable, "-c", code, str(started), str(finished)],
+            timeout=min(timeout, 6),
+            cancel_event=cancel_event,
+        )
+        return interop.RunResult(platform, [], result.returncode, "", "", result.returncode == 0)
+
+    monkeypatch.setattr(interop, "run_task", run_fixture)
+    accepted = await gateway._prompt_submit({"sessionId": str(target.id), "text": "test runner"})
+    async with asyncio.timeout(2):
+        while not started.exists():
+            await asyncio.sleep(0.01)
+    if ownership_lost:
+        worker = gateway._turns[str(target.id)]
+        lose_claim.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(worker), timeout=2)
+        assert any(
+            frame["params"]["type"] == "turn.ownership_lost" for frame in gateway.test_frames
+        )
+    else:
+        assert await gateway._prompt_cancel({"sessionId": str(target.id)}) == {"cancelled": True}
+    assert not finished.exists()
+    [job] = harness_jobs.list_jobs(str(target.id))
+    assert job["status"] == "stopped"
+    assert job["exit_code"] is not None and job["exit_code"] != 0
+    [terminal] = [
+        frame["params"]
+        for frame in gateway.test_frames
+        if frame["params"]["type"] == "message.complete"
+    ]
+    assert terminal["cancelled"] and terminal["turnId"] == accepted["turnId"]
+    assert not await turns.turn_active(target.id)
+
+
+@pytest.mark.asyncio
 async def test_http_headless_stream_emits_one_pause_frame_and_terminal_summary(
     monkeypatch, tmp_path
 ):

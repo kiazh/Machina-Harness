@@ -2079,6 +2079,8 @@ def run_task(
 
     def _invoke(argv: list[str], input_text: str | None) -> _ProcessResult:
         nonlocal first_attempt
+        if cancel_event is not None and cancel_event.is_set():
+            return _ProcessResult(None, "", "Harness run cancelled.", False, False)
         if first_attempt:
             # Preserve the caller's exact first deadline (typed contracts and
             # tests read it); only retries share the remaining budget.
@@ -2103,7 +2105,11 @@ def run_task(
 
     proc = _invoke(command, stdin_text)
     stdout, stderr = _outcome(proc)
-    if proc.returncode not in (0, None) and not proc.timed_out:
+    if (
+        proc.returncode not in (0, None)
+        and not proc.timed_out
+        and (cancel_event is None or not cancel_event.is_set())
+    ):
         original_error = stderr or stdout
         retried = False
         # A billing/credit failure means the model the provider suggests next

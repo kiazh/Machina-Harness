@@ -14,8 +14,10 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 MAX_JOBS = 64
@@ -121,6 +123,7 @@ class HarnessJob:
     resume_session: str = ""
     session_ref: str = ""
     on_resume: Callable[[str], None] | None = None
+    cancel_requested: threading.Event = field(default_factory=threading.Event)
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -269,7 +272,7 @@ async def start(
     _prune()
     if record_user and child_id:
         await _append_message(child_id, "user", f"[{platform}] {task}")
-    asyncio.create_task(_run(job, cwd))
+    _TASKS[job.id] = asyncio.create_task(_run(job, cwd))
     _emit(job)
     return job.snapshot()
 
@@ -321,22 +324,38 @@ async def _run(job: HarnessJob, cwd: Any) -> None:
     try:
         from machina import interop
 
-        result = await asyncio.to_thread(
-            interop.run_task,
-            job.platform,
-            job.task,
-            timeout=job.timeout,
-            cwd=cwd,
-            on_output=on_output,
-            resume=job.resume_session or None,
-            on_session_id=remember_session,
+        worker = loop.run_in_executor(
+            None,
+            copy_context().run,
+            partial(
+                interop.run_task,
+                job.platform,
+                job.task,
+                timeout=job.timeout,
+                cwd=cwd,
+                on_output=on_output,
+                resume=job.resume_session or None,
+                on_session_id=remember_session,
+                cancel_event=job.cancel_requested,
+            ),
         )
+        while True:
+            try:
+                result = await asyncio.shield(worker)
+                break
+            except asyncio.CancelledError:
+                job.cancel_requested.set()
+                if worker.cancelled():
+                    raise
         job.exit_code = result.exit_code
         job.command = list(result.command)
         job.stdout = str(result.stdout or "")[:MAX_STDOUT_CHARS]
         job.stderr = str(result.stderr or "")[:MAX_STDERR_CHARS]
         final_status = "complete" if result.ok else "error"
-        if not result.ok and not job.error:
+        if job.cancel_requested.is_set() and not result.ok:
+            final_status = "stopped"
+            job.error = "cancelled"
+        elif not result.ok and not job.error:
             job.error = result.unsupported_reason or (
                 job.stderr.splitlines()[-1] if job.stderr else "harness failed"
             )
@@ -345,6 +364,7 @@ async def _run(job: HarnessJob, cwd: Any) -> None:
             and _looks_like_question(job.stdout or job.error)
         )
     except asyncio.CancelledError:
+        job.cancel_requested.set()
         final_status = "stopped"
         job.error = "cancelled"
         raise
@@ -431,16 +451,22 @@ def _flush_progress(
 
 async def wait(job_id: str, timeout: float = 300.0) -> dict[str, Any] | None:
     """Wait for one job to reach a terminal state (bounded)."""
-    deadline = time.monotonic() + max(1.0, float(timeout))
-    while time.monotonic() < deadline:
-        job = _JOBS.get(job_id)
-        if job is None:
-            return None
-        if job.done:
-            return job.snapshot()
-        await asyncio.sleep(0.25)
+    worker = _TASKS.get(job_id)
+    if worker is not None:
+        await asyncio.wait({worker}, timeout=max(1.0, float(timeout)))
+    return get(job_id)
+
+
+async def stop(session_id: str, job_id: str) -> dict[str, Any] | None:
+    """Request cancellation and observe the owned process and transcript retire."""
     job = _JOBS.get(job_id)
-    return job.snapshot() if job is not None else None
+    if job is None or job.owner_session_id != session_id:
+        return None
+    worker = _TASKS.get(job_id)
+    if worker is not None:
+        job.cancel_requested.set()
+        await asyncio.shield(worker)
+    return job.snapshot()
 
 
 def get(job_id: str) -> dict[str, Any] | None:

@@ -1237,6 +1237,9 @@ class Gateway:
         token: str,
     ) -> None:
         """Forward one child-chat reply to the harness and stream its output."""
+        from machina.core import harness_jobs
+        from machina.core.background_tasks import await_joined
+
         key = str(session.id)
 
         def emit(event_type: str, **fields: Any) -> None:
@@ -1248,11 +1251,30 @@ class Gateway:
                 }
             )
 
-        emit("message.start")
+        current = asyncio.current_task()
+
+        class _HarnessHooks:
+            def on_stage(_self, stage: str) -> None:
+                self._record_stage(turn_id, stage, session_id=key)
+
+            def on_ownership_lost(_self, reason: str) -> None:
+                if current is not None:
+                    current.cancel()
+                emit("turn.ownership_lost", reason=reason)
+
+        lifecycle = TurnLifecycle(
+            session_id=session.id,
+            turn_id=turn_id,
+            token=token,
+            hooks=_HarnessHooks(),
+            boundary="server._run_harness_chat_turn",
+            renew_interval_s=CLAIM_RENEW_INTERVAL_SECONDS,
+        )
         body = ""
         streamed: list[str] = []
         status_note = ""
         cancelled = False
+        job_id = None
 
         def on_progress(chunk: str) -> None:
             # The live log is the transcript: keep it visible instead of
@@ -1261,10 +1283,11 @@ class Gateway:
             emit("message.delta", text=chunk)
 
         try:
+            emit("message.start")
             self._starting_turns.pop(key, None)
             if turn_id in self._cancel_requested:
                 raise asyncio.CancelledError
-            from machina.core import harness_jobs
+            lifecycle.start()
             from machina.gateway.features.interop import _workspace_cwd
 
             try:
@@ -1285,7 +1308,11 @@ class Gateway:
                 on_progress=on_progress,
                 resume_session=resume or None,
             )
-            final = await harness_jobs.wait(job["id"], timeout=HARNESS_CHAT_TIMEOUT_SECONDS + 30.0)
+            job_id = job["id"]
+            final = await harness_jobs.wait(job_id, timeout=HARNESS_CHAT_TIMEOUT_SECONDS + 30.0)
+            if final is not None and final.get("status") == "running":
+                final = await await_joined(harness_jobs.stop(key, job_id))
+                status_note = "Harness exceeded its time limit and was stopped."
             if final is None:
                 body = "Harness job disappeared before producing a result."
             else:
@@ -1295,14 +1322,20 @@ class Gateway:
                     or final.get("error")
                     or "(no output)"
                 )
-                if final.get("status") != "complete":
+                if final.get("status") != "complete" and not status_note:
                     status_note = f"Harness {platform} {final.get('status')}"
         except asyncio.CancelledError:
             cancelled = True
             status_note = "Harness turn cancelled."
+            try:
+                emit("message.stopping", reason="cancelled")
+            finally:
+                if job_id is not None:
+                    await await_joined(harness_jobs.stop(key, job_id))
             raise
         except Exception as exc:
-            status_note = f"Harness {platform} failed: {type(exc).__name__}: {exc}"
+            logger.warning("Harness chat turn %s failed (%s)", turn_id, type(exc).__name__)
+            status_note = f"I couldn’t finish the {platform} run."
         finally:
             logged = "".join(streamed)
             answer = body.strip()
@@ -1320,7 +1353,17 @@ class Gateway:
                     body = f"{body}\n\n{status_note}"
             elif status_note:
                 body = status_note if not answer else f"{status_note}: {answer}"
-            try:
+            closed = await lifecycle.close(cancelled=cancelled)
+            self._starting_turns.pop(key, None)
+            self._cancel_requested.discard(turn_id)
+            self._turn_stages.pop(turn_id, None)
+            if not closed.release_failed and self._turn_tokens.get(key) == token:
+                self._turn_tokens.pop(key, None)
+            if self._turns.get(key) is current:
+                self._turns.pop(key, None)
+            if closed.release_failed:
+                emit("turn.cleanup_pending", reason="ownership release unavailable")
+            else:
                 emit(
                     "message.complete",
                     text=body,
@@ -1329,19 +1372,6 @@ class Gateway:
                     toolCalls=0,
                     cancelled=cancelled,
                 )
-            finally:
-                from machina.core.turns import end_turn as _end
-
-                try:
-                    await _end(session.id, token)
-                except Exception:
-                    logger.exception("harness chat could not release its turn claim")
-                if self._turn_tokens.get(key) == token:
-                    self._turn_tokens.pop(key, None)
-                current = self._turns.get(key)
-                if current is not None and current is asyncio.current_task():
-                    self._turns.pop(key, None)
-                self._cancel_requested.discard(turn_id)
 
     async def _shell_jobs(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()

@@ -50,7 +50,7 @@ async def test_background_job_records_bounded_result(monkeypatch):
     monkeypatch.setattr(
         interop,
         "run_task",
-        lambda platform, task, timeout, cwd=None, on_output=None, resume=None, on_session_id=None: (
+        lambda platform, task, **_options: (
             SimpleNamespace(
                 ok=True,
                 exit_code=0,
@@ -85,9 +85,7 @@ async def test_background_job_records_bounded_result(monkeypatch):
 async def test_background_job_retains_live_output_lines(monkeypatch):
     from machina import interop
 
-    def fake_run(
-        platform, task, timeout, cwd=None, on_output=None, resume=None, on_session_id=None
-    ):
+    def fake_run(platform, task, *, on_output=None, **_options):
         if on_output is not None:
             on_output("stdout", "thinking...\nstep 1\n")
         return SimpleNamespace(
@@ -118,9 +116,7 @@ async def test_background_job_forwards_the_resume_session(monkeypatch):
 
     seen: dict = {}
 
-    def fake_run(
-        platform, task, timeout, cwd=None, on_output=None, resume=None, on_session_id=None
-    ):
+    def fake_run(platform, task, *, resume=None, on_session_id=None, **_options):
         seen["resume"] = resume
         if on_session_id is not None:
             on_session_id("sess-new")
