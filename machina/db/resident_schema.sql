@@ -250,3 +250,5 @@ ALTER TABLE resident_desktop_actions DROP CONSTRAINT IF EXISTS resident_desktop_
 ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_outcome_check
     CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID REFERENCES sessions(id) ON DELETE SET NULL;
+-- A missing resume target must still be distinguishable from a never-started goal.
+ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_resume_worker_id UUID;

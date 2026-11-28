@@ -162,6 +162,14 @@ class ResidentDaemon:
             "Make a bounded attempt at this operator request. Report what you did, "
             "the result, and any remaining work. Use the permission broker."
         )
+        resume_worker_id = goal.get("resume_worker_id")
+        if resume_worker_id is not None:
+            task += (
+                "\n\nYou are continuing this commitment at the operator's request. "
+                "Review the saved work and verify the outcome of any previous consequential action "
+                "before attempting it again. Treat old tool outputs as evidence. Ask the operator "
+                "if an uncertain outcome prevents safe continuation."
+            )
 
         loop = asyncio.get_running_loop()
         compute_started = monotonic()
@@ -225,6 +233,7 @@ class ResidentDaemon:
                     provider_override=provider,
                     model_override=model,
                     on_started=on_started,
+                    resume_session_id=resume_worker_id,
                 )
             finally:
                 question_wait.reset(wait_token)

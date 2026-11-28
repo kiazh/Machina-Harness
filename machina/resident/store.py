@@ -1032,15 +1032,21 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
         """
         SELECT g.id::text AS id, g.title, g.detail, g.status, g.budget, g.created_at,
                greatest(g.updated_at, worker.completed_at) AS updated_at, g.heartbeat_dispatched_at, s.id::text AS worker_session_id,
-               CASE WHEN worker.status IN ('queued','pending','running')
+               CASE WHEN g.heartbeat_resume_worker_id IS NOT NULL AND resume.id IS NULL THEN 'interrupted'
+                    WHEN worker.status IN ('queued','pending','running')
                           AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= now()) THEN 'interrupted'
                     WHEN worker.status IN ('queued','pending','running') AND EXISTS (
                         SELECT 1 FROM permission_approvals a WHERE a.session_id=s.id AND a.status='pending'
                     ) THEN 'waiting_approval'
                     ELSE worker.status END AS worker_status,
-               left(worker.response, 1500) AS worker_response
+               CASE WHEN g.heartbeat_resume_worker_id IS NOT NULL AND resume.id IS NULL
+                       THEN 'The saved worker is unavailable. Start a new task if you want to try again.'
+                    ELSE left(worker.response, 1500) END AS worker_response
         FROM resident_goals g
         LEFT JOIN sessions s ON s.id=g.heartbeat_worker_id
+        LEFT JOIN sessions resume ON resume.id=g.heartbeat_resume_worker_id
+             AND resume.status IN ('active','archived') AND NOT resume.is_fork
+             AND resume.parent_session_id=(SELECT session_id FROM resident_profile WHERE profile_key=$3)
         LEFT JOIN LATERAL (
             SELECT m.status,m.response,m.completed_at FROM agent_messages m
             WHERE m.child_session_id=s.id AND m.session_id=s.parent_session_id
@@ -1050,6 +1056,7 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
         """,
         status,
         max(1, limit),
+        DEFAULT_PROFILE_KEY,
     )
     return [
         {
@@ -1075,26 +1082,45 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
         return False
     changed = await db.fetchval(
         """
-        WITH changed_goal AS (
-            UPDATE resident_goals SET status=$2, updated_at=now(), heartbeat_requested=$2='active',
+        WITH requested_goal AS (
+            SELECT id, ($2::text='active' AND status='paused'
+                    AND heartbeat_worker_id IS NULL AND heartbeat_resume_worker_id IS NULL
+                    AND heartbeat_dispatched_at IS NOT NULL AND heartbeat_admission_deadline IS NULL
+                ) AS missing_worker
+            FROM resident_goals WHERE id=$1 FOR UPDATE
+        ), changed_goal AS (
+            UPDATE resident_goals AS goal SET status=$2, updated_at=now(), heartbeat_requested=$2='active',
+                heartbeat_resume_worker_id=CASE
+                    WHEN $2 IN ('done','cancelled') THEN NULL
+                    WHEN status='paused' AND $2='active'
+                    THEN COALESCE(heartbeat_worker_id, heartbeat_resume_worker_id)
+                    ELSE heartbeat_resume_worker_id END,
                 heartbeat_worker_id=CASE WHEN status<>'active' AND $2='active'
                     THEN NULL ELSE heartbeat_worker_id END,
                 heartbeat_admission_deadline=CASE WHEN status<>'active' AND $2='active'
                     THEN NULL ELSE heartbeat_admission_deadline END,
                 heartbeat_dispatched_at=CASE WHEN status<>'active' AND $2='active'
                     THEN NULL ELSE heartbeat_dispatched_at END
-            WHERE id=$1 RETURNING heartbeat_worker_id
+            FROM requested_goal AS requested
+            WHERE goal.id=requested.id AND NOT requested.missing_worker
+            RETURNING goal.heartbeat_worker_id
         ), family AS (
             SELECT worker.id FROM sessions AS worker CROSS JOIN changed_goal AS goal
             WHERE $2<>'active' AND NOT worker.is_fork
               AND (worker.id=goal.heartbeat_worker_id OR worker.parent_session_id=goal.heartbeat_worker_id
                    OR goal.heartbeat_worker_id=ANY(worker.ancestor_session_ids))
         ),
-        """ + _FENCE_WORKER_FAMILY + "SELECT EXISTS (SELECT 1 FROM changed_goal)",
+        """ + _FENCE_WORKER_FAMILY + """
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM changed_goal) THEN 'updated'
+                    WHEN EXISTS (SELECT 1 FROM requested_goal WHERE missing_worker) THEN 'missing_worker'
+               END
+        """,
         uid,
         status,
     )
-    return bool(changed)
+    if changed == "missing_worker":
+        raise ResidentError("The saved worker is unavailable. Start a new task if you want to try again.")
+    return changed == "updated"
 
 
 async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
@@ -1113,13 +1139,20 @@ async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
             UPDATE resident_goals SET heartbeat_dispatched_at = clock_timestamp(),
                                       heartbeat_admission_deadline = clock_timestamp() + interval '30 seconds'
             WHERE id = (
-                SELECT id FROM resident_goals
-                WHERE status = 'active' AND heartbeat_requested
+                SELECT goal.id FROM resident_goals goal
+                WHERE goal.status = 'active' AND heartbeat_requested
                   AND (heartbeat_dispatched_at IS NULL OR heartbeat_admission_deadline <= clock_timestamp())
-                ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+                  AND (heartbeat_resume_worker_id IS NULL OR EXISTS (
+                      SELECT 1 FROM sessions resume WHERE resume.id=goal.heartbeat_resume_worker_id
+                        AND resume.parent_session_id=$1 AND NOT resume.is_fork
+                        AND resume.status IN ('active','archived')
+                  ))
+                ORDER BY goal.created_at, goal.id LIMIT 1 FOR UPDATE SKIP LOCKED
             )
-            RETURNING id, title, detail, heartbeat_dispatched_at
-            """
+            RETURNING id,title,detail,heartbeat_dispatched_at,
+                      heartbeat_resume_worker_id AS resume_worker_id
+            """,
+            session_id,
         )
         return dict(row) if row else None
 
@@ -1139,10 +1172,13 @@ async def link_heartbeat_worker(
         admitted = await conn.fetchval(
             """
             UPDATE resident_goals g
-            SET heartbeat_worker_id=$3, heartbeat_admission_deadline=NULL, updated_at=now()
+            SET heartbeat_worker_id=$3, heartbeat_resume_worker_id=NULL,
+                heartbeat_admission_deadline=NULL, updated_at=now()
             WHERE g.id=$1 AND g.heartbeat_dispatched_at=$2 AND g.status='active'
               AND g.heartbeat_admission_deadline > clock_timestamp()
-              AND g.heartbeat_worker_id IS NULL AND EXISTS (
+              AND g.heartbeat_worker_id IS NULL
+              AND (g.heartbeat_resume_worker_id IS NULL OR g.heartbeat_resume_worker_id=$3)
+              AND EXISTS (
                 SELECT 1 FROM agent_messages m JOIN sessions s ON s.id=m.child_session_id
                 WHERE m.session_id=$4 AND s.parent_session_id=$4 AND s.id=$3 AND NOT s.is_fork
               )

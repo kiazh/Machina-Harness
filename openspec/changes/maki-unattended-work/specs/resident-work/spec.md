@@ -22,6 +22,13 @@ The heartbeat SHALL dispatch an explicitly activated goal through the existing M
 - **WHEN** the operator pauses or stops a running unattended commitment
 - **THEN** the heartbeat cancels the worker and keeps its recorded result or interruption
 
+#### Scenario: The operator resumes a paused commitment
+
+- **WHEN** the operator resumes a paused commitment with a saved worker
+- **THEN** the heartbeat admits only that worker's existing session and restores its prior context
+- **AND** prior effects must be verified before attempting consequential actions again
+- **AND** if the saved worker is unavailable, the commitment reports the interruption without starting a replacement
+
 #### Scenario: A scheduled commitment needs review
 
 - **WHEN** its worker waits for an operator decision longer than the compute allowance

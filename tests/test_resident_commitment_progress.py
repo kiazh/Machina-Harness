@@ -157,3 +157,100 @@ async def test_commitment_recovers_only_before_worker_admission(disposable_postg
     await store.update_profile(paused=False)
     assert await store.link_heartbeat_worker(parent, recovered, worker)
     assert await store.claim_heartbeat_goal(parent) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [None, "before_resume", "after_resume"])
+async def test_operator_resume_reuses_saved_worker_without_automatic_replay(
+    disposable_postgres, monkeypatch, missing
+):
+    import importlib
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from machina.core.agent_def import BUILTIN_AGENTS, agent_registry
+    from machina.core.context import context_manager
+    from machina.core.models import AgentResponse
+    from machina.core.orchestrator import Orchestrator
+    from machina.resident.daemon import ResidentDaemon
+
+    database = disposable_postgres
+    for module in (
+        "machina.db.connection",
+        "machina.core.context",
+        "machina.core.session",
+        "machina.core.orchestrator",
+        "machina.resident.store",
+    ):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    parent = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    await store.update_profile(session_id=str(parent), heartbeat_enabled=True)
+    goal = await store.create_goal("Prepare the handoff")
+    first = await store.claim_heartbeat_goal(parent)
+
+    async def worker_session():
+        worker = await database.fetchval(
+            "INSERT INTO sessions (agent_id,parent_session_id) VALUES ('harness',$1) RETURNING id",
+            parent,
+        )
+        await database.execute(
+            "INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,"
+            "task,status,response) VALUES ($1,$2,'harness','harness',"
+            "'Prepare the handoff','interrupted','Draft saved. Check for a receipt.')",
+            parent,
+            worker,
+        )
+        return worker
+
+    saved = await worker_session()
+    assert await store.link_heartbeat_worker(parent, first, saved)
+    await context_manager.add_chunk(
+        saved, "harness", "assistant_message", {"content": "Saved the handoff draft."}
+    )
+    assert await store.claim_heartbeat_goal(parent) is None
+    assert await store.set_goal_status(goal["id"], "paused")
+    if missing == "before_resume":
+        await database.execute("DELETE FROM sessions WHERE id=$1", saved)
+        with pytest.raises(store.ResidentError, match="saved worker"):
+            await store.set_goal_status(goal["id"], "active")
+        assert await store.claim_heartbeat_goal(parent) is None
+        return
+
+    assert await store.set_goal_status(goal["id"], "active")
+    if missing:
+        await database.execute("DELETE FROM sessions WHERE id=$1", saved)
+        assert await store.claim_heartbeat_goal(parent) is None
+        visible = (await store.list_goals())[0]
+        assert visible["worker_status"] == "interrupted"
+        assert "saved worker" in visible["worker_response"]
+        return
+
+    resumed = await store.claim_heartbeat_goal(parent)
+    assert str(resumed["id"]) == goal["id"]
+    assert not await store.link_heartbeat_worker(parent, first, saved)
+    assert not await store.link_heartbeat_worker(parent, resumed, await worker_session())
+
+    launched = []
+
+    class Worker:
+        async def run(self, session_id, task, **_kwargs):
+            assert session_id == saved
+            assert "verify" in task and "previous" in task
+            prior = await context_manager.get_recent_context(session_id, limit=10)
+            assert any(row["payload"]["content"] == "Saved the handoff draft." for row in prior)
+            launched.append(session_id)
+            return AgentResponse(content="Verified the saved handoff draft.", tokens_used=0)
+
+    monkeypatch.setattr(agent_registry, "get", AsyncMock(return_value=BUILTIN_AGENTS["harness"]))
+    monkeypatch.setattr("machina.core.orchestrator.orchestrator", Orchestrator(lambda _: Worker()))
+    service = ResidentDaemon(SimpleNamespace())
+    session = SimpleNamespace(id=parent, agent_id="harness", model="test", provider="deepseek")
+    await service._run_commitment(session, resumed)
+    assert launched == [saved]
+    assert await store.claim_heartbeat_goal(parent) is None
+    outcome = (await store.list_goals())[0]
+    assert outcome["worker_session_id"] == str(saved)
+    assert outcome["worker_status"] == "complete"
+    assert outcome["worker_response"] == "Verified the saved handoff draft."

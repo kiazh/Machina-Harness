@@ -8,5 +8,6 @@
 - [x] Let the operator read a personal project's actual saved artifact and verify its revision in the notch.
 - [x] Use verified artifact excerpts during later cycles and store meaningful personal episodes through the existing memory pipeline.
 - [x] Rotate less-visited projects into the bounded personal prompt using durable cycle history.
+- [x] Resume a paused commitment in its exact saved worker session and handle unavailable history without repeating effects.
 
 Verified in disposable PostgreSQL and a live personal cycle. The saved file's SHA-256 matched the recorded revision. The 24-hour acceptance run continues.
