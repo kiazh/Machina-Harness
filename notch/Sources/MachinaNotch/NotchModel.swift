@@ -295,6 +295,13 @@ final class NotchModel: ObservableObject {
             sendScreenshot(textOnly: true)
             return
         }
+        if [
+            "look at my screen", "what's on my screen", "what do you see on my screen",
+            "can you see my screen", "can you look at my screen",
+        ].contains(request) {
+            sendScreenshot()
+            return
+        }
         draft = ""
         messages.append(ChatLine(text: text, fromUser: true))
         recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")

@@ -40,6 +40,10 @@ final class FloatingMascotController {
         )
         host.frame = NSRect(x: 0, y: 0, width: mascotSize, height: mascotSize)
         host.autoresizingMask = [.width, .height]
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        host.layer?.cornerRadius = 23
+        host.layer?.masksToBounds = true
         panel.contentView = host
         panel.orderOut(nil)
     }
@@ -193,6 +197,7 @@ private struct FloatingMascotView: View {
     var body: some View {
         MascotView(state: model.mascot, size: 34, calm: true, idlePaused: true)
             .frame(width: 46, height: 46)
+            .clipShape(Circle())
             .contentShape(Circle())
             .onTapGesture { model.pet() }
             .help("Maki")
