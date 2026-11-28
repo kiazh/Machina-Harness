@@ -429,8 +429,9 @@ async def log_action(
     target: str = "",
     verdict: str = "",
     detail: dict[str, Any] | None = None,
+    connection: asyncpg.Connection | None = None,
 ) -> None:
-    await db.execute(
+    await (connection if connection is not None else db).execute(
         "INSERT INTO resident_actions "
         "(action, grant_id, session_id, approval_id, target, verdict, detail) "
         "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
@@ -472,6 +473,7 @@ async def resolve_approval(
     *,
     session_id: str,
     grant_id: str | None = None,
+    expected_digest: str | None = None,
 ) -> dict[str, Any] | None:
     """Resolve an approval as the user or as the resident under a grant."""
     if verdict not in ("approved", "denied", "cancelled", "expired"):
@@ -484,7 +486,6 @@ async def resolve_approval(
     if str(record.get("session_id") or "") != str(session_id):
         raise ResidentError("approval does not belong to this session")
 
-    principal = "tui"
     if grant_id:
         grant = await get_grant(grant_id)
         if grant is None or not grant_allows(
@@ -494,13 +495,48 @@ async def resolve_approval(
             target=str(record.get("target") or ""),
         ):
             raise ResidentError("no active grant covers this approval")
-        principal = f"resident:{grant_id}"
 
-    resolved = await permissions.resolve_decision(request_id, verdict, principal=principal)
+        async def authorize(conn: asyncpg.Connection, current: dict) -> None:
+            if str(current["session_id"]) != session_id or (
+                expected_digest is not None and current["digest"] != expected_digest
+            ):
+                raise ResidentError("approval changed; inspect it again")
+            locked = await conn.fetchrow(
+                "SELECT * FROM resident_grants WHERE id = $1 FOR UPDATE", uuid.UUID(grant_id)
+            )
+            proposal = current.get("proposal") or {}
+            if isinstance(proposal, str):
+                proposal = json.loads(proposal)
+            targets = [current["target"], *proposal.get("targets", [])]
+            if locked is None or not all(
+                grant_allows(
+                    dict(locked), operation=current["operation"], session_id=session_id,
+                    target=target,
+                )
+                for target in targets
+            ):
+                raise ResidentError("no active grant covers this approval")
+            if not await conn.fetchval(
+                "UPDATE resident_grants SET actions_used=actions_used+1 "
+                "WHERE id=$1 AND revoked_at IS NULL "
+                "AND (expires_at IS NULL OR expires_at > clock_timestamp()) RETURNING TRUE",
+                locked["id"],
+            ):
+                raise ResidentError("the grant expired; inspect it again")
+            await log_action(
+                "approval.resolve", grant_id=grant_id, session_id=session_id,
+                approval_id=request_id, target=record.get("target") or "", verdict=verdict,
+                detail={"operation": current["operation"], "agent_id": current["agent_id"]},
+                connection=conn,
+            )
+
+        return await permissions.resolve_decision(
+            request_id, verdict, principal=f"resident:{grant_id}", authorize=authorize,
+        )
+
+    resolved = await permissions.resolve_decision(request_id, verdict, principal="tui")
     if resolved is None:
         return None
-    if grant_id:
-        await consume_grant(grant_id)
     await log_action(
         "approval.resolve",
         grant_id=grant_id,
@@ -508,7 +544,10 @@ async def resolve_approval(
         approval_id=request_id,
         target=str(record.get("target") or ""),
         verdict=verdict,
-        detail={"operation": record.get("operation") or "", "agent_id": record.get("agent_id") or ""},
+        detail={
+            "operation": record.get("operation") or "",
+            "agent_id": record.get("agent_id") or "",
+        },
     )
     return resolved
 

@@ -19,6 +19,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -552,7 +553,13 @@ async def create_approval(req: Any, principal: str) -> dict:
     return rec
 
 
-async def resolve_decision(request_id: str, verdict: str, principal: str) -> dict | None:
+async def resolve_decision(
+    request_id: str,
+    verdict: str,
+    principal: str,
+    *,
+    authorize: Callable[[Any, dict], Awaitable[None]] | None = None,
+) -> dict | None:
     """Record the HUMAN decision: pending → approved/denied/expired/cancelled.
 
     One transaction on one connection; conditional on pending+unconsumed.
@@ -573,6 +580,8 @@ async def resolve_decision(request_id: str, verdict: str, principal: str) -> dic
         return None
     db = await _db()
     if db is None:
+        if authorize is not None:
+            return None
         # Memory backend is the only authority: apply the same conditional
         # transition under the lock. Durable-origin records are refused: with
         # the DB disconnected their mirror may already be stale (another
@@ -601,7 +610,7 @@ async def resolve_decision(request_id: str, verdict: str, principal: str) -> dic
         async with db.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow(
-                    "SELECT status, consumed, agent_id FROM permission_approvals "
+                    "SELECT * FROM permission_approvals "
                     "WHERE request_id = $1 FOR UPDATE",
                     request_id,
                 )
@@ -613,6 +622,8 @@ async def resolve_decision(request_id: str, verdict: str, principal: str) -> dic
                 elif principal == row["agent_id"]:
                     return None
                 else:
+                    if authorize is not None:
+                        await authorize(conn, dict(row))
                     updated = await conn.fetchrow(
                         """UPDATE permission_approvals SET status = $2, resolved_at = now()
                            WHERE request_id = $1 AND status = 'pending'

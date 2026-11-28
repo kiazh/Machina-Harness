@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -129,25 +130,17 @@ async def test_proxy_resolution_requires_a_matching_grant(monkeypatch) -> None:
             "status": "pending",
         }
 
-    async def fake_resolve_decision(request_id, verdict, principal):
+    async def fake_resolve_decision(request_id, verdict, principal, *, authorize):
         calls["principal"] = principal
+        assert callable(authorize)
         return {"request_id": request_id, "status": verdict}
 
     async def fake_get_grant(grant_id):
         return _grant(scope={"operations": ["send_email"], "targets": ["gmail:*"]})
 
-    async def fake_consume(grant_id):
-        calls["consumed"] = grant_id
-        return True
-
-    async def fake_log(*args, **kwargs):
-        calls["logged"] = kwargs
-
     monkeypatch.setattr(permissions, "get_approval", fake_get_approval)
     monkeypatch.setattr(permissions, "resolve_decision", fake_resolve_decision)
     monkeypatch.setattr(store, "get_grant", fake_get_grant)
-    monkeypatch.setattr(store, "consume_grant", fake_consume)
-    monkeypatch.setattr(store, "log_action", fake_log)
 
     resolved = await store.resolve_approval(
         "req-1", "approved", session_id="session-1", grant_id="grant-1"
@@ -155,8 +148,6 @@ async def test_proxy_resolution_requires_a_matching_grant(monkeypatch) -> None:
 
     assert resolved["status"] == "approved"
     assert calls["principal"] == "resident:grant-1"
-    assert calls["consumed"] == "grant-1"
-    assert calls["logged"]["approval_id"] == "req-1"
 
 
 @pytest.mark.asyncio
@@ -419,3 +410,61 @@ async def test_heartbeat_ticks_only_for_durable_work(monkeypatch) -> None:
     assert calls["prompt"]["sessionId"] == "session-1"
     assert "ship it" in calls["prompt"]["text"]
     assert daemon.last_tick is not None
+
+
+@pytest.mark.asyncio
+async def test_resident_approval_budget_is_atomic(disposable_postgres, monkeypatch):
+    import asyncio
+
+    from machina.permissions.policy import build_request
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    session = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    approvals = [
+        await permissions.create_approval(
+            build_request(operation="file.write", agent_id="harness", session_id=str(session)),
+            "tui",
+        )
+        for _ in range(2)
+    ]
+    grant = await store.create_grant(
+        operations=["file.write"], sessions=[str(session)], max_actions=1
+    )
+    # Hold both decisions at the authorization boundary, where a separate
+    # budget check would allow each to observe the same unspent action.
+    original = store.get_grant
+    arrived = 0
+    ready = asyncio.Event()
+
+    async def together(grant_id):
+        nonlocal arrived
+        row = await original(grant_id)
+        arrived += 1
+        if arrived == 2:
+            ready.set()
+        if arrived <= 2:
+            await ready.wait()
+        return row
+
+    monkeypatch.setattr(store, "get_grant", together)
+    async with asyncio.timeout(5):
+        results = await asyncio.gather(
+            *(
+                store.resolve_approval(
+                    row["request_id"], "approved", session_id=str(session), grant_id=grant["id"]
+                )
+                for row in approvals
+            ),
+            return_exceptions=True,
+        )
+    assert sum(isinstance(result, dict) for result in results) == 1
+    assert await disposable_postgres.fetchval(
+        "SELECT count(*) FROM permission_approvals WHERE session_id=$1 AND status='pending'",
+        session,
+    ) == 1
+    assert await disposable_postgres.fetchval(
+        "SELECT count(*) FROM resident_actions WHERE grant_id=$1", uuid.UUID(grant["id"])
+    ) == 1
