@@ -150,6 +150,7 @@ export const RPC_METHODS = [
   "resident.memory.get",
   "resident.memory.set",
   "resident.profile.set",
+  "resident.profile.setup",
   "resident.project.handoff",
   "resident.prompt",
   "resident.reply",

@@ -216,10 +216,38 @@ async def core_memory_rows(*, limit: int = CORE_MEMORY_MAX_ROWS) -> list[dict[st
 
 
 async def saved_contact_email() -> str | None:
-    return await db.fetchval(
+    value = await db.fetchval(
         "SELECT value FROM resident_core_memory WHERE key='contact_email' "
         "AND source IN ('maki-setup','user')"
     )
+    return value if valid_contact_email(value) else None
+
+
+def valid_contact_email(value: str | None) -> bool:
+    return bool(
+        value and len(value) <= 254 and value.isprintable()
+        and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value)
+    )
+
+
+async def operator_profile(*, connection: asyncpg.Connection | None = None) -> dict[str, Any]:
+    rows = await (connection or db).fetch(
+        "SELECT key, value FROM resident_core_memory "
+        "WHERE key IN ('operator_name','contact_email') AND source IN ('maki-setup','user')"
+    )
+    fields = {row["key"]: row["value"] for row in rows}
+    return {
+        "operatorName": fields.get("operator_name"),
+        "hasContactEmail": valid_contact_email(fields.get("contact_email")),
+    }
+
+
+async def save_operator_profile(name: str, email: str | None) -> dict[str, Any]:
+    async with db.acquire() as conn, conn.transaction():
+        if email:
+            await upsert_core_memory("contact_email", email, source="maki-setup", pinned=True, connection=conn)
+        await upsert_core_memory("operator_name", name, source="maki-setup", pinned=True, connection=conn)
+        return await operator_profile(connection=conn)
 
 
 async def upsert_core_memory(
@@ -230,6 +258,7 @@ async def upsert_core_memory(
     confidence: float = 1.0,
     source: str = "user",
     pinned: bool = False,
+    connection: asyncpg.Connection | None = None,
 ) -> dict[str, Any]:
     name = key.strip()
     text = value.strip()
@@ -237,7 +266,7 @@ async def upsert_core_memory(
         raise ResidentError("core memory key and value are required")
     if len(name) > 120 or len(text) > 2_000:
         raise ResidentError("core memory entry is too large")
-    row = await db.fetchrow(
+    row = await (connection or db).fetchrow(
         "INSERT INTO resident_core_memory (key, value, category, confidence, source, pinned) "
         "VALUES ($1, $2, $3, $4, $5, $6) "
         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "

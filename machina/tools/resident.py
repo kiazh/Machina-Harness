@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import uuid
 from contextvars import Context
 
@@ -240,11 +239,10 @@ async def resident_remember(
 async def resident_contact_email() -> str:
     _, session = await _resident_session()
     value = await store.saved_contact_email()
-    available = bool(value and len(value) <= 254 and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
     await store.log_action(
-        "resident.contact.read", session_id=session, verdict="available" if available else "missing"
+        "resident.contact.read", session_id=session, verdict="available" if value else "missing"
     )
-    return json.dumps({"contactEmail": value if available else None})
+    return json.dumps({"contactEmail": value})
 
 
 @registry.register(

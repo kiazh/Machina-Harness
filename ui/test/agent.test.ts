@@ -53,12 +53,43 @@ test("/agent handoff grants only the current Harness session and starts Maki", a
 test("/agent status prints the resident profile", async () => {
 	const h = host({ "resident.status": () => status });
 
-	await agentCommand.run("", h.host);
+	await agentCommand.run("status", h.host);
 
 	assert.match(h.printed.join("\n"), /Resident: Maki/);
 	assert.match(h.printed.join("\n"), /Autonomy: auto-safe/);
 	assert.match(h.printed.join("\n"), /Session: session-1/);
 	assert.match(h.printed.join("\n"), /Pending approvals: 2/);
+});
+
+test("/agent first run saves confirmed profile details without echoing the email", async () => {
+	const h = host({
+		"resident.profile.setup": params => ({
+			operatorName: params.operatorName ?? null,
+			hasContactEmail: Boolean(params.contactEmail),
+		}),
+	});
+	const answers = ["Example User", "incomplete", "fixture@example.com"];
+	h.host.askText = async () => answers.shift();
+	h.host.pick = async (_title, items) => items.find(item => item.value === "yes");
+	await agentCommand.run("", h.host);
+	assert.deepEqual(h.calls, [
+		{ method: "resident.profile.setup", params: {} },
+		{
+			method: "resident.profile.setup",
+			params: { operatorName: "Example User", contactEmail: "fixture@example.com" },
+		},
+	]);
+	assert.doesNotMatch(h.printed.join("\n"), /fixture@example.com/);
+});
+
+test("/agent setup leaves the saved profile alone when confirmation is cancelled", async () => {
+	const h = host({
+		"resident.profile.setup": () => ({ operatorName: "First Name", hasContactEmail: true }),
+	});
+	h.host.askText = async options => options.secret ? "" : "New Name";
+	h.host.pick = async () => undefined;
+	await agentCommand.run("setup", h.host);
+	assert.deepEqual(h.calls, [{ method: "resident.profile.setup", params: {} }]);
 });
 
 test("/agent remember writes a pinned core fact", async () => {

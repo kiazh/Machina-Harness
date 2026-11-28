@@ -204,6 +204,50 @@ async def test_resident_reads_the_saved_contact_only_through_its_local_tool(
 
 
 @pytest.mark.asyncio
+async def test_operator_profile_setup_saves_atomically_and_omits_the_contact_from_its_reply(
+    disposable_postgres, monkeypatch
+):
+    from machina.gateway.errors import RpcError
+    from machina.gateway.features.resident import resident_profile_setup
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    gateway = SimpleNamespace(require_db=lambda: None, _emit=None)
+    shared_gateway = SimpleNamespace(_local_only=False)
+    with pytest.raises(RpcError, match="local terminal"):
+        await resident_profile_setup(shared_gateway, {})
+    assert await resident_profile_setup(gateway, {}) == {
+        "operatorName": None, "hasContactEmail": False,
+    }
+    saved = await resident_profile_setup(gateway, {
+        "operatorName": "Alex", "contactEmail": "fixture@example.test",
+    })
+    assert saved == {"operatorName": "Alex", "hasContactEmail": True}
+    with pytest.raises(RpcError, match="email address"):
+        await resident_profile_setup(gateway, {"operatorName": "Other", "contactEmail": "incomplete"})
+    with pytest.raises(RpcError, match="operatorName is required"):
+        await resident_profile_setup(gateway, {"contactEmail": "other@example.test"})
+
+    upsert = store.upsert_core_memory
+
+    async def fail_to_save_name(key, *args, **kwargs):
+        if key == "operator_name":
+            raise RuntimeError("fixture write interrupted")
+        return await upsert(key, *args, **kwargs)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(store, "upsert_core_memory", fail_to_save_name)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await resident_profile_setup(gateway, {
+                "operatorName": "Other", "contactEmail": "other@example.test",
+            })
+    assert await store.saved_contact_email() == "fixture@example.test"
+    assert await resident_profile_setup(gateway, {}) == saved
+    renamed = await resident_profile_setup(gateway, {"operatorName": "Alex R."})
+    assert renamed == {"operatorName": "Alex R.", "hasContactEmail": True}
+    assert await store.saved_contact_email() == "fixture@example.test"
+
+
+@pytest.mark.asyncio
 async def test_contact_tool_value_stays_out_of_events_hooks_and_history(monkeypatch):
     from unittest.mock import AsyncMock
 

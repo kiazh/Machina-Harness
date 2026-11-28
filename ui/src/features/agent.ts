@@ -10,15 +10,19 @@ import type {
 	ResidentGrantListResult,
 	ResidentRuleListResult,
 	ResidentMemoryResult,
+	ResidentSetupResult,
 	ResidentStatusResult,
 	ResumeResult,
 } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
 import type { Command, FeatureHost } from "./types.ts";
+import { confirm } from "./types.ts";
+import { mcpCommand } from "./mcp.ts";
 
 const MODES = ["ask", "auto-safe", "full"] as const;
 
 const SUBCOMMANDS: Array<[string, string]> = [
+	["setup", "Set up your name, optional contact email, and connected apps"],
 	["start", "Unpause Maki and start the autonomous heartbeat"],
 	["stop", "Stop the heartbeat and pause Maki"],
 	["status", "Show the resident profile, session, queue, and grants"],
@@ -101,6 +105,47 @@ async function openResident(host: FeatureHost): Promise<void> {
 	});
 	host.switchTo(session, history);
 	host.print(`Opened the resident chat (${status.profile.name}).`, "plain");
+}
+
+async function setupResident(host: FeatureHost, profile: ResidentSetupResult): Promise<void> {
+	const name = (await host.askText({
+		title: "What should Maki call you?",
+		description: "This name is saved in Maki’s memory.",
+		initial: profile.operatorName ?? undefined,
+		maxLength: 120,
+		centered: true,
+	}))?.trim();
+	if (!name) return;
+
+	let description = profile.hasContactEmail
+		? "Press Enter to keep the saved address."
+		: "For tasks such as filling an application. Press Enter to skip.";
+	let email: string | undefined;
+	for (;;) {
+		email = (await host.askText({
+			title: "Contact email (optional)",
+			description,
+			secret: true,
+			allowEmpty: true,
+			maxLength: 254,
+			centered: true,
+		}))?.trim();
+		if (email === undefined) return;
+		if (!email || /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u.test(email)) break;
+		description = "Enter a complete email address, or press Enter to skip.";
+	}
+	if (!await confirm(host, "Save these details in Maki’s memory for relevant requests?", "Save")) return;
+	await host.request<ResidentSetupResult>("resident.profile.setup", {
+		operatorName: name,
+		...(email ? { contactEmail: email } : {}),
+	});
+	host.print("Maki’s profile is ready.", "success");
+	const next = await host.pick("What’s next?", [
+		{ value: "open", label: "Open Maki", description: "Start a conversation" },
+		{ value: "apps", label: "Connect an app", description: "Open the existing connectors menu" },
+	]);
+	if (next?.value === "open") await openResident(host);
+	if (next?.value === "apps") await mcpCommand.run("", host);
 }
 
 async function resolveApproval(host: FeatureHost, args: string, verdict: "approved" | "denied"): Promise<void> {
@@ -221,6 +266,15 @@ export const agentCommand: Command = {
 				throw new Error("Usage: /agent goal add <title> | done|pause|cancel <id> | list");
 			}
 			case "":
+			case "setup": {
+				const profile = await host.request<ResidentSetupResult>("resident.profile.setup");
+				if (sub === "setup" || !profile.operatorName) {
+					await setupResident(host, profile);
+				} else {
+					await openResident(host);
+				}
+				return;
+			}
 			case "status":
 				host.print(statusText(await host.request<ResidentStatusResult>("resident.status")), "plain");
 				return;

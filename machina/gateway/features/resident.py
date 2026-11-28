@@ -302,6 +302,23 @@ async def resident_events(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     return {"events": await resident_store.recent_events(limit=limit)}
 
 
+async def resident_profile_setup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.profile.setup")
+    gw.require_db()
+    fields = set(params) - {"token"}
+    if not fields:
+        return await resident_store.operator_profile()
+    if fields - {"operatorName", "contactEmail"}:
+        raise RpcError(INVALID_PARAMS, "Unexpected profile setup field")
+    name = _str(params, "operatorName", max_len=120)
+    email = _str(params, "contactEmail", required=False, max_len=254)
+    if not name.isprintable():
+        raise RpcError(INVALID_PARAMS, "Use printable characters for the name")
+    if email and not resident_store.valid_contact_email(email):
+        raise RpcError(INVALID_PARAMS, "Enter a valid email address")
+    return await resident_store.save_operator_profile(name, email or None)
+
+
 async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.profile.set")
     gw.require_db()

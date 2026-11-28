@@ -7,6 +7,14 @@ always-injected core memory, autonomy grants, and a native macOS notch client.
 It is a normal turn engine with an identity and a policy layer — not a second
 agent runtime.
 
+## First-time setup
+
+Run `/agent` to pick the name Maki calls you and optionally save a contact
+email. The address is available for requests that need it. It does not sign
+you in to an account. After saving, open Maki or choose **Connect an app**
+to use Machina’s existing connector setup. Use `/agent setup` to revisit
+these details, or `/agent forget contact_email` to remove the address.
+
 ## Autonomy
 
 `/agent start` unpauses Maki and starts the heartbeat. Explicitly creating

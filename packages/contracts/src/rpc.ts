@@ -520,6 +520,11 @@ export interface ResidentMemoryEntry {
 	updated_at: string | null;
 }
 
+export interface ResidentSetupResult {
+	operatorName: string | null;
+	hasContactEmail: boolean;
+}
+
 export interface ResidentMemoryResult {
 	memory: ResidentMemoryEntry[];
 }
