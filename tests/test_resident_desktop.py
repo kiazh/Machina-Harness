@@ -269,10 +269,44 @@ async def test_desktop_batch_persists_exact_steps_and_revokes_before_next_step(w
     assert (await desktop.pending())[0]["steps"] == steps
     token = await desktop.claim(action)
     assert token and await desktop.active(action, token)
+    assert not await desktop.finish(action, token, "pressed", 1)
+    assert not await desktop.finish(action, token, "pressed")
+    assert not await desktop.finish(action, token, "changed", 3)
     await database.execute("UPDATE resident_profile SET paused=true")
     assert not await desktop.active(action, token)
     assert await desktop.finish(action, token, "changed", 1)
     assert await desktop.steps_done(action) == 1
+
+
+@pytest.mark.asyncio
+async def test_pending_desktop_lookup_can_find_the_approved_action_beyond_the_first_page(worker_session):
+    from machina.gateway.features.resident_desktop import resident_desktop_pending
+    from machina.gateway.local_transport import allow_notch_local
+    from machina.resident import desktop
+
+    database, worker = worker_session
+    for index in range(5):
+        approval = f"approval-{index}"
+        await database.execute(
+            """INSERT INTO permission_approvals
+               (request_id,session_id,agent_id,principal,operation,target,digest,status)
+               VALUES ($1,$2,'harness','notch','tool.resident_desktop_press','','digest','claimed')""",
+            approval,
+            worker,
+        )
+        action = await desktop.enqueue(
+            worker, "worker-owner", approval, "digest", "com.example.fixture", "Start timer"
+        )
+        await database.execute(
+            "UPDATE resident_desktop_actions SET expires_at=now()+make_interval(secs=>$2) WHERE id=$1",
+            action, 20 + index,
+        )
+    assert "approval-4" not in {row["approvalId"] for row in await desktop.pending()}
+    gateway = SimpleNamespace(require_db=lambda: None)
+    with allow_notch_local():
+        result = await resident_desktop_pending(gateway, {"approvalId": "approval-4"})
+        assert await resident_desktop_pending(gateway, {"approvalId": "other"}) == {"actions": []}
+    assert [row["approvalId"] for row in result["actions"]] == ["approval-4"]
 
 
 @pytest.mark.asyncio

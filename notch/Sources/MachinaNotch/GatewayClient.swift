@@ -533,9 +533,10 @@ struct GatewayClient {
         return payload.life
     }
 
-    func pendingDesktopActions() async throws -> [DesktopPressRequest] {
+    func pendingDesktopActions(approvalID: String? = nil) async throws -> [DesktopPressRequest] {
         struct Payload: Decodable { let actions: [DesktopPressRequest] }
-        let result: Payload = try await call("resident.desktop.pending")
+        let params = approvalID.map { ["approvalId": $0] } ?? [:]
+        let result: Payload = try await call("resident.desktop.pending", params: params)
         return result.actions
     }
 

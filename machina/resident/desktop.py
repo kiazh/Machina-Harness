@@ -199,13 +199,14 @@ async def enqueue(
     )
 
 
-async def pending() -> list[dict]:
+async def pending(approval_id: str | None = None) -> list[dict]:
     from machina.db.connection import db
 
     rows = await db.fetch(
         "SELECT DISTINCT q.id,q.approval_id,q.bundle,q.label,q.steps,q.expires_at "
         + _PENDING
-        + " ORDER BY q.expires_at LIMIT 4"
+        + " AND ($1::text IS NULL OR q.approval_id=$1) ORDER BY q.expires_at LIMIT 4",
+        approval_id,
     )
     return [
         {
@@ -248,6 +249,11 @@ async def finish(
         await db.fetchval(
             """UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4,observation=$5
             WHERE id=$1 AND claim_token=$2 AND outcome IS NULL
+              AND (
+                  (steps IS NULL AND $4::int IS NULL) OR
+                  (steps IS NOT NULL AND $4 BETWEEN 0 AND jsonb_array_length(steps)
+                    AND ($3<>'pressed' OR $4=jsonb_array_length(steps)))
+              )
               AND ($5::text IS NULL OR (
                   $3='pressed'
                   AND steps @> '[{"action":"read"}]'::jsonb AND $4=jsonb_array_length(steps)

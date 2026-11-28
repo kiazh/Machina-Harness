@@ -33,7 +33,8 @@ async def resident_desktop_finish(gw, params: dict) -> dict:
 
 async def resident_desktop_pending(gw, params: dict) -> dict:
     _require_notch(gw)
-    return {"actions": await desktop.pending()}
+    approval_id = _str(params, "approvalId", required=False, max_len=128) or None
+    return {"actions": await desktop.pending(approval_id)}
 
 
 async def resident_desktop_active(gw, params: dict) -> dict:

@@ -2,10 +2,13 @@ import AppKit
 import OSLog
 
 extension ResidentApproval {
+    var isDesktopAction: Bool {
+        operation == "tool.resident_desktop_press" || operation == "tool.resident_desktop_run"
+    }
+
     @MainActor
     var missingDesktopPermission: DesktopPermission? {
-        guard operation == "tool.resident_desktop_press" || operation == "tool.resident_desktop_run"
-        else { return nil }
+        guard isDesktopAction else { return nil }
         return missingDesktopPermission(
             accessibility: FocusedControl.isAuthorized,
             screenRecording: ScreenCapture.isAuthorized
