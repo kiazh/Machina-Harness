@@ -97,6 +97,23 @@ async def living_resident(disposable_postgres, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_personal_timeline_indexes_are_installed_on_runtime_upgrade(living_resident):
+    database, _, _, _ = living_resident
+    await database.execute(
+        """
+        DROP INDEX IF EXISTS idx_resident_life_runs_recent, idx_resident_life_runs_completed_project;
+        UPDATE schema_meta SET value='2026-11-28.4' WHERE key='runtime_schema_version';
+        """
+    )
+    await database.initialize_runtime_schema()
+    assert await database.fetchval("SELECT to_regclass('idx_resident_life_runs_recent')") is not None
+    assert await database.fetchval(
+        "SELECT to_regclass('idx_resident_life_runs_completed_project')"
+    ) is not None
+    assert (await life.status())["enabled"]
+
+
+@pytest.mark.asyncio
 async def test_archived_projects_leave_room_and_reopening_respects_active_capacity(
     living_resident, monkeypatch
 ):
