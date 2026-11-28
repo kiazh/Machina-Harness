@@ -775,6 +775,9 @@ async def _think(
     from machina.core.background_tasks import await_joined
     from machina.core.usage import usage_store
 
+    # This is a bounded artifact proposal. On the inherited DeepSeek route,
+    # default thinking can spend the entire output allowance before JSON ends.
+    call_options = {"thinking": False} if getattr(provider, "supports_thinking_toggle", False) else {}
     task = asyncio.create_task(
         usage_store.complete_call(
             provider,
@@ -784,6 +787,7 @@ async def _think(
             tools=[],
             max_tokens=OUTPUT_LIMIT,
             purpose="resident_life",
+            **call_options,
         )
     )
     try:

@@ -310,6 +310,32 @@ def _provider() -> DirectProvider:
     return provider
 
 
+async def test_direct_thinking_toggle_is_explicit_and_keeps_the_output_limit(monkeypatch) -> None:
+    requests = []
+
+    async def post(_client, _url, payload, **_kwargs):
+        requests.append(dict(payload))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", "https://example.test/chat/completions"),
+            json={"choices": [{"message": {"content": "fixture"}, "finish_reason": "stop"}]},
+        )
+
+    monkeypatch.setattr(direct, "_post_with_retry", post)
+    provider = _provider()
+    try:
+        assert provider.supports_thinking_toggle
+        message = [{"role": "user", "content": "A bounded fixture"}]
+        await provider.complete(message, max_tokens=256)
+        await provider.complete(message, max_tokens=256, thinking=False)
+    finally:
+        await provider.close()
+    assert "thinking" not in requests[0]
+    assert requests[1]["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in requests[1]
+    assert requests[0]["max_tokens"] == requests[1]["max_tokens"] == 256
+
+
 def _patch_stream(monkeypatch: pytest.MonkeyPatch, responses: list[Any]) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 

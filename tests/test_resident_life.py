@@ -129,6 +129,7 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     assert first["projects"][0]["artifact"] == run["artifact"]
     assert first["projects"][0]["revision"] == run["revision"]
     assert calls[0][1]["tools"] == []
+    assert "thinking" not in calls[0][1]
     assert await life.cycle(session) is False
 
     next_day = life._clock() + timedelta(days=1)
@@ -152,6 +153,21 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     assert await database.fetchval("SELECT count(*) FROM context_chunks") == 0
     assert await life.set_project_status(project_id, "active")
     assert (await life.status())["projects"][0]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_short_personal_proposals_disable_thinking_only_when_supported(
+    living_resident, monkeypatch
+):
+    _, session, replies, calls = living_resident
+    provider_module = importlib.import_module("machina.core.provider")
+    provider = provider_module.get_provider()
+    provider.supports_thinking_toggle = True
+    monkeypatch.setattr(provider_module, "get_provider", lambda **_kwargs: provider)
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    assert calls[0][1]["thinking"] is False
+    assert calls[0][1]["max_tokens"] == life.OUTPUT_LIMIT
 
 
 @pytest.mark.asyncio

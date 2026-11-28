@@ -94,6 +94,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             return {"reasoning_effort": effort}
         return {}
 
+    @property
+    def supports_thinking_toggle(self) -> bool:
+        return self.spec.name == "opencode-go" and self.model == "deepseek-v4.1-flash"
+
     def _cache_key_for(self, messages, tools, model: str, request=None, identity=None) -> str:
         # Namespace by provider so identical model ids on two vendors can't
         # collide, and by endpoint + credential generation so a provider
@@ -116,6 +120,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         session_id: uuid.UUID | None = None,
         agent_id: str | None = None,
         usage_reserved: bool = False,
+        thinking: bool | None = None,
     ) -> LLMResponse:
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
@@ -126,8 +131,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            **self._effort_payload(reasoning_effort),
+            **(self._effort_payload(reasoning_effort) if thinking is not False else {}),
         }
+        if thinking is not None:
+            payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
         if tools:
             payload["tools"] = _tools_payload(tools)
 
