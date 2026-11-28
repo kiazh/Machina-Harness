@@ -15,6 +15,7 @@ from typing import Any
 from machina.tools.base import Tool, ToolRegistry, registry, set_tool_loader
 
 _TOOL_MODULES = (
+    "peer_message",  # delegated worker mailbox
     "agents",  # delegate, list_agents
     "apple",  # Apple Mail draft (macOS)
     "artifacts",  # artifact_read, artifact_search, artifact_describe

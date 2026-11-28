@@ -38,6 +38,7 @@ CORE_TOOL_NAMES = frozenset(
         "terminal",
         "terminal_job",
         "ask_user",
+        "peer_message",
         "tool_load",
         # Maki's control surface. These fail closed outside the resident
         # session, but keeping the schemas warm lets the resident act without

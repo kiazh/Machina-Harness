@@ -95,6 +95,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "agents and harnesses": (
         "delegate",
         "delegate_status",
+        "peer_message",
         "list_agents",
         "harness_delegate",
         "harness_job",

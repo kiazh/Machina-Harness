@@ -60,6 +60,7 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "web_verify": 140.0,
     "search_files": 120.0,
     "delegate_status": 320.0,
+    "peer_message": 85.0,
     "index_document": 120.0,
     "terminal": 60.0,
     # N6 (final pass): a cold scan of a large repo can exceed the 30s default;
@@ -172,6 +173,8 @@ class ToolBatchExecutor:
             ]
         elif not config.get("personality_growth_enabled") or not config.get("memory_enabled"):
             defs = [d for d in defs if d.name != "learn_personality"]
+        if not self.agent.delegated:
+            defs = [d for d in defs if d.name != "peer_message"]
         if self.agent.allowed_tools is not None:
             allowed = set(self.agent.allowed_tools)
             defs = [d for d in defs if d.name in allowed]
@@ -745,6 +748,24 @@ class ToolBatchExecutor:
             current_session_id.reset(token)
             raise
         try:
+            if run.tool_name in {"delegate", "delegate_status"}:
+                from machina.core.parent_questions import parent_question_scope
+
+                with parent_question_scope(
+                    self.agent,
+                    run.session_id,
+                    str(run.tool_args.get("task", "")),
+                    worker=run.tool_args.get("child_session_id")
+                    if run.tool_name == "delegate_status"
+                    else None,
+                ) as questions:
+                    try:
+                        return await self._authorize_and_execute(run)
+                    finally:
+                        if questions:
+                            await questions.finish()
+                            if questions.tokens:
+                                run.item["_parent_question_tokens"] = questions.tokens
             return await self._authorize_and_execute(run)
         finally:
             try:

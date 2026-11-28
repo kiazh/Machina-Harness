@@ -184,6 +184,12 @@ async def delegate(
     from_agent = "delegate-tool"
     if parent_session_id is not None:
         from_agent, parent_session_id = await active_agent_scope()
+    from machina.permissions.broker import get_current_principal
+    from machina.resident.runtime import is_coordinator
+
+    resident_background = (
+        await is_coordinator(parent_session_id) and get_current_principal() != "headless"
+    )
     # LP-08: propagate the executing parent's authority so the child cannot
     # escalate through delegation, HTTP/RPC, jobs, or raw helper calls.
     try:
@@ -211,6 +217,11 @@ async def delegate(
                 child_started.set_result(child_session_id)
 
         _contract_kwargs["on_started"] = on_started
+        if resident_background:
+            from machina.resident.runtime import turn_images
+
+            if images := turn_images.get():
+                _contract_kwargs["images"] = images
         operation = asyncio.create_task(
             orchestrator.delegate(
                 agent,
@@ -242,6 +253,16 @@ async def delegate(
             result = await operation
         elif child_started in ready:
             child_id = child_started.result()
+            if resident_background:
+                receipt = DelegationToolResult(
+                    f"[{agent} queued]\nChild session: {child_id}\n"
+                    "The worker runs independently. Use delegate_status to check in later.",
+                    needs_approval=[],
+                    tokens_used=0,
+                    delegation_status="queued",
+                )
+                receipt.is_error = False
+                return receipt
             try:
                 configured_wait = (
                     wait_seconds
@@ -253,8 +274,6 @@ async def delegate(
                 )
             except (TypeError, ValueError):
                 wait_limit = 120
-            from machina.permissions.broker import get_current_principal
-
             if get_current_principal() == "headless":
                 # The one-shot CLI closes its event loop after the turn. A
                 # detached worker would be lost before it could report back.
@@ -318,7 +337,8 @@ async def delegate(
     name="delegate_status",
     description=(
         "Check whether one of your delegated workers is queued, running, finished, or interrupted. "
-        "For a running worker, pass wait_seconds once instead of polling in a loop."
+        "For a running worker, pass wait_seconds once instead of polling in a loop. "
+        "Waiting also lets the worker reach you with blocking questions."
     ),
     parameters={
         "type": "object",
@@ -349,6 +369,10 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
     try:
         wait = max(0, min(300, int(wait_seconds or 0)))
     except (TypeError, ValueError):
+        wait = 0
+    from machina.resident.runtime import is_coordinator
+
+    if await is_coordinator(parent_session_id):
         wait = 0
     live = _live_delegations.get(uuid.UUID(child_id))
     pending: list[dict] = []

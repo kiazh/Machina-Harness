@@ -63,6 +63,8 @@ class ToolResultRecorder:
             entry["delegated_tokens"] = item["_delegated_tokens"]
         if item["name"] == "delegate" and item.get("_delegation_status") == "queued":
             entry["worker_queued"] = True
+        if item.get("_parent_question_tokens"):
+            entry["parent_question_tokens"] = item["_parent_question_tokens"]
         return entry
 
     async def record_action(

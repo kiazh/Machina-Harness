@@ -645,7 +645,12 @@ async def run_tool_step(
         await agent._flush_pending_cancellation_safe(state.pending_chunks, state.session_id)
         raise
     batch = state.tool_calls_made[batch_start:]
-    state.record_tokens(sum(entry.get("delegated_tokens", 0) for entry in batch))
+    state.record_tokens(
+        sum(
+            entry.get("delegated_tokens", 0) + entry.get("parent_question_tokens", 0)
+            for entry in batch
+        )
+    )
     pauses = collect_pauses(batch)
     if pauses:
         yield _LoopTerminal(

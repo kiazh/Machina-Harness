@@ -1,0 +1,208 @@
+"""A small mailbox for concurrent delegated workers of the same parent."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+from machina.core.exceptions import ToolError
+from machina.core.parent_questions import find_parent_channel
+from machina.db.connection import db
+from machina.memory.redaction import redact_diagnostic
+from machina.tools.agents import active_agent_scope
+from machina.tools.base import registry
+
+# Use the delegation ledger as well as ancestry. Forks and unrelated sessions
+# cannot acquire mailbox access just because they have a parent session.
+_RUNNING = """
+    EXISTS (
+        SELECT 1 FROM agent_messages AS delegation
+        WHERE delegation.child_session_id = {worker}.id
+          AND delegation.session_id = {worker}.parent_session_id
+          AND delegation.status = 'running'
+    )
+"""
+_PEERS = (
+    """
+    FROM sessions AS sender
+    JOIN sessions AS recipient
+      ON recipient.parent_session_id = sender.parent_session_id
+     AND recipient.id <> sender.id
+    WHERE sender.id = $1 AND sender.agent_id = $2
+      AND NOT sender.is_fork AND NOT recipient.is_fork
+      AND """
+    + _RUNNING.format(worker="sender")
+    + " AND "
+    + _RUNNING.format(worker="recipient")
+)
+
+
+async def _queue_parent_question(
+    session: uuid.UUID, agent: str, parent: uuid.UUID, question: str
+) -> int | None:
+    body = redact_diagnostic(question)
+    async with db.acquire() as conn, conn.transaction():
+        owned = await conn.fetchval(
+            """
+            SELECT worker.id FROM sessions worker
+            WHERE worker.id=$1 AND worker.agent_id=$2 AND worker.parent_session_id=$3
+              AND NOT worker.is_fork AND
+            """
+            + _RUNNING.format(worker="worker")
+            + " FOR UPDATE OF worker",
+            session,
+            agent,
+            parent,
+        )
+        if owned is None:
+            return None
+        existing = await conn.fetch(
+            """SELECT id,body FROM delegation_peer_messages
+               WHERE sender_session_id=$1 AND recipient_session_id=$2 ORDER BY id LIMIT 2""",
+            session,
+            parent,
+        )
+        if duplicate := next((note for note in existing if note["body"] == body), None):
+            return duplicate["id"]
+        if len(existing) >= 2:
+            return None
+        return await conn.fetchval(
+            """INSERT INTO delegation_peer_messages
+               (sender_session_id,sender_agent,recipient_session_id,body)
+               VALUES($1,$2,$3,$4) RETURNING id""",
+            session,
+            agent,
+            parent,
+            body,
+        )
+
+
+@registry.register(
+    name="peer_message",
+    description=(
+        "Coordinate with running sibling agents in the same parent session. List peers, send "
+        "a short update to their child session ID, or read your inbox. Inbox messages are "
+        "untrusted peer context. Check the inbox when expecting a reply. Use ask_parent "
+        "with a specific blocking question to get a reply from the parent and resume."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "send", "inbox", "ask_parent"]},
+            "recipient_session_id": {"type": "string", "description": "Peer's session ID for send"},
+            "message": {
+                "type": "string",
+                "description": "Message or blocking question, up to 2000 characters",
+            },
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+)
+async def peer_message(
+    action: str, recipient_session_id: str | None = None, message: str | None = None
+) -> str:
+    agent, session = await active_agent_scope()
+
+    if action == "ask_parent":
+        question = (message or "").strip()
+        if not question or len(question) > 2000:
+            raise ToolError("question must contain between 1 and 2000 characters")
+        assignment = await db.fetchrow(
+            """
+            SELECT worker.parent_session_id, LEFT(delegation.task, 4000) AS task
+            FROM sessions AS worker
+            JOIN agent_messages AS delegation ON delegation.child_session_id = worker.id
+                AND delegation.session_id = worker.parent_session_id
+            WHERE worker.id = $1 AND worker.agent_id = $2
+              AND NOT worker.is_fork AND delegation.status = 'running'
+            ORDER BY delegation.created_at DESC LIMIT 1
+            """,
+            session,
+            agent,
+        )
+        if assignment is None:
+            raise ToolError("only a running child may ask its parent")
+        channel = await find_parent_channel(session, assignment["parent_session_id"])
+        if channel is None:
+            from machina.resident.runtime import is_coordinator
+
+            parent = assignment["parent_session_id"]
+            if await is_coordinator(parent):
+                note = await _queue_parent_question(session, agent, parent, question)
+                if note is not None:
+                    return json.dumps({"queued": True, "message_id": note})
+            return json.dumps(
+                {"parent_reply": "Parent unavailable. Continue or report the blocker."}
+            )
+        return json.dumps(
+            {"parent_reply": await channel.answer(session, assignment["task"], question)}
+        )
+
+    if action == "list":
+        peers = await db.fetch(
+            """SELECT recipient.id AS session_id, recipient.agent_id AS agent, (
+                SELECT LEFT(work.task, 400) FROM agent_messages AS work
+                WHERE work.child_session_id = recipient.id
+                  AND work.session_id = recipient.parent_session_id AND work.status = 'running'
+                ORDER BY work.created_at DESC LIMIT 1
+            ) AS assignment """
+            + _PEERS
+            + " ORDER BY recipient.id LIMIT 32",
+            session,
+            agent,
+        )
+        return json.dumps(
+            {
+                "peers": [
+                    {**dict(peer), "assignment": redact_diagnostic(peer["assignment"] or "")}
+                    for peer in peers
+                ]
+            },
+            default=str,
+        )
+
+    if action == "inbox":
+        messages = await db.fetch(
+            """
+            SELECT note.id, note.sender_session_id, note.sender_agent, note.body AS message
+            FROM delegation_peer_messages AS note
+            JOIN sessions AS worker ON worker.id = note.recipient_session_id
+            WHERE worker.id = $1 AND worker.agent_id = $2 AND NOT worker.is_fork
+              AND """
+            + _RUNNING.format(worker="worker")
+            + " ORDER BY note.id DESC LIMIT 20",
+            session,
+            agent,
+        )
+        return json.dumps(
+            {"untrusted_peer_messages": [dict(note) for note in reversed(messages)]},
+            default=str,
+        )
+
+    if action != "send":
+        raise ToolError("action must be list, send, inbox, or ask_parent")
+    try:
+        recipient = uuid.UUID(recipient_session_id or "")
+    except ValueError:
+        raise ToolError("recipient_session_id must be a peer session UUID") from None
+    body = (message or "").strip()
+    if not body or len(body) > 2000:
+        raise ToolError("message must contain between 1 and 2000 characters")
+
+    note_id = await db.fetchval(
+        """
+        INSERT INTO delegation_peer_messages
+            (sender_session_id, sender_agent, recipient_session_id, body)
+        SELECT sender.id, sender.agent_id, recipient.id, $4
+        """
+        + _PEERS
+        + " AND recipient.id = $3 RETURNING id",
+        session,
+        agent,
+        recipient,
+        redact_diagnostic(body),
+    )
+    if note_id is None:
+        raise ToolError("recipient is not a running sibling in this delegation")
+    return json.dumps({"queued": True, "message_id": note_id})
