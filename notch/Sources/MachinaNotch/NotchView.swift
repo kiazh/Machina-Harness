@@ -710,6 +710,7 @@ struct NotchView: View {
                 }
             }
             notificationSettings
+            ResidentAccessView(grants: model.status?.grants ?? [], revoke: model.revokeGrant)
         }
     }
 

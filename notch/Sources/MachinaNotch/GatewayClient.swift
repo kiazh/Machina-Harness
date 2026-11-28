@@ -10,14 +10,21 @@ struct ResidentProfile: Decodable {
 }
 
 struct ResidentGrant: Decodable, Identifiable {
+    struct Scope: Decodable {
+        let operations: [String]?
+        let targets: [String]?
+        let workers: Bool?
+    }
+
     let id: String
+    var scope: Scope? = nil
     let maxActions: Int?
     let actionsUsed: Int
     let expiresAt: String?
     let reason: String
 
     enum CodingKeys: String, CodingKey {
-        case id, reason
+        case id, reason, scope
         case maxActions = "maxActions"
         case actionsUsed = "actionsUsed"
         case expiresAt = "expiresAt"
@@ -329,6 +336,12 @@ struct GatewayClient {
         let _: Payload = try await call("resident.desktop.finish", params: [
             "id": id, "token": token, "outcome": outcome,
         ])
+    }
+
+    func revokeResidentGrant(_ id: String) async throws -> Bool {
+        struct Result: Decodable { let revoked: Bool }
+        let response: Result = try await call("resident.grant.revoke", params: ["grantId": id])
+        return response.revoked
     }
 
     func status() async throws -> ResidentStatus {

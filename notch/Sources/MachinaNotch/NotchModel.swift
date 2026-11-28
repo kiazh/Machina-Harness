@@ -184,6 +184,12 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    func revokeGrant(_ id: String) async throws -> Bool {
+        let revoked = try await gateway.revokeResidentGrant(id)
+        refresh()
+        return revoked
+    }
+
     func recordActivity(_ kind: ActivityItem.Kind, _ text: String) {
         activity.insert(ActivityItem(kind: kind, text: text, date: Date()), at: 0)
         if activity.count > 8 { activity.removeLast(activity.count - 8) }
