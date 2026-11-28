@@ -197,7 +197,7 @@ async def _resident_session() -> tuple[dict, str]:
     name="resident_remember",
     description=(
         "Store a stable fact or preference in Maki's core memory when the operator asks "
-        "you to remember it. Use profile setup for contact details."
+        "you to remember it. Use profile setup for the operator's name and contact email."
     ),
     parameters={
         "type": "object",
@@ -221,8 +221,8 @@ async def resident_remember(
     pinned: bool = True,
 ) -> str:
     await _resident_session()
-    if key.strip().casefold() == "contact_email":
-        raise ToolError("Change the saved contact email through Maki’s profile setup.")
+    if key.strip().casefold() in {"operator_name", "contact_email"}:
+        raise ToolError("Change the operator’s name or contact email through Maki’s profile setup.")
     await store.upsert_core_memory(
         key,
         value,

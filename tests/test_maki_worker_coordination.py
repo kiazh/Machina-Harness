@@ -197,6 +197,9 @@ async def test_resident_reads_the_saved_contact_only_through_its_local_tool(
         assert "Short paragraphs" in await store.core_memory_block(str(sid))
         with pytest.raises(ToolError, match="profile setup"):
             await resident_remember("contact_email", "somebody-else@example.test")
+        with pytest.raises(ToolError, match="profile setup"):
+            await resident_remember("operator_name", "Replaced from chat")
+        assert (await store.operator_profile())["operatorName"] == "Fixture operator"
         assert await store.forget_core_memory("contact_email")
         assert "fixture@example.test" not in await resident_contact_email()
     finally:
