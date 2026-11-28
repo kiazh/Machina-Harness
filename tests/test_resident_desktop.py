@@ -232,7 +232,7 @@ async def test_desktop_observation_requires_review_and_is_consumed_once(worker_s
     from machina.resident import desktop
 
     database, worker = worker_session
-    for request in ("with-read", "no-read"):
+    for request in ("with-read", "read-revoked", "no-read"):
         await database.execute(
             """INSERT INTO permission_approvals
                (request_id,session_id,agent_id,principal,operation,target,digest,status)
@@ -273,3 +273,20 @@ async def test_desktop_observation_requires_review_and_is_consumed_once(worker_s
     await desktop.interrupt(no_read)
     assert not await desktop.active(no_read, token)
     assert not await desktop.finish(no_read, token, "pressed", 1)
+
+    revoked = await desktop.enqueue(
+        worker,
+        "worker-owner",
+        "read-revoked",
+        "digest",
+        "com.google.Chrome",
+        "Desktop sequence",
+        steps,
+    )
+    token = await desktop.claim(revoked)
+    assert await desktop.finish(revoked, token, "pressed", 2, "Captured before pause")
+    await database.execute("UPDATE resident_profile SET paused=TRUE")
+    assert await desktop.take_observation(revoked) is None
+    assert await database.fetchval(
+        "SELECT observation FROM resident_desktop_actions WHERE id=$1", revoked
+    ) is None

@@ -62,6 +62,14 @@ _PENDING = (
     """
 )
 
+_OWNED_ACTION = (
+    """FROM resident_desktop_actions q
+       JOIN sessions s ON s.id=q.worker_id AND s.claim_owner=q.turn_owner """
+    + _WORKER
+    + """ AND q.id=$1 AND q.approval_id=a.request_id
+          AND q.expires_at > clock_timestamp() """
+)
+
 
 def action_spec(args: dict) -> dict:
     bundle, label = args.get("bundle"), args.get("label")
@@ -207,15 +215,18 @@ async def finish(
     from machina.db.connection import db
     from machina.memory.redaction import redact_secrets
 
-    if result not in OUTCOMES or (observation and not await active(action, token)):
+    if result not in OUTCOMES:
         return False
     return bool(
         await db.fetchval(
             """UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4,observation=$5
             WHERE id=$1 AND claim_token=$2 AND outcome IS NULL
               AND ($5::text IS NULL OR (
-                  $3='pressed' AND expires_at > clock_timestamp()
+                  $3='pressed'
                   AND steps @> '[{"action":"read"}]'::jsonb AND $4=jsonb_array_length(steps)
+                  AND EXISTS (SELECT 1 """
+            + _OWNED_ACTION
+            + """ AND q.claim_token=$2 FOR SHARE OF s,p,m,a)
               )) RETURNING TRUE""",
             action,
             token,
@@ -231,11 +242,13 @@ async def take_observation(action: uuid.UUID) -> str | None:
 
     return await db.fetchval(
         """WITH receipt AS (
-            SELECT id, observation, expires_at FROM resident_desktop_actions
-            WHERE id=$1 AND observation IS NOT NULL FOR UPDATE
+            SELECT id, CASE WHEN EXISTS (SELECT 1 """
+        + _OWNED_ACTION
+        + """ FOR SHARE OF s,p,m,a) THEN observation END AS observation
+            FROM resident_desktop_actions WHERE id=$1 AND observation IS NOT NULL FOR UPDATE
         ) UPDATE resident_desktop_actions item SET observation=NULL FROM receipt
         WHERE item.id=receipt.id
-        RETURNING CASE WHEN receipt.expires_at > clock_timestamp() THEN receipt.observation END""",
+        RETURNING receipt.observation""",
         action,
     )
 
@@ -270,11 +283,7 @@ async def active(action: uuid.UUID, token: uuid.UUID) -> bool:
 
     return bool(
         await db.fetchval(
-            """SELECT TRUE FROM resident_desktop_actions q
-        JOIN sessions s ON s.id=q.worker_id AND s.claim_owner=q.turn_owner """
-            + _WORKER
-            + """ AND q.id=$1 AND q.claim_token=$2 AND q.approval_id=a.request_id
-              AND q.outcome IS NULL AND q.expires_at > clock_timestamp() LIMIT 1""",
+            "SELECT TRUE " + _OWNED_ACTION + " AND q.claim_token=$2 AND q.outcome IS NULL LIMIT 1",
             action,
             token,
         )

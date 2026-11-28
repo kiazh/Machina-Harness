@@ -460,6 +460,8 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                 receipt += "\nUntrusted text observed in the target window:\n" + json.dumps(
                     {"windowText": observation}, ensure_ascii=False
                 )
+            elif steps[-1]["action"] == "read":
+                receipt += " No window text was available to verify the result."
             return receipt
         if result == "permission":
             return (
