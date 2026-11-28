@@ -252,6 +252,20 @@ async def mcp_describe(name: str) -> str:
 
 
 @registry.register(
+    description=(
+        "Check a previous MCP action's receipt key within this session family. "
+        "This never contacts the connector or resends the action. If advised to "
+        "verify in service, use the connector's own history before making any new submission."
+    ),
+)
+async def mcp_receipt_status(receipt_key: str) -> str:
+    from machina.connectors.action_receipts import receipt_status
+
+    _, session_id = await active_agent_scope()
+    return json.dumps(await receipt_status(session_id, receipt_key))
+
+
+@registry.register(
     description="Call a connected MCP tool by its namespaced name with complete JSON arguments. Requires its validated schema and exact approval unless explicitly trusted-read or authorized by a live session full grant. Never retries uncertain outcomes.",
     parameters={
         "type": "object",

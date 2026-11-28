@@ -22,7 +22,7 @@ def action_for_tool(name: str, args: dict) -> dict:
         from machina.core.runtime import runtime_services
 
         return call_spec(runtime_services.get_connector_service(), args)
-    if name in ("mcp_list", "mcp_describe"):
+    if name in ("mcp_list", "mcp_describe", "mcp_receipt_status"):
         return {"operation": "context.read", "targets": []}
     if name == "mcp_connect":
         # Adding a server grants new tools + network/process reach: the exact

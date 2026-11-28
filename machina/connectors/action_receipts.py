@@ -21,6 +21,31 @@ def validate_key(key: str | None) -> None:
         raise ConnectorToolError("A receipt key must be 1–180 printable characters.")
 
 
+async def receipt_status(session_id: uuid.UUID, key: str) -> dict:
+    """Read operational evidence for a previous action in the caller's family."""
+    from machina.db.connection import db
+
+    validate_key(key)
+    if key is None or not db.connected:
+        raise ConnectorToolError("A receipt key and durable storage are required.")
+    row = await db.fetchrow(
+        """SELECT r.id::text AS receipt_id, r.status
+           FROM sessions s JOIN connector_action_receipts r
+             ON r.session_id=COALESCE(s.ancestor_session_ids[array_upper(s.ancestor_session_ids,1)],s.id)
+           WHERE s.id=$1 AND r.key_hash=$2""",
+        session_id,
+        hashlib.sha256(key.encode()).hexdigest(),
+    )
+    if row is None:
+        return {"status": "missing"}
+    status = row["status"]
+    return {
+        "receipt_id": row["receipt_id"],
+        "status": status,
+        "verify_in_service": status in {"dispatching", "unknown", "acknowledged"},
+    }
+
+
 async def dispatch_once(
     session_id: str, key: str, digest: str, operation: Callable[[], Awaitable[CallOutcome]]
 ) -> CallOutcome:

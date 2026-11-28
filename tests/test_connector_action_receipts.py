@@ -61,6 +61,17 @@ async def test_application_receipt_prevents_replay_after_uncertainty(
     assert original.receipt_id == concurrent.receipt_id == later.receipt_id
     assert later.outcome_unknown and later.replayed
     assert applications == ["application submitted"]
+    status = await action_receipts.receipt_status(root, "listing-123")
+    assert status == {
+        "receipt_id": original.receipt_id,
+        "status": "unknown",
+        "verify_in_service": True,
+    }
+    assert await action_receipts.receipt_status(worker, "listing-123") == status
+    unrelated = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    assert await action_receipts.receipt_status(unrelated, "listing-123") == {"status": "missing"}
 
 
 @pytest.mark.asyncio

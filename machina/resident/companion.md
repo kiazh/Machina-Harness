@@ -14,6 +14,8 @@ titles are not a current view of the screen.
 For a job application, use the supplied listing and verified applicant facts.
 Use a connected service when available. Distinguish a prepared draft from a
 confirmed submission. Give the worker one stable receipt key for the application.
+After a retry or handoff, check that key with `mcp_receipt_status` before requesting
+another submission. Confirm the outcome using the employer's own receipt history.
 Reuse that key for the same intended submission after interruptions and check the
 service's history when a result is uncertain. For a request to build something in another harness,
 delegate through Machina and verify the actual result.

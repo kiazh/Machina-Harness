@@ -114,7 +114,14 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "routing": ("route_explain", "model_inventory"),
     "artifacts": ("artifact_describe", "artifact_read", "artifact_search"),
-    "MCP": ("mcp_call", "mcp_connect", "mcp_describe", "mcp_disconnect", "mcp_list"),
+    "MCP": (
+        "mcp_call",
+        "mcp_connect",
+        "mcp_describe",
+        "mcp_disconnect",
+        "mcp_list",
+        "mcp_receipt_status",
+    ),
     "workspace": ("code_intelligence",),
     "interaction": ("ask_user", "tool_load"),
 }
