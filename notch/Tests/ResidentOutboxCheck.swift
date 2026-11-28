@@ -1,8 +1,9 @@
 import Foundation
 
 @main struct ResidentOutboxCheck {
-    static func main() throws {
+    @MainActor static func main() async throws {
         ScreenRequestCheck.run()
+        await ActivityNoticesCheck.run()
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let directory = root.appendingPathComponent("outbox", isDirectory: true)
         let outbox = ResidentOutbox(directory: directory)
