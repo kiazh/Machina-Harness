@@ -12,6 +12,14 @@ machina serve --port 8000     # the gateway the notch talks to
 open notch/build/MachinaNotch.app
 ```
 
+The bundle script verifies the new app before replacing an existing build. It
+uses the sole eligible Developer ID Application or Apple Development identity
+in the keychain when available. A release process can select a specific
+identity with `MACHINA_NOTCH_SIGN_IDENTITY`. Builds signed with the same
+designated requirement can retain macOS permissions across updates. Ad hoc
+builds can require fresh consent when their signature changes.
+
+
 `machina init` and the API lifespan create `~/.machina/notch.token` (0600).
 The notch authenticates `/rpc` with that token; the token enables
 `resident.*` only and never host credentials or harness execution.
@@ -31,6 +39,9 @@ the menu bar, and launches at login when enabled from its menu.
 - Accessibility: reduced motion disables the blink/orbit animation.
 
 ## Current capabilities
+
+- An approved native sequence can open an app, click, type, scroll, use
+  shortcuts, and read the target window afterward to verify visible results.
 
 - Live status and approval queue via `resident.*` over loopback.
 - Chat: sends `resident.prompt` and polls `session.history` for the reply.
