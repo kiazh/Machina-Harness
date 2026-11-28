@@ -295,8 +295,8 @@ class JobStore:
         if job is None:
             return None
         cron_next = (
-            next_cron_time(job.cron_expression, await db.fetchval("SELECT now()"))
-            if enabled and job.kind == "cron" and job.cron_expression
+            _finish_next_run(job.kind, job.cron_expression, await db.fetchval("SELECT now()"))
+            if enabled and job.kind == "cron"
             else None
         )
         row = await db.fetchrow(
@@ -304,10 +304,9 @@ class JobStore:
             UPDATE jobs
             SET enabled = $2,
                 next_run_at = CASE
-                    WHEN $2 AND status <> 'running' AND kind = 'cron'
-                    THEN $3
-                    WHEN $2 AND status <> 'running'
-                    THEN now() + (interval_seconds || ' seconds')::interval
+                    WHEN $2 AND NOT enabled AND status <> 'running'
+                    THEN CASE WHEN kind = 'cron' THEN $3
+                              ELSE now() + (interval_seconds || ' seconds')::interval END
                     ELSE next_run_at
                 END
             WHERE id = $1
