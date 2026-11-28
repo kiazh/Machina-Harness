@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -62,3 +63,59 @@ def test_delegated_capture_is_temporary_and_parent_scoped():
         assert "Start timer" in runtime.screen_text_evidence(parent)
     finally:
         runtime.turn_screen_text.reset(captured)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["maki-chat", "maki-worker", "harness-worker"])
+async def test_personal_screen_images_do_not_follow_the_next_turn(monkeypatch, route):
+    from machina.core import context_prep
+    from machina.core.models import Session
+    from machina.resident import store
+    from machina.resident.desktop import worker_turn
+
+    session_id = uuid4()
+    session = Session(id=session_id, agent_id="harness", model="fixture")
+    monkeypatch.setattr(context_prep.session_manager, "get", AsyncMock(return_value=session))
+    monkeypatch.setattr(context_prep.plugin_registry, "dispatch", AsyncMock())
+    latest = AsyncMock(return_value=[{"mediaType": "image/gif", "data": "older-image"}])
+    monkeypatch.setattr(context_prep.context_manager, "get_latest_images", latest)
+    continuity = AsyncMock(return_value=([], None, []))
+    monkeypatch.setattr(context_prep, "prepare_continuity", continuity)
+    monkeypatch.setattr(context_prep, "make_dynamic_assembler", lambda *_: None)
+    monkeypatch.setattr(
+        context_prep,
+        "build_context_messages",
+        lambda system_prompt, *_, **__: [{"role": "system", "content": system_prompt}],
+    )
+    persona = AsyncMock(return_value="Maki's companion persona.")
+    monkeypatch.setattr(store, "resident_context_block", persona)
+    host = SimpleNamespace(
+        agent_id="harness",
+        delegated=route != "maki-chat",
+        provider=SimpleNamespace(model="fixture"),
+        system_prompt="Worker profile",
+        allowed_tools=[],
+        _tool_defs=lambda: [],
+    )
+    token = worker_turn.set((session_id, "fixture-owner") if route == "maki-worker" else None)
+    try:
+        text = "Hello, Maki!" if route == "maki-chat" else "Continue this task"
+        _, messages = await context_prep.ContextPreparer(host).prepare(
+            session_id, text, include_memory=False, pending_chunks=[]
+        )
+    finally:
+        worker_turn.reset(token)
+    if route == "harness-worker":
+        latest.assert_awaited_once()
+    else:
+        latest.assert_not_awaited()
+    if route == "maki-chat":
+        continuity.assert_not_awaited()
+        persona.assert_awaited_once_with(str(session_id), greeting=True)
+        assert messages == [
+            {
+                "role": "system",
+                "content": "Maki's companion persona.\nFor this greeting, reply in one short sentence.",
+            },
+            {"role": "user", "content": text},
+        ]

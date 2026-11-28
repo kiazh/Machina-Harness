@@ -138,30 +138,60 @@ class ContextPreparer:
 
         await plugin_registry.dispatch("pre_agent_run", session, user_message)
 
+        from machina.resident.desktop import worker_turn
         from machina.resident.runtime import screen_text_evidence
 
+        resident_context = ""
         screen_evidence = screen_text_evidence(session.id)
-        if not images and not screen_evidence:
-            images = await context_manager.get_latest_images(session_id, self.host.agent_id)
-        visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
+        greeting = False
+        worker = worker_turn.get()
+        can_reuse_images = worker is None or worker[0] != session_id
+        if not self.host.delegated:
+            try:
+                from machina.resident.store import resident_context_block
 
-        # The dynamic tail is bounded because active history is native; it
-        # carries only hot tool activity, retrieved context, goal, and query.
-        assembler = make_dynamic_assembler(
-            session,
-            self.host._tool_defs(),
-            self.host.provider,
-            visual_tokens + (get_token_count(screen_evidence) if screen_evidence else 0),
-        )
+                greeting = (
+                    not images
+                    and not screen_evidence
+                    and user_message.strip().casefold().rstrip("!.? ")
+                    in {
+                        "hi",
+                        "hey",
+                        "hello",
+                        "hi maki",
+                        "hey maki",
+                        "hello maki",
+                        "hi, maki",
+                        "hey, maki",
+                        "hello, maki",
+                    }
+                )
+                resident_context = await resident_context_block(str(session.id), greeting=greeting)
+                can_reuse_images = can_reuse_images and not resident_context
+            except Exception as error:
+                can_reuse_images = False
+                record_failure("agent.resident.persona", error)
+        fast_greeting = bool(resident_context and greeting)
+        if not fast_greeting:
+            if not images and can_reuse_images and not screen_evidence:
+                images = await context_manager.get_latest_images(session_id, self.host.agent_id)
+            visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
 
-        # Fetch continuity before appending the live user message, so the
-        # current query is rendered once rather than duplicated in history.
-        history_messages, summary, recent = await prepare_continuity(
-            session_id,
-            session,
-            context=context_manager,
-            sessions=session_manager,
-        )
+            # The dynamic tail is bounded because active history is native.
+            assembler = make_dynamic_assembler(
+                session,
+                self.host._tool_defs(),
+                self.host.provider,
+                visual_tokens + (get_token_count(screen_evidence) if screen_evidence else 0),
+            )
+
+            # Fetch continuity before appending the live message.
+            history_messages, summary, recent = await prepare_continuity(
+                session_id,
+                session,
+                context=context_manager,
+                sessions=session_manager,
+            )
         if pending_chunks is not None:
             pending_chunks.append(
                 {
@@ -181,6 +211,15 @@ class ContextPreparer:
                 payload=payload,
                 token_count=get_token_count(user_message) + submitted_visual_tokens,
             )
+        if fast_greeting:
+            return session, [
+                {
+                    "role": "system",
+                    "content": resident_context
+                    + "\nFor this greeting, reply in one short sentence.",
+                },
+                {"role": "user", "content": user_message},
+            ]
         retrieved_chunks: list[tuple] = []
 
         # Retrieve relevant long-term memories (optional). memory_enabled
@@ -373,7 +412,9 @@ class ContextPreparer:
             except Exception as _boundary_error:
                 record_failure("agent.meta_harness.prepare", _boundary_error)
         spec_hint = ""
-        if self.host.allowed_tools is None or "openspec_inspect" in self.host.allowed_tools:
+        if not resident_context and (
+            self.host.allowed_tools is None or "openspec_inspect" in self.host.allowed_tools
+        ):
             try:
                 spec_hint = await asyncio.to_thread(
                     openspec_context_hint, _workspace_root(session), user_message
@@ -382,6 +423,8 @@ class ContextPreparer:
                 record_failure("agent.openspec.context", error)
         if self.host.delegated:
             system_prompt = "\n\n".join(filter(None, (self.host.system_prompt, spec_hint)))
+        elif resident_context:
+            system_prompt = resident_context
         else:
             await query_expansion.prepare_turn(user_message)
             _project_role, project_instructions = build_project_instruction_section(session)
@@ -410,18 +453,15 @@ class ContextPreparer:
                 resident_memory = await core_memory_block(str(session.id))
                 if resident_memory:
                     system_prompt = f"{system_prompt}\n\n{resident_memory}"
-                from machina.resident.store import resident_context_block
-
-                recent_context = await resident_context_block(str(session.id))
-                if recent_context:
-                    system_prompt = f"{system_prompt}\n\n{recent_context}"
             except Exception as _boundary_error:
                 # Resident memory is additive; a database hiccup must not
                 # prevent the turn from running.
                 record_failure("agent.resident.memory", _boundary_error)
         # Keep the task-critical repair protocol outside the truncatable system
         # prefix. A long persona/skill section must not silently remove it.
-        required_tail = "" if self.host.delegated else swe_repair_protocol(user_message)
+        required_tail = (
+            "" if self.host.delegated or resident_context else swe_repair_protocol(user_message)
+        )
         messages = build_context_messages(
             system_prompt,
             summary,

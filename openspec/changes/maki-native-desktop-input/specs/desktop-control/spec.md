@@ -20,3 +20,8 @@ Machina SHALL execute an exact sequence for one installed application through th
 - **WHEN** the sequence ends with a reviewed read step and the target app is still in front
 - **THEN** the notch captures only the target window, transcribes it on-device, and gives the worker one bounded, redacted observation
 - **AND** canceling the worker prevents any remaining steps and discards unread observation text
+
+#### Scenario: A later turn arrives without a new capture
+
+- **WHEN** Maki or its worker receives a later turn without an attached screenshot
+- **THEN** the turn uses its current inputs without reattaching an earlier desktop image
