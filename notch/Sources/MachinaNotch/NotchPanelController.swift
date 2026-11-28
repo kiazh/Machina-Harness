@@ -17,7 +17,7 @@ private final class NotchPanel: NSPanel {
     nonisolated override var canBecomeMain: Bool { false }
 }
 
-private final class IslandHostingView<Content: View>: NSHostingView<Content> {
+final class IslandHostingView<Content: View>: NSHostingView<Content> {
     /// The panel is non-activating, so the first click must be delivered to
     /// the SwiftUI island rather than merely bringing the window forward.
     nonisolated override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -91,6 +91,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private let measureMode = ProcessInfo.processInfo.environment["MACHINA_NOTCH_MEASURE"] == "1"
     private let signposter = OSSignposter(subsystem: "com.machina.notch", category: "island")
     private lazy var floating = FloatingMascotController(model: model)
+    private lazy var voiceShortcut = GlobalVoiceShortcut(
+        onPress: { [weak self] in self?.floating.beginGlobalDictation() },
+        onRelease: { [weak self] in self?.floating.endGlobalDictation() }
+    )
 
     func debugLog(_ message: String) {
         guard debugEnabled else { return }
@@ -127,6 +131,12 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         panel.acceptsKeyStatus = false
         panel.orderFrontRegardless()
         model.start()
+        voiceShortcut.start()
+        floating.startDesktop { [weak self] in
+            guard let self else { return }
+            self.expand(activate: true)
+            self.model.showTalkTick += 1
+        }
         if ProcessInfo.processInfo.environment["MACHINA_NOTCH_DEMO_ALERT"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.model.showBanner(
@@ -146,6 +156,13 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     func hide() {
         collapse(restoreFocus: true)
         panel.orderOut(nil)
+        floating.stopDesktop()
+    }
+
+    func shutDown() {
+        voiceShortcut.stop()
+        floating.stopDesktop()
+        model.stop()
     }
 
     func toggle() {
@@ -182,7 +199,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     /// companion sit near the notch while the turn runs. It does not invent a
     /// vision result or annotation.
     func lookAtScreen(textOnly: Bool = false) {
-        model.sendScreenshot(textOnly: textOnly)
         guard let screen else { return }
         // Sit below the expanded panel rather than behind it, and away from
         // the hardware notch. The general look(at:) API accepts any target.
@@ -190,7 +206,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             screen.visibleFrame.minY + 80,
             screen.frame.maxY - metrics.expandedHeight - 90
         )
-        floating.show(at: CGPoint(x: screen.frame.midX, y: y))
+        model.sendScreenshot(textOnly: textOnly, onSubmitted: { [weak self] in
+            self?.floating.show(at: CGPoint(x: screen.frame.midX, y: y))
+        }, onFinished: { [weak self] in self?.floating.hide() })
     }
 
     // MARK: - Panel
@@ -700,6 +718,15 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         sound.state = model.muted ? .off : .on
         menu.addItem(sound)
 
+        let desktop = NSMenuItem(
+            title: "Desktop companion",
+            action: #selector(toggleDesktopCompanion),
+            keyEquivalent: ""
+        )
+        desktop.target = self
+        desktop.state = floating.prefersDesktop ? .on : .off
+        menu.addItem(desktop)
+
         let login = NSMenuItem(
             title: "Launch at Login",
             action: #selector(toggleLoginItem),
@@ -757,6 +784,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     @objc private func toggleSound() {
         model.toggleMute()
         updateStatusItem()
+    }
+
+    @objc private func toggleDesktopCompanion() {
+        floating.toggleDesktop()
     }
 
     @objc private func toggleLoginItem() {

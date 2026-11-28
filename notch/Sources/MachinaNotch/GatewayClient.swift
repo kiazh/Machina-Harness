@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct ResidentProfile: Decodable {
     let key: String
@@ -312,6 +313,7 @@ struct ResidentStatus: Decodable {
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
+    var turnRunning: Bool? = nil
     var handoffs: [ResidentHandoff]? = nil
     var desktopActions: [DesktopPressRequest]? = nil
     var workers: [ResidentWorker]? = nil
@@ -382,6 +384,10 @@ private struct RPCErrorPayload: Decodable {
     let message: String?
 }
 
+private struct HTTPFailure: Decodable {
+    let detail: String
+}
+
 private struct RPCEnvelope<T: Decodable>: Decodable {
     let result: T?
     let error: RPCErrorPayload?
@@ -392,6 +398,9 @@ enum GatewayError: LocalizedError {
     case http(Int)
     case rpc(String)
     case invalidResponse
+    case replyTimeout
+    case turnBusy
+    case waitingForApproval
 
     var errorDescription: String? {
         switch self {
@@ -399,6 +408,9 @@ enum GatewayError: LocalizedError {
         case .http(let code): return "Gateway HTTP \(code)"
         case .rpc(let message): return message
         case .invalidResponse: return "Invalid gateway response"
+        case .replyTimeout: return "No new reply arrived within 90 seconds"
+        case .turnBusy: return "Maki is finishing another turn. Your draft is saved."
+        case .waitingForApproval: return "Maki needs you to review an approval. Your draft is saved."
         }
     }
 }
@@ -410,6 +422,7 @@ enum GatewayError: LocalizedError {
 /// token is the notch token written by the resident setup.
 struct GatewayClient {
     var baseURL = URL(string: "http://127.0.0.1:8000")!
+    private static let logger = Logger(subsystem: "com.machina.notch", category: "gateway")
 
     private func apiKey() -> String? {
         let value = ProcessInfo.processInfo.environment["MACHINA_API_KEY"] ?? ""
@@ -438,6 +451,17 @@ struct GatewayClient {
     }
 
     func call<T: Decodable>(_ method: String, params: [String: Any] = [:]) async throws -> T {
+        let started = Date()
+        var stage = "credentials"
+        var status = 0
+        defer {
+            let elapsed = Int(Date().timeIntervalSince(started) * 1_000)
+            if stage == "complete" {
+                Self.logger.debug("RPC \(method, privacy: .public) status=\(status) ms=\(elapsed)")
+            } else {
+                Self.logger.error("RPC \(method, privacy: .public) failed phase=\(stage, privacy: .public) status=\(status) ms=\(elapsed)")
+            }
+        }
         let key = apiKey()
         let notch = notchToken()
         guard key != nil || notch != nil else { throw GatewayError.noToken }
@@ -453,14 +477,25 @@ struct GatewayClient {
         request.httpBody = try JSONSerialization.data(
             withJSONObject: ["method": method, "params": params]
         )
+        stage = "transport"
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else { throw GatewayError.http(http.statusCode) }
+        status = http.statusCode
+        stage = "HTTP"
+        if method == "resident.prompt", http.statusCode == 409 { throw GatewayError.turnBusy }
+        guard (200..<300).contains(http.statusCode) else {
+            if let reason = try? JSONDecoder().decode(HTTPFailure.self, from: data) {
+                throw GatewayError.rpc(reason.detail)
+            }
+            throw GatewayError.http(http.statusCode)
+        }
+        stage = "response decoding"
         let envelope = try JSONDecoder().decode(RPCEnvelope<T>.self, from: data)
         if let error = envelope.error {
             throw GatewayError.rpc(error.message ?? "RPC failed")
         }
         guard let result = envelope.result else { throw GatewayError.invalidResponse }
+        stage = "complete"
         return result
     }
 
@@ -533,9 +568,10 @@ struct GatewayClient {
         return payload.batches
     }
 
-    func approvals() async throws -> [ResidentApproval] {
+    func approvals(sessionId: String? = nil) async throws -> [ResidentApproval] {
         struct Payload: Decodable { let approvals: [ResidentApproval] }
-        let payload: Payload = try await call("resident.approval.list")
+        let params = sessionId.map { ["sessionId": $0] } ?? [:]
+        let payload: Payload = try await call("resident.approval.list", params: params)
         return payload.approvals
     }
 

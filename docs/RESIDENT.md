@@ -53,10 +53,9 @@ The acceptance target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
 
 ## Voice
 
-The notch microphone button is Handy-inspired push-to-talk: press, speak,
-release. Recognition uses Apple's on-device Speech framework, so audio stays on
-the machine. A final transcript fills the composer and sends the turn. No wake
-word and no always-on microphone.
+Hold Command and backtick to dictate with another app focused. Release the
+shortcut to send the transcript. The notch microphone button is also available.
+Recognition uses Apple’s on-device Speech framework. Maki replies in text.
 
 ## Screen and connector access
 

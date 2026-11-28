@@ -1,13 +1,19 @@
 import AVFoundation
 import Foundation
 
-enum SoundCue: CaseIterable {
+enum SoundCue: Hashable {
     case chirp
     case happy
     case alert
     case boop
     case sleep
     case wake
+    case greet
+    case dismiss
+    case send
+    case reply
+    case dictationFinished
+    case approved
 }
 
 /// Tiny synthesized, non-verbal cues. No speech, no samples to ship, no
@@ -23,27 +29,38 @@ final class SoundPlayer {
     static let shared = SoundPlayer()
 
     private let sampleRate = 44_100.0
-    private var cache: [SoundCue: Data] = [:]
+    private struct Variant: Hashable {
+        let cue: SoundCue
+        let alternate: Bool
+    }
+    private var cache: [Variant: Data] = [:]
+    private var alternates: Set<SoundCue> = []
     private var players: [AVAudioPlayer] = []
 
     var muted: Bool {
         get { UserDefaults.standard.bool(forKey: "machina.notch.muted") }
-        set { UserDefaults.standard.set(newValue, forKey: "machina.notch.muted") }
-    }
-
-    private init() {
-        for cue in SoundCue.allCases {
-            cache[cue] = render(cue)
+        set {
+            UserDefaults.standard.set(newValue, forKey: "machina.notch.muted")
+            if newValue {
+                players.forEach { $0.stop() }
+                players.removeAll()
+            }
         }
     }
+
+    private init() {}
 
     func play(_ cue: SoundCue) {
         guard !muted else { return }
         players.removeAll { !$0.isPlaying }
-        let data = cache[cue] ?? render(cue)
-        cache[cue] = data
+        let varied = cue == .greet || cue == .reply || cue == .happy
+        let alternate = varied && alternates.remove(cue) != nil
+        if varied && !alternate { alternates.insert(cue) }
+        let variant = Variant(cue: cue, alternate: alternate)
+        let data = cache[variant] ?? render(variant)
+        cache[variant] = data
         guard let player = try? AVAudioPlayer(data: data) else { return }
-        player.volume = 0.25
+        player.volume = cue == .alert ? 0.25 : 0.20
         player.prepareToPlay()
         player.play()
         players.append(player)
@@ -52,13 +69,15 @@ final class SoundPlayer {
 
     // MARK: - Synthesis
 
-    private func render(_ cue: SoundCue) -> Data {
+    private func render(_ variant: Variant) -> Data {
         let notes: [(frequency: Double, start: Double, duration: Double)]
-        switch cue {
+        switch variant.cue {
         case .chirp:
             notes = [(880, 0.00, 0.07), (1_320, 0.08, 0.09)]
         case .happy:
-            notes = [(784, 0.00, 0.09), (988, 0.10, 0.09), (1_318, 0.20, 0.14)]
+            notes = variant.alternate
+                ? [(659, 0, 0.07), (880, 0.07, 0.08), (1_047, 0.15, 0.13)]
+                : [(784, 0.00, 0.09), (988, 0.10, 0.09), (1_318, 0.20, 0.14)]
         case .alert:
             notes = [(660, 0.00, 0.10), (880, 0.13, 0.12)]
         case .boop:
@@ -67,6 +86,18 @@ final class SoundPlayer {
             notes = [(392, 0.00, 0.22)]
         case .wake:
             notes = [(523, 0.00, 0.10)]
+        case .greet:
+            notes = variant.alternate ? [(523, 0, 0.08), (784, 0.065, 0.12)] : [(587, 0, 0.08), (880, 0.065, 0.12)]
+        case .dismiss:
+            notes = [(587, 0, 0.075), (440, 0.065, 0.09)]
+        case .send:
+            notes = [(760, 0, 0.045), (1_010, 0.038, 0.068)]
+        case .reply:
+            notes = variant.alternate ? [(698, 0, 0.13), (1_047, 0.052, 0.17)] : [(659, 0, 0.13), (988, 0.052, 0.17)]
+        case .dictationFinished:
+            notes = [(740, 0, 0.10)]
+        case .approved:
+            notes = [(523, 0, 0.10), (659, 0.03, 0.12), (784, 0.07, 0.13)]
         }
 
         let length = max(0.25, (notes.map { $0.start + $0.duration }.max() ?? 0.2) + 0.07)
@@ -83,7 +114,8 @@ final class SoundPlayer {
                 let progress = Double(offset) / Double(count)
                 let rise = offset < attack ? Double(offset) / Double(attack) : 1
                 let envelope = sin(.pi * progress) * rise
-                let sample = sin(2 * .pi * note.frequency * t) * envelope
+                let phase = 2 * .pi * note.frequency * t
+                let sample = (sin(phase) + 0.12 * sin(phase * 2) * (1 - progress)) * envelope
                 samples[begin + offset] += Float(sample * 0.8)
             }
         }

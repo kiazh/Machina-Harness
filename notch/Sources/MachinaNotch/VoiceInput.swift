@@ -9,13 +9,29 @@ import Speech
 /// MainActor isolation (which Swift 6 checks on the audio thread and aborts).
 private final class SpeechAudioFeeder: @unchecked Sendable {
     private let request: SFSpeechAudioBufferRecognitionRequest
+    private let onLevel: @Sendable (Float) -> Void
+    private var lastLevelAt: TimeInterval = 0
 
-    init(request: SFSpeechAudioBufferRecognitionRequest) {
+    init(request: SFSpeechAudioBufferRecognitionRequest, onLevel: @escaping @Sendable (Float) -> Void) {
         self.request = request
+        self.onLevel = onLevel
     }
 
     nonisolated func append(_ buffer: AVAudioPCMBuffer) {
         request.append(buffer)
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLevelAt >= 0.08 else { return }
+        guard let channel = buffer.floatChannelData?[0] else { return }
+        let count = Int(buffer.frameLength)
+        guard count > 0 else { return }
+        var sum: Float = 0
+        for index in 0..<count {
+            let sample = channel[index]
+            sum += sample * sample
+        }
+        let rms = sqrt(sum / Float(count))
+        lastLevelAt = now
+        onLevel(min(1, max(0, rms * 8)))
     }
 }
 
@@ -31,6 +47,7 @@ final class VoiceInput: ObservableObject {
     @Published private var startupID: UUID?
     @Published var transcript = ""
     @Published var error = ""
+    @Published var level: Double = 0
 
     var onFinal: ((String) -> Void)?
     var onPartial: ((String) -> Void)?
@@ -69,6 +86,7 @@ final class VoiceInput: ObservableObject {
         startupID = id
         error = ""
         transcript = ""
+        level = 0
         finalDelivered = false
         finalReceived = false
         Task { @MainActor in
@@ -118,6 +136,7 @@ final class VoiceInput: ObservableObject {
         isFinalizing = true
         isRecording = false
         logger.debug("Dictation released; stopping the microphone and finishing recognition")
+        level = 0
         stopAudio()
         if finalReceived {
             finish()
@@ -143,6 +162,7 @@ final class VoiceInput: ObservableObject {
         task?.cancel()
         transcript = ""
         error = ""
+        level = 0
         cleanup()
     }
 
@@ -157,7 +177,12 @@ final class VoiceInput: ObservableObject {
             error = "No usable microphone input is available."
             return
         }
-        let feeder = SpeechAudioFeeder(request: request)
+        let feeder = SpeechAudioFeeder(request: request) { [weak self] level in
+            Task { @MainActor in
+                guard let self, self.isRecording else { return }
+                self.level = Double(level)
+            }
+        }
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { @Sendable buffer, _ in
             feeder.append(buffer)
         }
@@ -244,6 +269,7 @@ final class VoiceInput: ObservableObject {
         task = nil
         isRecording = false
         isFinalizing = false
+        level = 0
         releaseIfIdle()
     }
 

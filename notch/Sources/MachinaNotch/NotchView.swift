@@ -133,8 +133,7 @@ struct NotchView: View {
         .environment(\.colorScheme, .dark)
         .onAppear {
             voice.onFinal = { text in
-                model.draft = text
-                model.send()
+                model.send(spoken: true, dictation: text)
             }
             voice.onPartial = { text in
                 model.draft = [model.draft, text].filter { !$0.isEmpty }.joined(separator: " ")
@@ -160,11 +159,13 @@ struct NotchView: View {
                 controller.cancelCollapse()
             }
         }
+        .onChange(of: model.showTalkTick) { _, _ in
+            tab = .conversation
+        }
         .onChange(of: model.expanded) { _, expanded in
             isMorphing = true
             visualsSettled = false
             if expanded {
-                tab = .now
                 visualsSettled = false
             } else {
                 visualsSettled = false
@@ -1016,7 +1017,10 @@ struct NotchView: View {
     private func message(_ line: NotchModel.ChatLine) -> some View {
         HStack {
             if line.fromUser { Spacer(minLength: 34) }
-            Text(line.text)
+            Group {
+                if line.fromUser { Text(line.text) }
+                else { ReplyText(text: line.text) }
+            }
                 .font(.system(size: 12, weight: .regular, design: .rounded))
                 .foregroundStyle(line.fromUser ? .black : Ink.primary.opacity(0.88))
                 .padding(.horizontal, 11)
@@ -1166,7 +1170,7 @@ struct NotchView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dictate")
-                    .help("Start dictation")
+                    .help("Start dictation or hold Command–Backtick to talk")
 
                     Button {
                         model.createGoal(title: model.draft, detail: "")

@@ -44,6 +44,7 @@ final class NotchModel: ObservableObject {
     @Published var activity: [ActivityItem] = []
     /// Bumped by the controller when a click (not a hover) opens the island.
     @Published var focusComposerTick = 0
+    @Published var showTalkTick = 0
 
     struct ChatLine: Identifiable {
         let id = UUID()
@@ -66,7 +67,7 @@ final class NotchModel: ObservableObject {
         let date: Date
     }
 
-    private let gateway = GatewayClient()
+    private let gateway: GatewayClient
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
     private var refreshing = false
@@ -79,6 +80,10 @@ final class NotchModel: ObservableObject {
     private var knownApprovalIDs: Set<String> = []
     private var hasLoadedApprovals = false
     private static let isoFormatter = ISO8601DateFormatter()
+
+    init(gateway: GatewayClient = GatewayClient()) {
+        self.gateway = gateway
+    }
 
     // MARK: - Polling
 
@@ -200,6 +205,11 @@ final class NotchModel: ObservableObject {
         return revoked
     }
 
+    var commitmentRunning: Bool {
+        busy || activeBatch?.status == "running"
+            || (status?.turnRunning == true && status?.life?.state != "working")
+    }
+
     func recordActivity(_ kind: ActivityItem.Kind, _ text: String) {
         activity.insert(ActivityItem(kind: kind, text: text, date: Date()), at: 0)
         if activity.count > 8 { activity.removeLast(activity.count - 8) }
@@ -296,6 +306,7 @@ final class NotchModel: ObservableObject {
                    approvals.isEmpty, !expanded, !listening, mayInterrupt {
                     showBanner(NotchBanner(style: .attention, title: "Maki", message: "I have a question."))
                 }
+                self.sendNextQueuedMessage()
             } catch {
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
@@ -323,52 +334,81 @@ final class NotchModel: ObservableObject {
     }
 
 
-    func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    @Published private(set) var waitingToSend = false
+    @Published private(set) var queuedMessageCount = 0
+    private struct QueuedMessage {
+        let text: String
+        let spoken: Bool
+        let onReply: ((String) -> Void)?
+    }
+    private var queuedMessages: [QueuedMessage] = []
+
+    func send(spoken: Bool = false, dictation: String? = nil, onReply: ((String) -> Void)? = nil) {
+        let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if let request = ScreenRequest.classify(text) {
-            sendScreenshot(textOnly: request == .readText)
+        let screenRequest = ScreenRequest.classify(text)
+        if busy {
+            if screenRequest != nil {
+                // The screen can change while another turn runs. Keep the
+                // request as a draft until the operator can send it explicitly.
+                if dictation != nil { keepUnsentDictation(text) }
+                let message = "I’m still answering. Send the draft again when you’re ready to share the screen."
+                messages.append(ChatLine(text: message, fromUser: false))
+                onReply?(message)
+                return
+            }
+            guard queuedMessages.count < 12 else {
+                if dictation != nil { keepUnsentDictation(text) }
+                return
+            }
+            queuedMessages.append(QueuedMessage(text: text, spoken: spoken, onReply: onReply))
+            queuedMessageCount = queuedMessages.count
+            if dictation == nil { draft = "" }
             return
         }
-        draft = ""
-        messages.append(ChatLine(text: text, fromUser: true))
-        recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
-        SoundPlayer.shared.play(.chirp)
-
+        if let request = screenRequest {
+            sendScreenshot(textOnly: request == .readText, dictation: dictation, onReply: onReply)
+            return
+        }
         guard let sessionId = status?.sessionId, connection == "live" else {
+            if dictation != nil { keepUnsentDictation(text) }
+            let message = "The resident is offline. Your draft is saved here."
             messages.append(
                 ChatLine(
-                    text: "The resident is offline. Start the gateway with `machina serve`, then try again.",
+                    text: message,
                     fromUser: false
                 )
             )
+            onReply?(message)
             mascot = .sleeping
             return
         }
 
+        if dictation == nil { draft = "" }
         let started = Date()
         turnStartedAt = started
         busy = true
         mascot = .thinking
         Task { @MainActor in
             var completed = false
+            var submitted = false
             do {
-                let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
-                let receipt = try await gateway.prompt(sessionId: sessionId, text: text)
-                for _ in 0..<90 {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: receipt.matchesReply),
-                          receipt.correlatedHistory == true || reply.id != baseline else { continue }
-                    messages.append(ChatLine(text: reply.content, fromUser: false))
-                    completed = reply.failed != true
-                    SoundPlayer.shared.play(completed ? .happy : .boop)
-                    break
-                }
+                let (receipt, checkpoint) = try await submitResident(sessionId: sessionId, text: text)
+                submitted = true
+                messages.append(ChatLine(text: text, fromUser: true))
+                recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
+                SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
+                let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
+                onReply?(reply.content)
+                completed = reply.failed != true
             } catch {
-                messages.append(
-                    ChatLine(text: "I couldn't reach the resident: \(error.localizedDescription)", fromUser: false)
-                )
+                if !submitted {
+                    if dictation != nil { keepUnsentDictation(text) }
+                    else if draft.isEmpty { draft = text }
+                }
+                let message = requestErrorText(error)
+                messages.append(ChatLine(text: message, fromUser: false))
+                onReply?(message)
                 mascot = .surprised
                 recordActivity(.system, "Turn failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
@@ -377,16 +417,28 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func sendScreenshot(textOnly: Bool = false) {
+    private func keepUnsentDictation(_ text: String) {
+        draft = [draft, text].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    func sendScreenshot(
+        textOnly: Bool = false,
+        onSubmitted: (() -> Void)? = nil,
+        onFinished: (() -> Void)? = nil,
+        dictation: String? = nil,
+        onReply: ((String) -> Void)? = nil
+    ) {
+        guard !busy else { return }
         guard let sessionId = status?.sessionId, connection == "live" else {
-            messages.append(
-                ChatLine(text: "Start the gateway before capturing the screen.", fromUser: false)
-            )
+            if let dictation { keepUnsentDictation(dictation) }
+            let message = "Start the gateway before capturing the screen."
+            messages.append(ChatLine(text: message, fromUser: false))
+            onReply?(message)
             mascot = .sleeping
             return
         }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = ""
+        let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        if dictation == nil { draft = "" }
         let started = Date()
         turnStartedAt = started
         busy = true
@@ -394,40 +446,34 @@ final class NotchModel: ObservableObject {
         let snapshot = ContextSensor.snapshot()
         updateContext(snapshot)
         Task { @MainActor in
+            defer { onFinished?() }
             var completed = false
+            var submitted = false
             do {
                 let image = try await ScreenCapture.jpeg()
                 let screenText = textOnly ? try await ScreenCapture.recognizedText(in: image) : nil
-                let prompt = text.isEmpty ? (textOnly ? "Read my screen" : "What do you see on my screen?") : text
                 lastLookAt = Date()
-                recordActivity(.screen, "Looked at \(context["app"] ?? "the screen")")
+                recordActivity(.screen, textOnly ? "Read screen text" : "Looked at the screen")
+                let prompt = text.isEmpty ? (textOnly ? "Read my screen" : "What do you see on my screen?") : text
+                let (receipt, checkpoint) = try await submitResident(
+                    sessionId: sessionId, text: prompt, image: textOnly ? nil : image, screenText: screenText
+                )
+                submitted = true
+                onSubmitted?()
                 messages.append(
-                    ChatLine(
-                        text: prompt,
-                        fromUser: true
-                    )
+                    ChatLine(text: prompt, fromUser: true)
                 )
-                let baseline = try await gateway.history(sessionId: sessionId).first { $0.role == "assistant" }?.id
-                let receipt = try await gateway.prompt(
-                    sessionId: sessionId,
-                    text: prompt,
-                    image: textOnly ? nil : image,
-                    screenText: screenText
-                )
-                for _ in 0..<90 {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    let entries = try await gateway.history(sessionId: sessionId)
-                    guard let reply = entries.first(where: receipt.matchesReply),
-                          receipt.correlatedHistory == true || reply.id != baseline else { continue }
-                    messages.append(ChatLine(text: reply.content, fromUser: false))
-                    completed = reply.failed != true
-                    SoundPlayer.shared.play(completed ? .happy : .boop)
-                    break
-                }
+                let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
+                onReply?(reply.content)
+                completed = reply.failed != true
             } catch {
-                messages.append(
-                    ChatLine(text: "Screen capture failed: \(error.localizedDescription)", fromUser: false)
-                )
+                if !submitted {
+                    if dictation != nil { keepUnsentDictation(text) }
+                    else if draft.isEmpty { draft = text }
+                }
+                let message = requestErrorText(error, fallback: "Screen request failed")
+                messages.append(ChatLine(text: message, fromUser: false))
+                onReply?(message)
                 mascot = .surprised
                 recordActivity(.system, "Screen capture failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
@@ -436,7 +482,76 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    private func submitResident(sessionId: String, text: String, image: Data? = nil, screenText: String? = nil) async throws
+        -> (ResidentPromptResult, ResidentHistoryEntry?) {
+        defer { waitingToSend = false }
+        for attempt in 0...10 {
+            let checkpoint = try await gateway.history(sessionId: sessionId, limit: 1).first
+            do {
+                return (try await gateway.prompt(
+                    sessionId: sessionId, text: text, image: image, screenText: screenText
+                ), checkpoint)
+            } catch GatewayError.turnBusy {
+                waitingToSend = true
+                if let current = try? await gateway.approvals(sessionId: sessionId),
+                   current.contains(where: { $0.session_id == sessionId }) {
+                    refresh()
+                    throw GatewayError.waitingForApproval
+                }
+                if attempt == 10 { throw GatewayError.turnBusy }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        throw GatewayError.turnBusy
+    }
+
+    private func requestErrorText(_ error: Error, fallback: String = "Resident request failed") -> String {
+        switch error {
+        case GatewayError.turnBusy, GatewayError.waitingForApproval:
+            return error.localizedDescription
+        case GatewayError.replyTimeout:
+            return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
+        case GatewayError.noToken, GatewayError.http(401), GatewayError.http(403):
+            return "Machina needs valid local access. Reconnect Maki before sending another message."
+        case is URLError:
+            return "I lost the connection to Machina. I’ll try to reconnect."
+        case is ScreenCaptureError:
+            return error.localizedDescription
+        default:
+            return "\(fallback). Check Maki’s activity before retrying."
+        }
+    }
+
+    private func receiveReply(sessionId: String, receipt: ResidentPromptResult, after checkpoint: ResidentHistoryEntry?) async throws -> ResidentHistoryEntry {
+        for _ in 0..<90 {
+            try await Task.sleep(for: .seconds(1))
+            let entries = try await gateway.history(sessionId: sessionId)
+            let newer: ArraySlice<ResidentHistoryEntry>
+            if receipt.correlatedHistory == true {
+                newer = entries[...]
+            } else if let acceptedAt = receipt.acceptedAt {
+                newer = entries.prefix { ($0.createdAt ?? "") >= acceptedAt }
+            } else if let checkpoint {
+                if let index = entries.firstIndex(where: { $0.id == checkpoint.id }) {
+                    newer = entries[..<index]
+                } else if let timestamp = checkpoint.createdAt {
+                    newer = entries.prefix { ($0.createdAt ?? "") > timestamp }
+                } else {
+                    continue
+                }
+            } else {
+                newer = entries[...]
+            }
+            guard let reply = newer.first(where: receipt.matchesReply) else { continue }
+            messages.append(ChatLine(text: reply.content, fromUser: false))
+            SoundPlayer.shared.play(reply.failed == true ? .boop : .reply)
+            return reply
+        }
+        throw GatewayError.replyTimeout
+    }
+
     private func finishTurn(startedAt: Date, completed: Bool) {
+        defer { sendNextQueuedMessage() }
         turnStartedAt = nil
         busy = false
         if approvals.isEmpty {
@@ -457,9 +572,16 @@ final class NotchModel: ObservableObject {
         )
     }
 
-    func pet() {
+    private func sendNextQueuedMessage() {
+        guard !busy, connection == "live", !queuedMessages.isEmpty else { return }
+        let next = queuedMessages.removeFirst()
+        queuedMessageCount = queuedMessages.count
+        send(spoken: next.spoken, dictation: next.text, onReply: next.onReply)
+    }
+
+    func pet(playSound: Bool = true) {
         mascot = .happy
-        SoundPlayer.shared.play(.happy)
+        if playSound { SoundPlayer.shared.play(.happy) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, !self.busy else { return }
             self.mascot = self.listening ? .listening : (self.approvals.isEmpty ? .idle : .waiting)
