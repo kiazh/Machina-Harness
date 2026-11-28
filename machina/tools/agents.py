@@ -374,54 +374,60 @@ async def delegate(
 async def delegate_status(child_session_id: str, wait_seconds: int | None = None) -> str:
     """Return durable status and the result for a child owned by this session."""
     from machina.core.orchestrator import _delegation_is_live, _live_delegations, orchestrator
+    from machina.permissions import store as permission_store
+    from machina.resident.runtime import is_coordinator
 
     _, parent_session_id = await active_agent_scope()
     try:
-        child_id = str(uuid.UUID(child_session_id))
+        child = uuid.UUID(child_session_id)
     except (ValueError, TypeError):
         raise ToolError("child_session_id must be a UUID") from None
+    child_id = str(child)
+    entry = await orchestrator.latest_child_delegation(parent_session_id, child)
+    if entry is None:
+        raise ToolError("no delegated worker with that child session ID belongs to this session")
     try:
         wait = max(0, min(300, int(wait_seconds or 0)))
     except (TypeError, ValueError):
         wait = 0
-    from machina.resident.runtime import is_coordinator
-
-    if await is_coordinator(parent_session_id):
+    resident = await is_coordinator(parent_session_id)
+    if resident:
         wait = 0
-    live = _live_delegations.get(uuid.UUID(child_id))
-    pending: list[dict] = []
-    if wait and live is not None and not live.done():
-        from machina.permissions import store as permission_store
 
+    async def pending_approvals() -> list[dict]:
+        try:
+            return await permission_store.list_pending(child_id)
+        except Exception as error:
+            record_failure("tools.delegate_status.pending", error)
+            return []
+
+    active_statuses = {"queued", "running", "pending"}
+    live = _live_delegations.get(child)
+    pending: list[dict] = []
+    if wait and entry["status"] in active_statuses and live is not None and not live.done():
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait
         while not live.done():
-            try:
-                pending = await permission_store.list_pending(child_id)
-            except Exception as error:
-                record_failure("tools.delegate_status.pending", error)
-                pending = []
+            pending = await pending_approvals()
             if pending:
                 break
             remaining = deadline - loop.time()
             if remaining <= 0:
                 break
             await asyncio.wait({live}, timeout=min(0.5, remaining))
-    entry = await orchestrator.latest_child_delegation(parent_session_id, uuid.UUID(child_id))
-    if entry is None:
-        raise ToolError("no delegated worker with that child session ID belongs to this session")
+        entry = await orchestrator.latest_child_delegation(parent_session_id, child)
+        if entry is None:
+            raise ToolError("delegated worker is no longer available")
+
     status = entry["status"]
     response = str(entry.get("response") or "")
-    if pending and status in {"queued", "running", "pending"}:
-        status = "waiting_approval"
-        response = ""
-    if status in {"queued", "running", "pending"} and not _delegation_is_live(uuid.UUID(child_id)):
+    if status in active_statuses and not _delegation_is_live(child):
         active_claim = await db.fetchval(
             """SELECT EXISTS (
                    SELECT 1 FROM sessions
                    WHERE id = $1 AND claim_owner IS NOT NULL AND claim_expires_at > now()
                )""",
-            uuid.UUID(child_id),
+            child,
         )
         if not active_claim:
             updated = await db.execute(
@@ -435,12 +441,10 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
                            AND claim_expires_at > now()
                      )""",
                 uuid.UUID(entry["id"]),
-                uuid.UUID(child_id),
+                child,
             )
             if updated == "UPDATE 0":
-                entry = await orchestrator.latest_child_delegation(
-                    parent_session_id, uuid.UUID(child_id)
-                )
+                entry = await orchestrator.latest_child_delegation(parent_session_id, child)
                 if entry is None:
                     raise ToolError("delegated worker is no longer available")
                 status = entry["status"]
@@ -451,24 +455,27 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
                     response
                     or "Worker stopped before completing. Resume with delegate using this child session ID."
                 )
+    if status in active_statuses or status == "waiting_approval":
+        if not pending:
+            pending = await pending_approvals()
+        if pending and status in active_statuses:
+            status = "waiting_approval"
+            response = ""
+    else:
+        pending = []
     text = f"Worker {status}. Child session: {child_id}."
-    if status == "waiting_approval" and not pending:
-        try:
-            from machina.permissions import store as permission_store
-
-            pending = await permission_store.list_pending(child_id)
-        except Exception as error:
-            record_failure("tools.delegate_status.pending", error)
     if status == "waiting_approval":
         text += "\nThe worker is paused for human approval; review its session before continuing."
         if pending:
             requests = ", ".join(str(item.get("request_id") or "") for item in pending)
             text += f"\nPending approval requests: {requests}"
-    if status not in {"queued", "running", "pending"}:
+    if status not in active_statuses:
         text += f"\n{response[:12000]}"
     result = DelegationToolResult(
         text,
-        needs_approval=pending,
+        # The notch already presents the child's own approval. The coordinator
+        # can explain what is waiting and remain available for another message.
+        needs_approval=[] if resident else pending,
         tokens_used=0,
         delegation_status=status,
     )
