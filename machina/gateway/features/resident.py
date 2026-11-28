@@ -196,6 +196,13 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     profile, session = await resident_runtime.ensure_session()
     if profile.get("paused"):
         raise RpcError(INVALID_PARAMS, "the resident is paused; resume it before prompting")
+    if "sessionId" in params:
+        try:
+            requested = uuid.UUID(_str(params, "sessionId", max_len=64))
+        except ValueError:
+            raise RpcError(INVALID_PARAMS, "sessionId must be a UUID") from None
+        if requested != session.id:
+            raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
     text = _str(params, "text", max_len=20_000)
     payload: dict[str, Any] = {"sessionId": str(session.id), "text": text}
     images = params.get("images")

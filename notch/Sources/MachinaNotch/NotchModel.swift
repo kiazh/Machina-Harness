@@ -79,6 +79,7 @@ final class NotchModel: ObservableObject {
     private var bannerWorkItem: DispatchWorkItem?
     private var knownApprovalIDs: Set<String> = []
     private var hasLoadedApprovals = false
+    private var restoredConversationFor: String?
     private static let isoFormatter = ISO8601DateFormatter()
 
     init(gateway: GatewayClient = GatewayClient()) {
@@ -224,6 +225,9 @@ final class NotchModel: ObservableObject {
             defer { refreshing = false }
             do {
                 var status = try await gateway.status(includeApprovals: true, includeQuestions: true)
+                let previousSession = self.status?.sessionId
+                let sameSession = previousSession == status.sessionId
+                if previousSession != nil && !sameSession { messages.removeAll() }
                 var fetched = status.approvalCards
                 if fetched == nil {
                     let residentApprovals = try await gateway.approvals()
@@ -236,14 +240,15 @@ final class NotchModel: ObservableObject {
                         fetched = residentApprovals
                     }
                 }
-                let approvals = approvalRevision == revision ? fetched ?? [] : self.approvals
+                await restoreConversation(for: status.sessionId)
+                let approvals = approvalRevision == revision ? fetched ?? [] : (sameSession ? self.approvals : [])
 
                 let previousCount = self.approvals.count
                 let previousIDs = self.knownApprovalIDs
                 let freshIDs = Set(approvals.map(\.request_id)).subtracting(previousIDs)
                 let wasFirstLoad = !self.hasLoadedApprovals
 
-                if questionRevision != self.questionRevision { status.questions = self.status?.questions }
+                if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
                 let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status
                 if let requests = status.desktopActions, !requests.isEmpty {
@@ -337,6 +342,7 @@ final class NotchModel: ObservableObject {
     @Published private(set) var waitingToSend = false
     @Published private(set) var queuedMessageCount = 0
     private struct QueuedMessage {
+        let sessionId: String
         let text: String
         let spoken: Bool
         let onReply: ((String) -> Void)?
@@ -357,11 +363,11 @@ final class NotchModel: ObservableObject {
                 onReply?(message)
                 return
             }
-            guard queuedMessages.count < 12 else {
+            guard queuedMessages.count < 12, let sessionId = status?.sessionId else {
                 if dictation != nil { keepUnsentDictation(text) }
                 return
             }
-            queuedMessages.append(QueuedMessage(text: text, spoken: spoken, onReply: onReply))
+            queuedMessages.append(QueuedMessage(sessionId: sessionId, text: text, spoken: spoken, onReply: onReply))
             queuedMessageCount = queuedMessages.count
             if dictation == nil { draft = "" }
             return
@@ -531,6 +537,7 @@ final class NotchModel: ObservableObject {
         for _ in 0..<90 {
             try await Task.sleep(for: .seconds(1))
             let entries = try await gateway.history(sessionId: sessionId)
+            guard status?.sessionId == sessionId else { throw GatewayError.rpc("Maki’s session changed.") }
             let newer: ArraySlice<ResidentHistoryEntry>
             if receipt.correlatedHistory == true {
                 newer = entries[...]
@@ -577,8 +584,28 @@ final class NotchModel: ObservableObject {
         )
     }
 
+    private func restoreConversation(for sessionId: String) async {
+        guard !busy, restoredConversationFor != sessionId,
+              let entries = try? await gateway.history(sessionId: sessionId, limit: 40),
+              !busy else { return }
+        restoredConversationFor = sessionId
+        messages = entries.reversed().compactMap { entry in
+            guard ["user", "assistant"].contains(entry.role), !entry.content.isEmpty else { return nil }
+            return ChatLine(text: entry.content, fromUser: entry.role == "user")
+        }
+        let stale = queuedMessages.filter { $0.sessionId != sessionId }
+        guard !stale.isEmpty else { return }
+        queuedMessages.removeAll { $0.sessionId != sessionId }
+        queuedMessageCount = queuedMessages.count
+        draft = ([draft] + stale.map(\.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let notice = "Maki’s session changed. Your queued messages are saved as a draft."
+        messages.append(ChatLine(text: notice, fromUser: false))
+        for item in stale { item.onReply?(notice) }
+    }
+
     private func sendNextQueuedMessage() {
-        guard !busy, connection == "live", !queuedMessages.isEmpty else { return }
+        guard !busy, connection == "live", let first = queuedMessages.first,
+              first.sessionId == status?.sessionId else { return }
         let next = queuedMessages.removeFirst()
         queuedMessageCount = queuedMessages.count
         send(spoken: next.spoken, dictation: next.text, onReply: next.onReply)
