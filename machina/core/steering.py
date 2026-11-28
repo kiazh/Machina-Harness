@@ -13,10 +13,13 @@ class SteeringItem:
 
 
 class SteeringInbox:
-    def __init__(self, session_id: UUID, changed: Callable | None = None):
+    def __init__(
+        self, session_id: UUID, changed: Callable | None = None, *, owner_token: str | None = None
+    ):
         self.session_id = session_id
         self.items: list[SteeringItem] = []
         self.changed = changed
+        self.owner_token = owner_token
 
     def snapshot(self) -> list[dict]:
         return [asdict(item) for item in self.items]
@@ -73,10 +76,35 @@ def pending_steering(session_id: UUID) -> bool:
     return bool(inbox and inbox.session_id == session_id and inbox.items)
 
 
+async def pending_remote_steering(session_id: UUID) -> bool:
+    inbox = steering_inbox.get()
+    if inbox is None or inbox.session_id != session_id or not inbox.owner_token:
+        return False
+    from machina.resident.project_guidance import pending
+
+    try:
+        return await pending(session_id, inbox.owner_token)
+    except Exception as error:
+        from machina.observability.diagnostics import record_failure
+
+        record_failure("steering.remote_pending", error)
+        return False
+
+
 async def apply_steering(session_id: UUID, agent_id: str, messages: list) -> bool:
     inbox = steering_inbox.get()
-    if inbox is None or inbox.session_id != session_id or not inbox.items:
+    if inbox is None or inbox.session_id != session_id:
         return False
+    if not inbox.items:
+        if not inbox.owner_token or not await pending_remote_steering(session_id) or inbox.items:
+            return False
+        from machina.resident.project_guidance import deliver
+
+        text = await deliver(session_id, inbox.owner_token, agent_id)
+        if text is None:
+            return False
+        messages.append({"role": "user", "content": text})
+        return True
     from machina.core.assembler import get_token_count
     from machina.core.context import context_manager
 

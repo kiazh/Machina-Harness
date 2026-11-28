@@ -117,18 +117,15 @@ async def resident_project_direct(session_id: str, text: str) -> str:
     gateway, session = await _project(session_id)
     session_id = str(session.id)
     params = {"sessionId": session_id, "text": text}
-    if gateway.turn_running(session.id):
-        await _spend_project_grant(session_id, "harness.project.steer")
-        # The operator's queued guidance already owns the next boundary.
-        inbox = getattr(gateway, "_steering", {}).get(session_id)
-        if inbox is not None and inbox.items:
-            raise ToolError("The project has queued guidance. Inspect again after it is applied.")
-        result = await gateway._prompt_steer(params)
-        if not result.get("queued"):
-            raise ToolError("The project changed turns. Inspect it before sending guidance again.")
-        return f"Guidance queued for the running project. Receipt {result['id']}."
-    if await turn_active(session.id):
-        raise ToolError("This project is running in another gateway. Wait for its current turn.")
+    if gateway.turn_running(session.id) or await turn_active(session.id):
+        from machina.resident.project_guidance import enqueue
+
+        _, own_session = await _resident_session()
+        try:
+            receipt = await enqueue(uuid.UUID(own_session), session.id, text)
+        except store.ResidentError as error:
+            raise ToolError(str(error)) from None
+        return f"Guidance queued for the running project. Receipt {receipt}."
     await _spend_project_grant(session_id, "harness.project.submit")
     try:
         result = await gateway._prompt_submit(params)

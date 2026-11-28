@@ -25,14 +25,16 @@ grants. Goals are durable rows:
 
 From the active project in the terminal, use
 `/agent handoff 60 Finish the regression tests`. Maki can inspect that
-session, steer its running turn through the owning gateway, or submit its
-next turn when idle. This command grants those controls for the supplied
+session, send guidance to its running turn across gateways, or submit its
+next turn when idle. The owning turn applies guidance at a model boundary.
+Your queued messages take precedence. This command grants those controls for the supplied
 duration. Approval decisions require an explicit session and operation grant.
 `/agent revoke <grantId>` ends further authority under that grant.
 
 Handoff keeps the project and its transcript in the existing Harness
-session. Continuation after losing the owning gateway still needs a fresh
-turn. The acceptance target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
+session. Guidance is bound to the turn that was active when Maki sent it.
+After a gateway restart, start a fresh turn to continue. The acceptance
+target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
 
 ## Voice
 

@@ -1600,6 +1600,7 @@ class Gateway:
         from machina.core.steering import SteeringInbox, steering_inbox
 
         inbox = self._steering.setdefault(sid, SteeringInbox(session_id))
+        inbox.owner_token = owned_token
         inbox.changed = lambda items, delivered: emit(
             "steering.update", items=items, delivered=delivered
         )

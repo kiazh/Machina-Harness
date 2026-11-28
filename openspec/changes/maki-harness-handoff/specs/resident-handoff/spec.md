@@ -10,6 +10,12 @@ Maki SHALL inspect and direct a Harness session under an operator's session-spec
 - **THEN** Maki can inspect the existing context and steer that session through the owning gateway
 - **AND** a session outside the grant remains inaccessible
 
+#### Scenario: A different gateway owns the project turn
+
+- **WHEN** Maki sends guidance from another gateway
+- **THEN** the owning turn records it once after pending operator messages
+- **AND** an expired turn or revoked grant prevents delivery
+
 ### Requirement: Atomic approval delegation
 
 A decision under a resident grant SHALL consume one action in the same transaction that records the decision.

@@ -556,9 +556,11 @@ async def run_model_step(
             response.usage.get("completion_tokens", 0),
         )
 
-    from machina.core.steering import apply_steering, pending_steering
+    from machina.core.steering import apply_steering, pending_remote_steering, pending_steering
 
-    if pending_steering(state.session_id) and response.content:
+    if response.content and (
+        pending_steering(state.session_id) or await pending_remote_steering(state.session_id)
+    ):
         await agent._append_assistant_content(
             state.session_id, response.content, state.pending_chunks
         )
