@@ -45,7 +45,7 @@ import secrets
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -283,23 +283,7 @@ class WorkspaceFiles:
         realpath checks stay as defense-in-depth; the security control is
         :meth:`_open_contained`, which never re-resolves the path by name.
         """
-        normalized = self.normalized_rel(rel)
-        resolved = self.resolve(normalized)
-        try:
-            st_path = os.lstat(resolved)
-        except FileNotFoundError as error:
-            raise WorkspaceError("missing", f"file not found: {rel}") from error
-        except OSError as error:
-            raise WorkspaceError("denied", f"path is not accessible: {rel}") from error
-        if stat.S_ISDIR(st_path.st_mode):
-            raise WorkspaceError("not-regular", "path is a directory, not a file")
-
-        fd = self._open_contained(normalized, resolved, display=rel)
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise WorkspaceError("not-regular", "path is not a regular file")
-            self._verify_fd(fd, resolved, display=rel)
+        with self._regular_file(rel) as (resolved, fd, st):
             if st.st_size > max_bytes:
                 raise WorkspaceError(
                     "too-large",
@@ -315,11 +299,6 @@ class WorkspaceFiles:
                 remaining -= len(chunk)
             data = b"".join(chunks)
             read_only = st.st_nlink > 1 or stat.S_IMODE(st.st_mode) & 0o222 == 0
-        finally:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
 
         if len(data) > max_bytes:
             raise WorkspaceError("too-large", f"file exceeds the {max_bytes}-byte read limit")
@@ -353,6 +332,36 @@ class WorkspaceFiles:
             read_only=read_only,
             size_bytes=len(data),
         )
+
+    def read_prefix(self, rel: str, *, max_bytes: int) -> bytes:
+        """Read at most a small prefix using the same containment as editor reads."""
+        if not 0 <= max_bytes <= MAX_READ_BYTES:
+            raise ValueError("prefix read limit is out of range")
+        with self._regular_file(rel) as (_, fd, _), os.fdopen(fd, "rb", closefd=False) as file:
+            return file.read(max_bytes)
+
+    @contextmanager
+    def _regular_file(self, rel: str) -> Iterator[tuple[Path, int, os.stat_result]]:
+        normalized = self.normalized_rel(rel)
+        resolved = self.resolve(normalized)
+        try:
+            st_path = os.lstat(resolved)
+        except FileNotFoundError as error:
+            raise WorkspaceError("missing", f"file not found: {rel}") from error
+        except OSError as error:
+            raise WorkspaceError("denied", f"path is not accessible: {rel}") from error
+        if stat.S_ISDIR(st_path.st_mode):
+            raise WorkspaceError("not-regular", "path is a directory, not a file")
+
+        fd = self._open_contained(normalized, resolved, display=rel)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise WorkspaceError("not-regular", "path is not a regular file")
+            self._verify_fd(fd, resolved, display=rel)
+            yield resolved, fd, st
+        finally:
+            _close_quietly(fd)
 
     # ─── descriptor-anchored containment (primary control) ──────────────────
     def _open_contained(self, normalized: str, resolved: Path, *, display: str) -> int:

@@ -37,6 +37,23 @@ def test_missing_agents_files_produce_no_prompt_section(tmp_path: Path) -> None:
     assert build_project_instruction_section(workspace=workspace, home=home) == ""
 
 
+def test_workspace_instruction_links_must_stay_inside_the_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    private = tmp_path / "private.txt"
+    private.write_text("A private operator note.", encoding="utf-8")
+    instruction = workspace / "AGENTS.md"
+    instruction.symlink_to(private)
+    assert load_project_instructions(workspace=workspace, home=tmp_path) == []
+
+    actual = workspace / "project-guidance.md"
+    actual.write_text("Run the focused checks.", encoding="utf-8")
+    instruction.unlink()
+    instruction.symlink_to(actual.name)
+    [loaded] = load_project_instructions(workspace=workspace, home=tmp_path)
+    assert loaded.text == "Run the focused checks."
+
+
 def test_project_instructions_redact_secret_looking_text(tmp_path: Path) -> None:
     home = tmp_path / "home"
     workspace = tmp_path / "repo"
@@ -69,7 +86,7 @@ def test_instruction_read_is_bounded_and_preserves_a_complete_utf8_prefix(
 ) -> None:
     workspace = tmp_path / "repo"
     workspace.mkdir()
-    path = workspace / "AGENTS.md"
+    path = tmp_path / "AGENTS.md"
     path.touch()
     complete_prefix = "x" * (MAX_PROJECT_INSTRUCTION_BYTES - 4) + "é"
     content = (complete_prefix + "🙂end").encode()

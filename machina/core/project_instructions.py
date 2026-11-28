@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from machina.workspace.files import WorkspaceFiles
+from machina.workspace.models import WorkspaceError
+
 MAX_PROJECT_INSTRUCTION_BYTES = 16_000
 MAX_PROJECT_INSTRUCTIONS_TOTAL_BYTES = 24_000
 
@@ -33,16 +36,21 @@ class ProjectInstruction:
     text: str
 
 
-def _read_instruction(path: Path, source: str, remaining: int) -> ProjectInstruction | None:
+def _read_instruction(
+    path: Path, source: str, remaining: int, *, workspace_files: WorkspaceFiles | None = None
+) -> ProjectInstruction | None:
     limit = min(MAX_PROJECT_INSTRUCTION_BYTES, remaining)
     if limit <= 0:
         return None
     try:
-        if not path.is_file():
-            return None
-        with path.open("rb") as file:
-            raw = file.read(limit + 1)
-    except OSError:
+        if workspace_files is not None:
+            raw = workspace_files.read_prefix("AGENTS.md", max_bytes=limit + 1)
+        else:
+            if not path.is_file():
+                return None
+            with path.open("rb") as file:
+                raw = file.read(limit + 1)
+    except (OSError, WorkspaceError):
         return None
     if not raw:
         return None
@@ -111,13 +119,14 @@ def load_project_instructions(
     remaining = MAX_PROJECT_INSTRUCTIONS_TOTAL_BYTES
     for path, source in candidates:
         try:
-            resolved = path.resolve()
-        except OSError:
+            files = WorkspaceFiles(root) if source == "workspace" else None
+            resolved = files.resolve(path.name) if files else path.resolve()
+        except (OSError, RuntimeError, WorkspaceError):
             continue
         if resolved in seen:
             continue
         seen.add(resolved)
-        instruction = _read_instruction(resolved, source, remaining)
+        instruction = _read_instruction(resolved, source, remaining, workspace_files=files)
         if instruction is None:
             continue
         loaded.append(instruction)
