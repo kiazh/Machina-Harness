@@ -4,6 +4,7 @@
 - [x] Expose worker status, results, and approvals to the notch.
 - [x] Verify background execution and Harness inline delegation compatibility.
 - [x] Verify the live model delegates an actual file write through its worker without switching provider.
+- [x] Keep finished worker transcripts available under the same resident family policy.
 - [ ] Exercise native message queuing with physical input.
 
 The disposable database tests verify resident-only tool selection, two

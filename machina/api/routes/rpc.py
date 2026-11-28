@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from machina.api.auth import require_rpc_auth
+from machina.api.auth import require_api_key, require_rpc_auth
 from machina.api.routes.models import RpcRequest
 from machina.api.routes.shared import _redact_value, _rpc_http_status
 from machina.gateway.errors import RpcError
@@ -23,6 +23,31 @@ from machina.resident.token import is_notch_token
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+_NOTCH_SESSION_READS = frozenset({"session.history", "approvals.list"})
+_NOTCH_RESIDENT_APPROVALS = frozenset({"resident.approval.list", "resident.approval.resolve"})
+
+
+async def _authorize_notch_session_read(req: RpcRequest, request: Request) -> None:
+    if req.method in _NOTCH_SESSION_READS:
+        from machina.resident.store import get_profile, is_owned_worker
+
+        profile = await get_profile()
+        target = req.params.get("sessionId")
+        if profile and profile.get("session_id") and isinstance(target, str):
+            owner = str(profile["session_id"])
+            if target == owner or (
+                req.method == "session.history" and await is_owned_worker(owner, target)
+            ):
+                return
+    # Sending both headers is supported, but the API credential must grant any
+    # access beyond resident RPCs and the resident session's read-only views.
+    if request.headers.get("authorization") or request.headers.get("x-api-key"):
+        await require_api_key(
+            request.headers.get("authorization"), request.headers.get("x-api-key")
+        )
+        return
+    raise HTTPException(403, "notch credentials are scoped to the resident")
 
 
 @router.post("/rpc", dependencies=[Depends(require_rpc_auth)])
@@ -47,9 +72,28 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
     try:
         notch = is_notch_token(request.headers.get("x-machina-notch"))
         if notch and req.method.startswith("resident."):
+            params = req.params
+            if req.method in _NOTCH_RESIDENT_APPROVALS:
+                from machina.resident.runtime import ensure_session
+                from machina.resident.store import is_owned_worker
+
+                gw.require_db()
+                _, session = await ensure_session()
+                session_id = str(session.id)
+                requested = params.get("sessionId", session_id)
+                if requested != session_id:
+                    if (
+                        req.method != "resident.approval.resolve"
+                        or not isinstance(requested, str)
+                        or not await is_owned_worker(session_id, requested)
+                    ):
+                        raise HTTPException(403, "notch credentials are scoped to the resident")
+                params = {**params, "sessionId": requested}
             with allow_notch_local():
-                result = await gw.call(req.method, req.params)
+                result = await gw.call(req.method, params)
         else:
+            if notch:
+                await _authorize_notch_session_read(req, request)
             result = await gw.call(req.method, req.params)
         # AH-002: REST context previews are redacted, so the generic RPC
         # bridge must apply the same policy — otherwise context.get
@@ -59,6 +103,8 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
     except RpcError as e:
         status = _rpc_http_status(e.code)
         raise HTTPException(status, e.message if status != 500 else "RPC dispatch failed") from None
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("RPC dispatch failed for method %s", req.method)
         raise HTTPException(500, "internal error") from None

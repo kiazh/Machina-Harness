@@ -333,12 +333,17 @@ class SessionManager:
             )
         await self._cache_invalidate(session_id)
 
-    async def archive(self, session_id: uuid.UUID) -> None:
+    async def archive(self, session_id: uuid.UUID, *, claim_token: str | None = None) -> None:
         """Archive a session."""
-        await db.execute(
-            "UPDATE sessions SET status = 'archived' WHERE id = $1",
-            session_id,
-        )
+        if claim_token is None:
+            await db.execute("UPDATE sessions SET status = 'archived' WHERE id = $1", session_id)
+        else:
+            await db.execute(
+                """UPDATE sessions SET status='archived'
+                   WHERE id=$1 AND claim_owner=$2 AND claim_expires_at > clock_timestamp()""",
+                session_id,
+                claim_token,
+            )
         await self._cache_invalidate(session_id)
 
     async def activate(self, session_id: uuid.UUID) -> None:

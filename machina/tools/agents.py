@@ -67,8 +67,8 @@ async def active_agent_scope() -> tuple[str, uuid.UUID]:
         "block and they run in parallel up to the configured concurrency limit; "
         "additional calls queue. "
         "Use list_agents with a task keyword only when the built-in roles do not fit. "
-        "The child session ID is a receipt for delegate_status. Completed worker chats are deleted; "
-        "start a new delegation for follow-up work."
+        "The child session ID is a receipt for delegate_status. Maki keeps its completed "
+        "worker chats for inspection. Ordinary Harness turns can start a new delegation for follow-up work."
     ),
     parameters={
         "type": "object",

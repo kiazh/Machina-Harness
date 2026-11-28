@@ -156,3 +156,55 @@ async def test_queued_worker_leaves_a_single_acknowledgement_step(coordinator):
         assert "handed that to a worker" in result.response.content
     else:
         assert result.response.tool_calls == [{"id": "poll"}]
+
+
+@pytest.mark.asyncio
+async def test_worker_archive_requires_the_current_turn_owner(disposable_postgres, monkeypatch):
+    from machina.core.session import session_manager
+
+    monkeypatch.setattr("machina.core.session.db", disposable_postgres)
+    worker = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id,claim_owner,claim_kind,claim_expires_at) "
+        "VALUES ('coder','owner','turn',now()+interval '1 minute') RETURNING id"
+    )
+    await session_manager.archive(worker, claim_token="another-owner")
+    assert (await session_manager.get_fresh(worker)).status == "active"
+    await session_manager.archive(worker, claim_token="owner")
+    assert (await session_manager.get_fresh(worker)).status == "archived"
+
+
+@pytest.mark.asyncio
+async def test_notch_worker_history_scope_includes_only_its_own_archived_worker(
+    disposable_postgres, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from machina.api.routes.models import RpcRequest
+    from machina.api.routes.rpc import _authorize_notch_session_read
+    from machina.resident import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    parent, unrelated = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(parent))
+    worker = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id,parent_session_id,status) VALUES ('coder',$1,'archived') RETURNING id",
+        parent,
+    )
+    await disposable_postgres.execute(
+        "INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status) "
+        "VALUES ($1,$2,'harness','coder','Check work','complete')",
+        parent,
+        worker,
+    )
+    request = SimpleNamespace(headers={})
+    grantee = RpcRequest(method="session.history", params={"sessionId": str(worker)})
+    await _authorize_notch_session_read(grantee, request)
+    other_session = RpcRequest(method="session.history", params={"sessionId": str(unrelated)})
+    with pytest.raises(HTTPException) as denied:
+        await _authorize_notch_session_read(other_session, request)
+    assert denied.value.status_code == 403

@@ -687,6 +687,14 @@ struct NotchView: View {
             quickActions
             goalCard
             handoffCards
+            ForEach(model.status?.workers ?? []) { worker in
+                if let sessionID = worker.sessionId {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(worker.task)
+                        WorkerTranscriptButton(sessionID: sessionID)
+                    }
+                }
+            }
             approvalsSection
             screenContextCard
             activityCard

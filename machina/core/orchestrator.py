@@ -771,7 +771,12 @@ class Orchestrator:
                     async def retire_claim() -> None:
                         deleted = False
                         try:
-                            if delete_child or (message_id is None and created_child):
+                            if delete_child and resident_route is not None:
+                                try:
+                                    await session_manager.archive(child.id, claim_token=token)
+                                except Exception as error:
+                                    record_failure("resident.worker.archive", error)
+                            elif delete_child or (message_id is None and created_child):
                                 deleted = await self._delete_finished_child(
                                     child.id, parent_session_id, token
                                 )

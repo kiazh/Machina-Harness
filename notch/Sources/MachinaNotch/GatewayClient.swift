@@ -143,6 +143,7 @@ struct ResidentBatch: Decodable, Identifiable {
 }
 
 struct ResidentHistoryEntry: Decodable {
+    let id: String
     let role: String
     let content: String
 }
@@ -169,6 +170,7 @@ struct ResidentStatus: Decodable {
 
 struct ResidentWorker: Decodable, Identifiable {
     let id: String
+    let sessionId: String?
     let agent: String
     let task: String
     let status: String
