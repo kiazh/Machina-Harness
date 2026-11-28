@@ -372,3 +372,74 @@ async def test_desktop_observation_requires_review_and_is_consumed_once(worker_s
     assert await database.fetchval(
         "SELECT observation FROM resident_desktop_actions WHERE id=$1", revoked
     ) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["claim", "attach", "read"])
+async def test_desktop_action_expiry_is_rechecked_after_lock_wait(worker_session, boundary):
+    from machina.resident import desktop
+
+    database, worker = worker_session
+    await database.execute(
+        """INSERT INTO permission_approvals
+           (request_id,session_id,agent_id,principal,operation,target,digest,status)
+           VALUES ('expiry-lock',$1,'harness','notch','tool.resident_desktop_run','','digest','claimed')""",
+        worker,
+    )
+    action = await desktop.enqueue(
+        worker,
+        "worker-owner",
+        "expiry-lock",
+        "digest",
+        "com.example.fixture",
+        "Read the fixture window",
+        [{"action": "read"}],
+    )
+    assert action is not None
+    if boundary == "claim":
+        cutoff = await database.fetchval(
+            "UPDATE resident_desktop_actions SET expires_at=clock_timestamp()+interval '2 seconds' "
+            "WHERE id=$1 RETURNING expires_at",
+            action,
+        )
+        operation = desktop.claim(action)
+    else:
+        token = await desktop.claim(action)
+        assert token
+        if boundary == "read":
+            assert await desktop.finish(action, token, "pressed", 1, "Fixture observation")
+        cutoff = await database.fetchval(
+            "UPDATE sessions SET claim_expires_at=clock_timestamp()+interval '2 seconds' "
+            "WHERE id=$1 RETURNING claim_expires_at",
+            worker,
+        )
+        operation = (
+            desktop.take_observation(action)
+            if boundary == "read"
+            else desktop.finish(action, token, "pressed", 1, "Fixture observation")
+        )
+    task = None
+    try:
+        async with database.acquire() as blocker, blocker.transaction():
+            await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", worker)
+            async with database.acquire() as waiting_connection:
+                waiting_pid = await waiting_connection.fetchval("SELECT pg_backend_pid()")
+            task = asyncio.create_task(operation)
+            async with asyncio.timeout(3):
+                while not await blocker.fetchval(
+                    "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", waiting_pid
+                ):
+                    assert not task.done(), "Desktop operation did not wait for the session row"
+                    await asyncio.sleep(0.01)
+            await blocker.execute("SELECT pg_sleep_until($1::timestamptz)", cutoff)
+        assert not await task
+        assert (
+            await database.fetchval(
+                "SELECT observation FROM resident_desktop_actions WHERE id=$1", action
+            )
+            is None
+        )
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

@@ -71,6 +71,19 @@ _OWNED_ACTION = (
           AND q.expires_at > clock_timestamp() """
 )
 
+_OWNED_AFTER_LOCK = (
+    """
+    WITH owned AS MATERIALIZED (
+        SELECT q.claim_token, q.expires_at, s.claim_expires_at
+    """
+    + _OWNED_ACTION
+    + """
+        FOR UPDATE OF q FOR SHARE OF s,p,m,a
+    )
+    SELECT 1 FROM owned WHERE LEAST(expires_at, claim_expires_at) > clock_timestamp()
+    """
+)
+
 
 def action_spec(args: dict) -> dict:
     bundle, label = args.get("bundle"), args.get("label")
@@ -179,13 +192,17 @@ async def enqueue(
 
     return await db.fetchval(
         """
-        INSERT INTO resident_desktop_actions (approval_id,worker_id,turn_owner,bundle,label,steps)
-        SELECT a.request_id,s.id,s.claim_owner,$5,$6,$7::jsonb FROM sessions s
+        WITH eligible AS MATERIALIZED (
+            SELECT a.request_id,s.id,s.claim_owner,s.claim_expires_at FROM sessions s
         """
         + _WORKER
         + """
-          AND s.id=$1 AND s.claim_owner=$2 AND a.request_id=$3 AND a.digest=$4 AND a.operation=$8
-        LIMIT 1 FOR SHARE OF s,p,m,a
+            AND s.id=$1 AND s.claim_owner=$2 AND a.request_id=$3 AND a.digest=$4 AND a.operation=$8
+            LIMIT 1 FOR SHARE OF s,p,m,a
+        )
+        INSERT INTO resident_desktop_actions (approval_id,worker_id,turn_owner,bundle,label,steps)
+        SELECT request_id,id,claim_owner,$5,$6,$7::jsonb FROM eligible
+        WHERE claim_expires_at > clock_timestamp()
         ON CONFLICT (approval_id) DO NOTHING RETURNING id
         """,
         worker,
@@ -224,11 +241,13 @@ async def claim(action: uuid.UUID) -> uuid.UUID | None:
     from machina.db.connection import db
 
     return await db.fetchval(
-        "WITH eligible AS (SELECT q.id "
+        "WITH eligible AS MATERIALIZED (SELECT q.id,q.expires_at,s.claim_expires_at "
         + _PENDING
         + " AND q.id=$1 LIMIT 1 FOR UPDATE OF q FOR SHARE OF s,p,m,a) "
         "UPDATE resident_desktop_actions q SET claim_token=gen_random_uuid() "
-        "FROM eligible WHERE q.id=eligible.id RETURNING q.claim_token",
+        "FROM eligible WHERE q.id=eligible.id "
+        "AND LEAST(eligible.expires_at,eligible.claim_expires_at) > clock_timestamp() "
+        "RETURNING q.claim_token",
         action,
     )
 
@@ -257,9 +276,9 @@ async def finish(
               AND ($5::text IS NULL OR (
                   $3='pressed'
                   AND steps @> '[{"action":"read"}]'::jsonb AND $4=jsonb_array_length(steps)
-                  AND EXISTS (SELECT 1 """
-            + _OWNED_ACTION
-            + """ AND q.claim_token=$2 FOR SHARE OF s,p,m,a)
+                  AND EXISTS ("""
+            + _OWNED_AFTER_LOCK
+            + """ AND claim_token=$2)
               )) RETURNING TRUE""",
             action,
             token,
@@ -275,9 +294,9 @@ async def take_observation(action: uuid.UUID) -> str | None:
 
     return await db.fetchval(
         """WITH receipt AS (
-            SELECT id, CASE WHEN EXISTS (SELECT 1 """
-        + _OWNED_ACTION
-        + """ FOR SHARE OF s,p,m,a) THEN observation END AS observation
+            SELECT id, CASE WHEN EXISTS ("""
+        + _OWNED_AFTER_LOCK
+        + """) THEN observation END AS observation
             FROM resident_desktop_actions WHERE id=$1 AND observation IS NOT NULL FOR UPDATE
         ) UPDATE resident_desktop_actions item SET observation=NULL FROM receipt
         WHERE item.id=receipt.id
