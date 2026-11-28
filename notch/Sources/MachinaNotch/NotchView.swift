@@ -1086,6 +1086,12 @@ struct NotchView: View {
                     .font(.system(size: 10, design: .rounded))
                     .foregroundStyle(Color.orange.opacity(0.9))
                     .lineLimit(2)
+                if voice.hasDeniedPermission {
+                    Button("Open macOS Settings", action: voice.openPermissionSettings)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(Ink.accent)
+                }
             }
             HStack(spacing: 8) {
                 TextField("Ask Maki or queue a task…", text: $model.draft)

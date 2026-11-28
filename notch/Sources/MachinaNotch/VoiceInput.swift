@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import OSLog
@@ -45,6 +46,20 @@ final class VoiceInput: ObservableObject {
     private var recognitionID = UUID()
 
     var isStarting: Bool { startupID != nil }
+    var hasDeniedPermission: Bool { deniedPermissionPane != nil }
+
+    private var deniedPermissionPane: String? {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .denied { return "Privacy_Microphone" }
+        if SFSpeechRecognizer.authorizationStatus() == .denied { return "Privacy_SpeechRecognition" }
+        return nil
+    }
+
+    func openPermissionSettings() {
+        guard let pane = deniedPermissionPane,
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
 
     func start() {
         guard !isRecording, !isStarting, !isFinalizing else { return }
