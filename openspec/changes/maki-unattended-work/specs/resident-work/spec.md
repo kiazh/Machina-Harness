@@ -32,3 +32,9 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 
 - **WHEN** the personal workspace contains bytes that differ from a recorded revision
 - **THEN** Maki withholds those bytes from its autonomous prompt and marks the prior artifact unavailable
+
+#### Scenario: Maki has several active interests
+
+- **WHEN** a personal cycle selects a bounded set from more than three active projects
+- **THEN** it keeps two projects ranked by engagement and recency and rotates the third among the others
+- **AND** the rotation uses durable cycle history and continues after a restart

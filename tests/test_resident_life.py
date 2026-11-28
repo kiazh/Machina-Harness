@@ -207,6 +207,34 @@ async def test_invalid_personal_proposal_does_not_consume_artifact_storage(
 
 
 @pytest.mark.asyncio
+async def test_personal_cycles_rotate_the_optional_project_across_restarts(
+    living_resident, monkeypatch
+):
+    database, session, replies, calls = living_resident
+    now = life._clock()
+    for offset in range(4):
+        await database.execute(
+            """INSERT INTO resident_life_projects(id,profile_key,title,interest,updated_at)
+               VALUES (gen_random_uuid(),'default',$1,'Patterns',$2)""",
+            f"Project {offset + 1}",
+            now - timedelta(days=offset),
+        )
+    replies.extend([{"action": "rest"}, {"action": "rest"}])
+    assert await life.cycle(session)
+    monkeypatch.setattr(life, "_clock", lambda: now + timedelta(days=1))
+    # A fresh cycle uses persisted history to find its place in the rotation.
+    assert await life.cycle(session)
+    candidates = [
+        [row["title"] for row in json.loads(messages[1]["content"])["earlierProjects"]]
+        for messages, _ in calls
+    ]
+    assert candidates == [
+        ["Project 1", "Project 2", "Project 3"],
+        ["Project 1", "Project 2", "Project 4"],
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("authority_loss", ["grant_revoked", "claim_replaced"])
 async def test_authority_loss_during_provider_call_cannot_publish(
     living_resident, monkeypatch, authority_loss

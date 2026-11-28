@@ -211,7 +211,7 @@ async def due(now: datetime) -> bool:
     )
 
 
-async def projects() -> list[dict[str, Any]]:
+async def projects(*, limit: int = 8) -> list[dict[str, Any]]:
     rows = await db.fetch(
         """
         SELECT p.id::text, p.title, p.interest, p.status, p.updated_at, p.next_question,
@@ -226,11 +226,21 @@ async def projects() -> list[dict[str, Any]]:
         WHERE p.profile_key=$1 ORDER BY (p.status='active') DESC,
             COALESCE(latest.engagements,0) /
                 (1 + greatest(0, extract(epoch FROM now()-p.updated_at))/604800) DESC,
-            p.updated_at DESC LIMIT 8
+            p.updated_at DESC, p.id LIMIT $2
         """,
         PROFILE,
+        limit,
     )
     return [dict(row) for row in rows]
+
+
+async def _cycle_projects() -> list[dict[str, Any]]:
+    ranked = await projects(limit=MAX_PROJECTS)
+    alternatives = [project for project in ranked[2:] if project["status"] == "active"]
+    if len(alternatives) < 2:
+        return ranked[:3]
+    runs = await db.fetchval("SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE)
+    return [*ranked[:2], alternatives[runs % len(alternatives)]]
 
 
 async def set_project_status(project_id: str, status: str) -> bool:
@@ -779,7 +789,7 @@ async def cycle(
     provider_name, model = resolve_provider_model(
         session, default_provider=default_provider, default_model=default_model
     )
-    displayed = (await projects())[:3]
+    displayed = await _cycle_projects()
     verified_work = await asyncio.to_thread(_verified_previous_work, displayed)
     messages = _messages(displayed, verified_work)
     # UTF-8 bytes conservatively bound ordinary text tokens. Include message
