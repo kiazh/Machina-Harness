@@ -8,6 +8,7 @@ from machina.core.turns import owns_claim
 from machina.gateway.features.resident import resident_kill
 from machina.permissions.broker import ApprovalDenied, PermissionBroker
 from machina.permissions.policy import build_request
+from machina.permissions.store import live_execution_claim
 from machina.resident import desktop, store
 
 
@@ -31,6 +32,7 @@ async def test_emergency_stop_fences_only_maki_descendants(disposable_postgres, 
         """INSERT INTO permission_approvals
                (request_id,session_id,agent_id,principal,operation,target,digest,status)
            VALUES ('maki-preview',$1,'harness','tui','process.exec','','digest','approved'),
+                  ('maki-claimed',$1,'harness','tui','process.exec','','digest','claimed'),
                   ('harness-preview',$2,'harness','tui','process.exec','','digest','approved')""",
         child,
         ordinary,
@@ -45,6 +47,7 @@ async def test_emergency_stop_fences_only_maki_descendants(disposable_postgres, 
     decisions = await database.fetch("SELECT request_id,status FROM permission_approvals")
     assert {row["request_id"]: row["status"] for row in decisions} == {
         "maki-preview": "cancelled",
+        "maki-claimed": "claimed",
         "harness-preview": "approved",
     }
 
@@ -57,6 +60,8 @@ async def test_emergency_stop_fences_only_maki_descendants(disposable_postgres, 
             session_id=str(child),
             mode="ask",
         )
+        req.digest = "digest"
+        assert not await live_execution_claim("maki-claimed", req)
         with pytest.raises(ApprovalDenied, match="no longer owns"):
             await PermissionBroker().guard(req)
     finally:

@@ -731,11 +731,15 @@ async def claim_execution(
 
 async def live_execution_claim(request_id: str, req: Any) -> bool:
     """Check a claim and any delegated approval that is still in force."""
+    from machina.resident.desktop import worker_turn
+
+    worker = worker_turn.get()
     db = await _db()
     if db is None:
         record = _mem.approvals.get(request_id) or {}
         return (
-            not record.get("durable")
+            worker is None
+            and not record.get("durable")
             and record.get("status") == "claimed"
             and record.get("session_id") == req.session_id
             and record.get("agent_id") == req.agent_id
@@ -746,6 +750,10 @@ async def live_execution_claim(request_id: str, req: Any) -> bool:
             """SELECT TRUE FROM permission_approvals p
                WHERE p.request_id=$1 AND p.status='claimed' AND p.digest=$2
                  AND p.session_id=$3 AND p.agent_id=$4
+                 AND ($5::uuid IS NULL OR EXISTS (
+                     SELECT 1 FROM sessions s WHERE s.id=$5 AND s.claim_owner=$6
+                       AND s.claim_kind='turn' AND s.claim_expires_at>clock_timestamp()
+                 ))
                  AND NOT EXISTS (
                      SELECT 1 FROM resident_actions a LEFT JOIN resident_grants g ON g.id=a.grant_id
                      WHERE a.approval_id=p.request_id AND a.session_id=p.session_id
@@ -764,6 +772,8 @@ async def live_execution_claim(request_id: str, req: Any) -> bool:
             req.digest,
             uuid.UUID(req.session_id),
             req.agent_id,
+            worker[0] if worker else None,
+            worker[1] if worker else None,
         )
     )
 
