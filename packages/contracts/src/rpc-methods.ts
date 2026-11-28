@@ -134,6 +134,8 @@ export const RPC_METHODS = [
   "resident.batch.list",
   "resident.batch.status",
   "resident.context",
+  "resident.desktop.claim",
+  "resident.desktop.finish",
   "resident.events",
   "resident.goal.create",
   "resident.goal.list",

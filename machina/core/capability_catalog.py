@@ -105,6 +105,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "resident": (
         "resident_remember",
+        "resident_desktop_press",
         "resident_pending_approvals",
         "resident_project_inspect",
         "resident_project_direct",
@@ -234,8 +235,7 @@ def capability_index(*, offered: set[str] | None = None) -> str:
         f"Vocabularies: {vocab}.\n"
         f"Offered to this agent now: {offered_text}.\n"
         "Only offered tools are callable now; never claim or attempt an unoffered one. "
-        "Every built-in tool exists in the harness; harness_catalog returns effects and "
-        "descriptions. Human surfaces: /help and `machina --help`."
+        "Use harness_catalog for tool effects and descriptions. Help: /help and `machina --help`."
     )
 
 

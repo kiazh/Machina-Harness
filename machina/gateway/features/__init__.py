@@ -198,6 +198,10 @@ from machina.gateway.features.resident import (
     resident_prompt,
     resident_status,
 )
+from machina.gateway.features.resident_desktop import (
+    resident_desktop_claim,
+    resident_desktop_finish,
+)
 from machina.gateway.features.routing import model_inventory, model_route
 from machina.gateway.features.runtime import runtime_capabilities
 from machina.gateway.features.secrets import secrets_clear, secrets_list, secrets_set
@@ -378,6 +382,8 @@ METHODS: dict[str, Handler] = {
     "learning.revert": learning_revert,
     "usage.report": usage_report,
     "resident.status": resident_status,
+    "resident.desktop.claim": resident_desktop_claim,
+    "resident.desktop.finish": resident_desktop_finish,
     "resident.start": resident_start,
     "resident.stop": resident_stop,
     "resident.goal.create": resident_goal_create,

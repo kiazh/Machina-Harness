@@ -385,3 +385,56 @@ async def resident_batch_status(batch_id: str) -> str:
     if batch is None:
         return "unknown batch"
     return f"{batch['id']}  {batch['status']}  {batch['done']}/{batch['total']}  {batch['goal']}"
+
+
+@registry.register(
+    description="Ask to press one named, currently focused control in the exact foreground macOS app. Requires a local Maki worker and the operator's review.",
+    effects=("desktop",),
+)
+async def resident_desktop_press(bundle: str, label: str) -> str:
+    from machina.observability.instrumentation import log_event
+    from machina.permissions.broker import get_execution_context
+    from machina.permissions.policy import build_request
+    from machina.resident import desktop
+    from machina.tools.agents import active_agent_scope
+
+    agent, session = await active_agent_scope()
+    scope = desktop.worker_turn.get()
+    execution = get_execution_context() or {}
+    approval = execution.get("approval_id")
+    if scope is None or scope[0] != session or execution.get("session_id") != str(session) or not approval:
+        raise ToolError("This press requires an approved local Maki worker")
+    approved = build_request(
+        **desktop.action_spec({"bundle": bundle, "label": label}),
+        tool="resident_desktop_press",
+        agent_id=agent,
+        session_id=str(session),
+        workspace=execution["workspace_root"],
+        mode=execution["mode"],
+        backend=execution["backend"],
+    )
+    if approved.digest != execution.get("digest"):
+        raise ToolError("The requested desktop action changed after approval")
+    action = await desktop.enqueue(session, scope[1], approval, approved.digest, bundle, label)
+    if action is None:
+        raise ToolError("The approval is already used or the worker is no longer authorized")
+    log_event("resident.desktop.queued", receipt=str(action), session_id=str(session))
+    try:
+        async with asyncio.timeout(41):
+            while True:
+                await asyncio.sleep(0.5)
+                if result := await desktop.outcome(action):
+                    break
+    except TimeoutError:
+        result = "cancelled" if await desktop.cancel(action) else await desktop.outcome(action) or "unknown"
+    except asyncio.CancelledError:
+        await desktop.cancel(action)
+        raise
+    log_event("resident.desktop.finished", receipt=str(action), outcome=result)
+    return {
+        "pressed": "macOS accepted one press of the requested control. Verify any resulting change separately.",
+        "changed": "The focused control changed before the press. No action was attempted.",
+        "permission": "Approve Accessibility for Machina Notch in macOS System Settings, then try again.",
+        "unknown": "The app did not confirm the press. Check what happened before asking again.",
+        "cancelled": "The request expired without a press. Keep the requested control focused after approval and try again.",
+    }[result]

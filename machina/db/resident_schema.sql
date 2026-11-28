@@ -208,3 +208,18 @@ CREATE TABLE IF NOT EXISTS resident_project_handoffs (
 );
 CREATE INDEX IF NOT EXISTS idx_resident_project_handoffs_due
     ON resident_project_handoffs(resident_session_id, next_check_at) WHERE status = 'active';
+
+-- One-shot relay from a live worker to the authenticated native client.
+CREATE TABLE IF NOT EXISTS resident_desktop_actions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    approval_id TEXT NOT NULL UNIQUE REFERENCES permission_approvals(request_id) ON DELETE CASCADE,
+    worker_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn_owner TEXT NOT NULL,
+    bundle TEXT NOT NULL,
+    label TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp() + interval '40 seconds',
+    claim_token UUID,
+    outcome TEXT CHECK (outcome IN ('pressed', 'changed', 'permission', 'unknown', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS idx_resident_desktop_pending
+    ON resident_desktop_actions(expires_at) WHERE claim_token IS NULL AND outcome IS NULL;

@@ -20,6 +20,7 @@ from machina.gateway.features._common import (
     _require_local_transport,
     _str,
 )
+from machina.gateway.local_transport import notch_local
 from machina.observability.diagnostics import record_failure
 from machina.resident import runtime as resident_runtime
 from machina.resident import store as resident_store
@@ -44,7 +45,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     gw.require_db()
     payload = await resident_runtime.profile_status()
     from machina.db.connection import db
-    from machina.resident import life, project_handoffs
+    from machina.resident import desktop, life, project_handoffs
 
     if db.connected:
         from machina.core.agent_factory import resolve_provider_model
@@ -58,6 +59,8 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         )
         payload.update(provider=provider, model=model)
         payload["life"] = await life.status()
+        if notch_local():
+            payload["desktopActions"] = await desktop.pending()
         payload["turnRunning"] = await turn_active(uuid.UUID(payload["sessionId"]))
         payload["workers"] = await resident_store.worker_history(payload["sessionId"])
         payload["handoffs"] = await project_handoffs.recent(uuid.UUID(payload["sessionId"]))

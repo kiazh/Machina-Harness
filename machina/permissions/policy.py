@@ -1014,6 +1014,8 @@ def _has_full_grant(grants: list[dict], req: ActionRequest) -> bool:
 def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     """Policy decision without side effects. Grants checked by digest/scope."""
     grants = grants or []
+    if req.operation == "tool.resident_desktop_press":
+        return Decision("pending", "review this exact desktop control", req)
     # FM3-F7: containment is judged against the REQUEST-BOUND workspace root
     # (the same root normalize_request resolved targets against), never the
     # live global setting, which may have changed since the request was built.

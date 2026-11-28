@@ -213,6 +213,9 @@ final class NotchModel: ObservableObject {
                 let wasFirstLoad = !self.hasLoadedApprovals
 
                 self.status = status
+                if let requests = status.desktopActions, !requests.isEmpty {
+                    await DesktopPressRequest.deliver(requests, using: gateway)
+                }
                 if self.activityNoticesEnabled != self.activityNotices.enabled {
                     self.activityNoticesEnabled = self.activityNotices.enabled
                 }

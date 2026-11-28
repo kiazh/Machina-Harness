@@ -162,6 +162,14 @@ class PermissionBroker:
     async def guard(self, req: ActionRequest) -> ActionRequest:
         """Evaluate *req*; allow, await human approval, or raise."""
         req.turn_id = req.turn_id or _turn.get()
+        if req.operation == "tool.resident_desktop_press":
+            import sys
+
+            from machina.resident.desktop import worker_turn
+
+            owner = worker_turn.get()
+            if sys.platform != "darwin" or owner is None or str(owner[0]) != req.session_id:
+                raise ApprovalDenied("This desktop action requires a local Maki worker on macOS")
         log_event(
             "permissions.propose",
             operation=req.operation,

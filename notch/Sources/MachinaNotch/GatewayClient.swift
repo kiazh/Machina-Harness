@@ -78,6 +78,16 @@ struct ResidentApproval: Decodable, Identifiable {
     var proposal: ApprovalProposal? = nil
     var display: String? = nil
 
+    struct DesktopTarget: Decodable {
+        let app: String
+        let press: String
+    }
+
+    var desktopTarget: DesktopTarget? {
+        guard operation == "tool.resident_desktop_press", let data = previewText?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(DesktopTarget.self, from: data)
+    }
+
     /// Best available unified diff for the compact review area.
     var diffText: String? {
         let value = (fileDiff ?? file_diff)?.diff ?? ""
@@ -156,6 +166,12 @@ private struct ResidentPromptResult: Decodable {
     let turnId: String
 }
 
+struct DesktopPressRequest: Decodable {
+    let id: String
+    let bundle: String
+    let label: String
+}
+
 struct ResidentStatus: Decodable {
     let profile: ResidentProfile
     let sessionId: String
@@ -164,6 +180,7 @@ struct ResidentStatus: Decodable {
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
     var handoffs: [ResidentHandoff]? = nil
+    var desktopActions: [DesktopPressRequest]? = nil
     var workers: [ResidentWorker]? = nil
     var life: ResidentLife? = nil
 }
@@ -299,6 +316,19 @@ struct GatewayClient {
         }
         guard let result = envelope.result else { throw GatewayError.invalidResponse }
         return result
+    }
+
+    func claimDesktopPress(_ id: String) async throws -> String? {
+        struct Payload: Decodable { let token: String? }
+        let result: Payload = try await call("resident.desktop.claim", params: ["id": id])
+        return result.token
+    }
+
+    func finishDesktopPress(_ id: String, token: String, outcome: String) async throws {
+        struct Payload: Decodable { let accepted: Bool }
+        let _: Payload = try await call("resident.desktop.finish", params: [
+            "id": id, "token": token, "outcome": outcome,
+        ])
     }
 
     func status() async throws -> ResidentStatus {

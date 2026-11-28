@@ -1,0 +1,43 @@
+import AppKit
+import OSLog
+
+extension DesktopPressRequest {
+    @MainActor
+    static func deliver(_ requests: [Self], using gateway: GatewayClient) async {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let bundle = app.bundleIdentifier else { return }
+        let candidates = requests.filter { $0.bundle == bundle }
+        guard !candidates.isEmpty else { return }
+        let canPress = FocusedControl.isAuthorized
+        let current = canPress ? try? FocusedControl.capture(in: app) : nil
+        guard let request = candidates.first(where: { !canPress || $0.label == current?.label }) else { return }
+
+        let logger = Logger(subsystem: "com.machina.notch", category: "DesktopControl")
+        let started = ProcessInfo.processInfo.systemUptime
+        do {
+            guard let token = try await gateway.claimDesktopPress(request.id) else { return }
+            let outcome: String
+            if !FocusedControl.isAuthorized {
+                outcome = "permission"
+            } else if ProcessInfo.processInfo.systemUptime - started >= 2 {
+                outcome = "changed"
+            } else {
+                do {
+                    guard let current else { throw FocusedControl.ControlError.changed }
+                    try current.press(whileFrontmost: true)
+                    outcome = "pressed"
+                } catch FocusedControl.ControlError.changed {
+                    outcome = "changed"
+                } catch FocusedControl.ControlError.permissionRequired {
+                    outcome = "permission"
+                } catch {
+                    outcome = "unknown"
+                }
+            }
+            try await gateway.finishDesktopPress(request.id, token: token, outcome: outcome)
+            logger.info("Desktop receipt \(request.id, privacy: .public) outcome \(outcome, privacy: .public)")
+        } catch {
+            logger.warning("Desktop receipt \(request.id, privacy: .public) did not complete")
+        }
+    }
+}

@@ -930,6 +930,12 @@ struct NotchView: View {
                 .accessibilityLabel("Look at screen")
                 .help("Capture the screen and ask Maki what it sees")
             }
+            if !FocusedControl.isAuthorized {
+                Button("Allow desktop control in System Settings") {
+                    FocusedControl.requestPermission()
+                }
+                .buttonStyle(PillButton(tint: .white.opacity(0.1)))
+            }
         }
         .padding(11)
         .background(cardSurface)
@@ -1854,10 +1860,10 @@ private struct ApprovalCard: View {
                 Image(systemName: "hand.raised.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(amber)
-                Text("Allow \(pending.tool)?")
+                Text(approval.desktopTarget == nil ? "Allow \(pending.tool)?" : "Press a control in another app?")
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(Ink.primary)
-                if !pending.summary.isEmpty {
+                if approval.desktopTarget == nil, !pending.summary.isEmpty {
                     Text(pending.summary)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(Ink.secondary)
@@ -1871,6 +1877,22 @@ private struct ApprovalCard: View {
                         .foregroundStyle(Ink.tertiary)
                         .fixedSize()
                 }
+            }
+
+            if let target = approval.desktopTarget {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: target.press)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Ink.primary)
+                    Text(verbatim: target.app)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Ink.secondary)
+                    Text("After allowing, return to this app and focus that control.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Ink.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             }
 
             if !pending.diff.isEmpty {

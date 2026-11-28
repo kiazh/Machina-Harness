@@ -1,0 +1,178 @@
+"""The desktop bridge uses durable exact-request approval and a fenced worker."""
+
+import asyncio
+import sys
+import uuid
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+
+from machina.permissions.policy import build_request, decide
+
+
+def test_focused_press_still_requires_review_in_full_mode():
+    from machina.resident.desktop import action_spec
+
+    request = build_request(
+        **action_spec({"bundle": "com.example.fixture", "label": "Start timer"}),
+        tool="resident_desktop_press",
+        mode="full",
+    )
+    assert decide(request).verdict == "pending"
+    assert "Start timer" in request.content_preview
+
+
+@pytest_asyncio.fixture
+async def worker_session(disposable_postgres, monkeypatch):
+    from machina.db import connection
+    from machina.tools import agents
+
+    database = disposable_postgres
+    monkeypatch.setattr(connection, "db", database)
+    monkeypatch.setattr(agents, "db", database)
+    parent = await database.fetchval(
+        "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
+    )
+    worker = await database.fetchval(
+        """INSERT INTO sessions(agent_id,parent_session_id,claim_owner,claim_kind,claim_expires_at)
+           VALUES ('harness',$1,'worker-owner','turn',now()+interval '1 minute') RETURNING id""",
+        parent,
+    )
+    await database.execute(
+        "INSERT INTO resident_profile(profile_key,session_id) VALUES ('default',$1)", parent
+    )
+    await database.execute(
+        """INSERT INTO agent_messages(session_id,child_session_id,from_agent,to_agent,status,task)
+           VALUES ($1,$2,'harness','harness','running','Press the named control')""",
+        parent,
+        worker,
+    )
+
+    return database, worker
+
+
+@pytest.mark.asyncio
+async def test_only_one_notch_can_claim_the_live_worker_action(worker_session):
+    from machina.resident import desktop
+
+    database, worker = worker_session
+
+    async def enqueue(approval, owner="worker-owner"):
+        await database.execute(
+            """INSERT INTO permission_approvals(request_id,session_id,agent_id,principal,operation,target,digest,status)
+               VALUES ($1,$2,'harness','notch','tool.resident_desktop_press','','digest','claimed')""",
+            approval,
+            worker,
+        )
+        return await desktop.enqueue(
+            worker, owner, approval, "digest", "com.example.fixture", "Start timer"
+        )
+
+    assert await enqueue("invalid-owner", "old-owner") is None
+    action = await enqueue("approved")
+    assert (await desktop.pending())[0]["id"] == str(action)
+    first, second = await asyncio.gather(desktop.claim(action), desktop.claim(action))
+    assert (first or second) and not (first and second)
+    token = first or second
+    assert not await desktop.finish(action, uuid.uuid4(), "pressed")
+    assert await desktop.finish(action, token, "pressed")
+    assert not await desktop.finish(action, token, "pressed")
+    assert await desktop.outcome(action) == "pressed"
+
+    paused = await enqueue("paused")
+    await database.execute("UPDATE resident_profile SET paused=true")
+    assert await desktop.claim(paused) is None
+    await database.execute("UPDATE resident_profile SET paused=false")
+    cancelled = await enqueue("cancelled")
+    await desktop.cancel(cancelled)
+    assert await desktop.claim(cancelled) is None
+    expired = await enqueue("expired")
+    await database.execute(
+        "UPDATE resident_desktop_actions SET expires_at=now() WHERE id=$1", expired
+    )
+    assert await desktop.claim(expired) is None
+    revoked = await enqueue("revoked")
+    await database.execute(
+        "UPDATE permission_approvals SET status='cancelled' WHERE request_id='revoked'"
+    )
+    assert await desktop.claim(revoked) is None
+    changed_owner = await enqueue("changed-owner")
+    await database.execute("UPDATE sessions SET claim_owner='another-turn' WHERE id=$1", worker)
+    assert await desktop.claim(changed_owner) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires the macOS worker policy")
+@pytest.mark.asyncio
+async def test_reviewed_worker_tool_round_trips_through_local_rpc(worker_session, monkeypatch):
+    from fastapi import HTTPException
+
+    from machina.api.routes import rpc
+    from machina.api.routes.models import RpcRequest
+    from machina.gateway.features import METHODS
+    from machina.permissions import store
+    from machina.permissions.broker import PermissionBroker, set_approval_handler
+    from machina.resident import desktop
+    from machina.tools import agents
+    from machina.tools.resident import resident_desktop_press
+
+    _, worker = worker_session
+    agent_token = agents.current_agent_id.set("harness")
+    session_token = agents.current_session_id.set(worker)
+    owner_token = desktop.worker_turn.set((worker, "worker-owner"))
+
+    bundle, label = "com.example.fixture", "Start timer"
+    request = build_request(
+        **desktop.action_spec({"bundle": bundle, "label": label}),
+        mode="ask",
+        agent_id="harness",
+        session_id=str(worker),
+        tool="resident_desktop_press",
+    )
+
+    async def approve(card):
+        assert label in card["content_preview"]
+        assert request.digest.startswith(card["digest"])
+        assert await store.resolve_decision(card["request_id"], "approved", "notch")
+        return "approved"
+
+    async def run_worker():
+        set_approval_handler(approve, principal="notch", turn_id="desktop-fixture")
+        await PermissionBroker().guard(request)
+        return await resident_desktop_press(bundle, label)
+
+    async def dispatch(method, params, *, local=True):
+        async def call(name, args):
+            return await METHODS[name](SimpleNamespace(require_db=lambda: None), args)
+
+        monkeypatch.setattr(rpc, "is_notch_token", lambda token: token == "fixture-notch")
+        context = SimpleNamespace(
+            headers={"x-machina-notch": "fixture-notch"} if local else {},
+            app=SimpleNamespace(state=SimpleNamespace(gateway=SimpleNamespace(call=call))),
+        )
+        return (await rpc.rpc_dispatch(RpcRequest(method=method, params=params), context))["result"]
+
+    task = asyncio.create_task(run_worker())
+    try:
+        async with asyncio.timeout(5):
+            while not (actions := await desktop.pending()):
+                if task.done():
+                    task.result()
+                await asyncio.sleep(0.01)
+        action = actions[0]["id"]
+        with pytest.raises(HTTPException) as error:
+            await dispatch("resident.desktop.claim", {"id": action}, local=False)
+        assert error.value.status_code == 401
+        claim = await dispatch("resident.desktop.claim", {"id": action})
+        assert claim["token"]
+        assert await dispatch(
+            "resident.desktop.finish", {"id": action, "token": claim["token"], "outcome": "pressed"}
+        ) == {"accepted": True}
+        assert "macOS accepted one press" in await asyncio.wait_for(task, timeout=3)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        desktop.worker_turn.reset(owner_token)
+        agents.current_session_id.reset(session_token)
+        agents.current_agent_id.reset(agent_token)
