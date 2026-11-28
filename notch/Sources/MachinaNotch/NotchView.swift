@@ -479,13 +479,14 @@ struct NotchView: View {
                 .accessibilityLabel(model.muted ? "Unmute sounds" : "Mute sounds")
 
                 Button {
-                    model.pause()
+                    model.toggleHeartbeat()
                 } label: {
-                    Image(systemName: "pause.fill")
+                    Image(systemName: model.heartbeatIsPaused ? "play.fill" : "pause.fill")
                 }
                 .buttonStyle(QuietButton())
-                .help("Pause resident")
-                .accessibilityLabel("Pause resident")
+                .disabled(!model.canToggleHeartbeat)
+                .help(model.heartbeatActionLabel)
+                .accessibilityLabel(model.heartbeatActionLabel)
 
                 Button {
                     controller.collapse()

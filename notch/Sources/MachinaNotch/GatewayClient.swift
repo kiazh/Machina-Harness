@@ -7,7 +7,7 @@ struct ResidentProfile: Decodable {
     let persona: String
     let autonomyMode: String
     let sharedMemory: Bool
-    let paused: Bool
+    var paused: Bool
 }
 
 struct ResidentGrant: Decodable, Identifiable {
@@ -311,7 +311,7 @@ struct ResidentQuestion: Decodable, Identifiable {
 }
 
 struct ResidentStatus: Decodable {
-    let profile: ResidentProfile
+    var profile: ResidentProfile
     let sessionId: String
     let pendingApprovals: Int
     var approvalCards: [ResidentApproval]? = nil
@@ -523,6 +523,18 @@ struct GatewayClient {
         if let observation { params["observation"] = observation }
         let receipt: Payload = try await call("resident.desktop.finish", params: params)
         guard receipt.accepted else { throw GatewayError.rpc("Desktop receipt was not accepted.") }
+    }
+
+    func setHeartbeatPaused(_ paused: Bool, sessionID: String) async throws {
+        struct RawProfile: Decodable {
+            let paused: Bool
+            let session_id: String?
+        }
+        struct Payload: Decodable { let profile: RawProfile }
+        let result: Payload = try await call("resident.profile.set", params: ["paused": paused])
+        guard result.profile.session_id == sessionID, result.profile.paused == paused else {
+            throw GatewayError.rpc("Maki’s heartbeat update could not be confirmed.")
+        }
     }
 
     func setPersonalActivity(_ enabled: Bool) async throws -> ResidentLife {

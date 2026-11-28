@@ -378,11 +378,22 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     result = {"profile": profile}
     if personal is not None:
         from machina.resident import life
-        from machina.resident.daemon import restore
 
         await life.configure(personal["enabled"], **limits)
+    if paused is True:
+        daemon = getattr(gw, "_maki_daemon", None)
+        if daemon is not None:
+            daemon.stop()
+    elif paused is False or personal is not None:
+        from machina.resident.daemon import restore
+
         await restore(gw)
+    if personal is not None:
         result["life"] = await life.status()
+    if paused is not None:
+        from machina.observability.instrumentation import log_event
+
+        log_event("resident.heartbeat.pause_changed", paused=paused)
     return result
 
 

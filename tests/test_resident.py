@@ -590,6 +590,41 @@ async def test_inflight_item_completion_preserves_cancelled_batch(resident_batch
 
 
 @pytest.mark.asyncio
+async def test_pause_control_preserves_the_existing_heartbeat_setting(disposable_postgres, monkeypatch):
+    from types import SimpleNamespace
+
+    from machina.resident import daemon
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    monkeypatch.delenv("MACHINA_GATEWAY_NO_SCHEDULER", raising=False)
+
+    async def no_repair():
+        return False
+
+    monkeypatch.setattr(daemon.life, "repair_legacy_workspace", no_repair)
+    flags = []
+    gateway = SimpleNamespace(
+        require_db=lambda: None,
+        _maki_daemon=SimpleNamespace(start=lambda: flags.append("started"), stop=lambda: flags.append("stopped")),
+    )
+    await store.update_profile(heartbeat_enabled=False)
+    pause = await feature.resident_profile_set(gateway, {"paused": True})
+    assert pause["profile"]["paused"] is True
+    assert flags == ["stopped"]
+    resume = await feature.resident_profile_set(gateway, {"paused": False})
+    assert resume["profile"]["paused"] is False
+    assert flags == ["stopped"]
+    assert not resume["profile"]["heartbeat_enabled"]
+
+    await store.update_profile(heartbeat_enabled=True)
+    await feature.resident_profile_set(gateway, {"paused": True})
+    resume = await feature.resident_profile_set(gateway, {"paused": False})
+    assert flags == ["stopped", "stopped", "started"]
+    assert resume["profile"]["heartbeat_enabled"]
+
+
+@pytest.mark.asyncio
 async def test_batch_results_require_a_claim_and_cannot_be_overwritten(resident_batch_db):
     batch = await batches.create_batch("Evaluate documents", [{"document": "first"}])
     queued = await batches.batch_status(batch["id"])

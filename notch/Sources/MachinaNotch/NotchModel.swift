@@ -280,6 +280,7 @@ final class NotchModel: ObservableObject {
         refreshing = true
         let revision = approvalRevision
         let lifeRevision = self.lifeRevision
+        let heartbeatRevision = self.heartbeatRevision
         let questionRevision = self.questionRevision
         Task { @MainActor in
             defer { refreshing = false }
@@ -309,6 +310,10 @@ final class NotchModel: ObservableObject {
                 let wasFirstLoad = !self.hasLoadedApprovals
 
                 if sameSession && lifeRevision != self.lifeRevision { status.life = self.status?.life }
+                if sameSession && heartbeatRevision != self.heartbeatRevision,
+                   let paused = self.status?.profile.paused {
+                    status.profile.paused = paused
+                }
                 if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
                 let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status
@@ -875,13 +880,37 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func pause() {
-        status = nil
-        approvals = []
-        dismissBanner()
-        messages.append(ChatLine(text: "Resident paused. Grants are unchanged.", fromUser: false))
-        mascot = .sleeping
-        SoundPlayer.shared.play(.sleep)
+    @Published private(set) var changingHeartbeat = false
+    private var heartbeatRevision = 0
+    var canToggleHeartbeat: Bool { connection == "live" && status != nil && !changingHeartbeat }
+    var heartbeatIsPaused: Bool { status?.profile.paused == true }
+    var heartbeatActionLabel: String { heartbeatIsPaused ? "Resume heartbeat" : "Pause heartbeat" }
+
+    func toggleHeartbeat() {
+        guard canToggleHeartbeat, let sessionID = status?.sessionId else { return }
+        let paused = !heartbeatIsPaused
+        changingHeartbeat = true
+        Task { @MainActor in
+            defer { changingHeartbeat = false }
+            do {
+                try await gateway.setHeartbeatPaused(paused, sessionID: sessionID)
+                guard status?.sessionId == sessionID else { return }
+                heartbeatRevision &+= 1
+                status?.profile.paused = paused
+                if !listening && !busy && approvals.isEmpty {
+                    mascot = paused ? .sleeping : .idle
+                }
+                if paused { SoundPlayer.shared.play(.sleep) }
+                refresh()
+            } catch {
+                showBanner(NotchBanner(
+                    style: .attention,
+                    title: "Heartbeat update wasn’t confirmed",
+                    message: "Check Maki’s connection and try again."
+                ))
+                refresh()
+            }
+        }
     }
 
     func toggleMute() {
@@ -908,6 +937,7 @@ final class NotchModel: ObservableObject {
 
     var daemonLabel: String {
         guard let daemon = status?.daemon else { return "Unknown" }
+        if heartbeatIsPaused { return "Paused" }
         guard daemon.running else { return "Stopped" }
         guard let seconds = daemon.intervalSeconds, seconds > 0 else { return "Running" }
         return "Running · every \(Self.intervalLabel(seconds))"
