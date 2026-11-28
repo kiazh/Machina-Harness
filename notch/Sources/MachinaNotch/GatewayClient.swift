@@ -310,6 +310,7 @@ struct ResidentStatus: Decodable {
     let pendingApprovals: Int
     var approvalCards: [ResidentApproval]? = nil
     var questions: [ResidentQuestion]? = nil
+    var idempotentPrompts: Bool? = nil
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
@@ -596,9 +597,11 @@ struct GatewayClient {
     }
 
     func prompt(
-        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil
+        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil,
+        clientRequestId: UUID? = nil
     ) async throws -> ResidentPromptResult {
         var params: [String: Any] = ["sessionId": sessionId, "text": text]
+        if let clientRequestId { params["clientRequestId"] = clientRequestId.uuidString }
         if let image {
             params["images"] = [
                 [
@@ -608,11 +611,8 @@ struct GatewayClient {
                 ]
             ]
         }
-        if let screenText {
-            params["screenText"] = screenText
-        }
-        let result: ResidentPromptResult = try await call("resident.prompt", params: params)
-        return result
+        if let screenText { params["screenText"] = screenText }
+        return try await call("resident.prompt", params: params)
     }
 
     func context(_ payload: [String: String]) async throws {

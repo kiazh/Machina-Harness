@@ -44,6 +44,17 @@ The gateway SHALL restore resident heartbeat operation for a started and unpause
 - **WHEN** only a sensor or connector observation is queued
 - **THEN** no commitment worker runs and the event is not recorded as completed
 
+### Requirement: Retrying a companion message preserves its accepted turn
+
+The resident gateway SHALL honor a stable client request ID for a specific message and attachment set.
+
+#### Scenario: The desktop retries after a lost acknowledgment
+
+- **WHEN** the notch resends the same request ID and content after the gateway accepted it
+- **THEN** the gateway returns the same turn receipt, including after reconnecting
+- **AND** it starts no second turn for that message
+- **AND** using the same ID for different content is rejected
+
 ### Requirement: Revisit recorded personal work
 
 A later personal cycle SHALL read a bounded excerpt of the previous artifact after verifying its recorded revision. Completed activity SHALL record a personal episode through Machina's memory controls.

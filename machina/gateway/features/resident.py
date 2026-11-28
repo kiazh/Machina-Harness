@@ -55,6 +55,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     from machina.resident import desktop, life, project_handoffs
 
     if db.connected:
+        payload["idempotentPrompts"] = True
         from machina.core.agent_factory import resolve_provider_model
         from machina.core.turns import turn_active
 
@@ -200,9 +201,16 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     images = params.get("images")
     if images is not None:
         payload["images"] = images
+    options: dict[str, Any] = {"resident_receipt": True}
+    if "clientRequestId" in params:
+        raw_id = _str(params, "clientRequestId", max_len=64)
+        try:
+            options["client_request_id"] = uuid.UUID(raw_id)
+        except ValueError:
+            raise RpcError(INVALID_PARAMS, "clientRequestId must be a UUID") from None
     screenshot = params.get("screenText")
     if screenshot is None:
-        return await gw._prompt_submit(payload, resident_receipt=True)
+        return await gw._prompt_submit(payload, **options)
     try:
         valid_screen_text = (
             isinstance(screenshot, str)
@@ -217,7 +225,7 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         )
     token = resident_runtime.turn_screen_text.set((str(session.id), screenshot.strip()))
     try:
-        return await gw._prompt_submit(payload, resident_receipt=True)
+        return await gw._prompt_submit(payload, **options)
     finally:
         resident_runtime.turn_screen_text.reset(token)
 

@@ -18,11 +18,12 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
 ):
     from machina.core.models import AgentResponse, StreamEvent
     from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.gateway.errors import RpcError
     from machina.gateway.server import Gateway
     from machina.permissions import store as permissions
     from machina.permissions.broker import PermissionBroker
     from machina.permissions.policy import build_request
-    from machina.resident.runtime import turn_images
+    from machina.resident.runtime import prompt_receipt, turn_images
 
     database = disposable_postgres
     monkeypatch.setattr(TurnLifecycle, "schedule_auto_compact", lambda *_args: None)
@@ -34,6 +35,11 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
         "machina.resident.store",
     ):
         monkeypatch.setattr(importlib.import_module(module), "db", database)
+    await database.execute(
+        """DROP TABLE resident_prompt_receipts;
+           UPDATE schema_meta SET value='2026-11-28.2' WHERE key='runtime_schema_version';"""
+    )
+    await database.initialize_runtime_schema()
     parent = await database.fetchval(
         "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
     )
@@ -43,6 +49,12 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
         parent,
     )
     await store.update_profile(session_id=str(parent))
+    assert (
+        await prompt_receipt(
+            parent, uuid.uuid4(), "fixture", turn_id="abandoned", turn_owner="stale"
+        )
+        is None
+    )
     await database.execute(
         """INSERT INTO agent_messages(session_id,child_session_id,from_agent,to_agent,status,task)
            VALUES ($1,$2,'harness','harness','running','Test one tool review')""",
@@ -82,15 +94,30 @@ async def test_detached_worker_keeps_its_approval_after_maki_answers(
     gateway = Gateway(lambda _: None, lambda *_: Coordinator(), owns_db=False)
     gateway.db_ready = True
     try:
+        first_request = {
+            "text": "Start the fixture",
+            "images": [image],
+            "clientRequestId": str(uuid.uuid4()),
+        }
+        first_receipt = await gateway.call("resident.prompt", first_request)
+        assert await gateway.call("resident.prompt", first_request) == first_receipt
         for text in ("Start the fixture", "Are you still there?"):
-            params = {"text": text}
-            if not delegated:
-                params["images"] = [image]
-            await gateway.call("resident.prompt", params)
+            if text != first_request["text"]:
+                await gateway.call("resident.prompt", {"text": text})
             async with asyncio.timeout(5):
                 while gateway.turn_running(parent):
                     await asyncio.sleep(0.01)
             assert delegated and not delegated[0].done()
+        assert observed_images == [(parent, [image]), None]
+
+        reconnected = Gateway(lambda _: None, owns_db=False)
+        reconnected.db_ready = True
+        try:
+            assert await reconnected.call("resident.prompt", first_request) == first_receipt
+            with pytest.raises(RpcError, match="different message"):
+                await reconnected.call("resident.prompt", {**first_request, "text": "New text"})
+        finally:
+            await reconnected.close()
         assert observed_images == [(parent, [image]), None]
         assert (await permissions.get_approval(request.request_id))["status"] == "pending"
         assert await gateway.call(

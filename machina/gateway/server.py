@@ -1016,7 +1016,11 @@ class Gateway:
         return await usage_store.summary(session.id, agent)
 
     async def _prompt_submit(
-        self, params: dict[str, Any], *, resident_receipt: bool = False
+        self,
+        params: dict[str, Any],
+        *,
+        resident_receipt: bool = False,
+        client_request_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         self.require_db()
         session = await self.get_session(params)
@@ -1036,12 +1040,35 @@ class Gateway:
             marker = f"[image {index}]"
             if marker not in text:
                 text += "\n" + marker
+        from machina.resident import runtime as resident_runtime
+        from machina.resident.store import ResidentError
+
+        digest = (
+            resident_runtime.prompt_digest(session.id, text, images) if client_request_id else ""
+        )
+
+        async def saved_receipt(
+            *, turn_id: str | None = None, turn_owner: str | None = None
+        ) -> dict[str, str | bool] | None:
+            if client_request_id is None:
+                return None
+            try:
+                return await resident_runtime.prompt_receipt(
+                    session.id, client_request_id, digest, turn_id=turn_id, turn_owner=turn_owner
+                )
+            except ResidentError as error:
+                raise RpcError(INVALID_PARAMS, str(error)) from None
+
+        if previous := await saved_receipt():
+            return previous
         # A harness-backed child chat forwards replies to the same external
         # platform instead of running a native agent turn.
         harness_platform = ""
         if isinstance(getattr(session, "state", None), dict):
             harness_platform = str(session.state.get("harness_platform") or "").strip()
         if harness_platform:
+            if client_request_id is not None:
+                raise RpcError(INVALID_PARAMS, "This request needs a native resident session.")
             key = str(session.id)
             turn_id = uuid.uuid4().hex[:12]
             token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
@@ -1089,6 +1116,8 @@ class Gateway:
                     if token:
                         break
         if not token:
+            if previous := await saved_receipt():
+                return previous
             raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
         running = self._turns.get(key)
         if running is not None and not running.done():
@@ -1118,9 +1147,18 @@ class Gateway:
             from machina.core.turns import end_turn
 
             try:
-                accepted_at = await db.fetchval("SELECT clock_timestamp()")
-                receipt["acceptedAt"] = accepted_at.isoformat()
-                receipt["correlatedHistory"] = True
+                if client_request_id is not None:
+                    persisted = await saved_receipt(turn_id=turn_id, turn_owner=token)
+                    if persisted is None:
+                        raise RuntimeError("The request receipt was not saved.")
+                    receipt = persisted
+                    if receipt["turnId"] != turn_id:
+                        await await_joined(end_turn(session.id, token))
+                        return receipt
+                else:
+                    accepted_at = await db.fetchval("SELECT clock_timestamp()")
+                    receipt["acceptedAt"] = accepted_at.isoformat()
+                    receipt["correlatedHistory"] = True
             except BaseException:
                 await await_joined(end_turn(session.id, token))
                 raise

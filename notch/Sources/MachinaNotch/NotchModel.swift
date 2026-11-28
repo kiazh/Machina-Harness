@@ -485,11 +485,13 @@ final class NotchModel: ObservableObject {
     private func submitResident(sessionId: String, text: String, image: Data? = nil, screenText: String? = nil) async throws
         -> (ResidentPromptResult, ResidentHistoryEntry?) {
         defer { waitingToSend = false }
+        let requestId = status?.idempotentPrompts == true ? UUID() : nil
         for attempt in 0...10 {
             let checkpoint = try await gateway.history(sessionId: sessionId, limit: 1).first
             do {
                 return (try await gateway.prompt(
-                    sessionId: sessionId, text: text, image: image, screenText: screenText
+                    sessionId: sessionId, text: text, image: image, screenText: screenText,
+                    clientRequestId: requestId
                 ), checkpoint)
             } catch GatewayError.turnBusy {
                 waitingToSend = true
@@ -500,6 +502,9 @@ final class NotchModel: ObservableObject {
                 }
                 if attempt == 10 { throw GatewayError.turnBusy }
                 try await Task.sleep(for: .seconds(1))
+            } catch let error as URLError where requestId != nil && attempt < 3
+                && [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code) {
+                try await Task.sleep(for: .milliseconds(350 * (attempt + 1)))
             }
         }
         throw GatewayError.turnBusy

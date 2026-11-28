@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import uuid
 from contextvars import ContextVar, Token
@@ -80,6 +81,62 @@ turn_reply: ContextVar[ReplyReceipt | None] = ContextVar("resident_turn_reply", 
 def reply_receipt(session_id: uuid.UUID) -> ReplyReceipt | None:
     receipt = turn_reply.get()
     return receipt if receipt and receipt.session_id == session_id else None
+
+
+def prompt_digest(session_id: uuid.UUID, text: str, images: list[dict[str, str]]) -> str:
+    captured = turn_screen_text.get()
+    screen_text = captured[1] if captured is not None and captured[0] == str(session_id) else None
+    request = json.dumps([text, images, screen_text], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(request.encode()).hexdigest()
+
+
+async def prompt_receipt(
+    session_id: uuid.UUID,
+    request_id: uuid.UUID,
+    digest: str,
+    *,
+    turn_id: str | None = None,
+    turn_owner: str | None = None,
+) -> dict[str, str | bool] | None:
+    from machina.db.connection import db
+
+    if turn_id is not None:
+        row = await db.fetchrow(
+            """WITH owned AS (
+                   SELECT id FROM sessions WHERE id=$1 AND claim_owner=$5 AND claim_kind='turn'
+                     AND claim_expires_at > clock_timestamp() FOR SHARE
+               ), prune AS (
+                   DELETE FROM resident_prompt_receipts
+                   WHERE session_id IN (SELECT id FROM owned) AND client_request_id<>$2
+                     AND accepted_at < now()-interval '7 days'
+               )
+               INSERT INTO resident_prompt_receipts (session_id,client_request_id,digest,turn_id)
+               SELECT id,$2,$3,$4 FROM owned ON CONFLICT DO NOTHING
+               RETURNING digest,turn_id,accepted_at""",
+            session_id,
+            request_id,
+            digest,
+            turn_id,
+            turn_owner,
+        )
+    else:
+        row = None
+    if row is None:
+        row = await db.fetchrow(
+            """SELECT digest,turn_id,accepted_at FROM resident_prompt_receipts
+               WHERE session_id=$1 AND client_request_id=$2""",
+            session_id,
+            request_id,
+        )
+    if row is None:
+        return None
+    if row["digest"] != digest:
+        raise store.ResidentError("This request ID is already linked to a different message.")
+    return {
+        "turnId": row["turn_id"],
+        "acceptedAt": row["accepted_at"].isoformat(),
+        "correlatedHistory": True,
+    }
 
 
 def inherit_screen_text(

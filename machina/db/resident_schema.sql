@@ -16,6 +16,17 @@ CREATE TABLE IF NOT EXISTS resident_profile (
 );
 ALTER TABLE resident_profile ADD COLUMN IF NOT EXISTS heartbeat_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
+CREATE TABLE IF NOT EXISTS resident_prompt_receipts (
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    client_request_id UUID NOT NULL,
+    digest TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    accepted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (session_id, client_request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_resident_prompt_receipts_age
+    ON resident_prompt_receipts(session_id, accepted_at);
+
 CREATE TABLE IF NOT EXISTS resident_core_memory (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
