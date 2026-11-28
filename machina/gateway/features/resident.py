@@ -195,7 +195,7 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         payload["images"] = images
     screenshot = params.get("screenText")
     if screenshot is None:
-        return await gw._prompt_submit(payload)
+        return await gw._prompt_submit(payload, resident_receipt=True)
     try:
         valid_screen_text = (
             isinstance(screenshot, str)
@@ -210,7 +210,7 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
         )
     token = resident_runtime.turn_screen_text.set((str(session.id), screenshot.strip()))
     try:
-        return await gw._prompt_submit(payload)
+        return await gw._prompt_submit(payload, resident_receipt=True)
     finally:
         resident_runtime.turn_screen_text.reset(token)
 

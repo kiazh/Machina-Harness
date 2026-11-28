@@ -56,8 +56,12 @@ struct ApprovalFileDiff: Decodable, Equatable {
 struct ApprovalProposal: Decodable, Equatable {
     var contentPreview: String?
     var contentLength: Int?
+    var argv: [String]?
+    var shell: String?
+    var cwd: String?
 
     enum CodingKeys: String, CodingKey {
+        case argv, shell, cwd
         case contentPreview = "content_preview"
         case contentLength = "content_length"
     }
@@ -118,6 +122,31 @@ struct ResidentApproval: Decodable, Identifiable {
     var desktopTarget: DesktopTarget? {
         guard ["tool.resident_desktop_press", "tool.resident_desktop_run"].contains(operation), let data = previewText?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DesktopTarget.self, from: data)
+    }
+
+    var command: String? {
+        guard operation == "process.exec" else { return nil }
+        if let shell = proposal?.shell, !shell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return shell
+        }
+        guard let argv = proposal?.argv, let executable = argv.first, !executable.isEmpty else { return nil }
+        return argv.map { argument in
+            if !argument.isEmpty && argument.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                    || "-_./:=@+".utf8.contains($0)
+            }) {
+                return argument
+            }
+            return "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }.joined(separator: " ")
+    }
+
+    var canApprove: Bool {
+        switch operation {
+        case "process.exec": return command != nil
+        case "tool.resident_desktop_press", "tool.resident_desktop_run": return desktopTarget != nil
+        default: return true
+        }
     }
 
     /// Best available unified diff for the compact review area.

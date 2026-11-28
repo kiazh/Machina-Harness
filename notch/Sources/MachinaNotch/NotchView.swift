@@ -1088,7 +1088,7 @@ struct NotchView: View {
                     Button("Open macOS Settings", action: voice.openPermissionSettings)
                         .buttonStyle(.plain)
                         .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(Ink.accent)
+                        .foregroundStyle(Ink.primary)
                 }
             }
             HStack(spacing: 8) {
@@ -1923,7 +1923,7 @@ private struct ApprovalCard: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(pending.diff) { line in
                             let marker = line.kind == .addition ? "+" : line.kind == .removal ? "−" : " "
-                            let tint = line.kind == .addition ? Color.green : line.kind == .removal ? Color.red : Color.clear
+                            let tint: Color = line.kind == .addition ? Color.green : line.kind == .removal ? Color.red : Color.clear
                             HStack(spacing: 6) {
                                 Text(marker).foregroundStyle(tint.opacity(0.9))
                                 Text(line.text.isEmpty ? " " : line.text)
