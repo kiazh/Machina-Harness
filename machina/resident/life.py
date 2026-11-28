@@ -289,9 +289,9 @@ async def projects(*, limit: int = 8) -> list[dict[str, Any]]:
 
 
 async def _cycle_projects() -> tuple[list[dict[str, Any]], bool]:
-    ranked = await projects(limit=MAX_PROJECTS)
-    can_start = len(ranked) < MAX_PROJECTS or ranked[-1]["status"] != "active"
-    alternatives = [project for project in ranked[2:] if project["status"] == "active"]
+    ranked = [project for project in await projects(limit=MAX_PROJECTS) if project["status"] == "active"]
+    can_start = len(ranked) < MAX_PROJECTS
+    alternatives = ranked[2:]
     if len(alternatives) < 2:
         return ranked[:3], can_start
     runs = await db.fetchval("SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE)

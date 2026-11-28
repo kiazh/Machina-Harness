@@ -562,6 +562,21 @@ async def test_invalid_personal_proposal_does_not_consume_artifact_storage(
 
 
 @pytest.mark.asyncio
+async def test_personal_cycle_only_offers_projects_that_can_continue(living_resident):
+    database, session, replies, calls = living_resident
+    await database.execute(
+        """INSERT INTO resident_life_projects (id,profile_key,title,interest,status)
+           VALUES (gen_random_uuid(),'default','Closed project','Geometry','finished'),
+                  (gen_random_uuid(),'default','Archived experiment','Patterns','abandoned'),
+                  (gen_random_uuid(),'default','Open project','Typography','active')"""
+    )
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    prompt = json.loads(calls[0][0][1]["content"])
+    assert [row["title"] for row in prompt["earlierProjects"]] == ["Open project"]
+
+
+@pytest.mark.asyncio
 async def test_personal_cycles_rotate_the_optional_project_across_restarts(
     living_resident, monkeypatch
 ):
