@@ -157,6 +157,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 local_only=False,
             )
             app.state.gateway = gateway
+            if report.get("db") == "ready":
+                from machina.resident.daemon import restore as restore_resident
+
+                await restore_resident(gateway)
         except Exception as e:
             logger.warning("Runtime startup degraded: %s", e, exc_info=True)
         yield

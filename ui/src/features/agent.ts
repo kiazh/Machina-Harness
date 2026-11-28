@@ -49,6 +49,10 @@ function argWords(args: string): string[] {
 
 function statusText(status: ResidentStatusResult): string {
 	const profile = status.profile;
+	const handoffStatuses = {
+		active: "In progress", waiting: "Waiting for you", completed: "Complete",
+		expired: "Grant expired", returned: "Control returned", check_limit: "Check limit reached",
+	};
 	return [
 		`Resident: ${profile.name}${profile.paused ? " (paused)" : ""}`,
 		`  Autonomy: ${profile.autonomyMode}`,
@@ -58,6 +62,9 @@ function statusText(status: ResidentStatusResult): string {
 		`  Pending approvals: ${status.pendingApprovals}`,
 		`  Active grants: ${status.grants.length}`,
 		`  Autonomous: ${status.daemon?.running ? `running every ${status.daemon.intervalSeconds}s` : "stopped"}`,
+		...(status.handoffs ?? []).map(handoff =>
+			`  ${handoff.title ?? handoff.goal} · ${handoffStatuses[handoff.status]}${handoff.summary ? `\n    ${handoff.summary}` : ""}`,
+		),
 	].join("\n");
 }
 
@@ -222,10 +229,11 @@ export const agentCommand: Command = {
 				if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440 || !goal.trim()) {
 					throw new Error("Usage: /agent handoff <minutes, 1–1440> <goal>");
 				}
-				const result = await host.request<{ grantId: string; turnId: string }>(
+				const result = await host.request<{ grantId: string; turnId: string | null }>(
 					"resident.project.handoff", { sessionId, minutes, goal },
 				);
-				host.print(`Maki accepted the handoff for ${minutes} minutes. Grant ${result.grantId}.`, "success");
+				const message = result.turnId ? "Maki accepted the handoff" : "Maki will pick up the queued handoff";
+				host.print(`${message} for ${minutes} minutes. Grant ${result.grantId}.`, "success");
 				return;
 			}
 			case "inbox": {

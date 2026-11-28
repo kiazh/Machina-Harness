@@ -13,6 +13,7 @@ from machina.tools.base import registry
 
 async def _project(session_id: str):
     from machina.core.session import session_manager
+    from machina.resident import project_handoffs
     from machina.resident.runtime import turn_gateway
 
     profile, own_session = await _resident_session()
@@ -24,6 +25,11 @@ async def _project(session_id: str):
         raise ToolError("A project session ID is required") from None
     if str(target_id) == own_session:
         raise ToolError("Choose an existing Harness project")
+    if (binding := project_handoffs.active_handoff.get()) is not None and (
+        binding.project != target_id
+        or not await project_handoffs.authorized(uuid.UUID(own_session), binding)
+    ):
+        raise ToolError("The scheduled project handoff is no longer active for this session")
     gateway = turn_gateway.get()
     if gateway is None:
         raise ToolError("Project handoff requires the Harness gateway")
@@ -72,7 +78,7 @@ async def resident_project_inspect(session_id: str) -> str:
     await _spend_project_grant(session_id, "harness.project.inspect")
     chunks = await context_manager.get_recent_context(session.id, limit=12)
     workers = await store.worker_history(session_id)
-    approvals = await store.pending_approvals(session_id=session_id)
+    approvals = await store.family_pending_approvals(session_id)
     evidence = {
         "sessionId": session_id,
         "title": session.title,
@@ -134,6 +140,37 @@ async def resident_project_direct(session_id: str, text: str) -> str:
             "The Harness could not accept this turn. Inspect the project again."
         ) from None
     return f"Next project turn accepted. Turn {result['turnId']}."
+
+
+@registry.register(
+    name="resident_project_checkpoint",
+    description="Save a source-grounded handoff checkpoint. Keep it active, wait for the operator, or finish.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "status": {"type": "string", "enum": ["active", "waiting", "completed"]},
+            "summary": {
+                "type": "string",
+                "description": "What happened, evidence, and any remaining decision",
+            },
+        },
+        "required": ["status", "summary"],
+    },
+)
+async def resident_project_checkpoint(status: str, summary: str) -> str:
+    from machina.resident import project_handoffs
+
+    _, own_session = await _resident_session()
+    binding = project_handoffs.active_handoff.get()
+    if binding is None:
+        raise ToolError("This turn is not bound to a project handoff")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 1_000:
+        raise ToolError("The checkpoint summary must contain 1–1000 characters")
+    if not await project_handoffs.finish(uuid.UUID(own_session), binding, status, summary.strip()):
+        raise ToolError(
+            "The checkpoint was not saved. Check the grant and any running work or approvals."
+        )
+    return f"Project checkpoint saved as {status}."
 
 
 async def _resident_session() -> tuple[dict, str]:
@@ -224,12 +261,21 @@ async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> 
         raise ToolError("A reviewed approval digest and decision are required")
     from machina.gateway.features.resident import _wake_awaiting_turn
     from machina.permissions import store as permissions
+    from machina.resident import project_handoffs
     from machina.resident.runtime import turn_gateway
 
     record = await permissions.get_approval(request_id)
     if record is None or record.get("digest") != digest or not record.get("proposal"):
         raise ToolError("Inspect the exact approval before resolving it")
     session_id = str(record.get("session_id") or "")
+    binding = project_handoffs.active_handoff.get()
+    if binding is not None:
+        if not await project_handoffs.authorized(uuid.UUID(str(profile["session_id"])), binding):
+            raise ToolError("The scheduled project handoff is no longer active")
+        if str(binding.project) != session_id and not await store.is_owned_worker(
+            str(binding.project), session_id
+        ):
+            raise ToolError("This approval belongs to a different project session")
     grants = await store.list_grants(active_only=True)
     matching = [
         grant

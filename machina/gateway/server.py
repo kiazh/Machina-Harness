@@ -540,6 +540,11 @@ class Gateway:
         """
         from machina.core.runtime import _bounded_join
 
+        daemon = getattr(self, "_maki_daemon", None)
+        if daemon is not None:
+            task = daemon.stop()
+            if task is not None:
+                await _bounded_join([task], timeout=timeout, label="resident heartbeat")
         await self.operations.close(timeout=timeout)
         if self._warmers_task is not None:
             self._warmers_task.cancel()
@@ -835,6 +840,9 @@ class Gateway:
 
             audit_persistence.start()
             self._start_job_runner()
+            from machina.resident.daemon import restore as restore_resident
+
+            await restore_resident(self)
             # Free local warmers run once, off the request path. The helper
             # skips itself when disabled or when tests disable the scheduler;
             # it never makes a synthetic provider call.
@@ -1293,11 +1301,21 @@ class Gateway:
         return {"answered": True}
 
     async def _prompt_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
-        key = str(_parse_session_id(params))
+        session_id = _parse_session_id(params)
+        key = str(session_id)
         task = self._turns.get(key)
-        if task is None or task.done():
+        cancelled = task is not None and not task.done()
+        if cancelled:
+            task.cancel()
+        if db.connected:
+            from machina.resident import project_handoffs
+
+            try:
+                await project_handoffs.take_back(session_id)
+            except Exception as error:
+                record_failure("gateway.prompt_cancel.handoff", error)
+        if not cancelled:
             return {"cancelled": False}
-        task.cancel()
         await asyncio.sleep(0)  # let the cancellation deliver before reporting
         try:
             # Best-effort join so the turn's cleanup runs before we answer.

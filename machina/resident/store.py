@@ -8,6 +8,7 @@ allowed to do without asking.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -289,10 +290,11 @@ async def create_grant(
     hours: float | None = None,
     reason: str = "",
     created_by: str = "user",
+    connection: asyncpg.Connection | None = None,
 ) -> dict[str, Any]:
     scope = _clean_scope(operations, sessions, targets)
     expires = _now() + timedelta(hours=float(hours)) if hours and hours > 0 else None
-    row = await db.fetchrow(
+    row = await (connection if connection is not None else db).fetchrow(
         "INSERT INTO resident_grants (scope, max_actions, expires_at, created_by, reason) "
         "VALUES ($1::jsonb, $2, $3, $4, $5) "
         "RETURNING id::text AS id, scope, max_actions, actions_used, expires_at, "
@@ -496,6 +498,40 @@ async def worker_history(session_id: str) -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+async def is_owned_worker(session_id: str, worker_id: str) -> bool:
+    try:
+        worker = uuid.UUID(worker_id)
+        owner = uuid.UUID(session_id)
+    except (ValueError, TypeError):
+        return False
+    return bool(
+        await db.fetchval(
+            """SELECT EXISTS (
+             SELECT 1 FROM agent_messages m JOIN sessions s ON s.id = m.child_session_id
+             WHERE m.session_id = $1 AND s.id = $2 AND s.parent_session_id = $1 AND NOT s.is_fork
+           )""",
+            owner,
+            worker,
+        )
+    )
+
+
+async def family_pending_approvals(session_id: str) -> list[dict[str, Any]]:
+    rows = await db.fetch(
+        """SELECT DISTINCT s.id::text AS id
+           FROM sessions s JOIN agent_messages m ON m.child_session_id = s.id
+           JOIN permission_approvals p ON p.session_id = s.id
+           WHERE s.parent_session_id = $1 AND m.session_id = $1 AND NOT s.is_fork
+             AND p.status = 'pending' LIMIT 24""",
+        uuid.UUID(session_id),
+    )
+    listings = await asyncio.gather(
+        pending_approvals(session_id=session_id),
+        *(pending_approvals(session_id=row["id"]) for row in rows),
+    )
+    return [row for listing in listings for row in listing]
 
 
 async def resolve_approval(

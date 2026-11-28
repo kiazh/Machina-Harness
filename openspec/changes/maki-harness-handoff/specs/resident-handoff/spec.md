@@ -16,6 +16,17 @@ Maki SHALL inspect and direct a Harness session under an operator's session-spec
 - **THEN** the owning turn records it once after pending operator messages
 - **AND** an expired turn or revoked grant prevents delivery
 
+#### Scenario: A gateway restarts during a handoff
+
+- **WHEN** a due handoff has a live project grant and a gateway restarts
+- **THEN** one coordinator check resumes against the same saved project and goal
+- **AND** a waiting or completed checkpoint ends scheduled checks
+
+#### Scenario: The operator takes back the project
+
+- **WHEN** the operator revokes the handoff or cancels the project turn
+- **THEN** new scheduled checks and project steering under that grant stop
+
 ### Requirement: Atomic approval delegation
 
 A decision under a resident grant SHALL consume one action in the same transaction that records the decision.

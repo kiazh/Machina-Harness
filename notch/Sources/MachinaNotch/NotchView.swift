@@ -683,6 +683,7 @@ struct NotchView: View {
         VStack(alignment: .leading, spacing: 10) {
             quickActions
             goalCard
+            handoffCards
             approvalsSection
             screenContextCard
             activityCard
@@ -716,6 +717,26 @@ struct NotchView: View {
                 tab = .now
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var handoffCards: some View {
+        ForEach(model.status?.handoffs ?? []) { handoff in
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(handoff.title ?? handoff.goal).font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Text(handoff.label).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Text(handoff.summary.isEmpty ? handoff.goal : handoff.summary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.primary)
+            .padding(10)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.top, 8)
         }
     }
 

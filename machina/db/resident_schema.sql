@@ -142,3 +142,16 @@ CREATE TABLE IF NOT EXISTS resident_project_guidance (
     guidance TEXT NOT NULL CHECK (length(guidance) BETWEEN 1 AND 20000),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS resident_project_handoffs (
+    project_session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    resident_session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    grant_id UUID NOT NULL UNIQUE REFERENCES resident_grants(id) ON DELETE CASCADE,
+    goal TEXT NOT NULL CHECK (length(goal) BETWEEN 1 AND 2000),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'waiting', 'completed')),
+    summary TEXT NOT NULL DEFAULT '',
+    checks INTEGER NOT NULL DEFAULT 0,
+    next_check_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_resident_project_handoffs_due
+    ON resident_project_handoffs(resident_session_id, next_check_at) WHERE status = 'active';

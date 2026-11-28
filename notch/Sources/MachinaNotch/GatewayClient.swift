@@ -162,6 +162,28 @@ struct ResidentStatus: Decodable {
     let grants: [ResidentGrant]
     let coreMemoryCount: Int
     var daemon: ResidentDaemon? = nil
+    var handoffs: [ResidentHandoff]? = nil
+}
+
+struct ResidentHandoff: Decodable, Identifiable {
+    let sessionId: String
+    let title: String?
+    let goal: String
+    let summary: String
+    let status: String
+
+    var id: String { sessionId }
+    var label: String {
+        switch status {
+        case "active": "In progress"
+        case "waiting": "Waiting for you"
+        case "completed": "Complete"
+        case "expired": "Grant expired"
+        case "returned": "Control returned"
+        case "check_limit": "Check limit reached"
+        default: status
+        }
+    }
 }
 
 private struct EmptyResult: Decodable {}

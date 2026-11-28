@@ -42,6 +42,11 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     _require_local_transport(gw, "resident.status")
     gw.require_db()
     payload = await resident_runtime.profile_status()
+    from machina.db.connection import db
+    from machina.resident import project_handoffs
+
+    if db.connected:
+        payload["handoffs"] = await project_handoffs.recent(uuid.UUID(payload["sessionId"]))
     daemon = getattr(gw, "_maki_daemon", None)
     payload["daemon"] = daemon.status() if daemon is not None else {
         "running": False,
@@ -162,6 +167,9 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
 
 async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    from machina.resident import project_handoffs
+    from machina.resident.daemon import restore
+
     _require_local_transport(gw, "resident.project.handoff")
     gw.require_db()
     project = await gw.get_session(params)
@@ -177,30 +185,16 @@ async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[
         or project.parent_session_id is not None or project.agent_id != "harness"
     ):
         raise RpcError(INVALID_PARAMS, "Choose an existing Harness project")
-    grant = await resident_store.create_grant(
-        operations=["harness.project.inspect", "harness.project.steer", "harness.project.submit"],
-        sessions=[str(project.id)],
-        hours=minutes / 60,
-        reason="Operator handed over this Harness project",
-    )
+    grant_id = await project_handoffs.create(resident.id, project.id, goal, minutes)
     try:
-        receipt = await gw._prompt_submit(
-            {
-                "sessionId": str(resident.id),
-                "text": (
-                    f"Take over the existing Harness project session {project.id}. "
-                    "Inspect the project and direct its existing work before reporting progress. "
-                    "This grant covers inspection, steering and submitting the next turn. "
-                    f"Operator's goal:\n{goal}"
-                ),
-            }
-        )
+        receipt = await project_handoffs.dispatch_due(gw, resident.id, project.id)
     except BaseException:
         from machina.core.background_tasks import await_joined
 
-        await await_joined(resident_store.revoke_grant(grant["id"]))
+        await await_joined(resident_store.revoke_grant(grant_id))
         raise
-    return {"turnId": receipt["turnId"], "grantId": grant["id"]}
+    await restore(gw)
+    return {"turnId": receipt["turnId"] if receipt else None, "grantId": grant_id}
 
 
 async def resident_context(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

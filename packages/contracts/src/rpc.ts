@@ -486,6 +486,15 @@ export interface ResidentStatusResult {
 	grants: ResidentGrantView[];
 	coreMemoryCount: number;
 	daemon: ResidentDaemonView;
+	handoffs?: ResidentHandoffView[];
+}
+
+export interface ResidentHandoffView {
+	sessionId: string;
+	title: string | null;
+	goal: string;
+	summary: string;
+	status: "active" | "waiting" | "completed" | "expired" | "returned" | "check_limit";
 }
 
 export interface ResidentMemoryEntry {

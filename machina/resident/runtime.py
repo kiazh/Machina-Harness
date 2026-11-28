@@ -19,14 +19,13 @@ __all__ = [
 
 _SESSION_MODES = {"ask": "ask", "auto-safe": "workspace", "full": "full"}
 
-COORDINATOR_TOOLS = (
-    "delegate",
-    "delegate_status",
-    "list_agents",
+PROJECT_TOOLS = (
     "resident_project_inspect",
     "resident_project_direct",
+    "resident_project_checkpoint",
     "resident_proxy_resolve",
 )
+COORDINATOR_TOOLS = ("delegate", "delegate_status", "list_agents", *PROJECT_TOOLS)
 COORDINATOR_POLICY = (
     "You coordinate in the user-facing chat. Delegate every task, including research, file "
     "work, and automation, before claiming it is underway. Use a general Harness worker or "

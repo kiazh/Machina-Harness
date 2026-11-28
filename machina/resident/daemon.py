@@ -13,7 +13,8 @@ import os
 from datetime import UTC, datetime
 from typing import Any
 
-from machina.resident import runtime, store
+from machina.observability.instrumentation import log_event
+from machina.resident import project_handoffs, runtime, store
 
 DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
@@ -33,6 +34,7 @@ class ResidentDaemon:
         self.gateway = gateway
         self.interval = max(MIN_INTERVAL_SECONDS, min(interval or configured_interval(), 3_600))
         self._task: asyncio.Task | None = None
+        self._wake = asyncio.Event()
         self.last_tick: str | None = None
         self.last_error = ""
 
@@ -44,14 +46,18 @@ class ResidentDaemon:
         if interval is not None:
             self.interval = max(MIN_INTERVAL_SECONDS, min(interval, 3_600))
         if self.running:
+            self._wake.set()
             return
         self._task = asyncio.create_task(self._run(), name="maki-resident-heartbeat")
+        log_event("resident.heartbeat.started", interval_seconds=self.interval)
 
-    def stop(self) -> None:
+    def stop(self) -> asyncio.Task | None:
         task = self._task
         self._task = None
         if task is not None and not task.done():
             task.cancel()
+            log_event("resident.heartbeat.stop_requested")
+        return task
 
     def status(self) -> dict[str, Any]:
         return {
@@ -64,13 +70,22 @@ class ResidentDaemon:
     async def _run(self) -> None:
         try:
             while True:
-                await asyncio.sleep(self.interval)
                 try:
                     await self.tick()
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:  # keep the resident alive
                     self.last_error = f"{type(error).__name__}: {error}"[:300]
+                    log_event(
+                        "resident.heartbeat.tick_failed",
+                        level="warning",
+                        error=type(error).__name__,
+                    )
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=self.interval)
+                except TimeoutError:
+                    pass
+                self._wake.clear()
         except asyncio.CancelledError:
             return
 
@@ -80,6 +95,11 @@ class ResidentDaemon:
             return
         profile, session = await runtime.ensure_session()
         if self.gateway.turn_running(session.id):
+            return
+        from machina.db.connection import db
+
+        if db.connected and await project_handoffs.dispatch_due(self.gateway, session.id):
+            self.last_tick = datetime.now(UTC).isoformat()
             return
         events = await store.queued_events(limit=10)
         goals = await store.active_goals(limit=5)
@@ -113,3 +133,27 @@ class ResidentDaemon:
             return
         await store.mark_events([str(event["id"]) for event in events], "done")
         self.last_tick = datetime.now(UTC).isoformat()
+
+async def restore(gateway: Any) -> None:
+    if os.environ.get("MACHINA_GATEWAY_NO_SCHEDULER"):
+        return
+    from machina.db.connection import db
+
+    if db.connected and await db.fetchval(
+        """
+        SELECT NOT p.paused AND EXISTS (
+            SELECT 1 FROM resident_project_handoffs h JOIN resident_grants g ON g.id=h.grant_id
+            WHERE h.resident_session_id=p.session_id AND h.status='active' AND h.checks < $2
+              AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+        )
+        FROM resident_profile p
+        WHERE p.profile_key = $1
+        """,
+        store.DEFAULT_PROFILE_KEY,
+        project_handoffs.MAX_CHECKS,
+    ):
+        daemon = getattr(gateway, "_maki_daemon", None)
+        if daemon is None:
+            daemon = ResidentDaemon(gateway)
+            gateway._maki_daemon = daemon
+        daemon.start()

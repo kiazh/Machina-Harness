@@ -33,8 +33,15 @@ duration. Approval decisions require an explicit session and operation grant.
 
 Handoff keeps the project and its transcript in the existing Harness
 session. Guidance is bound to the turn that was active when Maki sent it.
-After a gateway restart, start a fresh turn to continue. The acceptance
-target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
+After a gateway restart, Maki can check the same project again while its
+grant is active. A check looks at current work and approvals before choosing
+another action. It saves a checkpoint that appears under **For you** in
+the notch and in `/agent status`. A handoff allows up to 12 checks, spaced
+five minutes apart. It also stops checking after completion, when Maki is
+waiting for your decision, or when you take back control. Cancel the project
+turn or revoke the handoff grant to take back control.
+
+The acceptance target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
 
 ## Voice
 

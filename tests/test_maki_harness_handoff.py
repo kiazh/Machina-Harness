@@ -65,6 +65,7 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
     from machina.gateway.features.resident import resident_project_handoff
     from machina.gateway.server import Gateway
 
+    monkeypatch.setenv("MACHINA_GATEWAY_NO_SCHEDULER", "1")
     monkeypatch.setattr(store, "db", disposable_postgres)
     monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     monkeypatch.setattr("machina.core.session.db", disposable_postgres)
@@ -236,3 +237,258 @@ async def test_remote_steering_delivers_once_to_the_owner_and_respects_revocatio
         assert "Should be revoked" not in str(chunks)
     finally:
         steering_inbox.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_handoff_due_checks_resume_once_and_stop_after_checkpoint(
+    disposable_postgres, monkeypatch
+):
+    import asyncio
+
+    from machina.resident import project_handoffs
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    maki, project = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(maki))
+    await project_handoffs.create(maki, project, "Finish the coding task", 60)
+    await disposable_postgres.execute("UPDATE resident_project_handoffs SET next_check_at = now()")
+    launched = []
+
+    async def prompt(params):
+        launched.append((params, project_handoffs.active_handoff.get()))
+        return {"turnId": "recovered"}
+
+    first, second = (SimpleNamespace(_prompt_submit=prompt) for _ in range(2))
+    outcomes = await asyncio.gather(
+        project_handoffs.dispatch_due(first, maki), project_handoffs.dispatch_due(second, maki)
+    )
+    assert sum(receipt is not None for receipt in outcomes) == 1
+    params, binding = launched[0]
+    assert params["sessionId"] == str(maki)
+    assert str(project) in params["text"] and "Finish the coding task" in params["text"]
+    assert binding is not None
+    assert await project_handoffs.finish(maki, binding, "completed", "Tests passed")
+
+    await disposable_postgres.execute("UPDATE resident_project_handoffs SET next_check_at = now()")
+    assert not await project_handoffs.dispatch_due(second, maki)
+    assert len(launched) == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_restore_checks_a_handoff_without_personal_activity(
+    disposable_postgres,
+    monkeypatch,
+):
+    import asyncio
+
+    from machina.resident import daemon, project_handoffs
+
+    monkeypatch.delenv("MACHINA_GATEWAY_NO_SCHEDULER", raising=False)
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    maki, project = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(maki))
+    await project_handoffs.create(maki, project, "Finish the script", 60)
+    prompted = asyncio.Event()
+    dispatched = []
+
+    async def ensure():
+        return await store.get_profile(), SimpleNamespace(id=maki)
+
+    async def prompt(params):
+        dispatched.append(params)
+        prompted.set()
+        return {"turnId": "after-restart"}
+
+    monkeypatch.setattr(runtime, "ensure_session", ensure)
+    gateway = SimpleNamespace(turn_running=lambda _sid: False, _prompt_submit=prompt)
+    await daemon.restore(gateway)
+    try:
+        await asyncio.wait_for(prompted.wait(), 3)
+        assert gateway._maki_daemon.running
+    finally:
+        await asyncio.gather(gateway._maki_daemon.stop(), return_exceptions=True)
+
+    assert len(dispatched) == 1 and str(project) in dispatched[0]["text"]
+    assert await project_handoffs.take_back(project)
+    assert (await project_handoffs.recent(maki))[0]["status"] == "returned"
+    await disposable_postgres.execute("UPDATE resident_project_handoffs SET next_check_at=now()")
+    restored_again = SimpleNamespace(turn_running=lambda _sid: False, _prompt_submit=prompt)
+    await daemon.restore(restored_again)
+    assert not hasattr(restored_again, "_maki_daemon")
+
+
+@pytest.mark.asyncio
+async def test_gateway_handoff_continues_real_work_and_preserves_operator_approval(
+    disposable_postgres,
+    monkeypatch,
+    tmp_path,
+):
+    import asyncio
+    import importlib
+    import json
+
+    from machina.core.context import context_manager
+    from machina.core.models import AgentResponse, StreamEvent
+    from machina.core.steering import apply_steering
+    from machina.gateway.features.resident import resident_project_handoff
+    from machina.gateway.server import Gateway
+    from machina.permissions import store as permission_store
+    from machina.permissions.broker import permission_broker
+    from machina.permissions.policy import build_request
+    from machina.resident import daemon, project_handoffs
+
+    for module in (
+        "machina.db.connection",
+        "machina.core.context",
+        "machina.core.session",
+        "machina.gateway.server",
+        "machina.resident.store",
+    ):
+        monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
+    monkeypatch.setenv("MACHINA_GATEWAY_NO_SCHEDULER", "1")
+    maki, project = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id, title) VALUES ('harness',$1) RETURNING id", title
+        )
+        for title in ("Maki", "Handoff coding fixture")
+    ]
+    worker = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id,parent_session_id) VALUES ('coder',$1) RETURNING id",
+        project,
+    )
+    await store.update_profile(session_id=str(maki))
+    await disposable_postgres.execute(
+        """INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,task,status)
+           VALUES ($1,$2,'harness','coder','Review test results','running')""",
+        project,
+        worker,
+    )
+    pending_worker = await permission_store.create_approval(
+        build_request(operation="file.write", agent_id="coder", session_id=str(worker)), "tui"
+    )
+    await store.create_grant(operations=["process.exec"], sessions=[str(project)], max_actions=1)
+    artifact = tmp_path / "answer.py"
+    project_waiting, work_done, checkpointed = (asyncio.Event() for _ in range(3))
+
+    class ScriptedAgent:
+        async def run_stream(self, session_id, text, *, verbose=False, images=None):
+            token = agents.current_session_id.set(session_id)
+            try:
+                async for event in self._run(session_id, text):
+                    yield event
+            finally:
+                agents.current_session_id.reset(token)
+
+        async def _run(self, session_id, text):
+            await context_manager.add_chunk(
+                session_id, "harness", "user_message", {"content": text}
+            )
+            if session_id == project:
+                request = build_request(
+                    operation="process.exec",
+                    shell_payload="printf fixture",
+                    workspace=str(tmp_path),
+                    cwd=str(tmp_path),
+                    agent_id="harness",
+                    session_id=str(project),
+                    mode="ask",
+                    tool="terminal",
+                )
+                project_waiting.set()
+                await permission_broker.guard(request)
+                messages = []
+                assert await apply_steering(project, "harness", messages)
+                assert "Write the minimal implementation" in messages[-1]["content"]
+                artifact.write_text("def answer():\n    return 42\n", encoding="utf-8")
+                namespace = {}
+                exec(compile(artifact.read_text(), str(artifact), "exec"), namespace)
+                assert namespace["answer"]() == 42
+                reply = "Wrote answer.py and verified answer() returns 42."
+                work_done.set()
+            else:
+                inspected = await resident.resident_project_inspect(str(project))
+                evidence = json.loads(inspected.split("\n", 1)[1])
+                assert evidence["sessionId"] == str(project)
+                decisions = {row["request_id"]: row for row in evidence["approvals"]}
+                assert pending_worker["request_id"] in decisions
+                if artifact.exists():
+                    await resident.resident_project_checkpoint(
+                        "waiting",
+                        "answer.py passed its test. The worker approval needs the operator.",
+                    )
+                    reply = "The function works. The worker approval is waiting for you."
+                    checkpointed.set()
+                else:
+                    approval = next(
+                        row for row in decisions.values() if row["operation"] == "process.exec"
+                    )
+                    await resident.resident_project_direct(
+                        str(project), "Write the minimal implementation"
+                    )
+                    await resident.resident_proxy_resolve(
+                        approval["request_id"], "approved", approval["digest"]
+                    )
+                    await resident.resident_project_checkpoint(
+                        "active", "Steered the existing project."
+                    )
+                    reply = "I took over the existing turn."
+            await context_manager.add_chunk(
+                session_id, "harness", "assistant_message", {"content": reply}
+            )
+            yield StreamEvent(type="done", response=AgentResponse(content=reply))
+
+    def gateway():
+        instance = Gateway(lambda _: None, lambda *_: ScriptedAgent(), owns_db=False)
+        instance.db_ready = True
+        return instance
+
+    first, replacement = gateway(), None
+    try:
+        kickoff = await first._prompt_submit(
+            {"sessionId": str(project), "text": "Start the coding project"}
+        )
+        async with asyncio.timeout(5):
+            await project_waiting.wait()
+            while not await permission_store.list_pending(str(project)):
+                await asyncio.sleep(0.01)
+            receipt = await resident_project_handoff(
+                first,
+                {"sessionId": str(project), "minutes": 60, "goal": "Implement and test answer()"},
+            )
+            assert receipt["turnId"] != kickoff["turnId"]
+            await work_done.wait()
+            while first.turn_running(maki) or first.turn_running(project):
+                await asyncio.sleep(0.01)
+
+        await first.close()
+        replacement = gateway()
+        await disposable_postgres.execute(
+            "UPDATE resident_project_handoffs SET next_check_at=now()"
+        )
+        monkeypatch.delenv("MACHINA_GATEWAY_NO_SCHEDULER")
+        await daemon.restore(replacement)
+        await asyncio.wait_for(checkpointed.wait(), 5)
+        assert (await project_handoffs.recent(maki))[0]["status"] == "waiting"
+        assert (await permission_store.get_approval(pending_worker["request_id"]))[
+            "status"
+        ] == "pending"
+        await replacement._prompt_cancel({"sessionId": str(project)})
+        assert (await project_handoffs.recent(maki))[0]["status"] == "returned"
+        assert artifact.is_file()
+    finally:
+        if replacement is not None:
+            await replacement.close()
+        else:
+            await first.close()

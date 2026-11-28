@@ -184,12 +184,15 @@ async def build_agent_for_session(
 
     resident_coordinator = False
     if not delegated and requested == "harness":
-        from machina.resident.runtime import COORDINATOR_TOOLS, is_coordinator
+        from machina.resident.runtime import COORDINATOR_TOOLS, PROJECT_TOOLS, is_coordinator
 
         resident_coordinator = await is_coordinator(getattr(session, "id", None))
         if resident_coordinator:
+            from machina.resident.project_handoffs import active_handoff
+
+            resident_tools = PROJECT_TOOLS if active_handoff.get() else COORDINATOR_TOOLS
             allowed_tools = [
-                name for name in COORDINATOR_TOOLS if allowed_tools is None or name in allowed_tools
+                name for name in resident_tools if allowed_tools is None or name in allowed_tools
             ]
 
     llm = get_provider(provider=provider_name, model=model)
