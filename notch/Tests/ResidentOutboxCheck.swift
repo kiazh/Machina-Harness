@@ -5,6 +5,18 @@ import Foundation
         ScreenRequestCheck.run()
         await ActivityNoticesCheck.run()
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let installation = root.appendingPathComponent("Setup Profile", isDirectory: true)
+        let override = root.appendingPathComponent("Shell Profile", isDirectory: true)
+        let setupOutbox = installation.appendingPathComponent("notch-outbox", isDirectory: true)
+        let shellOutbox = override.appendingPathComponent("notch-outbox", isDirectory: true)
+        for environmentHome in [nil, " ", "relative-profile"] {
+            precondition(ResidentOutbox.installedDirectory(
+                setupHome: installation.path, environmentHome: environmentHome
+            ) == setupOutbox)
+        }
+        precondition(ResidentOutbox.installedDirectory(
+            setupHome: installation.path, environmentHome: override.path
+        ) == shellOutbox)
         let directory = root.appendingPathComponent("outbox", isDirectory: true)
         let outbox = ResidentOutbox(directory: directory)
         let queuedAt = Date(timeIntervalSince1970: 1)

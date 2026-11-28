@@ -91,7 +91,8 @@ final class NotchModel: ObservableObject {
 
     init(gateway: GatewayClient = GatewayClient(), outboxDirectory: URL? = nil) {
         self.gateway = gateway
-        let installed = gateway.baseURL == GatewayClient.installedURL ? ResidentOutbox.installedDirectory() : nil
+        let installed = gateway.baseURL == GatewayClient.installedURL
+            ? ResidentOutbox.installedDirectory(setupHome: GatewayClient.setupPath("MachinaHome")) : nil
         self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
         queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
         queuedMessageCount = queuedMessages.count

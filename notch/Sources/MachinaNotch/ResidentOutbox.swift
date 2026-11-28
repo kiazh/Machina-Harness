@@ -21,15 +21,18 @@ struct ResidentOutbox {
     private static let logger = Logger(subsystem: "com.machina.notch", category: "outbox")
     let directory: URL?
 
-    static func installedDirectory() -> URL {
-        let configured = ProcessInfo.processInfo.environment["MACHINA_HOME"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let root: URL
-        if let configured, !configured.isEmpty {
-            root = URL(fileURLWithPath: (configured as NSString).expandingTildeInPath, isDirectory: true)
-        } else {
-            root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".machina", isDirectory: true)
-        }
+    static func installedDirectory(
+        setupHome: String? = nil, environmentHome: String? = ProcessInfo.processInfo.environment["MACHINA_HOME"]
+    ) -> URL {
+        let configured = [environmentHome, setupHome].compactMap { candidate -> URL? in
+            guard let candidate else { return nil }
+            let value = candidate.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+            let path = value.expandingTildeInPath
+            guard path.hasPrefix("/") else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }.first
+        let root = configured ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".machina", isDirectory: true)
         return root.appendingPathComponent("notch-outbox", isDirectory: true)
     }
 
