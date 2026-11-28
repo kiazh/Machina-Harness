@@ -279,6 +279,34 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
 
 
 @pytest.mark.asyncio
+async def test_operator_can_set_aside_and_reopen_the_same_personal_project(living_resident):
+    from machina.gateway.errors import RpcError
+    from machina.gateway.features.resident import resident_profile_set
+
+    _, session, replies, _ = living_resident
+    replies.append({
+        "action": "start", "title": "A stable idea", "interest": "permutations",
+        "text": "The first arrangement stays available after this project is set aside.",
+    })
+    assert await life.cycle(session)
+    [project] = await life.projects()
+    artifact = life.workspace() / project["artifact"]
+    original = artifact.read_bytes()
+    gateway = SimpleNamespace(require_db=lambda: None)
+
+    for target in ("abandoned", "active", "finished", "active"):
+        plan = {"id": project["id"], "status": target}
+        updated = await resident_profile_set(gateway, {"personalProject": plan})
+        assert updated["project"] == plan
+        assert updated["life"]["projects"][0]["status"] == target
+        assert updated["life"]["projects"][0]["revision"] == project["revision"]
+        assert artifact.read_bytes() == original
+
+    with pytest.raises(RpcError, match="Unexpected personal project field"):
+        await resident_profile_set(gateway, {"personalProject": {**plan, "content": "replace"}})
+
+
+@pytest.mark.asyncio
 async def test_short_personal_proposals_disable_thinking_only_when_supported(
     living_resident, monkeypatch
 ):

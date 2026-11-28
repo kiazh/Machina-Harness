@@ -341,15 +341,17 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
         project = params["personalProject"]
         if not isinstance(project, dict) or set(params) - {"token", "personalProject"}:
             raise RpcError(INVALID_PARAMS, "personalProject requires a standalone project update")
+        if set(project) - {"id", "status"}:
+            raise RpcError(INVALID_PARAMS, "Unexpected personal project field")
+        identifier = str(_uuid(project, "id"))
+        status = _str(project, "status", max_len=20)
         try:
-            updated = await life.set_project_status(
-                _str(project, "id", max_len=36), _str(project, "status", max_len=20)
-            )
+            updated = await life.set_project_status(identifier, status)
         except ValueError as error:
             raise RpcError(INVALID_PARAMS, str(error)) from None
         if not updated:
             raise RpcError(INVALID_PARAMS, "unknown personal project")
-        return {"life": await life.status()}
+        return {"life": await life.status(), "project": {"id": identifier, "status": status}}
     mode = _str(params, "autonomyMode", required=False, max_len=20) or None
     shared = params.get("sharedMemory")
     paused = params.get("paused")

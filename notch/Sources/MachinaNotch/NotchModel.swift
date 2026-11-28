@@ -282,11 +282,49 @@ final class NotchModel: ObservableObject {
     }
 
     @Published private(set) var changingIndependentActivity = false
+    @Published private(set) var changingPersonalProjectID: String?
+    @Published private var failedProjectUpdate: (id: String, message: String)?
     private var lifeRevision = 0
 
     var canToggleIndependentActivity: Bool {
         connection == "live" && status?.life != nil && status?.profile.paused != true
-            && !changingIndependentActivity
+            && !changingIndependentActivity && changingPersonalProjectID == nil
+    }
+
+    var canUpdatePersonalProject: Bool {
+        connection == "live" && status?.life != nil
+            && changingPersonalProjectID == nil && !changingIndependentActivity
+    }
+
+    func personalProjectError(_ id: String) -> String? {
+        guard failedProjectUpdate?.id == id else { return nil }
+        return failedProjectUpdate?.message
+    }
+
+    func updatePersonalProject(_ project: ResidentLife.Project, status target: String) {
+        guard canUpdatePersonalProject, let sessionID = status?.sessionId else { return }
+        changingPersonalProjectID = project.id
+        failedProjectUpdate = nil
+        Task { @MainActor in
+            defer { changingPersonalProjectID = nil }
+            do {
+                let life = try await gateway.setPersonalProject(id: project.id, status: target)
+                guard status?.sessionId == sessionID else { return }
+                lifeRevision += 1
+                status?.life = life
+                refresh()
+            } catch {
+                guard status?.sessionId == sessionID else { return }
+                let detail: String
+                if let failure = error as? GatewayError, case .rpc(let message) = failure {
+                    detail = message
+                } else {
+                    detail = "Couldn’t update this project. Check the connection and try again."
+                }
+                failedProjectUpdate = (project.id, detail)
+                recordActivity(.system, "Couldn’t update the personal project")
+            }
+        }
     }
 
     func toggleIndependentActivity() {

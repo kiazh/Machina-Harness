@@ -659,6 +659,18 @@ struct GatewayClient {
         guard result.changed else { throw GatewayError.rpc("This task is no longer available.") }
     }
 
+    func setPersonalProject(id: String, status: String) async throws -> ResidentLife {
+        struct Receipt: Decodable { let id: String; let status: String }
+        struct Payload: Decodable { let life: ResidentLife; let project: Receipt }
+        let result: Payload = try await call("resident.profile.set", params: [
+            "personalProject": ["id": id, "status": status]
+        ])
+        guard result.project.id == id, result.project.status == status else {
+            throw GatewayError.rpc("The update couldn’t be confirmed. Check the project before retrying.")
+        }
+        return result.life
+    }
+
     func goals(status: String? = nil) async throws -> [ResidentGoal] {
         struct Payload: Decodable { let goals: [ResidentGoal] }
         var params: [String: Any] = [:]
