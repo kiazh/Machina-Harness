@@ -695,6 +695,9 @@ struct NotchView: View {
             QuickChip(icon: "eye", title: "Look at screen") {
                 controller.lookAtScreen()
             }
+            QuickChip(icon: "text.viewfinder", title: "Read screen text") {
+                controller.lookAtScreen(textOnly: true)
+            }
             QuickChip(icon: "envelope", title: "Email") {
                 model.createGoal(
                     title: "Triage email",

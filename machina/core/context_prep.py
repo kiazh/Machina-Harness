@@ -130,14 +130,22 @@ class ContextPreparer:
 
         await plugin_registry.dispatch("pre_agent_run", session, user_message)
 
-        if not images:
+        screen_evidence = ""
+        if not self.host.delegated:
+            from machina.resident.runtime import screen_text_evidence
+
+            screen_evidence = screen_text_evidence(session.id)
+        if not images and not screen_evidence:
             images = await context_manager.get_latest_images(session_id, self.host.agent_id)
         visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
 
         # The dynamic tail is bounded because active history is native; it
         # carries only hot tool activity, retrieved context, goal, and query.
         assembler = make_dynamic_assembler(
-            session, self.host._tool_defs(), self.host.provider, visual_tokens
+            session,
+            self.host._tool_defs(),
+            self.host.provider,
+            visual_tokens + (get_token_count(screen_evidence) if screen_evidence else 0),
         )
 
         # Fetch continuity before appending the live user message, so the
@@ -412,6 +420,8 @@ class ContextPreparer:
             session.context_budget,
             required_tail=required_tail,
         )
+        if screen_evidence and messages and isinstance(messages[-1].get("content"), str):
+            messages[-1]["content"] += "\n\n" + screen_evidence
         return session, messages
 
     async def get_rag_context(

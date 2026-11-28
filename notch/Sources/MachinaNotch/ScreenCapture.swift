@@ -1,17 +1,22 @@
 import AppKit
 import CoreGraphics
 import ScreenCaptureKit
+import Vision
 
 enum ScreenCaptureError: LocalizedError {
+    case permissionRequired
     case noDisplay
     case encodingFailed
     case tooLarge
+    case noReadableText
 
     var errorDescription: String? {
         switch self {
+        case .permissionRequired: return "Allow Machina Notch in Screen & System Audio Recording, then try again."
         case .noDisplay: return "No display available for capture"
         case .encodingFailed: return "Could not encode the screenshot"
         case .tooLarge: return "Screenshot exceeds the 5 MiB attachment limit"
+        case .noReadableText: return "I couldn’t read any text on that screen."
         }
     }
 }
@@ -21,20 +26,49 @@ enum ScreenCaptureError: LocalizedError {
 /// background.
 @MainActor
 enum ScreenCapture {
+    static var isAuthorized: Bool { CGPreflightScreenCaptureAccess() }
+
+    static func requestPermission() {
+        guard !isAuthorized, !CGRequestScreenCaptureAccess() else { return }
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    static func recognizedText(in jpeg: Data) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            let handler = VNImageRequestHandler(data: jpeg, options: [:])
+            try handler.perform([request])
+            let lines = (request.results ?? []).prefix(80)
+                .compactMap { $0.topCandidates(1).first?.string }
+            let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw ScreenCaptureError.noReadableText }
+            return String(decoding: text.utf8.prefix(5_990), as: UTF8.self)
+        }.value
+    }
+
     static func jpeg() async throws -> Data {
+        guard isAuthorized || CGRequestScreenCaptureAccess() else {
+            throw ScreenCaptureError.permissionRequired
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: true
         )
-        guard let display = content.displays.first else {
+        let location = NSEvent.mouseLocation
+        let preferred = (NSScreen.screens.first { $0.frame.contains(location) } ?? NSScreen.main)?
+            .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        guard let display = content.displays.first(where: { $0.displayID == preferred?.uint32Value })
+            ?? content.displays.first else {
             throw ScreenCaptureError.noDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let ownApp = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
         let configuration = SCStreamConfiguration()
-        let width = min(display.width * 2, 2_560)
-        let height = min(display.height * 2, 1_600)
-        configuration.width = width
-        configuration.height = height
+        let scale = min(2, 2_560.0 / Double(display.width), 1_600.0 / Double(display.height))
+        configuration.width = max(1, Int(Double(display.width) * scale))
+        configuration.height = max(1, Int(Double(display.height) * scale))
         configuration.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,

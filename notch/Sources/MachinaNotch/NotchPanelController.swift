@@ -181,8 +181,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     /// Capture the screen through the existing Maki path and let the little
     /// companion sit near the notch while the turn runs. It does not invent a
     /// vision result or annotation.
-    func lookAtScreen() {
-        model.sendScreenshot()
+    func lookAtScreen(textOnly: Bool = false) {
+        model.sendScreenshot(textOnly: textOnly)
         guard let screen else { return }
         // Sit below the expanded panel rather than behind it, and away from
         // the hardware notch. The general look(at:) API accepts any target.

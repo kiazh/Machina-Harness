@@ -312,7 +312,9 @@ struct GatewayClient {
         )
     }
 
-    func prompt(sessionId: String, text: String, image: Data? = nil) async throws -> String {
+    func prompt(
+        sessionId: String, text: String, image: Data? = nil, screenText: String? = nil
+    ) async throws -> String {
         var params: [String: Any] = ["sessionId": sessionId, "text": text]
         if let image {
             params["images"] = [
@@ -322,6 +324,9 @@ struct GatewayClient {
                     "name": "screen.jpg",
                 ]
             ]
+        }
+        if let screenText {
+            params["screenText"] = screenText
         }
         let result: ResidentPromptResult = try await call("resident.prompt", params: params)
         return result.turnId

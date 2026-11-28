@@ -251,6 +251,11 @@ final class NotchModel: ObservableObject {
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let request = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+        if ["read my screen", "read the text on my screen", "read screen text"].contains(request) {
+            sendScreenshot(textOnly: true)
+            return
+        }
         draft = ""
         messages.append(ChatLine(text: text, fromUser: true))
         recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
@@ -300,7 +305,7 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func sendScreenshot() {
+    func sendScreenshot(textOnly: Bool = false) {
         guard let sessionId = status?.sessionId, connection == "live" else {
             messages.append(
                 ChatLine(text: "Start the gateway before capturing the screen.", fromUser: false)
@@ -320,18 +325,21 @@ final class NotchModel: ObservableObject {
             var completed = false
             do {
                 let image = try await ScreenCapture.jpeg()
+                let screenText = textOnly ? try await ScreenCapture.recognizedText(in: image) : nil
+                let prompt = text.isEmpty ? (textOnly ? "Read my screen" : "What do you see on my screen?") : text
                 lastLookAt = Date()
                 recordActivity(.screen, "Looked at \(context["app"] ?? "the screen")")
                 messages.append(
                     ChatLine(
-                        text: text.isEmpty ? "What do you see on my screen?" : text,
+                        text: prompt,
                         fromUser: true
                     )
                 )
                 _ = try await gateway.prompt(
                     sessionId: sessionId,
-                    text: text.isEmpty ? "What do you see on my screen?" : text,
-                    image: image
+                    text: prompt,
+                    image: textOnly ? nil : image,
+                    screenText: screenText
                 )
                 let baseline = messages.last(where: { !$0.fromUser })?.text
                 for _ in 0..<90 {

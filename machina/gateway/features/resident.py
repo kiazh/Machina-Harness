@@ -190,7 +190,26 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     images = params.get("images")
     if images is not None:
         payload["images"] = images
-    return await gw._prompt_submit(payload)
+    screenshot = params.get("screenText")
+    if screenshot is None:
+        return await gw._prompt_submit(payload)
+    try:
+        valid_screen_text = (
+            isinstance(screenshot, str)
+            and bool(screenshot.strip())
+            and len(screenshot.encode()) <= 6_000
+        )
+    except UnicodeEncodeError:
+        valid_screen_text = False
+    if not valid_screen_text or images:
+        raise RpcError(
+            INVALID_PARAMS, "screenText must contain up to 6000 bytes and be sent by itself"
+        )
+    token = resident_runtime.turn_screen_text.set((str(session.id), screenshot.strip()))
+    try:
+        return await gw._prompt_submit(payload)
+    finally:
+        resident_runtime.turn_screen_text.reset(token)
 
 
 async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
