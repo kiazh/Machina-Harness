@@ -93,11 +93,11 @@ async def test_researcher_dispatch_uses_explicit_identity_and_keeps_call_bound(m
     request = build_request(
         **call_spec(service, args, agent_id="researcher"),
         tool="mcp_call",
-        mode="full",
+        mode="ask",
         session_id="session",
     )
     token = _execution_context.set(
-        {"session_id": "session", "mode": "full", "backend": "host", "digest": request.digest}
+        {"session_id": "session", "mode": "ask", "backend": "host", "digest": request.digest}
     )
     try:
         result = await execute_call(service, **args, session_id="session", agent_id="researcher")

@@ -53,7 +53,7 @@ async def test_application_receipt_prevents_replay_after_uncertainty(
 
 @pytest.mark.asyncio
 async def test_mcp_application_uses_the_same_receipt_and_sends_once(
-    disposable_postgres, monkeypatch
+    disposable_postgres, monkeypatch, tmp_path
 ):
     import json
     import sys
@@ -63,7 +63,8 @@ async def test_mcp_application_uses_the_same_receipt_and_sends_once(
     from machina.connectors.execution import call_spec
     from machina.connectors.models import ConnectionState, ConnectorConfig, DiscoveredTool
     from machina.connectors.service import ConnectorService
-    from machina.permissions.broker import _execution_context
+    from machina.permissions import store as permissions
+    from machina.permissions.broker import _turn, clear_execution_context, permission_broker
     from machina.permissions.policy import build_request
     from machina.tools import mcp
 
@@ -107,17 +108,100 @@ async def test_mcp_application_uses_the_same_receipt_and_sends_once(
         tool="mcp_call",
         mode="full",
         backend="host",
+        workspace=str(tmp_path),
         session_id=str(session),
         agent_id="harness",
     )
-    token = _execution_context.set(
-        {"session_id": str(session), "mode": "full", "backend": "host", "digest": proposal.digest}
+    await permissions.save_grant(
+        {
+            "session_id": str(session),
+            "agent_id": "harness",
+            "mode": "full",
+            "capability": "session",
+            "digest": "full-mode-session",
+        }
     )
+    await permission_broker.guard(proposal)
     try:
         first = json.loads(await mcp.mcp_call(**call))
         replay = json.loads(await mcp.mcp_call(**call))
     finally:
-        _execution_context.reset(token)
+        clear_execution_context()
     assert first["structured"] == {"confirmation": "JOB-7"}
     assert first["receipt_id"] == replay["receipt_id"] and replay["replayed"]
     connector.call_tool.assert_awaited_once_with("apply", {"listing": "7"})
+
+    # A separate gateway can revoke authority while this turn is still
+    # holding its cached decision and waiting for a connection slot.
+    pending = asyncio.Event()
+    wait = asyncio.Semaphore(0)
+    connector._harness_call_limit = wait
+
+    def busy_connection(_connector_id):
+        pending.set()
+        return connector
+
+    monkeypatch.setattr(service.manager, "connection", busy_connection)
+    call["receipt_key"] = "listing-7-second-intent"
+    proposal = build_request(
+        **call_spec(service, call, agent_id="harness"),
+        tool="mcp_call",
+        mode="full",
+        backend="host",
+        session_id=str(session),
+        agent_id="harness",
+    )
+    turn = _turn.set("connector-revocation")
+    try:
+        await permission_broker.guard(proposal)
+        task = asyncio.create_task(mcp.mcp_call(**call))
+        await asyncio.wait_for(pending.wait(), 2)
+        await disposable_postgres.execute(
+            "UPDATE permission_grants SET revoked=TRUE WHERE session_id=$1", session
+        )
+        wait.release()
+        with pytest.raises(ConnectorToolError, match="revoked|expired"):
+            await asyncio.wait_for(task, 2)
+    finally:
+        _turn.reset(turn)
+        clear_execution_context()
+        permissions.clear_grant_cache()
+    connector.call_tool.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_claimed_connector_approval_respects_resident_revocation(
+    disposable_postgres, monkeypatch
+):
+    from machina.permissions import store as permissions
+    from machina.permissions.policy import build_request
+    from machina.resident import store as resident
+
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    monkeypatch.setattr(resident, "db", disposable_postgres)
+    session = str(
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+    )
+    grant = await resident.create_grant(
+        operations=["tool.mcp_call"], sessions=[session], max_actions=1
+    )
+    for granter in (None, str(grant["id"])):
+        request = build_request(
+            operation="tool.mcp_call",
+            tool="mcp_call",
+            content="exact connector action",
+            agent_id="harness",
+            session_id=session,
+        )
+        await permissions.create_approval(request, "tui")
+        assert await resident.resolve_approval(
+            request.request_id, "approved", session_id=session, grant_id=granter
+        )
+        assert await permissions.claim_execution(
+            request.request_id, digest=request.digest, session_id=session, agent_id="harness"
+        )
+        assert await permissions.live_execution_claim(request.request_id, request)
+    await resident.revoke_grant(str(grant["id"]))
+    assert not await permissions.live_execution_claim(request.request_id, request)

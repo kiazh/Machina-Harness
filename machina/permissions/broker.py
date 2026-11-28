@@ -69,6 +69,27 @@ def clear_execution_context() -> None:
     _execution_context.set(None)
 
 
+async def inherited_full_authority_is_live(*, fresh: bool = False) -> bool:
+    from machina.core.agent_factory import parent_authority_var
+
+    parent = parent_authority_var.get() or {}
+    for source in parent.get("full_grant_sources", []):
+        if fresh:
+            grants = await _store.list_grants(source["session_id"], fresh=True)
+        else:
+            grants = await _store.list_grants(source["session_id"])
+        if not any(
+            str(grant.get("id")) == str(source["grant_id"])
+            and grant.get("agent_id") == source["agent_id"]
+            and grant.get("mode") == "full"
+            and grant.get("capability") == "session"
+            and grant.get("digest") == "full-mode-session"
+            for grant in grants
+        ):
+            return False
+    return True
+
+
 def get_current_turn() -> str:
     """Return the current broker turn id, or "" outside a turn."""
     try:
@@ -170,21 +191,11 @@ class PermissionBroker:
                             f"tool {req.tool!r} outside parent authority"
                         ) from None
                 check_mode_cap(parent, req.mode)
-                if req.mode == "full":
-                    for source in parent.get("full_grant_sources", []):
-                        grants = await _store.list_grants(source["session_id"])
-                        if not any(
-                            str(grant.get("id")) == str(source["grant_id"])
-                            and grant.get("agent_id") == source["agent_id"]
-                            and grant.get("mode") == "full"
-                            and grant.get("capability") == "session"
-                            and grant.get("digest") == "full-mode-session"
-                            for grant in grants
-                        ):
-                            audit_permission_verdict(
-                                "denied", req, reason="inherited full authority revoked or expired"
-                            )
-                            raise ApprovalDenied("inherited full authority revoked or expired")
+                if req.mode == "full" and not await inherited_full_authority_is_live():
+                    audit_permission_verdict(
+                        "denied", req, reason="inherited full authority revoked or expired"
+                    )
+                    raise ApprovalDenied("inherited full authority revoked or expired")
         except ApprovalDenied:
             raise
         except Exception as error:

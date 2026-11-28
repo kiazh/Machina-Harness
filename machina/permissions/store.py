@@ -232,11 +232,11 @@ async def save_grant(grant: dict, *, connection: Any | None = None) -> dict:
     return grant
 
 
-async def list_grants(session_id: str) -> list[dict]:
+async def list_grants(session_id: str, *, fresh: bool = False) -> list[dict]:
     """Live grants only: revoked/expired/foreign rows are never returned.
 
     Durable reads are cached per (broker-turn, session) so the N guards in
-    one turn cost one SELECT. Writes (save/revoke/decision) invalidate.
+    one turn cost one SELECT. Use a fresh read at delayed effect boundaries.
     """
     db = await _db()
     if db is None:
@@ -246,7 +246,7 @@ async def list_grants(session_id: str) -> list[dict]:
             for g in _mem.grants.values()
             if g.get("session_id") == str(session_id) and _grant_live(g, now=now)
         ]
-    turn = _current_turn()
+    turn = "" if fresh else _current_turn()
     cache_key = (turn, str(session_id)) if turn else None
     if cache_key is not None and cache_key in _grant_cache:
         cached = [dict(g) for g in _grant_cache[cache_key]]
@@ -725,6 +725,38 @@ async def claim_execution(
                 # claim (already claimed/changed). Fail closed in memory.
                 rec["consumed"] = True
     return ok
+
+
+async def live_execution_claim(request_id: str, req: Any) -> bool:
+    """Check a claim and any delegated approval that is still in force."""
+    db = await _db()
+    if db is None:
+        record = _mem.approvals.get(request_id) or {}
+        return (
+            not record.get("durable")
+            and record.get("status") == "claimed"
+            and record.get("session_id") == req.session_id
+            and record.get("agent_id") == req.agent_id
+            and record.get("digest") == req.digest
+        )
+    return bool(
+        await db.fetchval(
+            """SELECT TRUE FROM permission_approvals p
+               WHERE p.request_id=$1 AND p.status='claimed' AND p.digest=$2
+                 AND p.session_id=$3 AND p.agent_id=$4
+                 AND NOT EXISTS (
+                     SELECT 1 FROM resident_actions a LEFT JOIN resident_grants g ON g.id=a.grant_id
+                     WHERE a.approval_id=p.request_id AND a.session_id=p.session_id
+                       AND a.action='approval.resolve' AND a.verdict='approved'
+                       AND (a.grant_id IS NOT NULL OR a.detail->>'authority'='resident_grant')
+                       AND (g.id IS NULL OR g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp())
+                 )""",
+            request_id,
+            req.digest,
+            uuid.UUID(req.session_id),
+            req.agent_id,
+        )
+    )
 
 
 async def complete_execution(request_id: str, outcome: str) -> bool:

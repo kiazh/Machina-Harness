@@ -647,7 +647,11 @@ async def resolve_approval(
             await log_action(
                 "approval.resolve", grant_id=grant_id, session_id=session_id,
                 approval_id=request_id, target=record.get("target") or "", verdict=verdict,
-                detail={"operation": current["operation"], "agent_id": current["agent_id"]},
+                detail={
+                    "operation": current["operation"],
+                    "agent_id": current["agent_id"],
+                    "authority": "resident_grant",
+                },
                 connection=conn,
             )
 

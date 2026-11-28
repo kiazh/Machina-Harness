@@ -217,7 +217,9 @@ async def execute_call(
     agent_id: str,
     receipt_key: str | None = None,
 ):
-    from machina.permissions.broker import get_execution_context
+    from machina.permissions import store as permissions
+    from machina.permissions.broker import get_execution_context, inherited_full_authority_is_live
+    from machina.permissions.policy import decide
 
     tool = service.registry.lookup(name)
     if tool is None:
@@ -243,11 +245,13 @@ async def execute_call(
     if config.transport == "stdio" and snapshot.get("mode") == "sandbox":
         raise ConnectorToolError("host stdio MCP is unavailable in sandbox mode")
     call = {"name": name, "arguments": arguments, "receipt_key": receipt_key}
+    workspace = snapshot.get("workspace_root") or ""
     request = build_request(
         **call_spec(service, call, agent_id=agent_id),
         tool="mcp_call",
         mode=snapshot["mode"],
         backend=snapshot["backend"],
+        workspace=workspace,
         session_id=session_id,
         agent_id=agent_id,
     )
@@ -279,6 +283,7 @@ async def execute_call(
             tool="mcp_call",
             mode=snapshot["mode"],
             backend=snapshot["backend"],
+            workspace=workspace,
             session_id=session_id,
             agent_id=agent_id,
         )
@@ -292,6 +297,16 @@ async def execute_call(
             raise ConnectorToolError("MCP deadline expired before dispatch")
         if getattr(config, "oauth", None):
             await _oauth_preflight(service, config, remaining=remaining)
+        approval_id = snapshot.get("approval_id")
+        if approval_id:
+            permitted = await permissions.live_execution_claim(approval_id, current)
+        else:
+            grants = await permissions.list_grants(session_id, fresh=True)
+            permitted = decide(current, grants).verdict == "allowed"
+        if permitted and current.mode == "full":
+            permitted = await inherited_full_authority_is_live(fresh=True)
+        if not permitted:
+            raise ConnectorToolError("MCP permission was revoked or expired before dispatch")
         remaining = config.call_timeout - (asyncio.get_running_loop().time() - started)
         if remaining <= 0:
             raise ConnectorToolError("MCP deadline expired before dispatch")
