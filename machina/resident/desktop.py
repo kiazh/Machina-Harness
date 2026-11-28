@@ -323,6 +323,8 @@ async def interrupt(action: uuid.UUID) -> None:
 
     await db.execute(
         """UPDATE resident_desktop_actions
-        SET outcome=COALESCE(outcome, 'cancelled'), observation=NULL WHERE id=$1""",
+        SET outcome=COALESCE(outcome, CASE WHEN claim_token IS NULL THEN 'cancelled' ELSE 'unknown' END),
+            observation=NULL
+        WHERE id=$1""",
         action,
     )

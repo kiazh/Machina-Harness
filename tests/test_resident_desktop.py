@@ -122,6 +122,19 @@ async def test_only_one_notch_can_claim_the_live_worker_action(worker_session):
     cancelled = await enqueue("cancelled")
     await desktop.cancel(cancelled)
     assert await desktop.claim(cancelled) is None
+    stopped_before_dispatch = await enqueue("stopped-before-dispatch")
+    await desktop.interrupt(stopped_before_dispatch)
+    assert await desktop.outcome(stopped_before_dispatch) == "cancelled"
+    assert await desktop.claim(stopped_before_dispatch) is None
+    stopped_after_claim = await enqueue("stopped-after-claim")
+    claimed_token = await desktop.claim(stopped_after_claim)
+    assert claimed_token
+    await desktop.interrupt(stopped_after_claim)
+    assert await desktop.outcome(stopped_after_claim) == "unknown"
+    assert not await desktop.active(stopped_after_claim, claimed_token)
+    assert not await desktop.finish(stopped_after_claim, claimed_token, "pressed")
+    await desktop.interrupt(action)
+    assert await desktop.outcome(action) == "pressed"
     expired = await enqueue("expired")
     await database.execute(
         "UPDATE resident_desktop_actions SET expires_at=now() WHERE id=$1", expired

@@ -512,7 +512,8 @@ struct GatewayClient {
         var params: [String: Any] = ["id": id, "token": token, "outcome": outcome]
         if let stepsDone { params["stepsDone"] = stepsDone }
         if let observation { params["observation"] = observation }
-        let _: Payload = try await call("resident.desktop.finish", params: params)
+        let receipt: Payload = try await call("resident.desktop.finish", params: params)
+        guard receipt.accepted else { throw GatewayError.rpc("Desktop receipt was not accepted.") }
     }
 
     func pendingDesktopActions() async throws -> [DesktopPressRequest] {
