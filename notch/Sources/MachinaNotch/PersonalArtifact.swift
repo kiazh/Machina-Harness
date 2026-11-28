@@ -4,6 +4,8 @@ import Foundation
 import SwiftUI
 
 enum PersonalArtifact {
+    private static let formats: Set<Substring> = ["txt", "md", "py", "js", "json", "html", "svg"]
+
     enum ReadError: LocalizedError {
         case unavailable
         case changed
@@ -17,8 +19,9 @@ enum PersonalArtifact {
     }
 
     static func read(workspace: String, artifact: String, revision: String) throws -> String {
-        let name = String(artifact.dropLast(4))
-        guard workspace.hasPrefix("/"), artifact.hasSuffix(".txt"),
+        let parts = artifact.split(separator: ".", omittingEmptySubsequences: false)
+        guard workspace.hasPrefix("/"), parts.count == 2, formats.contains(parts[1]),
+              let name = parts.first.map(String.init),
               UUID(uuidString: name)?.uuidString.lowercased() == name,
               revision.count == 64 else { throw ReadError.unavailable }
 

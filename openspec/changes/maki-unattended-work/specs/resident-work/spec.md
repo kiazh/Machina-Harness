@@ -58,3 +58,11 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 - **WHEN** a personal cycle selects a bounded set from more than three active projects
 - **THEN** it keeps two projects ranked by engagement and recency and rotates the third among the others
 - **AND** the rotation uses durable cycle history and continues after a restart
+
+#### Scenario: Maki saves project source
+
+- **WHEN** a personal cycle proposes a Markdown note, small program, structured data, web page or vector drawing
+- **THEN** the permission broker writes its source under a generated filename in the personal workspace
+- **AND** the notch previews the verified file as text
+- **AND** the next cycle can revisit the verified source and its original filename
+- **AND** the personal cycle does not execute saved code

@@ -20,6 +20,12 @@ def test_personal_activity_is_bounded_and_references_known_projects():
         life.parse_activity('{"action":"continue","project":"invented","text":"Hello"}', [])
     with pytest.raises(ValueError, match="bounded"):
         life.parse_activity(json.dumps({"action": "start", "text": "x" * 4097}), [])
+    with pytest.raises(ValueError, match="format"):
+        life.parse_activity(
+            '{"action":"start","title":"Sketch","interest":"color",'
+            '"format":"../../outside","text":"Hello"}',
+            [],
+        )
 
 
 def test_personal_activity_accepts_one_json_fence_and_rejects_other_text():
@@ -107,7 +113,8 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
             "action": "start",
             "title": "Connections",
             "interest": "combinatorics",
-            "text": "First pattern",
+            "format": "py",
+            "text": "print('First pattern')",
             "reflection": "The pattern admits another arrangement.",
             "nextQuestion": "Does it work for five elements?",
         }
@@ -117,7 +124,8 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     run = first["recent"][0]
     assert run["status"] == "completed"
     assert run["reflection"] == "The pattern admits another arrangement."
-    assert (life.workspace() / run["artifact"]).read_text() == "First pattern"
+    assert run["artifact"].endswith(".py")
+    assert (life.workspace() / run["artifact"]).read_text() == "print('First pattern')"
     assert first["projects"][0]["artifact"] == run["artifact"]
     assert first["projects"][0]["revision"] == run["revision"]
     assert calls[0][1]["tools"] == []
@@ -133,6 +141,7 @@ async def test_autonomous_activity_writes_and_continues_real_project(living_resi
     assert second["projects"][0]["artifact"] == second["recent"][0]["artifact"]
     assert len(second["recent"]) == 2
     assert "First pattern" in calls[1][0][1]["content"]
+    assert ".py" in calls[1][0][1]["content"]
     assert "Does it work for five elements?" in calls[1][0][1]["content"]
     assert (
         await database.fetchval(

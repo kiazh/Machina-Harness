@@ -33,6 +33,19 @@ struct ArtifactFixture {
         let result = try PersonalArtifact.read(workspace: workspace, artifact: name, revision: digest)
         precondition(result == text)
 
+        for extensionName in ["md", "py", "js", "json", "html", "svg"] {
+            let fileName = "8b675382-b4eb-45b3-a7aa-3127bd6af709." + extensionName
+            try data.write(to: URL(fileURLWithPath: workspace).appendingPathComponent(fileName))
+            let savedSource = try PersonalArtifact.read(workspace: workspace, artifact: fileName, revision: digest)
+            precondition(savedSource == text)
+        }
+        let outsideFormat = "8b675382-b4eb-45b3-a7aa-3127bd6af709.command"
+        try data.write(to: URL(fileURLWithPath: workspace).appendingPathComponent(outsideFormat))
+        do {
+            _ = try PersonalArtifact.read(workspace: workspace, artifact: outsideFormat, revision: digest)
+            preconditionFailure("Accepted an unsupported format")
+        } catch PersonalArtifact.ReadError.unavailable {}
+
         do {
             _ = try PersonalArtifact.read(workspace: workspace, artifact: "../" + name, revision: digest)
             preconditionFailure("Accepted a traversal")
