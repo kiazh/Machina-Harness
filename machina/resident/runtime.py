@@ -28,7 +28,14 @@ PROJECT_TOOLS = (
     "resident_project_checkpoint",
     "resident_proxy_resolve",
 )
-COORDINATOR_TOOLS = ("delegate", "delegate_status", "list_agents", *PROJECT_TOOLS)
+COORDINATOR_TOOLS = (
+    "delegate",
+    "delegate_status",
+    "list_agents",
+    "resident_remember",
+    "resident_contact_email",
+    *PROJECT_TOOLS,
+)
 CONNECTOR_WORKER_TOOLS = (
     "mcp_list",
     "mcp_describe",
@@ -51,7 +58,10 @@ COORDINATOR_POLICY = (
     "one tool batch. Return after the workers are queued and stay available for conversation. "
     "For an existing Harness project, use resident_project_inspect and "
     "resident_project_direct under the operator's project grant. Review exact pending "
-    "actions before applying an approval grant. Relay decisions outside your grant."
+    "actions before applying an approval grant. Relay decisions outside your grant. "
+    "Use resident_remember for explicit operator requests to retain a stable fact or preference. "
+    "Only retrieve the saved contact email if the operator asks for it or an authorized task "
+    "needs it. Share that detail only with the worker handling the relevant step."
 )
 turn_images: ContextVar[tuple[uuid.UUID, list[dict[str, str]]] | None] = ContextVar(
     "resident_turn_images", default=None

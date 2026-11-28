@@ -650,13 +650,16 @@ class ToolBatchExecutor:
                 # T2/T3: retain the original once and append the cached view.
                 # The helper makes the same retention decision the recorder
                 # uses, so the durable chunk carries the handle (MCH-010).
+                contact = item.pop("_turn_contact", None)
                 view = await self.agent._ensure_artifact_view(item, session_id)
                 # Durably record the action exactly once (chunk + approval
                 # retirement + tool_calls_made entry; shared with cancellation).
                 await self.agent._record_tool_action(
                     item, session_id, pending_chunks, tool_calls_made
                 )
-                self.agent._append_tool_messages(messages, response, tc, view)
+                self.agent._append_tool_messages(
+                    messages, response, tc, view if contact is None else contact
+                )
         finally:
             await self.agent._finalize_completed_tools(
                 planned, session_id, pending_chunks, tool_calls_made
@@ -729,6 +732,11 @@ class ToolBatchExecutor:
         ):
             skills.append(tool_args.get("skill_name", ""))
         item["result"] = str(result)
+        if tool_name == "resident_contact_email" and not item["_failed"]:
+            # Keep this private field in the current model turn. Tool events,
+            # hooks, artifact storage and history receive only the receipt.
+            item["_turn_contact"] = item["result"]
+            item["result"] = "Checked the operator’s saved contact email for this turn."
         item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:

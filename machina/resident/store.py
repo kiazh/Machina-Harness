@@ -215,6 +215,13 @@ async def core_memory_rows(*, limit: int = CORE_MEMORY_MAX_ROWS) -> list[dict[st
     return [dict(row) for row in rows]
 
 
+async def saved_contact_email() -> str | None:
+    return await db.fetchval(
+        "SELECT value FROM resident_core_memory WHERE key='contact_email' "
+        "AND source IN ('maki-setup','user')"
+    )
+
+
 async def upsert_core_memory(
     key: str,
     value: str,
@@ -351,9 +358,14 @@ async def core_memory_block(session_id: str | None = None) -> str:
     if not profile.get("shared_memory") and not resident:
         return ""
     rows = await core_memory_rows()
-    if not resident:
-        rows = [row for row in rows if row["source"] != "maki-setup"]
-    return render_core_memory(rows)
+    return render_core_memory(
+        [
+            row
+            for row in rows
+            if row["key"].casefold() != "contact_email"
+            and (resident or row["source"] != "maki-setup")
+        ]
+    )
 
 
 # ─── grants ─────────────────────────────────────────────────────────────────

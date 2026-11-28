@@ -163,8 +163,83 @@ async def test_factory_only_restricts_the_resident_coordinator(disposable_postgr
         Session(id=uuid.uuid4(), agent_id="harness")
     )
     assert resident.allowed_tools == list(COORDINATOR_TOOLS)
+    assert "resident_remember" in resident.allowed_tools
+    assert "resident_contact_email" in resident.allowed_tools
     assert not resident.dynamic_tools
     assert regular.allowed_tools is None
+
+
+@pytest.mark.asyncio
+async def test_resident_reads_the_saved_contact_only_through_its_local_tool(
+    disposable_postgres, monkeypatch
+):
+    from machina.core.exceptions import ToolError
+    from machina.tools.agents import current_session_id
+    from machina.tools.resident import resident_contact_email, resident_remember
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    sid = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    await store.update_profile(session_id=str(sid), shared_memory=True)
+    await store.upsert_core_memory("operator_name", "Fixture operator", source="maki-setup")
+    await store.upsert_core_memory("contact_email", "fixture@example.test", source="maki-setup")
+    assert "Fixture operator" in await store.core_memory_block(str(sid))
+    assert "fixture@example.test" not in await store.core_memory_block(str(sid))
+    assert await store.core_memory_block(str(uuid.uuid4())) == ""
+    with pytest.raises(ToolError, match="only to the resident"):
+        await resident_contact_email()
+
+    token = current_session_id.set(sid)
+    try:
+        assert "fixture@example.test" in await resident_contact_email()
+        assert "Remembered" in await resident_remember("writing_style", "Short paragraphs")
+        assert "Short paragraphs" in await store.core_memory_block(str(sid))
+        with pytest.raises(ToolError, match="profile setup"):
+            await resident_remember("contact_email", "somebody-else@example.test")
+        assert await store.forget_core_memory("contact_email")
+        assert "fixture@example.test" not in await resident_contact_email()
+    finally:
+        current_session_id.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_contact_tool_value_stays_out_of_events_hooks_and_history(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from machina.core.agent import ReActAgent
+    from machina.core.models import LLMResponse
+    from machina.core.tool_batch import plugin_registry
+    from machina.core.tool_results import ToolResultRecorder
+    from machina.tools import base
+
+    email = "fixture@example.test"
+    result = f'{{"contactEmail": "{email}"}}'
+    monkeypatch.setattr(base.registry, "execute", AsyncMock(return_value=result))
+    hooks = AsyncMock()
+    monkeypatch.setattr(plugin_registry, "dispatch", hooks)
+    agent = SimpleNamespace(agent_id="harness", allowed_tools=["resident_contact_email"])
+    recorder = ToolResultRecorder(agent)
+    agent._ensure_artifact_view = recorder.ensure_artifact_view
+    agent._record_tool_action = recorder.record_action
+    agent._finalize_completed_tools = recorder.finalize_completed
+    agent._append_tool_messages = recorder.append_tool_messages
+    response = LLMResponse(
+        model="scripted", content="", tool_calls=[{
+            "id": "email", "function": {"name": "resident_contact_email", "arguments": "{}"},
+        }]
+    )
+    messages, calls, pending = [], [], []
+    events = [
+        event async for event in ReActAgent._execute_tool_calls_stream(
+            agent, response, messages, calls, uuid.uuid4(), pending
+        )
+    ]
+    assert result in str(messages)
+    assert email not in str(calls)
+    assert email not in str(pending)
+    assert all(email not in (event.tool_result or "") for event in events)
+    assert email not in str(hooks.await_args_list)
 
 
 @pytest.mark.asyncio

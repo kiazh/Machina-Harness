@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from contextvars import Context
 
@@ -191,8 +192,8 @@ async def _resident_session() -> tuple[dict, str]:
 @registry.register(
     name="resident_remember",
     description=(
-        "Store a stable fact or preference in Maki's core memory. "
-        "Use when the user shares identity, contact, style, or standing instructions."
+        "Store a stable fact or preference in Maki's core memory when the operator asks "
+        "you to remember it. Use profile setup for contact details."
     ),
     parameters={
         "type": "object",
@@ -216,6 +217,8 @@ async def resident_remember(
     pinned: bool = True,
 ) -> str:
     await _resident_session()
+    if key.strip().casefold() == "contact_email":
+        raise ToolError("Change the saved contact email through Maki’s profile setup.")
     await store.upsert_core_memory(
         key,
         value,
@@ -224,6 +227,24 @@ async def resident_remember(
         pinned=pinned,
     )
     return f"Remembered {key}."
+
+
+@registry.register(
+    name="resident_contact_email",
+    description=(
+        "Read the contact email the operator explicitly saved. Use when the operator asks for it "
+        "or an authorized task you are coordinating needs a contact address."
+    ),
+    parameters={"type": "object", "properties": {}},
+)
+async def resident_contact_email() -> str:
+    _, session = await _resident_session()
+    value = await store.saved_contact_email()
+    available = bool(value and len(value) <= 254 and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value))
+    await store.log_action(
+        "resident.contact.read", session_id=session, verdict="available" if available else "missing"
+    )
+    return json.dumps({"contactEmail": value if available else None})
 
 
 @registry.register(
