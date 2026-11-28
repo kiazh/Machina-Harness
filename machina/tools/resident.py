@@ -489,8 +489,9 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
 @registry.register(
     description=(
         "Run one reviewed sequence in a macOS desktop app. Use the app's bundle ID. "
-        "Steps have action open, key, type, click, move, scroll or read. Supply key for key, text for type, "
-        "global screen coordinates x and y for click or move, or lines for scroll. "
+        "Steps have action open, navigate, key, type, click, move, scroll or read. Supply the "
+        "complete HTTP(S) address for navigate, key for key, text for type, global screen "
+        "coordinates x and y for click or move, or lines for scroll. "
         "Read must come last and returns visible window text. Use it to verify the app's result."
     ),
     parameters={
@@ -505,7 +506,11 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["open", "key", "type", "click", "move", "scroll", "read"],
+                            "enum": ["open", "navigate", "key", "type", "click", "move", "scroll", "read"],
+                        },
+                        "url": {
+                            "type": "string",
+                            "description": "Complete HTTP(S) URL to open in the named app",
                         },
                         "key": {
                             "type": "string",

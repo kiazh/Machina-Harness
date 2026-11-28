@@ -6,6 +6,7 @@ import json
 import re
 import uuid
 from contextvars import ContextVar
+from urllib.parse import urlsplit
 
 from machina.core.exceptions import ToolError
 
@@ -111,6 +112,8 @@ def sequence_spec(args: dict) -> dict:
         action = step.get("action")
         if action == "open" and set(step) == {"action"}:
             continue
+        if action == "navigate" and set(step) == {"action", "url"} and _web_url(step["url"]):
+            continue
         if (
             action == "key"
             and set(step) == {"action", "key"}
@@ -137,6 +140,30 @@ def sequence_spec(args: dict) -> dict:
     if len(content) > 3500 or redact_secrets(content).text != content:
         raise ToolError("The desktop sequence must be bounded and visible in full for review")
     return {"operation": SEQUENCE_OPERATION, "content": content, "capabilities": ["desktop-input"]}
+
+
+def _web_url(raw: object) -> bool:
+    if (
+        not isinstance(raw, str)
+        or not raw.startswith(("https://", "http://"))
+        or len(raw) > 2_048
+        or not raw.isascii()
+        or not raw.isprintable()
+        or " " in raw
+        or "\\" in raw
+        or re.search(r"%(?![0-9a-fA-F]{2})", raw)
+    ):
+        return False
+    try:
+        url = urlsplit(raw)
+        return bool(
+            url.hostname
+            and url.username is None
+            and url.password is None
+            and url.port != 0
+        )
+    except ValueError:
+        return False
 
 
 async def enqueue(

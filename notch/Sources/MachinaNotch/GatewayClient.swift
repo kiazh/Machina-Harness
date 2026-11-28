@@ -111,7 +111,7 @@ struct ResidentApproval: Decodable, Identifiable {
     func missingDesktopPermission(accessibility: Bool, screenRecording: Bool) -> DesktopPermission? {
         guard let target = desktopTarget else { return nil }
         let actions = target.steps?.map(\.action) ?? []
-        if !accessibility && (target.press != nil || actions.contains(where: { $0 != "open" && $0 != "read" })) {
+        if !accessibility && (target.press != nil || actions.contains(where: { !["open", "navigate", "read"].contains($0) })) {
             return .accessibility
         }
         if !screenRecording && actions.contains("read") {
@@ -258,6 +258,7 @@ struct ResidentPromptResult: Decodable {
 
 struct DesktopStep: Decodable {
     let action: String
+    let url: String?
     let key: String?
     let text: String?
     let x: Int?
@@ -268,6 +269,7 @@ struct DesktopStep: Decodable {
     var summary: String {
         switch action {
         case "open": return "Open app"
+        case "navigate": return "Open " + (url ?? "")
         case "read": return "Read text from the front window"
         case "key": return "Press " + (key ?? "")
         case "type": return "Type “" + (text ?? "") + "”"

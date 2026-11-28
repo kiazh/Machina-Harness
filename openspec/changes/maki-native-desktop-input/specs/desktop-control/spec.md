@@ -9,6 +9,12 @@ Machina SHALL execute an exact sequence for one installed application through th
 - **WHEN** the operator reviews an exact sequence that opens Chrome, opens a fresh tab, enters a query, and presses Return
 - **THEN** the local notch dispatches those inputs in order and reports the result to the worker
 
+#### Scenario: Open a specific address in the requested browser
+
+- **WHEN** the operator approves an exact HTTP or HTTPS address in a named desktop app
+- **THEN** the notch opens that address directly in the app, with no keyboard injection
+- **AND** any later step still requires live authorization
+
 #### Scenario: The operator approves reading the result
 
 - **WHEN** the sequence ends with a reviewed read step and the target app is still in front

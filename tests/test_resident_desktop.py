@@ -23,6 +23,41 @@ def test_focused_press_still_requires_review_in_full_mode():
     assert "Start timer" in request.content_preview
 
 
+def test_native_navigation_is_bound_to_one_reviewed_web_address():
+    from machina.core.exceptions import ToolError
+    from machina.resident.desktop import sequence_spec
+
+    def request_for(url):
+        return build_request(
+            **sequence_spec(
+                {
+                    "bundle": "com.google.Chrome",
+                    "steps": [{"action": "navigate", "url": url}, {"action": "read"}],
+                }
+            ),
+            tool="resident_desktop_run",
+            mode="full",
+        )
+
+    first = request_for("https://www.youtube.com/results?search_query=machina")
+    second = request_for("https://www.youtube.com/results?search_query=maki")
+    assert decide(first).verdict == "pending"
+    assert "search_query=machina" in first.content_preview
+    assert second.digest != first.digest
+    for url in (
+        "file:///Users/fixture/private",
+        "javascript:alert(1)",
+        "https://person@example.test/",
+        "https://example.test:99999/",
+        "https:///missing-host",
+        "https://example.test/%invalid",
+        "https://example.test/a b",
+        "https://example.test\\host/",
+    ):
+        with pytest.raises(ToolError, match="Invalid desktop step"):
+            request_for(url)
+
+
 @pytest_asyncio.fixture
 async def worker_session(disposable_postgres, monkeypatch):
     from machina.db import connection

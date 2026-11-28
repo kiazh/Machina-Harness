@@ -18,6 +18,17 @@ enum DesktopInput {
                 guard try await stillAuthorized() else { throw Failure.changed }
                 if step.action == "open" {
                     try await open(bundle)
+                } else if step.action == "navigate" {
+                    guard let address = step.url,
+                          address.count <= 2_048,
+                          let url = URL(string: address, encodingInvalidCharacters: false),
+                          url.absoluteString == address,
+                          let scheme = url.scheme, scheme == "http" || scheme == "https",
+                          let host = url.host(), !host.isEmpty,
+                          url.user() == nil, url.password() == nil,
+                          url.port.map({ (1...65_535).contains($0) }) ?? true
+                    else { throw Failure.unavailable }
+                    try await open(bundle, url: url)
                 } else if step.action == "read" {
                     let waitMs = step.waitMs ?? 250
                     if waitMs > 0 { try await Task.sleep(for: .milliseconds(waitMs)) }
@@ -34,7 +45,7 @@ enum DesktopInput {
                     try input(step, pid: front.processIdentifier)
                 }
                 done += 1
-                if done < steps.count && step.action != "open" {
+                if done < steps.count && step.action != "open" && step.action != "navigate" {
                     try await Task.sleep(for: .milliseconds(55))
                 }
             }
@@ -50,15 +61,19 @@ enum DesktopInput {
         }
     }
 
-    private static func open(_ bundle: String) async throws {
+    private static func open(_ bundle: String, url: URL? = nil) async throws {
         let workspace = NSWorkspace.shared
-        if workspace.frontmostApplication?.bundleIdentifier == bundle { return }
-        guard let url = workspace.urlForApplication(withBundleIdentifier: bundle) else {
+        if url == nil && workspace.frontmostApplication?.bundleIdentifier == bundle { return }
+        guard let appURL = workspace.urlForApplication(withBundleIdentifier: bundle) else {
             throw Failure.unavailable
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        let app = try await workspace.openApplication(at: url, configuration: config)
+        let app = if let url {
+            try await workspace.open([url], withApplicationAt: appURL, configuration: config)
+        } else {
+            try await workspace.openApplication(at: appURL, configuration: config)
+        }
         for _ in 0..<24 {
             if workspace.frontmostApplication?.processIdentifier == app.processIdentifier { return }
             try await Task.sleep(for: .milliseconds(50))
