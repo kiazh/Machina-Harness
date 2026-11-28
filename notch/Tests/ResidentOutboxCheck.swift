@@ -2,6 +2,7 @@ import Foundation
 
 @main struct ResidentOutboxCheck {
     static func main() throws {
+        ScreenRequestCheck.run()
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let directory = root.appendingPathComponent("outbox", isDirectory: true)
         let outbox = ResidentOutbox(directory: directory)
