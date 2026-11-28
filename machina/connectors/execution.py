@@ -14,6 +14,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
+from machina.connectors.action_receipts import dispatch_once, validate_key
 from machina.connectors.models import CallOutcome, ConfigError, ConnectorToolError
 from machina.connectors.policy import classify_tool, validate_arguments
 from machina.permissions.policy import build_request
@@ -82,6 +83,8 @@ def call_spec(service, arguments: dict[str, Any], *, agent_id: str | None = None
     if agent_id == "researcher" and classify_tool(config, tool) != "trusted_read":
         raise ConnectorToolError("researcher may only call host-authorized trusted-read MCP tools")
     supplied = arguments.get("arguments")
+    receipt_key = arguments.get("receipt_key")
+    validate_key(receipt_key)
     validate_arguments(tool.remote_name, supplied, tool.schema)
     content = json.dumps(
         {
@@ -90,6 +93,7 @@ def call_spec(service, arguments: dict[str, Any], *, agent_id: str | None = None
             "schema": tool.schema,
             "schema_revision": tool.schema_revision,
             "arguments": supplied,
+            **({"receipt_key": receipt_key} if receipt_key is not None else {}),
         },
         sort_keys=True,
         allow_nan=False,
@@ -204,7 +208,15 @@ async def connect_authorized(
                 variable.reset(token)
 
 
-async def execute_call(service, name: str, arguments: dict, *, session_id: str, agent_id: str):
+async def execute_call(
+    service,
+    name: str,
+    arguments: dict,
+    *,
+    session_id: str,
+    agent_id: str,
+    receipt_key: str | None = None,
+):
     from machina.permissions.broker import get_execution_context
 
     tool = service.registry.lookup(name)
@@ -230,8 +242,9 @@ async def execute_call(service, name: str, arguments: dict, *, session_id: str, 
         raise ConnectorToolError("MCP execution requires an approved active session")
     if config.transport == "stdio" and snapshot.get("mode") == "sandbox":
         raise ConnectorToolError("host stdio MCP is unavailable in sandbox mode")
+    call = {"name": name, "arguments": arguments, "receipt_key": receipt_key}
     request = build_request(
-        **call_spec(service, {"name": name, "arguments": arguments}, agent_id=agent_id),
+        **call_spec(service, call, agent_id=agent_id),
         tool="mcp_call",
         mode=snapshot["mode"],
         backend=snapshot["backend"],
@@ -262,7 +275,7 @@ async def execute_call(service, name: str, arguments: dict, *, session_id: str, 
                 "MCP configuration wait timed out; call was not dispatched"
             ) from exc
         current = build_request(
-            **call_spec(service, {"name": name, "arguments": arguments}, agent_id=agent_id),
+            **call_spec(service, call, agent_id=agent_id),
             tool="mcp_call",
             mode=snapshot["mode"],
             backend=snapshot["backend"],
@@ -282,15 +295,26 @@ async def execute_call(service, name: str, arguments: dict, *, session_id: str, 
         remaining = config.call_timeout - (asyncio.get_running_loop().time() - started)
         if remaining <= 0:
             raise ConnectorToolError("MCP deadline expired before dispatch")
-        try:
-            async with asyncio.timeout(remaining):
-                return await connection.call_tool(tool.remote_name, arguments)
-        except TimeoutError:
-            return CallOutcome(
-                ok=False,
-                outcome_unknown=True,
-                error="MCP call deadline expired; do not retry automatically",
+
+        async def send() -> CallOutcome:
+            remaining_at_dispatch = config.call_timeout - (
+                asyncio.get_running_loop().time() - started
             )
+            if remaining_at_dispatch <= 0:
+                return CallOutcome(ok=False, error="MCP deadline expired before dispatch")
+            try:
+                async with asyncio.timeout(remaining_at_dispatch):
+                    return await connection.call_tool(tool.remote_name, arguments)
+            except TimeoutError:
+                return CallOutcome(
+                    ok=False,
+                    outcome_unknown=True,
+                    error="MCP call deadline expired; check service history before retrying",
+                )
+
+        if receipt_key is not None:
+            return await dispatch_once(session_id, receipt_key, request.digest, send)
+        return await send()
     finally:
         semaphore.release()
 

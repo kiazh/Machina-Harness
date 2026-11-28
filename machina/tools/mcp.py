@@ -255,21 +255,38 @@ async def mcp_describe(name: str) -> str:
     description="Call a connected MCP tool by its namespaced name with complete JSON arguments. Requires its validated schema and exact approval unless explicitly trusted-read or authorized by a live session full grant. Never retries uncertain outcomes.",
     parameters={
         "type": "object",
-        "properties": {"name": {"type": "string"}, "arguments": {"type": "object"}},
+        "properties": {
+            "name": {"type": "string"},
+            "arguments": {"type": "object"},
+            "receipt_key": {
+                "type": "string",
+                "maxLength": 180,
+                "description": "Stable key for one external submission. Reuse it after interruption.",
+            },
+        },
         "required": ["name", "arguments"],
     },
     effects=("net",),
 )
-async def mcp_call(name: str, arguments: dict) -> str:
+async def mcp_call(name: str, arguments: dict, receipt_key: str | None = None) -> str:
     from machina.connectors.execution import execute_call
 
     agent_id, session_id = await active_agent_scope()
     outcome = await execute_call(
-        _service(), name, arguments, session_id=str(session_id), agent_id=agent_id
+        _service(),
+        name,
+        arguments,
+        session_id=str(session_id),
+        agent_id=agent_id,
+        receipt_key=receipt_key,
     )
     # Mark errors for the existing transcript/outcome accounting; never convert
     # a timeout/cancellation into success or suggest replaying a side effect.
-    result = json.dumps({"untrusted_result": True, **outcome.__dict__}, ensure_ascii=False)
+    fields = {**outcome.__dict__}
+    if not outcome.receipt_id:
+        fields.pop("receipt_id")
+        fields.pop("replayed")
+    result = json.dumps({"untrusted_result": True, **fields}, ensure_ascii=False)
     return MCPToolResult(
         result if outcome.ok else "Error: " + result, outcome_unknown=outcome.outcome_unknown
     )

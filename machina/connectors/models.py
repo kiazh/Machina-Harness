@@ -352,3 +352,5 @@ class CallOutcome:
     truncated: bool = False
     outcome_unknown: bool = False
     error: str = ""
+    receipt_id: str | None = None
+    replayed: bool = False

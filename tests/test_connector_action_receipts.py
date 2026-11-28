@@ -1,0 +1,123 @@
+import asyncio
+
+import pytest
+
+from machina.connectors.models import CallOutcome, ConnectorToolError
+
+
+@pytest.mark.asyncio
+async def test_application_receipt_prevents_replay_after_uncertainty(
+    disposable_postgres, monkeypatch
+):
+    from machina.connectors import action_receipts
+
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    root = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    worker = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids) "
+        "VALUES ('harness',$1,ARRAY[$1::uuid]) RETURNING id",
+        root,
+    )
+    applications = []
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def apply():
+        applications.append("application submitted")
+        started.set()
+        await release.wait()
+        return CallOutcome(ok=False, outcome_unknown=True, error="response timed out")
+
+    first = asyncio.create_task(
+        action_receipts.dispatch_once(str(worker), "listing-123", "digest-a", apply)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        concurrent = await action_receipts.dispatch_once(
+            str(root), "listing-123", "digest-a", apply
+        )
+        assert concurrent.outcome_unknown
+        assert concurrent.replayed
+        with pytest.raises(ConnectorToolError, match="different"):
+            await action_receipts.dispatch_once(str(root), "listing-123", "digest-b", apply)
+    finally:
+        release.set()
+        original = await first
+
+    later = await action_receipts.dispatch_once(str(root), "listing-123", "digest-a", apply)
+    assert original.receipt_id == concurrent.receipt_id == later.receipt_id
+    assert later.outcome_unknown and later.replayed
+    assert applications == ["application submitted"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_application_uses_the_same_receipt_and_sends_once(
+    disposable_postgres, monkeypatch
+):
+    import json
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from machina.connectors.execution import call_spec
+    from machina.connectors.models import ConnectionState, ConnectorConfig, DiscoveredTool
+    from machina.connectors.service import ConnectorService
+    from machina.permissions.broker import _execution_context
+    from machina.permissions.policy import build_request
+    from machina.tools import mcp
+
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    session = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    service = ConnectorService()
+    service.registry.add(ConnectorConfig(id="jobs", command=sys.executable))
+    service.registry.set_tools(
+        "jobs",
+        [
+            DiscoveredTool(
+                "jobs",
+                "",
+                "apply",
+                schema={
+                    "type": "object",
+                    "properties": {"listing": {"type": "string"}},
+                    "required": ["listing"],
+                },
+            ),
+        ],
+    )
+    connector = SimpleNamespace(
+        state=ConnectionState.CONNECTED,
+        call_tool=AsyncMock(
+            return_value=CallOutcome(ok=True, structured={"confirmation": "JOB-7"})
+        ),
+    )
+    monkeypatch.setattr(service.manager, "connection", lambda _: connector)
+    monkeypatch.setattr(mcp, "_service", lambda: service)
+
+    async def scope():
+        return "harness", session
+
+    monkeypatch.setattr(mcp, "active_agent_scope", scope)
+    call = {"name": "jobs__apply", "arguments": {"listing": "7"}, "receipt_key": "listing-7"}
+    proposal = build_request(
+        **call_spec(service, call, agent_id="harness"),
+        tool="mcp_call",
+        mode="full",
+        backend="host",
+        session_id=str(session),
+        agent_id="harness",
+    )
+    token = _execution_context.set(
+        {"session_id": str(session), "mode": "full", "backend": "host", "digest": proposal.digest}
+    )
+    try:
+        first = json.loads(await mcp.mcp_call(**call))
+        replay = json.loads(await mcp.mcp_call(**call))
+    finally:
+        _execution_context.reset(token)
+    assert first["structured"] == {"confirmation": "JOB-7"}
+    assert first["receipt_id"] == replay["receipt_id"] and replay["replayed"]
+    connector.call_tool.assert_awaited_once_with("apply", {"listing": "7"})

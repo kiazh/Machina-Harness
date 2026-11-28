@@ -128,13 +128,14 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-11-27.12"
+_RUNTIME_SCHEMA_VERSION = "2026-11-27.13"
 _RUNTIME_SCHEMA_FILES = (
     "growth_schema.sql",
     "delegation_schema.sql",
     "image_context_schema.sql",
     "soulspec_schema.sql",
     "resident_schema.sql",
+    "connector_receipts_schema.sql",
 )
 _SCHEMA_META_DDL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
