@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextvars import ContextVar
 from typing import Any
 
 from machina.core.session import session_manager
@@ -17,6 +18,37 @@ __all__ = [
 
 
 _SESSION_MODES = {"ask": "ask", "auto-safe": "workspace", "full": "full"}
+
+COORDINATOR_TOOLS = (
+    "delegate",
+    "delegate_status",
+    "list_agents",
+    "resident_project_inspect",
+    "resident_project_direct",
+    "resident_proxy_resolve",
+)
+COORDINATOR_POLICY = (
+    "You coordinate in the user-facing chat. Delegate every task, including research, file "
+    "work, and automation, before claiming it is underway. Use a general Harness worker or "
+    "a specialist as appropriate. For independent subtasks, send separate delegate calls in "
+    "one tool batch. Return after the workers are queued and stay available for conversation. "
+    "For an existing Harness project, use resident_project_inspect and "
+    "resident_project_direct under the operator's project grant. Review exact pending "
+    "actions before applying an approval grant. Relay decisions outside your grant."
+)
+turn_images: ContextVar[list[dict[str, str]] | None] = ContextVar(
+    "resident_turn_images", default=None
+)
+turn_gateway: ContextVar[Any | None] = ContextVar("resident_turn_gateway", default=None)
+
+
+async def is_coordinator(session_id: uuid.UUID | str | None) -> bool:
+    from machina.db.connection import db
+
+    if session_id is None or not db.connected:
+        return False
+    profile = await store.get_profile()
+    return bool(profile and profile.get("session_id") == str(session_id))
 
 
 def _apply_mode(profile: dict[str, Any], session: Any) -> None:

@@ -182,6 +182,16 @@ async def build_agent_for_session(
         allowed_tools = None
         agent_id = session.agent_id
 
+    resident_coordinator = False
+    if not delegated and requested == "harness":
+        from machina.resident.runtime import COORDINATOR_TOOLS, is_coordinator
+
+        resident_coordinator = await is_coordinator(getattr(session, "id", None))
+        if resident_coordinator:
+            allowed_tools = [
+                name for name in COORDINATOR_TOOLS if allowed_tools is None or name in allowed_tools
+            ]
+
     llm = get_provider(provider=provider_name, model=model)
 
     rag_pipeline = None
@@ -238,7 +248,7 @@ async def build_agent_for_session(
             allowed_tools=allowed_tools,
             soul_spec=soul_spec,
             delegated=delegated,
-            dynamic_tools=bool(config.get("dynamic_tool_loading")),
+            dynamic_tools=not resident_coordinator and bool(config.get("dynamic_tool_loading")),
         )
     except BaseException:
         from machina.core.background_tasks import await_joined

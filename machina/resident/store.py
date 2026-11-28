@@ -467,6 +467,37 @@ async def pending_approvals(*, session_id: str | None = None) -> list[dict[str, 
     return [dict(row) for row in rows]
 
 
+async def worker_history(session_id: str) -> list[dict[str, Any]]:
+    from machina.memory.redaction import redact_secrets
+
+    rows = await db.fetch(
+        """SELECT m.id::text AS id, m.child_session_id::text AS "sessionId",
+                  m.to_agent AS agent, left(m.task, 240) AS task,
+                  CASE WHEN m.status IN ('queued', 'pending', 'running')
+                        AND s.claim_expires_at > now()
+                        AND EXISTS (SELECT 1 FROM permission_approvals p
+                                    WHERE p.session_id = s.id AND p.status = 'pending')
+                       THEN 'waiting_approval'
+                       WHEN m.status IN ('queued', 'pending', 'running')
+                        AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= now())
+                       THEN 'interrupted' ELSE m.status END AS status,
+                  left(m.response, 8000) AS response
+           FROM agent_messages m
+           LEFT JOIN sessions s ON s.id = m.child_session_id
+           WHERE m.session_id = $1 AND m.child_session_id IS NOT NULL
+           ORDER BY m.created_at DESC, m.id DESC LIMIT 24""",
+        uuid.UUID(session_id),
+    )
+    return [
+        {
+            **dict(row),
+            "task": redact_secrets(row["task"]).text,
+            "response": redact_secrets(row["response"]).text if row["response"] else None,
+        }
+        for row in rows
+    ]
+
+
 async def resolve_approval(
     request_id: str,
     verdict: str,

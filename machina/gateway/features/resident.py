@@ -161,6 +161,48 @@ async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     return await gw._prompt_submit(payload)
 
 
+async def resident_project_handoff(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.project.handoff")
+    gw.require_db()
+    project = await gw.get_session(params)
+    minutes = params.get("minutes")
+    if type(minutes) is not int or not 1 <= minutes <= 1_440:
+        raise RpcError(INVALID_PARAMS, "minutes must be between 1 and 1440")
+    goal = _str(params, "goal", max_len=2_000)
+    profile, resident = await resident_runtime.ensure_session()
+    if profile.get("paused"):
+        raise RpcError(INVALID_PARAMS, "Resume Maki before handing over a project")
+    if (
+        project.id == resident.id or project.status != "active" or project.is_fork
+        or project.parent_session_id is not None or project.agent_id != "harness"
+    ):
+        raise RpcError(INVALID_PARAMS, "Choose an existing Harness project")
+    grant = await resident_store.create_grant(
+        operations=["harness.project.inspect", "harness.project.steer", "harness.project.submit"],
+        sessions=[str(project.id)],
+        hours=minutes / 60,
+        reason="Operator handed over this Harness project",
+    )
+    try:
+        receipt = await gw._prompt_submit(
+            {
+                "sessionId": str(resident.id),
+                "text": (
+                    f"Take over the existing Harness project session {project.id}. "
+                    "Inspect the project and direct its existing work before reporting progress. "
+                    "This grant covers inspection, steering and submitting the next turn. "
+                    f"Operator's goal:\n{goal}"
+                ),
+            }
+        )
+    except BaseException:
+        from machina.core.background_tasks import await_joined
+
+        await await_joined(resident_store.revoke_grant(grant["id"]))
+        raise
+    return {"turnId": receipt["turnId"], "grantId": grant["id"]}
+
+
 async def resident_context(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.context")
     gw.require_db()

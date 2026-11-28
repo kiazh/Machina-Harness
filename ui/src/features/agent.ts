@@ -23,6 +23,7 @@ const SUBCOMMANDS: Array<[string, string]> = [
 	["stop", "Stop the heartbeat and pause Maki"],
 	["status", "Show the resident profile, session, queue, and grants"],
 	["open", "Open the resident chat"],
+	["handoff", "Hand Maki this project: /agent handoff <minutes> <goal>"],
 	["inbox", "List pending approvals"],
 	["approve", "Approve a request: /agent approve <requestId> <sessionId>"],
 	["deny", "Deny a request: /agent deny <requestId> <sessionId>"],
@@ -213,6 +214,20 @@ export const agentCommand: Command = {
 			case "open":
 				await openResident(host);
 				return;
+			case "handoff": {
+				const [duration, goal] = splitSub(rest);
+				const minutes = Number(duration);
+				const sessionId = host.session()?.id;
+				if (!sessionId) throw new Error("Open a Harness project before handing it to Maki.");
+				if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440 || !goal.trim()) {
+					throw new Error("Usage: /agent handoff <minutes, 1–1440> <goal>");
+				}
+				const result = await host.request<{ grantId: string; turnId: string }>(
+					"resident.project.handoff", { sessionId, minutes, goal },
+				);
+				host.print(`Maki accepted the handoff for ${minutes} minutes. Grant ${result.grantId}.`, "success");
+				return;
+			}
 			case "inbox": {
 				const result = await host.request<ResidentApprovalListResult>("resident.approval.list", {
 					...(rest.trim() ? { sessionId: rest.trim() } : {}),

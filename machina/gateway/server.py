@@ -1616,6 +1616,9 @@ class Gateway:
         # this transport's loss event so readers here and the renewal primitive
         # share ONE signal; on_lost cancels owned work via _TurnHooks.
         lifecycle.start(ownership_lost=_ownership_lost)
+        from machina.resident.runtime import turn_gateway
+
+        gateway_token = turn_gateway.set(self)
         try:
             turn_scope_token = None
             try:
@@ -1827,6 +1830,7 @@ class Gateway:
                     complete(cancelled=_cancelled)
             finally:
                 child_observer.reset(child_observer_token)
+                turn_gateway.reset(gateway_token)
                 steering_inbox.reset(steering_token)
                 inbox.changed = None
                 question_broker.unbind(sid)

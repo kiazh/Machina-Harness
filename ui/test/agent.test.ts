@@ -36,6 +36,20 @@ const status = {
 	daemon: { running: false, intervalSeconds: 300, lastTick: null, lastError: "" },
 };
 
+test("/agent handoff grants only the current Harness session and starts Maki", async () => {
+	const id = "c450f984-11fe-4bc4-bbaa-b64b2159356a";
+	const h = host({
+		"resident.project.handoff": () => ({ grantId: "handoff-grant", turnId: "maki-turn" }),
+	});
+	h.host.session = () => ({ id, title: "Existing project" } as ReturnType<FeatureHost["session"]>);
+	await agentCommand.run("handoff 45 finish the tests", h.host);
+	assert.deepEqual(h.calls, [{
+		method: "resident.project.handoff",
+		params: { sessionId: id, minutes: 45, goal: "finish the tests" },
+	}]);
+	assert.match(h.printed[0] ?? "", /Maki accepted/);
+});
+
 test("/agent status prints the resident profile", async () => {
 	const h = host({ "resident.status": () => status });
 

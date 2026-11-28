@@ -23,6 +23,12 @@ integration.
 
 ## Agent skills
 
+### Maki and Harness acceptance
+
+Read [what done looks like](docs/MAKI_AND_HARNESS_DONE.md) before debugging Maki
+or the Harness or judging either complete. Use its user-facing checks and
+explain outcomes in plain language.
+
 ### Issue tracker
 
 GitHub issues in `kiazh/Machina-Harness`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
