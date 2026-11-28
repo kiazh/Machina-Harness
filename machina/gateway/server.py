@@ -1109,7 +1109,7 @@ class Gateway:
         # acquired - removed). Fails closed on claim errors.
         turn_id = uuid.uuid4().hex[:12]
         token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
-        if not token and db.connected:
+        if not token and admit_project is None and db.connected:
             from machina.resident.life import interrupt
 
             if await interrupt(session.id):
