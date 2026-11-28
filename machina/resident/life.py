@@ -809,6 +809,7 @@ async def cycle(
         return False
     run = None
     outcome = "failed"
+    could_have_written_artifact = False
     try:
         run = await _admit(session.id, now, *quote)
         if run is None:
@@ -833,7 +834,11 @@ async def cycle(
                 raise ValueError("provider cannot bound personal activity output")
             response = await _think(provider, session.id, token, run, messages)
             activity = parse_activity(response, displayed)
+            # Preserve the storage reservation if the filesystem changed
+            # just before an interrupted or uncertain database commit.
+            could_have_written_artifact = activity.action != "rest"
             artifact = await _commit(run, session.id, token, activity)
+            could_have_written_artifact = artifact is not None
             if artifact is not None:
                 log_event(
                     "resident.life.artifact_saved",
@@ -868,11 +873,15 @@ async def cycle(
                 if run is not None:
                     await db.execute(
                         """
-                        UPDATE resident_life_runs SET status=$2, finished_at=now()
-                        WHERE id=$1 AND status='running'
+                        UPDATE resident_life_runs
+                        SET status=CASE WHEN status='running' THEN $2 ELSE status END,
+                            finished_at=COALESCE(finished_at, now()),
+                            reserved_bytes=CASE WHEN $3 THEN reserved_bytes ELSE 0 END
+                        WHERE id=$1 AND status IN ('running', 'interrupted')
                         """,
                         run,
                         outcome,
+                        could_have_written_artifact,
                     )
                     status = await db.fetchval(
                         "SELECT status FROM resident_life_runs WHERE id=$1", run

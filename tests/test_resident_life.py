@@ -187,6 +187,26 @@ async def test_short_cycles_can_use_two_intervals_on_the_default_daily_budget(
 
 
 @pytest.mark.asyncio
+async def test_invalid_personal_proposal_does_not_consume_artifact_storage(
+    living_resident, monkeypatch
+):
+    database, session, replies, _ = living_resident
+    await life.configure(True, storage=life.ARTIFACT_LIMIT)
+    start = life._clock()
+    replies.append({"action": "unknown"})
+    with pytest.raises(ValueError, match="unknown personal activity"):
+        await life.cycle(session)
+    assert await database.fetchval("SELECT reserved_bytes FROM resident_life_runs") == 0
+
+    monkeypatch.setattr(life, "_clock", lambda: start + timedelta(days=1))
+    replies.append(
+        {"action": "start", "title": "A new project", "interest": "Geometry", "text": "A real note"}
+    )
+    assert await life.cycle(session)
+    assert (await life.status())["recent"][0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("authority_loss", ["grant_revoked", "claim_replaced"])
 async def test_authority_loss_during_provider_call_cannot_publish(
     living_resident, monkeypatch, authority_loss
