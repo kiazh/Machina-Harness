@@ -106,6 +106,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "resident": (
         "resident_remember",
+        "resident_contact_email",
         "resident_desktop_press",
         "resident_desktop_run",
         "resident_pending_approvals",
@@ -229,14 +230,14 @@ def capability_index(*, offered: set[str] | None = None) -> str:
     mechanisms = ", ".join(MECHANISMS)
     offered_text = ", ".join(sorted(offered)) if offered else "none"
     return (
-        "Capability index (generated from live registries):\n"
+        "Capability index\n"
         f"Surfaces: {surfaces}.\n"
         f"Mechanisms: {mechanisms}.\n"
         f"Built-in tools: {tool_groups}.\n"
         f"Providers: {', '.join(PROVIDERS)}.\n"
         f"Vocabularies: {vocab}.\n"
         f"Offered to this agent now: {offered_text}.\n"
-        "Only offered tools are callable now; never claim or attempt an unoffered one. "
+        "Only offered tools are callable now. "
         "Use harness_catalog for tool effects and descriptions. Help: /help and `machina --help`."
     )
 
