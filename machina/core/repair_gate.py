@@ -20,7 +20,9 @@ _REPAIR_INTENT_RE = re.compile(
     # "implement" and "issue" are ordinary product/build words; treating them
     # as repair intent made normal implementation prompts enter the lean repair
     # loop (and lose delegation/skills). Require an actual repair symptom.
-    r"\b(?:fix|bug|failing|failure|regression|patch|repair|broken)\b",
+    r"\b(?:fix|bugs?|regression|patch|repair|broken)\b"
+    r"|\b(?:failing|failed)\s+(?:tests?|builds?|checks?|linters?)\b"
+    r"|\b(?:tests?|builds?|checks?|linters?)\b[^.!?\n]{0,24}\b(?:fails?|failed|failing|failure)\b",
     re.IGNORECASE,
 )
 DEFAULT_REPAIR_DEADLINE_SECONDS = 600.0
