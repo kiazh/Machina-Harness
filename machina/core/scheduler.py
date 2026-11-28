@@ -368,8 +368,8 @@ class JobStore:
 
         Strict fencing (5.5): a token-owned running row requires the EXACT
         claim token. A missing token is never compatibility authorization for
-        claimed work — it is rejected. Unclaimed idle rows (legacy/admin,
-        token NULL) still accept token-less renewal. The enabled flag is
+        claimed work. An expired lease also cannot be renewed. Legacy running
+        rows with a NULL token still accept token-less renewal. The enabled flag is
         intentionally not checked: a job disabled mid-run keeps its lease
         until finish() so two runners cannot both own it.
         """
@@ -391,9 +391,10 @@ class JobStore:
                 result = await conn.execute(
                     """
                     UPDATE jobs
-                    SET next_run_at = now() + ($2 * interval '1 second')
+                    SET next_run_at = clock_timestamp() + ($2 * interval '1 second')
                     WHERE id = $1 AND status = 'running'
                     AND (claim_token = $3 OR (claim_token IS NULL AND $3 IS NULL))
+                    AND (claim_token IS NULL OR next_run_at > clock_timestamp())
                     """,
                     job_id,
                     RUN_LEASE_SECONDS,
@@ -412,7 +413,7 @@ class JobStore:
         """Record a run outcome and schedule the next run from now.
 
         Fencing (AH-026): requires the claim token when tokens are in use;
-        a stale claimant cannot finish (and reschedule) a newer claim.
+        a stale claimant cannot finish or reschedule after its lease expires.
         Allows idle->idle (direct finish without claim, for tests/CLI) and
         running->idle/error, but returns False if already error/finished
         to avoid stale overwrite.
@@ -496,6 +497,7 @@ class JobStore:
                             ELSE now() + (interval_seconds || ' seconds')::interval END
                     WHERE id = $1 AND status IN ('idle', 'running')
                     AND (claim_token = $5 OR (claim_token IS NULL AND $5 IS NULL))
+                    AND (claim_token IS NULL OR next_run_at > clock_timestamp())
                     """,
                     job_id,
                     paused_status,
@@ -851,7 +853,7 @@ class JobRunner:
             job_id=str(job.id),
             job_name=job.name,
             attempt=getattr(job, "run_count", 0),
-            outcome=outcome,
+            requested_outcome=outcome,
             error=error,
             paused=bool(paused_for),
         ) as span:
@@ -860,17 +862,25 @@ class JobRunner:
             # Only terminated effects may finish; the original token still fences
             # the outcome if another owner acquired the row during quarantine.
             try:
-                await self._store.finish(
+                accepted = await self._store.finish(
                     job.id, error=error, claim_token=claim_token, paused_for=paused_for
                 )
             except TypeError:
                 if isinstance(self._store, JobStore):
                     raise
                 try:
-                    await self._store.finish(job.id, error=error, claim_token=claim_token)
+                    accepted = await self._store.finish(job.id, error=error, claim_token=claim_token)
                 except TypeError:
-                    await self._store.finish(job.id, error=error)
-            span.note(finished=True)
+                    accepted = await self._store.finish(job.id, error=error)
+            span.note(finished=accepted is not False)
+        if accepted is False:
+            log_event(
+                "scheduler.job.finish_rejected",
+                level="warning",
+                job_id=str(job.id),
+                attempt=getattr(job, "run_count", 0),
+            )
+            return
         log_event(
             "scheduler.job.finish",
             level="warning" if outcome == "error" else "info",

@@ -41,6 +41,51 @@ class FakeAgent:
         return self.final
 
 
+@pytest.mark.asyncio
+async def test_expired_scheduler_owner_cannot_renew_or_finish_before_reclaim(
+    disposable_postgres, monkeypatch
+):
+    from machina.core import scheduler
+
+    monkeypatch.setattr(scheduler, "db", disposable_postgres)
+    store = scheduler.JobStore()
+    session_id = await disposable_postgres.fetchval(
+        "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
+    )
+    job = await store.create(
+        name="Verify lease bounds", kind="interval", session_id=session_id,
+        prompt="Verify the isolated run", interval_seconds=60,
+    )
+    first = await store.claim_due(job.next_run_at)
+    assert first and first.claim_token
+    expire = "UPDATE jobs SET next_run_at=clock_timestamp()-interval '1 second' WHERE id=$1"
+    await disposable_postgres.execute(expire, job.id)
+    assert not await store.renew_lease(job.id, first.claim_token)
+    assert not await store.finish(job.id, claim_token=first.claim_token)
+    assert (await store.get(job.id)).run_count == 0
+    second = await store.claim_due()
+    assert second and second.claim_token != first.claim_token
+    assert await store.finish(job.id, claim_token=second.claim_token)
+    assert (await store.get(job.id)).run_count == 1
+
+
+@pytest.mark.asyncio
+async def test_scheduler_does_not_report_a_rejected_finish_as_complete(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from machina.core import scheduler
+
+    events = []
+    monkeypatch.setattr(scheduler, "log_event", lambda event, **_: events.append(event))
+    runner = JobRunner(store=SimpleNamespace(finish=AsyncMock(return_value=False)))
+    lease = asyncio.create_task(asyncio.sleep(60))
+    await runner._finish_run(
+        SimpleNamespace(id=uuid.uuid4(), name="Fixture run"), lease, uuid.uuid4(), None, None
+    )
+    assert events == ["scheduler.job.finish_rejected"]
+
+
 def session() -> Session:
     return Session(id=uuid.uuid4(), agent_id="harness")
 
