@@ -13,6 +13,93 @@ from machina.resident import store
 
 
 @pytest.mark.asyncio
+async def test_detached_worker_keeps_its_approval_after_maki_answers(
+    disposable_postgres, monkeypatch
+):
+    from machina.core.models import AgentResponse, StreamEvent
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.gateway.server import Gateway
+    from machina.permissions import store as permissions
+    from machina.permissions.broker import PermissionBroker
+    from machina.permissions.policy import build_request
+
+    database = disposable_postgres
+    monkeypatch.setattr(TurnLifecycle, "schedule_auto_compact", lambda *_args: None)
+    for module in (
+        "machina.db.connection",
+        "machina.core.context",
+        "machina.core.session",
+        "machina.gateway.server",
+        "machina.resident.store",
+    ):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+    parent = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    worker = await database.fetchval(
+        """INSERT INTO sessions(agent_id,parent_session_id,claim_owner,claim_kind,claim_expires_at)
+           VALUES ('harness',$1,'fixture-owner','turn',now()+interval '1 minute') RETURNING id""",
+        parent,
+    )
+    await store.update_profile(session_id=str(parent))
+    await database.execute(
+        """INSERT INTO agent_messages(session_id,child_session_id,from_agent,to_agent,status,task)
+           VALUES ($1,$2,'harness','harness','running','Test one tool review')""",
+        parent,
+        worker,
+    )
+    delegated = []
+    broker = PermissionBroker()
+    request = build_request(
+        operation="process.exec",
+        tool="terminal",
+        argv=["printf", "fixture"],
+        mode="ask",
+        agent_id="harness",
+        session_id=str(worker),
+    )
+
+    async def await_review():
+        permitted = await broker.guard(request)
+        assert permitted.approval_id == request.request_id
+        assert await broker.complete(request.request_id, "completed")
+
+    class Coordinator:
+        agent_id = "harness"
+
+        async def run_stream(self, _session, _text, **_kwargs):
+            if not delegated:
+                delegated.append(asyncio.create_task(await_review()))
+                async with asyncio.timeout(2):
+                    while request.request_id not in gateway._pending_approvals:
+                        await asyncio.sleep(0.01)
+            yield StreamEvent(type="done", response=AgentResponse(content="I’m here."))
+
+    gateway = Gateway(lambda _: None, lambda *_: Coordinator(), owns_db=False)
+    gateway.db_ready = True
+    try:
+        for text in ("Start the fixture", "Are you still there?"):
+            await gateway.call("resident.prompt", {"text": text})
+            async with asyncio.timeout(5):
+                while gateway.turn_running(parent):
+                    await asyncio.sleep(0.01)
+            assert delegated and not delegated[0].done()
+        assert (await permissions.get_approval(request.request_id))["status"] == "pending"
+        assert await gateway.call(
+            "resident.approval.resolve",
+            {"requestId": request.request_id, "sessionId": str(worker), "verdict": "approved"},
+        ) == {"approval": {"requestId": request.request_id, "status": "approved"}}
+        await asyncio.wait_for(delegated[0], 5)
+        assert (await permissions.get_approval(request.request_id))["status"] == "completed"
+    finally:
+        for task in delegated:
+            task.cancel()
+        if delegated:
+            await asyncio.gather(*delegated, return_exceptions=True)
+        await gateway.close()
+
+
+@pytest.mark.asyncio
 async def test_factory_only_restricts_the_resident_coordinator(disposable_postgres, monkeypatch):
     from machina.core import agent_factory
     from machina.core.agent_def import BUILTIN_AGENTS, agent_registry

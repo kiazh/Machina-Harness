@@ -1476,18 +1476,28 @@ class Gateway:
         # permission.required and awaits the UI/HTTP resolve without holding
         # DB transactions — logical turn ownership is retained.
         async def _turn_approver(card: dict) -> str:
+            from machina.resident import runtime as resident_runtime
+            from machina.resident import store as resident_store
+
+            card_session, card_turn = _approval_event_target(card, sid, turn_id)
+            independent_child = (
+                card_session != sid
+                and await resident_runtime.is_coordinator(sid)
+                and await resident_store.is_owned_worker(sid, card_session)
+            )
+            owner_turn = f"{turn_id}:{card_session}" if independent_child else turn_id
             loop = asyncio.get_running_loop()
             fut: asyncio.Future[str] = loop.create_future()
-            self._pending_approvals[card["request_id"]] = (fut, turn_id, sid)
+            self._pending_approvals[card["request_id"]] = (fut, owner_turn, card_session)
             # Concurrent approval cards share one paused wall-clock interval.
-            self._approval_wait_started.setdefault(turn_id, loop.time())
+            if not independent_child:
+                self._approval_wait_started.setdefault(turn_id, loop.time())
             # AH-AUDIT-003/004: the card carries the exact executable and
             # arguments (argv list), cwd, backend, timeout, network, and
             # file-write content identity + diff. Never a bare operation
             # name with an empty target.
             from machina.protocol import approval_fields
 
-            card_session, card_turn = _approval_event_target(card, sid, turn_id)
             self._write(
                 {
                     "jsonrpc": "2.0",
@@ -1507,7 +1517,7 @@ class Gateway:
             try:
                 from machina.core.turns import renew_turn as _renew_claim
 
-                _renew_token = owned_token
+                _renew_token = None if independent_child else owned_token
             except Exception as exc:
                 record_failure("server.approval_renew", exc)
                 _renew_token = None
@@ -1516,7 +1526,7 @@ class Gateway:
             finally:
                 self._pending_approvals.pop(card["request_id"], None)
                 try:
-                    if not any(
+                    if not independent_child and not any(
                         owner == turn_id for _, owner, _ in self._pending_approvals.values()
                     ):
                         started = self._approval_wait_started.pop(turn_id, None)
