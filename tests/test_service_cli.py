@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 from machina.cli import service
 from machina.db import lifecycle
 
@@ -28,6 +30,21 @@ def test_service_metadata_uses_machina_home(monkeypatch, tmp_path) -> None:
 def test_health_url_does_not_probe_wildcard_bind(monkeypatch) -> None:
     assert service._health_url("0.0.0.0", 8123) == "http://127.0.0.1:8123/health"
     assert service._health_url("::", 8123) == "http://127.0.0.1:8123/health"
+
+
+def test_spawn_preserves_virtualenv_python_symlink(monkeypatch, tmp_path) -> None:
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(service.sys.executable)
+    monkeypatch.setenv("MACHINA_HOME", str(tmp_path))
+    monkeypatch.setattr(service.sys, "executable", str(python))
+    popen = Mock(return_value=Mock(pid=4242))
+    monkeypatch.setattr(service.subprocess, "Popen", popen)
+    monkeypatch.setattr(service, "_process_start_marker", lambda _pid: None)
+
+    service._spawn("127.0.0.1", 9000)
+
+    assert popen.call_args.args[0][:3] == [str(python), "-m", "machina"]
 
 
 def test_stop_does_not_touch_a_foreground_serve(monkeypatch) -> None:

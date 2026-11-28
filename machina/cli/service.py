@@ -193,7 +193,8 @@ def _spawn(host: str, port: int) -> subprocess.Popen[Any]:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = log_path.open("a", encoding="utf-8")
     command = [
-        str(Path(sys.executable).resolve()),
+        # Keep the virtualenv launcher path so Python finds pyvenv.cfg.
+        sys.executable,
         "-m",
         "machina",
         "serve",
