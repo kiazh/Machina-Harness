@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import OSLog
 import Speech
 
 /// Feeds audio buffers from CoreAudio's realtime thread into Speech. Isolated
@@ -22,6 +23,7 @@ private final class SpeechAudioFeeder: @unchecked Sendable {
 /// microphone is never open unless the button is held.
 @MainActor
 final class VoiceInput: ObservableObject {
+    private let logger = Logger(subsystem: "com.machina.notch", category: "dictation")
     @Published var isRecording = false
     @Published private(set) var isFinalizing = false
     @Published private var startupID: UUID?
@@ -36,8 +38,10 @@ final class VoiceInput: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var finalDelivered = false
+    private var finalReceived = false
     private var tapInstalled = false
     private var finalization: Task<Void, Never>?
+    private var recordingDeadline: Task<Void, Never>?
     private var recognitionID = UUID()
 
     var isStarting: Bool { startupID != nil }
@@ -49,22 +53,26 @@ final class VoiceInput: ObservableObject {
         error = ""
         transcript = ""
         finalDelivered = false
+        finalReceived = false
         Task { @MainActor in
             defer { if startupID == id { startupID = nil } }
             let microphone = await microphoneAllowed()
             guard startupID == id else { return }
             guard microphone else {
                 error = "Microphone permission is required for dictation."
+                logger.notice("Dictation needs macOS microphone access")
                 return
             }
             let speech = await speechAllowed()
             guard startupID == id else { return }
             guard speech else {
                 error = "Speech recognition permission is required for dictation."
+                logger.notice("Dictation needs macOS speech recognition access")
                 return
             }
             guard let recognizer, recognizer.isAvailable else {
                 error = "Speech recognition is unavailable right now."
+                logger.notice("Dictation recognizer is unavailable")
                 return
             }
             if recognizer.supportsOnDeviceRecognition {
@@ -72,6 +80,7 @@ final class VoiceInput: ObservableObject {
                 begin(recognizer: recognizer, onDevice: true)
             } else {
                 error = "On-device dictation is unavailable for this language."
+                logger.notice("Current speech recognizer lacks on-device support")
             }
         }
     }
@@ -85,7 +94,12 @@ final class VoiceInput: ObservableObject {
         guard isRecording, !isFinalizing else { return }
         isFinalizing = true
         isRecording = false
+        logger.debug("Dictation released; stopping the microphone and finishing recognition")
         stopAudio()
+        if finalReceived {
+            finish()
+            return
+        }
         request?.endAudio()
         task?.finish()
         finalization = Task { @MainActor [weak self] in
@@ -97,7 +111,7 @@ final class VoiceInput: ObservableObject {
     /// Abort recognition, discard the transcript, and tear everything down.
     func cancel() {
         startupID = nil
-        guard isRecording || engine != nil else {
+        guard isRecording || isFinalizing || engine != nil else {
             transcript = ""
             return
         }
@@ -115,7 +129,7 @@ final class VoiceInput: ObservableObject {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else {
+        guard format.sampleRate > 0, format.channelCount > 0 else {
             error = "No usable microphone input is available."
             return
         }
@@ -136,20 +150,31 @@ final class VoiceInput: ObservableObject {
         self.request = request
         tapInstalled = true
         isRecording = true
+        logger.debug("Dictation started with on-device recognition")
         let id = UUID()
         recognitionID = id
+        recordingDeadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            guard let self, self.recognitionID == id, self.isRecording else { return }
+            self.logger.notice("Dictation stopped at the recording limit")
+            self.keepPartial("Dictation reached its one-minute limit. Review the draft before sending.")
+        }
         task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
-            let errorText = error?.localizedDescription
+            let errorCode = error.map { ($0 as NSError).code }
             Task { @MainActor in
                 guard let self, self.recognitionID == id, !self.finalDelivered else { return }
                 if let text {
                     self.transcript = text
-                    if isFinal { self.finish() }
+                    if isFinal {
+                        self.finalReceived = true
+                        if self.isFinalizing { self.finish() }
+                    }
                 }
-                if let errorText, !self.finalDelivered {
-                    self.keepPartial(errorText)
+                if let errorCode, !self.finalDelivered, !self.finalReceived {
+                    self.logger.notice("Dictation ended before final recognition (code \(errorCode))")
+                    self.keepPartial("Dictation stopped. Review the draft before sending.")
                 }
             }
         }
@@ -176,6 +201,8 @@ final class VoiceInput: ObservableObject {
     }
 
     private func stopAudio() {
+        recordingDeadline?.cancel()
+        recordingDeadline = nil
         engine?.stop()
         if tapInstalled, let engine {
             engine.inputNode.removeTap(onBus: 0)
