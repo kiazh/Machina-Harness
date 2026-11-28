@@ -1076,6 +1076,24 @@ test("an older gateway follow-up goes before a newer local fallback", async () =
 	await app.exit();
 });
 
+test("a retained follow-up waits until the operator sends the queue", async () => {
+	const { app, client } = makeApp(SESSION_A);
+	await app.start();
+	await app.submitTurn("unrelated work");
+	const retained = { id: "from-a-prior-gateway", text: "finish the old request", retained: true };
+	client.responses.set("prompt.steering", { items: [retained] });
+	client.emit(ev({ type: "message.start" }));
+	client.emit(ev({ type: "steering.update", items: [retained], delivered: [] }));
+	client.emit(ev({ type: "message.complete", text: "done", tokens: 0, iterations: 1, toolCalls: 0, cancelled: false }));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(client.requests.filter((request) => request.method === "prompt.submit").length, 1);
+
+	const state = app as unknown as { flushSteering(id: string, includeRetained?: boolean): Promise<void> };
+	await state.flushSteering(SESSION_A.id, true);
+	assert.equal(client.requests.filter((request) => request.method === "prompt.submit")[1]?.params.steeringId, retained.id);
+	await app.exit();
+});
+
 test("a failed follow-up read leaves queued steering available for retry", async () => {
 	const { app, client } = makeApp(SESSION_A);
 	await app.start();

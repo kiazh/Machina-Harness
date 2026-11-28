@@ -2,7 +2,7 @@ import { truncateToWidth, visibleWidth, type TuiMouseEvent } from "@earendil-wor
 import { theme } from "./theme.ts";
 import { sanitizeDisplay } from "./design/text.ts";
 
-export interface SteeringItem { id: string; text: string }
+export interface SteeringItem { id: string; text: string; retained?: boolean }
 export interface ShellJob { id: string; command: string; status: string; returncode?: number | null; output?: string; truncated?: boolean; foreground?: boolean; deadline?: number | null }
 export interface ToolActivity {
 	id: string;

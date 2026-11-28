@@ -351,10 +351,11 @@ export class SessionController {
 		}
 	}
 
-	async flushSteering(sessionId: string): Promise<void> {
+	async flushSteering(sessionId: string, includeRetained = false): Promise<void> {
 		if (this.host.current()?.id !== sessionId || this.host.turnSession.isInFlight(sessionId) || this.host.isExiting()
 			|| this.host.turnSession.isSteeringFlushing(sessionId) || this.host.turnSession.isInterrupted(sessionId)) return;
-		if (!this.host.activity.queue(sessionId).length && this.host.turnSession.queuedSteering(sessionId).length === 0) return;
+		const eligible = (item: SteeringItem): boolean => includeRetained || !item.retained;
+		if (!this.host.activity.queue(sessionId).some(eligible) && this.host.turnSession.queuedSteering(sessionId).length === 0) return;
 		this.host.turnSession.setSteeringFlushing(sessionId, true);
 		let accepted = false;
 		try {
@@ -363,7 +364,7 @@ export class SessionController {
 			if (this.host.activity.queueVersion(sessionId) === version) this.host.activity.setQueue(sessionId, result.items);
 			if (this.host.current()?.id !== sessionId || this.host.turnSession.isInFlight(sessionId)) return;
 			const local = this.host.turnSession.queuedSteering(sessionId)[0];
-			const remote = result.items[0];
+			const remote = result.items.find(eligible);
 			if (remote) {
 				await this.host.submitTurn(remote.text, [], remote.id);
 				accepted = true;
@@ -387,7 +388,7 @@ export class SessionController {
 			this.host.turnSession.setSteeringFlushing(sessionId, false);
 			if (accepted && this.host.turnSession.queuedSteering(sessionId).length > 0
 				&& !this.host.turnSession.isInFlight(sessionId) && !this.host.turnSession.isInterrupted(sessionId) && !this.host.isExiting()) {
-				setTimeout(() => { void this.flushSteering(sessionId); }, 25);
+				setTimeout(() => { void this.flushSteering(sessionId, includeRetained); }, 25);
 			}
 		}
 	}

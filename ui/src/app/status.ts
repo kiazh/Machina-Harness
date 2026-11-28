@@ -494,7 +494,7 @@ export class StatusController {
 			for (const job of jobs.jobs) this.host.activity.setJob(session.id, job);
 			if (this.host.current()?.id !== session.id) return;
 			const items = [
-				...queued.items.map((item) => ({ label: `Queued · ${truncateToWidth(sanitizeDisplay(item.text), 80, "…")}`, value: `q:${item.id}` })),
+				...queued.items.map((item) => ({ label: `${item.retained ? "Retained" : "Queued"} · ${truncateToWidth(sanitizeDisplay(item.text), 80, "…")}`, value: `q:${item.id}` })),
 				...jobs.jobs.map((job) => ({ label: `${job.status} · ${truncateToWidth(sanitizeDisplay(job.command), 75, "…")}`, value: `j:${job.id}` })),
 				...this.host.familyRows().filter((row) => !row.main).map((row) => ({ label: `Agent ${row.running ? "working" : "idle"} · ${row.session.title}`, value: `a:${row.session.id}` })),
 			];
@@ -502,7 +502,7 @@ export class StatusController {
 			if (!items.length) { this.host.print(activityEmptyGuidance(true), "guidance"); return; }
 			const selected = await this.host.pickCentered("Activity", items);
 			if (!selected || this.host.current()?.id !== session.id) return;
-			if (selected.value === "retry") { this.host.turnSession.setInterrupted(session.id, false); await this.host.flushSteering(session.id); return; }
+			if (selected.value === "retry") { this.host.turnSession.setInterrupted(session.id, false); await this.host.flushSteering(session.id, true); return; }
 			if (selected.value.startsWith("a:")) { await this.host.openFamily(selected.value.slice(2)); return; }
 			if (selected.value.startsWith("q:")) {
 				const item = queued.items.find((value) => value.id === selected.value.slice(2));
@@ -511,7 +511,7 @@ export class StatusController {
 					{ label: "Edit", value: "edit" }, { label: "Remove", value: "remove" },
 					...(!this.host.turnSession.isInFlight(session.id) ? [{ label: "Send queued prompts now", value: "send" }] : []),
 				]);
-				if (choice?.value === "send") { this.host.turnSession.setInterrupted(session.id, false); await this.host.flushSteering(session.id); return; }
+				if (choice?.value === "send") { this.host.turnSession.setInterrupted(session.id, false); await this.host.flushSteering(session.id, true); return; }
 				if (choice?.value === "edit") {
 					const text = await this.host.askText({ title: "Edit queued steering", initial: item.text, maxLength: 20_000 });
 					if (!text) return;

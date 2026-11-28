@@ -58,6 +58,169 @@ async def test_gateway_queue_edit_remove_and_idle_fallback():
 
 
 @pytest.mark.asyncio
+async def test_accepted_steering_survives_another_gateway(disposable_postgres, monkeypatch):
+    import asyncio
+
+    from machina.core.models import Session
+    from machina.gateway.server import Gateway
+
+    database = disposable_postgres
+    await database.execute("DROP TABLE session_steering")
+    await database.execute(
+        "UPDATE schema_meta SET value='2026-11-28.7' WHERE key='runtime_schema_version'"
+    )
+    await database.initialize_runtime_schema()
+    monkeypatch.setattr("machina.db.connection.db", database)
+    monkeypatch.setattr("machina.gateway.server.db", database)
+    session = Session(
+        id=await database.fetchval(
+            """INSERT INTO sessions (agent_id,claim_owner,claim_kind,claim_expires_at)
+               VALUES ('harness','own-turn','turn',clock_timestamp()+interval '1 minute')
+               RETURNING id"""
+        ),
+        agent_id="harness",
+    )
+
+    def gateway(active=False):
+        sid = str(session.id)
+        return SimpleNamespace(
+            require_db=lambda: None,
+            get_session=AsyncMock(return_value=session),
+            _turns={sid: asyncio.current_task()} if active else {},
+            _turn_tokens={sid: "own-turn"} if active else {},
+            _steering={sid: SteeringInbox(session.id)} if active else {},
+        )
+
+    first, restarted = gateway(True), gateway()
+    a = await Gateway._prompt_steer(first, {"text": "Review the first file"})
+    b = await Gateway._prompt_steer(first, {"text": "Review the second file"})
+    assert a["queued"] and b["queued"]
+    restored = await Gateway._prompt_steering(restarted, {})
+    assert [item["id"] for item in restored["items"]] == [a["id"], b["id"]]
+    await Gateway._prompt_steering(restarted, {"replace": a["id"], "text": "Use the revised file"})
+    await Gateway._prompt_steering(restarted, {"remove": b["id"]})
+    assert await Gateway._prompt_steering(gateway(), {}) == {
+        "items": [{"id": a["id"], "text": "Use the revised file", "retained": True}]
+    }
+
+
+@pytest.mark.asyncio
+async def test_followup_remains_recoverable_until_a_new_turn_records_it(
+    disposable_postgres, monkeypatch
+):
+    from machina.core.agent import ReActAgent
+    from machina.core.context import context_manager
+    from machina.core.context_prep import ContextPreparer
+    from machina.core.steering import apply_steering, steering_inbox
+    from machina.core.steering_store import enqueue, queued
+    from machina.core.turns import end_turn
+    from machina.gateway.errors import RpcError
+    from machina.gateway.server import Gateway
+
+    database = disposable_postgres
+    for module in (
+        "machina.db.connection",
+        "machina.gateway.server",
+        "machina.core.session",
+        "machina.core.context",
+        "machina.resident.store",
+    ):
+        monkeypatch.setattr(f"{module}.db", database)
+    session = await database.fetchval(
+        """INSERT INTO sessions (agent_id,claim_owner,claim_kind,claim_expires_at)
+           VALUES ('harness','original','turn',clock_timestamp()+interval '1 minute') RETURNING id"""
+    )
+    first = await enqueue(session, "original", "First saved follow-up")
+    second = await enqueue(session, "original", "Second saved follow-up")
+    assert first and second
+    await end_turn(session, "original")
+    params = {"sessionId": str(session), "steeringId": first[0], "text": "First saved follow-up"}
+
+    interrupted = Gateway(lambda _: None, owns_db=False)
+    interrupted.db_ready = True
+    monkeypatch.setattr(interrupted, "_run_turn_with_timeout", AsyncMock())
+    try:
+        await interrupted._prompt_submit(params)
+        await interrupted._turns[str(session)]
+        assert [item.id for item in await queued(session)] == [first[0], second[0]]
+        assert not await context_manager.get_recent_context(session)
+    finally:
+        await end_turn(session, interrupted._turn_tokens.pop(str(session)))
+        await interrupted.close()
+
+    restarted = Gateway(lambda _: None, owns_db=False)
+    restarted.db_ready = True
+    seen = []
+
+    async def run_followup(session_id, _turn_id, text):
+        inbox = restarted._steering[str(session_id)]
+        current = steering_inbox.set(inbox)
+        try:
+            host = ReActAgent(provider=object(), agent_id="harness", allowed_tools=[])
+            buffered = []
+            _, messages = await ContextPreparer(host).prepare(
+                session_id, text, include_memory=False, pending_chunks=buffered
+            )
+            assert not buffered, "The replay must already be in the durable transcript"
+            assert await apply_steering(session_id, "harness", messages)
+            seen.extend(message["content"] for message in messages if message["role"] == "user")
+        finally:
+            steering_inbox.reset(current)
+            await end_turn(session_id, restarted._turn_tokens.pop(str(session_id)))
+
+    monkeypatch.setattr(restarted, "_run_turn_with_timeout", run_followup)
+    try:
+        await restarted._prompt_submit(params)
+        await restarted._turns[str(session)]
+        assert seen[-2].endswith("First saved follow-up")
+        assert seen[-1] == "Second saved follow-up"
+        assert await queued(session) == []
+        chunks = await context_manager.get_recent_context(session)
+        assert [row["payload"]["steering_id"] for row in chunks] == [second[0], first[0]]
+        with pytest.raises(RpcError, match="steering changed"):
+            await restarted._prompt_submit(params)
+    finally:
+        await restarted.close()
+
+
+@pytest.mark.asyncio
+async def test_followup_persistence_rolls_back_delivery_for_the_entire_queue(
+    disposable_postgres, monkeypatch
+):
+    from machina.core.context import context_manager
+    from machina.core.steering_store import deliver_turn, enqueue, queued
+
+    database = disposable_postgres
+    monkeypatch.setattr("machina.db.connection.db", database)
+    monkeypatch.setattr("machina.core.context.db", database)
+    session = await database.fetchval(
+        """INSERT INTO sessions (agent_id,claim_owner,claim_kind,claim_expires_at)
+           VALUES ('harness','worker','turn',clock_timestamp()+interval '1 minute') RETURNING id"""
+    )
+    assert await enqueue(session, "worker", "First")
+    assert await enqueue(session, "worker", "Second")
+    assert await deliver_turn(session, "stale", "harness") == []
+    original = context_manager.add_chunk
+
+    async def fail_second(*args, **kwargs):
+        if args[3]["content"] == "Second":
+            raise RuntimeError("fixture write failure")
+        return await original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(context_manager, "add_chunk", fail_second)
+        with pytest.raises(RuntimeError, match="write failure"):
+            await deliver_turn(session, "worker", "harness")
+    assert not await context_manager.get_recent_context(session)
+    assert [item.text for item in await queued(session)] == ["First", "Second"]
+    assert [item.text for item in await deliver_turn(session, "worker", "harness")] == [
+        "First",
+        "Second",
+    ]
+    assert await deliver_turn(session, "worker", "harness") == []
+
+
+@pytest.mark.asyncio
 async def test_queued_followup_is_consumed_when_the_new_turn_is_accepted(monkeypatch):
     from machina.core.models import Session
     from machina.gateway.server import Gateway

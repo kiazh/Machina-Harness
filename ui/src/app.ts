@@ -475,7 +475,7 @@ export class App implements FeatureHost {
 			pickCentered: (title, items) => this.pickCentered(title, items),
 			askText: (options) => this.askText(options),
 			commandAction: (sessionId, jobId, action) => this.commandAction(sessionId, jobId, action),
-			flushSteering: (sessionId) => this.flushSteering(sessionId),
+			flushSteering: (sessionId, includeRetained) => this.flushSteering(sessionId, includeRetained),
 			openFamily: (sessionId) => this.sessions.openFamily(sessionId),
 			openDialog: (create) => this.openDialog(create),
 		};
@@ -1231,8 +1231,8 @@ export class App implements FeatureHost {
 		return this.sessions.queueSteering(text, fromDraft);
 	}
 
-	private flushSteering(sessionId: string): Promise<void> {
-		return this.sessions.flushSteering(sessionId);
+	private flushSteering(sessionId: string, includeRetained = false): Promise<void> {
+		return this.sessions.flushSteering(sessionId, includeRetained);
 	}
 
 	/** Open the full-page live status tab (also `/activity`). */

@@ -71,7 +71,7 @@ export interface StatusHost {
 	pickCentered(title: string, items: SelectItem[]): Promise<SelectItem | undefined>;
 	askText(options: AskTextOptions): Promise<string | undefined>;
 	commandAction(sessionId: string, jobId: string, action: "background" | "stop" | "output"): Promise<void>;
-	flushSteering(sessionId: string): Promise<void>;
+	flushSteering(sessionId: string, includeRetained?: boolean): Promise<void>;
 	openFamily(sessionId: string): Promise<void>;
 	openDialog<T>(create: (close: (value?: T) => void) => Component): Promise<T | undefined>;
 }

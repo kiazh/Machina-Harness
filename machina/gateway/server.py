@@ -1137,22 +1137,39 @@ class Gateway:
             except BaseException:
                 await await_joined(end_turn(session.id, token))
                 raise
+        from machina.core.steering import SteeringFollowup, SteeringInbox, steering_followup
+
+        followup = None
         steering_id = params.get("steeringId")
         if steering_id is not None:
-            inbox = self._steering.get(key)
-            item = (
-                next((item for item in inbox.items if item.id == steering_id), None)
-                if inbox
-                else None
-            )
-            if item is None or item.text != text:
-                from machina.core.turns import end_turn as _end
+            from machina.core.background_tasks import await_joined
+            from machina.core.turns import end_turn
 
-                await _end(session.id, token)
-                raise RpcError(
-                    INVALID_PARAMS, "queued steering changed; refresh activity before retrying"
-                )
-            inbox.remove(item.id)
+            try:
+                if db.connected:
+                    from machina.core.steering_store import has_exact
+
+                    try:
+                        identifier = uuid.UUID(str(steering_id))
+                    except ValueError:
+                        identifier = None
+                    if identifier is not None and await has_exact(session.id, identifier, text):
+                        followup = SteeringFollowup(session.id, token, identifier)
+                    available = followup is not None
+                else:
+                    previous_inbox = self._steering.get(key)
+                    available = previous_inbox is not None and any(
+                        item.id == steering_id and item.text == text for item in previous_inbox.items
+                    )
+                    if available:
+                        previous_inbox.remove(steering_id)
+                if not available:
+                    raise RpcError(
+                        INVALID_PARAMS, "queued steering changed; refresh activity before retrying"
+                    )
+            except BaseException:
+                await await_joined(end_turn(session.id, token))
+                raise
         receipt: dict[str, str | bool] = {"turnId": turn_id}
         if resident_receipt:
             from machina.core.background_tasks import await_joined
@@ -1176,18 +1193,20 @@ class Gateway:
                 raise
         logger.info("Turn %s started for session %s", turn_id, session.id)
         self._turn_tokens[key] = token
-        from machina.core.steering import SteeringInbox
-
-        self._steering.setdefault(key, SteeringInbox(session.id))
+        inbox = self._steering.setdefault(key, SteeringInbox(session.id))
+        inbox.owner_token = token
+        inbox.durable = db.connected
         image_kwargs = {"images": images} if images else {}
         from machina.resident.runtime import ReplyReceipt, turn_reply
 
         receipt_token = turn_reply.set(ReplyReceipt(session.id, turn_id) if resident_receipt else None)
+        steering_token = steering_followup.set(followup)
         try:
             self._turns[key] = asyncio.create_task(
                 self._run_turn_with_timeout(session.id, turn_id, text, **image_kwargs)
             )
         finally:
+            steering_followup.reset(steering_token)
             turn_reply.reset(receipt_token)
         return receipt
 
@@ -1334,7 +1353,26 @@ class Gateway:
         text = params.get("text")
         if not isinstance(text, str):
             raise RpcError(INVALID_PARAMS, "text must be a string")
+        from machina.core.steering import clean_text
+
         try:
+            text = clean_text(text)
+            if db.connected:
+                from machina.core.steering_store import enqueue
+
+                owner = self._turn_tokens.get(key)
+                if owner is None:
+                    return {"queued": False}
+                async with inbox.mutation:
+                    saved = await enqueue(session.id, owner, text)
+                    if saved is None:
+                        return {"queued": False}
+                    identifier, items = saved
+                    inbox.durable = True
+                    inbox.owner_token = owner
+                    inbox.items = items
+                    inbox.notify()
+                    return {"queued": True, "id": identifier, "items": inbox.snapshot()}
             item = inbox.add(text)
         except ValueError as error:
             raise RpcError(INVALID_PARAMS, str(error)) from error
@@ -1345,6 +1383,36 @@ class Gateway:
         session = await self.get_session(params)
         key = str(session.id)
         inbox = self._steering.get(key)
+        if db.connected:
+            from contextlib import nullcontext
+
+            from machina.core.steering import clean_text
+            from machina.core.steering_store import change, queued
+
+            async with (inbox.mutation if inbox is not None else nullcontext()):
+                remove, replace = params.get("remove"), params.get("replace")
+                if replace:
+                    text = params.get("text")
+                    if not isinstance(text, str):
+                        raise RpcError(INVALID_PARAMS, "text must be a string")
+                    try:
+                        updated = await change(session.id, str(replace), clean_text(text))
+                    except ValueError as error:
+                        raise RpcError(INVALID_PARAMS, str(error)) from error
+                    if not updated:
+                        raise RpcError(
+                            INVALID_PARAMS, "this steering message has already been delivered"
+                        )
+                if remove is not None:
+                    await change(session.id, str(remove), None)
+                items = await queued(session.id)
+                if inbox is not None:
+                    inbox.durable = True
+                    inbox.items = items
+                    if replace or remove is not None:
+                        inbox.notify()
+                    return {"items": inbox.snapshot()}
+                return {"items": [item.view(retained=True) for item in items]}
         if inbox is None:
             return {"items": []}
         remove = params.get("remove")

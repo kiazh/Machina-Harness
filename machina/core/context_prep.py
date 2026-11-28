@@ -192,7 +192,26 @@ class ContextPreparer:
                 context=context_manager,
                 sessions=session_manager,
             )
-        if pending_chunks is not None:
+        from machina.core.steering import steering_followup, steering_inbox
+
+        token_count = get_token_count(user_message) + submitted_visual_tokens
+        followup = steering_followup.get()
+        if followup is not None and followup.session_id == session_id:
+            from contextlib import nullcontext
+
+            from machina.core.steering_store import record_followup
+
+            inbox = steering_inbox.get()
+            async with (inbox.mutation if inbox is not None else nullcontext()):
+                remaining = await record_followup(
+                    session_id, followup.turn_owner, followup.id, self.host.agent_id, payload, token_count
+                )
+                if remaining is None:
+                    raise ValueError("Queued steering changed before the turn began")
+                if inbox is not None and inbox.session_id == session_id:
+                    inbox.items = remaining
+                    inbox.notify()
+        elif pending_chunks is not None:
             pending_chunks.append(
                 {
                     "id": str(uuid.uuid4()),
@@ -200,7 +219,7 @@ class ContextPreparer:
                     "agent_id": self.host.agent_id,
                     "chunk_type": "user_message",
                     "payload": payload,
-                    "token_count": get_token_count(user_message) + submitted_visual_tokens,
+                    "token_count": token_count,
                 }
             )
         else:
@@ -209,7 +228,7 @@ class ContextPreparer:
                 agent_id=self.host.agent_id,
                 chunk_type="user_message",
                 payload=payload,
-                token_count=get_token_count(user_message) + submitted_visual_tokens,
+                token_count=token_count,
             )
         if fast_greeting:
             return session, [
