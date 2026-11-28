@@ -14,6 +14,10 @@ from machina.tools.base import registry
 
 # Use the delegation ledger as well as ancestry. Forks and unrelated sessions
 # cannot acquire mailbox access just because they have a parent session.
+_OWNED_TURN = """(
+    {worker}.claim_kind = 'turn' AND {worker}.claim_owner IS NOT NULL
+    AND {worker}.claim_expires_at > clock_timestamp()
+)"""
 _RUNNING = """
     EXISTS (
         SELECT 1 FROM agent_messages AS delegation
@@ -21,7 +25,7 @@ _RUNNING = """
           AND delegation.session_id = {worker}.parent_session_id
           AND delegation.status = 'running'
     )
-"""
+""" + " AND " + _OWNED_TURN
 _PEERS = (
     """
     FROM sessions AS sender
@@ -116,8 +120,9 @@ async def peer_message(
                 AND delegation.session_id = worker.parent_session_id
             WHERE worker.id = $1 AND worker.agent_id = $2
               AND NOT worker.is_fork AND delegation.status = 'running'
-            ORDER BY delegation.created_at DESC LIMIT 1
-            """,
+              AND """
+            + _OWNED_TURN.format(worker="worker")
+            + " ORDER BY delegation.created_at DESC LIMIT 1",
             session,
             agent,
         )

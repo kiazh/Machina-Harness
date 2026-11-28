@@ -53,9 +53,11 @@ async def test_running_siblings_exchange_messages(disposable_postgres, monkeypat
         await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
         for _ in range(2)
     ]
-    sender, recipient, unrelated, fork = [
+    sender, recipient, unrelated, fork, expired = [
         await database.fetchval(
-            "INSERT INTO sessions (agent_id,parent_session_id,is_fork) VALUES ($1,$2,$3) RETURNING id",
+            """INSERT INTO sessions
+                 (agent_id,parent_session_id,is_fork,claim_owner,claim_kind,claim_expires_at)
+               VALUES ($1,$2,$3,'worker-turn','turn',now()+interval '1 minute') RETURNING id""",
             agent,
             owner,
             is_fork,
@@ -65,6 +67,7 @@ async def test_running_siblings_exchange_messages(disposable_postgres, monkeypat
             ("researcher", parent, False),
             ("researcher", other_parent, False),
             ("coder", parent, True),
+            ("researcher", parent, False),
         )
     ]
     for worker, owner, name in (
@@ -72,6 +75,7 @@ async def test_running_siblings_exchange_messages(disposable_postgres, monkeypat
         (recipient, parent, "researcher"),
         (unrelated, other_parent, "researcher"),
         (fork, parent, "coder"),
+        (expired, parent, "researcher"),
     ):
         await database.execute(
             "INSERT INTO agent_messages (child_session_id,session_id,from_agent,to_agent,status,task) "
@@ -81,6 +85,7 @@ async def test_running_siblings_exchange_messages(disposable_postgres, monkeypat
             name,
         )
 
+    await database.execute("UPDATE sessions SET claim_expires_at=now() WHERE id=$1", expired)
     monkeypatch.setattr(mailbox, "db", database)
     monkeypatch.setattr(agents, "db", database)
     session_token = agents.current_session_id.set(sender)
@@ -95,7 +100,7 @@ async def test_running_siblings_exchange_messages(disposable_postgres, monkeypat
                 }
             ]
         }
-        for denied in (unrelated, fork, sender):
+        for denied in (unrelated, fork, sender, expired):
             with pytest.raises(ToolError, match="running sibling"):
                 await mailbox.peer_message("send", str(denied), "test")
 
@@ -153,7 +158,10 @@ async def test_detached_maki_worker_deduplicates_and_bounds_queued_questions(
     )
     await store.update_profile(session_id=str(parent))
     worker = await database.fetchval(
-        "INSERT INTO sessions (agent_id,parent_session_id) VALUES ('coder',$1) RETURNING id", parent
+        """INSERT INTO sessions
+             (agent_id,parent_session_id,claim_owner,claim_kind,claim_expires_at)
+           VALUES ('coder',$1,'worker-turn','turn',now()+interval '1 minute') RETURNING id""",
+        parent,
     )
     await database.execute(
         "INSERT INTO agent_messages (child_session_id,session_id,from_agent,to_agent,status,task) "
