@@ -40,6 +40,12 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 - **THEN** Maki withholds those bytes from its autonomous prompt and marks the prior artifact unavailable
 - **AND** interactive conversation can describe the recorded project while marking the file unavailable
 
+#### Scenario: The operator asks about past personal work
+
+- **WHEN** Maki discusses a project with a completed personal activity
+- **THEN** its context includes the saved activity time, interest and reflection
+- **AND** later project edits do not change the date of the completed work
+
 #### Scenario: Maki has several active interests
 
 - **WHEN** a personal cycle selects a bounded set from more than three active projects

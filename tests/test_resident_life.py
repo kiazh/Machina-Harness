@@ -570,6 +570,9 @@ async def test_personal_revision_and_episode_survive_to_the_next_cycle(
     assert run["artifact"] in episode
     conversation_context = await store.resident_context_block(str(session.id))
     assert '"artifactStatus": "verified"' in conversation_context
+    assert '"interest": "Patterns"' in conversation_context
+    assert run["finished_at"].isoformat() in conversation_context
+    assert "I found a second arrangement." in conversation_context
     assert "Known beginning" in conversation_context
 
     tomorrow = life._clock() + timedelta(days=1)
@@ -582,6 +585,7 @@ async def test_personal_revision_and_episode_survive_to_the_next_cycle(
     path.write_text("Unexpected external change")
     conversation_context = await store.resident_context_block(str(session.id))
     assert '"artifactStatus": "unavailable"' in conversation_context
+    assert run["finished_at"].isoformat() in conversation_context
     assert "Known beginning" not in conversation_context
     assert "Unexpected external change" not in conversation_context
     monkeypatch.setattr(life, "_clock", lambda: tomorrow + timedelta(days=1))

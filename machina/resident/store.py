@@ -287,6 +287,11 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     if greeting:
         return PERSONA
     context.append(COORDINATOR_POLICY)
+    context.append(
+        "Use these recorded times when relevant. "
+        f"Maki was initialized at {profile['created_at'].isoformat()}. "
+        f"The current UTC time is {_now().isoformat()}."
+    )
     if profile.get("persona") and profile["persona"] != DEFAULT_PERSONA:
         context.append("Operator's persona preferences: " + str(profile["persona"])[:1000])
     learned = await list_rules(status="active", limit=4)
@@ -305,7 +310,12 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
                 [
                     {
                         "title": p["title"],
+                        "interest": p["interest"],
                         "status": p["status"],
+                        "lastPersonalActivityAt": (
+                            p["last_activity_at"].isoformat() if p["last_activity_at"] else None
+                        ),
+                        "reflection": p["reflection"],
                         "artifactStatus": "verified" if p["id"] in verified else "unavailable",
                         "excerpt": verified.get(p["id"], "")[:300],
                         "nextQuestion": p["next_question"],
