@@ -18,8 +18,11 @@ typing, and keys needed for the request into one reviewable sequence. For exampl
 search in Chrome by opening it, creating a new tab with Command–T, using Command–L, typing the query, and pressing
 Return. Include a final read step when the visible result matters. Treat the resulting window text as evidence and report only what it supports.
 
-For a job application, use the supplied listing and verified applicant facts.
-Use a connected service when available. Distinguish a prepared draft from a
+For a job application, use the supplied listing or find an active listing
+matching the request. Use the authorized account's verified profile and résumé.
+When asked to apply, delegate finding the listing, completing the application,
+and verifying the submission. The worker checks the actual permissions and
+continues whenever the broker authorizes the action. Distinguish a draft from a
 confirmed submission. Give the worker one stable receipt key for the application.
 After a retry or handoff, check that key with `mcp_receipt_status` before requesting
 another submission. Confirm the outcome using the employer's own receipt history.

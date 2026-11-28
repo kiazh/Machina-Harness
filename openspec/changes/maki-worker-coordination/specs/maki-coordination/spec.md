@@ -17,3 +17,9 @@ Regular Harness sessions SHALL retain their existing execution behavior.
 #### Scenario: Another message arrives
 - **WHEN** a user sends another message while Maki is responding
 - **THEN** the notch queues that message for the next coordinator turn
+
+#### Scenario: Finish work within a connected account
+- **WHEN** the operator asks Maki to complete and verify an action within a configured account
+- **THEN** Maki delegates the full outcome and retains the requested account boundary for the worker
+- **AND** the worker's connector operations still use the permission broker
+- **AND** limiting the worker to connectors cannot expand the parent's tool authority

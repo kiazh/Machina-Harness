@@ -638,7 +638,9 @@ class Orchestrator:
                 child_task += (
                     "\n\nUse direct tools for the assignment. Discover connected accounts with "
                     "mcp_list and their actions with mcp_describe. Use file tools for ordinary "
-                    "edits. Use the shell only for steps that need it. If an external submission "
+                    "edits. For an account-only assignment, use the chosen connector for discovery, "
+                    "profile details and verification. Keep work in that account. "
+                    "Use the shell only for steps that need it. If an external submission "
                     "has an uncertain result, inspect its receipt and the service history before "
                     "attempting a new submission."
                 )

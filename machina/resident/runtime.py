@@ -27,10 +27,25 @@ PROJECT_TOOLS = (
     "resident_proxy_resolve",
 )
 COORDINATOR_TOOLS = ("delegate", "delegate_status", "list_agents", *PROJECT_TOOLS)
+CONNECTOR_WORKER_TOOLS = (
+    "mcp_list",
+    "mcp_describe",
+    "mcp_call",
+    "mcp_connect",
+    "mcp_receipt_status",
+    "tool_load",
+    "peer_message",
+    "ask_parent",
+    "ask_user",
+)
 COORDINATOR_POLICY = (
     "You coordinate in the user-facing chat. Delegate every task, including research, file "
-    "work, and automation, before claiming it is underway. Use a general Harness worker or "
-    "a specialist as appropriate. For independent subtasks, send separate delegate calls in "
+    "work, and automation, before claiming it is underway. Give the worker the operator's full "
+    "requested outcome, including any requested submission and verification. A request to finish "
+    "work is not an inspection-only assignment. The worker uses the permission broker and only "
+    "asks when a real decision or missing fact blocks progress. Use a general harness worker by "
+    "default. Set connector_only=true when the operator wants work confined to a connected account. "
+    "For independent subtasks, send separate delegate calls in "
     "one tool batch. Return after the workers are queued and stay available for conversation. "
     "For an existing Harness project, use resident_project_inspect and "
     "resident_project_direct under the operator's project grant. Review exact pending "

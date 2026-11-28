@@ -52,6 +52,7 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
     modules = ("machina.db.connection", "machina.resident.store", "machina.tools.agents")
     for module in modules:
         monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
+    from machina.core.agent_factory import parent_authority_var
     from machina.core.orchestrator import orchestrator
     from machina.tools import agents
 
@@ -65,9 +66,11 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
     started = asyncio.Queue()
     release = asyncio.Event()
     finished = set()
+    authorities = {}
 
-    async def worker(name, task, *, on_started, **_kwargs):
+    async def worker(name, task, *, on_started, authority, **_kwargs):
         child = uuid.uuid4()
+        authorities[task] = authority
         on_started(child)
         started.put_nowait(child)
         await release.wait()
@@ -78,12 +81,17 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
 
     monkeypatch.setattr(orchestrator, "delegate", worker)
 
-    async def delegate_as(session, task):
+    async def delegate_as(session, task, *, connector_only=False):
         session_token = agents.current_session_id.set(session)
         agent_token = agents.current_agent_id.set("harness")
+        authority = {"tools": ["mcp_call", "terminal"]} if connector_only else None
+        authority_token = parent_authority_var.set(authority)
         try:
-            return await agents.delegate("harness", task, wait_seconds=0)
+            return await agents.delegate(
+                "harness", task, wait_seconds=0, connector_only=connector_only
+            )
         finally:
+            parent_authority_var.reset(authority_token)
             agents.current_agent_id.reset(agent_token)
             agents.current_session_id.reset(session_token)
 
@@ -91,7 +99,8 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
     try:
         receipts = await asyncio.wait_for(
             asyncio.gather(
-                delegate_as(resident, "first task"), delegate_as(resident, "second task")
+                delegate_as(resident, "first task"),
+                delegate_as(resident, "connected account task", connector_only=True),
             ),
             5,
         )
@@ -100,6 +109,10 @@ async def test_maki_workers_return_receipts_while_harness_retains_inline_wait(
         assert all(receipt.delegation_status == "queued" for receipt in receipts)
         assert not finished
         assert not ordinary.done()
+        assert authorities["connected account task"]["tools"] == ["mcp_call"]
+        assert authorities["regular task"] is None
+        with pytest.raises(agents.ToolError, match="Maki"):
+            await delegate_as(harness, "restricted task", connector_only=True)
     finally:
         release.set()
         await asyncio.wait_for(ordinary, 5)

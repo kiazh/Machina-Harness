@@ -96,6 +96,10 @@ async def active_agent_scope() -> tuple[str, uuid.UUID]:
                 "maximum": 3600,
                 "description": "Optional inline wait override; 0 waits until completion. One-shot headless chat always waits for completion.",
             },
+            "connector_only": {
+                "type": "boolean",
+                "description": "Maki only. Keep a worker confined to configured account connectors and coordination tools.",
+            },
         },
         "required": ["agent", "task"],
     },
@@ -107,6 +111,7 @@ async def delegate(
     expected_artifact_path: str | None = None,
     session_id: str | None = None,
     wait_seconds: int | None = None,
+    connector_only: bool = False,
 ) -> str:
     """Delegate *task* to *agent* and return its response and child id."""
     from machina.core.orchestrator import (
@@ -185,11 +190,12 @@ async def delegate(
     if parent_session_id is not None:
         from_agent, parent_session_id = await active_agent_scope()
     from machina.permissions.broker import get_current_principal
-    from machina.resident.runtime import is_coordinator
+    from machina.resident.runtime import CONNECTOR_WORKER_TOOLS, is_coordinator
 
-    resident_background = (
-        await is_coordinator(parent_session_id) and get_current_principal() != "headless"
-    )
+    resident_coordinator = await is_coordinator(parent_session_id)
+    resident_background = resident_coordinator and get_current_principal() != "headless"
+    if connector_only and not resident_coordinator:
+        raise ToolError("connector_only is available to Maki's coordinator")
     # LP-08: propagate the executing parent's authority so the child cannot
     # escalate through delegation, HTTP/RPC, jobs, or raw helper calls.
     try:
@@ -200,6 +206,13 @@ async def delegate(
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("tools.delegate.parent_authority", _boundary_error)
         parent_authority = None
+    if connector_only:
+        from machina.core.agent_factory import cap_child_authority
+
+        parent_authority = dict(parent_authority or {})
+        parent_authority["tools"] = cap_child_authority(
+            parent_authority, list(CONNECTOR_WORKER_TOOLS)
+        )
     try:
         # Optional output-contract kwargs are forwarded only when set, so
         # contract-free calls keep the exact legacy call shape.
