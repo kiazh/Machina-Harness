@@ -543,18 +543,23 @@ def _quote(provider: str, model: str, input_bound: int) -> tuple[int, int] | Non
     )
 
 
-async def _allowed(conn: Any, run: uuid.UUID, session_id: uuid.UUID, *, lock: bool = False) -> bool:
-    suffix = " FOR UPDATE OF l, p, g, r" if lock else ""
+async def _allowed(
+    conn: Any, run: uuid.UUID, session_id: uuid.UUID, owner: str, *, lock: bool = False
+) -> bool:
+    suffix = " FOR UPDATE OF l, p, g, r FOR SHARE OF s" if lock else ""
     row = await conn.fetchrow(
         """
         SELECT g.*, p.paused, l.enabled, r.status, r.expires_at
         FROM resident_life_runs r JOIN resident_life l USING (profile_key)
         JOIN resident_profile p USING (profile_key) JOIN resident_grants g ON g.id=l.grant_id
+        JOIN sessions s ON s.id=p.session_id AND s.claim_kind='turn' AND s.claim_owner=$3
+            AND s.claim_expires_at > clock_timestamp()
         WHERE r.id=$1 AND p.session_id=$2
         """
         + suffix,
         run,
         session_id,
+        owner,
     )
     return bool(
         row
@@ -613,9 +618,11 @@ async def _write_artifact(run_id: uuid.UUID, session_id: uuid.UUID, text: str) -
     return name
 
 
-async def _commit(run: uuid.UUID, session_id: uuid.UUID, activity: Activity) -> str | None:
+async def _commit(
+    run: uuid.UUID, session_id: uuid.UUID, owner: str, activity: Activity
+) -> str | None:
     async with db.acquire() as conn, conn.transaction():
-        if not await _allowed(conn, run, session_id, lock=True):
+        if not await _allowed(conn, run, session_id, owner, lock=True):
             return None
         if activity.action == "rest":
             await conn.execute(
@@ -727,7 +734,9 @@ async def _remember(session_id: uuid.UUID, run: uuid.UUID, action: str) -> None:
         record_failure("resident.life.memory", error)
 
 
-async def _think(provider: Any, session_id: uuid.UUID, run: uuid.UUID, messages: list) -> str:
+async def _think(
+    provider: Any, session_id: uuid.UUID, owner: str, run: uuid.UUID, messages: list
+) -> str:
     from machina.core.background_tasks import await_joined
     from machina.core.usage import usage_store
 
@@ -746,7 +755,7 @@ async def _think(provider: Any, session_id: uuid.UUID, run: uuid.UUID, messages:
         async with asyncio.timeout(60):
             while not task.done():
                 await asyncio.wait({task}, timeout=1)
-                if not await _allowed(db, run, session_id):
+                if not await _allowed(db, run, session_id, owner):
                     raise PermissionError("personal activity interrupted")
         return str(task.result().content or "")
     finally:
@@ -822,9 +831,9 @@ async def cycle(
             limit = getattr(type(provider), "reservation_max_tokens", None)
             if callable(limit) and limit(provider, OUTPUT_LIMIT, None) > OUTPUT_LIMIT:
                 raise ValueError("provider cannot bound personal activity output")
-            response = await _think(provider, session.id, run, messages)
+            response = await _think(provider, session.id, token, run, messages)
             activity = parse_activity(response, displayed)
-            artifact = await _commit(run, session.id, activity)
+            artifact = await _commit(run, session.id, token, activity)
             if artifact is not None:
                 log_event(
                     "resident.life.artifact_saved",

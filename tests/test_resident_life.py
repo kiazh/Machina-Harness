@@ -187,7 +187,10 @@ async def test_short_cycles_can_use_two_intervals_on_the_default_daily_budget(
 
 
 @pytest.mark.asyncio
-async def test_revocation_during_provider_call_cannot_publish(living_resident, monkeypatch):
+@pytest.mark.parametrize("authority_loss", ["grant_revoked", "claim_replaced"])
+async def test_authority_loss_during_provider_call_cannot_publish(
+    living_resident, monkeypatch, authority_loss
+):
     from machina.core.usage import usage_store
 
     database, session, replies, calls = living_resident
@@ -201,12 +204,21 @@ async def test_revocation_during_provider_call_cannot_publish(living_resident, m
     monkeypatch.setattr(usage_store, "complete_call", complete)
     work = asyncio.create_task(life.cycle(session))
     await asyncio.wait_for(started.wait(), 5)
-    grant = await database.fetchval("SELECT grant_id FROM resident_life")
-    assert await store.revoke_grant(str(grant))
+    if authority_loss == "grant_revoked":
+        grant = await database.fetchval("SELECT grant_id FROM resident_life")
+        assert await store.revoke_grant(str(grant))
+    else:
+        await database.execute(
+            "UPDATE sessions SET claim_owner='replacement' WHERE id=$1", session.id
+        )
     release.set()
     assert await asyncio.wait_for(work, 5)
     assert (await life.status())["recent"][0]["status"] == "interrupted"
     assert not life.workspace().exists()
+    if authority_loss == "claim_replaced":
+        assert await database.fetchval(
+            "SELECT claim_owner FROM sessions WHERE id=$1", session.id
+        ) == "replacement"
 
 
 @pytest.mark.asyncio
