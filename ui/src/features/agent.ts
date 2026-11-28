@@ -35,6 +35,7 @@ const SUBCOMMANDS: Array<[string, string]> = [
 	["revoke", "Revoke a grant: /agent revoke <grantId>"],
 	["autonomy", "Set mode: /agent autonomy ask|auto-safe|full"],
 	["goal", "Goals: /agent goal add <title> | done <id> | list"],
+	["life", "Personal projects and activity: /agent life [on|off|project]"],
 	["rsi", "Learned rules: /agent rsi [review|propose <rule>|activate <id>|retire <id>]"],
 	["batches", "List durable batch work"],
 	["batch", "Show one batch: /agent batch <batchId>"],
@@ -218,6 +219,26 @@ export const agentCommand: Command = {
 			case "status":
 				host.print(statusText(await host.request<ResidentStatusResult>("resident.status")), "plain");
 				return;
+			case "life": {
+				const [action, id, status, extra] = argWords(rest);
+				if (action === "on" || action === "off") {
+					if (id) throw new Error("Usage: /agent life [on|off]");
+					await host.request("resident.profile.set", { personalLife: { enabled: action === "on" } });
+				} else if (action === "project" && id && status && !extra) {
+					await host.request("resident.profile.set", { personalProject: { id, status } });
+				} else if (action) {
+					throw new Error("Usage: /agent life [on|off|project <id> <active|finished|abandoned>]");
+				}
+				const { life } = await host.request<ResidentStatusResult>("resident.status");
+				const heading = !life?.enabled ? "Maki’s personal activity is off." :
+					!life.authorized ? "Maki’s personal activity grant is inactive." : `Maki is ${life.state}.`;
+				const projects = life?.projects.map(project => `${project.title} · ${project.interest} · ${project.status} · ${project.id}`) ?? [];
+				const latest = life?.recent.find(run => run.status === "completed" && run.artifact);
+				host.print([heading, ...(life?.reason ? [life.reason] : []), ...projects,
+					...(latest ? [`Latest file: ${life?.workspace ?? ""}/${latest.artifact}`, latest.observation] : []),
+				].join("\n"), "plain");
+				return;
+			}
 			case "open":
 				await openResident(host);
 				return;

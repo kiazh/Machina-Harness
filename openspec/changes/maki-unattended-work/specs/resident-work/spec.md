@@ -1,0 +1,25 @@
+## ADDED Requirements
+
+### Requirement: Resident commitments use a worker
+
+The heartbeat SHALL dispatch an explicitly activated goal through the existing Machina worker runtime with brokered authorization and one attempt per activation.
+
+#### Scenario: Two gateways observe the same goal
+
+- **WHEN** two gateways try to dispatch an active goal
+- **THEN** at most one worker is started for that activation
+- **AND** a later heartbeat does not replay the activation after a restart
+
+#### Scenario: The operator pauses a commitment
+
+- **WHEN** the operator pauses or stops a running unattended commitment
+- **THEN** the heartbeat cancels the worker and keeps its recorded result or interruption
+
+### Requirement: Opt-in survives a gateway restart
+
+The gateway SHALL restore resident heartbeat operation for a started and unpaused profile or for enabled and unpaused personal life.
+
+#### Scenario: An observation arrives
+
+- **WHEN** only a sensor or connector observation is queued
+- **THEN** no commitment worker runs and the event is not recorded as completed

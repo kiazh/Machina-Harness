@@ -1,9 +1,8 @@
 """Autonomous resident heartbeat.
 
-`/agent start` unpauses Maki and starts this loop. It wakes only when there is
-durable work: an active goal or a queued non-screen event. It never starts a
-second turn while one is running, and it marks claimed events after submitting
-the heartbeat so context observations do not create an infinite wake loop.
+The heartbeat serves existing resident commitments and runs due personal
+cycles when the operator opts in. Personal-cycle admission and turn ownership
+are fenced in the database across gateways.
 """
 
 from __future__ import annotations
@@ -14,10 +13,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from machina.observability.instrumentation import log_event
-from machina.resident import project_handoffs, runtime, store
+from machina.resident import life, project_handoffs, runtime, store
 
 DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
+COMMITMENT_TIMEOUT_SECONDS = 300
+COMMITMENT_POLL_SECONDS = 1
 
 
 def configured_interval() -> int:
@@ -95,44 +96,92 @@ class ResidentDaemon:
             return
         profile, session = await runtime.ensure_session()
         if self.gateway.turn_running(session.id):
+            log_event("resident.heartbeat.foreground_busy", level="debug", session_id=session.id)
             return
         from machina.db.connection import db
 
-        if db.connected and await project_handoffs.dispatch_due(self.gateway, session.id):
+        if not db.connected:
+            return
+        if await project_handoffs.dispatch_due(self.gateway, session.id):
             self.last_tick = datetime.now(UTC).isoformat()
             return
-        events = await store.queued_events(limit=10)
-        goals = await store.active_goals(limit=5)
-        if not events and not goals:
+        goal = (
+            await store.claim_heartbeat_goal(session.id)
+            if profile.get("heartbeat_enabled")
+            else None
+        )
+        if goal is not None:
+            await self._run_commitment(session, goal)
+        elif not await life.cycle(
+            session,
+            default_provider=getattr(self.gateway, "provider", None),
+            default_model=getattr(self.gateway, "model", None),
+        ):
             return
-
-        lines = [
-            "AUTONOMOUS HEARTBEAT.",
-            f"Current time: {datetime.now(UTC).isoformat()}",
-            "You are Maki, running unattended. Take at most one bounded step toward an "
-            "active goal or a queued event. Use your grants; leave anything outside a "
-            "grant queued for the user. Do not repeat work already done. If nothing "
-            "needs action, reply exactly HEARTBEAT_OK and stop.",
-        ]
-        if goals:
-            lines.append("Active goals:")
-            for goal in goals:
-                detail = str(goal.get("detail") or "").strip()
-                lines.append(f"- {goal.get('title')}" + (f": {detail}" if detail else ""))
-        if events:
-            lines.append("Queued events:")
-            for event in events:
-                payload = event.get("payload") or {}
-                summary = ", ".join(f"{key}={value}" for key, value in payload.items())
-                lines.append(f"- {event.get('source')}/{event.get('kind')}: {summary}")
-        text = "\n".join(lines)
-        try:
-            await self.gateway._prompt_submit({"sessionId": str(session.id), "text": text})
-        except Exception:
-            self.last_error = "heartbeat turn rejected"
-            return
-        await store.mark_events([str(event["id"]) for event in events], "done")
+        else:
+            self.last_error = ""
         self.last_tick = datetime.now(UTC).isoformat()
+
+    async def _run_commitment(self, session: Any, goal: dict[str, Any]) -> None:
+        from machina.core.agent_factory import resolve_provider_model
+        from machina.core.orchestrator import orchestrator
+
+        if not await store.heartbeat_goal_current(session.id, goal):
+            return
+        provider, model = resolve_provider_model(
+            session,
+            default_provider=getattr(self.gateway, "provider", None),
+            default_model=getattr(self.gateway, "model", None),
+        )
+        fields = {"session_id": session.id, "goal_id": goal["id"]}
+        log_event("resident.commitment.started", **fields, provider=provider, model=model)
+        task = (
+            f"Commitment: {goal['title']}\n{goal['detail']}\n\n"
+            "Make a bounded attempt at this operator request. Report what you did, "
+            "the result, and any remaining work. Use the permission broker."
+        )
+        worker = asyncio.create_task(
+            orchestrator.delegate(
+                "harness",
+                task,
+                from_agent=session.agent_id,
+                parent_session_id=session.id,
+                authority={"max_mode": "ask"},
+                provider_override=provider,
+                model_override=model,
+            ),
+            name=f"maki-commitment-{goal['id']}",
+        )
+        try:
+            async with asyncio.timeout(COMMITMENT_TIMEOUT_SECONDS):
+                while True:
+                    done, _ = await asyncio.wait({worker}, timeout=COMMITMENT_POLL_SECONDS)
+                    if done:
+                        result = await worker
+                        log_event(
+                            "resident.commitment.finished",
+                            **fields,
+                            worker_id=getattr(result, "session_id", None),
+                            outcome=getattr(result, "status", "unknown"),
+                        )
+                        self.last_error = ""
+                        return
+                    if not await store.heartbeat_goal_current(session.id, goal):
+                        log_event(
+                            "resident.commitment.cancel_requested", **fields, reason="state_changed"
+                        )
+                        return
+        except TimeoutError:
+            self.last_error = "resident commitment timed out"
+            log_event("resident.commitment.timed_out", level="warning", **fields)
+        except asyncio.CancelledError:
+            log_event("resident.commitment.cancel_requested", **fields, reason="heartbeat_stopped")
+            raise
+        finally:
+            if not worker.done():
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
 
 async def restore(gateway: Any) -> None:
     if os.environ.get("MACHINA_GATEWAY_NO_SCHEDULER"):
@@ -141,12 +190,12 @@ async def restore(gateway: Any) -> None:
 
     if db.connected and await db.fetchval(
         """
-        SELECT NOT p.paused AND EXISTS (
+        SELECT NOT p.paused AND (p.heartbeat_enabled OR COALESCE(l.enabled, FALSE) OR EXISTS (
             SELECT 1 FROM resident_project_handoffs h JOIN resident_grants g ON g.id=h.grant_id
             WHERE h.resident_session_id=p.session_id AND h.status='active' AND h.checks < $2
               AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
-        )
-        FROM resident_profile p
+        ))
+        FROM resident_profile p LEFT JOIN resident_life l USING (profile_key)
         WHERE p.profile_key = $1
         """,
         store.DEFAULT_PROFILE_KEY,

@@ -114,3 +114,62 @@ non-verbal cues, and the loopback gateway.
 2. Composio connector adapter and native Mail/Calendar tools.
 3. Batch engine UI and RSI preference proposals.
 4. Developer ID signing/notarization and a launchd login item.
+
+## Personal life
+
+Use `/agent life on` or the notch’s independent-activity control to opt in.
+`/agent life` shows project status and the newest saved artifact. Use
+`/agent life off` to stop personal activity while retaining its history.
+`/agent life project <id> <active|finished|abandoned>` corrects a project’s
+status and prevents a stale autonomous proposal from overwriting it.
+`/agent stop` pauses the resident heartbeat, including its scheduled goal
+worker. Interactive workers have their own execution lifecycle.
+`/agent kill` also revokes grants. Conversation remains available when
+independent activity is off.
+
+An enabled profile resumes its heartbeat when the gateway starts. A personal
+cycle can run with an empty goals and events queue. The cycle claims Maki’s
+session through the normal turn coordinator, reserves a daily token and cost
+allowance and makes one bounded call through the existing provider usage
+ledger. The model can rest, begin a project, continue it, finish it or abandon
+it. Project context carries recent saved excerpts and engagement counts.
+Recent, repeatedly revisited interests rank higher. Older interests lose
+weight over time.
+
+The personal grant permits one action type in the fixed
+`<machina_home>/resident-life` workspace. The model proposes text. The runtime
+validates the proposal and chooses the filename. The existing permission broker
+and file tool write the artifact. External content and personal excerpts
+provide evidence, never authority. The cycle has no model-facing shell,
+connector, browser, screen or microphone tools. Provider inference uses the
+configured provider connection.
+
+Successful runs keep a project checkpoint, timestamp, filename and SHA-256
+revision. They can also retain a short reflection and a question to revisit.
+Recorded saves enter the existing episodic memory pipeline as
+`maki-life` events and respect memory approval. Personal excerpts are available
+to Maki’s own conversations, and the personal cycle receives no private
+screen context or interactive chat history. Approved resident preference
+rules inform interactive behavior. The notch shows age from the
+profile’s creation time and reads projects and activity from the gateway.
+Discoveries are available on check-in without unsolicited pings.
+
+The local `resident.profile.set` RPC takes `personalLife.enabled` and optional
+`intervalSeconds`, `dailyTokens`, `dailyCostMicros` and `storageBytes`. The
+defaults are four hours, 12,000 reserved tokens per UTC day, $0.05 per UTC day
+in estimated cost and 1 MiB of lifetime artifact allocation. Each call reserves
+against its actual prompt size and a bounded output allowance, including
+reasoning tokens where the provider counts them. Rest extends the
+next interval, exhaustion defers further calls, and unsupported model pricing
+blocks inference. Configured prices come from Machina’s existing
+`pricing_table_json` table. The budget is conservative admission against
+configured rates and output limits. Actual billing depends on the provider.
+
+A suspended machine does no work. A stale in-progress record is retired when
+the next cycle is due. A crash between the filesystem write and database commit
+can leave an unlisted text file. Its reservation still counts against the
+storage cap. This release supports small text artifacts and bounded, ongoing
+projects. Executable personal projects, proactive push notifications and quiet
+hour policies, a complete project correction/forget UI, and automatic
+experience-based personality updates are outside this implementation. Existing
+review and learning controls remain available for deliberate preference changes.

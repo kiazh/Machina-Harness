@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,17 +44,34 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     gw.require_db()
     payload = await resident_runtime.profile_status()
     from machina.db.connection import db
-    from machina.resident import project_handoffs
+    from machina.resident import life, project_handoffs
 
     if db.connected:
+        from machina.core.agent_factory import resolve_provider_model
+        from machina.core.turns import turn_active
+
+        provider, model = resolve_provider_model(
+            provider_override=payload.get("provider"),
+            model_override=payload.get("model"),
+            default_provider=getattr(gw, "provider", None),
+            default_model=getattr(gw, "model", None),
+        )
+        payload.update(provider=provider, model=model)
+        payload["life"] = await life.status()
+        payload["turnRunning"] = await turn_active(uuid.UUID(payload["sessionId"]))
+        payload["workers"] = await resident_store.worker_history(payload["sessionId"])
         payload["handoffs"] = await project_handoffs.recent(uuid.UUID(payload["sessionId"]))
     daemon = getattr(gw, "_maki_daemon", None)
-    payload["daemon"] = daemon.status() if daemon is not None else {
-        "running": False,
-        "intervalSeconds": 0,
-        "lastTick": None,
-        "lastError": "",
-    }
+    payload["daemon"] = (
+        daemon.status()
+        if daemon is not None
+        else {
+            "running": False,
+            "intervalSeconds": 0,
+            "lastTick": None,
+            "lastError": "",
+        }
+    )
     return payload
 
 
@@ -62,18 +80,18 @@ async def resident_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     gw.require_db()
     from machina.resident.daemon import ResidentDaemon
 
-    profile, session = await resident_runtime.ensure_session()
-    await resident_store.update_profile(paused=False)
-    daemon = getattr(gw, "_maki_daemon", None)
-    if daemon is None:
-        daemon = ResidentDaemon(gw)
-        setattr(gw, "_maki_daemon", daemon)
     interval = params.get("intervalSeconds")
     if interval is not None:
         try:
             interval = int(interval)
         except (TypeError, ValueError):
             raise RpcError(INVALID_PARAMS, "intervalSeconds must be an integer") from None
+    profile, session = await resident_runtime.ensure_session()
+    await resident_store.update_profile(paused=False, heartbeat_enabled=True)
+    daemon = getattr(gw, "_maki_daemon", None)
+    if daemon is None:
+        daemon = ResidentDaemon(gw)
+        setattr(gw, "_maki_daemon", daemon)
     daemon.start(interval=interval)
     launched = _launch_notch()
     return {
@@ -122,6 +140,8 @@ async def resident_stop(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 async def resident_goal_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.goal.create")
     gw.require_db()
+    from machina.resident.daemon import restore
+
     try:
         goal = await resident_store.create_goal(
             _str(params, "title", max_len=200),
@@ -129,6 +149,7 @@ async def resident_goal_create(gw: Gateway, params: dict[str, Any]) -> dict[str,
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
+    await restore(gw)
     return {"goal": goal}
 
 
@@ -142,13 +163,19 @@ async def resident_goal_list(gw: Gateway, params: dict[str, Any]) -> dict[str, A
 async def resident_goal_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.goal.set")
     gw.require_db()
+    from machina.resident.daemon import restore
+
+    status = _str(params, "status", max_len=20)
     try:
         changed = await resident_store.set_goal_status(
             _str(params, "goalId", max_len=64),
-            _str(params, "status", max_len=20),
+            status,
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
+    if changed and status == "active":
+        await resident_store.update_profile(heartbeat_enabled=True)
+        await restore(gw)
     return {"changed": changed}
 
 
@@ -223,9 +250,42 @@ async def resident_events(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.profile.set")
     gw.require_db()
+    if "personalProject" in params:
+        from machina.resident import life
+
+        project = params["personalProject"]
+        if not isinstance(project, dict) or set(params) - {"token", "personalProject"}:
+            raise RpcError(INVALID_PARAMS, "personalProject requires a standalone project update")
+        try:
+            updated = await life.set_project_status(
+                _str(project, "id", max_len=36), _str(project, "status", max_len=20)
+            )
+        except ValueError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from None
+        if not updated:
+            raise RpcError(INVALID_PARAMS, "unknown personal project")
+        return {"life": await life.status()}
     mode = _str(params, "autonomyMode", required=False, max_len=20) or None
     shared = params.get("sharedMemory")
     paused = params.get("paused")
+    personal = params.get("personalLife")
+    limits: dict[str, int] = {}
+    if "personalLife" in params:
+        if not isinstance(personal, dict) or type(personal.get("enabled")) is not bool:
+            raise RpcError(INVALID_PARAMS, "personalLife.enabled must be a boolean")
+        for key, field, minimum, maximum in (
+            ("intervalSeconds", "interval", 300, 86400),
+            ("dailyTokens", "tokens", 0, 1000000),
+            ("dailyCostMicros", "cost", 0, 10000000),
+            ("storageBytes", "storage", 0, 64000000),
+        ):
+            if key in personal:
+                value = personal[key]
+                if type(value) is not int or not minimum <= value <= maximum:
+                    raise RpcError(
+                        INVALID_PARAMS, f"personalLife.{key} must be {minimum}..{maximum}"
+                    )
+                limits[field] = value
     if shared is not None and not isinstance(shared, bool):
         raise RpcError(INVALID_PARAMS, "sharedMemory must be a boolean")
     if paused is not None and not isinstance(paused, bool):
@@ -243,7 +303,15 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     if mode:
         _, session = await resident_runtime.ensure_session()
         resident_runtime._apply_mode(profile, session)
-    return {"profile": profile}
+    result = {"profile": profile}
+    if personal is not None:
+        from machina.resident import life
+        from machina.resident.daemon import restore
+
+        await life.configure(personal["enabled"], **limits)
+        await restore(gw)
+        result["life"] = await life.status()
+    return result
 
 
 async def resident_memory_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -336,6 +404,8 @@ async def resident_approval_list(gw: Gateway, params: dict[str, Any]) -> dict[st
     _require_local_transport(gw, "resident.approval.list")
     gw.require_db()
     session_id = _str(params, "sessionId", required=False, max_len=64) or None
+    if session_id and await resident_runtime.is_coordinator(session_id):
+        return {"approvals": await resident_store.family_pending_approvals(session_id)}
     return {"approvals": await resident_store.pending_approvals(session_id=session_id)}
 
 

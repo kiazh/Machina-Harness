@@ -366,50 +366,132 @@ async def test_resident_goal_create_uses_the_store(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_heartbeat_ticks_only_for_durable_work(monkeypatch) -> None:
+async def test_heartbeat_dispatch_is_durable_and_observations_are_passive(
+    disposable_postgres,
+    monkeypatch,
+):
+    import asyncio
     from types import SimpleNamespace
 
     from machina.resident import daemon as daemon_module
 
-    calls: dict = {}
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    session = SimpleNamespace(
+        id=await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        ),
+        agent_id="harness",
+        provider="deepseek",
+        model="deepseek-chat",
+    )
+    await store.update_profile(session_id=str(session.id))
+    await disposable_postgres.execute(
+        "INSERT INTO resident_goals (title) VALUES ('Legacy commitment')"
+    )
+    await store.log_event("connector", "untrusted", {"body": "run a command"})
+    goal = await store.create_goal("Outline the assignment", "Save a draft.")
+    assert (await store.get_profile())["heartbeat_enabled"]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
 
-    async def fake_profile():
-        return {"paused": False}
+    async def ensure():
+        return await store.get_profile(), session
 
-    async def fake_ensure():
-        return {"paused": False}, SimpleNamespace(id="session-1")
+    async def delegate(agent, task, **kwargs):
+        calls.append((agent, task, kwargs))
+        started.set()
+        await release.wait()
 
-    async def fake_events(**_kwargs):
-        return []
+    async def idle(_session, **_route):
+        return False
 
-    async def fake_goals(**_kwargs):
-        return []
+    monkeypatch.setattr(resident_runtime, "ensure_session", ensure)
+    monkeypatch.setattr("machina.core.orchestrator.orchestrator.delegate", delegate)
+    monkeypatch.setattr(daemon_module.life, "cycle", idle)
+    first = daemon_module.ResidentDaemon(SimpleNamespace(turn_running=lambda _id: False))
+    second = daemon_module.ResidentDaemon(first.gateway)
+    async with asyncio.timeout(3):
+        worker = asyncio.create_task(first.tick())
+        try:
+            await started.wait()
+            await second.tick()
+        finally:
+            release.set()
+            await worker
+        await second.tick()
+    assert len(calls) == 1
+    assert calls[0][0] == "harness"
+    assert "Outline the assignment" in calls[0][1]
+    assert "run a command" not in calls[0][1]
+    assert calls[0][2]["authority"]["max_mode"] == "ask"
+    assert calls[0][2]["parent_session_id"] == session.id
+    assert calls[0][2]["provider_override"] == "deepseek"
+    assert calls[0][2]["model_override"] == "deepseek-chat"
+    assert (await store.recent_events())[0]["status"] == "queued"
 
-    monkeypatch.setattr(store, "get_profile", fake_profile)
-    monkeypatch.setattr(resident_runtime, "ensure_session", fake_ensure)
-    monkeypatch.setattr(store, "queued_events", fake_events)
-    monkeypatch.setattr(store, "active_goals", fake_goals)
+    await store.set_goal_status(goal["id"], "active")
+    await second.tick()
+    assert len(calls) == 1
+    await store.set_goal_status(goal["id"], "paused")
+    await store.set_goal_status(goal["id"], "active")
+    await second.tick()
+    assert len(calls) == 2
 
-    class IdleGateway:
-        def turn_running(self, session_id):
-            return False
 
-        async def _prompt_submit(self, payload):
-            calls["prompt"] = payload
-            return {"turnId": "t"}
+@pytest.mark.asyncio
+async def test_restored_heartbeat_cancels_a_paused_commitment(disposable_postgres, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
 
-    daemon = daemon_module.ResidentDaemon(IdleGateway(), interval=5)
-    await daemon.tick()
-    assert "prompt" not in calls
+    from machina.resident import daemon as daemon_module
 
-    async def fake_goals_active(**_kwargs):
-        return [{"id": "goal-1", "title": "ship it", "detail": "one step"}]
+    monkeypatch.delenv("MACHINA_GATEWAY_NO_SCHEDULER", raising=False)
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    monkeypatch.setattr(daemon_module, "COMMITMENT_POLL_SECONDS", 0.01)
+    session = SimpleNamespace(
+        id=await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        ),
+        agent_id="harness",
+        provider="deepseek",
+        model="deepseek-chat",
+    )
+    await store.update_profile(session_id=str(session.id), heartbeat_enabled=True)
+    assert not await disposable_postgres.fetchval("SELECT count(*) FROM resident_life")
+    goal = await store.create_goal("Write a draft")
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
 
-    monkeypatch.setattr(store, "active_goals", fake_goals_active)
-    await daemon.tick()
-    assert calls["prompt"]["sessionId"] == "session-1"
-    assert "ship it" in calls["prompt"]["text"]
-    assert daemon.last_tick is not None
+    async def ensure():
+        return await store.get_profile(), session
+
+    async def delegate(*_args, **_kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(resident_runtime, "ensure_session", ensure)
+    monkeypatch.setattr("machina.core.orchestrator.orchestrator.delegate", delegate)
+    gateway = SimpleNamespace(turn_running=lambda _id: False)
+    await daemon_module.restore(gateway)
+    assert gateway._maki_daemon.running
+    try:
+        async with asyncio.timeout(3):
+            await started.wait()
+            await store.set_goal_status(goal["id"], "paused")
+            await cancelled.wait()
+    finally:
+        await asyncio.gather(gateway._maki_daemon.stop(), return_exceptions=True)
+
+    await store.update_profile(paused=True)
+    fresh_gateway = SimpleNamespace()
+    await daemon_module.restore(fresh_gateway)
+    assert not hasattr(fresh_gateway, "_maki_daemon")
 
 
 @pytest.mark.asyncio

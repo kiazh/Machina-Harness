@@ -18,7 +18,6 @@ __all__ = [
 
 
 _SESSION_MODES = {"ask": "ask", "auto-safe": "workspace", "full": "full"}
-
 PROJECT_TOOLS = (
     "resident_project_inspect",
     "resident_project_direct",
@@ -59,29 +58,40 @@ def _apply_mode(profile: dict[str, Any], session: Any) -> None:
 
 async def ensure_session() -> tuple[dict[str, Any], Any]:
     """Return the resident profile and its live session, creating both."""
+    from machina.db.connection import db
+
     profile = await store.ensure_profile()
-    raw_session = profile.get("session_id")
-    if raw_session:
-        try:
-            session = await session_manager.get(uuid.UUID(str(raw_session)))
-        except (ValueError, TypeError):
-            session = None
-        if session is not None:
-            _apply_mode(profile, session)
-            return profile, session
-    session = await session_manager.create(
-        title="Maki",
-        agent_id="harness",
-        goal="Maki, the resident companion",
-    )
-    profile = await store.update_profile(session_id=str(session.id))
-    _apply_mode(profile, session)
-    return profile, session
+    while True:
+        if raw_session := profile.get("session_id"):
+            session = await session_manager.get_fresh(uuid.UUID(raw_session))
+            if session is not None:
+                _apply_mode(profile, session)
+                return profile, session
+        # Multiple clients can bootstrap at the same time. Serialize on the
+        # profile row and commit the session together with its profile link.
+        async with db.acquire() as connection, connection.transaction():
+            profile = await store.get_profile(lock_with=connection)
+            if profile is None:
+                raise store.ResidentError("resident profile disappeared")
+            if profile["session_id"] is not None:
+                continue
+            session = await session_manager.create(
+                title="Maki",
+                agent_id="harness",
+                goal="Maki, the resident companion",
+                connection=connection,
+            )
+            profile["updated_at"] = await store.attach_session(
+                connection, profile["profile_key"], session.id
+            )
+            profile["session_id"] = str(session.id)
+        _apply_mode(profile, session)
+        return profile, session
 
 
 async def profile_status() -> dict[str, Any]:
     profile, session = await ensure_session()
-    approvals = await store.pending_approvals()
+    approvals = await store.pending_approvals(session_id=str(session.id))
     grants = await store.list_grants()
     memory = await store.core_memory_rows()
     return {
@@ -92,8 +102,12 @@ async def profile_status() -> dict[str, Any]:
             "autonomyMode": profile.get("autonomy_mode"),
             "sharedMemory": bool(profile.get("shared_memory")),
             "paused": bool(profile.get("paused")),
+            "createdAt": profile.get("created_at"),
         },
         "sessionId": str(session.id),
+        "model": session.model,
+        "provider": session.provider,
+        "executionMode": session.execution_mode,
         "pendingApprovals": len(approvals),
         "grants": [store.grant_view(grant) for grant in grants],
         "coreMemoryCount": len(memory),

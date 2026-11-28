@@ -52,3 +52,15 @@ UPDATE llm_usage SET ancestor_session_ids = sessions.ancestor_session_ids,
 FROM sessions WHERE llm_usage.session_id = sessions.id
     AND cardinality(llm_usage.ancestor_session_ids) = 0
     AND cardinality(sessions.ancestor_session_ids) > 0;
+
+-- A worker's inbox lasts for its session. Sender identity remains readable
+-- when the sender completes and its worker session is deleted.
+CREATE TABLE IF NOT EXISTS delegation_peer_messages (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sender_session_id UUID NOT NULL,
+    sender_agent TEXT NOT NULL,
+    recipient_session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_peer_inbox
+    ON delegation_peer_messages (recipient_session_id, id DESC);

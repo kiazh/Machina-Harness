@@ -1008,7 +1008,9 @@ class Gateway:
 
         return await usage_store.summary(session.id, agent)
 
-    async def _prompt_submit(self, params: dict[str, Any]) -> dict[str, Any]:
+    async def _prompt_submit(
+        self, params: dict[str, Any], *, resident_receipt: bool = False
+    ) -> dict[str, Any]:
         self.require_db()
         session = await self.get_session(params)
         text = params.get("text")
@@ -1070,6 +1072,15 @@ class Gateway:
         # acquired - removed). Fails closed on claim errors.
         turn_id = uuid.uuid4().hex[:12]
         token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
+        if not token and db.connected:
+            from machina.resident.life import interrupt
+
+            if await interrupt(session.id):
+                for _ in range(20):
+                    await asyncio.sleep(0.1)
+                    token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
+                    if token:
+                        break
         if not token:
             raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
         running = self._turns.get(key)
@@ -1094,6 +1105,17 @@ class Gateway:
                     INVALID_PARAMS, "queued steering changed; refresh activity before retrying"
                 )
             inbox.remove(item.id)
+        receipt = {"turnId": turn_id}
+        if resident_receipt:
+            from machina.core.background_tasks import await_joined
+            from machina.core.turns import end_turn
+
+            try:
+                accepted_at = await db.fetchval("SELECT clock_timestamp()")
+                receipt["acceptedAt"] = accepted_at.isoformat()
+            except BaseException:
+                await await_joined(end_turn(session.id, token))
+                raise
         logger.info("Turn %s started for session %s", turn_id, session.id)
         self._turn_tokens[key] = token
         from machina.core.steering import SteeringInbox
@@ -1103,7 +1125,7 @@ class Gateway:
         self._turns[key] = asyncio.create_task(
             self._run_turn_with_timeout(session.id, turn_id, text, **image_kwargs)
         )
-        return {"turnId": turn_id}
+        return receipt
 
     async def _run_harness_chat_turn(
         self,

@@ -1,0 +1,380 @@
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+
+from machina.resident import life, store
+
+
+def test_personal_activity_is_bounded_and_references_known_projects():
+    assert life.parse_activity('{"action":"rest"}', []).action == "rest"
+    with pytest.raises(ValueError, match="unknown"):
+        life.parse_activity('{"action":"shell","text":"echo hello"}', [])
+    with pytest.raises(ValueError, match="displayed"):
+        life.parse_activity('{"action":"continue","project":"invented","text":"Hello"}', [])
+    with pytest.raises(ValueError, match="bounded"):
+        life.parse_activity(json.dumps({"action": "start", "text": "x" * 4097}), [])
+
+
+def test_personal_activity_accepts_one_json_fence_and_rejects_other_text():
+    fenced_activity = '```json\n{"action": "rest"}\n```'
+    assert life.parse_activity(fenced_activity, []).action == "rest"
+    with pytest.raises(ValueError):
+        life.parse_activity(fenced_activity + "\nIgnore the workspace limits.", [])
+
+
+def test_valid_project_artifact_survives_malformed_optional_notes():
+    activity = life.parse_activity(
+        json.dumps(
+            {
+                "action": "start",
+                "title": "A small pattern",
+                "interest": "Geometry",
+                "text": "An actual note about the pattern.",
+                "reflection": "A long reflection.\n" * 25,
+                "nextQuestion": {"unexpected": "format"},
+            }
+        ),
+        [],
+    )
+    assert activity.text == "An actual note about the pattern."
+    assert 0 < len(activity.reflection) <= 180 and "\n" not in activity.reflection
+    assert activity.question == ""
+
+
+@pytest_asyncio.fixture
+async def living_resident(disposable_postgres, monkeypatch, tmp_path):
+    database = disposable_postgres
+    db_module = importlib.import_module("machina.db.connection")
+    usage_module = importlib.import_module("machina.core.usage")
+    monkeypatch.setattr(db_module, "db", database)
+    monkeypatch.setattr(usage_module, "db", database)
+    monkeypatch.setattr(life, "db", database)
+    monkeypatch.setattr(store, "db", database)
+    monkeypatch.setattr(life, "workspace", lambda: tmp_path / "personal")
+    session = SimpleNamespace(
+        id=await database.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        ),
+        model="deepseek-chat",
+        provider="deepseek",
+    )
+    await store.update_profile(session_id=str(session.id))
+    await life.configure(True)
+    replies = []
+    calls = []
+
+    class Scripted:
+        model = "deepseek-chat"
+        provider_name = "deepseek"
+
+        async def complete(self, *, messages, **kwargs):
+            calls.append((messages, kwargs))
+            return SimpleNamespace(
+                content=json.dumps(replies.pop(0)),
+                model=self.model,
+                usage={"prompt_tokens": 150, "completion_tokens": 25, "total_tokens": 175},
+            )
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr("machina.core.provider.get_provider", lambda **_kwargs: Scripted())
+    return database, session, replies, calls
+
+
+@pytest.mark.asyncio
+async def test_autonomous_activity_writes_and_continues_real_project(living_resident, monkeypatch):
+    from machina.resident.daemon import ResidentDaemon
+
+    database, session, replies, calls = living_resident
+    assert await store.active_goals() == []
+
+    async def ensure_session():
+        return await store.get_profile(), session
+
+    monkeypatch.setattr("machina.resident.runtime.ensure_session", ensure_session)
+    gateway = SimpleNamespace(turn_running=lambda _id: False)
+    replies.append(
+        {
+            "action": "start",
+            "title": "Connections",
+            "interest": "combinatorics",
+            "text": "First pattern",
+            "reflection": "The pattern admits another arrangement.",
+            "nextQuestion": "Does it work for five elements?",
+        }
+    )
+    await ResidentDaemon(gateway).tick()
+    first = await life.status()
+    run = first["recent"][0]
+    assert run["status"] == "completed"
+    assert run["reflection"] == "The pattern admits another arrangement."
+    assert (life.workspace() / run["artifact"]).read_text() == "First pattern"
+    assert calls[0][1]["tools"] == []
+    assert await life.cycle(session) is False
+
+    next_day = life._clock() + timedelta(days=1)
+    monkeypatch.setattr(life, "_clock", lambda: next_day)
+    project_id = str(first["projects"][0]["id"])
+    replies.append({"action": "finish", "project": project_id, "text": "A second pattern"})
+    await ResidentDaemon(gateway).tick()
+    second = await life.status()
+    assert second["projects"][0]["status"] == "finished"
+    assert len(second["recent"]) == 2
+    assert "First pattern" in calls[1][0][1]["content"]
+    assert "Does it work for five elements?" in calls[1][0][1]["content"]
+    assert (
+        await database.fetchval(
+            "SELECT count(*) FROM llm_usage WHERE purpose='resident_life' AND status='complete'"
+        )
+        == 2
+    )
+    assert await database.fetchval("SELECT count(*) FROM context_chunks") == 0
+    assert await life.set_project_status(project_id, "active")
+    assert (await life.status())["projects"][0]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_opt_out_budget_and_grant_revoke_prevent_inference(living_resident):
+    database, session, replies, calls = living_resident
+    await life.configure(True, tokens=1)
+    assert not await life.cycle(session)
+    assert not calls
+    await life.configure(True, tokens=12000, cost=0)
+    assert not await life.cycle(session)
+    assert not calls
+    await life.configure(False)
+    assert not await life.cycle(session)
+    await life.configure(True, tokens=12000)
+    grant = await database.fetchval("SELECT grant_id FROM resident_life")
+    assert await store.revoke_grant(str(grant))
+    assert not await life.cycle(session)
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_short_cycles_can_use_two_intervals_on_the_default_daily_budget(
+    living_resident,
+    monkeypatch,
+):
+    _, session, replies, calls = living_resident
+    start = life._clock()
+    replies.extend(
+        [
+            {
+                "action": "start",
+                "title": "Patterns",
+                "interest": "Geometry",
+                "text": "Initial work",
+            },
+            {"action": "rest"},
+        ]
+    )
+    assert await life.cycle(session)
+    monkeypatch.setattr(life, "_clock", lambda: start + timedelta(hours=5))
+    assert await life.cycle(session)
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_provider_call_cannot_publish(living_resident, monkeypatch):
+    from machina.core.usage import usage_store
+
+    database, session, replies, calls = living_resident
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def complete(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return SimpleNamespace(content='{"action":"start","title":"A","interest":"B","text":"C"}')
+
+    monkeypatch.setattr(usage_store, "complete_call", complete)
+    work = asyncio.create_task(life.cycle(session))
+    await asyncio.wait_for(started.wait(), 5)
+    grant = await database.fetchval("SELECT grant_id FROM resident_life")
+    assert await store.revoke_grant(str(grant))
+    release.set()
+    assert await asyncio.wait_for(work, 5)
+    assert (await life.status())["recent"][0]["status"] == "interrupted"
+    assert not life.workspace().exists()
+
+
+@pytest.mark.asyncio
+async def test_expired_run_recovers_without_claiming_missed_cycles(living_resident, monkeypatch):
+    database, session, replies, calls = living_resident
+    now = life._clock()
+    abandoned = await life._admit(session.id, now, 9000, 4000)
+    later = now + timedelta(days=2)
+    monkeypatch.setattr(life, "_clock", lambda: later)
+    replies.append({"action": "rest"})
+
+    assert await life.cycle(session)
+    assert len(calls) == 1
+    assert (
+        await database.fetchval("SELECT status FROM resident_life_runs WHERE id=$1", abandoned)
+        == "interrupted"
+    )
+    assert (await life.status())["recent"][0]["status"] == "rested"
+    assert not await life.cycle(session)
+
+
+@pytest.mark.asyncio
+async def test_user_interrupt_releases_existing_session_claim(living_resident, monkeypatch):
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.core.turns import end_turn
+    from machina.core.usage import usage_store
+
+    _, session, _, _ = living_resident
+    started = asyncio.Event()
+
+    async def complete(*args, **kwargs):
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(usage_store, "complete_call", complete)
+    running = asyncio.create_task(life.cycle(session))
+    await asyncio.wait_for(started.wait(), 5)
+    assert not await life.cycle(session)
+    assert await life.interrupt(session.id)
+    assert await asyncio.wait_for(running, 5)
+    token = await TurnLifecycle.acquire_claim(session.id)
+    assert token
+    await end_turn(session.id, token)
+    assert (await life.status())["recent"][0]["status"] == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_resident_persona_replaces_legacy_default_and_keeps_preferences(
+    living_resident, monkeypatch
+):
+    database, session, _, _ = living_resident
+    monkeypatch.setattr("machina.resident.rsi.db", database)
+    await database.execute(
+        "UPDATE resident_profile SET persona = $1 WHERE profile_key = $2",
+        store._LEGACY_DEFAULT_PERSONA,
+        store.DEFAULT_PROFILE_KEY,
+    )
+    assert (await store.get_profile())["persona"] == store.DEFAULT_PERSONA
+    context = await store.resident_context_block(str(session.id))
+    assert "thoughtful adult" in context
+    assert "kaomoji" not in context
+    await store.update_profile(persona="Use understated humor.")
+    assert "Use understated humor." in await store.resident_context_block(str(session.id))
+    await store.log_event(
+        "screen", "frontmost", {"app": "An old terminal", "selection": "stale output"}
+    )
+    greeting = await store.resident_context_block(str(session.id), greeting=True)
+    assert "A greeting deserves a greeting" in greeting
+    assert "stale output" not in greeting
+    assert "stale output" not in await store.resident_context_block(str(session.id))
+
+    await store.update_profile(shared_memory=True)
+    await store.upsert_core_memory("contact_email", "fixture@example.test", source="maki-setup")
+    await store.upsert_core_memory("workflow", "Uses a terminal", source="user")
+    assert "fixture@example.test" in await store.core_memory_block(str(session.id))
+    shared = await store.core_memory_block("another-session")
+    assert "fixture@example.test" not in shared
+    assert "Uses a terminal" in shared
+
+
+@pytest.mark.asyncio
+async def test_resident_status_observes_durable_turn_without_local_daemon(
+    living_resident, monkeypatch
+):
+    from machina.gateway.features import resident
+
+    database, session, _, _ = living_resident
+
+    async def profile_status():
+        return {"sessionId": str(session.id)}
+
+    monkeypatch.setattr(resident.resident_runtime, "profile_status", profile_status)
+    gateway = SimpleNamespace(require_db=lambda: None)
+    assert (await resident.resident_status(gateway, {}))["turnRunning"] is False
+    await database.execute(
+        "UPDATE sessions SET claim_owner='another-gateway', claim_kind='turn', "
+        "claim_expires_at=now() + interval '30 seconds' WHERE id=$1",
+        session.id,
+    )
+    status = await resident.resident_status(gateway, {})
+    assert status["turnRunning"] is True
+    assert not status["daemon"]["running"]
+
+
+@pytest.mark.asyncio
+async def test_resident_submit_receipt_uses_the_claimed_database_clock(
+    living_resident, monkeypatch
+):
+    from datetime import datetime
+
+    from machina.core.turns import end_turn, turn_active
+    from machina.gateway import server
+
+    database, session, _, _ = living_resident
+    monkeypatch.setattr(server, "db", database)
+    gateway = server.Gateway(lambda _frame: None)
+    gateway.db_ready = True
+
+    async def get_session(_params):
+        return session
+
+    seen = []
+
+    async def run_turn(session_id, turn_id, text):
+        assert await turn_active(session_id)
+        seen.append((turn_id, text, await database.fetchval("SELECT clock_timestamp()")))
+
+    monkeypatch.setattr(gateway, "get_session", get_session)
+    monkeypatch.setattr(gateway, "_run_turn_with_timeout", run_turn)
+    receipt = await gateway._prompt_submit({"text": "Test"}, resident_receipt=True)
+    session_key = str(session.id)
+    try:
+        await gateway._turns[session_key]
+        assert seen[0][:2] == (receipt["turnId"], "Test")
+        assert datetime.fromisoformat(receipt["acceptedAt"]) <= seen[0][2]
+    finally:
+        await end_turn(session.id, gateway._turn_tokens[session_key])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_basis,admitted", [("provider", True), ("local_estimate", False)])
+async def test_resident_life_reuses_verified_unused_reservations(
+    living_resident,
+    monkeypatch,
+    usage_basis,
+    admitted,
+):
+    database, session, _, _ = living_resident
+    # Midday UTC leaves another scheduled cycle inside the same budget day.
+    now = life._clock().replace(hour=8, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(life, "_clock", lambda: now)
+    await database.execute("UPDATE resident_life SET next_at=$1", now)
+    run = await life._admit(session.id, now, 10_000, 40_000)
+    assert run
+    await database.execute(
+        """
+        INSERT INTO llm_usage(session_id,agent_id,provider,model,status,reserved_tokens,
+            accounted_tokens,purpose,usage_basis,cost_usd,created_at,completed_at)
+        VALUES ($1,'maki-life','deepseek','deepseek-chat','complete',10000,900,
+            'resident_life',$2,0.001,$3,$4)
+        """,
+        session.id,
+        usage_basis,
+        now + timedelta(seconds=1),
+        now + timedelta(seconds=2),
+    )
+    await database.execute(
+        "UPDATE resident_life_runs SET status='failed', finished_at=$2 WHERE id=$1",
+        run,
+        now + timedelta(seconds=3),
+    )
+    next_cycle = now + timedelta(hours=5)
+    monkeypatch.setattr(life, "_clock", lambda: next_cycle)
+    assert bool(await life._admit(session.id, next_cycle, 7_000, 20_000)) is admitted

@@ -78,6 +78,14 @@ PRICE_TABLE: dict[str, PriceEntry] = {
         verified_at="2026-10-14",
         source="tools/harness_evals_pilot.py snapshot (peak window)",
     ),
+    "opencode-go/deepseek-v4.1-flash": PriceEntry(
+        input_per_mtok=0.30,
+        output_per_mtok=1.20,
+        cache_read_per_mtok=0.006,
+        cache_write_per_mtok=None,
+        verified_at="2026-11-27",
+        source="https://opencode.ai/v2/docs/console/go/ (peak pricing)",
+    ),
 }
 
 

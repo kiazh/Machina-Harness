@@ -486,6 +486,7 @@ export interface ResidentStatusResult {
 	grants: ResidentGrantView[];
 	coreMemoryCount: number;
 	daemon: ResidentDaemonView;
+	life?: ResidentLifeView;
 	handoffs?: ResidentHandoffView[];
 }
 
@@ -495,6 +496,17 @@ export interface ResidentHandoffView {
 	goal: string;
 	summary: string;
 	status: "active" | "waiting" | "completed" | "expired" | "returned" | "check_limit";
+}
+
+export interface ResidentLifeView {
+	enabled: boolean;
+	authorized?: boolean;
+	state: "disabled" | "resting" | "working";
+	nextAt?: string;
+	reason?: string;
+	workspace?: string;
+	projects: { id: string; title: string; interest: string; status: string }[];
+	recent: { status: string; artifact: string | null; observation: string }[];
 }
 
 export interface ResidentMemoryEntry {

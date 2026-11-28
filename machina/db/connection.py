@@ -128,7 +128,14 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-11-27.6-handoff-recovery"
+_RUNTIME_SCHEMA_VERSION = "2026-11-27.12"
+_RUNTIME_SCHEMA_FILES = (
+    "growth_schema.sql",
+    "delegation_schema.sql",
+    "image_context_schema.sql",
+    "soulspec_schema.sql",
+    "resident_schema.sql",
+)
 _SCHEMA_META_DDL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -474,13 +481,7 @@ class Database:
                 )
                 await conn.execute(schema_sql)
                 if default_schema:
-                    for name in (
-                        "growth_schema.sql",
-                        "delegation_schema.sql",
-                        "image_context_schema.sql",
-                        "soulspec_schema.sql",
-                        "resident_schema.sql",
-                    ):
+                    for name in _RUNTIME_SCHEMA_FILES:
                         with open(
                             os.path.join(os.path.dirname(__file__), name), encoding="utf-8"
                         ) as f:
@@ -500,13 +501,7 @@ class Database:
             )
             if applied == _RUNTIME_SCHEMA_VERSION:
                 return
-            for name in (
-                "growth_schema.sql",
-                "delegation_schema.sql",
-                "image_context_schema.sql",
-                "soulspec_schema.sql",
-                "resident_schema.sql",
-            ):
+            for name in _RUNTIME_SCHEMA_FILES:
                 with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
                     await conn.execute(f.read())
             await conn.execute(_CONTEXT_EVENT_ORDER_MIGRATION)

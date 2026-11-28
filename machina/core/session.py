@@ -90,6 +90,8 @@ class SessionManager:
         execution_mode: str | None = None,
         parent_session_id: uuid.UUID | None = None,
         delegation_authority: dict | None = None,
+        *,
+        connection: asyncpg.Connection | None = None,
     ) -> Session:
         """Create a new session."""
         # Auto-generate title from goal if not provided
@@ -107,7 +109,7 @@ class SessionManager:
             if parent and isinstance(parent.state.get("desktop_workspace_root"), str):
                 initial_state["desktop_workspace_root"] = parent.state["desktop_workspace_root"]
         state_msgpack = msgpack.packb(initial_state, use_bin_type=True)
-        row = await db.fetchrow(
+        row = await (connection if connection is not None else db).fetchrow(
             """
             INSERT INTO sessions (title, agent_id, state_msgpack, status, goal, model, provider, context_budget, execution_mode, parent_session_id, delegation_authority, ancestor_session_ids, ancestor_agent_ids)
             VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10,
@@ -127,7 +129,8 @@ class SessionManager:
             json.dumps(delegation_authority or {}),
         )
         session = self._row_to_session(row)
-        await self._cache_put(session)
+        if connection is None:
+            await self._cache_put(session)
         log_event(
             "session.create",
             session_id=str(session.id),
