@@ -522,6 +522,18 @@ async def stop(session_id: str, job_id: str) -> dict[str, Any] | None:
     return job.snapshot()
 
 
+async def shutdown(timeout: float) -> None:
+    """Stop detached runs before the owning runtime closes its executor and database."""
+    active = list(_TASKS.items())
+    if not active:
+        return
+    for job_id, _ in active:
+        _JOBS[job_id].cancel_requested.set()
+    _, pending = await asyncio.wait([task for _, task in active], timeout=max(0, timeout))
+    if pending:
+        log_event("harness.jobs.teardown_pending", level="warning", count=len(pending))
+
+
 def get(job_id: str) -> dict[str, Any] | None:
     job = _JOBS.get(job_id)
     return job.snapshot() if job is not None else None

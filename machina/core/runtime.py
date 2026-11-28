@@ -295,6 +295,9 @@ class RuntimeServices:
                     "connector shutdown",
                     lambda budget: self.shutdown_connectors(timeout=budget),
                 )
+                from machina.core.harness_jobs import shutdown as stop_harness_jobs
+
+                await _stage("external Harness shutdown", stop_harness_jobs)
 
                 # Drain agent background work BEFORE stopping the audit writer:
                 # consolidation/learning tasks emit audit events, and a submit

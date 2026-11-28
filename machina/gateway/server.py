@@ -615,6 +615,8 @@ class Gateway:
             leftovers.extend(remaining)
         for turn in leftovers:
             logger.warning("gateway turn task quarantined on close: %s", turn.get_name())
+        if self._owns_db:
+            await harness_job_store.shutdown(timeout)
         await shell_jobs.close()
         # Retired workspace LSP managers keep stopping in the background after
         # a workspace reopen; join them bounded (never cancelled) before the

@@ -323,6 +323,39 @@ async def test_local_activity_can_stop_only_the_selected_sessions_harness_job(ga
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+async def test_runtime_shutdown_reaps_detached_harness_work(gateway, monkeypatch, transport):
+    from machina import interop
+    from machina.core import harness_jobs
+
+    owner = str(uuid.uuid4())
+    entered = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def run_fixture(platform, _text, *, cancel_event, **_kwargs):
+        loop.call_soon_threadsafe(entered.set)
+        stopped = cancel_event.wait(3)
+        return interop.RunResult(platform, [], -15 if stopped else 0, "", "", not stopped)
+
+    monkeypatch.setattr(interop, "run_task", run_fixture)
+    job = await harness_jobs.start(
+        session_id=owner, platform="opencode", task="Detached fixture", timeout=4
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if transport == "stdio":
+            monkeypatch.setattr(gateway, "_owns_db", True)
+            gateway.db_ready = False
+            await gateway.close(timeout=1)
+        else:
+            await gateway.runtime.shutdown(timeout=1)
+        assert harness_jobs.get(job["id"])["status"] == "stopped"
+        assert harness_jobs.get(job["id"])["exit_code"] == -15
+    finally:
+        await harness_jobs.stop(owner, job["id"])
+
+
+@pytest.mark.asyncio
 async def test_interop_thread_stop_waits_for_actual_worker_through_shutdown(gateway):
     import threading
 
