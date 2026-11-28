@@ -10,6 +10,7 @@ final class ActivityNotices {
     static let quietEndKey = "maki.quietHoursEnd"
 
     private let defaults: UserDefaults
+    private let clock: @MainActor () -> Date
     private let deliver: @MainActor (String, @MainActor () -> Bool) async throws -> Bool
     private let logger = Logger(subsystem: "com.machina.notch", category: "activityNotices")
     private static let sessionKey = "maki.activityNoticesSession"
@@ -23,9 +24,11 @@ final class ActivityNotices {
 
     init(
         defaults: UserDefaults = .standard,
-        deliver: (@MainActor (String, @MainActor () -> Bool) async throws -> Bool)? = nil
+        deliver: (@MainActor (String, @MainActor () -> Bool) async throws -> Bool)? = nil,
+        clock: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.defaults = defaults
+        self.clock = clock
         self.deliver = deliver ?? { pending, canDeliver in
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
@@ -58,9 +61,10 @@ final class ActivityNotices {
     func observe(
         _ candidates: [String],
         sessionID: String,
-        now: Date = Date(),
+        now observationTime: Date? = nil,
         canInterrupt: @escaping @MainActor () -> Bool = { true }
     ) {
+        let now = observationTime ?? clock()
         if defaults.string(forKey: Self.sessionKey) != sessionID {
             sessionRevision &+= 1
             defaults.set(sessionID, forKey: Self.sessionKey)
@@ -100,16 +104,19 @@ final class ActivityNotices {
         Task { @MainActor in
             defer { submitting = false }
             let canDeliver: @MainActor () -> Bool = {
-                self.sessionRevision == revision &&
+                let checkedAt = observationTime ?? self.clock()
+                return self.sessionRevision == revision &&
                     self.defaults.string(forKey: Self.sessionKey) == sessionID &&
                     self.defaults.string(forKey: Self.pendingKey) == pending &&
-                    self.enabled && canInterrupt() && self.interruptionsAllowed(at: now)
+                    self.enabled && canInterrupt() &&
+                    checkedAt.timeIntervalSince(queuedAt) <= 86_400 &&
+                    self.interruptionsAllowed(at: checkedAt)
             }
             do {
                 guard canDeliver() else { return }
-                lastAttempt = now
+                lastAttempt = observationTime ?? clock()
                 guard try await deliver(pending, canDeliver) else { return }
-                defaults.set(now, forKey: Self.deliveredAtKey)
+                defaults.set(observationTime ?? clock(), forKey: Self.deliveredAtKey)
                 if sessionRevision == revision, defaults.string(forKey: Self.pendingKey) == pending {
                     defaults.removeObject(forKey: Self.pendingKey)
                 }

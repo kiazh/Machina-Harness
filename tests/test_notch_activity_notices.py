@@ -85,6 +85,29 @@ struct NoticeFixture {
         rotating.observe([olderWorker], sessionID: "resident", now: wake)
         for _ in 0..<50 { await Task.yield() }
         precondition(delivered.count == 3, "A visible old result appeared as new")
+
+        let boundarySuite = UUID().uuidString
+        let boundaryDefaults = UserDefaults(suiteName: boundarySuite)!
+        defer { boundaryDefaults.removePersistentDomain(forName: boundarySuite) }
+        boundaryDefaults.set(true, forKey: ActivityNotices.enabledKey)
+        var clock = Calendar.current.date(from: DateComponents(
+            year: 2026, month: 1, day: 12, hour: 21, minute: 59, second: 59
+        ))!
+        var checked = 0
+        let boundary = ActivityNotices(defaults: boundaryDefaults, deliver: { event, canDeliver in
+            checked += 1
+            if checked == 1 { clock = clock.addingTimeInterval(2) }
+            return try await delivery(event, canDeliver)
+        }, clock: { clock })
+        boundary.observe(["worker:baseline"], sessionID: "boundary")
+        boundary.observe(["worker:boundary", "worker:baseline"], sessionID: "boundary")
+        for _ in 0..<50 where checked == 0 { await Task.yield() }
+        precondition(checked == 1)
+        precondition(delivered.count == 3, "A notification escaped after quiet hours began")
+        clock = wake
+        boundary.observe(["worker:boundary", "worker:baseline"], sessionID: "boundary")
+        for _ in 0..<50 where delivered.count < 4 { await Task.yield() }
+        precondition(delivered.last == "worker:boundary")
     }
 }
 """,
@@ -98,4 +121,5 @@ struct NoticeFixture {
         text=True,
         timeout=60,
     )
-    subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
+    executed = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+    assert executed.returncode == 0, executed.stderr

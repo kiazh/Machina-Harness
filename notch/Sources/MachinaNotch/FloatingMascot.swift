@@ -156,6 +156,7 @@ final class FloatingMascotController {
         bubble = window
         window.setFrame(bubbleFrame(in: screen, height: max(112, window.frame.height)), display: true)
         window.orderFrontRegardless()
+        model.desktopConversationVisible = window.isVisible
         if focus { window.makeKey() }
     }
 
@@ -236,6 +237,7 @@ final class FloatingMascotController {
         let wasVisible = bubble?.isVisible == true
         cancelDesktopVoice()
         bubble?.orderOut(nil)
+        model.desktopConversationVisible = false
         if wasVisible && !desktopEnabled { scheduleHide(after: 2) }
     }
 

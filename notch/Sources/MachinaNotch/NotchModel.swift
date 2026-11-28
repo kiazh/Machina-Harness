@@ -75,6 +75,7 @@ final class NotchModel: ObservableObject {
     private let gateway: GatewayClient
     private let outbox: ResidentOutbox
     private let activityNotices = ActivityNotices()
+    var desktopConversationVisible = false
     private var timer: Timer?
     private var refreshing = false
     private var approvalRevision = 0
@@ -380,7 +381,8 @@ final class NotchModel: ObservableObject {
                 }
                 self.activityNotices.observe(workerNotices + projectNotices, sessionID: status.sessionId) { [weak self] in
                     guard let self else { return false }
-                    return !self.expanded && !self.listening && !self.busy
+                    return !self.expanded && !self.desktopConversationVisible
+                        && !self.listening && !self.busy
                 }
                 self.approvals = approvals
                 if self.connectionDetail != nil { self.connectionDetail = nil }
