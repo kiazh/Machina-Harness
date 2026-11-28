@@ -90,6 +90,13 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 - **THEN** it keeps two projects ranked by engagement and recency and rotates the third among the others
 - **AND** the rotation uses durable cycle history and continues after a restart
 
+#### Scenario: Maki returns to a subject through several projects
+
+- **WHEN** completed personal artifacts repeatedly involve the same topic
+- **THEN** later cycles may consider the topic a current interest and branch into related work
+- **AND** abandoned projects, failed cycles and time without meaningful work reduce or remove the interest from the current list
+- **AND** the conversation can describe that interest from the same recorded evidence
+
 #### Scenario: Maki needs more time before another cycle
 
 - **WHEN** Maki chooses a longer pause after resting or saving work

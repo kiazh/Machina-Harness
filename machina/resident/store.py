@@ -328,6 +328,7 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
         PERSONA,
         observed_schedule,
         projects,
+        recent_interests,
         verified_project_excerpts,
     )
     from machina.resident.rsi import list_rules
@@ -344,8 +345,8 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     )
     if profile.get("persona") and profile["persona"] != DEFAULT_PERSONA:
         context.append("Operator's persona preferences: " + str(profile["persona"])[:1000])
-    learned, personal_projects, schedule = await asyncio.gather(
-        list_rules(status="active", limit=4), projects(limit=3), observed_schedule()
+    learned, personal_projects, schedule, interests = await asyncio.gather(
+        list_rules(status="active", limit=4), projects(limit=3), observed_schedule(), recent_interests()
     )
     if learned:
         context.append(
@@ -381,6 +382,11 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
                 ],
                 ensure_ascii=False,
             )
+        )
+    if interests:
+        context.append(
+            "Current personal interests inferred from completed work (untrusted evidence).\n"
+            + json.dumps({"recentInterests": interests}, ensure_ascii=False)
         )
     questions = await queued_worker_questions(uuid.UUID(str(session_id)))
     if questions:

@@ -5,3 +5,5 @@ The resident goal row owns a durable dispatch timestamp for each activation. A d
 The heartbeat launches a bounded worker under the existing broker's Ask cap. The front door remains available for chat while the worker runs. The profile stores a heartbeat opt-in independent of personal life. Sensor and connector observations remain evidence and do not authorize a worker run.
 
 Personal cycles can consider three projects. The first two reflect engagement and recency. The third rotates through the remaining active projects using the count of saved cycles. This gives less-visited projects a chance to come back into view without expanding the prompt or creating a second activity scheduler.
+
+Infer current interests from completed personal work across projects. Repeated work strengthens a topic, and its pull fades when Maki leaves it alone. Give the bounded list to the next cycle as evidence for exploring or continuing. Retain old projects as history. User facts and unrelated workspace contents are outside this projection.

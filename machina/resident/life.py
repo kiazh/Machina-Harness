@@ -44,6 +44,13 @@ class Activity:
     next_check_hours: int | None = None
 
 
+@dataclass(slots=True)
+class _Interest:
+    topic: str
+    strength: float = 0
+    recent_activities: int = 0
+
+
 def workspace() -> Path:
     home = config.get("machina_home")
     return (
@@ -296,6 +303,41 @@ async def _cycle_projects() -> tuple[list[dict[str, Any]], bool]:
         return ranked[:3], can_start
     runs = await db.fetchval("SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE)
     return [*ranked[:2], alternatives[runs % len(alternatives)]], can_start
+
+
+async def recent_interests(now: datetime | None = None) -> list[dict[str, str | int]]:
+    """Project current interests from recorded personal work, with no second memory store."""
+    now = now or _clock()
+    rows = await db.fetch(
+        """
+        SELECT p.interest,r.finished_at FROM resident_life_runs r
+        JOIN resident_life_projects p ON p.id=r.project_id AND p.profile_key=r.profile_key
+        WHERE r.profile_key=$1 AND r.status='completed' AND r.artifact IS NOT NULL
+          AND p.status<>'abandoned' AND r.finished_at BETWEEN $2 AND $3
+          AND r.started_at >= $2 - make_interval(secs => $4)
+        ORDER BY r.started_at DESC,r.id LIMIT 64
+        """,
+        PROFILE,
+        now - timedelta(days=56),
+        now,
+        LEASE_SECONDS,
+    )
+    interests: dict[str, _Interest] = {}
+    for row in rows:
+        topic = _optional_note(row["interest"])[:80]
+        if not topic:
+            continue
+        interest = interests.setdefault(topic.casefold(), _Interest(topic))
+        age = (now - row["finished_at"]).total_seconds()
+        # Two weeks without another experience halves an activity's influence.
+        interest.strength += 2 ** (-age / (14 * 86_400))
+        interest.recent_activities += 1
+    ranked = sorted(interests.values(), key=lambda interest: -interest.strength)
+    return [
+        {"topic": interest.topic, "recentActivities": interest.recent_activities}
+        for interest in ranked[:3]
+        if interest.strength >= 0.25
+    ]
 
 
 async def _at_project_capacity(conn: Any) -> bool:
@@ -655,7 +697,11 @@ def _input_bound(messages: list[dict[str, str]]) -> int:
 
 
 def _messages(
-    projects: list[dict[str, Any]], verified_work: dict[str, str], *, can_start: bool
+    projects: list[dict[str, Any]],
+    verified_work: dict[str, str],
+    *,
+    can_start: bool,
+    interests: list[dict[str, str | int]] | None = None,
 ) -> list[dict[str, str]]:
     from machina.core.transcript import truncate_utf8
 
@@ -674,6 +720,10 @@ def _messages(
         }
         for row in projects
     ]
+    themes = [dict(interest) for interest in interests or ()]
+    projection = {"earlierProjects": evidence}
+    if themes:
+        projection["recentInterests"] = themes
     start_rule = (
         'To start, return {"action":"start","title":"…","interest":"…","text":"…"}. '
         "Title and interest are short labels, each on one line, at most 80 characters. "
@@ -702,6 +752,8 @@ def _messages(
             "You have zero network, shell, or external tool access in this cycle. "
             "Favor continuity when earlier work suggests a promising question. If there are "
             "no projects yet, try one small idea that would be interesting to revisit. "
+            "Recent interests come from completed personal work. A related idea can build on "
+            "what you practiced, especially after finishing a project. "
             "Try something unfamiliar occasionally when recent work has stalled.",
         },
         {"role": "user", "content": ""},
@@ -715,7 +767,9 @@ def _messages(
                     row[field] = truncate_utf8(row[field], limit)[0]
                 for field in ("nextQuestion", "lastReflection"):
                     row[field] = truncate_utf8(row[field], limit // 2)[0]
-        messages[1]["content"] = json.dumps({"earlierProjects": evidence}, ensure_ascii=False)
+            for theme in themes:
+                theme["topic"] = truncate_utf8(str(theme["topic"]), limit)[0]
+        messages[1]["content"] = json.dumps(projection, ensure_ascii=False)
         if _input_bound(messages) <= INPUT_BOUND:
             return messages
     raise ValueError("personal activity exceeds prompt budget")
@@ -1055,9 +1109,9 @@ async def cycle(
     provider_name, model = resolve_provider_model(
         session, default_provider=default_provider, default_model=default_model
     )
-    displayed, can_start = await _cycle_projects()
+    (displayed, can_start), interests = await asyncio.gather(_cycle_projects(), recent_interests(now))
     verified_work = await asyncio.to_thread(verified_project_excerpts, displayed)
-    messages = _messages(displayed, verified_work, can_start=can_start)
+    messages = _messages(displayed, verified_work, can_start=can_start, interests=interests)
     quote = _quote(provider_name, model or "", _input_bound(messages))
     if quote is None:
         log_event(

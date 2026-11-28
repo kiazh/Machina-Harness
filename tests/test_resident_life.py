@@ -466,6 +466,55 @@ async def test_companion_context_distinguishes_rest_from_completed_personal_work
 
 
 @pytest.mark.asyncio
+async def test_personal_interests_strengthen_from_actual_work_and_fade_with_time(living_resident):
+    database, session, replies, calls = living_resident
+    now = life._clock()
+
+    async def record(topic, days_ago, *, outcome="completed", project_status="finished"):
+        project = await database.fetchval(
+            """INSERT INTO resident_life_projects (id,profile_key,title,interest,status)
+               VALUES (gen_random_uuid(),'default',$1,$1,$2) RETURNING id""",
+            topic,
+            project_status,
+        )
+        happened = now - timedelta(days=days_ago)
+        await database.execute(
+            """INSERT INTO resident_life_runs
+                   (id,profile_key,project_id,status,budget_day,reserved_tokens,
+                    reserved_cost_micros,reserved_bytes,artifact,started_at,expires_at,finished_at)
+               VALUES (gen_random_uuid(),'default',$1,$2,($3::timestamptz AT TIME ZONE 'UTC')::date,
+                       0,0,1,$1::uuid::text || '.md',$3,$3,$3)""",
+            project,
+            outcome,
+            happened,
+        )
+
+    await record("Optics", 0.5)
+    await record("Geometry", 1)
+    await record("geometry", 4)
+    await record("Geometry", 10)
+    await record("Old maps", 42)
+    await record("Weather", 1, outcome="failed")
+    await record("Music", 1, project_status="abandoned")
+    expected = [
+        {"topic": "Geometry", "recentActivities": 3},
+        {"topic": "Optics", "recentActivities": 1},
+    ]
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    prompt = json.loads(calls[0][0][1]["content"])
+    assert prompt["recentInterests"] == expected
+    assert prompt["earlierProjects"] == []
+
+    context = await store.resident_context_block(str(session.id))
+    interest_line = next(
+        line for line in context.splitlines() if line.startswith('{"recentInterests":')
+    )
+    assert json.loads(interest_line)["recentInterests"] == expected
+    assert await life.recent_interests(now + timedelta(days=60)) == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("grant_failure", ["wrong_workspace", "expired", "used"])
 async def test_personal_activity_status_matches_enforced_grant(living_resident, grant_failure):
     database, _, _, calls = living_resident
