@@ -715,6 +715,17 @@ struct NotchView: View {
                     }
                 }
             }
+            if model.status?.life != nil {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Independent activity")
+                        Text(model.independentLabel).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(model.independentActionLabel) { model.toggleIndependentActivity() }
+                        .disabled(!model.canToggleIndependentActivity)
+                }
+            }
             notificationSettings
             ResidentAccessView(grants: model.status?.grants ?? [], revoke: model.revokeGrant)
         }

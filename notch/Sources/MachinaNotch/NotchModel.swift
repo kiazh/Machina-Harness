@@ -206,6 +206,58 @@ final class NotchModel: ObservableObject {
         return revoked
     }
 
+    var independentPaused: Bool {
+        connection != "live" || status?.profile.paused == true
+            || status?.life?.enabled != true || status?.life?.authorized != true
+    }
+
+    var independentLabel: String {
+        if connection != "live" { return "Offline" }
+        if status?.profile.paused == true { return "Paused" }
+        guard let life = status?.life else { return "Unavailable" }
+        if !life.enabled { return "Off" }
+        if life.authorized != true { return "Access needs review" }
+        return life.state == "working" ? "Exploring" : "Resting"
+    }
+
+    var independentActionLabel: String {
+        if status?.life?.enabled == true && status?.life?.authorized == false {
+            return "Restore personal access"
+        }
+        return independentPaused ? "Enable independent activity" : "Pause independent activity"
+    }
+
+    @Published private(set) var changingIndependentActivity = false
+    private var lifeRevision = 0
+
+    var canToggleIndependentActivity: Bool {
+        connection == "live" && status?.life != nil && status?.profile.paused != true
+            && !changingIndependentActivity
+    }
+
+    func toggleIndependentActivity() {
+        guard canToggleIndependentActivity, let sessionID = status?.sessionId else { return }
+        let enable = independentPaused
+        changingIndependentActivity = true
+        Task { @MainActor in
+            defer { changingIndependentActivity = false }
+            do {
+                let life = try await gateway.setPersonalActivity(enable)
+                guard status?.sessionId == sessionID else { return }
+                lifeRevision += 1
+                self.status?.life = life
+                if life.enabled && life.authorized == false {
+                    recordActivity(.system, "Independent activity access still needs review")
+                } else {
+                    recordActivity(.system, life.enabled ? "Independent activity enabled" : "Independent activity paused")
+                }
+                self.refresh()
+            } catch {
+                recordActivity(.system, "Independent activity change failed · \(error.localizedDescription)")
+            }
+        }
+    }
+
     var commitmentRunning: Bool {
         busy || activeBatch?.status == "running"
             || (status?.turnRunning == true && status?.life?.state != "working")
@@ -220,6 +272,7 @@ final class NotchModel: ObservableObject {
         guard !refreshing else { return }
         refreshing = true
         let revision = approvalRevision
+        let lifeRevision = self.lifeRevision
         let questionRevision = self.questionRevision
         Task { @MainActor in
             defer { refreshing = false }
@@ -248,6 +301,7 @@ final class NotchModel: ObservableObject {
                 let freshIDs = Set(approvals.map(\.request_id)).subtracting(previousIDs)
                 let wasFirstLoad = !self.hasLoadedApprovals
 
+                if sameSession && lifeRevision != self.lifeRevision { status.life = self.status?.life }
                 if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
                 let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status

@@ -516,6 +516,14 @@ struct GatewayClient {
         guard receipt.accepted else { throw GatewayError.rpc("Desktop receipt was not accepted.") }
     }
 
+    func setPersonalActivity(_ enabled: Bool) async throws -> ResidentLife {
+        struct Payload: Decodable { let life: ResidentLife }
+        let payload: Payload = try await call("resident.profile.set", params: [
+            "personalLife": ["enabled": enabled]
+        ])
+        return payload.life
+    }
+
     func pendingDesktopActions() async throws -> [DesktopPressRequest] {
         struct Payload: Decodable { let actions: [DesktopPressRequest] }
         let result: Payload = try await call("resident.desktop.pending")
