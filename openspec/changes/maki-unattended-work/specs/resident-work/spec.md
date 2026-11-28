@@ -65,6 +65,12 @@ A later personal cycle SHALL read a bounded excerpt of the previous artifact aft
 - **THEN** it keeps two projects ranked by engagement and recency and rotates the third among the others
 - **AND** the rotation uses durable cycle history and continues after a restart
 
+#### Scenario: Maki needs more time before another cycle
+
+- **WHEN** Maki chooses a longer pause after resting or saving work
+- **THEN** the runtime saves the next eligible time within the configured schedule
+- **AND** a proposed pause never makes autonomous activity more frequent
+
 #### Scenario: Maki saves project source
 
 - **WHEN** a personal cycle proposes a Markdown note, small program, structured data, web page or vector drawing

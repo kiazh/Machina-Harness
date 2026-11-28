@@ -171,6 +171,37 @@ async def test_short_personal_proposals_disable_thinking_only_when_supported(
 
 
 @pytest.mark.asyncio
+async def test_personal_cycle_can_delay_its_next_check_without_increasing_frequency(
+    living_resident, monkeypatch
+):
+    _, session, replies, calls = living_resident
+    started = life._clock()
+    now = started
+    monkeypatch.setattr(life, "_clock", lambda: now)
+    replies.append({"action": "rest", "nextCheckHours": 16})
+    assert await life.cycle(session)
+    assert (await life.status())["nextAt"] == started + timedelta(hours=16)
+    now += timedelta(hours=12)
+    assert not await life.cycle(session)
+    assert len(calls) == 1
+
+    # A later proposal cannot shorten the usual interval.
+    now += timedelta(days=1)
+    replies.append(
+        {
+            "action": "start",
+            "title": "A sketch",
+            "interest": "Patterns",
+            "text": "A small completed drawing",
+            "nextCheckHours": 1,
+        }
+    )
+    assert await life.cycle(session)
+    state = await life.status()
+    assert state["nextAt"] == now + timedelta(seconds=state["intervalSeconds"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("review", [False, True])
 async def test_personal_episode_shares_the_work_commit(living_resident, monkeypatch, review):
     from machina.memory.approval import memory_approval_gate
