@@ -152,8 +152,10 @@ async def test_maki_mail_worker_finds_and_archives_one_message(
 
         # The separately scoped worker handles the action authority.
         action_worker = await disposable_postgres.fetchval(
-            "INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids) "
-            "VALUES ('harness',$1,ARRAY[$1::uuid]) RETURNING id",
+            "INSERT INTO sessions (agent_id,parent_session_id,ancestor_session_ids,"
+            "claim_owner,claim_kind,claim_expires_at) "
+            "VALUES ('harness',$1,ARRAY[$1::uuid],'fixture','turn',"
+            "now()+interval '1 minute') RETURNING id",
             root,
         )
         await disposable_postgres.execute(

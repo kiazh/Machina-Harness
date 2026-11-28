@@ -455,8 +455,9 @@ final class NotchModel: ObservableObject {
 
     // MARK: - Approvals
 
-    func resolve(_ approval: ResidentApproval, verdict: String) {
+    func resolve(_ approval: ResidentApproval, verdict: String, rememberConnector: Bool = false) {
         guard verdict != "approved" || approval.canApprove else { return }
+        guard !rememberConnector || (verdict == "approved" && approval.can_remember_connector == true) else { return }
         if verdict == "approved", let permission = approval.missingDesktopPermission {
             permission.request()
             return
@@ -466,7 +467,8 @@ final class NotchModel: ObservableObject {
                 try await gateway.resolve(
                     requestId: approval.request_id,
                     sessionId: approval.session_id,
-                    verdict: verdict
+                    verdict: verdict,
+                    connectorDigest: rememberConnector ? approval.digest : nil
                 )
                 approvals.removeAll { $0.id == approval.id }
                 knownApprovalIDs.remove(approval.request_id)
@@ -482,7 +484,11 @@ final class NotchModel: ObservableObject {
                     await deliverApprovedDesktopSequence(approval.id)
                 }
             } catch {
-                connection = "offline"
+                showBanner(NotchBanner(
+                    style: .attention,
+                    title: "Approval wasn’t saved",
+                    message: "Review the request and try again."
+                ))
             }
         }
     }

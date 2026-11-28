@@ -57,9 +57,13 @@ text is sent with the current Maki turn. **Look at screen** includes an image
 when layout or visual details matter. Both actions use macOS Screen Recording
 permission.
 
-For a repeatable connector action, copy the exact target from the approval
-or from the tool's description. A grant can cover that connector and
-account for new workers owned by its specified session. For example, use
+For an eligible connector request, choose **Allow 3 times for 1h** in the
+notch to allow the reviewed action and two more calls to the same tool on
+the same account. Use **Allow once** for a single action. Revoke the
+remaining uses under **Granted access** in notch settings.
+
+The terminal can create a grant with its own duration and limit. Copy the
+exact target from the approval or from the tool's description. For example, use
 `/agent grant 60 tool.mcp_call --sessions <session-id> --targets <connector-target> --workers --max 3`.
 A changed connector or reauthorized account needs a new target.
 

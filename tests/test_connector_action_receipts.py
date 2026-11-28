@@ -228,3 +228,102 @@ async def test_claimed_connector_approval_respects_resident_revocation(
         assert await permissions.live_execution_claim(request.request_id, request)
     await resident.revoke_grant(str(grant["id"]))
     assert not await permissions.live_execution_claim(request.request_id, request)
+
+
+@pytest.mark.asyncio
+async def test_review_can_add_one_exact_connector_grant(disposable_postgres, monkeypatch):
+    from machina.connectors.execution import action_scope_target
+    from machina.permissions import store as permissions
+    from machina.permissions.policy import build_request
+    from machina.resident import store as resident
+
+    database = disposable_postgres
+    monkeypatch.setattr("machina.db.connection.db", database)
+    monkeypatch.setattr(resident, "db", database)
+    parent = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    worker = await database.fetchval(
+        """INSERT INTO sessions (agent_id,parent_session_id)
+           VALUES ('harness',$1) RETURNING id""",
+        parent,
+    )
+    await database.execute("INSERT INTO resident_profile (session_id) VALUES ($1)", parent)
+    await database.execute(
+        """INSERT INTO agent_messages (session_id,child_session_id,from_agent,to_agent,status,task)
+           VALUES ($1,$2,'harness','harness','waiting_approval','Archive a fixture message')""",
+        parent,
+        worker,
+    )
+    tool = "mail__archive"
+    target = action_scope_target({"id": "mail", "oauth": {"grantId": "a"}}, tool)
+
+    async def request_for(target, content):
+        request = build_request(
+            operation="tool.mcp_call",
+            tool="mcp_call",
+            network=[target],
+            content=content,
+            agent_id="harness",
+            session_id=str(worker),
+        )
+        await permissions.create_approval(request, "tui")
+        return request
+
+    request = await request_for(target, "Archive fixture message A")
+    listed = await resident.family_pending_approvals(str(parent))
+    assert listed[0]["request_id"] == request.request_id
+    assert listed[0]["can_remember_connector"] is True
+
+    async def approve(digest):
+        return await resident.resolve_connector_with_grant(
+            request.request_id, session_id=str(worker), expected_digest=digest
+        )
+
+    with pytest.raises(resident.ResidentError, match="changed"):
+        await approve("stale")
+    assert not await resident.list_grants()
+
+    async with database.acquire() as connection, connection.transaction():
+        await connection.execute("SELECT 1 FROM resident_profile FOR UPDATE")
+        with pytest.raises(resident.ResidentError, match="changing state"):
+            await asyncio.wait_for(approve(request.digest), 2)
+    assert not await resident.list_grants()
+
+    first, second = await asyncio.gather(approve(request.digest), approve(request.digest))
+    decision, grant = first or second
+    assert first is None or second is None
+    assert decision["status"] == "approved"
+    assert grant["scope"]["targets"] == [target]
+    assert grant["scope"]["sessions"] == [str(parent)]
+    assert grant["actions_used"] == 1
+    assert grant["max_actions"] == 3
+    assert len(await resident.list_grants()) == 1
+
+    await database.execute(
+        "UPDATE agent_messages SET status='running' WHERE child_session_id=$1", worker
+    )
+    await database.execute(
+        "UPDATE sessions SET claim_owner='fixture', claim_kind='turn', "
+        "claim_expires_at=now()+interval '1 minute' WHERE id=$1",
+        worker,
+    )
+    other = action_scope_target({"id": "mail", "oauth": {"grantId": "b"}}, tool)
+    assert not await resident.approve_worker_connector(await request_for(other, "Other account"))
+    for number in range(2):
+        followup = await request_for(target, f"Same account {number}")
+        assert await resident.approve_worker_connector(followup) == followup.request_id
+    assert not await resident.approve_worker_connector(await request_for(target, "Limit reached"))
+
+    assert await permissions.claim_execution(
+        request.request_id, digest=request.digest, session_id=str(worker), agent_id="harness"
+    )
+    assert await permissions.live_execution_claim(request.request_id, request)
+    assert await resident.revoke_grant(grant["id"])
+    assert not await permissions.live_execution_claim(request.request_id, request)
+
+    await database.execute("UPDATE sessions SET claim_expires_at=now() WHERE id=$1", worker)
+    inactive = await request_for(target, "Expired worker")
+    with pytest.raises(resident.ResidentError, match="no longer active"):
+        await resident.resolve_connector_with_grant(
+            inactive.request_id, session_id=str(worker), expected_digest=inactive.digest
+        )
+    assert len(await resident.list_grants(active_only=False)) == 1

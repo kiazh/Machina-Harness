@@ -362,15 +362,15 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     /// Only resolves after the panel is expanded and key. If a click on an
     /// approval button is what granted key status, the decision is deferred by
     /// one runloop turn so it still runs against a key panel.
-    func resolveApproval(_ approval: ResidentApproval, verdict: String) {
+    func resolveApproval(_ approval: ResidentApproval, verdict: String, rememberConnector: Bool = false) {
         guard model.expanded else { return }
         if panel.isKeyWindow {
-            model.resolve(approval, verdict: verdict)
+            model.resolve(approval, verdict: verdict, rememberConnector: rememberConnector)
         } else {
             activate()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.model.expanded, self.panel.isKeyWindow else { return }
-                self.model.resolve(approval, verdict: verdict)
+                self.model.resolve(approval, verdict: verdict, rememberConnector: rememberConnector)
             }
         }
     }

@@ -682,8 +682,8 @@ async def approval_grant_covers(
 
 
 async def family_pending_approvals(session_id: str) -> list[dict[str, Any]]:
-    rows = await db.fetch(
-        """SELECT DISTINCT s.id::text AS id
+    workers = await db.fetch(
+        """SELECT DISTINCT s.id::text AS id, s.parent_session_id=$1 AS direct
            FROM sessions s JOIN agent_messages m ON m.child_session_id = s.id
            JOIN permission_approvals p ON p.session_id = s.id
            WHERE (s.parent_session_id = $1 OR $1 = ANY(s.ancestor_session_ids))
@@ -693,9 +693,45 @@ async def family_pending_approvals(session_id: str) -> list[dict[str, Any]]:
     )
     listings = await asyncio.gather(
         pending_approvals(session_id=session_id),
-        *(pending_approvals(session_id=row["id"]) for row in rows),
+        *(pending_approvals(session_id=row["id"]) for row in workers),
     )
-    return [row for listing in listings for row in listing]
+    return listings[0] + [
+        {
+            **approval,
+            "can_remember_connector": worker["direct"]
+            and approval["operation"] == "tool.mcp_call"
+            and bool(_CONNECTOR_ACTION_TARGET.fullmatch(approval["target"] or "")),
+        }
+        for worker, listing in zip(workers, listings[1:], strict=True)
+        for approval in listing
+    ]
+
+
+async def _lock_connector_owner(
+    conn: asyncpg.Connection, worker_id: str, *, allow_waiting: bool = False
+) -> str:
+    # Stop locks the profile before fencing approvals. We already hold the
+    # approval row, so yield to a concurrent stop instead of waiting on it.
+    try:
+        owner = await conn.fetchval(
+            """SELECT p.session_id::text
+               FROM resident_profile p JOIN sessions s ON s.parent_session_id = p.session_id
+               WHERE p.profile_key=$1 AND NOT p.paused AND s.id=$2 AND NOT s.is_fork
+                 AND EXISTS (SELECT 1 FROM agent_messages m
+                             WHERE m.session_id=p.session_id AND m.child_session_id=s.id
+                               AND ((s.claim_kind='turn' AND s.claim_owner IS NOT NULL
+                                     AND s.claim_expires_at > clock_timestamp())
+                                    OR ($3 AND m.status='waiting_approval')))
+               FOR SHARE OF p,s NOWAIT""",
+            DEFAULT_PROFILE_KEY,
+            uuid.UUID(worker_id),
+            allow_waiting,
+        )
+    except asyncpg.LockNotAvailableError:
+        raise ResidentError("Maki's worker is changing state. Try again in a moment.") from None
+    if owner is None:
+        raise ResidentError("This worker is no longer active.")
+    return owner
 
 
 async def resolve_approval(
@@ -729,11 +765,7 @@ async def resolve_approval(
             ):
                 raise ResidentError("approval changed; inspect it again")
             if require_live_worker:
-                owner = await get_profile(lock_with=conn)
-                if owner is None or owner["paused"] or not await is_owned_worker(
-                    owner["session_id"], session_id, connection=conn
-                ):
-                    raise ResidentError("the resident worker is no longer authorized")
+                await _lock_connector_owner(conn, session_id)
             locked = await conn.fetchrow(
                 "SELECT * FROM resident_grants WHERE id = $1 FOR UPDATE", uuid.UUID(grant_id)
             )
@@ -749,8 +781,12 @@ async def resolve_approval(
             ):
                 raise ResidentError("the grant expired; inspect it again")
             await log_action(
-                "approval.resolve", grant_id=grant_id, session_id=session_id,
-                approval_id=request_id, target=record.get("target") or "", verdict=verdict,
+                "approval.resolve",
+                grant_id=grant_id,
+                session_id=session_id,
+                approval_id=request_id,
+                target=record.get("target") or "",
+                verdict=verdict,
                 detail={
                     "operation": current["operation"],
                     "agent_id": current["agent_id"],
@@ -761,7 +797,10 @@ async def resolve_approval(
             )
 
         return await permissions.resolve_decision(
-            request_id, verdict, principal=f"resident:{grant_id}", authorize=authorize,
+            request_id,
+            verdict,
+            principal=f"resident:{grant_id}",
+            authorize=authorize,
         )
 
     resolved = await permissions.resolve_decision(request_id, verdict, principal="tui")
@@ -780,6 +819,62 @@ async def resolve_approval(
         },
     )
     return resolved
+
+
+async def resolve_connector_with_grant(
+    request_id: str, *, session_id: str, expected_digest: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Approve the reviewed action and grant two more uses of its exact connector scope."""
+    from machina.permissions import store as permissions
+
+    grant: dict[str, Any] = {}
+
+    async def authorize(conn: asyncpg.Connection, current: dict) -> None:
+        if str(current["session_id"]) != session_id or current["digest"] != expected_digest:
+            raise ResidentError("This request has changed. Review it again before approving.")
+        target = current["target"] or ""
+        if current["operation"] != "tool.mcp_call" or not _CONNECTOR_ACTION_TARGET.fullmatch(target):
+            raise ResidentError("Only an exact connector action can be approved for repeated use.")
+        owner = await _lock_connector_owner(conn, session_id, allow_waiting=True)
+        grant.update(
+            await create_grant(
+                operations=["tool.mcp_call"],
+                sessions=[owner],
+                targets=[target],
+                include_workers=True,
+                hours=1,
+                max_actions=3,
+                reason="Approved in Maki's connector review",
+                connection=conn,
+            )
+        )
+        if not await approval_grant_covers(grant, current, explicit=True, connection=conn):
+            raise ResidentError("This request falls outside the connector scope shown.")
+        await conn.execute(
+            "UPDATE resident_grants SET actions_used=1 WHERE id=$1", uuid.UUID(grant["id"])
+        )
+        grant["actions_used"] = 1
+        await log_action(
+            "approval.resolve",
+            grant_id=grant["id"],
+            session_id=session_id,
+            approval_id=request_id,
+            target=target,
+            verdict="approved",
+            detail={
+                "operation": current["operation"],
+                "authority": "operator_connector_scope",
+                "worker_gate": True,
+            },
+            connection=conn,
+        )
+
+    resolved = await permissions.resolve_decision(
+        request_id, "approved", principal="tui", authorize=authorize
+    )
+    if resolved is None:
+        return None
+    return {**resolved, "session_id": session_id}, grant
 
 
 async def approve_worker_connector(req: Any) -> str | None:

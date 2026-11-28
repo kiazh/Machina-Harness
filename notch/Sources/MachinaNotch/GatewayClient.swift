@@ -78,6 +78,7 @@ struct ResidentApproval: Decodable, Identifiable {
     let digest: String
     let status: String
     let created_at: String?
+    var can_remember_connector: Bool? = nil
 
     // Rich review data is present on `approvals.list` and on
     // `needs_approval` event cards. Both camelCase (events) and snake_case
@@ -397,8 +398,21 @@ struct GatewayClient {
     }
 
     private func notchToken() -> String? {
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".machina/notch.token")
+        let environment = ProcessInfo.processInfo.environment
+        func setting(_ key: String) -> String? {
+            let value = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return value.isEmpty ? nil : value
+        }
+        if let token = setting("MACHINA_NOTCH_TOKEN") { return token }
+        let path: URL
+        if let override = setting("MACHINA_NOTCH_TOKEN_FILE") {
+            path = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+        } else {
+            let home = setting("MACHINA_HOME").map {
+                URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true)
+            } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".machina")
+            path = home.appendingPathComponent("notch.token")
+        }
         guard let value = try? String(contentsOf: path, encoding: .utf8) else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -507,11 +521,13 @@ struct GatewayClient {
         return payload.approvals
     }
 
-    func resolve(requestId: String, sessionId: String, verdict: String) async throws {
-        let _: EmptyResult = try await call(
-            "resident.approval.resolve",
-            params: ["requestId": requestId, "sessionId": sessionId, "verdict": verdict]
-        )
+    func resolve(requestId: String, sessionId: String, verdict: String, connectorDigest: String? = nil) async throws {
+        var params: [String: Any] = ["requestId": requestId, "sessionId": sessionId, "verdict": verdict]
+        if let connectorDigest {
+            params["rememberConnector"] = true
+            params["expectedDigest"] = connectorDigest
+        }
+        let _: EmptyResult = try await call("resident.approval.resolve", params: params)
     }
 
     func prompt(

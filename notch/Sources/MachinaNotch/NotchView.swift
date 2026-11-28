@@ -1948,6 +1948,13 @@ private struct ApprovalCard: View {
 
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
+                if approval.can_remember_connector == true {
+                    Button("Allow 3 times for 1h") {
+                        controller.resolveApproval(approval, verdict: "approved", rememberConnector: true)
+                    }
+                    .buttonStyle(PillButton(tint: .white.opacity(0.1)))
+                    .help("Allow this action and two more uses of the same connector tool and account.")
+                }
                 if primary {
                     Button {
                         controller.resolveApproval(approval, verdict: "denied")
@@ -1971,7 +1978,7 @@ private struct ApprovalCard: View {
                     Button {
                         controller.resolveApproval(approval, verdict: "approved")
                     } label: {
-                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow", key: "Y")
+                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow once", key: "Y")
                     }
                     .buttonStyle(GradientPill(palette: amberPalette))
                     .keyboardShortcut("y", modifiers: .command)
@@ -1981,7 +1988,7 @@ private struct ApprovalCard: View {
                     Button {
                         controller.resolveApproval(approval, verdict: "approved")
                     } label: {
-                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow", key: nil)
+                        ShortcutLabel(title: permission.map { "Enable \($0.label)" } ?? "Allow once", key: nil)
                     }
                     .buttonStyle(GradientPill(palette: amberPalette))
                     .disabled(!approval.canApprove)

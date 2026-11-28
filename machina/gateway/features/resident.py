@@ -438,19 +438,36 @@ async def resident_approval_resolve(gw: Gateway, params: dict[str, Any]) -> dict
     verdict = _str(params, "verdict", max_len=16).lower()
     session_id = _str(params, "sessionId", max_len=64)
     grant_id = _str(params, "grantId", required=False, max_len=64) or None
+    remember_connector = params.get("rememberConnector", False)
+    if type(remember_connector) is not bool:
+        raise RpcError(INVALID_PARAMS, "rememberConnector must be a boolean")
+    result: dict[str, Any] = {"approval": {"requestId": request_id, "status": verdict}}
     try:
-        resolved = await resident_runtime.resolve_approval(
-            request_id,
-            verdict,
-            session_id=session_id,
-            grant_id=grant_id,
-        )
+        if remember_connector:
+            if verdict != "approved" or grant_id is not None:
+                raise RpcError(INVALID_PARAMS, "repeated use requires a new approval")
+            decision = await resident_store.resolve_connector_with_grant(
+                request_id,
+                session_id=session_id,
+                expected_digest=_str(params, "expectedDigest", max_len=128),
+            )
+            resolved = None
+            if decision is not None:
+                resolved, grant = decision
+                result["grant"] = resident_store.grant_view(grant)
+        else:
+            resolved = await resident_runtime.resolve_approval(
+                request_id,
+                verdict,
+                session_id=session_id,
+                grant_id=grant_id,
+            )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
     if resolved is None:
         raise RpcError(INVALID_PARAMS, "approval already consumed or not permitted")
     _wake_awaiting_turn(gw, request_id, verdict, resolved)
-    return {"approval": {"requestId": request_id, "status": verdict}}
+    return result
 
 
 def _wake_awaiting_turn(
