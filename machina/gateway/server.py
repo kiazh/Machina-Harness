@@ -1021,6 +1021,7 @@ class Gateway:
         *,
         resident_receipt: bool = False,
         client_request_id: uuid.UUID | None = None,
+        admit_project: Callable[[uuid.UUID, str, str], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         self.require_db()
         session = await self.get_session(params)
@@ -1067,6 +1068,8 @@ class Gateway:
         if isinstance(getattr(session, "state", None), dict):
             harness_platform = str(session.state.get("harness_platform") or "").strip()
         if harness_platform:
+            if admit_project is not None:
+                raise RpcError(INVALID_PARAMS, "This project needs a native Harness session.")
             if client_request_id is not None:
                 raise RpcError(INVALID_PARAMS, "This request needs a native resident session.")
             key = str(session.id)
@@ -1125,6 +1128,15 @@ class Gateway:
 
             await _end(session.id, token)
             raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
+        if admit_project is not None:
+            from machina.core.background_tasks import await_joined
+            from machina.core.turns import end_turn
+
+            try:
+                await admit_project(session.id, token, turn_id)
+            except BaseException:
+                await await_joined(end_turn(session.id, token))
+                raise
         steering_id = params.get("steeringId")
         if steering_id is not None:
             inbox = self._steering.get(key)

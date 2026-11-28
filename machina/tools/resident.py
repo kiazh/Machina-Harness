@@ -44,7 +44,7 @@ async def _project(session_id: str):
         or session.agent_id != "harness"
     ):
         raise ToolError("That Harness project is unavailable")
-    return gateway, session
+    return gateway, session, own_session
 
 
 async def _spend_project_grant(session_id: str, operation: str) -> None:
@@ -75,7 +75,7 @@ async def resident_project_inspect(session_id: str) -> str:
     from machina.core.turns import turn_active
     from machina.memory.redaction import redact_value
 
-    _, session = await _project(session_id)
+    _, session, _ = await _project(session_id)
     session_id = str(session.id)
     await _spend_project_grant(session_id, "harness.project.inspect")
     chunks = await context_manager.get_recent_context(session.id, limit=12)
@@ -118,33 +118,38 @@ async def resident_project_inspect(session_id: str) -> str:
 )
 async def resident_project_direct(session_id: str, text: str) -> str:
     from machina.core.turns import turn_active
-    from machina.gateway.errors import RpcError
+    from machina.gateway.errors import TURN_IN_PROGRESS, RpcError
+    from machina.resident import project_guidance, project_handoffs
 
     if not isinstance(text, str) or not text.strip() or len(text) > 20_000:
         raise ToolError("Project guidance must contain 1–20000 characters")
-    gateway, session = await _project(session_id)
-    session_id = str(session.id)
-    params = {"sessionId": session_id, "text": text}
-    if gateway.turn_running(session.id) or await turn_active(session.id):
-        from machina.resident.project_guidance import enqueue
+    gateway, session, own_session = await _project(session_id)
+    params = {"sessionId": str(session.id), "text": text}
+    resident_session = uuid.UUID(own_session)
+    binding = project_handoffs.active_handoff.get()
 
-        _, own_session = await _resident_session()
-        try:
-            receipt = await enqueue(uuid.UUID(own_session), session.id, text)
-        except store.ResidentError as error:
-            raise ToolError(str(error)) from None
-        return f"Guidance queued for the running project. Receipt {receipt}."
-    await _spend_project_grant(session_id, "harness.project.submit")
+    async def admit(project: uuid.UUID, token: str, turn_id: str) -> None:
+        if project != session.id:
+            raise store.ResidentError("The Harness project changed.")
+        await project_guidance.admit_prompt(resident_session, project, token, turn_id, binding)
+
     try:
-        # The granted target is a separate root turn. The gateway loads its
-        # persisted authority. Maki's tool caps, approvals, and transient
-        # evidence belong to the coordinator turn that requested it.
-        result = await asyncio.create_task(gateway._prompt_submit(params), context=Context())
-    except RpcError:
-        raise ToolError(
-            "The Harness could not accept this turn. Inspect the project again."
-        ) from None
-    return f"Next project turn accepted. Turn {result['turnId']}."
+        if not (gateway.turn_running(session.id) or await turn_active(session.id)):
+            try:
+                # The separate project turn loads its own authority and context.
+                result = await asyncio.create_task(
+                    gateway._prompt_submit(params, admit_project=admit), context=Context()
+                )
+                return f"Next project turn accepted. Turn {result['turnId']}."
+            except RpcError as error:
+                if error.code != TURN_IN_PROGRESS:
+                    raise ToolError(
+                        "The Harness could not accept this turn. Inspect the project again."
+                    ) from None
+        receipt = await project_guidance.enqueue(resident_session, session.id, text, binding=binding)
+        return f"Guidance queued for the running project. Receipt {receipt}."
+    except store.ResidentError as error:
+        raise ToolError(str(error)) from None
 
 
 @registry.register(

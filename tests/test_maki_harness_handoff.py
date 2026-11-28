@@ -58,6 +58,140 @@ async def test_maki_handoff_uses_the_existing_owned_harness_session(
 
 
 @pytest.mark.asyncio
+async def test_maki_project_dispatch_yields_to_an_operator_who_claims_the_turn_first(
+    disposable_postgres, monkeypatch
+):
+    import importlib
+
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.core.turns import end_turn
+    from machina.gateway.server import Gateway
+
+    for module in ("machina.db.connection", "machina.core.session", "machina.gateway.server"):
+        monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    maki, target = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(maki))
+    submit_grant = await store.create_grant(
+        operations=["harness.project.submit"], sessions=[str(target)], max_actions=1
+    )
+    steer_grant = await store.create_grant(
+        operations=["harness.project.steer"], sessions=[str(target)], max_actions=1
+    )
+
+    acquire_claim = TurnLifecycle.acquire_claim
+    operator_claim = None
+
+    async def competing_claim(session_id, *, turn_id):
+        nonlocal operator_claim
+        assert session_id == target
+        operator_claim = await acquire_claim(session_id, turn_id="operator")
+        return await acquire_claim(session_id, turn_id=turn_id)
+
+    monkeypatch.setattr(TurnLifecycle, "acquire_claim", staticmethod(competing_claim))
+    gateway = Gateway(lambda _: None, owns_db=False)
+    gateway.db_ready = True
+    turn = agents.current_session_id.set(maki)
+    gateway_token = runtime.turn_gateway.set(gateway)
+    try:
+        reply = await resident.resident_project_direct(str(target), "Continue with testing")
+        assert "Guidance queued" in reply
+        queued = await disposable_postgres.fetchrow(
+            "SELECT turn_owner,guidance FROM resident_project_guidance WHERE session_id=$1", target
+        )
+        assert queued["turn_owner"] == operator_claim
+        assert queued["guidance"] == "Continue with testing"
+        assert (await store.get_grant(submit_grant["id"]))["actions_used"] == 0
+        assert (await store.get_grant(steer_grant["id"]))["actions_used"] == 1
+    finally:
+        if operator_claim:
+            await end_turn(target, operator_claim)
+        runtime.turn_gateway.reset(gateway_token)
+        agents.current_session_id.reset(turn)
+        await gateway.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoke_before_admission", [False, True])
+async def test_maki_project_submit_admits_the_claim_and_exact_grant_together(
+    disposable_postgres, monkeypatch, revoke_before_admission
+):
+    import asyncio
+    import importlib
+
+    from machina.core.turn_lifecycle import TurnLifecycle
+    from machina.core.turns import end_turn, turn_active
+    from machina.gateway.server import Gateway
+
+    for module in ("machina.db.connection", "machina.core.session", "machina.gateway.server"):
+        monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    maki, target = [
+        await disposable_postgres.fetchval(
+            "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+        )
+        for _ in range(2)
+    ]
+    await store.update_profile(session_id=str(maki))
+    grant = await store.create_grant(
+        operations=["harness.project.submit"], sessions=[str(target)], max_actions=1
+    )
+    acquire_claim = TurnLifecycle.acquire_claim
+    claim = None
+
+    async def acquire_then_check_authority(session_id, *, turn_id):
+        nonlocal claim
+        claim = await acquire_claim(session_id, turn_id=turn_id)
+        if revoke_before_admission:
+            await store.revoke_grant(grant["id"])
+        return claim
+
+    monkeypatch.setattr(TurnLifecycle, "acquire_claim", staticmethod(acquire_then_check_authority))
+    gateway = Gateway(lambda _: None, owns_db=False)
+    gateway.db_ready = True
+    dispatched = []
+
+    async def run_project(session_id, turn_id, text):
+        assert agents.current_session_id.get() is None
+        dispatched.append((session_id, turn_id, text))
+        await end_turn(session_id, claim)
+
+    monkeypatch.setattr(gateway, "_run_turn_with_timeout", run_project)
+    turn = agents.current_session_id.set(maki)
+    gateway_token = runtime.turn_gateway.set(gateway)
+    try:
+        if revoke_before_admission:
+            with pytest.raises(ToolError, match="No active grant"):
+                await resident.resident_project_direct(str(target), "Continue with testing")
+            assert not await turn_active(target)
+            assert dispatched == []
+            assert (await store.get_grant(grant["id"]))["actions_used"] == 0
+        else:
+            reply = await resident.resident_project_direct(str(target), "Continue with testing")
+            await asyncio.wait_for(gateway._turns[str(target)], 2)
+            (session_id, turn_id, text), = dispatched
+            assert (session_id, text) == (target, "Continue with testing")
+            assert turn_id in reply
+            assert (await store.get_grant(grant["id"]))["actions_used"] == 1
+            assert await disposable_postgres.fetchval(
+                "SELECT detail->>'turnId' FROM resident_actions "
+                "WHERE grant_id=$1 AND action='harness.project.submit' AND verdict='accepted'",
+                uuid.UUID(grant["id"]),
+            ) == turn_id
+    finally:
+        runtime.turn_gateway.reset(gateway_token)
+        agents.current_session_id.reset(turn)
+        if claim:
+            await end_turn(target, claim)
+        await gateway.close()
+
+
+@pytest.mark.asyncio
 async def test_handoff_grants_project_and_steers_the_gateway_queue(
     disposable_postgres, monkeypatch, tmp_path
 ):
@@ -90,8 +224,9 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
         assert params["sessionId"] == str(target)
         return project
 
-    async def submit(params):
+    async def submit(params, *, admit_project=None):
         if params["sessionId"] == str(target):
+            assert admit_project is not None
             assert project_handoffs.active_handoff.get() is None
             assert runtime.turn_screen_text.get() is None
             assert agents.current_session_id.get() is None
