@@ -18,6 +18,7 @@ ACTION = "https://jobs.example.test/applications"
 FORM = """
 <form method="post" action="/applications">
   <input type="hidden" name="csrf" value="one-time-token">
+  <input type="hidden" name="role_id" value="7">
   <input type="email" name="email" required>
   <input type="text" name="name" required>
   <button>Submit</button>
@@ -45,7 +46,17 @@ def test_form_parser_rejects_cross_origin_and_dynamic_controls():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "scenario", ["success", "redirect", "external_redirect", "changed", "revoked", "ambiguous"]
+    "scenario",
+    [
+        "success",
+        "redirect",
+        "external_redirect",
+        "changed",
+        "hidden_changed",
+        "csrf_rotated",
+        "revoked",
+        "ambiguous",
+    ],
 )
 async def test_public_form_uses_approved_revision_and_one_receipt(
     disposable_postgres, monkeypatch, tmp_path, scenario
@@ -114,23 +125,28 @@ async def test_public_form_uses_approved_revision_and_one_receipt(
         assert sent == []
         await permissions.resolve_decision(request.request_id, "approved", "tui")
         await broker.permission_broker.guard(request)
-        if scenario in {"changed", "revoked"}:
+        if scenario in {"changed", "hidden_changed", "revoked"}:
             if scenario == "changed":
                 page = FORM.replace('name="email"', 'name="preferred_email"')
+            elif scenario == "hidden_changed":
+                page = FORM.replace('name="role_id" value="7"', 'name="role_id" value="81"')
             else:
                 assert await permissions.complete_execution(request.request_id, "cancelled")
             with pytest.raises(ToolError, match="changed|revoked"):
                 await web_form.web_form_submit(**args)
             assert sent == []
         else:
+            if scenario == "csrf_rotated":
+                page = FORM.replace("one-time-token", "rotated-token")
             first = json.loads(await web_form.web_form_submit(**args))
             second = json.loads(await web_form.web_form_submit(**args))
-            assert first["confirmed"] is (scenario in {"success", "redirect"})
+            assert first["confirmed"] is (scenario in {"success", "redirect", "csrf_rotated"})
             assert first["outcome_unknown"] is (scenario in {"ambiguous", "external_redirect"})
             assert second["replayed"] and first["receipt_id"] == second["receipt_id"]
             assert sent == [
                 {
-                    "csrf": ["one-time-token"],
+                    "csrf": ["rotated-token" if scenario == "csrf_rotated" else "one-time-token"],
+                    "role_id": ["7"],
                     "email": ["fixture@example.test"],
                     "name": ["Example Applicant"],
                 }

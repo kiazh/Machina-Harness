@@ -24,6 +24,16 @@ _MAX_BODY = 192_000
 _MAX_FIELDS = 32
 _MAX_FIELD = 2_000
 _INPUT_TYPES = {"text", "email", "url", "tel", "textarea"}
+_CSRF_FIELDS = frozenset(
+    {
+        "csrf",
+        "_csrf",
+        "csrf_token",
+        "csrfmiddlewaretoken",
+        "authenticity_token",
+        "__requestverificationtoken",
+    }
+)
 _NAME = re.compile(r"[\w.\[\]-]{1,80}", re.ASCII)
 _HEX = re.compile(r"[0-9a-f]{64}")
 
@@ -58,8 +68,14 @@ class Form:
 
     @property
     def revision(self) -> str:
+        # Anti-CSRF values may rotate when the form is fetched again. Other
+        # hidden fields can select the listing or account and belong to the review.
+        hidden = sorted(
+            (name, None if name.casefold() in _CSRF_FIELDS else value)
+            for name, value in self.hidden.items()
+        )
         model = json.dumps(
-            [self.action, sorted(self.fields.items()), sorted(self.hidden)],
+            [self.action, sorted(self.fields.items()), hidden],
             separators=(",", ":"),
         )
         return hashlib.sha256(model.encode()).hexdigest()
