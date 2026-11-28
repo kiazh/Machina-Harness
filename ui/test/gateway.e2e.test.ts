@@ -157,7 +157,11 @@ test("slash commands work against the real gateway and database", { skip: heavyE
 		updateSession: (session) => {
 			current = session;
 		},
-		pick: async (_title: string, items: SelectItem[]) => items.find((i) => i.value === "yes") ?? items[0],
+		pick: async (title: string, items: SelectItem[]) => {
+			// The MCP manager is a persistent menu. Exercise opening it, then press Escape.
+			if (title === "MCP servers") return undefined;
+			return items.find((i) => i.value === "yes") ?? items[0];
+		},
 		pickMany: async (_title, items) => items.filter(item => item.value === current?.id),
 		askText: async () => undefined,
 		showOAuthProgress: () => ({ update: () => {}, dispose: () => {} }),
@@ -206,7 +210,7 @@ test("slash commands work against the real gateway and database", { skip: heavyE
 		assert.match(await run("/theme dracula"), /Skin: dracula/);
 		assert.match(await run("/config theme"), /dracula/);
 		assert.match(await run("/skills"), /Name|No skills/);
-		assert.match(await run("/mcp"), /No MCP servers registered in this harness/);
+		assert.match(await run("/mcp"), /No MCP servers registered yet/);
 		assert.match(await run("/mcp list"), /No MCP servers registered in this harness/);
 		assert.match(await run("/agents"), /harness/);
 		assert.match(await run("/agents show researcher"), /research/i);
