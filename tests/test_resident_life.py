@@ -235,6 +235,39 @@ async def test_personal_episode_shares_the_work_commit(living_resident, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("grant_failure", ["wrong_workspace", "expired", "used"])
+async def test_personal_activity_status_matches_enforced_grant(living_resident, grant_failure):
+    database, _, _, calls = living_resident
+    now = life._clock()
+    assert await life.due(now)
+    assert (await life.status())["authorized"]
+    grant = await database.fetchval("SELECT grant_id FROM resident_life")
+    if grant_failure == "wrong_workspace":
+        await database.execute(
+            "UPDATE resident_grants SET scope=$2::jsonb WHERE id=$1",
+            grant,
+            json.dumps({"operations": [life.OPERATION], "targets": [str(life.workspace().parent)]}),
+        )
+    elif grant_failure == "expired":
+        await database.execute("UPDATE resident_grants SET expires_at=now() WHERE id=$1", grant)
+    else:
+        await database.execute(
+            "UPDATE resident_grants SET max_actions=1,actions_used=1 WHERE id=$1", grant
+        )
+    assert not await life.due(life._clock())
+    current = await life.status()
+    assert not current["authorized"]
+    assert current["reason"] == "Personal activity access needs review"
+    assert not calls
+    await life.configure(True)
+    replacement = await database.fetchval("SELECT grant_id FROM resident_life")
+    assert replacement != grant
+    assert await database.fetchval("SELECT revoked_at FROM resident_grants WHERE id=$1", grant)
+    assert (await life.status())["authorized"]
+    assert await life.due(life._clock())
+
+
+@pytest.mark.asyncio
 async def test_opt_out_budget_and_grant_revoke_prevent_inference(living_resident):
     database, session, replies, calls = living_resident
     await life.configure(True, tokens=1)
@@ -326,7 +359,7 @@ async def test_personal_cycles_rotate_the_optional_project_across_restarts(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("authority_loss", ["grant_revoked", "claim_replaced"])
+@pytest.mark.parametrize("authority_loss", ["grant_revoked", "grant_expired", "claim_replaced"])
 async def test_authority_loss_during_provider_call_cannot_publish(
     living_resident, monkeypatch, authority_loss
 ):
@@ -346,6 +379,11 @@ async def test_authority_loss_during_provider_call_cannot_publish(
     if authority_loss == "grant_revoked":
         grant = await database.fetchval("SELECT grant_id FROM resident_life")
         assert await store.revoke_grant(str(grant))
+    elif authority_loss == "grant_expired":
+        await database.execute(
+            "UPDATE resident_grants SET expires_at=now()-interval '1 second' "
+            "WHERE id=(SELECT grant_id FROM resident_life)"
+        )
     else:
         await database.execute(
             "UPDATE sessions SET claim_owner='replacement' WHERE id=$1", session.id

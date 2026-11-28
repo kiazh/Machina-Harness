@@ -154,9 +154,11 @@ def _clock() -> datetime:
     return datetime.now(UTC)
 
 
-def _grant_ok(row: Any, session_id: uuid.UUID) -> bool:
+def _grant_ok(row: Any, session_id: uuid.UUID | str | None) -> bool:
     return bool(row) and store.grant_allows(
-        dict(row), operation=OPERATION, session_id=str(session_id), target=str(workspace())
+        dict(row), operation=OPERATION,
+        session_id=str(session_id) if session_id is not None else None,
+        target=str(workspace()),
     )
 
 
@@ -169,7 +171,7 @@ async def configure(
     storage: int | None = None,
 ) -> None:
     """The local operator's opt-in grants only the fixed personal workspace."""
-    await store.ensure_profile()
+    profile = await store.ensure_profile()
     async with db.acquire() as conn, conn.transaction():
         await conn.execute(
             "INSERT INTO resident_life (profile_key) VALUES ($1) ON CONFLICT DO NOTHING", PROFILE
@@ -179,7 +181,12 @@ async def configure(
         )
         grant_id = current["grant_id"]
         grant = await conn.fetchrow("SELECT * FROM resident_grants WHERE id=$1", grant_id)
-        if enabled and (not grant or grant["revoked_at"] is not None):
+        if enabled and not _grant_ok(grant, profile["session_id"]):
+            if grant_id:
+                await conn.execute(
+                    "UPDATE resident_grants SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL",
+                    grant_id,
+                )
             grant_id = await conn.fetchval(
                 "INSERT INTO resident_grants(scope, reason) VALUES ($1::jsonb, $2) RETURNING id",
                 json.dumps({"operations": [OPERATION], "targets": [str(workspace())]}),
@@ -212,19 +219,19 @@ async def configure(
 
 
 async def due(now: datetime) -> bool:
-    return bool(
-        await db.fetchval(
-            """
-        SELECT l.enabled AND l.next_at <= $2 AND NOT p.paused
-            AND g.id IS NOT NULL AND g.revoked_at IS NULL
-            AND (g.expires_at IS NULL OR g.expires_at > $2)
+    grant = await db.fetchrow(
+        """
+        SELECT p.session_id, g.*
         FROM resident_life l JOIN resident_profile p USING (profile_key)
-        LEFT JOIN resident_grants g ON g.id=l.grant_id WHERE l.profile_key=$1
+        JOIN resident_grants g ON g.id=l.grant_id
+        WHERE l.profile_key=$1 AND l.enabled AND l.next_at <= $2 AND NOT p.paused
+            AND p.session_id IS NOT NULL
+            AND (g.expires_at IS NULL OR g.expires_at > $2)
         """,
-            PROFILE,
-            now,
-        )
+        PROFILE,
+        now,
     )
+    return grant is not None and _grant_ok(grant, grant["session_id"])
 
 
 async def projects(*, limit: int = 8) -> list[dict[str, Any]]:
@@ -277,9 +284,9 @@ async def set_project_status(project_id: str, status: str) -> bool:
 async def status() -> dict[str, Any]:
     settings = await db.fetchrow(
         """
-        SELECT l.enabled, l.next_at, g.id IS NOT NULL AND g.revoked_at IS NULL
-            AND (g.expires_at IS NULL OR g.expires_at > now()) AS authorized,
-            l.interval_seconds, l.daily_tokens, l.daily_cost_micros, l.storage_bytes, l.reason, p.paused
+        SELECT l.enabled, l.next_at, l.interval_seconds, l.daily_tokens, l.daily_cost_micros,
+            l.storage_bytes, l.reason, p.paused, p.session_id,
+            g.scope, g.revoked_at, g.expires_at, g.actions_used, g.max_actions
         FROM resident_life l LEFT JOIN resident_grants g ON g.id=l.grant_id
         JOIN resident_profile p USING (profile_key) WHERE l.profile_key=$1
         """,
@@ -299,13 +306,19 @@ async def status() -> dict[str, Any]:
         _clock(),
     )
     active = bool(runs and runs[0]["status"] == "running" and runs[0]["expires_at"] > _clock())
-    active = active and settings["enabled"] and settings["authorized"] and not settings["paused"]
+    authorized = settings["session_id"] is not None and _grant_ok(settings, settings["session_id"])
+    active = active and settings["enabled"] and authorized and not settings["paused"]
+    reason = settings["reason"]
+    if settings["paused"]:
+        reason = "Paused by operator"
+    elif settings["enabled"] and not authorized:
+        reason = "Personal activity access needs review"
     return {
         "enabled": settings["enabled"],
-        "authorized": settings["authorized"],
+        "authorized": authorized,
         "state": "working" if active else "resting" if settings["enabled"] else "disabled",
         "nextAt": settings["next_at"],
-        "reason": "Paused by operator" if settings["paused"] else settings["reason"],
+        "reason": reason,
         "workspace": str(workspace()),
         "intervalSeconds": settings["interval_seconds"],
         "dailyTokens": settings["daily_tokens"],
@@ -591,7 +604,7 @@ async def _allowed(
     suffix = " FOR UPDATE OF l, p, g, r FOR SHARE OF s" if lock else ""
     row = await conn.fetchrow(
         """
-        SELECT g.*, p.paused, l.enabled, r.status, r.expires_at
+        SELECT g.*, p.paused, l.enabled, r.status, r.expires_at AS run_expires_at
         FROM resident_life_runs r JOIN resident_life l USING (profile_key)
         JOIN resident_profile p USING (profile_key) JOIN resident_grants g ON g.id=l.grant_id
         JOIN sessions s ON s.id=p.session_id AND s.claim_kind='turn' AND s.claim_owner=$3
@@ -608,7 +621,7 @@ async def _allowed(
         and not row["paused"]
         and row["enabled"]
         and row["status"] == "running"
-        and row["expires_at"] > _clock()
+        and row["run_expires_at"] > _clock()
         and _grant_ok(row, session_id)
     )
 
