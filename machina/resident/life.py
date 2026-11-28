@@ -644,9 +644,17 @@ def verified_project_excerpts(projects: list[dict[str, Any]]) -> dict[str, str]:
     return excerpts
 
 
+def _input_bound(messages: list[dict[str, str]]) -> int:
+    # UTF-8 bytes conservatively bound ordinary text tokens. Include framing
+    # rather than reserving the maximum prompt size on every call.
+    return len(json.dumps(messages, ensure_ascii=False).encode()) + 256
+
+
 def _messages(
     projects: list[dict[str, Any]], verified_work: dict[str, str], *, can_start: bool
 ) -> list[dict[str, str]]:
+    from machina.core.transcript import truncate_utf8
+
     evidence = [
         {
             "id": str(row["id"]),
@@ -668,7 +676,7 @@ def _messages(
         if can_start
         else "All active project slots are occupied. Continue, finish, abandon, or rest. "
     )
-    return [
+    messages = [
         {
             "role": "system",
             "content": f"{PERSONA} This is a private personal cycle. "
@@ -692,8 +700,21 @@ def _messages(
             "no projects yet, try one small idea that would be interesting to revisit. "
             "Try something unfamiliar occasionally when recent work has stalled.",
         },
-        {"role": "user", "content": json.dumps({"earlierProjects": evidence}, ensure_ascii=False)},
+        {"role": "user", "content": ""},
     ]
+    # Preserve the same projects under the ceiling. Long notes and characters
+    # that expand during JSON escaping otherwise stall every future cycle.
+    for limit in (None, 320, 160, 80, 40, 24):
+        if limit is not None:
+            for row in evidence:
+                for field in ("title", "interest", "lastArtifactExcerpt"):
+                    row[field] = truncate_utf8(row[field], limit)[0]
+                for field in ("nextQuestion", "lastReflection"):
+                    row[field] = truncate_utf8(row[field], limit // 2)[0]
+        messages[1]["content"] = json.dumps({"earlierProjects": evidence}, ensure_ascii=False)
+        if _input_bound(messages) <= INPUT_BOUND:
+            return messages
+    raise ValueError("personal activity exceeds prompt budget")
 
 
 def _quote(provider: str, model: str, input_bound: int) -> tuple[int, int] | None:
@@ -1030,12 +1051,7 @@ async def cycle(
     displayed, can_start = await _cycle_projects()
     verified_work = await asyncio.to_thread(verified_project_excerpts, displayed)
     messages = _messages(displayed, verified_work, can_start=can_start)
-    # UTF-8 bytes conservatively bound ordinary text tokens. Include message
-    # framing rather than reserving the maximum prompt size on every call.
-    input_bound = len(json.dumps(messages, ensure_ascii=False).encode()) + 256
-    if input_bound > INPUT_BOUND:
-        raise ValueError("personal activity exceeds prompt budget")
-    quote = _quote(provider_name, model or "", input_bound)
+    quote = _quote(provider_name, model or "", _input_bound(messages))
     if quote is None:
         log_event(
             "resident.life.price_unavailable",
