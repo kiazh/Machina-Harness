@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import os
-import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -101,93 +100,6 @@ def _runs_without_artifacts(run_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         return missing
     finally:
         fsops.close_quietly(root)
-
-
-def _move_verified_artifacts(old_root: Path, new_root: Path, rows: list) -> None:
-    new_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if new_root.is_symlink() or new_root.resolve() != new_root:
-        raise ValueError("personal workspace must be an ordinary directory")
-    for row in rows:
-        name = row["artifact"]
-        if not _valid_artifact_name(name, run_id=row["id"]):
-            raise ValueError("unknown personal artifact filename")
-        source, target = old_root / name, new_root / name
-        for path in (source, target):
-            if path.is_symlink() or (path.exists() and not path.is_file()):
-                raise ValueError("personal artifact must be an ordinary file")
-        original = target if target.is_file() else source
-        if original.stat().st_size > ARTIFACT_LIMIT:
-            raise ValueError("personal artifact exceeds its recorded size limit")
-        data = original.read_bytes()
-        if hashlib.sha256(data).hexdigest() != row["revision"]:
-            raise ValueError("personal artifact changed outside Maki")
-        if not target.exists():
-            with tempfile.NamedTemporaryFile(dir=new_root, delete=False) as file:
-                temp = Path(file.name)
-                try:
-                    file.write(data)
-                    file.flush()
-                    os.link(temp, target)
-                finally:
-                    temp.unlink(missing_ok=True)
-        if (
-            source.is_file()
-            and source.stat().st_size == len(data)
-            and hashlib.sha256(source.read_bytes()).hexdigest() == row["revision"]
-        ):
-            source.unlink()
-    try:
-        old_root.rmdir()
-    except OSError:
-        pass
-
-
-async def repair_legacy_workspace() -> bool:
-    """Move the artifact rows written under the old working-directory fallback."""
-    from machina.db.connection import db
-
-    root = workspace()
-    async with db.acquire() as conn, conn.transaction():
-        grant = await conn.fetchrow(
-            """
-            SELECT g.id,g.scope FROM resident_life l JOIN resident_grants g ON g.id=l.grant_id
-            WHERE l.profile_key=$1 AND g.revoked_at IS NULL FOR UPDATE OF l,g
-            """,
-            PROFILE,
-        )
-        if grant is None:
-            return False
-        scope = json.loads(grant["scope"]) if isinstance(grant["scope"], str) else grant["scope"]
-        targets = scope.get("targets", [])
-        if (
-            scope.get("operations") != [OPERATION]
-            or not isinstance(targets, list)
-            or len(targets) != 1
-            or not isinstance(targets[0], str)
-        ):
-            return False
-        old_root = Path(targets[0])
-        if (
-            old_root == root
-            or not old_root.is_absolute()
-            or old_root.name != "resident-life"
-            or old_root.resolve() != old_root
-        ):
-            return False
-        rows = await conn.fetch(
-            "SELECT id,artifact,revision FROM resident_life_runs "
-            "WHERE profile_key=$1 AND status='completed' AND artifact IS NOT NULL",
-            PROFILE,
-        )
-        await asyncio.to_thread(_move_verified_artifacts, old_root, root, list(rows))
-        await conn.execute(
-            "UPDATE resident_grants SET scope=jsonb_set(scope,'{targets}',to_jsonb(ARRAY[$2::text])) "
-            "WHERE id=$1",
-            grant["id"],
-            str(root),
-        )
-    log_event("resident.life.workspace_repaired", artifacts=len(rows))
-    return True
 
 
 def _clock() -> datetime:

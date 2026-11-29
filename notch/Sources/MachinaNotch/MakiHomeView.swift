@@ -183,7 +183,7 @@ struct MakiHomeView: View {
                 Button {
                     actions.reviewApproval(approval.id)
                 } label: {
-                    Text("One permission request awaits you ↗")
+                    Text("One approval awaits you ↗")
                         .font(.system(size: 12))
                         .foregroundStyle(Color(hex: 0xF0C9A4))
                 }
@@ -196,7 +196,7 @@ struct MakiHomeView: View {
                 Button {
                     actions.reviewApproval(model.approvals[0].id)
                 } label: {
-                    Text("\(model.approvals.count) permission requests await you ↗")
+                    Text("\(model.approvals.count) approvals await you ↗")
                         .font(.system(size: 12))
                         .foregroundStyle(Color(hex: 0xF0C9A4))
                 }
@@ -249,7 +249,7 @@ struct MakiHomeView: View {
                     .truncationMode(.middle)
                     .padding(.top, 6)
                 HStack(spacing: 8) {
-                    Button("Review request") { actions.reviewApproval(approval.id) }
+                    Button("Review approval") { actions.reviewApproval(approval.id) }
                         .buttonStyle(MakiButtonStyle(kind: .primary))
                     Button("Later") {
                         dismissedApprovalID = approval.id

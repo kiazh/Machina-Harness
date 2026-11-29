@@ -64,19 +64,17 @@ final class VoiceInput: ObservableObject {
     private var recognitionID = UUID()
 
     var isStarting: Bool { startupID != nil }
-    var hasDeniedPermission: Bool { deniedPermissionPane != nil }
+    var hasDeniedPermission: Bool { deniedPermission != nil }
 
-    private var deniedPermissionPane: String? {
-        if AVCaptureDevice.authorizationStatus(for: .audio) == .denied { return "Privacy_Microphone" }
-        if SFSpeechRecognizer.authorizationStatus() == .denied { return "Privacy_SpeechRecognition" }
+    private var deniedPermission: MakiSystemAccess.Kind? {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .denied { return .microphone }
+        if SFSpeechRecognizer.authorizationStatus() == .denied { return .speechRecognition }
         return nil
     }
 
     func openPermissionSettings() {
-        guard let pane = deniedPermissionPane,
-              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")
-        else { return }
-        NSWorkspace.shared.open(url)
+        guard let deniedPermission else { return }
+        MakiSystemAccess.shared.openSettings(deniedPermission)
     }
 
     func start() {

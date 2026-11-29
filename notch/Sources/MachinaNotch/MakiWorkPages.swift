@@ -46,7 +46,7 @@ struct MakiWorkView: View {
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(MakiPalette.muted)
                                 .lineLimit(2)
-                            Button("Review request") { actions.reviewApproval(approval.id) }
+                            Button("Review approval") { actions.reviewApproval(approval.id) }
                                 .buttonStyle(MakiButtonStyle(kind: .primary))
                                 .padding(.top, 6)
                         }
@@ -416,24 +416,23 @@ struct MakiApprovalView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     let requestID: String?
-    @State private var verdict: String?
     @State private var index = 0
 
     private var approval: ResidentApproval? {
-        model.approvals.indices.contains(index) ? model.approvals[index] : model.approvals.first
+        if model.approvals.indices.contains(index) { return model.approvals[index] }
+        return model.approvals.first
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
             MakiPageTitle(
-                title: "Permission request",
-                detail: "Maki is waiting before taking an external action."
+                title: "Approval request",
+                detail: "Maki pauses only for an external send it cannot take back."
             )
             if model.approvals.count > 1 {
                 HStack(spacing: 8) {
                     Button {
-                        verdict = nil
                         index = (index - 1 + model.approvals.count) % model.approvals.count
                     } label: {
                         MakiIcon(name: "chevron.left", size: 13)
@@ -443,7 +442,6 @@ struct MakiApprovalView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(MakiPalette.muted)
                     Button {
-                        verdict = nil
                         index = (index + 1) % model.approvals.count
                     } label: {
                         MakiIcon(name: "chevron.right", size: 13)
@@ -455,39 +453,51 @@ struct MakiApprovalView: View {
             }
             if let approval {
                 approvalCard(approval)
-                if let verdict {
-                    Text("Decision saved: \(verdict).")
-                        .font(.system(size: 13))
-                        .foregroundStyle(MakiPalette.sageBright)
-                        .padding(.top, 12)
-                    Button("Back to work") { actions.go(.work) }
-                        .buttonStyle(MakiButtonStyle(kind: .primary))
-                        .padding(.top, 8)
+                if let error = model.approvalActionError {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: 0xD39A84))
+                        .padding(.top, 10)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if model.resolvingApprovalID == approval.id {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Sending your decision to Machina…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                    .padding(.vertical, 14)
                 } else {
                     HStack(spacing: 8) {
                         Button(allowLabel(approval)) {
                             actions.controller.resolveApproval(approval, verdict: "approved")
-                            verdict = "approved once"
                         }
                         .buttonStyle(MakiButtonStyle(kind: .primary))
-                        .disabled(!approval.canApprove)
+                        .disabled(!approval.canApprove || model.resolvingApprovalID != nil)
                         Button("Decline") {
                             actions.controller.resolveApproval(approval, verdict: "denied")
-                            verdict = "declined"
                         }
                         .buttonStyle(MakiButtonStyle(kind: .danger))
+                        .disabled(model.resolvingApprovalID != nil)
                     }
                     .padding(.vertical, 14)
                 }
-                Text("Approving this preview does not send anything by itself. Machina revalidates the reviewed action and consumes the approval once.")
+                Text("Approving covers this exact preview once. Machina revalidates it and consumes the approval. Ordinary task work runs under full authority and does not ask.")
                     .font(.system(size: 12))
                     .foregroundStyle(MakiPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 MakiEmpty.line("No approval is waiting.")
+                Text("Ordinary task work runs without asking. Only an email, message or form submission pauses here.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(MakiPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
         }
         .onAppear {
+            model.clearApprovalActionError()
             if let requestID,
                let match = model.approvals.firstIndex(where: { $0.request_id == requestID }) {
                 index = match
@@ -505,7 +515,7 @@ struct MakiApprovalView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(MakiPalette.text)
                 Spacer(minLength: 8)
-                MakiBadge(text: approval.status == "pending" ? "Awaiting approval" : approval.status, warn: true)
+                MakiBadge(text: "Awaiting approval", warn: true)
             }
             Text("Operation · \(approval.operation.replacingOccurrences(of: "_", with: " "))")
                 .font(.system(size: 12, design: .monospaced))
@@ -515,9 +525,17 @@ struct MakiApprovalView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(MakiPalette.muted)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Rectangle().fill(MakiPalette.line).frame(height: 1).padding(.vertical, 4)
-            reviewedContent(approval)
+            MakiApprovalReview(approval: approval)
+            if let permission = approval.missingDesktopPermission {
+                Text("This action also needs macOS \(permission.label) access. Grant it in Permissions & approvals, then approve again.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hex: 0xD39A84))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
             Text("Digest \(approval.digest.prefix(20))…")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(MakiPalette.tertiary)
@@ -534,99 +552,6 @@ struct MakiApprovalView: View {
         )
     }
 
-    @ViewBuilder
-    private func reviewedContent(_ approval: ResidentApproval) -> some View {
-        if let target = approval.desktopTarget {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("App · \(target.app)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(MakiPalette.muted)
-                if let press = target.press {
-                    Text(press)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(MakiPalette.text)
-                }
-                ForEach(Array((target.steps ?? []).enumerated()), id: \.offset) { _, step in
-                    Text(step.summary)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: 0xD7D7D7))
-                }
-            }
-        } else if let command = approval.command, !command.isEmpty {
-            Text(command)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(Color(hex: 0xD7D7D7))
-                .textSelection(.enabled)
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x181818)))
-        } else if let fields = reviewedFields(approval), !fields.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(fields, id: \.0) { key, value in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(key.uppercased())
-                            .font(.system(size: 10, design: .monospaced))
-                            .tracking(0.8)
-                            .foregroundStyle(MakiPalette.muted)
-                        Text(value)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color(hex: 0xE0E0E0))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        } else if let preview = approval.previewText, !preview.isEmpty {
-            Text(preview)
-                .font(.system(size: 12))
-                .foregroundStyle(Color(hex: 0xD7D7D7))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text("No additional reviewed content was attached to this request.")
-                .font(.system(size: 12))
-                .foregroundStyle(MakiPalette.muted)
-        }
-
-        if let diff = approval.diffText, !diff.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(diff.split(separator: "\n", omittingEmptySubsequences: false).prefix(10).enumerated()), id: \.offset) { _, line in
-                    Text(String(line))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(line.hasPrefix("+")
-                            ? MakiPalette.sageBright
-                            : line.hasPrefix("-") ? Color(hex: 0xD39A84) : MakiPalette.muted)
-                        .lineLimit(1)
-                }
-            }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x181818)))
-        }
-    }
-
-    private func reviewedFields(_ approval: ResidentApproval) -> [(String, String)]? {
-        guard let preview = approval.previewText,
-              let data = preview.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        let wanted = [
-            ("recipient", ["recipient", "to", "email", "to_email"]),
-            ("subject", ["subject"]),
-            ("body", ["body", "message", "content", "text"]),
-        ]
-        var rows: [(String, String)] = []
-        for (label, keys) in wanted {
-            for key in keys {
-                if let value = object[key] as? String, !value.isEmpty {
-                    rows.append((label, value))
-                    break
-                }
-            }
-        }
-        return rows
-    }
-
     private func allowLabel(_ approval: ResidentApproval) -> String {
         if let permission = approval.missingDesktopPermission {
             return "Enable \(permission.label)"
@@ -635,107 +560,367 @@ struct MakiApprovalView: View {
     }
 }
 
-// MARK: - Permissions
+// MARK: - Permissions and approvals
 
 struct MakiPermissionsView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
 
+    @StateObject private var access = MakiSystemAccess()
+    @State private var revoking: Set<String> = []
+    @State private var revokeFeedback: [String: String] = [:]
+
+    private var approvals: [ResidentApproval] { model.approvals }
+    private var grants: [ResidentGrant] { model.status?.grants ?? [] }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
             MakiPageTitle(
-                title: "Permissions",
-                detail: "Review the boundaries of Maki’s access."
+                title: "Permissions & approvals",
+                detail: "What this Mac allows, and the few actions that still need your decision."
             )
 
-            MakiCard {
-                VStack(spacing: 0) {
-                    permissionRow("Personal workspace", value: model.status?.life?.workspace ?? "Unavailable")
-                    permissionRow("Autonomy", value: model.status?.profile.autonomyMode ?? "Unknown")
-                    permissionRow("Screen Recording", value: ScreenCapture.isAuthorized ? "Allowed" : "Not granted")
-                    permissionRow("Accessibility", value: FocusedControl.isAuthorized ? "Allowed" : "Not granted")
-                    permissionRow("Autonomy grants", value: "\(model.status?.grants.count ?? 0) active")
-                }
+            authorityCard
+
+            MakiDivider()
+            HStack(spacing: 8) {
+                MakiSectionLabel(
+                    text: "macOS access",
+                    trailing: "\(access.grantedCount) of \(MakiSystemAccess.Kind.allCases.count) granted"
+                )
+                Button("Refresh") { access.refresh() }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .font(.system(size: 11))
+            }
+            .padding(.bottom, 4)
+
+            ForEach(MakiSystemAccess.Kind.allCases) { kind in
+                accessRow(kind)
             }
 
             HStack(spacing: 8) {
-                if !ScreenCapture.isAuthorized {
-                    Button("Allow Screen Recording") { ScreenCapture.requestPermission() }
-                        .buttonStyle(MakiButtonStyle())
-                }
-                if !FocusedControl.isAuthorized {
-                    Button("Allow Accessibility") { FocusedControl.requestPermission() }
-                        .buttonStyle(MakiButtonStyle())
-                }
+                Button("Open Privacy & Security") { access.openPrivacySettings() }
+                    .buttonStyle(MakiButtonStyle())
+                Button("Show app in Finder") { access.showAppInFinder() }
+                    .buttonStyle(MakiButtonStyle())
+                Spacer(minLength: 0)
             }
             .padding(.top, 12)
 
+            Text("If Machina Notch is missing from a Privacy & Security list, use Show app in Finder and add the running bundle with +. macOS ties each permission to this exact app copy, so a rebuilt bundle can require granting it again.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+
+            if access.status(.screenRecording) == .granted {
+                Text("Screen Recording changes take effect after Machina Notch is relaunched.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(MakiPalette.tertiary)
+                    .padding(.top, 4)
+            }
+
             MakiDivider()
-            MakiSectionLabel(text: "Granted access", trailing: "\(model.status?.grants.count ?? 0)")
-            let grants = model.status?.grants ?? []
-            if grants.isEmpty {
-                MakiEmpty.line("No standing access.")
+            MakiSectionLabel(text: "Pending approvals", trailing: "\(approvals.count)")
+            if let error = model.approvalActionError {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xD39A84))
+                    .padding(.vertical, 8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if approvals.isEmpty {
+                MakiEmpty.line("Nothing is waiting. Ordinary task work is running without prompts.")
             } else {
-                ForEach(grants) { grant in
-                    MakiCard {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(alignment: .top) {
-                                Text(grant.reason.isEmpty ? "Resident grant" : grant.reason)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(MakiPalette.text)
-                                Spacer(minLength: 6)
-                                Button("Revoke") {
-                                    Task { _ = try? await model.revokeGrant(grant.id) }
-                                }
-                                .buttonStyle(MakiButtonStyle())
-                            }
-                            if let operations = grant.scope?.operations, !operations.isEmpty {
-                                Text(operations.joined(separator: ", "))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(MakiPalette.muted)
-                                    .lineLimit(2)
-                            }
-                            if let limit = grant.maxActions {
-                                Text("\(max(0, limit - grant.actionsUsed)) actions remaining")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(MakiPalette.tertiary)
-                            }
-                        }
-                    }
-                    .padding(.top, 8)
+                ForEach(approvals) { approval in
+                    approvalRow(approval)
                 }
             }
 
-            if let approval = model.approvals.first {
-                MakiDivider()
-                MakiEntry(
-                    title: "External action request",
-                    description: MakiApprovalText.summary(approval),
-                    badge: "Awaiting approval",
-                    badgeWarn: true,
-                    action: { actions.reviewApproval(approval.id) }
-                )
+            MakiDivider()
+            MakiSectionLabel(text: "Standing grants", trailing: "\(grants.count)")
+            if grants.isEmpty {
+                MakiEmpty.line("No standing grants. Maki holds no long-lived access.")
+            } else {
+                ForEach(grants) { grant in
+                    grantRow(grant)
+                }
+            }
+
+            Text("Grants are durable scopes Machina issued to the resident. Revoking one affects future work; it does not undo completed actions.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+        .onAppear {
+            access.refresh()
+            model.clearApprovalActionError()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            access.refresh()
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                access.refresh()
             }
         }
     }
 
-    private func permissionRow(_ title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(Color(hex: 0xD7D7D7))
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(MakiPalette.muted)
-                .lineLimit(1)
-                .truncationMode(.middle)
+    private var authorityCard: some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    MakiIcon(name: "checkmark.shield", size: 18)
+                        .foregroundStyle(MakiPalette.text)
+                    Text("How authority works")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(MakiPalette.text)
+                    Spacer(minLength: 6)
+                    if let mode = model.status?.profile.autonomyMode {
+                        MakiBadge(text: mode == "full" ? "Full authority" : mode.capitalized)
+                    }
+                }
+                Text(authorityExplanation)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xC8C8C8))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(.vertical, 11)
+        .padding(.top, 2)
+    }
+
+    private var authorityExplanation: String {
+        let full = model.status?.profile.autonomyMode == "full"
+        if full {
+            return "Ordinary task work runs under full authority: reading, research, file edits, commands and app use do not ask. Maki pauses only for an irreversible external send — email, a message, or a form submission — so you can see the exact recipient and content first."
+        }
+        return "Machina reports \(model.status?.profile.autonomyMode ?? "unknown") autonomy for this resident, so Maki may ask before more kinds of work. Irreversible external sends — email, a message, or a form submission — always need your final confirmation."
+    }
+
+    private func accessRow(_ kind: MakiSystemAccess.Kind) -> some View {
+        let status = access.status(kind)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(kind.title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(MakiPalette.text)
+                statusBadge(status)
+                Spacer(minLength: 8)
+                Button(primaryLabel(status)) {
+                    if status == .notRequested {
+                        access.request(kind)
+                    } else {
+                        access.openSettings(kind)
+                    }
+                }
+                .buttonStyle(MakiButtonStyle(kind: status.isGranted ? .secondary : .primary))
+            }
+            Text(kind.detail)
+                .font(.system(size: 12))
+                .foregroundStyle(MakiPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Text(statusDetail(kind, status))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(MakiPalette.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if status != .notRequested {
+                    Button("Open Settings") { access.openSettings(kind) }
+                        .buttonStyle(MakiButtonStyle(kind: .flat))
+                        .font(.system(size: 11))
+                }
+            }
+        }
+        .padding(.vertical, 12)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(hex: 0x2D2D2D)).frame(height: 1)
         }
+    }
+
+    private func statusBadge(_ status: MakiSystemAccess.Status) -> some View {
+        Text(status.label)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(statusColor(status))
+            .padding(.horizontal, 7)
+            .frame(height: 19)
+            .overlay(
+                Capsule().stroke(statusColor(status).opacity(0.55), lineWidth: 1)
+            )
+            .fixedSize()
+    }
+
+    private func statusColor(_ status: MakiSystemAccess.Status) -> Color {
+        switch status {
+        case .granted: return MakiPalette.sageBright
+        case .denied, .restricted: return Color(hex: 0xD39A84)
+        case .notRequested: return MakiPalette.muted
+        case .unknown: return MakiPalette.tertiary
+        }
+    }
+
+    private func statusDetail(_ kind: MakiSystemAccess.Kind, _ status: MakiSystemAccess.Status) -> String {
+        switch status {
+        case .granted:
+            return "macOS reports full access."
+        case .denied:
+            return "macOS reports this permission is off."
+        case .restricted:
+            return "macOS or a device policy restricts this permission."
+        case .notRequested:
+            return "macOS has not prompted for this yet."
+        case .unknown:
+            return "Status unavailable."
+        }
+    }
+
+    private func primaryLabel(_ status: MakiSystemAccess.Status) -> String {
+        switch status {
+        case .granted: return "Settings"
+        case .notRequested: return "Request access"
+        default: return "Open Settings"
+        }
+    }
+
+    private func approvalRow(_ approval: ResidentApproval) -> some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(MakiApprovalText.title(approval))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(MakiPalette.text)
+                        Text("Operation · \(approval.operation.replacingOccurrences(of: "_", with: " "))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                    Spacer(minLength: 6)
+                    MakiBadge(text: "Awaiting approval", warn: true)
+                }
+                if !approval.target.isEmpty {
+                    Text("Target · \(approval.target)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MakiPalette.muted)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(MakiPalette.line).frame(height: 1).padding(.vertical, 3)
+                MakiApprovalReview(approval: approval)
+                if let permission = approval.missingDesktopPermission {
+                    Text("Also needs macOS \(permission.label) access. Use the access section above first.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color(hex: 0xD39A84))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Button(model.resolvingApprovalID == approval.id ? "Sending…" : allowLabel(approval)) {
+                        actions.controller.resolveApproval(approval, verdict: "approved")
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .primary))
+                    .disabled(!approval.canApprove || model.resolvingApprovalID != nil)
+                    Button("Decline") {
+                        actions.controller.resolveApproval(approval, verdict: "denied")
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .danger))
+                    .disabled(model.resolvingApprovalID != nil)
+                    Spacer(minLength: 4)
+                    Text(MakiDate.relative(approval.created_at) ?? "Waiting")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(MakiPalette.tertiary)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func allowLabel(_ approval: ResidentApproval) -> String {
+        if let permission = approval.missingDesktopPermission {
+            return "Enable \(permission.label)"
+        }
+        return "Approve once"
+    }
+
+    private func grantRow(_ grant: ResidentGrant) -> some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(grant.reason.isEmpty ? "Resident grant" : grant.reason)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(MakiPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button(revoking.contains(grant.id) ? "Revoking…" : "Revoke") {
+                        revoke(grant)
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .danger))
+                    .disabled(revoking.contains(grant.id))
+                }
+                if let operations = grant.scope?.operations, !operations.isEmpty {
+                    Text("Operations · \(operations.joined(separator: ", "))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MakiPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let targets = grant.scope?.targets, !targets.isEmpty {
+                    Text("Targets · \(targets.joined(separator: ", "))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MakiPalette.muted)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if grant.scope?.workers == true {
+                    Text("Includes delegated workers")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MakiPalette.tertiary)
+                }
+                HStack(spacing: 10) {
+                    if let limit = grant.maxActions {
+                        Text("\(max(0, limit - grant.actionsUsed)) of \(limit) actions left")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(MakiPalette.tertiary)
+                    }
+                    if let expiry = expiryLabel(grant.expiresAt) {
+                        Text(expiry)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(MakiPalette.tertiary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if let feedback = revokeFeedback[grant.id] {
+                    Text(feedback)
+                        .font(.system(size: 11))
+                        .foregroundStyle(feedback.hasPrefix("Revoked") ? MakiPalette.sage : Color(hex: 0xD39A84))
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func revoke(_ grant: ResidentGrant) {
+        guard revoking.insert(grant.id).inserted else { return }
+        revokeFeedback[grant.id] = nil
+        Task { @MainActor in
+            defer { revoking.remove(grant.id) }
+            do {
+                let revoked = try await model.revokeGrant(grant.id)
+                revokeFeedback[grant.id] = revoked ? "Revoked." : "This grant was already inactive."
+            } catch {
+                revokeFeedback[grant.id] = "Could not revoke this grant. Try again."
+            }
+        }
+    }
+
+    private func expiryLabel(_ value: String?) -> String? {
+        guard let date = MakiDate.parse(value) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        let when = formatter.string(from: date)
+        return date <= Date() ? "Expired \(when)" : "Expires \(when)"
     }
 }
 

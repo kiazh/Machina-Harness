@@ -602,14 +602,20 @@ struct MakiButtonStyle: ButtonStyle {
 }
 
 struct MakiIconButtonStyle: ButtonStyle {
+    var active = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16, weight: .regular))
-            .foregroundStyle(Color(hex: 0xBBBBBB))
+            .foregroundStyle(active ? MakiPalette.text : Color(hex: 0xBBBBBB))
             .frame(width: 32, height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(configuration.isPressed ? Color(hex: 0x222222) : .clear)
+                    .fill(
+                        active
+                            ? Color(hex: 0x1D1D1D)
+                            : configuration.isPressed ? Color(hex: 0x222222) : .clear
+                    )
             )
     }
 }

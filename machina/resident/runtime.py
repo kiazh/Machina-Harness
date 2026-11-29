@@ -14,7 +14,7 @@ from machina.core.session import session_manager
 from machina.resident import store
 
 __all__ = [
-    "core_memory_block",
+    "coordinator_authority",
     "ensure_session",
     "profile_status",
     "resolve_approval",
@@ -303,6 +303,37 @@ def _apply_mode(profile: dict[str, Any], session: Any) -> None:
     set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
 
 
+async def coordinator_authority(
+    session_id: uuid.UUID | str | None,
+) -> tuple[str, dict | None] | None:
+    """Return Maki's durable mode and live full-mode grant, or ``None``.
+
+    Only the resident coordinator itself confers worker authority. Both the
+    durable mode and the grant are read directly (never through the turn
+    cache), so a revoked or downgraded coordinator cannot keep minting full
+    workers for the rest of a long turn.
+    """
+    from machina.permissions import store as permission_store
+
+    if session_id is None or not await is_coordinator(session_id):
+        return None
+    session = await session_manager.get_fresh(uuid.UUID(str(session_id)))
+    if session is None:
+        return None
+    mode = str(session.execution_mode or "ask").lower()
+    if mode != "full":
+        return mode, None
+    for grant in await permission_store.list_grants(str(session.id), fresh=True):
+        if (
+            grant.get("agent_id") == session.agent_id
+            and grant.get("mode") == "full"
+            and grant.get("capability") == "session"
+            and grant.get("digest") == "full-mode-session"
+        ):
+            return mode, grant
+    return mode, None
+
+
 async def grant_full_authority(session: Any) -> bool:
     """Create the resident's live session grant for ``full`` autonomy.
 
@@ -394,10 +425,6 @@ async def profile_status(*, include_approvals: bool = False) -> dict[str, Any]:
         "grants": [store.grant_view(grant) for grant in grants],
         "coreMemoryCount": len(memory),
     }
-
-
-async def core_memory_block(session_id: str | None = None) -> str:
-    return await store.core_memory_block(session_id)
 
 
 async def resolve_approval(

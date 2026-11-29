@@ -350,7 +350,6 @@ class ResidentDaemon:
                     task,
                     from_agent=session.agent_id,
                     parent_session_id=session.id,
-                    authority={"max_mode": "ask"},
                     provider_override=provider,
                     model_override=model,
                     on_started=on_started,
@@ -411,12 +410,6 @@ async def restore(gateway: Any) -> None:
 
     if not db.connected:
         return
-    try:
-        await life.repair_legacy_workspace()
-    except (OSError, ValueError) as error:
-        log_event(
-            "resident.life.workspace_repair_failed", level="warning", error=type(error).__name__
-        )
     if await db.fetchval(
         """
         SELECT NOT p.paused AND (p.heartbeat_enabled OR COALESCE(l.enabled, FALSE) OR EXISTS (

@@ -103,6 +103,10 @@ async def test_notch_approval_round_trip(disposable_postgres, monkeypatch, tmp_p
         "machina.gateway.server",
         "machina.resident.store",
         "machina.resident.life",
+        "machina.resident.self_model",
+        "machina.resident.initiative",
+        "machina.resident.presence",
+        "machina.resident.rsi",
     ):
         monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN", "isolated-notch-test-token")

@@ -23,6 +23,8 @@ final class NotchModel: ObservableObject {
     @Published var status: ResidentStatus?
     private var questionRevision = 0
     @Published var approvals: [ResidentApproval] = []
+    @Published private(set) var resolvingApprovalID: String?
+    @Published private(set) var approvalActionError: String?
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
     @Published var connection = "connecting"
@@ -1185,6 +1187,10 @@ final class NotchModel: ObservableObject {
     }
 
 
+    func clearApprovalActionError() {
+        approvalActionError = nil
+    }
+
     func resolve(_ approval: ResidentApproval, verdict: String, rememberConnector: Bool = false) {
         guard verdict != "approved" || approval.canApprove else { return }
         guard !rememberConnector || (verdict == "approved" && approval.can_remember_connector == true) else { return }
@@ -1192,7 +1198,11 @@ final class NotchModel: ObservableObject {
             permission.request()
             return
         }
+        guard resolvingApprovalID == nil else { return }
+        approvalActionError = nil
+        resolvingApprovalID = approval.id
         Task { @MainActor in
+            defer { resolvingApprovalID = nil }
             do {
                 try await gateway.resolve(
                     requestId: approval.request_id,
@@ -1210,11 +1220,13 @@ final class NotchModel: ObservableObject {
                     .approval,
                     "\(verdict == "approved" ? "Approved" : "Denied") · \(approval.operation.replacingOccurrences(of: "_", with: " "))"
                 )
+                showToast(verdict == "approved" ? "Approved once" : "Declined")
                 SoundPlayer.shared.play(verdict == "approved" ? .happy : .boop)
                 if verdict == "approved" && approval.isDesktopAction {
                     await deliverApprovedDesktopAction(approval.id)
                 }
             } catch {
+                approvalActionError = "That decision wasn’t saved. Machina kept the request open; review it and try again."
                 showBanner(NotchBanner(
                     style: .attention,
                     title: "Approval wasn’t saved",

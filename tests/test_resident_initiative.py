@@ -299,50 +299,26 @@ async def test_unverified_or_low_value_personal_work_never_enqueues(resident, tm
 
 
 @pytest.mark.asyncio
-async def test_deferred_items_do_not_wake_the_heartbeat_queue(resident, tmp_path, monkeypatch):
+async def test_deferred_item_waits_for_its_boundary_before_delivery(
+    resident, tmp_path, monkeypatch
+):
     database, _ = resident
     root = tmp_path / "personal"
-    deferred_run, _, _, _ = await personal_run(database, root, title="Deferred")
-    monkeypatch.setattr(
-        initiative,
-        "quiet_window",
-        lambda now: (True, NOW + timedelta(hours=8)),
-    )
+    resume = NOW + timedelta(hours=8)
+    run_id, _, _, _ = await personal_run(database, root, title="Deferred")
+    monkeypatch.setattr(initiative, "quiet_window", lambda now: (True, resume))
     deferred = await initiative.record_personal_work(
-        deferred_run, action="start", artifact_root=root, database=database, now=NOW
+        run_id, action="start", artifact_root=root, database=database, now=NOW
     )
     assert deferred is not None and deferred.event_id
-    assert await store.queued_events() == []
-
-    # The same durable item becomes eligible when its quiet boundary passes.
-    await database.execute(
-        """
-        UPDATE resident_events
-        SET payload=jsonb_set(payload, '{not_before}', to_jsonb($1::text))
-        WHERE id=$2
-        """,
-        (NOW - timedelta(minutes=1)).isoformat(),
-        uuid.UUID(deferred.event_id),
-    )
-    assert [event["id"] for event in await store.queued_events()] == [deferred.event_id]
-    await database.execute(
-        """
-        UPDATE resident_events
-        SET payload=jsonb_set(payload, '{not_before}', to_jsonb($1::text))
-        WHERE id=$2
-        """,
-        (NOW + timedelta(hours=8)).isoformat(),
-        uuid.UUID(deferred.event_id),
-    )
+    assert deferred.decision.outcome == initiative.DEFER
 
     monkeypatch.setattr(initiative, "quiet_window", lambda now: (False, None))
-    shared_run, _, _, _ = await personal_run(database, root, title="Shared")
-    shared = await initiative.record_personal_work(
-        shared_run, action="start", artifact_root=root, database=database, now=NOW + timedelta(hours=9)
-    )
-    assert shared is not None and shared.decision.outcome == initiative.SHARE_NOW
-    events = await store.queued_events()
-    assert [event["id"] for event in events] == [shared.event_id]
+    assert await initiative.next_ready(database=database, now=NOW) is None
+    ready = await initiative.next_ready(database=database, now=resume)
+    assert ready is not None
+    assert ready["id"] == deferred.event_id
+    assert ready["state"] == "ready"
 
 
 def test_approval_candidate_is_urgent_and_grounded():

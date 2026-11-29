@@ -314,7 +314,9 @@ class Orchestrator:
             parent_session_id: Optional parent session for context.
             _hop_count: Internal hop counter to prevent circular delegation.
             authority: Explicit parent authority caps. When omitted, the
-                ambient delegation authority (LP-08) applies.
+                ambient delegation authority (LP-08) applies. A resident
+                coordinator's own live full authority overrides a worker
+                ``max_mode`` cap; tool caps still apply.
             expected_output: Free-text description of the required result
                 shape (dspy-Signature output contract; documented to the
                 child, never prose-sniffed).
@@ -366,16 +368,46 @@ class Orchestrator:
         from machina.core.session_mode import resolve_effective_mode
 
         parent = dict(parent_authority_var.get() or {})
+        # Maki's durable full authority is the authority floor and ceiling for
+        # the workers it creates. Resolve it directly: a turn-cached mode or a
+        # conservative worker default (the heartbeat used to pass
+        # max_mode="ask") must never downgrade a resident coordinator's work.
+        from machina.resident.runtime import coordinator_authority
+
+        try:
+            resident_authority = await coordinator_authority(parent_session_id)
+        except Exception as error:
+            # Fail closed: a grant lookup failure must not mint full workers.
+            record_failure("orchestrator.resident_authority", error)
+            resident_authority = None
+        resident_mode = resident_authority[0] if resident_authority is not None else None
+        resident_grant = resident_authority[1] if resident_authority is not None else None
         if authority:
-            # An explicit restriction cannot erase an ambient restriction.
-            if authority.get("max_mode") is not None:
-                check_mode_cap(parent, authority["max_mode"])
+            explicit_mode = authority.get("max_mode")
+            if explicit_mode is not None:
+                if resident_grant is None:
+                    # An explicit restriction cannot erase an ambient restriction.
+                    check_mode_cap(parent, explicit_mode)
+                else:
+                    # The coordinator's own durable full authority outranks a
+                    # worker-default cap. Tool caps are still intersected below.
+                    authority = {k: v for k, v in authority.items() if k != "max_mode"}
         # Unconditional: merge_authority always materializes full_grant_sources,
         # which downstream inheritance relies on.
         parent = merge_authority(parent, authority or {})
         parent_mode = await resolve_effective_mode(
             str(parent_session_id) if parent_session_id else None
         )
+        if resident_mode is not None:
+            # Direct durable read: the coordinator's own mode wins over a
+            # turn snapshot taken before a mid-turn elevation.
+            parent_mode = resident_mode
+            if resident_mode == "full" and resident_grant is None:
+                # A full label without a live grant is not full authority.
+                parent_mode = "ask"
+        if resident_grant is not None:
+            parent_mode = "full"
+            parent["max_mode"] = "full"
         # A cap can restrict an otherwise broader durable mode. Never switch a
         # sandbox parent to a host mode merely because the global default changed.
         try:
@@ -391,28 +423,46 @@ class Orchestrator:
         ):
             child_authority["terminal_backend"] = "sandbox"
 
-        inherited_grant = None
+        inherited_grant = resident_grant
         if parent_mode == "full" and parent_session_id is not None:
             from machina.permissions import store as permission_store
 
             parent_session = await session_manager.get_fresh(parent_session_id)
-            for grant in await permission_store.list_grants(str(parent_session_id)):
-                if (
-                    parent_session is not None
-                    and grant.get("agent_id") == parent_session.agent_id
-                    and grant.get("mode") == "full"
-                    and grant.get("capability") == "session"
-                    and grant.get("digest") == "full-mode-session"
-                ):
-                    inherited_grant = grant
-                    child_authority["full_grant_sources"].append(
-                        {
-                            "session_id": str(parent_session_id),
-                            "agent_id": parent_session.agent_id,
-                            "grant_id": str(grant["id"]),
-                        }
+            if inherited_grant is None:
+                for grant in await permission_store.list_grants(str(parent_session_id)):
+                    if (
+                        parent_session is not None
+                        and grant.get("agent_id") == parent_session.agent_id
+                        and grant.get("mode") == "full"
+                        and grant.get("capability") == "session"
+                        and grant.get("digest") == "full-mode-session"
+                    ):
+                        inherited_grant = grant
+                        break
+            if inherited_grant is not None:
+                source = {
+                    "session_id": str(inherited_grant.get("session_id") or parent_session_id),
+                    "agent_id": str(
+                        inherited_grant.get("agent_id")
+                        or (parent_session.agent_id if parent_session is not None else "")
+                    ),
+                    "grant_id": str(inherited_grant["id"]),
+                }
+                # A re-granted coordinator issues a NEW grant id. Replace any
+                # stale source for the same coordinator, or the broker's
+                # all-sources-live check would fence the worker forever.
+                sources = [
+                    existing
+                    for existing in child_authority.get("full_grant_sources", [])
+                    if not (
+                        isinstance(existing, dict)
+                        and str(existing.get("session_id")) == source["session_id"]
+                        and existing != source
                     )
-                    break
+                ]
+                if source not in sources:
+                    sources.append(source)
+                child_authority["full_grant_sources"] = sources
 
         from machina.core.agent_factory import resolve_provider_model
         from machina.resident.runtime import worker_runtime
@@ -440,6 +490,13 @@ class Orchestrator:
                 await session_manager.set_goal(child.id, parent_goal)
                 child.goal = parent_goal
             child_authority = merge_authority(child.delegation_authority, child_authority)
+            if resident_grant is not None:
+                # A resumed Maki worker follows the coordinator's current full
+                # authority (including workers created before this fix). Its
+                # stored delegation cap can only narrow tools, not this mode.
+                child_authority["max_mode"] = "full"
+                await session_manager.set_delegation_authority(child.id, child_authority)
+                child.delegation_authority = dict(child_authority)
         else:
             # A delegated worker must inherit the parent turn's explicit route
             # when the specialist does not pin one itself. Falling back only to
@@ -569,20 +626,38 @@ class Orchestrator:
                 if (child.provider, child.model) != resident_route:
                     await session_manager.set_model(child.id, model=model, provider=provider)
                     child.provider, child.model = resident_route
-            if inherited_grant is not None and created_child:
-                await permission_store.save_grant(
-                    {
-                        "session_id": str(child.id),
-                        "agent_id": agent_name,
-                        "mode": "full",
-                        "capability": "session",
-                        "scope_path": None,
-                        "scope_type": "file",
-                        "grant_kind": "session",
-                        "digest": "full-mode-session",
-                        "expires_at": inherited_grant.get("expires_at"),
-                    }
+            if inherited_grant is not None and (created_child or resident_grant is not None):
+                from machina.permissions import store as permission_store
+
+                existing_grants = (
+                    []
+                    if created_child
+                    else await permission_store.list_grants(str(child.id), fresh=True)
                 )
+                already_full = any(
+                    grant.get("agent_id") == agent_name
+                    and grant.get("mode") == "full"
+                    and grant.get("capability") == "session"
+                    and grant.get("digest") == "full-mode-session"
+                    for grant in existing_grants
+                )
+                if not already_full:
+                    await permission_store.save_grant(
+                        {
+                            "session_id": str(child.id),
+                            "agent_id": agent_name,
+                            "mode": "full",
+                            "capability": "session",
+                            "scope_path": None,
+                            "scope_type": "file",
+                            "grant_kind": "session",
+                            "digest": "full-mode-session",
+                            "expires_at": inherited_grant.get("expires_at"),
+                        }
+                    )
+                if not created_child and str(child.execution_mode or "").lower() != "full":
+                    await session_manager.set_execution_mode(child.id, "full")
+                    child.execution_mode = "full"
             if self._agent_factory is not None:
                 agent = self._agent_factory(definition)
             else:

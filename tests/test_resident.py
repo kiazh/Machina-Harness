@@ -424,16 +424,10 @@ async def test_inflight_item_completion_preserves_cancelled_batch(resident_batch
 async def test_pause_control_preserves_the_existing_heartbeat_setting(disposable_postgres, monkeypatch):
     from types import SimpleNamespace
 
-    from machina.resident import daemon
-
     monkeypatch.setattr(store, "db", disposable_postgres)
     monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     monkeypatch.delenv("MACHINA_GATEWAY_NO_SCHEDULER", raising=False)
 
-    async def no_repair():
-        return False
-
-    monkeypatch.setattr(daemon.life, "repair_legacy_workspace", no_repair)
     flags = []
     gateway = SimpleNamespace(
         require_db=lambda: None,
@@ -565,7 +559,9 @@ async def test_heartbeat_dispatch_is_durable_and_observations_are_passive(
     assert calls[0][0] == "harness"
     assert "Outline the assignment" in calls[0][1]
     assert "run a command" not in calls[0][1]
-    assert calls[0][2]["authority"]["max_mode"] == "ask"
+    # The heartbeat does not cap Maki's worker below the resident's own
+    # authority; the orchestrator inherits the coordinator's live mode/grant.
+    assert calls[0][2].get("authority") is None
     assert calls[0][2]["parent_session_id"] == session.id
     assert calls[0][2]["provider_override"] == "deepseek"
     assert calls[0][2]["model_override"] == "deepseek-chat"

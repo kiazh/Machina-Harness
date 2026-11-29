@@ -889,16 +889,11 @@ async def test_user_interrupt_releases_existing_session_claim(living_resident, m
 
 
 @pytest.mark.asyncio
-async def test_resident_persona_replaces_legacy_default_and_keeps_preferences(
+async def test_resident_persona_defaults_and_operator_preferences_are_bounded(
     living_resident, monkeypatch
 ):
     database, session, _, _ = living_resident
     monkeypatch.setattr("machina.resident.rsi.db", database)
-    await database.execute(
-        "UPDATE resident_profile SET persona = $1 WHERE profile_key = $2",
-        store._LEGACY_DEFAULT_PERSONA,
-        store.DEFAULT_PROFILE_KEY,
-    )
     assert (await store.get_profile())["persona"] == store.DEFAULT_PERSONA
     context = await store.resident_context_block(str(session.id))
     assert "thoughtful adult" in context
@@ -1206,44 +1201,6 @@ def test_empty_machina_home_defaults_to_private_workspace(monkeypatch, tmp_path)
     monkeypatch.setattr(life.config, "get", lambda _key: "")
     monkeypatch.setattr(life.Path, "home", lambda: tmp_path)
     assert life.workspace() == tmp_path / ".machina" / "resident-life"
-
-
-@pytest.mark.asyncio
-async def test_legacy_workspace_repair_moves_only_verified_artifacts(living_resident, tmp_path):
-    import hashlib
-    import uuid
-
-    database, session, _, _ = living_resident
-    old = tmp_path / "legacy" / "resident-life"
-    old.mkdir(parents=True)
-    run = uuid.uuid4()
-    name = f"{run}.txt"
-    text = b"Verified personal work"
-    (old / name).write_bytes(text)
-    (old / "unrelated.txt").write_text("keep this")
-    await database.execute(
-        """UPDATE resident_grants SET scope=jsonb_set(scope,'{targets}',to_jsonb(ARRAY[$1::text]))
-           WHERE id=(SELECT grant_id FROM resident_life)""",
-        str(old),
-    )
-    await database.execute(
-        """INSERT INTO resident_life_runs(id,profile_key,status,budget_day,reserved_tokens,
-           reserved_cost_micros,reserved_bytes,started_at,expires_at,finished_at,artifact,revision)
-           VALUES ($1,'default','completed',CURRENT_DATE,100,0,$2,now(),now(),now(),$3,$4)""",
-        run,
-        len(text),
-        name,
-        hashlib.sha256(text).hexdigest(),
-    )
-    assert await life.repair_legacy_workspace()
-    assert (life.workspace() / name).read_bytes() == text
-    assert not (old / name).exists()
-    assert (old / "unrelated.txt").is_file()
-    grant = await database.fetchrow(
-        "SELECT g.* FROM resident_grants g JOIN resident_life l ON l.grant_id=g.id"
-    )
-    assert life._grant_ok(grant, session.id)
-    assert not await life.repair_legacy_workspace()
 
 
 @pytest.mark.asyncio

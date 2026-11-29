@@ -1,5 +1,7 @@
 """Maki's coordinator role stays narrow while authorized workers can act."""
 
+import importlib
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -321,3 +323,396 @@ async def test_notch_can_review_nested_workers_but_cannot_expand_standing_grants
             )
         ).raise_for_status()
     assert (await permissions.get_approval(pending["request_id"]))["status"] == "denied"
+
+
+def _wire_database(database, monkeypatch):
+    """Point every module that captured ``db`` at the disposable database."""
+    for module in (
+        "machina.db.connection",
+        "machina.core.agent_def",
+        "machina.core.session",
+        "machina.core.orchestrator",
+        "machina.resident.store",
+    ):
+        monkeypatch.setattr(importlib.import_module(module), "db", database)
+
+
+def _delegation_orchestrator(monkeypatch):
+    from machina.core import orchestrator as module
+
+    async def no_op(*_args, **_kwargs):
+        return None
+
+    async def keep_child(*_args, **_kwargs):
+        return False
+
+    class FakeAgent:
+        async def run(self, _session_id, _task, **_kwargs):
+            return SimpleNamespace(
+                content="Done",
+                tokens_used=0,
+                iterations=1,
+                needs_approval=[],
+                outcome="completed",
+            )
+
+    orchestration = module.Orchestrator(agent_factory=lambda _definition: FakeAgent())
+    monkeypatch.setattr(module, "join_agent_background_tasks", no_op)
+    monkeypatch.setattr(module.context_manager, "add_chunk", no_op)
+    monkeypatch.setattr(orchestration, "_parent_context", lambda *_args: no_op())
+    monkeypatch.setattr(orchestration, "_record_start", lambda *_args, **_kwargs: no_op())
+    monkeypatch.setattr(orchestration, "_record_status", no_op)
+    monkeypatch.setattr(orchestration, "_record_end", no_op)
+    monkeypatch.setattr(orchestration, "_delete_finished_child", keep_child)
+
+    async def charged(*_args):
+        return 0
+
+    monkeypatch.setattr(orchestration, "_settle_child_tokens", charged)
+    return orchestration
+
+
+async def _new_session(database, *, mode="ask", parent=None, authority=None):
+    return await database.fetchval(
+        "INSERT INTO sessions (agent_id, execution_mode, parent_session_id, delegation_authority) "
+        "VALUES ('harness', $1, $2, $3) RETURNING id",
+        mode,
+        parent,
+        json.dumps(authority or {}),
+    )
+
+
+async def _full_grant(session_id):
+    from machina.permissions import store as permission_store
+
+    return await permission_store.save_grant(
+        {
+            "session_id": str(session_id),
+            "agent_id": "harness",
+            "mode": "full",
+            "capability": "session",
+            "scope_path": None,
+            "scope_type": "file",
+            "grant_kind": "session",
+            "digest": "full-mode-session",
+        }
+    )
+
+
+async def _resident_full_setup(database, monkeypatch):
+    from machina.core.session_mode import reset_for_tests
+    from machina.permissions import store as permission_store
+    from machina.resident import store
+
+    _wire_database(database, monkeypatch)
+    reset_for_tests()
+    permission_store.clear_grant_cache()
+    coordinator = await _new_session(database, mode="full")
+    await store.update_profile(session_id=str(coordinator))
+    grant = await _full_grant(coordinator)
+    return coordinator, grant, _delegation_orchestrator(monkeypatch)
+
+
+async def _worker_row(database, session_id):
+    row = await database.fetchrow(
+        "SELECT execution_mode, delegation_authority FROM sessions WHERE id = $1", session_id
+    )
+    authority = row["delegation_authority"]
+    if isinstance(authority, str):
+        authority = json.loads(authority)
+    return row["execution_mode"], authority or {}
+
+
+async def _live_full_grant(session_id):
+    from machina.permissions import store as permission_store
+
+    grants = await permission_store.list_grants(str(session_id), fresh=True)
+    return next(
+        (
+            grant
+            for grant in grants
+            if grant.get("agent_id") == "harness"
+            and grant.get("mode") == "full"
+            and grant.get("capability") == "session"
+            and grant.get("digest") == "full-mode-session"
+        ),
+        None,
+    )
+
+
+def _reviewed_step(session_id):
+    from machina.permissions.policy import build_request
+
+    return build_request(
+        operation="process.exec",
+        # Read-only inspection whose redirect makes it review-worthy in ask
+        # mode. Full authority runs it without a per-step prompt.
+        shell_payload="git diff --stat > review.diff",
+        cwd=".",
+        mode="full",
+        agent_id="harness",
+        session_id=str(session_id),
+        tool="terminal",
+    )
+
+
+@pytest.mark.asyncio
+async def test_resident_full_delegation_creates_full_worker_with_live_grant(
+    disposable_postgres, monkeypatch
+):
+    database = disposable_postgres
+    coordinator, grant, orchestration = await _resident_full_setup(database, monkeypatch)
+
+    result = await orchestration.delegate(
+        "harness", "Inspect the repository", parent_session_id=coordinator
+    )
+
+    mode, authority = await _worker_row(database, result.session_id)
+    assert mode == "full"
+    assert authority["max_mode"] == "full"
+    assert authority["full_grant_sources"] == [
+        {
+            "session_id": str(coordinator),
+            "agent_id": "harness",
+            "grant_id": str(grant["id"]),
+        }
+    ]
+    assert await _live_full_grant(result.session_id) is not None
+
+    # The worker's ordinary inspection step runs with no approval card.
+    token = parent_authority_var.set(authority)
+    try:
+        from machina.core.execution_context import turn_scope
+        from machina.permissions.broker import PermissionBroker
+
+        with turn_scope():
+            guarded = await PermissionBroker().guard(_reviewed_step(result.session_id))
+        assert guarded.mode == "full"
+    finally:
+        parent_authority_var.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_resident_full_heartbeat_worker_is_not_downgraded_by_default_cap(
+    disposable_postgres, monkeypatch
+):
+    """The heartbeat used to pass max_mode="ask"; Maki's full grant wins."""
+    database = disposable_postgres
+    coordinator, grant, orchestration = await _resident_full_setup(database, monkeypatch)
+
+    result = await orchestration.delegate(
+        "harness",
+        "Make a bounded attempt at the operator request",
+        parent_session_id=coordinator,
+        authority={"max_mode": "ask"},
+    )
+
+    mode, authority = await _worker_row(database, result.session_id)
+    assert mode == "full"
+    assert authority["max_mode"] == "full"
+    assert authority["full_grant_sources"] == [
+        {
+            "session_id": str(coordinator),
+            "agent_id": "harness",
+            "grant_id": str(grant["id"]),
+        }
+    ]
+    assert await _live_full_grant(result.session_id) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["ask", "workspace"])
+async def test_resident_non_full_delegation_leaves_worker_mode_unchanged(
+    disposable_postgres, monkeypatch, mode
+):
+    database = disposable_postgres
+    _wire_database(database, monkeypatch)
+    from machina.core.session_mode import reset_for_tests
+    from machina.resident import store
+
+    reset_for_tests()
+    coordinator = await _new_session(database, mode=mode)
+    await store.update_profile(session_id=str(coordinator))
+    orchestration = _delegation_orchestrator(monkeypatch)
+
+    result = await orchestration.delegate(
+        "harness", "Inspect the repository", parent_session_id=coordinator
+    )
+
+    worker_mode, authority = await _worker_row(database, result.session_id)
+    assert worker_mode == mode
+    assert authority["max_mode"] == mode
+    assert authority["full_grant_sources"] == []
+    assert await _live_full_grant(result.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_resident_full_without_live_grant_does_not_mint_full_worker(
+    disposable_postgres, monkeypatch
+):
+    database = disposable_postgres
+    _wire_database(database, monkeypatch)
+    from machina.core.session_mode import reset_for_tests
+    from machina.resident import store
+
+    reset_for_tests()
+    coordinator = await _new_session(database, mode="full")
+    await store.update_profile(session_id=str(coordinator))
+    orchestration = _delegation_orchestrator(monkeypatch)
+
+    result = await orchestration.delegate(
+        "harness", "Inspect the repository", parent_session_id=coordinator
+    )
+
+    worker_mode, authority = await _worker_row(database, result.session_id)
+    assert worker_mode == "ask"
+    assert authority["max_mode"] == "ask"
+    assert authority["full_grant_sources"] == []
+    assert await _live_full_grant(result.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_non_resident_full_mode_does_not_copy_full_authority(
+    disposable_postgres, monkeypatch
+):
+    database = disposable_postgres
+    _wire_database(database, monkeypatch)
+    from machina.core.session_mode import reset_for_tests
+
+    reset_for_tests()
+    parent = await _new_session(database, mode="full")
+    orchestration = _delegation_orchestrator(monkeypatch)
+
+    result = await orchestration.delegate(
+        "harness", "Inspect the repository", parent_session_id=parent
+    )
+
+    _worker_mode, authority = await _worker_row(database, result.session_id)
+    assert authority["full_grant_sources"] == []
+    assert await _live_full_grant(result.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_resident_grant_resolution_bypasses_a_stale_turn_mode_cache(
+    disposable_postgres, monkeypatch
+):
+    """Activating full mid-turn must not wait for the next turn to take effect."""
+    database = disposable_postgres
+    _wire_database(database, monkeypatch)
+    from machina.core import session_mode
+    from machina.resident import store
+
+    session_mode.reset_for_tests()
+    coordinator = await _new_session(database, mode="ask")
+    await store.update_profile(session_id=str(coordinator))
+    orchestration = _delegation_orchestrator(monkeypatch)
+
+    token = session_mode.begin_turn_scope()
+    try:
+        assert await session_mode.resolve_effective_mode(str(coordinator)) == "ask"
+        # Durable elevation after the turn cached the old mode.
+        await database.execute(
+            "UPDATE sessions SET execution_mode = 'full' WHERE id = $1", coordinator
+        )
+        grant = await _full_grant(coordinator)
+        result = await orchestration.delegate(
+            "harness", "Inspect the repository", parent_session_id=coordinator
+        )
+    finally:
+        session_mode.end_turn_scope(token)
+
+    mode, authority = await _worker_row(database, result.session_id)
+    assert mode == "full"
+    assert authority["max_mode"] == "full"
+    assert authority["full_grant_sources"] == [
+        {
+            "session_id": str(coordinator),
+            "agent_id": "harness",
+            "grant_id": str(grant["id"]),
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_resumed_resident_worker_is_upgraded_to_full(disposable_postgres, monkeypatch):
+    database = disposable_postgres
+    coordinator, grant, orchestration = await _resident_full_setup(database, monkeypatch)
+    old_worker = await _new_session(
+        database,
+        mode="ask",
+        parent=coordinator,
+        authority={"max_mode": "ask", "full_grant_sources": []},
+    )
+
+    result = await orchestration.delegate(
+        "harness",
+        "Continue the work",
+        parent_session_id=coordinator,
+        resume_session_id=old_worker,
+    )
+
+    assert result.session_id == old_worker
+    mode, authority = await _worker_row(database, old_worker)
+    assert mode == "full"
+    assert authority["max_mode"] == "full"
+    assert authority["full_grant_sources"] == [
+        {
+            "session_id": str(coordinator),
+            "agent_id": "harness",
+            "grant_id": str(grant["id"]),
+        }
+    ]
+    assert await _live_full_grant(old_worker) is not None
+
+
+@pytest.mark.asyncio
+async def test_revoking_the_resident_grant_stops_its_worker(disposable_postgres, monkeypatch):
+    database = disposable_postgres
+    coordinator, _grant, orchestration = await _resident_full_setup(database, monkeypatch)
+    result = await orchestration.delegate(
+        "harness", "Inspect the repository", parent_session_id=coordinator
+    )
+    _mode, authority = await _worker_row(database, result.session_id)
+
+    from machina.permissions import store as permission_store
+    from machina.permissions.broker import ApprovalDenied, PermissionBroker
+
+    token = parent_authority_var.set(authority)
+    try:
+        from machina.core.execution_context import turn_scope
+
+        with turn_scope():
+            await PermissionBroker().guard(_reviewed_step(result.session_id))
+        await permission_store.revoke_grants(str(coordinator))
+        from machina.resident.runtime import coordinator_authority
+
+        # Durable resolution: a revoked grant can never mint another worker.
+        assert await coordinator_authority(coordinator) == ("full", None)
+        with turn_scope(), pytest.raises(ApprovalDenied, match="inherited full authority"):
+            await PermissionBroker().guard(_reviewed_step(result.session_id))
+    finally:
+        parent_authority_var.reset(token)
+
+
+@pytest.mark.parametrize("operation", ["tool.apple_mail_send", "tool.web_form_submit"])
+def test_final_external_send_still_requires_review_under_inherited_full(operation):
+    from machina.permissions.policy import build_request, decide
+
+    session_id = str(uuid.uuid4())
+    request = build_request(
+        operation=operation,
+        mode="full",
+        agent_id="harness",
+        session_id=session_id,
+        tool=operation.removeprefix("tool."),
+    )
+    grant = {
+        "session_id": session_id,
+        "agent_id": "harness",
+        "mode": "full",
+        "capability": "session",
+        "digest": "full-mode-session",
+    }
+    decision = decide(request, [grant])
+    assert decision.verdict == "pending"
+    assert "confirm" in decision.reason

@@ -1392,10 +1392,6 @@ def score_candidates(
     return sorted(candidates, key=lambda candidate: (-candidate.score, order.get(candidate.kind, 9)))
 
 
-# Explicit alias used by callers that talk about ranking rather than scoring.
-rank_candidates = score_candidates
-
-
 def suggest(
     model: SelfModel,
     ranked: Sequence[Candidate],
@@ -1551,7 +1547,3 @@ def snapshot(
         "provenance": dict(model.provenance),
         **({"motivation": motivation.as_dict()} if motivation is not None else {}),
     }
-
-
-# A convenient alias for callers that describe the model rather than its table.
-model_snapshot = snapshot

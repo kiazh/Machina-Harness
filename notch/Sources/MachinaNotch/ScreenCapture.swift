@@ -29,9 +29,8 @@ enum ScreenCapture {
     static var isAuthorized: Bool { CGPreflightScreenCaptureAccess() }
 
     static func requestPermission() {
-        guard !isAuthorized, !CGRequestScreenCaptureAccess() else { return }
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
-        NSWorkspace.shared.open(url)
+        MakiSystemAccess.markRequested(.screenRecording)
+        MakiSystemAccess.shared.request(.screenRecording)
     }
 
     static func recognizedText(in jpeg: Data) async throws -> String {

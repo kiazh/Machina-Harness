@@ -19,11 +19,8 @@ struct FocusedControl: Identifiable {
     static var isAuthorized: Bool { AXIsProcessTrusted() }
 
     static func requestPermission() {
-        guard !isAuthorized else { return }
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        MakiSystemAccess.markRequested(.accessibility)
+        MakiSystemAccess.shared.request(.accessibility)
     }
 
     let id = UUID()

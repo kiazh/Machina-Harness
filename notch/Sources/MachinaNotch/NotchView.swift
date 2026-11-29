@@ -181,7 +181,7 @@ struct NotchView: View {
             } label: {
                 MakiIcon(name: "slider.horizontal.3", size: 16)
             }
-            .buttonStyle(MakiIconButtonStyle())
+            .buttonStyle(MakiIconButtonStyle(active: settingsPages.contains(page)))
             .help("Settings")
             .accessibilityLabel("Settings")
 
@@ -198,6 +198,8 @@ struct NotchView: View {
         .padding(.top, 13)
         .padding(.bottom, 8)
     }
+
+    private var settingsPages: [MakiPage] { [.settings, .permissions, .inspector] }
 
     private var statusLive: Bool {
         model.connection == "live" && model.status?.profile.paused != true

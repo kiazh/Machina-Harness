@@ -350,6 +350,30 @@ class SessionManager:
         )
         await self._cache_invalidate(session_id)
 
+    async def set_execution_mode(self, session_id: uuid.UUID, mode: str) -> None:
+        """Update a session's durable execution mode (authority-critical)."""
+        from machina.core.session_mode import MODES, set_session_mode
+
+        normalized = str(mode or "").strip().lower()
+        if normalized not in MODES:
+            raise ValueError("mode must be ask|workspace|sandbox|full")
+        await db.execute(
+            "UPDATE sessions SET execution_mode = $2, last_activity = now() WHERE id = $1",
+            session_id,
+            normalized,
+        )
+        await self._cache_invalidate(session_id)
+        set_session_mode(str(session_id), normalized)
+
+    async def set_delegation_authority(self, session_id: uuid.UUID, authority: dict) -> None:
+        """Persist the effective caps used to build a delegated child agent."""
+        await db.execute(
+            "UPDATE sessions SET delegation_authority = $2 WHERE id = $1",
+            session_id,
+            json.dumps(authority or {}),
+        )
+        await self._cache_invalidate(session_id)
+
     async def archive(self, session_id: uuid.UUID, *, claim_token: str | None = None) -> None:
         """Archive a session."""
         if claim_token is None:

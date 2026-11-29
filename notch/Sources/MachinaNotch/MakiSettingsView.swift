@@ -86,24 +86,20 @@ struct MakiSettingsView: View {
                 }
             }
 
-            Button {
-                actions.go(.permissions)
-            } label: {
-                fieldRow(
-                    title: "Web exploration",
-                    detail: "Public network research is enforced by the permission broker."
-                ) {
-                    HStack(spacing: 6) {
-                        Text("Permissions")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(MakiPalette.muted)
-                        MakiIcon(name: "chevron.right", size: 12)
-                            .foregroundStyle(MakiPalette.muted)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            MakiDivider()
+            heading("Access")
+            MakiEntry(
+                title: "Permissions & approvals",
+                description: "macOS access, pending external sends and standing grants.",
+                badge: model.approvals.isEmpty ? nil : "\(model.approvals.count) waiting",
+                badgeWarn: !model.approvals.isEmpty,
+                action: { actions.go(.permissions) }
+            )
+            MakiEntry(
+                title: "Research inspector",
+                description: "Inspect the recorded self-model and recent transitions.",
+                action: { actions.go(.inspector) }
+            )
 
             MakiDivider()
             heading("Attention & privacy")
@@ -137,17 +133,6 @@ struct MakiSettingsView: View {
                 get: { !model.muted },
                 set: { _ in model.toggleMute() }
             ))
-
-            MakiEntry(
-                title: "Permissions and approvals",
-                description: "Review scope, outstanding requests and system access.",
-                action: { actions.go(.permissions) }
-            )
-            MakiEntry(
-                title: "Research inspector",
-                description: "Inspect the recorded self-model and recent transitions.",
-                action: { actions.go(.inspector) }
-            )
 
             MakiDivider()
             heading("Control")
