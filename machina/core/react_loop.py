@@ -87,6 +87,7 @@ async def react_loop(
                 audit=audit_log,
             )
             if auto_response is not None:
+                event: StreamEvent | _LoopTerminal
                 for event in auto_response_events(auto_response):
                     yield event
                 yield _LoopTerminal(auto_response)
