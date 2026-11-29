@@ -42,6 +42,27 @@ def _str_list(params: dict[str, Any], key: str) -> list[str] | None:
     raise RpcError(INVALID_PARAMS, f"{key} must be a string or list of strings")
 
 
+def _initiative_delivery(gw: Gateway, session_id: str):
+    """Emit one in-app card event for a ready initiative item."""
+
+    def deliver(item: dict[str, Any]) -> bool:
+        gw._write(
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": gw.event_payload(
+                    "resident.initiative",
+                    str(session_id),
+                    "",
+                    initiative=item,
+                ),
+            }
+        )
+        return True
+
+    return deliver
+
+
 async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.status")
     gw.require_db()
@@ -54,7 +75,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
 
         payload["questions"] = question_broker.pending_for(payload["sessionId"])
     from machina.db.connection import db
-    from machina.resident import desktop, life, project_handoffs
+    from machina.resident import desktop, initiative, life, project_handoffs
 
     if db.connected:
         payload["idempotentPrompts"] = True
@@ -69,7 +90,22 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
             default_model=getattr(gw, "model", None),
         )
         payload.update(provider=provider, model=model)
+        if callable(getattr(gw, "_write", None)) and callable(
+            getattr(gw, "event_payload", None)
+        ):
+            try:
+                await initiative.deliver_ready(
+                    database=db,
+                    deliver=_initiative_delivery(gw, payload["sessionId"]),
+                )
+            except Exception as error:
+                record_failure("resident.initiative.delivery", error)
         payload["life"] = await life.status()
+        payload["presence"] = payload["life"].get("presence")
+        payload["initiative"] = payload["life"].get("initiative")
+        if not isinstance(payload["initiative"], dict):
+            payload["initiative"] = await initiative.status(database=db)
+        payload["self"] = payload["life"].get("self")
         if notch_local():
             payload["desktopActions"] = await desktop.pending()
         payload["turnRunning"] = await turn_active(uuid.UUID(payload["sessionId"]))
@@ -316,6 +352,35 @@ async def resident_events(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
     return {"events": await resident_store.recent_events(limit=limit)}
 
 
+async def resident_initiative_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Acknowledge a shared initiative or dismiss one from the companion surface."""
+    _require_local_transport(gw, "resident.initiative.resolve")
+    gw.require_db()
+    from machina.db.connection import db
+    from machina.resident import initiative
+
+    event_id = _str(params, "id", max_len=64)
+    status = _str(params, "status", max_len=16).lower()
+    defer_minutes = 60
+    if status in ("defer", "deferred"):
+        defer_minutes = _int(
+            params,
+            "deferMinutes",
+            60,
+            initiative.MIN_DEFER_MINUTES,
+            initiative.MAX_DEFER_MINUTES,
+        )
+    try:
+        resolved = await initiative.resolve(
+            event_id, status, defer_minutes=defer_minutes, database=db
+        )
+    except ValueError as error:
+        raise RpcError(INVALID_PARAMS, str(error)) from None
+    if not resolved:
+        raise RpcError(INVALID_PARAMS, "unknown or already resolved initiative item")
+    return {"resolved": True, "initiative": await initiative.status(database=db)}
+
+
 async def resident_profile_setup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.profile.setup")
     gw.require_db()
@@ -391,6 +456,8 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     if mode:
         _, session = await resident_runtime.ensure_session()
         resident_runtime._apply_mode(profile, session)
+        if mode == "full":
+            await resident_runtime.grant_full_authority(session)
     result = {"profile": profile}
     if personal is not None:
         from machina.resident import life
@@ -411,6 +478,79 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
 
         log_event("resident.heartbeat.pause_changed", paused=paused)
     return result
+
+
+async def resident_self_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Operator correction for Maki's durable self-model (local terminal only)."""
+    _require_local_transport(gw, "resident.self.set")
+    gw.require_db()
+    from machina.resident import life, self_model
+
+    fields = set(params) - {"token"}
+    if not fields:
+        raise RpcError(INVALID_PARAMS, "self update is empty")
+    if fields - {"name", "role", "values", "traits", "interest", "forgetInterest"}:
+        raise RpcError(INVALID_PARAMS, "Unexpected self-model field")
+    evidence = {"operator": "resident.self.set"}
+
+    if {"name", "role", "values", "traits"} & fields:
+        traits = params.get("traits")
+        if traits is not None:
+            if not isinstance(traits, dict) or not all(
+                isinstance(key, str) and type(value) in (int, float)
+                for key, value in traits.items()
+            ):
+                raise RpcError(INVALID_PARAMS, "traits must map names to numbers")
+        try:
+            await self_model.update_identity(
+                name=_str(params, "name", required=False, max_len=80) or None,
+                role=_str(params, "role", required=False, max_len=160) or None,
+                values=_str_list(params, "values"),
+                traits={str(key): float(value) for key, value in (traits or {}).items()},
+                evidence=evidence,
+            )
+        except (ValueError, PermissionError) as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from None
+
+    if "interest" in params:
+        interest = params["interest"]
+        if not isinstance(interest, dict) or set(interest) - {"topic", "strength", "remove"}:
+            raise RpcError(INVALID_PARAMS, "interest requires a topic and optional strength")
+        topic = _str(interest, "topic", max_len=80)
+        strength = interest.get("strength")
+        if strength is not None and (
+            type(strength) not in (int, float) or not 0 <= float(strength) <= 1
+        ):
+            raise RpcError(INVALID_PARAMS, "interest.strength must be 0..1")
+        remove = interest.get("remove", False)
+        if not isinstance(remove, bool):
+            raise RpcError(INVALID_PARAMS, "interest.remove must be a boolean")
+        try:
+            await self_model.correct_interest(
+                topic,
+                strength=float(strength) if strength is not None else None,
+                remove=remove,
+                evidence=evidence,
+            )
+        except (ValueError, PermissionError) as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from None
+
+    if "forgetInterest" in params:
+        try:
+            await self_model.forget_interest(
+                _str(params, "forgetInterest", max_len=80),
+                evidence=evidence,
+            )
+        except ValueError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from None
+
+    model = await self_model.load()
+    return {
+        "self": self_model.snapshot(
+            model, motivation=self_model.motivation(model, projects=await life.projects())
+        ),
+        "life": await life.status(),
+    }
 
 
 async def resident_memory_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

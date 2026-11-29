@@ -16,7 +16,15 @@ from time import monotonic
 from typing import Any
 
 from machina.observability.instrumentation import log_event
-from machina.resident import life, project_handoffs, runtime, store
+from machina.resident import (
+    initiative,
+    life,
+    presence,
+    project_handoffs,
+    reflection,
+    runtime,
+    store,
+)
 
 DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
@@ -39,6 +47,8 @@ class ResidentDaemon:
         self.gateway = gateway
         self.interval = max(MIN_INTERVAL_SECONDS, min(interval or configured_interval(), 3_600))
         self._task: asyncio.Task | None = None
+        self._stopping: asyncio.Task | None = None
+        self._stop_reason = "heartbeat_stopped"
         self._wake = asyncio.Event()
         self.last_tick: str | None = None
         self.last_error = ""
@@ -56,12 +66,16 @@ class ResidentDaemon:
         self._task = asyncio.create_task(self._run(), name="maki-resident-heartbeat")
         log_event("resident.heartbeat.started", interval_seconds=self.interval)
 
-    def stop(self) -> asyncio.Task | None:
+    def stop(self, *, reason: str = "heartbeat_stopped") -> asyncio.Task | None:
         task = self._task
         self._task = None
-        if task is not None and not task.done():
+        if task is None:
+            return None
+        self._stopping = task
+        self._stop_reason = reason
+        if not task.done():
             task.cancel()
-            log_event("resident.heartbeat.stop_requested")
+            log_event("resident.heartbeat.stop_requested", reason=reason)
         return task
 
     def status(self) -> dict[str, Any]:
@@ -74,6 +88,29 @@ class ResidentDaemon:
 
     async def _run(self) -> None:
         try:
+            # A quick stop/start must let the previous heartbeat record its
+            # suspension before this boot starts counting presence again.
+            stopping = self._stopping
+            if stopping is not None and stopping is not asyncio.current_task():
+                try:
+                    await stopping
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
+                if self._stopping is stopping:
+                    self._stopping = None
+            self._stop_reason = "heartbeat_stopped"
+            try:
+                await presence.mark_started(interval_seconds=self.interval)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                log_event(
+                    "resident.presence.start_failed",
+                    level="warning",
+                    error=type(error).__name__,
+                )
             while True:
                 try:
                     await self.tick()
@@ -95,7 +132,16 @@ class ResidentDaemon:
                     pass
                 self._wake.clear()
         except asyncio.CancelledError:
-            return
+            pass
+        finally:
+            try:
+                await presence.suspended(reason=self._stop_reason)
+            except Exception as error:
+                log_event(
+                    "resident.presence.suspend_failed",
+                    level="warning",
+                    error=type(error).__name__,
+                )
 
     async def tick(self) -> None:
         profile = await store.get_profile()
@@ -109,8 +155,36 @@ class ResidentDaemon:
 
         if not db.connected:
             return
+        try:
+            await presence.tick(completed=False, interval_seconds=self.interval)
+        except Exception as error:  # presence is additive; never block a cycle
+            log_event(
+                "resident.presence.tick_failed",
+                level="warning",
+                session_id=session.id,
+                error=type(error).__name__,
+            )
+        try:
+            reflected = await reflection.run()
+        except Exception as error:  # reflection is additive; never block a cycle
+            log_event(
+                "resident.reflection.failed",
+                level="warning",
+                session_id=session.id,
+                error=type(error).__name__,
+            )
+        else:
+            if reflected is not None:
+                try:
+                    await presence.mark_reflection()
+                except Exception as error:
+                    log_event(
+                        "resident.presence.reflection_failed",
+                        level="warning",
+                        error=type(error).__name__,
+                    )
         if await project_handoffs.dispatch_due(self.gateway, session.id):
-            self.last_tick = datetime.now(UTC).isoformat()
+            await self._record_tick()
             return
         goal = (
             await store.claim_heartbeat_goal(session.id)
@@ -120,10 +194,22 @@ class ResidentDaemon:
         if goal is not None:
             await self._run_commitment(session, goal)
         elif not await self._run_personal_cycle(session):
+            await self._record_tick()
             return
         else:
             self.last_error = ""
-        self.last_tick = datetime.now(UTC).isoformat()
+        await self._record_tick()
+
+    async def _record_tick(self) -> None:
+        try:
+            await presence.finish_tick(interval_seconds=self.interval)
+            self.last_tick = datetime.now(UTC).isoformat()
+        except Exception as error:  # presence is additive; never block a cycle
+            log_event(
+                "resident.presence.finish_failed",
+                level="warning",
+                error=type(error).__name__,
+            )
 
     async def _run_personal_cycle(self, session: Any) -> bool:
         return await life.cycle(
@@ -134,13 +220,48 @@ class ResidentDaemon:
 
     async def _personal_while_waiting(self, session: Any) -> None:
         try:
-            if not self.gateway.turn_running(session.id) and await self._run_personal_cycle(session):
+            if not self.gateway.turn_running(session.id) and await self._run_personal_cycle(
+                session
+            ):
                 self.last_tick = datetime.now(UTC).isoformat()
         except Exception as error:
             log_event(
                 "resident.life.review_wait_check_failed",
                 level="warning",
                 session_id=session.id,
+                error=type(error).__name__,
+            )
+
+    async def _share_commitment_result(
+        self, session: Any, goal: dict[str, Any], result: Any
+    ) -> None:
+        """Offer a successful commitment once, grounded in its recorded reply."""
+        from machina.db.connection import db
+
+        try:
+            recorded = await initiative.record_commitment(
+                goal,
+                parent_session_id=session.id,
+                worker_id=getattr(result, "session_id", None),
+                status_value=getattr(result, "status", ""),
+                database=db,
+            )
+        except Exception as error:
+            # Initiative is optional; never turn a real completion into a failure.
+            log_event(
+                "resident.initiative.commitment_failed",
+                level="warning",
+                error=type(error).__name__,
+            )
+            return
+        if recorded is None or recorded.event_id is None:
+            return
+        try:
+            await presence.mark_initiative()
+        except Exception as error:
+            log_event(
+                "resident.presence.initiative_failed",
+                level="warning",
                 error=type(error).__name__,
             )
 
@@ -250,6 +371,7 @@ class ResidentDaemon:
                         worker_id=getattr(result, "session_id", None),
                         outcome=getattr(result, "status", "unknown"),
                     )
+                    await self._share_commitment_result(session, goal, result)
                     self.last_error = ""
                     return
                 if not await store.heartbeat_goal_current(session.id, goal):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 
-from machina.resident import life, store
+from machina.resident import life, self_model, store
 
 
 def test_personal_activity_is_bounded_and_references_known_projects():
@@ -91,6 +91,7 @@ async def living_resident(disposable_postgres, monkeypatch, tmp_path):
     monkeypatch.setattr(usage_module, "db", database)
     monkeypatch.setattr(life, "db", database)
     monkeypatch.setattr(store, "db", database)
+    monkeypatch.setattr(self_model, "db", database)
     monkeypatch.setattr("machina.resident.rsi.db", database)
     monkeypatch.setattr(life, "workspace", lambda: tmp_path / "personal")
     session = SimpleNamespace(
@@ -175,6 +176,30 @@ async def test_personal_timeline_indexes_are_installed_on_runtime_upgrade(living
         "SELECT to_regclass('idx_resident_life_runs_completed_project')"
     ) is not None
     assert (await life.status())["enabled"]
+
+
+@pytest.mark.asyncio
+async def test_self_model_and_drive_columns_upgrade_existing_runtime(living_resident):
+    database, _, _, _ = living_resident
+    await database.execute(
+        """
+        DROP TABLE IF EXISTS resident_self_updates, resident_self_model;
+        ALTER TABLE resident_life_runs DROP COLUMN IF EXISTS drive;
+        ALTER TABLE resident_life_runs DROP COLUMN IF EXISTS candidate_key;
+        UPDATE schema_meta SET value='2026-11-28.9' WHERE key='runtime_schema_version';
+        """
+    )
+    await database.initialize_runtime_schema()
+    assert await database.fetchval("SELECT to_regclass('resident_self_model')") is not None
+    assert await database.fetchval("SELECT to_regclass('resident_self_updates')") is not None
+    columns = await database.fetch(
+        """SELECT column_name FROM information_schema.columns
+           WHERE table_name='resident_life_runs'
+             AND column_name IN ('drive','candidate_key')"""
+    )
+    assert {row["column_name"] for row in columns} == {"drive", "candidate_key"}
+    await self_model.ensure()
+    assert (await life.status())["self"]["version"] >= 1
 
 
 @pytest.mark.asyncio
@@ -540,6 +565,58 @@ async def test_personal_interests_strengthen_from_actual_work_and_fade_with_time
     )
     assert json.loads(interest_line)["recentInterests"] == expected
     assert await life.recent_interests(now + timedelta(days=60)) == []
+
+
+@pytest.mark.asyncio
+async def test_durable_self_model_is_the_single_interest_projection(
+    living_resident, monkeypatch
+):
+    database, session, replies, calls = living_resident
+    replies.append(
+        {
+            "action": "start",
+            "title": "A durable direction",
+            "interest": "Geometry",
+            "text": "A real artifact.",
+        }
+    )
+    assert await life.cycle(session)
+    assert await life.recent_interests() == [
+        {"topic": "Geometry", "recentActivities": 1}
+    ]
+    context = await store.resident_context_block(str(session.id))
+    assert "Maki's durable self-model" in context
+    assert '"recentActivities": 1' in context
+
+    later = life._clock() + timedelta(days=1)
+    monkeypatch.setattr(life, "_clock", lambda: later)
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    prompt = json.loads(calls[-1][0][1]["content"])
+    assert prompt["recentInterests"] == [
+        {"topic": "Geometry", "recentActivities": 1}
+    ]
+    assert "Maki's durable self-model" in prompt["selfContext"]
+
+    # A later cycle must not prefer a stale run-derived topic over the model.
+    stale = await database.fetchval(
+        """INSERT INTO resident_life_projects (id,profile_key,title,interest,status)
+           VALUES (gen_random_uuid(),'default','Old work','Optics','finished')
+           RETURNING id"""
+    )
+    await database.execute(
+        """INSERT INTO resident_life_runs
+               (id,profile_key,project_id,status,budget_day,reserved_tokens,
+                reserved_cost_micros,reserved_bytes,artifact,revision,started_at,
+                expires_at,finished_at)
+           VALUES (gen_random_uuid(),'default',$1,'completed',CURRENT_DATE,100,0,10,
+                   $1::uuid::text || '.md',$2,now(),now(),now())""",
+        stale,
+        "d" * 64,
+    )
+    assert await life.recent_interests() == [
+        {"topic": "Geometry", "recentActivities": 1}
+    ]
 
 
 @pytest.mark.asyncio
@@ -1217,3 +1294,57 @@ async def test_personal_revision_and_episode_survive_to_the_next_cycle(
     prompt = calls[-1][0][1]["content"]
     assert "Unexpected external change" not in prompt
     assert 'lastArtifactStatus": "unavailable' in prompt
+
+
+@pytest.mark.asyncio
+async def test_personal_cycle_offers_one_grounded_initiative_and_rest_is_silent(
+    living_resident, monkeypatch
+):
+    from machina.resident import initiative
+
+    database, session, replies, _ = living_resident
+    monkeypatch.setattr(initiative, "quiet_window", lambda now: (False, None))
+    # Keep the fixture in the recent past so PostgreSQL ``now()`` is always
+    # ahead of the simulated run window, regardless of the wall-clock hour.
+    now = life._clock().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    monkeypatch.setattr(life, "_clock", lambda: now)
+    await database.execute("UPDATE resident_life SET next_at=$1", now)
+    replies.append(
+        {
+            "action": "start",
+            "title": "Connections",
+            "interest": "combinatorics",
+            "text": "First pattern",
+            "reflection": "The pattern admits another arrangement.",
+        }
+    )
+    assert await life.cycle(session)
+
+    state = await life.status()
+    [item] = state["initiative"]["pending"]
+    run = state["recent"][0]
+    assert item["state"] == "ready"
+    assert item["reference"] == f"personal-run:{run['id']}"
+    assert item["evidence"] == {
+        "runId": run["id"],
+        "projectId": state["projects"][0]["id"],
+        "artifact": run["artifact"],
+        "revision": run["revision"],
+    }
+    assert "Connections" in item["summary"]
+    payload = json.loads(
+        await database.fetchval(
+            "SELECT payload FROM resident_events WHERE source='initiative'"
+        )
+    )
+    assert payload["decision"] == "share_now"
+    assert payload["evidence"]["runId"] == run["id"]
+
+    later = now + timedelta(minutes=1)
+    monkeypatch.setattr(life, "_clock", lambda: later)
+    await database.execute("UPDATE resident_life SET next_at=$1", later)
+    replies.append({"action": "rest"})
+    assert await life.cycle(session)
+    assert await database.fetchval(
+        "SELECT count(*) FROM resident_events WHERE source='initiative'"
+    ) == 1

@@ -22,6 +22,9 @@ from machina.observability.diagnostics import record_failure
 from machina.permissions.commands import executable_name
 
 MODES = ("ask", "workspace", "sandbox", "full")
+# Irreversible external effects get a final operator decision even when the
+# session holds full-mode authority. The exact payload is bound to the digest.
+CONFIRM_OPERATIONS = frozenset({"tool.apple_mail_send", "tool.web_form_submit"})
 
 # Opaque execution: npm/pip/build/test scripts can run arbitrary code. Never
 # classify as harmless by name alone.
@@ -1014,6 +1017,8 @@ def _has_full_grant(grants: list[dict], req: ActionRequest) -> bool:
 def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     """Policy decision without side effects. Grants checked by digest/scope."""
     grants = grants or []
+    if req.operation in CONFIRM_OPERATIONS:
+        return Decision("pending", "confirm the exact external send", req)
     if req.operation == "tool.resident_desktop_run":
         return Decision("pending", "review the exact desktop actions", req)
     if req.operation == "tool.resident_desktop_press":

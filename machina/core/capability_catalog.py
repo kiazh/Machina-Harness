@@ -83,7 +83,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_form_submit",
     ),
     "documents and RAG": ("index_document", "search_documents"),
-    "apple": ("apple_mail_draft", "apple_calendar_agenda"),
+    "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda"),
     "memory and recall": (
         "remember",
         "recall",

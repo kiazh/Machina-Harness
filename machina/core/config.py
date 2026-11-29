@@ -552,6 +552,12 @@ DEFAULTS: dict[str, Any] = {
     # machine, and the feature degrades to one honest text line when the OS
     # provides nothing. The bar hides only when this is false.
     "nowplaying_enabled": True,
+    # Maki's initiative policy owns quiet hours server-side: ready
+    # conversation starters are deferred instead of waking the operator.
+    # Clients consume the resulting decision and do not re-apply a second window.
+    "maki_quiet_hours_enabled": True,
+    "maki_quiet_start_hour": 22,
+    "maki_quiet_end_hour": 8,
 }
 
 # Map config keys to their legacy environment variable names
@@ -778,6 +784,8 @@ def _check_int_bounds(key: str, val: int) -> None:
         "optimization_compression_min_trigger_tokens": (0, 10_000_000),
         "optimization_compression_max_latency_ms": (1, 10_000),
         "optimization_shadow_retention_days": (0, 3650),
+        "maki_quiet_start_hour": (0, 23),
+        "maki_quiet_end_hour": (0, 23),
     }
     if key in bounds:
         lo, hi = bounds[key]
@@ -993,6 +1001,12 @@ class Config:
     eviction_max_tokens: int = 0
     # Pinned now-playing bar: show what is playing on this computer.
     nowplaying_enabled: bool = True
+    # Maki's initiative policy owns quiet hours server-side: ready
+    # conversation starters are deferred instead of waking the operator.
+    # Clients consume the resulting decision and do not re-apply a second window.
+    maki_quiet_hours_enabled: bool = True
+    maki_quiet_start_hour: int = 22
+    maki_quiet_end_hour: int = 8
     # Versioned, non-sensitive workspace UI state (plan §21); see DEFAULTS for
     # the document contract and WORKSPACE_UI_STATE_MAX_BYTES for the bound.
     workspace_ui_state: str = ""

@@ -204,6 +204,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_resident_life_one_run
 ALTER TABLE resident_life ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE resident_life_projects ADD COLUMN IF NOT EXISTS next_question TEXT NOT NULL DEFAULT '';
 ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS reflection TEXT NOT NULL DEFAULT '';
+ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS drive TEXT NOT NULL DEFAULT '';
+ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS candidate_key TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS resident_project_guidance (
     session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -252,3 +254,73 @@ ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_out
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID REFERENCES sessions(id) ON DELETE SET NULL;
 -- A missing resume target must still be distinguishable from a never-started goal.
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_resume_worker_id UUID;
+
+-- Durable self-model for independent personal activity. Sections stay small
+-- JSON so the whole model is inspectable without joining many tables.
+-- Identity and traits are operator-owned; cycles update the remaining sections
+-- through bounded deltas with recorded evidence.
+CREATE TABLE IF NOT EXISTS resident_self_model (
+    profile_key TEXT PRIMARY KEY REFERENCES resident_profile(profile_key) ON DELETE CASCADE,
+    identity JSONB NOT NULL DEFAULT '{}'::jsonb,
+    traits JSONB NOT NULL DEFAULT '{}'::jsonb,
+    interests JSONB NOT NULL DEFAULT '[]'::jsonb,
+    opinions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    intentions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    patterns JSONB NOT NULL DEFAULT '[]'::jsonb,
+    reflection JSONB NOT NULL DEFAULT '{}'::jsonb,
+    version INT NOT NULL DEFAULT 1 CHECK (version > 0),
+    provenance JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Append-only provenance for every self-model write. Kept separate so the
+-- current model stays small and the history remains auditable.
+CREATE TABLE IF NOT EXISTS resident_self_updates (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    profile_key TEXT NOT NULL REFERENCES resident_profile(profile_key) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    delta JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+    model_version INT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_resident_self_updates_recent
+    ON resident_self_updates(profile_key, created_at DESC);
+
+-- Durable temporal presence. This records only what the heartbeat observed:
+-- when it was last awake, when it was suspended, and how many scheduled
+-- checks could not run. It never implies personal activity during a gap.
+CREATE TABLE IF NOT EXISTS resident_presence (
+    profile_key TEXT PRIMARY KEY REFERENCES resident_profile(profile_key) ON DELETE CASCADE,
+    boot_id UUID NOT NULL DEFAULT gen_random_uuid(),
+    epoch INT NOT NULL DEFAULT 0 CHECK (epoch >= 0),
+    interval_seconds INT NOT NULL DEFAULT 300
+        CHECK (interval_seconds BETWEEN 5 AND 3600),
+    last_tick_at TIMESTAMPTZ,
+    last_awake_at TIMESTAMPTZ,
+    suspended_at TIMESTAMPTZ,
+    resumed_at TIMESTAMPTZ,
+    missed_cycles INT NOT NULL DEFAULT 0 CHECK (missed_cycles >= 0),
+    missed_cycles_total INT NOT NULL DEFAULT 0 CHECK (missed_cycles_total >= 0),
+    last_reflection_at TIMESTAMPTZ,
+    last_initiative_at TIMESTAMPTZ,
+    suspend_reason TEXT NOT NULL DEFAULT '',
+    awake BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS boot_id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS epoch INT NOT NULL DEFAULT 0;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS interval_seconds INT NOT NULL DEFAULT 300;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS last_tick_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS last_awake_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS resumed_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS missed_cycles INT NOT NULL DEFAULT 0;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS missed_cycles_total INT NOT NULL DEFAULT 0;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS last_reflection_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS last_initiative_at TIMESTAMPTZ;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS suspend_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS awake BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE resident_presence ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();

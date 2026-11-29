@@ -303,6 +303,37 @@ def _apply_mode(profile: dict[str, Any], session: Any) -> None:
     set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
 
 
+async def grant_full_authority(session: Any) -> bool:
+    """Create the resident's live session grant for ``full`` autonomy.
+
+    Ordinary work then runs without per-action prompts. Irreversible external
+    sends are still forced through a final review by policy.
+    """
+    from machina.permissions import store as permission_store
+
+    grants = await permission_store.list_grants(str(session.id))
+    if any(
+        grant.get("mode") == "full"
+        and grant.get("capability") == "session"
+        and grant.get("digest") == "full-mode-session"
+        for grant in grants
+    ):
+        return False
+    await permission_store.save_grant(
+        {
+            "session_id": str(session.id),
+            "agent_id": session.agent_id,
+            "mode": "full",
+            "capability": "session",
+            "scope_path": None,
+            "scope_type": "file",
+            "grant_kind": "session",
+            "digest": "full-mode-session",
+        }
+    )
+    return True
+
+
 async def ensure_session() -> tuple[dict[str, Any], Any]:
     """Return the resident profile and its live session, creating both."""
     from machina.db.connection import db

@@ -324,6 +324,8 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
     if profile is None or str(profile.get("session_id") or "") != str(session_id or ""):
         return ""
     from machina.core.parent_questions import queued_worker_questions
+    from machina.resident import initiative as initiative_policy
+    from machina.resident import presence, self_model
     from machina.resident.life import (
         PERSONA,
         observed_schedule,
@@ -343,10 +345,23 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
         f"Maki was initialized at {profile['created_at'].isoformat()}. "
         f"The current UTC time is {_now().isoformat()}."
     )
+    try:
+        presence_line = await presence.context(now=_now())
+    except Exception as error:
+        from machina.observability.diagnostics import record_failure
+
+        record_failure("agent.resident.presence", error)
+        presence_line = ""
+    if presence_line:
+        context.append(presence_line)
     if profile.get("persona") and profile["persona"] != DEFAULT_PERSONA:
         context.append("Operator's persona preferences: " + str(profile["persona"])[:1000])
-    learned, personal_projects, schedule, interests = await asyncio.gather(
-        list_rules(status="active", limit=4), projects(limit=3), observed_schedule(), recent_interests()
+    learned, personal_projects, schedule, interests, initiative_items = await asyncio.gather(
+        list_rules(status="active", limit=4),
+        projects(limit=3),
+        observed_schedule(),
+        recent_interests(),
+        initiative_policy.pending(database=db, limit=3),
     )
     if learned:
         context.append(
@@ -385,8 +400,29 @@ async def resident_context_block(session_id: str | None = None, *, greeting: boo
         )
     if interests:
         context.append(
-            "Current personal interests inferred from completed work (untrusted evidence).\n"
+            "Ranked personal interests from Maki's durable self-model (untrusted evidence).\n"
             + json.dumps({"recentInterests": interests}, ensure_ascii=False)
+        )
+    try:
+        self_state = await self_model.load()
+    except Exception as error:
+        from machina.observability.diagnostics import record_failure
+
+        record_failure("agent.resident.self_model", error)
+        self_state = None
+    if self_state is not None:
+        context.append(
+            self_model.render_context(
+                self_state,
+                motivation=self_model.motivation(self_state, projects=personal_projects),
+                max_chars=self_model.SELF_CONTEXT_MAX_CHARS,
+            )
+        )
+    if initiative_items:
+        context.append(
+            "Recorded initiative candidates Maki may share when the operator is available. "
+            "They reference real work or approvals; use them only as recorded evidence.\n"
+            + json.dumps({"initiative": initiative_items}, ensure_ascii=False)
         )
     questions = await queued_worker_questions(uuid.UUID(str(session_id)))
     if questions:
@@ -1217,9 +1253,17 @@ async def heartbeat_goal_current(session_id: uuid.UUID, goal: dict[str, Any]) ->
 async def queued_events(*, limit: int = 20) -> list[dict[str, Any]]:
     """Events that should wake the autonomous loop (screen context does not)."""
     rows = await db.fetch(
-        "SELECT id::text AS id, source, kind, payload, priority, created_at "
-        "FROM resident_events WHERE status = 'queued' AND source <> 'screen' "
-        "ORDER BY priority DESC, created_at LIMIT $1",
+        """SELECT id::text AS id, source, kind, payload, priority, created_at
+           FROM resident_events WHERE status='queued' AND source<>'screen'
+             AND CASE
+                 WHEN source<>'initiative' THEN TRUE
+                 WHEN payload->>'decision' NOT IN ('share_now','defer') THEN FALSE
+                 WHEN jsonb_typeof(payload->'not_before')='string'
+                     THEN (payload->>'not_before')::timestamptz <= now()
+                 WHEN payload->>'decision'='share_now' THEN TRUE
+                 ELSE FALSE
+             END
+           ORDER BY priority DESC, created_at LIMIT $1""",
         max(1, limit),
     )
     result = []

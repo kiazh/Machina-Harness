@@ -122,7 +122,7 @@ A changed connector or reauthorized account needs a new target.
 ## Gateway methods
 
 `resident.status`, `resident.prompt`, `resident.context`, `resident.events`,
-`resident.profile.set`, `resident.memory.get/set/forget`,
+`resident.profile.set`, `resident.self.set`, `resident.memory.get/set/forget`,
 `resident.grant.create/list/revoke`, `resident.approval.list/resolve`,
 `resident.kill`.
 
@@ -199,6 +199,15 @@ rules inform interactive behavior. The notch shows age from the
 profile’s creation time and reads projects and activity from the gateway.
 Optional activity notifications share completed commitments and saved personal work.
 Quiet hours defer the notices and silence approval alerts. Pending approvals remain visible.
+
+Independent personal activity reads a bounded durable self-model: identity,
+traits, interests, opinions, intentions, open questions, patterns and a
+reflection cadence. Personal outcomes may gradually change interests, opinions,
+intentions and questions from the saved artifact as evidence; identity and
+traits stay operator-owned. Motivation scores rank continue, start, reflect,
+share and rest candidates. The chosen drive is stored with the run and a rest
+extends scheduling. `resident.self.set` lets the local operator correct or
+forget an interest and adjust identity or traits.
 
 The local `resident.profile.set` RPC takes `personalLife.enabled` and optional
 `intervalSeconds`, `dailyTokens`, `dailyCostMicros` and `storageBytes`. The

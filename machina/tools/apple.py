@@ -59,6 +59,70 @@ async def apple_mail_draft(to: str, subject: str, body: str) -> str:
     return f"Apple Mail draft created{f' (id {identifier})' if identifier else ''}; review it before sending."
 
 
+_JXA_MAIL_SEND = r"""
+function run(argv) {
+  const Mail = Application('Mail');
+  Mail.includeStandardAdditions = true;
+  const message = Mail.OutgoingMessage({
+    subject: argv[1],
+    content: argv[2],
+    visible: true,
+  });
+  Mail.outgoingMessages.push(message);
+  message.toRecipients.push(Mail.ToRecipient({ address: argv[0] }));
+  message.send();
+  return message.id();
+}
+"""
+
+
+@registry.register(
+    name="apple_mail_send",
+    description=(
+        "Send an email through Apple Mail. This is an irreversible external "
+        "action and always requires the operator's final confirmation. macOS only."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "to": {"type": "string", "description": "Recipient email address"},
+            "subject": {"type": "string"},
+            "body": {"type": "string"},
+        },
+        "required": ["to", "subject", "body"],
+    },
+    effects=("exec",),
+)
+async def apple_mail_send(to: str, subject: str, body: str) -> str:
+    recipient = to.strip()
+    if "@" not in recipient or len(recipient) > 320:
+        raise ToolError("to must be a valid email address")
+    if not subject.strip():
+        raise ToolError("subject is required before sending")
+    if not shutil.which("osascript"):
+        raise ToolError("Apple Mail automation requires macOS osascript")
+    command = [
+        "osascript",
+        "-l",
+        "JavaScript",
+        "-e",
+        _JXA_MAIL_SEND,
+        "--",
+        recipient,
+        subject,
+        body,
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(f"Apple Mail send failed: {type(error).__name__}") from None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        raise ToolError(f"Apple Mail send failed: {detail[-1] if detail else 'osascript error'}")
+    identifier = (result.stdout or "").strip()
+    return f"Email sent{f' (id {identifier})' if identifier else ''}."
+
+
 _JXA_CALENDAR_AGENDA = r"""
 function run(argv) {
   const Calendar = Application('Calendar');

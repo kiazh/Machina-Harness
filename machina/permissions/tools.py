@@ -34,6 +34,15 @@ def action_for_tool(name: str, args: dict) -> dict:
         from machina.tools.web_form import submit_spec
 
         return submit_spec(args)
+    if name == "apple_mail_send":
+        to = str(args.get("to", "")).strip()
+        subject = str(args.get("subject", ""))
+        body = str(args.get("body", ""))
+        return {
+            "operation": "tool.apple_mail_send",
+            "targets": [to],
+            "content": f"To: {to}\nSubject: {subject}\n\n{body}",
+        }
     if name in ("mcp_list", "mcp_describe", "mcp_receipt_status"):
         return {"operation": "context.read", "targets": []}
     if name == "mcp_connect":
