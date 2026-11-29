@@ -175,17 +175,15 @@ adding permanent compatibility exports for removed internals.
 
 ## Also in flight
 
-- **UI agent** (subagent session `ses_dda131b7bffeaJTCKkUQDDTbj6`) is doing the
-  notch positioning fix (mini shell flush with the top, face on the left wing)
-  and a deliberate personality pass: mascot eye-tracking/blink/breath/tilt/
-  squish/bounce, springy hover/press/selection, page transitions, approval and
-  activity entrances, composer focus/mic pulse/send pop, animated settings
-  switches, playful empty states. Constraints: respect Reduce Motion, no SwiftUI
-  `.onHover`, no idle 60Hz work, no per-frame large blurs/shadows, keep one
-  instance and the permissions/approvals functionality. When it reports: review
-  the diff, build, replace `~/Applications/MachinaNotch.app`, relaunch one
-  instance, verify the mini sits on the notch and check idle CPU / crash logs,
-  then commit.
+- **UI pass is landed** in `96d85527`: compact shell flush on the notch, face
+  and status dot on the left wing, waveform/chevron on the right; pointer-aware
+  eyes, blink, breath, tilt, squish, bounce, pet/listen reactions; springy nav,
+  press, hover, badges, card/row reveals, page transitions, composer glow/mic
+  pulse/send pop, animated settings/permissions/grants; Reduce Motion honored;
+  idle CPU 0.0–0.1%; one instance (PID 95116). Legacy views and the NotchAgents
+  notice are deleted because the final surface is the maki_complete port. The
+  installed app shows Microphone and Speech granted; Accessibility and Screen
+  Recording still need the user's consent in System Settings.
 - **Settings permissions page** must expose real Accessibility, Screen
   Recording, Microphone, and Speech status plus approvals/grants. The UI agent
   owns this surface; verify it against real system state, not just labels.
