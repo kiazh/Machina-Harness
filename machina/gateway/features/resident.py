@@ -452,8 +452,16 @@ async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str,
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
     if mode:
+        from machina.core.session import session_manager
+
         _, session = await resident_runtime.ensure_session()
         resident_runtime._apply_mode(profile, session)
+        # _apply_mode updates the in-process registry; workers read the durable
+        # session row. Persist the mapped mode so a later delegation cannot
+        # fall back to a stale ask/workspace value.
+        await session_manager.set_execution_mode(
+            session.id, resident_runtime._SESSION_MODES.get(mode, "ask")
+        )
         if mode == "full":
             await resident_runtime.grant_full_authority(session)
     result = {"profile": profile}
