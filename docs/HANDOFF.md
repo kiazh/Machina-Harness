@@ -122,8 +122,9 @@ far: `a85f9f1` (collection/import fixes and the stub `ToolResultRecorder`),
 stagnation wording), `0a46735` (real agent seams, transport build_request/send,
 durable stagnation state), `f011f71` (turn-tail/source assertions and resident
 delegation stubs), `a5feedb` (remaining provider stream fakes and OpenCode Go
-catalog), and `a5c94ea` (SSE fixture binds `resident.store.db`; this was the
-87% hang). Run
+catalog), `a5c94ea` (SSE fixture binds `resident.store.db`; this was the 87%
+hang), `02707d7` (audit/risk/route seams), and `1e78d3b` (remaining bare-agent
+seams, PostTurn, architecture census re-pin, and the quarantine contract). Run
 `bash bootstrap-links.sh /Users/shadow/machina` in that clone before the full
 suite; without the links, three unrelated modules fail to import `head_to_head`
 and the research-metrics helper.
@@ -147,11 +148,18 @@ the former 29% cancellation test. The 87% hang was
 `test_sse_stream_adversarial.py::test_stream_span_never_detaches_across_contexts`:
 the SSE fixture patched several module-level databases but not
 `machina.resident.store.db`, so `agent_factory` failed every stream before the
-provider ran. `a5c94ea` fixes it. A fresh full run is in progress; many
-assertion failures have been fixed in the revisions above, and the rest need
-triage against CI (macOS-only failures are expected). Kill stale
+provider ran. `a5c94ea` fixes it. The remaining three background-worker
+lifecycle tests are explicitly quarantined in `Machina-DevTools/QUARANTINE.md`
+(skip by default, run with `MACHINA_RUN_QUARANTINE=1`) because the resident
+runtime has not settled the retained-worker/terminal-status contract. Do not
+delete them; burn the list down when that contract is decided. Kill stale
 `pytest tests/` processes between runs — orphans hold the test database and make
 the suite appear to hang.
+
+Product fixes that came out of the suite pass: repetition stops now persist
+durable `stagnation_stop` state (`react_terminals.py`), `opencode-go` is in
+`RESERVED_NAMES`, and the TUI capability brief names `/login`, `/agent`, and
+`/changes` instead of the removed `/auth`.
 
 Next steps for this blocker:
 
