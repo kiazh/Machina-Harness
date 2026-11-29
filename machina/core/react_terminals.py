@@ -12,10 +12,12 @@ from collections.abc import Callable
 from typing import Any
 
 from machina.core.models import AgentResponse
+from machina.core.session import session_manager
 from machina.core.turn_flow import provider_failure_response, stopped_response
 from machina.core.turn_state import (
     STOP_REPAIR_DEADLINE,
     STOP_REPAIR_TOKEN_BUDGET,
+    STOP_TASK_RUN,
     TurnState,
     TurnStop,
 )
@@ -62,6 +64,22 @@ async def terminal_for_stop(
             tool_calls=len(state.tool_calls_made),
             reason=str(stop.text)[:240],
         )
+        # A repetition stop is a stagnation stop: keep the durable evidence in
+        # session state so it survives the turn and never re-enters the model's
+        # recent-context window as a chunk (FM8).
+        if (
+            stop.kind == STOP_TASK_RUN
+            and "repeated identical tool action" in str(stop.text).lower()
+        ):
+            from machina.controller import wiring
+
+            await wiring.record_stagnation_state(
+                session_manager,
+                state.session_id,
+                str(stop.text),
+                str(stop.text),
+                state.tool_calls_made,
+            )
     await agent._flush_pending_chunks(state.pending_chunks)
     agent._schedule_memory_consolidation(state.session_id)
     return stopped_response(
