@@ -1,0 +1,306 @@
+"""Turn evidence collection: resident context, memory/growth, RAG, archive.
+
+Each collector preserves the exact retrieval order and boundary handling of the
+inline ``ContextPreparer.prepare`` code: optional failures are reported and
+preserve the primary turn, growth decisions live on the shared RSI context
+vars, and digest retrieval falls back to plain memory retrieval only when no
+digest was produced.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from machina.core.config import config
+from machina.core.context import context_manager
+from machina.core.models import ContextChunk
+from machina.core.rsi_context import growth_episode as _growth_episode
+from machina.core.rsi_context import rsi_choice as _rsi_choice
+from machina.observability.diagnostics import record_failure
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "MemoryEvidence",
+    "ResidentEvidence",
+    "collect_archive_evidence",
+    "collect_memory_evidence",
+    "collect_rag_context",
+    "collect_resident_evidence",
+]
+
+
+@dataclass(frozen=True)
+class ResidentEvidence:
+    """Resident persona/screen evidence and the image-reuse decision."""
+
+    context: str
+    screen: str
+    fast_greeting: bool
+    can_reuse_images: bool
+
+
+@dataclass
+class MemoryEvidence:
+    """Long-term memory chunks plus the growth decision that shaped them."""
+
+    chunks: list[tuple] = field(default_factory=list)
+    growth_notes: Any = None
+    growth_state: str = "skipped"
+    retrieve_memory: bool = True
+
+
+_GREETINGS = {
+    "hi",
+    "hey",
+    "hello",
+    "hi maki",
+    "hey maki",
+    "hello maki",
+    "hi, maki",
+    "hey, maki",
+    "hello, maki",
+}
+
+
+def _is_greeting(user_message: str, images: list[dict[str, str]], screen: str) -> bool:
+    return (
+        not images and not screen and user_message.strip().casefold().rstrip("!.? ") in _GREETINGS
+    )
+
+
+async def collect_resident_evidence(
+    host: Any,
+    session: Any,
+    user_message: str,
+    images: list[dict[str, str]],
+) -> ResidentEvidence:
+    """Read the resident persona block and the screen-text evidence."""
+    from machina.resident.desktop import worker_turn
+    from machina.resident.runtime import screen_text_evidence
+
+    resident_context = ""
+    screen_evidence = screen_text_evidence(session.id)
+    greeting = False
+    worker = worker_turn.get()
+    can_reuse_images = worker is None or worker[0] != session.id
+    if not host.delegated:
+        try:
+            from machina.resident.store import resident_context_block
+
+            greeting = _is_greeting(user_message, images, screen_evidence)
+            resident_context = await resident_context_block(str(session.id), greeting=greeting)
+            can_reuse_images = can_reuse_images and not resident_context
+        except Exception as error:
+            can_reuse_images = False
+            record_failure("agent.resident.persona", error)
+    return ResidentEvidence(
+        context=resident_context,
+        screen=screen_evidence,
+        fast_greeting=bool(resident_context and greeting),
+        can_reuse_images=can_reuse_images,
+    )
+
+
+def _memory_enabled() -> bool:
+    try:
+        return bool(config.get("memory_enabled"))
+    except Exception as error:
+        # Optional fallback preserves the primary outcome; report no payload.
+        record_failure("agent._prepare_context", error)
+        return True
+
+
+async def _growth_evidence(
+    host: Any,
+    session: Any,
+    session_id: uuid.UUID,
+    user_message: str,
+    evidence: MemoryEvidence,
+) -> None:
+    growth_state = "unavailable"
+    try:
+        from machina.memory.growth import growth_store
+
+        decision = await asyncio.wait_for(
+            growth_store.begin(host.agent_id, session_id, user_message, session.context_budget),
+            2,
+        )
+        growth_notes = decision.get("notes")
+        if growth_notes is None:
+            growth_notes = (await asyncio.wait_for(growth_store.get(host.agent_id), 2))["notes"]
+        _growth_episode.set(decision["id"])
+        _rsi_choice.set(decision.get("rsi", {}))
+        growth_state = "active"
+        evidence.retrieve_memory = decision["action"] == "retrieve"
+    except Exception as exc:
+        record_failure("agent.growth.prepare", exc)
+        growth_notes = None
+    evidence.growth_notes = growth_notes
+    evidence.growth_state = growth_state
+
+
+async def _retrieve_memories(
+    host: Any,
+    session: Any,
+    session_id: uuid.UUID,
+    user_message: str,
+    retrieved_chunks: list[tuple],
+    *,
+    audit: Any,
+) -> None:
+    try:
+        from machina.memory.embeddings import embed_query
+
+        query_embedding = await embed_query(user_message)
+        digest = None
+        digest_enabled = False
+        try:
+            digest_enabled = bool(config.get("memory_digest_enabled"))
+        except Exception as error:
+            record_failure("agent.memory_digest.config", error)
+        retrieve_digest = getattr(host.memory_retriever, "retrieve_digest", None)
+        if digest_enabled and callable(retrieve_digest):
+            try:
+                digest = await retrieve_digest(
+                    query=user_message,
+                    agent_id=host.agent_id,
+                    session_id=session_id,
+                    emotion=None if host.delegated else session.state.get("emotion"),
+                    persona_enabled=False if host.delegated else None,
+                    query_embedding=query_embedding,
+                    max_items=max(1, int(config.get("memory_digest_max_facts"))),
+                    max_chars=max(200, int(config.get("memory_digest_max_chars"))),
+                    candidate_limit=max(1, int(config.get("memory_digest_candidates"))),
+                )
+            except Exception as exc:
+                record_failure("agent.memory_digest", exc)
+                digest = None
+
+        if digest is not None:
+            if digest.selected:
+                chunk = ContextChunk(
+                    id=uuid.uuid4(),
+                    session_id=session_id,
+                    agent_id=host.agent_id,
+                    chunk_type="memory",
+                    payload={
+                        "content": digest.text,
+                        "importance": max(item.memory.importance for item in digest.selected),
+                        "category": "digest",
+                        "persona_interpretation": None,
+                    },
+                    token_count=_token_count(digest.text),
+                )
+                retrieved_chunks.append((chunk, max(item.score for item in digest.selected)))
+                audit(
+                    "memory_digest",
+                    session_id=str(session_id),
+                    candidates=len(digest.selected) + digest.omitted,
+                    selected=len(digest.selected),
+                    omitted=digest.omitted,
+                    chars=digest.char_count,
+                )
+        else:
+            retrieved_memories = await host.memory_retriever.retrieve(
+                query=user_message,
+                agent_id=host.agent_id,
+                session_id=session_id,
+                emotion=None if host.delegated else session.state.get("emotion"),
+                persona_enabled=False if host.delegated else None,
+                query_embedding=query_embedding,
+            )
+            for retrieved in retrieved_memories:
+                memory = retrieved.memory
+                chunk = ContextChunk(
+                    id=memory.id,
+                    session_id=session_id,
+                    agent_id=host.agent_id,
+                    chunk_type="memory",
+                    payload={
+                        "content": memory.content,
+                        "importance": memory.importance,
+                        "category": memory.category,
+                        "persona_interpretation": (
+                            None if host.delegated else retrieved.persona_interpretation
+                        ),
+                    },
+                    token_count=_token_count(memory.content),
+                )
+                retrieved_chunks.append((chunk, retrieved.score))
+    except Exception as exc:
+        logger.warning("Memory retrieval failed: %s", exc)
+
+
+def _token_count(text: str) -> int:
+    from machina.core.assembler import get_token_count
+
+    return get_token_count(text)
+
+
+async def collect_memory_evidence(
+    host: Any,
+    session: Any,
+    session_id: uuid.UUID,
+    user_message: str,
+    *,
+    include_memory: bool,
+    audit: Any,
+) -> MemoryEvidence:
+    """Run the optional growth decision and memory retrieval."""
+    evidence = MemoryEvidence()
+    memory_enabled = _memory_enabled()
+    growth_enabled = (
+        not host.delegated
+        and include_memory
+        and memory_enabled
+        and config.get("personality_growth_enabled")
+    )
+    if growth_enabled:
+        await _growth_evidence(host, session, session_id, user_message, evidence)
+    if include_memory and memory_enabled and evidence.retrieve_memory:
+        await _retrieve_memories(
+            host,
+            session,
+            session_id,
+            user_message,
+            evidence.chunks,
+            audit=audit,
+        )
+    return evidence
+
+
+async def collect_rag_context(host: Any, session_id: uuid.UUID, query: str) -> list[tuple]:
+    """Retrieve RAG context for the query if a RAG pipeline is configured."""
+    if host.rag_pipeline is None:
+        # Test-observed diagnostic: last RAG retrieval mode (no production reader).
+        host._last_rag_mode = "disabled"
+        return []
+    try:
+        results = await asyncio.wait_for(
+            host.rag_pipeline.search(query=query, session_id=session_id, top_k=5, rerank=True),
+            timeout=15,
+        )
+        host._last_rag_mode = "ready" if results else "empty-index"
+        return [(result.chunk, result.score) for result in results]
+    except Exception as exc:
+        host._last_rag_mode = "unavailable"
+        logger.warning("RAG retrieval failed: %s", exc)
+        return []
+
+
+async def collect_archive_evidence(
+    session_id: uuid.UUID,
+    user_message: str,
+) -> list[tuple]:
+    """Retrieve text archived from the live context for this session."""
+    try:
+        archive_hits = context_manager.search_archive_text(session_id, user_message)
+        return await asyncio.wait_for(archive_hits, timeout=5)
+    except Exception as exc:
+        logger.warning("Archived context retrieval failed: %s", exc)
+        return []

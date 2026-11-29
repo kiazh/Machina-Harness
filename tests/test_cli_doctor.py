@@ -26,6 +26,7 @@ def test_doctor_imports_node_version_from_the_real_launcher(monkeypatch) -> None
     assert result.exit_code == 0, result.output
     assert "Machina Doctor" in result.output
     assert "Node.js:" in result.output
+    assert "OpenCLI (logged-in browser):" in result.output
 
 
 @pytest.mark.parametrize("override_key", [None, "DATABASE_URL", "MACHINA_DATABASE_URL"])

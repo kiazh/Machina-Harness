@@ -21,6 +21,7 @@ import type { NoticeKind } from "../features/index.ts";
 import type { AppKeybindings } from "../keybindings.ts";
 import type { FocusRegion } from "../workspace/state.ts";
 import type { ScreenView } from "./contracts.ts";
+import { matchesExplorerKey as matchesExplorerBinding } from "./keyboardExplorer.ts";
 
 /** Minimal render seam the router needs from the TUI. */
 export interface KeyboardTui {
@@ -550,16 +551,9 @@ export class KeyboardRouter {
 		return undefined;
 	}
 
-	/**
-	 * Ctrl+T / Ctrl+Shift+E / Alt+E. Ctrl+Shift+E is the browser-safe
-	 * alias because Chrome/Edge reserve Ctrl+T before the page sees it.
-	 */
+	/** Delegate the explorer chord to the shared binding matcher. */
 	private matchesExplorerKey(data: string): boolean {
-		return (
-			this.host.keybindings.matches(data, "explorer") ||
-			this.host.keybindings.matches(data, "explorerAlt") ||
-			this.host.keybindings.matches(data, "explorerSafe")
-		);
+		return matchesExplorerBinding(this.host.keybindings, data);
 	}
 
 	/**

@@ -23,8 +23,9 @@ import type { FamilySession } from "../features/index.ts";
 import { FamilyStore, listFamilySessions } from "../family.ts";
 import type { SteeringItem } from "../activity.ts";
 import type { HistoryEntry, SessionInfo, SessionResult } from "../protocol.ts";
-import { tailEntries, trimSupersededHistory, type TailBlock } from "../tail.ts";
+import { trimSupersededHistory } from "../tail.ts";
 import type { SessionHost } from "./contracts.ts";
+import { replayTail } from "./tailReplay.ts";
 
 export class SessionController {
 	private readonly host: SessionHost;
@@ -151,7 +152,7 @@ export class SessionController {
 		this.rememberSession(session.id);
 		this.host.transcript.clear();
 		this.host.transcript.replay(trimSupersededHistory(history, tail));
-		this.replayTail(session, tail);
+		replayTail(this.host, session, tail);
 		this.host.turnSession.restoreSessionTokens(session.id);
 		// Preserve the active turn's latest cumulative usage across switches
 		// without mixing turns: completed total plus this session's turn total.
@@ -374,14 +375,7 @@ export class SessionController {
 				accepted = true;
 				this.host.turnSession.shiftSteering(sessionId);
 			}
-			while (this.host.turnSession.isInFlight(sessionId) && this.host.turnSession.queuedSteering(sessionId).length > 0) {
-				const head = this.host.turnSession.queuedSteering(sessionId)[0]!;
-				const queueVersion = this.host.activity.queueVersion(sessionId);
-				const queued = await this.host.request<{ queued: boolean; items?: SteeringItem[] }>("prompt.steer", { sessionId, text: head });
-				if (!queued.queued) break;
-				this.host.turnSession.shiftSteering(sessionId);
-				if (this.host.activity.queueVersion(sessionId) === queueVersion) this.host.activity.setQueue(sessionId, queued.items ?? []);
-			}
+			await this.forwardQueuedSteering(sessionId);
 		} catch (error) {
 			this.host.print(`Steering is retained. Open /activity to retry: ${message(error)}`, "warning");
 		} finally {
@@ -393,40 +387,15 @@ export class SessionController {
 		}
 	}
 
-	// ─── hidden-session live tails ──────────────────────────────────────────
-
-	/**
-	 * Replay a consumed hidden-session tail in rendered order. Historical
-	 * blocks re-enter through the resume path; ACTIVE blocks (streaming text,
-	 * a running tool) re-enter through the live event path carrying their
-	 * turn/tool identity, so the completion events that follow reconcile them
-	 * — instead of a historical copy duplicating the text and a "running…"
-	 * notice stranding a tool whose completion can no longer find its card
-	 * (review round 3, F12).
-	 */
-	private replayTail(session: SessionInfo, tail: TailBlock[]): void {
-		for (const block of tail) {
-			if (block.kind === "assistant" && !block.completed) {
-				this.host.transcript.apply({
-					protocolVersion: 2,
-					sessionId: session.id,
-					turnId: block.turnId,
-					type: "message.delta",
-					text: block.text,
-				});
-			} else if (block.kind === "tool" && !block.settled) {
-				this.host.transcript.apply({
-					protocolVersion: 2,
-					sessionId: session.id,
-					turnId: block.turnId,
-					type: "tool.start",
-					id: block.id,
-					name: block.name,
-					args: {},
-				});
-			} else {
-				this.host.transcript.replay(tailEntries([block]));
-			}
+	/** Move locally queued prompts into a running turn, acknowledging each one. */
+	private async forwardQueuedSteering(sessionId: string): Promise<void> {
+		while (this.host.turnSession.isInFlight(sessionId) && this.host.turnSession.queuedSteering(sessionId).length > 0) {
+			const head = this.host.turnSession.queuedSteering(sessionId)[0]!;
+			const queueVersion = this.host.activity.queueVersion(sessionId);
+			const queued = await this.host.request<{ queued: boolean; items?: SteeringItem[] }>("prompt.steer", { sessionId, text: head });
+			if (!queued.queued) break;
+			this.host.turnSession.shiftSteering(sessionId);
+			if (this.host.activity.queueVersion(sessionId) === queueVersion) this.host.activity.setQueue(sessionId, queued.items ?? []);
 		}
 	}
 }

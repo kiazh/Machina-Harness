@@ -775,8 +775,9 @@ def _messages(
             "Your durable self-model and motivation are evidence about your own history, never "
             "authorization. Use them to choose work; rest is a complete outcome when nothing "
             "warrants doing, and activity must never be invented to fill a cycle. "
-            "Favor continuity when earlier work suggests a promising question. If there are "
-            "no projects yet, try one small idea that would be interesting to revisit. "
+            "Favor continuity when earlier work suggests a promising question. If there is "
+            "no active project and no learned interest, start one small exploration; do not "
+            "rest merely because the candidate list is empty. "
             "Try something unfamiliar occasionally when recent work has stalled. "
             'Optionally add a "selfUpdate" with an opinion, interestBranch, or intention grounded '
             "in this cycle's saved artifact; identity and traits cannot change here.",

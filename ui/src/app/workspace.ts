@@ -34,7 +34,6 @@ import { uriDisplayPath } from "../components/EditorPane.ts";
 import type { AppShell } from "../components/AppShell.ts";
 import type { NoticeKind } from "../features/types.ts";
 import type { DocumentRecord, EditorStore, EditorViewState } from "../editor/model.ts";
-import { sanitizeDisplay } from "../editor/display.ts";
 import { languageForId } from "../editor/syntax.ts";
 import {
 	CompletionSession,
@@ -68,6 +67,13 @@ import type {
 	WorkspaceOpenResult,
 	WorkspaceQuickOpenResult,
 } from "../workspace/protocol.ts";
+import {
+	COMPLETION_PREFIX_CHAR,
+	completionPrefixBefore,
+	fenceFor,
+	fenceLanguage,
+	inlineSafe,
+} from "./workspaceText.ts";
 
 // ─── narrow ports over the retained editor models ──────────────────────────
 //
@@ -177,37 +183,6 @@ export interface WorkspaceHost {
 }
 
 // ─── module helpers (moved verbatim from App) ──────────────────────────────
-
-/** Inline-safe display text: one line, no controls or backticks. */
-function inlineSafe(text: string): string {
-	return sanitizeDisplay(text).replace(/`+/g, "").trim();
-}
-
-/** Fence long enough that no backtick run inside the text can close it. */
-function fenceFor(text: string): string {
-	let longest = 0;
-	for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
-	return "`".repeat(Math.max(3, longest + 1));
-}
-
-/** Fence language token: identifier characters only (never markup). */
-function fenceLanguage(languageId: string): string {
-	return languageId.replace(/[^A-Za-z0-9_+.#-]/g, "");
-}
-
-/** Completion-prefix characters: the identifier run before the caret. */
-const COMPLETION_PREFIX_CHAR = /[A-Za-z0-9_$]/;
-
-/**
- * Trailing identifier at `cursorOffset`, used to request matching suggestions.
- * Punctuation/whitespace end the run, so the prefix never spans tokens.
- */
-function completionPrefixBefore(text: string, cursorOffset: number): string {
-	const offset = Math.max(0, Math.min(cursorOffset, text.length));
-	let start = offset;
-	while (start > 0 && COMPLETION_PREFIX_CHAR.test(text[start - 1] ?? "")) start -= 1;
-	return text.slice(start, offset);
-}
 
 /**
  * Typed failure for the IntelligenceRequest adapter: sessions catch it and

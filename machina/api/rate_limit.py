@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import ipaddress
 import os
 import time
 from collections import defaultdict, deque
@@ -11,14 +13,50 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from machina.api.device_tokens import is_device_token
+
+TRUSTED_PROXIES_ENV = "MACHINA_TRUSTED_PROXIES"
+
+
+def _trusted_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse configured proxy addresses/CIDRs; invalid entries are ignored."""
+    raw = os.environ.get(TRUSTED_PROXIES_ENV, "").strip()
+    if not raw or raw.lower() in {"none", "off", "false"}:
+        return ()
+    networks = []
+    for part in raw.split(","):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(candidate, strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
+
+
+def _is_trusted(
+    address: str,
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(parsed in network for network in networks)
+
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Sliding-window per-client request throttle.
+    """Sliding-window throttle keyed by device when authenticated.
 
-    A limit of 0 disables throttling (explicit opt-out); negative values are
-    normalized to 0. Client identity is the transport peer only — the
-    ``X-Forwarded-For`` header is never trusted (trivially spoofable) unless
-    the deployment strips/sets it at a trusted edge proxy.
+    - A paired-device bearer token is bucketed by a hash of the token, so all
+      requests from that phone share one budget even if its address changes.
+    - Operator requests use the transport peer.
+    - ``X-Forwarded-For`` is believed only when the TCP peer is listed in
+      ``MACHINA_TRUSTED_PROXIES`` (IPs or CIDRs). The rightmost untrusted hop
+      wins, so an untrusted client cannot choose its bucket.
+    - Loopback keeps its historical peer bucket unless an operator explicitly
+      configures loopback as a trusted proxy.
     """
 
     def __init__(
@@ -40,6 +78,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._ready_calls: dict[str, deque[float]] = defaultdict(deque)
         self._lock = asyncio.Lock()
         self._last_prune = 0.0
+        self._trusted_proxies = _trusted_networks()
 
     def _prune(self, calls: dict[str, deque[float]], now: float) -> None:
         """Drop stale client buckets and cap the total bucket count."""
@@ -54,6 +93,26 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             oldest = sorted(calls, key=lambda key: calls[key][-1])[: len(calls) - 10_000]
             for key in oldest:
                 calls.pop(key, None)
+
+    def _client_identity(self, request: Request) -> str:
+        candidates = [request.headers.get("x-api-key", "").strip()]
+        authorization = request.headers.get("authorization", "")
+        if authorization.lower().startswith("bearer "):
+            candidates.append(authorization[7:].strip())
+        for token in candidates:
+            if token and is_device_token(token):
+                digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+                return f"device:{digest}"
+        peer = request.client.host if request.client else "unknown"
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded and _is_trusted(peer, self._trusted_proxies):
+            hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+            for hop in reversed(hops):
+                if not _is_trusted(hop, self._trusted_proxies):
+                    return hop
+            if hops:
+                return hops[0]
+        return peer
 
     async def _consume(self, calls: dict[str, deque[float]], client: str, now: float, limit: int):
         if limit <= 0:
@@ -84,8 +143,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 self._ready_calls, client, time.monotonic(), self.ready_limit
             )
             return limited if limited is not None else await call_next(request)
-        # Use the transport peer, never an untrusted forwarded header.
-        client = request.client.host if request.client else "unknown"
+        client = self._client_identity(request)
         now = time.monotonic()
         async with self._lock:
             calls = self._calls[client]

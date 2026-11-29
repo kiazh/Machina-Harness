@@ -11,6 +11,7 @@ from machina.core.assembler import get_token_count
 from machina.core.context import context_manager
 from machina.core.models import LLMResponse
 from machina.core.prompt import append_tool_messages
+from machina.core.tool_entries import build_tool_entry
 from machina.core.tool_views import ensure_item_artifact_view
 from machina.observability.diagnostics import record_failure
 
@@ -42,30 +43,7 @@ class ToolResultRecorder:
 
     def tool_entry(self, item: dict[str, Any]) -> dict[str, Any]:
         """Build the ``tool_calls_made`` entry for one finished tool action."""
-        result_str = item["result"]
-        entry: dict[str, Any] = {
-            "tool": item["name"],
-            "args": item["args"],
-            "result_preview": result_str[:200],
-            "outcome": _tool_outcome(item),
-        }
-        returncode = getattr(result_str, "returncode", None)
-        if isinstance(returncode, int):
-            entry["returncode"] = returncode
-        # AH-AUDIT-022: typed pause marker travels with the entry so
-        # schedulers/transports never parse prose to detect pauses.
-        if item.get("_needs_approval"):
-            entry["needs_approval"] = item["_needs_approval"]
-        if item.get("_needs_approvals"):
-            entry["needs_approvals"] = item["_needs_approvals"]
-            entry["needs_approval"] = item["_needs_approvals"][0]
-        if item.get("_delegated_tokens"):
-            entry["delegated_tokens"] = item["_delegated_tokens"]
-        if item["name"] == "delegate" and item.get("_delegation_status") == "queued":
-            entry["worker_queued"] = True
-        if item.get("_parent_question_tokens"):
-            entry["parent_question_tokens"] = item["_parent_question_tokens"]
-        return entry
+        return build_tool_entry(item)
 
     async def record_action(
         self,

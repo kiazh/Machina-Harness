@@ -41,9 +41,19 @@ RETIRE_JOIN_TIMEOUT_SECONDS = 5.0
 
 
 async def _stream_session(
-    session_id: str, req: PromptRequest, *, resume: tuple[dict, dict] | None = None
+    session_id: str,
+    req: PromptRequest,
+    *,
+    resume: tuple[dict, dict] | None = None,
+    persist: bool = False,
 ) -> StreamingResponse:
-    """Stream agent events as Server-Sent Events."""
+    """Stream agent events as Server-Sent Events.
+
+    ``persist`` is opt-in: the mobile detached runner asks the turn lifecycle
+    to append every semantic event to ``turn_events`` so a reconnecting device
+    can replay it. Existing foreground ``/prompt`` behavior is unchanged
+    (default ``False``); persistence is best-effort and never gates the wire.
+    """
     try:
         sid = uuid.UUID(session_id)
     except ValueError:
@@ -102,6 +112,18 @@ async def _stream_session(
 
             data = wrap_event(data, source=f"/machina/sessions/{session_id}")
         return f"data: {json.dumps(data)}\n\n"
+
+    async def _persist_event(data: dict[str, Any]) -> None:
+        if not persist:
+            return
+        from machina.core import turn_events
+
+        await turn_events.append(
+            sid,
+            turn_id,
+            str(data.get("type") or "event"),
+            data,
+        )
 
     async def event_stream() -> AsyncGenerator[str, None]:
         terminal_data = None
@@ -182,7 +204,9 @@ async def _stream_session(
         # R4-063_064_observability.md.
         turn_scope_token = begin_turn_scope()
         try:
-            yield frame({"type": "turn.started", "sessionId": session_id, "turnId": turn_id})
+            started = {"type": "turn.started", "sessionId": session_id, "turnId": turn_id}
+            await _persist_event(started)
+            yield frame(started)
             # AH-022: definition-aware factory so specialist sessions
             # cannot bypass allowed_tools/persona via direct HTTP.
             from machina.core.agent_factory import build_agent_for_session
@@ -236,47 +260,48 @@ async def _stream_session(
                         StreamEvent(type="text", content=turn_event.payload["text"]),
                         _pre_redacted=True,
                     )
+                    await _persist_event(data)
                     yield frame(data)
                 elif turn_event.kind == "approval_resumed":
-                    yield frame(
-                        {
-                            "type": "approval.resumed",
-                            "requestId": turn_event.payload["request_id"],
-                            "sessionId": session_id,
-                            "turnId": turn_id,
-                            "originTurnId": turn_event.payload["origin_turn_id"],
-                        }
-                    )
+                    data = {
+                        "type": "approval.resumed",
+                        "requestId": turn_event.payload["request_id"],
+                        "sessionId": session_id,
+                        "turnId": turn_id,
+                        "originTurnId": turn_event.payload["origin_turn_id"],
+                    }
+                    await _persist_event(data)
+                    yield frame(data)
                 elif turn_event.kind == "tool_start":
-                    yield frame(
-                        _serialize_event(
-                            StreamEvent(
-                                type="tool_call",
-                                tool_name=turn_event.payload["name"],
-                                tool_args=turn_event.payload["args"],
-                                tool_call_id=turn_event.payload["id"],
-                            )
+                    data = _serialize_event(
+                        StreamEvent(
+                            type="tool_call",
+                            tool_name=turn_event.payload["name"],
+                            tool_args=turn_event.payload["args"],
+                            tool_call_id=turn_event.payload["id"],
                         )
                     )
+                    await _persist_event(data)
+                    yield frame(data)
                 elif turn_event.kind == "tool_complete":
                     payload = turn_event.payload
-                    yield frame(
-                        _serialize_event(
-                            StreamEvent(
-                                type="tool_result",
-                                tool_name=payload["name"],
-                                tool_result=payload["result"],
-                                tool_outcome=payload.get("outcome", ""),
-                                tool_call_id=payload["id"],
-                            ),
-                            # P10: carry the engine's real failure flag on the
-                            # canonical wire; the v1 compatibility shape has no
-                            # isError field, so only v2 requests forward it.
-                            tool_is_error=(
-                                payload.get("isError", False) if req.protocolVersion == 2 else None
-                            ),
-                        )
+                    data = _serialize_event(
+                        StreamEvent(
+                            type="tool_result",
+                            tool_name=payload["name"],
+                            tool_result=payload["result"],
+                            tool_outcome=payload.get("outcome", ""),
+                            tool_call_id=payload["id"],
+                        ),
+                        # P10: carry the engine's real failure flag on the
+                        # canonical wire; the v1 compatibility shape has no
+                        # isError field, so only v2 requests forward it.
+                        tool_is_error=(
+                            payload.get("isError", False) if req.protocolVersion == 2 else None
+                        ),
                     )
+                    await _persist_event(data)
+                    yield frame(data)
                 elif turn_event.kind == "needs_approval":
                     # Stream pause marker (AH-AUDIT-030): typed and
                     # actionable, never a generic error. Continuation frames
@@ -292,6 +317,7 @@ async def _stream_session(
                     if req.protocolVersion == 2:
                         data = await approval_data(str(turn_event.payload["request_id"]))
                     _emitted_approvals.add(str(turn_event.payload["request_id"]))
+                    await _persist_event(data)
                     yield frame(data)
                 elif turn_event.kind == "usage":
                     # Transport shape preserved: SSE usage frames carry the
@@ -300,17 +326,17 @@ async def _stream_session(
                     cumulative = turn_event.payload["tokens"]
                     per_call = cumulative - _usage_emitted
                     _usage_emitted = cumulative
-                    yield frame(
-                        _serialize_event(
-                            StreamEvent(
-                                type="token_usage",
-                                tokens_used=per_call,
-                                context_tokens=turn_event.payload.get("contextTokens") or 0,
-                                context_usage_percentage=turn_event.payload.get("contextPercent"),
-                                credits_used=turn_event.payload.get("creditsUsed"),
-                            )
+                    data = _serialize_event(
+                        StreamEvent(
+                            type="token_usage",
+                            tokens_used=per_call,
+                            context_tokens=turn_event.payload.get("contextTokens") or 0,
+                            context_usage_percentage=turn_event.payload.get("contextPercent"),
+                            credits_used=turn_event.payload.get("creditsUsed"),
                         )
                     )
+                    await _persist_event(data)
+                    yield frame(data)
                 elif turn_event.kind == "done":
                     if lifecycle.final is None:
                         # Defensive parity: a done without a response still
@@ -327,6 +353,7 @@ async def _stream_session(
                             StreamEvent(type="text", content=tail),
                             _pre_redacted=True,
                         )
+                        await _persist_event(data)
                         yield frame(data)
                     # AH-AUDIT-030: typed needs_approval SSE output with
                     # request/session/turn binding and the sanitized proposal.
@@ -355,6 +382,7 @@ async def _stream_session(
                         data = _serialize_event(pause_event)
                         if req.protocolVersion == 2:
                             data = await approval_data(str(pause["requestId"]))
+                        await _persist_event(data)
                         yield frame(data)
                     terminal_payload = lifecycle.build_terminal(cancelled=False)
                     terminal_data = {
@@ -377,12 +405,16 @@ async def _stream_session(
         except TimeoutError:
             logger.warning("Prompt stream timed out for session %s", session_id)
             error_data = {"type": "error", "message": "turn timed out"}
+            await _persist_event(error_data)
             yield frame(error_data)
         except StaleOwnershipError:
-            yield frame({"type": "turn.ownership_lost", "sessionId": session_id, "turnId": turn_id})
+            data = {"type": "turn.ownership_lost", "sessionId": session_id, "turnId": turn_id}
+            await _persist_event(data)
+            yield frame(data)
         except Exception:
             logger.exception("Prompt stream failed for session %s", session_id)
             error_data = {"type": "error", "message": "prompt failed; check server logs"}
+            await _persist_event(error_data)
             yield frame(error_data)
         except GeneratorExit:
             _stream_cancelled = True
@@ -452,13 +484,13 @@ async def _stream_session(
             close = await await_joined(cleanup())
             if close is None:
                 if not _stream_cancelled:
-                    yield frame(
-                        {
-                            "type": "turn.cleanup_pending",
-                            "sessionId": session_id,
-                            "turnId": turn_id,
-                        }
-                    )
+                    data = {
+                        "type": "turn.cleanup_pending",
+                        "sessionId": session_id,
+                        "turnId": turn_id,
+                    }
+                    await _persist_event(data)
+                    yield frame(data)
             else:
                 _release_failed = close.release_failed
                 # H-03: Auto-compaction is fire-and-forget background work.
@@ -470,15 +502,16 @@ async def _stream_session(
                     lifecycle.schedule_auto_compact()
                 if not _stream_cancelled:
                     if _release_failed:
-                        yield frame(
-                            {
-                                "type": "turn.cleanup_pending",
-                                "reason": "ownership release unavailable",
-                            }
-                        )
+                        data = {
+                            "type": "turn.cleanup_pending",
+                            "reason": "ownership release unavailable",
+                        }
+                        await _persist_event(data)
+                        yield frame(data)
                     else:
                         _record_stage("answer_complete")
                         if terminal_data is not None:
+                            await _persist_event(terminal_data)
                             yield frame(terminal_data)
                         yield "data: [DONE]\n\n"
 

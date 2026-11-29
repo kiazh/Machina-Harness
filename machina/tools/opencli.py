@@ -126,7 +126,6 @@ _SITE_ACCESS: dict[str, dict[str, str]] = {
         "collection": "read",
         "delete": "write",
         "device-follow": "read",
-        "download": "read",
         "follow": "write",
         "follow-batch": "write",
         "followers": "read",
@@ -281,6 +280,7 @@ class Plan:
                 "command": self.command,
                 "args": list(self.args),
                 "session": self.session or None,
+                "timeout": self.timeout,
             },
             sort_keys=True,
             ensure_ascii=False,
@@ -595,12 +595,23 @@ async def _run_plan(binary: str, plan: Plan) -> str:
     except OSError as error:
         raise ToolError(f"Could not start OpenCLI: {_short_detail(str(error))}") from error
 
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + plan.timeout
     stdout_task = asyncio.create_task(_read_bounded(proc.stdout, _MAX_STDOUT_BYTES))
     stderr_task = asyncio.create_task(_read_bounded(proc.stderr, _MAX_STDERR_BYTES))
     tasks = {stdout_task, stderr_task}
-    done, pending = await asyncio.wait(
-        tasks, timeout=plan.timeout, return_when=asyncio.FIRST_EXCEPTION
-    )
+    try:
+        done, pending = await asyncio.wait(
+            tasks,
+            timeout=max(0.0, deadline - loop.time()),
+            return_when=asyncio.FIRST_EXCEPTION,
+        )
+    except BaseException:
+        await _terminate(proc)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
     failure: BaseException | None = None
     for task in done:
         if task.cancelled():
@@ -625,7 +636,16 @@ async def _run_plan(binary: str, plan: Plan) -> str:
 
     stdout = stdout_task.result()
     stderr = stderr_task.result()
-    returncode = await proc.wait()
+    try:
+        returncode = await asyncio.wait_for(proc.wait(), timeout=max(0.05, deadline - loop.time()))
+    except TimeoutError:
+        await _terminate(proc)
+        raise ToolError(
+            f"OpenCLI timed out after {plan.timeout}s; the process was terminated"
+        ) from None
+    except BaseException:
+        await _terminate(proc)
+        raise
     text = stdout.decode("utf-8", errors="replace").strip()
     if not text:
         detail = _short_detail(stderr.decode("utf-8", errors="replace"))
@@ -687,7 +707,7 @@ def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
             env=_child_env(),
             check=False,
         )
-        output = (result.stdout or result.stderr or "").strip()
+        output = (result.stdout or result.stderr or "").strip()[:4000]
         if result.returncode == 0:
             status["version"] = " ".join(output.splitlines()[0].split())[:120] or "installed"
         else:
@@ -716,12 +736,10 @@ def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
 @registry.register(
     name="opencli",
     description=(
-        "Drive the user's logged-in Chrome through the installed OpenCLI CLI for GitHub, "
-        "LinkedIn, Twitter/X, Reddit, Hacker News, Amazon and Upwork adapters, or bounded "
-        "browser page actions (open/state/get/find/extract/wait/click/type/fill/scroll/"
-        "back/close). Requires the opencli binary and Browser Bridge extension; a missing "
-        "install returns setup steps. External posts, messages, comments and browser clicks "
-        "need explicit approval."
+        "Drive the user's logged-in Chrome via the installed OpenCLI CLI: allowlisted GitHub, "
+        "LinkedIn, X, Reddit, Hacker News, Amazon and Upwork adapters plus bounded page "
+        "actions (open/state/get/find/extract/wait/click/type/fill/scroll/back/close). "
+        "Missing install returns setup; writes need approval, sends/clicks always."
     ),
     parameters={
         "type": "object",

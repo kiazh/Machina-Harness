@@ -23,20 +23,11 @@ import type { ActivityStore, ShellJob } from "../activity.ts";
 import { guardSubmit } from "../commandDispatch.ts";
 import { parseCommand, splitSub, type ParsedCommand } from "../commands.ts";
 import { DEFAULT_MENU_VISIBLE_ROWS } from "../components/Menu.ts";
-import {
-	SkillsMenu,
-	type SkillsCandidate,
-	type SkillsDetailsSkill,
-	type SkillsFilters,
-	type SkillsPreviewResult,
-	type SkillsSearchParams,
-	type SkillsSearchResult,
-	type SkillsSectionParams,
-	type SkillsSectionResult,
-} from "../components/SkillsMenu.ts";
+import { SkillsMenu } from "../components/SkillsMenu.ts";
 import type { NoticeKind } from "../features/index.ts";
 import { ImageDraft, type ImageAttachment } from "../images.ts";
 import type { SessionInfo } from "../protocol.ts";
+import { skillsCatalog, skillsDetails, skillsPreview, skillsSearch, skillsSection } from "./commandsSkills.ts";
 
 /** One reading of the composer's image pipeline, captured before awaiting loads. */
 export interface CommandImageState {
@@ -130,14 +121,13 @@ export class CommandController {
 	private readonly host: CommandHost;
 	/** `/skills` Menu dialog (A5, spec §12.3): mounted component for dedup. */
 	private skillsMenu: SkillsMenu | undefined;
-
-	constructor(host: CommandHost) {
-		this.host = host;
-	}
-
 	/** Read-only compatibility view; the mounted menu remains controller-owned. */
 	get mountedSkillsMenu(): SkillsMenu | undefined {
 		return this.skillsMenu;
+	}
+
+	constructor(host: CommandHost) {
+		this.host = host;
 	}
 
 	async submit(raw: string): Promise<void> {
@@ -314,11 +304,11 @@ export class CommandController {
 		void this.host.openDialog<{ delete: string }>((close) => {
 			const menu = new SkillsMenu(
 				{
-					search: (params) => this.skillsSearch(params),
-					catalog: (filters) => this.skillsCatalog(filters),
-					details: (skillId) => this.skillsDetails(skillId),
-					preview: (request) => this.skillsPreview(request),
-					section: (params) => this.skillsSection(params),
+					search: (params) => skillsSearch(this.host, params),
+					catalog: (filters) => skillsCatalog(this.host, filters),
+					details: (skillId) => skillsDetails(this.host, skillId),
+					preview: (request) => skillsPreview(this.host, request),
+					section: (params) => skillsSection(this.host, params),
 				},
 				{
 					initialQuery,
@@ -340,88 +330,6 @@ export class CommandController {
 			if (result?.delete === undefined) return;
 			const command = parseCommand(`/skills delete ${result.delete}`);
 			if (command) void this.host.runCommand(command);
-		});
-	}
-
-	/** `skills.search` binding: the pane's closed filter object goes as-is. */
-	private skillsSearch(params: SkillsSearchParams): Promise<SkillsSearchResult> {
-		return this.host.request<SkillsSearchResult>("skills.search", {
-			query: params.query,
-			filters: params.filters,
-			limit: params.limit,
-			...(params.cursor ? { cursor: params.cursor } : {}),
-		});
-	}
-
-	/**
-	 * Empty-query browse for the skills menu: the full catalog (`skills.list`,
-	 * the legacy authorization-guarded handler) shaped like a search result so
-	 * opening `/skills` lists every skill immediately. Disabled skills are
-	 * shown honestly (applicability `excluded`, reason `disabled`) — browsing
-	 * intentionally surfaces them; the automatic selector never does.
-	 */
-	private async skillsCatalog(filters: SkillsFilters = {
-		task_family: "",
-		capability: "",
-		source: [],
-		enabled: null,
-		include_excluded: true,
-	}): Promise<SkillsSearchResult> {
-		const { skills } = await this.host.request<{
-			skills: Array<{ name: string; description: string; sourceType?: string; enabled?: boolean }>;
-		}>("skills.list", { filters: { ...filters, source: [...filters.source] } });
-		const candidates: SkillsCandidate[] = (Array.isArray(skills) ? skills : []).map((skill) => {
-			const enabled = skill.enabled !== false;
-			return {
-				skillId: skill.name,
-				name: skill.name,
-				contentRevision: "",
-				score: 0,
-				scoreComponents: {},
-				matchedPhrases: [],
-				matchedCapabilities: [],
-				applicability: enabled ? "applicable" : "excluded",
-				reasons: enabled ? [] : ["disabled"],
-				workflowStages: [],
-				explanation: "catalog browse",
-				sourceType: skill.sourceType ?? "",
-				trust: skill.sourceType === "builtin-ecc" ? "bundled" : "local",
-				enabled,
-			};
-		});
-		return {
-			query: "",
-			filters: { ...filters, source: [...filters.source] },
-			limit: candidates.length,
-			browse: true,
-			candidates,
-			catalogRevision: "",
-			queryDescriptorRevision: "",
-			policyRevision: "",
-			nextCursor: null,
-			diagnostics: {},
-		};
-	}
-
-	/** Details read: the legacy `skills.show` contract (case-insensitive id). */
-	private async skillsDetails(skillId: string): Promise<SkillsDetailsSkill> {
-		const { skill } = await this.host.request<{ skill: SkillsDetailsSkill }>("skills.show", { name: skillId });
-		return skill;
-	}
-
-	/** Call-free route preview: no turn, provider, tool, install or approval. */
-	private skillsPreview(request: string): Promise<SkillsPreviewResult> {
-		return this.host.request<SkillsPreviewResult>("skills.preview_route", { request, context: {} });
-	}
-
-	/** Version-bound section read: exact passage for the shown revision (§12.2). */
-	private skillsSection(params: SkillsSectionParams): Promise<SkillsSectionResult> {
-		return this.host.request<SkillsSectionResult>("skills.section", {
-			skillId: params.skillId,
-			...(params.contentRevision ? { contentRevision: params.contentRevision } : {}),
-			...(params.section ? { section: params.section } : {}),
-			...(params.offset !== undefined ? { offset: params.offset } : {}),
-			budget: params.budget ?? 800,
 		});
 	}
 }

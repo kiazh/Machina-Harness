@@ -28,6 +28,7 @@ import type { ApprovalPromptEvent, TurnSessionStore } from "../turnSessionStore.
 import { isWorkspaceEvent, type WorkspaceEvent } from "../workspace/protocol.ts";
 import type { HarnessJobView } from "./status.ts";
 import type { LogSink } from "./contracts.ts";
+import { handleApprovalEvent } from "./eventApprovals.ts";
 
 /** A `question.asked` frame; the picker itself stays in App. */
 export type QuestionPromptEvent = Extract<GatewayEvent, { type: "question.asked" }>;
@@ -278,76 +279,7 @@ export class EventRouter {
 				);
 			}
 		}
-		if ((event.type === "needs_approval" || event.type === "permission.required")) {
-			// A malformed frame has no resolvable identity; dropping it is safer
-			// than opening a card whose request id cannot be a string.
-			if (typeof event.requestId !== "string" || !event.requestId
-				|| typeof event.sessionId !== "string" || !event.sessionId) {
-				if (host.log.enabled) host.log.warn("approval.invalid", { type: event.type });
-				return;
-			}
-			// R4-065: a pause frame can carry a terminal status — the broker's
-			// deadline (or another transport) already resolved the request.
-			// That is a resolution, not a card: retire any open card and
-			// retained evidence without issuing a decision the record refuses.
-			if (event.status !== undefined && event.status !== "pending") {
-				host.turnSession.deletePendingApproval(event.requestId);
-				const stale = host.turnSession.approvalDialog(event.requestId);
-				stale?.card.setRecorded(`approval ${event.status}`);
-				stale?.close();
-				if (event.sessionId === host.current()?.id) {
-					host.transcript.addNotice(
-						`Approval ${event.requestId.slice(0, 8)} ${event.status}.`,
-						event.status === "approved" ? "success" : event.status === "denied" ? "error" : "warning",
-					);
-				}
-				host.tui.requestRender();
-				return;
-			}
-			// Retain the review evidence even while its session is hidden
-			// (R15); the card itself opens only in the bound visible session
-			// and never carries a dialog into another session (T7 owns the
-			// review card/queue). A later return rebuilds it via
-			// restoreApprovals.
-			host.turnSession.rememberPendingApproval(event);
-			if (event.sessionId !== host.current()?.id) return;
-			// Approval card bound to this exact session/turn — switching
-			// sessions never approves the wrong session (Phase 5.6).
-			host.promptApproval(event);
-			host.tui.requestRender();
-			return;
-		}
-		if ((event.type === "approval.resolved" || event.type === "permission.resolved")) {
-			if (typeof event.requestId !== "string" || !event.requestId) {
-				if (host.log.enabled) host.log.warn("approval.resolved.invalid", { type: event.type });
-				return;
-			}
-			// The decision is durable regardless of which session is visible.
-			host.turnSession.deletePendingApproval(event.requestId);
-			if (event.sessionId !== host.current()?.id) return;
-			const pending = host.turnSession.approvalDialog(event.requestId);
-			pending?.card.setRecorded(`approval ${event.status}`);
-			pending?.close();
-			host.transcript.addNotice(
-				`Approval ${event.requestId.slice(0, 8)} ${event.status}.`,
-				event.status === "approved" ? "success" : event.status === "denied" ? "error" : "warning",
-			);
-			host.tui.requestRender();
-			return;
-		}
-		if (event.type === "approval.resumed") {
-			// The review is no longer pending; the approved action continues
-			// under a fresh bound turn.
-			host.turnSession.deletePendingApproval(event.requestId);
-			if (host.turnSession.applyApprovalResume(event.sessionId, event.originTurnId, event.turnId)
-				&& event.sessionId === host.current()?.id) {
-				host.transcript.apply({ ...event, type: "message.start" });
-			}
-			if (event.sessionId !== host.current()?.id) return;
-			host.transcript.addNotice(`Approval ${event.requestId.slice(0, 8)} resumed.`);
-			host.tui.requestRender();
-			return;
-		}
+		if (handleApprovalEvent(host, event)) return;
 		if (event.type === "turn.started") {
 			host.tui.requestRender();
 			return;

@@ -490,7 +490,7 @@ There are 48 built-in tool names in the registry. Descriptions and parameter sch
 | Context and memory | `artifact_describe`, `artifact_read`, `artifact_search`, `recall`, `remember`, `learn_personality`, `share_memory`, `session_recall`, `session_recall_window` |
 | Skills and discovery | `skill_list`, `skill_read`, `skill_resource`, `tool_load`, `harness_catalog` |
 | MCP | `mcp_call`, `mcp_connect`, `mcp_describe`, `mcp_disconnect`, `mcp_list` |
-| Documents and web | `index_document`, `search_documents`, `web_search`, `web_extract`, `web_research`, `web_crawl`, `browser_verify`, `web_verify` |
+| Documents and web | `index_document`, `search_documents`, `web_search`, `web_extract`, `web_research`, `web_crawl`, `browser_verify`, `web_verify`, `opencli` ([setup](docs/OPENCLI.md)) |
 | Routing and interaction | `model_inventory`, `route_explain`, `ask_user`, `repo_stage`, `repo_activate` |
 
 The tool broker uses effect declarations and the permission policy; tool names themselves are not treated as authority. Inspect the current schemas with `tool_load`/`harness_catalog` or the source under [`machina/tools/`](machina/tools).

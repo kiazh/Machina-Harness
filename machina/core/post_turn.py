@@ -18,20 +18,19 @@ from machina.core.background_tasks import (
     pending_learning_reviews,
 )
 from machina.core.config import config
-from machina.core.context import context_manager
 from machina.core.models import AgentResponse
+from machina.core.post_turn_tasks import begin_consolidation, consolidate_session
 from machina.core.provider import LLMProvider
 from machina.core.session import session_manager
 from machina.memory.consolidator import MemoryConsolidator
 from machina.observability.diagnostics import record_failure
-from machina.observability.instrumentation import log_event
 
 logger = logging.getLogger(__name__)
 
 MAX_PENDING_LEARNING_REVIEWS = 16
 MAX_PENDING_CONSOLIDATIONS = 16
 
-__all__ = ["PostTurn", "MAX_PENDING_LEARNING_REVIEWS"]
+__all__ = ["PostTurn", "MAX_PENDING_LEARNING_REVIEWS", "consolidation_inflight"]
 
 
 class PostTurn:
@@ -61,35 +60,13 @@ class PostTurn:
         instances (LP-14); skipped when memory or consolidation is disabled.
         The watermark cursor keeps repeated runs idempotent.
         """
-        if not self.memory_consolidator:
-            return
-        try:
-            if not config.get("memory_consolidation_enabled"):
-                return
-        except Exception as _boundary_error:
-            record_failure("agent._schedule_memory_consolidation", _boundary_error)
-        key = str(session_id)
-        running = consolidation_inflight.get(key)
-        if running is not None and not running.done():
-            logger.debug("consolidation already running for session, skipping duplicate")
-            return
-        if len(consolidation_inflight) >= MAX_PENDING_CONSOLIDATIONS:
-            log_event("memory.consolidation.deferred", session_id=session_id, reason="capacity")
-            return
-        task = asyncio.create_task(self.consolidate(session_id))
-        consolidation_inflight[key] = task
-        if not (
-            isinstance(self.memory_consolidator, MemoryConsolidator)
-            and self.memory_consolidator.owns_extraction_provider
-        ):
-            self._consolidation_tasks.add(task)
-            task.add_done_callback(self._consolidation_tasks.discard)
-
-        def _drop(_t: asyncio.Task) -> None:
-            if consolidation_inflight.get(key) is _t:
-                consolidation_inflight.pop(key, None)
-
-        task.add_done_callback(_drop)
+        begin_consolidation(
+            session_id=session_id,
+            consolidator=self.memory_consolidator,
+            tasks=self._consolidation_tasks,
+            consolidate=lambda: self.consolidate(session_id),
+            capacity=MAX_PENDING_CONSOLIDATIONS,
+        )
 
     def parse_cursor(self, cursor: dict | None) -> tuple | None:
         """Parse a stored ``mem_consolidated_up_to`` dict into a cursor tuple."""
@@ -136,88 +113,14 @@ class PostTurn:
 
     async def consolidate(self, session_id: uuid.UUID) -> None:
         """Consolidate new session context into long-term memories."""
-        consolidator = self.memory_consolidator
-        if consolidator is None:
-            return
-        log_event("memory.consolidation.started", session_id=session_id, agent_id=self.agent_id)
-        try:
-            if isinstance(consolidator, MemoryConsolidator):
-                result = await consolidator.consolidate_session(
-                    session_id=session_id,
-                    agent_id=self.agent_id,
-                    cursor_reader=lambda: self.read_cursor(session_id),
-                    checkpoint_writer=lambda checkpoint: self.persist_cursor(
-                        session_id, checkpoint
-                    ),
-                )
-            else:
-                session = await session_manager.get(session_id)
-                cursor = (session.state or {}).get("mem_consolidated_up_to") if session else None
-                since = self.parse_cursor(cursor)
-                try:
-                    newest = await context_manager.get_chunks(
-                        session_id, limit=1, include_embedding=False
-                    )
-                except Exception as exc:
-                    record_failure("agent.consolidation_cursor", exc)
-                    newest = []
-                if since is not None:
-                    try:
-                        pending_kwargs: dict = {
-                            "since_time": since[0],
-                            "since_id": since[-1],
-                            "limit": 1,
-                        }
-                        if len(since) >= 3 and since[1] is not None:
-                            pending_kwargs["since_seq"] = since[1]
-                        pending = await context_manager.get_chunks_since(
-                            session_id,
-                            **pending_kwargs,
-                        )
-                        if not pending:
-                            logger.debug("consolidation cursor unchanged, skipping")
-                            return
-                    except Exception as _boundary_error:
-                        record_failure("agent._consolidate_memories", _boundary_error)
-                elif cursor and newest and str(newest[0].id) == str(cursor.get("id")):
-                    logger.debug("consolidation cursor unchanged, skipping")
-                    return
-                result = await consolidator.consolidate_session(
-                    session_id=session_id,
-                    agent_id=self.agent_id,
-                    since=since,
-                )
-                checkpoint = getattr(result, "checkpoint", None)
-                if checkpoint:
-                    await self.persist_cursor(session_id, checkpoint)
-            new_memories = result.entries if hasattr(result, "entries") else (result or [])
-            log_event(
-                "memory.consolidation.finished",
-                session_id=session_id,
-                agent_id=self.agent_id,
-                memory_count=len(new_memories),
-                checkpoint_written=getattr(result, "checkpoint", None) is not None,
-            )
-            if new_memories:
-                logger.info(
-                    "Consolidated %d new memories for session %s",
-                    len(new_memories),
-                    session_id,
-                )
-                notify_growth(session_id, "consolidation_done", f"{len(new_memories)} new memories")
-        except asyncio.CancelledError:
-            log_event(
-                "memory.consolidation.cancelled", session_id=session_id, agent_id=self.agent_id
-            )
-            raise
-        except Exception as exc:
-            log_event(
-                "memory.consolidation.failed",
-                level="warning",
-                session_id=session_id,
-                agent_id=self.agent_id,
-                error=type(exc).__name__,
-            )
+        await consolidate_session(
+            consolidator=self.memory_consolidator,
+            session_id=session_id,
+            agent_id=self.agent_id,
+            read_cursor=lambda: self.read_cursor(session_id),
+            persist_cursor=lambda checkpoint: self.persist_cursor(session_id, checkpoint),
+            parse_cursor=self.parse_cursor,
+        )
 
     def schedule_learning_review(
         self, session_id: uuid.UUID, user_message: str, response: AgentResponse

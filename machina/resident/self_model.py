@@ -1348,6 +1348,22 @@ def score_candidates(
             )
         )
 
+    # With no active project and no learned interest, there is nothing to
+    # continue and no topic to explore. A companion with a fresh budget must
+    # still be able to choose one small new exploration; otherwise the only
+    # candidate is rest and the personal life stalls forever.
+    if not active and not any(candidate.kind == "start" for candidate in candidates):
+        candidates.append(
+            Candidate(
+                kind="start",
+                key="start:new",
+                title="Choose one small new exploration",
+                interest="curiosity",
+                score=_dot(state, _START) + 0.20,
+                rationale="curiosity with no active project or learned interest yet",
+            )
+        )
+
     if reflection_due(model, when):
         candidates.append(
             Candidate(

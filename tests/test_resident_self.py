@@ -281,6 +281,15 @@ def test_motivation_ranks_continuity_curiosity_and_rest():
     assert self_model.suggest(tired, ranked).kind == "rest"
 
 
+def test_empty_companion_starts_a_small_exploration_instead_of_resting():
+    model = self_model.SelfModel()
+    ranked = self_model.score_candidates(model, self_model.motivation(model), projects=[])
+    seed = next(candidate for candidate in ranked if candidate.key == "start:new")
+    assert seed.kind == "start"
+    assert ranked[0].kind == "start"
+    assert self_model.suggest(model, ranked).kind == "start"
+
+
 def test_motivation_reorders_displayed_projects_without_changing_the_set():
     model = self_model.SelfModel(traits={"continuity": 1.0, "rest": 0.1})
     first = {

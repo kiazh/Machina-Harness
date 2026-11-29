@@ -18,28 +18,18 @@ import type { NavSnapshot, NavView } from "../components/NavBar.ts";
 import { OutputViewer, type OutputRecord } from "../components/OutputViewer.ts";
 import type { StatusRow, StatusSnapshot } from "../components/StatusPage.ts";
 import { sanitizeDisplay } from "../design/text.ts";
-import { toolCallDisplayName } from "../mcpNames.ts";
 import type { InteropStatusResult, MCPServerView, SessionListResult } from "../protocol.ts";
 import type { ScreenView, StatusHost } from "./contracts.ts";
+import {
+	type HarnessJobView,
+	statusAgentRows,
+	statusHarnessJobRows,
+	statusSessionRows,
+	statusShellRows,
+	statusToolRows,
+} from "./statusRows.ts";
 
-/** Gateway view of one background harness run (interop.jobs / harness.job). */
-export interface HarnessJobView {
-	id: string;
-	owner_session_id: string;
-	session_id: string;
-	platform: string;
-	task: string;
-	status: string;
-	needs_input: boolean;
-	started_at: string | null;
-	ended_at: string | null;
-	exit_code: number | null;
-	command: string[];
-	stdout: string;
-	stderr: string;
-	error: string;
-	progress: string[];
-}
+export type { HarnessJobView } from "./statusRows.ts";
 
 export class StatusController {
 	private readonly host: StatusHost;
@@ -121,91 +111,13 @@ export class StatusController {
 		const titles = new Map(family.map((row) => [row.session.id, row.session.title || row.session.id]));
 		const current = this.host.current();
 		if (current && !titles.has(current.id)) titles.set(current.id, current.title || current.id);
-		const agentIds = new Set(family.map((row) => row.session.id));
-		const agents: StatusRow[] = family.map((row) => {
-			const activeTool = this.host.turnSession.activeToolLabel(row.session.id);
-			const queued = this.host.activity.queue(row.session.id).length + this.host.turnSession.queuedSteering(row.session.id).length;
-			const detail = [
-				row.session.model || "",
-				activeTool ? `tool ${activeTool}` : "",
-				queued ? `${queued} queued` : "",
-			].filter(Boolean).join(" · ");
-			return {
-				id: `agent:${row.session.id}`,
-				label: row.main ? `Main · ${row.session.title || "untitled"}` : (row.session.title || "Subagent"),
-				detail,
-				state: row.running ? "running" : "idle",
-				logs: [
-					`Session: ${row.session.id}`,
-					`Title: ${row.session.title || "untitled"}`,
-					`Route: ${row.session.provider || "?"} / ${row.session.model || "?"}`,
-					`State: ${row.running ? "running" : "idle"}`,
-					`Active tool: ${activeTool || "none"}`,
-					`Queued: ${queued}`,
-				],
-			};
-		});
-		// Turns in other sessions still count as live agents even when they are
-		// outside the visible family (for example a background child session).
-		for (const sessionId of this.host.turnSession.inFlightSessions()) {
-			if (agentIds.has(sessionId)) continue;
-			agentIds.add(sessionId);
-			agents.push({
-				id: `agent:${sessionId}`,
-				label: `Session ${sessionId.slice(0, 8)}`,
-				detail: this.host.turnSession.activeToolLabel(sessionId) ? `tool ${this.host.turnSession.activeToolLabel(sessionId)}` : "turn in flight",
-				state: "running",
-				logs: [
-					`Session: ${sessionId}`,
-					"State: running (outside the visible family)",
-					`Active tool: ${this.host.turnSession.activeToolLabel(sessionId) || "none"}`,
-				],
-			});
-		}
-		const shells: StatusRow[] = this.host.activity.allJobs().slice(0, 24).map(({ sessionId, job }) => {
-			const title = titles.get(sessionId) ?? sessionId.slice(0, 8);
-			const output = job.output ? job.output.trimEnd().split(/\r?\n/).slice(-12) : [];
-			return {
-				id: `shell:${sessionId}:${job.id}`,
-				label: job.command || "Shell command",
-				detail: `${job.foreground ? "Foreground shell" : "Background shell"} · ${title}`,
-				state: job.status,
-				preview: output.slice(-3),
-				logs: [
-					`Session: ${title}`,
-					`Command: ${job.command}`,
-					`Status: ${job.status}`,
-					`Return code: ${job.returncode ?? "pending"}`,
-					...(output.length ? ["", "Output:", ...output] : []),
-				],
-			};
-		});
-		const tools: StatusRow[] = this.host.activity.allTools(24).map((tool) => {
-			const kind = tool.name.startsWith("mcp_")
-				? "MCP"
-				: tool.name.startsWith("harness_")
-					? "HARNESS"
-					: "TOOL";
-			const display = toolCallDisplayName(tool.name, tool.args) || tool.name;
-			const duration = tool.completedAt ? `${Math.max(0, tool.completedAt - tool.startedAt)}ms` : "running";
-			const result = tool.result ? tool.result.split(/\r?\n/).slice(0, 12) : [];
-			return {
-				id: `tool:${tool.sessionId}:${tool.id}`,
-				label: `${kind} · ${display}`,
-				detail: titles.get(tool.sessionId) ?? tool.sessionId.slice(0, 8),
-				state: tool.status,
-				preview: result,
-				logs: [
-					`Tool: ${tool.name}`,
-					`Session: ${titles.get(tool.sessionId) ?? tool.sessionId}`,
-					`Started: ${new Date(tool.startedAt).toLocaleTimeString()} · ${duration}`,
-					`Status: ${tool.status}`,
-					...(tool.outcome ? [`Outcome: ${tool.outcome}`] : []),
-					...(tool.args && Object.keys(tool.args).length ? [`Arguments: ${JSON.stringify(tool.args)}`] : []),
-					...(result.length ? ["", "Result:", ...result] : []),
-				],
-			};
-		});
+		const agents = statusAgentRows(
+			family,
+			this.host.turnSession,
+			(sessionId) => this.host.activity.queue(sessionId).length,
+		);
+		const shells = statusShellRows(this.host.activity.allJobs(), titles);
+		const tools = statusToolRows(this.host.activity.allTools(24), titles);
 		const queued = this.host.activity.queuedCount() + family.reduce(
 			(total, row) => total + this.host.turnSession.queuedSteering(row.session.id).length,
 			0,
@@ -213,7 +125,7 @@ export class StatusController {
 		return {
 			agents,
 			sessions: this.sessions,
-			harnesses: [...this.harnesses, ...this.harnessJobRows()],
+			harnesses: [...this.harnesses, ...statusHarnessJobRows(this.harnessJobs.values(), family, current?.id)],
 			shells,
 			tools,
 			mcp: this.mcp,
@@ -222,50 +134,6 @@ export class StatusController {
 			updatedAt: this.updatedAt,
 			error: this.error,
 		};
-	}
-
-	/** Background harness runs, rendered beside detected harnesses. */
-	private harnessJobRows(): StatusRow[] {
-		const current = this.host.current();
-		const visible = new Set(this.host.familyRows().map((row) => row.session.id));
-		if (current) visible.add(current.id);
-		return [...this.harnessJobs.values()]
-			.filter(
-				job =>
-					visible.size === 0
-					|| visible.has(job.owner_session_id)
-					|| job.session_id === current?.id,
-			)
-			.sort((left, right) => (right.started_at ?? "").localeCompare(left.started_at ?? ""))
-			.slice(0, 24)
-			.map(job => ({
-				id: `harness-job:${job.id}`,
-				label: `${job.platform} · ${job.task.slice(0, 48)}`,
-				detail:
-					job.status === "running"
-						? (job.progress?.at(-1)?.slice(0, 80) || "background subagent")
-						: job.needs_input
-							? "needs direction"
-							: (job.command[0] ?? `${job.platform} run`),
-				state: job.needs_input && job.status !== "running" ? "needs input" : job.status,
-				updatedAt: job.ended_at ?? job.started_at ?? undefined,
-				logs: [
-					`Job: ${job.id}`,
-					`Harness: ${job.platform}`,
-					`Session: ${job.session_id}`,
-					`Owner: ${job.owner_session_id}`,
-					`Task: ${job.task}`,
-					`Status: ${job.status}`,
-					...(job.needs_input ? ["Needs input: the harness asked a question."] : []),
-					`Exit: ${job.exit_code ?? "pending"}`,
-					...(job.error ? [`Error: ${job.error}`] : []),
-					...(job.progress?.length
-						? ["", "Live output:", ...job.progress.slice(-20)]
-						: []),
-					...(job.stdout ? ["", "Output:", ...job.stdout.split(/\r?\n/).slice(0, 12)] : []),
-					...(job.stderr ? ["", "Stderr:", ...job.stderr.split(/\r?\n/).slice(0, 8)] : []),
-				],
-			}));
 	}
 
 	async refresh(): Promise<void> {
@@ -305,44 +173,11 @@ export class StatusController {
 				const live = new Set(this.host.turnSession.inFlightSessions());
 				const currentId = this.host.current()?.id;
 				const defaultProject = (this.host.footer.cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "global";
-				this.sessions = (sessionsResult.value.sessions ?? [])
-					.slice(0, 40)
-					.map((session) => {
-						const project = session.workspaceRoot
-							? (session.workspaceRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || defaultProject)
-							: defaultProject;
-						// A persisted session's "active" status means "not archived";
-						// it is not proof that a turn is running right now. Only the
-						// in-flight turn registry can make the live dot green.
-						const running = live.has(session.id);
-						const state = running
-							? "active"
-							: session.status === "active"
-								? "inactive"
-								: session.status || "inactive";
-						return {
-							id: `session:${session.id}`,
-							label: session.title || "untitled",
-							detail: `${session.provider || "?"} / ${session.model || "?"}`,
-							state,
-							running,
-							updatedAt: session.lastActivity ?? undefined,
-							logs: [
-								`Session: ${session.id}`,
-								`Title: ${session.title || "untitled"}`,
-								`Project: ${project}`,
-								`Route: ${session.provider || "?"} / ${session.model || "?"}`,
-								`Status: ${state}`,
-								`Last activity: ${session.lastActivity || "unknown"}`,
-								...(session.parentSessionId ? [`Parent: ${session.parentSessionId}`] : []),
-							],
-						};
-					})
-					.sort((left, right) => {
-						if (left.id === `session:${currentId}`) return -1;
-						if (right.id === `session:${currentId}`) return 1;
-						return (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "");
-					});
+				this.sessions = statusSessionRows(sessionsResult.value.sessions ?? [], {
+					currentId,
+					live,
+					defaultProject,
+				});
 				// The first refresh starts before session.list returns, so the
 				// queue summary (or a stale session list) can be selected for one
 				// frame. Once the real session list arrives after opening the tab,

@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from machina.core.models import AgentResponse
+from machina.core.session import session_manager
 
 logger = logging.getLogger(__name__)
 
@@ -198,3 +200,79 @@ def pause_response(
         iterations=iterations,
         needs_approval=pauses,
     )
+
+
+@dataclass(frozen=True)
+class ToolBatchOutcome:
+    """What one tool-batch tail decided for the loop."""
+
+    terminal: AgentResponse | None = None
+    replanned: bool = False
+
+
+async def finish_tool_batch(
+    agent: Any,
+    state: Any,
+    batch: list[dict[str, Any]],
+    *,
+    audit: Callable[..., Any],
+) -> ToolBatchOutcome:
+    """Fold one executed batch into state, pauses, stagnation, and nudges.
+
+    Ordering is the inline phase tail's: delegated/parent tokens, pause
+    collection, stagnation check, policy observation, then at most one nudge
+    (task-run first, exploration only when no task nudge was taken).
+    """
+    state.record_tokens(
+        sum(
+            entry.get("delegated_tokens", 0) + entry.get("parent_question_tokens", 0)
+            for entry in batch
+        )
+    )
+    pauses = collect_pauses(batch)
+    if pauses:
+        return ToolBatchOutcome(
+            terminal=pause_response(
+                state.tool_calls_made,
+                state.total_tokens,
+                state.iteration + 1,
+                pauses,
+            )
+        )
+    # S3.1(d stagnation hook: shared batch tail (turn_flow owns the
+    # guarded wiring access; stagnation-only, never a cap).
+    state.progress_history, stop_text = await stagnation_step(
+        state.progress_history,
+        batch,
+        state.tool_calls_made,
+        session_id=state.session_id,
+        session_manager=session_manager,
+        audit=audit,
+        flush=lambda: agent._flush_pending_chunks(state.pending_chunks),
+    )
+    if stop_text is not None:
+        agent._schedule_memory_consolidation(state.session_id)
+        return ToolBatchOutcome(
+            terminal=stopped_response(
+                stop_text,
+                state.tool_calls_made,
+                state.total_tokens,
+                state.iteration + 1,
+            )
+        )
+    state.task_run.observe(batch)
+    state.exploration.observe(batch)
+    nudge = state.task_run.take_nudge()
+    if nudge is None:
+        nudge = state.exploration.take_nudge()
+    if nudge is not None:
+        await agent._append_task_run_nudge(
+            session_id=state.session_id,
+            text=nudge,
+            messages=state.messages,
+            pending_chunks=state.pending_chunks,
+        )
+        state.advance_iteration()
+        return ToolBatchOutcome(replanned=True)
+    state.advance_iteration()
+    return ToolBatchOutcome()

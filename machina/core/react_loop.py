@@ -47,6 +47,7 @@ from machina.core.react_phases import (
     run_model_step,
     run_tool_step,
 )
+from machina.core.react_presentation import auto_response_events
 from machina.core.request_gate import evaluate_request
 
 __all__ = ["react_loop"]
@@ -86,14 +87,8 @@ async def react_loop(
                 audit=audit_log,
             )
             if auto_response is not None:
-                # Report the synthesis once as a text event. run() ignores
-                # intermediate events and returns the terminal response.
-                if auto_response.content:
-                    yield StreamEvent(type="text", content=auto_response.content)
-                yield StreamEvent(
-                    type="token_usage",
-                    tokens_used=auto_response.tokens_used,
-                )
+                for event in auto_response_events(auto_response):
+                    yield event
                 yield _LoopTerminal(auto_response)
                 return
 

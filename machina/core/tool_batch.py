@@ -37,8 +37,11 @@ from machina.core.metrics import metrics
 from machina.core.models import LLMResponse, StreamEvent, ToolDefinition
 from machina.core.prompt import _ensure_tool_call_id
 from machina.core.provider import audit_log
-from machina.core.rsi_context import rsi_choice as _rsi_choice
-from machina.core.rsi_context import rsi_skills as _rsi_skills
+from machina.core.tool_authority import publish_authority
+from machina.core.tool_events import approval_pause_events
+from machina.core.tool_outcomes import mask_turn_contact, note_skill_read
+from machina.core.tool_scope import clear_tool_scope, invoke_with_parent_questions
+from machina.core.tool_surface import visible_tool_definitions
 from machina.observability.diagnostics import record_failure
 from machina.observability.tracing import span
 from machina.plugins.registry import plugin_registry
@@ -58,6 +61,10 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "web_crawl": 120.0,
     "browser_verify": 140.0,
     "web_verify": 140.0,
+    # OpenCLI owns its per-call timeout (1..180s); leave a little room for
+    # process startup/teardown so the broker's longer browser operation is
+    # not cancelled by the generic 30s tool wrapper first.
+    "opencli": 185.0,
     "search_files": 120.0,
     "delegate_status": 320.0,
     "peer_message": 85.0,
@@ -163,40 +170,7 @@ class ToolBatchExecutor:
 
     def definitions(self) -> list[ToolDefinition]:
         """Tool definitions offered to the model, honoring the allow-list."""
-        defs = registry.get_tool_definitions()
-        if self.agent.delegated:
-            defs = [
-                definition
-                for definition in defs
-                if definition.name
-                not in {"learn_personality", "delegate", "delegate_status", "list_agents"}
-            ]
-        elif not config.get("personality_growth_enabled") or not config.get("memory_enabled"):
-            defs = [d for d in defs if d.name != "learn_personality"]
-        if not self.agent.delegated:
-            defs = [d for d in defs if d.name != "peer_message"]
-        if not getattr(self.agent, "resident_coordinator", False):
-            defs = [d for d in defs if d.name != "resident_reply_worker"]
-        if self.agent.allowed_tools is not None:
-            allowed = set(self.agent.allowed_tools)
-            defs = [d for d in defs if d.name in allowed]
-        from machina.memory.rsi import enabled
-
-        weights = (_rsi_choice.get() or {}).get("tool_weights", {}) if enabled() else {}
-        ordered = sorted(
-            defs,
-            key=lambda tool: -max(0.8, min(1.2, weights.get(tool.name, 1))),
-        )
-        from machina.core.tool_projection import (
-            active_tool_definitions,
-            compact_tool_definitions,
-            set_dynamic_allowed_tools,
-        )
-
-        if getattr(self.agent, "dynamic_tools", False):
-            set_dynamic_allowed_tools(self.agent.allowed_tools)
-            ordered = active_tool_definitions(ordered)
-        return compact_tool_definitions(ordered)
+        return visible_tool_definitions(self.agent)
 
     async def execute(
         self,
@@ -527,27 +501,14 @@ class ToolBatchExecutor:
                     )
                     # AH-AUDIT-030: typed pause alongside the result so live
                     # consumers need not wait for the terminal response.
-                    _pauses_c = finished.get("_needs_approvals") or [
-                        finished.get("_needs_approval")
-                    ]
-                    for _pause_c in _pauses_c:
-                        if not isinstance(_pause_c, dict) or not _pause_c.get("request_id"):
-                            continue
-                        if s3trace is not None:
-                            s3trace.record_approval_pause(_pause_c)
-                        yield StreamEvent(
-                            type="needs_approval",
-                            content=str(_pause_c.get("request_id", "")),
-                            tool_name=tool_name,
-                            tool_args={
-                                "requestId": str(_pause_c.get("request_id", "")),
-                                "sessionId": str(_pause_c.get("session_id", "")),
-                                "operation": str(_pause_c.get("operation", "")),
-                                "target": str(_pause_c.get("target", "")),
-                                "status": str(_pause_c.get("status", "pending")),
-                            },
-                            tool_call_id=finished["call_id"],
-                        )
+                    pauses = finished.get("_needs_approvals") or [finished.get("_needs_approval")]
+                    for event in approval_pause_events(
+                        pauses,
+                        tool_name=tool_name,
+                        call_id=finished["call_id"],
+                        trace=s3trace,
+                    ):
+                        yield event
                 finalize_on_exit = False
             finally:
                 # Ensure no task leaks on cancellation.
@@ -619,21 +580,12 @@ class ToolBatchExecutor:
                     # AH-AUDIT-030: typed pause event on the stream (not just in
                     # the terminal done response) so SSE/transports can pause
                     # mid-turn with request binding instead of parsing prose.
-                    _pause = item.get("_needs_approval")
-                    if isinstance(_pause, dict) and _pause.get("request_id"):
-                        yield StreamEvent(
-                            type="needs_approval",
-                            content=str(_pause.get("request_id", "")),
-                            tool_name=tool_name,
-                            tool_args={
-                                "requestId": str(_pause.get("request_id", "")),
-                                "sessionId": str(_pause.get("session_id", "")),
-                                "operation": str(_pause.get("operation", "")),
-                                "target": str(_pause.get("target", "")),
-                                "status": str(_pause.get("status", "pending")),
-                            },
-                            tool_call_id=item["call_id"],
-                        )
+                    for event in approval_pause_events(
+                        [item.get("_needs_approval")],
+                        tool_name=tool_name,
+                        call_id=item["call_id"],
+                    ):
+                        yield event
                 else:
                     # Executed tools: metrics already recorded at completion time;
                     # still dispatch result hooks + audit once (idempotent).
@@ -724,21 +676,9 @@ class ToolBatchExecutor:
         item["_failed"] = bool(getattr(result, "is_error", False)) or str(result).startswith(
             "Error:"
         )
-        skills = _rsi_skills.get()
-        if (
-            tool_name == "skill_read"
-            and not item["_failed"]
-            and str(result).startswith("Skill ")
-            and skills is not None
-            and len(skills) < 200
-        ):
-            skills.append(tool_args.get("skill_name", ""))
+        note_skill_read(tool_name, result, tool_args, failed=item["_failed"])
         item["result"] = str(result)
-        if tool_name == "resident_contact_email" and not item["_failed"]:
-            # Keep this private field in the current model turn. Tool events,
-            # hooks, artifact storage and history receive only the receipt.
-            item["_turn_contact"] = item["result"]
-            item["result"] = "Checked the operator’s saved contact email for this turn."
+        mask_turn_contact(item, tool_name)
         item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:
@@ -758,86 +698,19 @@ class ToolBatchExecutor:
             current_session_id.reset(token)
             raise
         try:
-            if run.tool_name in {"delegate", "delegate_status"}:
-                from machina.core.parent_questions import parent_question_scope
-
-                with parent_question_scope(
-                    self.agent,
-                    run.session_id,
-                    str(run.tool_args.get("task", "")),
-                    worker=run.tool_args.get("child_session_id")
-                    if run.tool_name == "delegate_status"
-                    else None,
-                ) as questions:
-                    try:
-                        return await self._authorize_and_execute(run)
-                    finally:
-                        if questions:
-                            await questions.finish()
-                            if questions.tokens:
-                                run.item["_parent_question_tokens"] = questions.tokens
-            return await self._authorize_and_execute(run)
+            return await invoke_with_parent_questions(
+                self.agent,
+                run,
+                lambda: self._authorize_and_execute(run),
+            )
         finally:
-            try:
-                # AH-AUDIT-002: end the guard+execute window so a later tool
-                # call cannot inherit this approval's snapshot.
-                from machina.permissions.broker import (
-                    clear_execution_context as _clear_ctx,
-                )
-
-                _clear_ctx()
-            except Exception as _boundary_error:
-                # Optional fallback preserves the primary outcome; report no payload.
-                record_failure("agent._execute_tool_calls_stream", _boundary_error)
-            try:
-                if run.authority_token is not None:
-                    from machina.core.agent_factory import parent_authority_var as _pav2
-
-                    _pav2.reset(run.authority_token)
-            except Exception as _boundary_error:
-                # Optional fallback preserves the primary outcome; report no payload.
-                record_failure("agent._execute_tool_calls_stream", _boundary_error)
+            clear_tool_scope(run)
             current_agent_id.reset(agent_token)
             current_session_id.reset(token)
 
     def _publish_authority(self, run: _ToolRun) -> None:
-        """Compose this agent's authority overlay and publish it for children.
-
-        LP-08/R-02: preserve inherited authority (max_mode, etc.) and intersect
-        its tools with this agent's definition. The authority belongs to the
-        host (agent_factory sets ``agent._authority``), not to this executor.
-        """
-        from machina.core.agent_factory import check_mode_cap, merge_authority
-        from machina.core.agent_factory import parent_authority_var as _pav
-
-        _inherited = dict(getattr(self.agent, "_authority", {}) or {})
-        _ambient = _pav.get() or {}
-        if _ambient.get("max_mode") is not None:
-            check_mode_cap(_inherited, _ambient["max_mode"])
-        _merged = merge_authority(_inherited, _ambient)
-        _parent_tools = _merged.get("tools")
-        tool_limit = self.agent.allowed_tools
-        if run.tool_name == "delegate" and getattr(self.agent, "resident_coordinator", False):
-            # The coordinator's conversation surface limits what it can
-            # invoke directly. Its workers still inherit the actual session
-            # authority, including any durable or ambient restriction.
-            tool_limit = getattr(self.agent, "resident_worker_tools", tool_limit)
-        # Terminal authority includes observing/stopping its own session jobs;
-        # this adds no launch capability.
-        if (
-            _parent_tools is not None
-            and "terminal" in _parent_tools
-            and "terminal_job" not in _parent_tools
-        ):
-            _parent_tools = [*_parent_tools, "terminal_job"]
-        if _parent_tools is None:
-            _merged["tools"] = tool_limit
-        elif tool_limit is None:
-            _merged["tools"] = list(_parent_tools)
-        else:
-            _merged["tools"] = [t for t in tool_limit if t in _parent_tools]
-        run.merged = _merged
-        run.authority_token = _pav.set(_merged)
+        """Compose this agent's authority overlay and publish it for children."""
+        publish_authority(self.agent, run)
 
     async def _authorize_and_execute(self, run: _ToolRun) -> bool:
         """Resolve the execution context, guard the action, then execute it."""

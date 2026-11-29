@@ -869,3 +869,39 @@ ALTER TABLE permission_grants ADD COLUMN IF NOT EXISTS grant_kind TEXT NOT NULL 
 -- reconstructed from guesses.
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS proposal JSONB;
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS display TEXT;
+
+-- ─── Remote / mobile clients ───────────────────────────────────────────────
+-- Keep in sync with remote_schema.sql (applied to existing databases).
+
+-- Paired phone/PWA credentials. Only a SHA-256 hash of the bearer token is
+-- stored; token_prefix is the public lookup key, never enough to authenticate.
+CREATE TABLE IF NOT EXISTS client_devices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    principal TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    scopes TEXT[] NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_client_devices_prefix
+    ON client_devices(token_prefix);
+CREATE INDEX IF NOT EXISTS idx_client_devices_active
+    ON client_devices(revoked_at) WHERE revoked_at IS NULL;
+
+-- Semantic turn events for SSE replay. seq is monotonic per session,
+-- allocated under the session row lock so reconnecting clients never see gaps
+-- or reordered events.
+CREATE TABLE IF NOT EXISTS turn_events (
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    seq BIGINT NOT NULL,
+    turn_id TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (session_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_turn_events_turn
+    ON turn_events(session_id, turn_id);

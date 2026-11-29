@@ -41,16 +41,21 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from machina.core.repair_gate import (
-    REPAIR_DEADLINE_TEXT,
     repair_deadline_exceeded,
     repair_deadline_seconds,
 )
 from machina.core.task_run import ExplorationPolicy, TaskRunPolicy
 from machina.core.token_budget import (
-    REPAIR_TOKEN_BUDGET_TEXT,
     repair_token_budget,
     repair_token_budget_exceeded,
     stale_tool_result_chars,
+)
+from machina.core.turn_rails import (
+    STOP_REPAIR_DEADLINE,
+    STOP_REPAIR_TOKEN_BUDGET,
+    STOP_TASK_RUN,
+    TurnStop,
+    select_stop,
 )
 
 __all__ = [
@@ -61,10 +66,6 @@ __all__ = [
     "TurnState",
     "TurnStop",
 ]
-
-STOP_REPAIR_DEADLINE = "repair_deadline"
-STOP_REPAIR_TOKEN_BUDGET = "repair_token_budget"
-STOP_TASK_RUN = "task_run"
 
 
 @dataclass(frozen=True)
@@ -113,14 +114,6 @@ class TurnBudget:
             self.user_message,
             budget=self.token_budget,
         )
-
-
-@dataclass(frozen=True)
-class TurnStop:
-    """One terminal stop selected by :meth:`TurnState.check_stop`."""
-
-    kind: str
-    text: str
 
 
 @dataclass
@@ -177,17 +170,11 @@ class TurnState:
 
     def check_stop(self) -> TurnStop | None:
         """Apply the loop's deadline -> token -> task-run -> exploration precedence."""
-        if self.budget.deadline_exceeded():
-            return TurnStop(STOP_REPAIR_DEADLINE, REPAIR_DEADLINE_TEXT)
-        if self.budget.token_budget_exceeded(self.total_tokens):
-            return TurnStop(STOP_REPAIR_TOKEN_BUDGET, REPAIR_TOKEN_BUDGET_TEXT)
-        reason = self.task_run.stop_reason(
-            turns=self.iteration,
+        return select_stop(
+            budget=self.budget,
+            task_run=self.task_run,
+            exploration=self.exploration,
+            total_tokens=self.total_tokens,
+            iteration=self.iteration,
             tool_calls=len(self.tool_calls_made),
         )
-        if reason is not None:
-            return TurnStop(STOP_TASK_RUN, reason)
-        reason = self.exploration.stop_reason()
-        if reason is not None:
-            return TurnStop(STOP_TASK_RUN, reason)
-        return None

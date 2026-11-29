@@ -736,6 +736,7 @@ def tool_message_limit(tool_name: str | None) -> int:
             # small verification report into an artifact + re-read cycle.
             "browser_verify",
             "web_verify",
+            "opencli",
         )
         else 1000
     )

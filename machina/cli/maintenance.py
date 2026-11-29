@@ -198,6 +198,25 @@ def doctor():
         ".".join(map(str, node_version)) if node_version else "not found",
         f"Node.js {wanted}+ is required for the interactive UI.",
     )
+    from machina.tools.opencli import OPENCLI_SETUP, opencli_status
+
+    opencli = opencli_status()
+    if opencli.get("installed"):
+        opencli_detail = str(opencli.get("version") or "installed (version unavailable)")
+    else:
+        opencli_detail = "not installed"
+    check(
+        "OpenCLI (logged-in browser)",
+        bool(opencli.get("installed")),
+        opencli_detail,
+        OPENCLI_SETUP,
+    )
+    if opencli.get("installed"):
+        console.print(
+            "      Browser Bridge: verify with `opencli doctor` "
+            "(install the OpenCLI Chrome extension first).",
+            style="dim",
+        )
     ui_deps = ui_dir() / "node_modules" / "@earendil-works" / "pi-tui"
     check(
         "UI dependencies",
@@ -337,6 +356,21 @@ def _interop_state_lines(report) -> list[str]:
         else:
             lines.append("Interop: no external harnesses detected (OpenCode, Codex, Hermes).")
     return lines
+
+
+def _setup_opencli_line() -> str:
+    """Setup-time OpenCLI status: never installs, only reports the next action."""
+    from machina.tools.opencli import OPENCLI_SETUP, opencli_status
+
+    status = opencli_status()
+    if status.get("installed"):
+        version = status.get("version") or "installed"
+        return (
+            f"OpenCLI: {version}; verify the Browser Bridge with `opencli doctor` "
+            "(see docs/OPENCLI.md)."
+        )
+    detail = OPENCLI_SETUP.removeprefix("OpenCLI is not installed. ")
+    return f"OpenCLI: not installed. {detail}"
 
 
 def _setup_interop(mode: str, *, non_interactive: bool) -> list[str]:
@@ -638,6 +672,7 @@ def setup(
         output.muted("Ready. Start the UI with `machina`.")
     for line in interop_lines:
         output.muted(line)
+    output.muted(_setup_opencli_line())
 
 
 def version():
