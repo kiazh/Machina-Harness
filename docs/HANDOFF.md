@@ -97,7 +97,10 @@ PY
 
 CI run 46251213437 failed. The repository smoke suite is fine; the pinned
 external suite `kiazh/Machina-DevTools` at SHA `d2a0b2a9...` still imports private
-symbols from `machina.core.agent` that the refactor moved:
+symbols from `machina.core.agent` that the refactor moved. The pin now tracks
+`b84f5a6b5a91c2c38861997822763849ead8eea4` (Machina commit `769f102c`), CI run
+46259843535, and the lint job timeout is 75 minutes because the suite is ~6,500
+tests and does not fit in 30.
 
 - `_MAX_PARALLEL_TOOLS`, `_TOOL_TIMEOUTS`, `_TOOL_TIMEOUT_DEFAULT` now live in
   `machina/core/tool_batch.py`.
@@ -113,26 +116,44 @@ symbols from `machina.core.agent` that the refactor moved:
   external suite's patch targets to the modules that now consume them, not to
   reintroduce product shims.
 
-Work in progress in `/tmp/devtools-check` (clone of Machina-DevTools, branch
-`main` unless the next agent changes it): the four collection-failing modules
-now pass locally — `22 passed, 9 skipped` across
-`test_parallel_tool_execution.py`, `test_tool_timeout_contract.py`,
-`test_tool_timeouts.py`, `test_tool_call_ids.py`. Run
+Work is in `/tmp/devtools-check` (clone of Machina-DevTools). Two suite commits
+are pushed: `a85f9f1` (collection/import fixes and the stub `ToolResultRecorder`)
+and `b84f5a6` (consumer-module patches, PostTurn consolidation, registry seams,
+stagnation wording, removed usage-accounting seams). Run
 `bash bootstrap-links.sh /Users/shadow/machina` in that clone before the full
 suite; without the links, three unrelated modules fail to import `head_to_head`
-and the research-metrics helper. The full external suite was running in the
-background at handoff; output is in `/tmp/devtools-full.log`.
+and the research-metrics helper.
+
+Key suite changes in `b84f5a6`:
+
+- `session_manager` patches target `context_prep`, `agent_support`, `post_turn`,
+  and `turn_phases` (same singleton, but whole-object patches must reach the
+  consumer).
+- `usage_store` patches target `machina.core.usage`; `plugin_registry` targets
+  `machina.plugins.registry`.
+- Tool-registry patches target `agent`, `tool_batch`, and `tool_surface`.
+- Consolidation and learning-review tests construct `PostTurn` and call
+  `consolidate`/`review_learning`.
+- Bare `__new__` test agents now get the real seams (or are constructed with a
+  provider), which removed two hangs in
+  `test_final_review_fix_core_agent_context.py`.
+
+Known state before the latest run: the suite completes collection (6,564 tests)
+and no longer hangs at the former 29% cancellation test. A later full run stalled
+around 87% after an async test; `pytest-timeout` is installed locally and a run
+with `--timeout=120 --timeout-method=thread` is the way to identify it. Many
+assertion failures remain and need triage against CI (macOS-only failures are
+expected). Kill stale `pytest tests/` processes between runs — orphans hold the
+test database and make the suite appear to hang.
 
 Next steps for this blocker:
 
-1. Read `/tmp/devtools-full.log`, group remaining failures, and update patch
-   targets/imports in `/tmp/devtools-check/tests/` to the new module locations.
-2. Re-run the full suite against `/Users/shadow/machina`:
-   `MACHINA_REPO=/Users/shadow/machina PYTHON=/Users/shadow/machina/.venv/bin/python ./run-tests.sh tests/ -q -p no:cacheprovider -m "not ui_integration and not workflow_trial"`.
-3. Commit and push Machina-DevTools, then bump the `ref:` pin in
-   `.github/workflows/ci.yml` ("Checkout backend regression suite", currently
-   `d2a0b2a9a891a16140cb023ac795d84cba6d9b09`).
-4. Push Machina and confirm CI green before starting new feature work.
+1. Read the latest CI run 46259843535 and the local
+   `/tmp/devtools-full5.log`; group failures by cause.
+2. Update the failing tests to the new seams. Do not re-add product shims or
+   weaken assertions just to get green.
+3. Push Machina-DevTools, bump the pin, and confirm the suite completes inside
+   the 75-minute job budget.
 
 Do not work around this by raising `tools/architecture_baseline.json` or by
 adding permanent compatibility exports for removed internals.
