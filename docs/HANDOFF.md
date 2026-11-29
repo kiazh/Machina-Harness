@@ -116,10 +116,14 @@ tests and does not fit in 30.
   external suite's patch targets to the modules that now consume them, not to
   reintroduce product shims.
 
-Work is in `/tmp/devtools-check` (clone of Machina-DevTools). Two suite commits
-are pushed: `a85f9f1` (collection/import fixes and the stub `ToolResultRecorder`)
-and `b84f5a6` (consumer-module patches, PostTurn consolidation, registry seams,
-stagnation wording, removed usage-accounting seams). Run
+Work is in `/tmp/devtools-check` (clone of Machina-DevTools). Suite commits so
+far: `a85f9f1` (collection/import fixes and the stub `ToolResultRecorder`),
+`b84f5a6` (consumer-module patches, PostTurn consolidation, registry seams,
+stagnation wording), `0a46735` (real agent seams, transport build_request/send,
+durable stagnation state), `f011f71` (turn-tail/source assertions and resident
+delegation stubs), `a5feedb` (remaining provider stream fakes and OpenCode Go
+catalog), and `a5c94ea` (SSE fixture binds `resident.store.db`; this was the
+87% hang). Run
 `bash bootstrap-links.sh /Users/shadow/machina` in that clone before the full
 suite; without the links, three unrelated modules fail to import `head_to_head`
 and the research-metrics helper.
@@ -138,13 +142,16 @@ Key suite changes in `b84f5a6`:
   provider), which removed two hangs in
   `test_final_review_fix_core_agent_context.py`.
 
-Known state before the latest run: the suite completes collection (6,564 tests)
-and no longer hangs at the former 29% cancellation test. A later full run stalled
-around 87% after an async test; `pytest-timeout` is installed locally and a run
-with `--timeout=120 --timeout-method=thread` is the way to identify it. Many
-assertion failures remain and need triage against CI (macOS-only failures are
-expected). Kill stale `pytest tests/` processes between runs — orphans hold the
-test database and make the suite appear to hang.
+Known state: the suite completes collection (6,564 tests) and no longer hangs at
+the former 29% cancellation test. The 87% hang was
+`test_sse_stream_adversarial.py::test_stream_span_never_detaches_across_contexts`:
+the SSE fixture patched several module-level databases but not
+`machina.resident.store.db`, so `agent_factory` failed every stream before the
+provider ran. `a5c94ea` fixes it. A fresh full run is in progress; many
+assertion failures have been fixed in the revisions above, and the rest need
+triage against CI (macOS-only failures are expected). Kill stale
+`pytest tests/` processes between runs — orphans hold the test database and make
+the suite appear to hang.
 
 Next steps for this blocker:
 
