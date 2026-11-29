@@ -40,13 +40,19 @@ async def prepare_browser() -> bool:
     report = await _smoke_check()
     if report.get("ok"):
         return True
-    if report.get("status") == "unavailable" and not os.environ.get("MACHINA_BROWSER_CHANNEL", "").strip():
+    if (
+        report.get("status") == "unavailable"
+        and not os.environ.get("MACHINA_BROWSER_CHANNEL", "").strip()
+    ):
         print("Installing the Playwright Chromium headless shell.", flush=True)
         if await _install_chromium():
             report = await _smoke_check()
             if report.get("ok"):
                 return True
-    print(f"Browser verification failed: {report.get('error') or report.get('status')}", file=sys.stderr)
+    print(
+        f"Browser verification failed: {report.get('error') or report.get('status')}",
+        file=sys.stderr,
+    )
     return False
 
 

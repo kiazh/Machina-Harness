@@ -25,6 +25,7 @@ _TOOL_MODULES = (
     "file",  # read_file, write_file, list_files
     "harness",  # read-only feature/configuration/learning inspection
     "openspec",  # workspace spec inspection
+    "opencli",  # allowlisted logged-in Chrome via the opencli CLI
     "mcp",  # lazy connector catalogs and exact remote calls
     "memory",  # remember, recall
     "questions",  # ask_user (interactive multiple-choice pause)

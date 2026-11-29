@@ -1107,7 +1107,9 @@ class Gateway:
 
             try:
                 if not await _append_message(key, "user", text, turn_owner=token):
-                    raise RpcError(OPERATION_FAILED, "Could not record this Harness prompt. Try again.")
+                    raise RpcError(
+                        OPERATION_FAILED, "Could not record this Harness prompt. Try again."
+                    )
             except BaseException:
                 await await_joined(end_turn(session.id, token))
                 raise
@@ -1176,7 +1178,8 @@ class Gateway:
                 else:
                     previous_inbox = self._steering.get(key)
                     available = previous_inbox is not None and any(
-                        item.id == steering_id and item.text == text for item in previous_inbox.items
+                        item.id == steering_id and item.text == text
+                        for item in previous_inbox.items
                     )
                     if available:
                         previous_inbox.remove(steering_id)
@@ -1216,7 +1219,9 @@ class Gateway:
         image_kwargs = {"images": images} if images else {}
         from machina.resident.runtime import ReplyReceipt, turn_reply
 
-        receipt_token = turn_reply.set(ReplyReceipt(session.id, turn_id) if resident_receipt else None)
+        receipt_token = turn_reply.set(
+            ReplyReceipt(session.id, turn_id) if resident_receipt else None
+        )
         steering_token = steering_followup.set(followup)
         try:
             self._starting_turns[key] = turn_id
@@ -1446,7 +1451,7 @@ class Gateway:
             from machina.core.steering import clean_text
             from machina.core.steering_store import change, queued
 
-            async with (inbox.mutation if inbox is not None else nullcontext()):
+            async with inbox.mutation if inbox is not None else nullcontext():
                 remove, replace = params.get("remove"), params.get("replace")
                 if replace:
                     text = params.get("text")
@@ -1507,7 +1512,9 @@ class Gateway:
             str(answer or ""),
             cancelled=cancelled,
         ):
-            raise RpcError(INVALID_PARAMS, "this question is no longer pending or the answer is invalid")
+            raise RpcError(
+                INVALID_PARAMS, "this question is no longer pending or the answer is invalid"
+            )
         return {"answered": True}
 
     async def _prompt_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1981,13 +1988,19 @@ class Gateway:
                                 emit("usage", **usage_payload)
                             elif turn_event.kind == "done":
                                 final_response = lifecycle.final
-                                if resident_result and not resident_result.persisted and final_response:
+                                if (
+                                    resident_result
+                                    and not resident_result.persisted
+                                    and final_response
+                                ):
                                     try:
                                         await record_turn_reply(
                                             session_id,
                                             owned_token,
-                                            final_response.content or "I didn’t get a reply. Try again.",
-                                            failed=final_response.outcome != "completed" or not final_response.content,
+                                            final_response.content
+                                            or "I didn’t get a reply. Try again.",
+                                            failed=final_response.outcome != "completed"
+                                            or not final_response.content,
                                         )
                                     except Exception as error:
                                         record_failure("resident.turn.receipt", error)
@@ -2011,7 +2024,9 @@ class Gateway:
                 emit("message.stopping", reason="cancelled")
                 if resident_result and not resident_result.persisted:
                     try:
-                        await record_turn_reply(session_id, owned_token, "I stopped this turn.", failed=True)
+                        await record_turn_reply(
+                            session_id, owned_token, "I stopped this turn.", failed=True
+                        )
                     except Exception as error:
                         record_failure("resident.turn.cancelled_receipt", error)
             except Exception as exc:

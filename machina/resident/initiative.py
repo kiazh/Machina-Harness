@@ -206,11 +206,7 @@ def score_candidate(candidate: Candidate) -> float:
     normalized = normalize_candidate(candidate)
     if normalized.kind not in KINDS:
         return 0.0
-    base = (
-        0.45 * normalized.novelty
-        + 0.35 * normalized.relevance
-        + 0.20 * normalized.urgency
-    )
+    base = 0.45 * normalized.novelty + 0.35 * normalized.relevance + 0.20 * normalized.urgency
     return round(min(1.0, base + _KIND_BONUS[normalized.kind]), 3)
 
 
@@ -230,9 +226,7 @@ def _resume(situation: Situation, now: datetime) -> datetime:
     return now + INTERRUPTION_BACKOFF
 
 
-def decide(
-    candidate: Candidate, *, now: datetime, situation: Situation | None = None
-) -> Decision:
+def decide(candidate: Candidate, *, now: datetime, situation: Situation | None = None) -> Decision:
     """Return one deterministic outcome for a candidate and situation."""
     if now.tzinfo is None:
         raise ValueError("now must include a timezone")
@@ -516,9 +510,7 @@ def _view(row: Any, *, now: datetime) -> dict[str, Any] | None:
         "status": stored,
         "createdAt": created_at.isoformat(),
         "notBefore": not_before.isoformat() if not_before else None,
-        "deliveredAt": (
-            claimed_at.isoformat() if isinstance(claimed_at, datetime) else None
-        ),
+        "deliveredAt": (claimed_at.isoformat() if isinstance(claimed_at, datetime) else None),
         "expiresAt": (created_at + PENDING_TTL).isoformat(),
     }
 
@@ -583,9 +575,7 @@ async def pending(
     return _attention(items, now=now, situation=situation)
 
 
-async def status(
-    *, database: Any | None = None, now: datetime | None = None
-) -> dict[str, Any]:
+async def status(*, database: Any | None = None, now: datetime | None = None) -> dict[str, Any]:
     target = _database(database)
     now = now or datetime.now(UTC)
     items = await pending(database=target, now=now)
@@ -783,10 +773,11 @@ async def resolve(
     if not getattr(target, "connected", False):
         return False
     if stored == "queued":
-        if type(defer_minutes) is not int or not MIN_DEFER_MINUTES <= defer_minutes <= MAX_DEFER_MINUTES:
-            raise ValueError(
-                f"defer_minutes must be {MIN_DEFER_MINUTES}..{MAX_DEFER_MINUTES}"
-            )
+        if (
+            type(defer_minutes) is not int
+            or not MIN_DEFER_MINUTES <= defer_minutes <= MAX_DEFER_MINUTES
+        ):
+            raise ValueError(f"defer_minutes must be {MIN_DEFER_MINUTES}..{MAX_DEFER_MINUTES}")
         current = await target.fetchval("SELECT now()")
         not_before = current + timedelta(minutes=defer_minutes)
         result = await target.execute(
@@ -822,9 +813,7 @@ async def dismiss(event_id: str, *, database: Any | None = None) -> bool:
     return await resolve(event_id, "dismissed", database=database)
 
 
-async def defer(
-    event_id: str, *, minutes: int = 60, database: Any | None = None
-) -> bool:
+async def defer(event_id: str, *, minutes: int = 60, database: Any | None = None) -> bool:
     return await resolve(event_id, "deferred", defer_minutes=minutes, database=database)
 
 

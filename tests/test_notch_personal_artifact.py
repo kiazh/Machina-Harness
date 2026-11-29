@@ -13,7 +13,9 @@ def test_native_reader_requires_a_verified_regular_artifact(tmp_path):
     swiftc = shutil.which("swiftc")
     if swiftc is None:
         pytest.skip("Swift compiler unavailable")
-    source = Path(__file__).resolve().parents[1] / "notch/Sources/MachinaNotch/PersonalArtifact.swift"
+    source = (
+        Path(__file__).resolve().parents[1] / "notch/Sources/MachinaNotch/PersonalArtifact.swift"
+    )
     fixture = tmp_path / "fixture.swift"
     fixture.write_text(
         """

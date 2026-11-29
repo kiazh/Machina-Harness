@@ -40,7 +40,9 @@ async def test_apple_calendar_agenda_is_read_only(monkeypatch) -> None:
 
     def fake_run(command, **kwargs):
         seen["command"] = command
-        return SimpleNamespace(returncode=0, stdout="2026-11-27T10:00:00.000Z  Standup  Work\n", stderr="")
+        return SimpleNamespace(
+            returncode=0, stdout="2026-11-27T10:00:00.000Z  Standup  Work\n", stderr=""
+        )
 
     monkeypatch.setattr(apple.subprocess, "run", fake_run)
     result = await apple.apple_calendar_agenda("2026-11-27T00:00:00", "2026-11-28T00:00:00")

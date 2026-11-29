@@ -345,7 +345,10 @@ async def test_notch_approval_round_trip(disposable_postgres, monkeypatch, tmp_p
                     "entries"
                 ]
                 answers = [entry for entry in history if entry["role"] == "assistant"]
-                assert [entry["turnId"] for entry in answers] == [later["turnId"], receipt["turnId"]]
+                assert [entry["turnId"] for entry in answers] == [
+                    later["turnId"],
+                    receipt["turnId"],
+                ]
                 assert answers[0]["content"] == "I skipped the declined command."
 
                 enabled = (

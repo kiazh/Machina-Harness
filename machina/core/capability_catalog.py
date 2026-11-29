@@ -47,7 +47,7 @@ MECHANISMS: dict[str, str] = {
     "skills": "catalog-first, stage-aware loading, revisions, learning review, marketplace",
     "rag": "document ingestion, embeddings, hybrid search, reranking",
     "workspace": "editor, explorer, language servers, quick open, diagnostics, git review",
-    "web": "search, extract, crawl, research, loopback browser verification",
+    "web": "search, extract, crawl, research, loopback browser verification, OpenCLI on the user's logged-in Chrome",
     "artifacts": "store-before-publish, character paging, literal search, metadata inspection",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",
@@ -81,6 +81,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_verify",
         "web_form_inspect",
         "web_form_submit",
+        "opencli",
     ),
     "documents and RAG": ("index_document", "search_documents"),
     "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda"),
@@ -209,7 +210,9 @@ def _tool_entries(description_limit: int = 160) -> list[dict[str, Any]]:
                 "name": name,
                 "group": "other",
                 "effects": list(getattr(tools[name], "effects", ())),
-                "description": _one_line(getattr(tools[name], "description", ""), description_limit),
+                "description": _one_line(
+                    getattr(tools[name], "description", ""), description_limit
+                ),
             }
         )
     return rows

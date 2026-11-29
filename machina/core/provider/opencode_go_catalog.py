@@ -107,7 +107,9 @@ def _home() -> Path:
 
 def cache_path() -> Path:
     override = os.environ.get("MACHINA_OPENCODE_GO_CATALOG", "").strip()
-    return Path(override).expanduser() if override else _home() / "cache" / "opencode-go-models.json"
+    return (
+        Path(override).expanduser() if override else _home() / "cache" / "opencode-go-models.json"
+    )
 
 
 @lru_cache(maxsize=1)
@@ -177,7 +179,9 @@ def cached_models(*, now: float | None = None, include_stale: bool = True) -> li
     return _read_bundled()
 
 
-def fetch_models(*, client: httpx.Client | None = None, timeout: float = 20.0) -> list[dict[str, Any]]:
+def fetch_models(
+    *, client: httpx.Client | None = None, timeout: float = 20.0
+) -> list[dict[str, Any]]:
     """Live catalog for the signed-in account; empty when unavailable."""
     from machina.security import opencode_go_auth
 

@@ -94,7 +94,9 @@ async def test_invalid_and_incomplete_change(workspace):
         ("MODIFIED", {"Scenario: Restart": "Scenario: First launch"}, "drops scenario"),
     ],
 )
-async def test_open_spec_checks_deltas_against_the_existing_spec(workspace, operation, replacement, expected):
+async def test_open_spec_checks_deltas_against_the_existing_spec(
+    workspace, operation, replacement, expected
+):
     base = workspace / "openspec/changes/keep-drafts"
     path = base / "specs/editor/drafts/spec.md"
     delta = SPEC.replace("## Requirements", f"## {operation} Requirements")

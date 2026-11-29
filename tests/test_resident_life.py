@@ -171,10 +171,13 @@ async def test_personal_timeline_indexes_are_installed_on_runtime_upgrade(living
         """
     )
     await database.initialize_runtime_schema()
-    assert await database.fetchval("SELECT to_regclass('idx_resident_life_runs_recent')") is not None
-    assert await database.fetchval(
-        "SELECT to_regclass('idx_resident_life_runs_completed_project')"
-    ) is not None
+    assert (
+        await database.fetchval("SELECT to_regclass('idx_resident_life_runs_recent')") is not None
+    )
+    assert (
+        await database.fetchval("SELECT to_regclass('idx_resident_life_runs_completed_project')")
+        is not None
+    )
     assert (await life.status())["enabled"]
 
 
@@ -216,10 +219,14 @@ async def test_archived_projects_leave_room_and_reopening_respects_active_capaci
         )
         for title in ("Earlier exploration", "Older project")
     ]
-    replies.append({
-        "action": "start", "title": "Another direction", "interest": "A fresh idea",
-        "text": "A small artifact from the new project.",
-    })
+    replies.append(
+        {
+            "action": "start",
+            "title": "Another direction",
+            "interest": "A fresh idea",
+            "text": "A small artifact from the new project.",
+        }
+    )
     assert await life.cycle(session)
     assert len(list(life.workspace().iterdir())) == 1
     status = await life.status()
@@ -234,10 +241,14 @@ async def test_archived_projects_leave_room_and_reopening_respects_active_capaci
     assert sum(isinstance(answer, ValueError) for answer in reopened) == 1
 
     await database.execute("UPDATE resident_life SET next_at=clock_timestamp()")
-    replies.append({
-        "action": "start", "title": "Over capacity", "interest": "An additional idea",
-        "text": "This work should not be published while both slots are in use.",
-    })
+    replies.append(
+        {
+            "action": "start",
+            "title": "Over capacity",
+            "interest": "An additional idea",
+            "text": "This work should not be published while both slots are in use.",
+        }
+    )
     assert await life.cycle(session)
     assert "All active project slots are occupied" in calls[-1][0][0]["content"]
     assert (await life.status())["recent"][0]["status"] == "interrupted"
@@ -309,10 +320,14 @@ async def test_operator_can_set_aside_and_reopen_the_same_personal_project(livin
     from machina.gateway.features.resident import resident_profile_set
 
     _, session, replies, _ = living_resident
-    replies.append({
-        "action": "start", "title": "A stable idea", "interest": "permutations",
-        "text": "The first arrangement stays available after this project is set aside.",
-    })
+    replies.append(
+        {
+            "action": "start",
+            "title": "A stable idea",
+            "interest": "permutations",
+            "text": "The first arrangement stays available after this project is set aside.",
+        }
+    )
     assert await life.cycle(session)
     [project] = await life.projects()
     artifact = life.workspace() / project["artifact"]
@@ -391,14 +406,29 @@ async def test_personal_episode_shares_the_work_commit(living_resident, monkeypa
     async def observe_add(*args, **kwargs):
         connection = kwargs.get("connection")
         if connection is not None:
-            assert await connection.fetchval("SELECT count(*) FROM resident_life_runs WHERE status='completed'") == 1
-            assert await database.fetchval("SELECT count(*) FROM resident_life_runs WHERE status='completed'") == 0
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM resident_life_runs WHERE status='completed'"
+                )
+                == 1
+            )
+            assert (
+                await database.fetchval(
+                    "SELECT count(*) FROM resident_life_runs WHERE status='completed'"
+                )
+                == 0
+            )
         transaction_observed.append(connection is not None)
         return await original_add(*args, **kwargs)
 
     monkeypatch.setattr(memory_store, "add", observe_add)
     replies.append(
-        {"action": "start", "title": "A folded grid", "interest": "Geometry", "text": "First crease."}
+        {
+            "action": "start",
+            "title": "A folded grid",
+            "interest": "Geometry",
+            "text": "First crease.",
+        }
     )
     assert await life.cycle(session)
     assert transaction_observed == [True]
@@ -424,9 +454,9 @@ async def test_personal_work_can_finish_while_a_commitment_waits_for_the_operato
     database, session, replies, _ = living_resident
     session.agent_id = "harness"
     release = asyncio.Event()
-    replies.append({
-        "action": "start", "title": "Waiting room", "interest": "shapes", "text": "A real note."
-    })
+    replies.append(
+        {"action": "start", "title": "Waiting room", "interest": "shapes", "text": "A real note."}
+    )
 
     async def delegate(*_args, **_kwargs):
         with question_wait.get()():
@@ -441,9 +471,11 @@ async def test_personal_work_can_finish_while_a_commitment_waits_for_the_operato
     commitment = asyncio.create_task(service._run_commitment(session, goal))
     try:
         async with asyncio.timeout(3):
-            while not (artifact := await database.fetchval(
-                "SELECT artifact FROM resident_life_runs WHERE status='completed'"
-            )):
+            while not (
+                artifact := await database.fetchval(
+                    "SELECT artifact FROM resident_life_runs WHERE status='completed'"
+                )
+            ):
                 await asyncio.sleep(0.02)
         assert not commitment.done()
         assert (life.workspace() / artifact).read_text() == "A real note."
@@ -515,7 +547,9 @@ async def test_companion_context_distinguishes_rest_from_completed_personal_work
     assert facts["nextEligibleCheckAt"]
     assert facts["reason"] == "Personal activity budget exhausted"
     assert "artifact" not in facts["latestCycle"]
-    assert "personalSchedule" not in await store.resident_context_block(str(session.id), greeting=True)
+    assert "personalSchedule" not in await store.resident_context_block(
+        str(session.id), greeting=True
+    )
 
 
 @pytest.mark.asyncio
@@ -568,9 +602,7 @@ async def test_personal_interests_strengthen_from_actual_work_and_fade_with_time
 
 
 @pytest.mark.asyncio
-async def test_durable_self_model_is_the_single_interest_projection(
-    living_resident, monkeypatch
-):
+async def test_durable_self_model_is_the_single_interest_projection(living_resident, monkeypatch):
     database, session, replies, calls = living_resident
     replies.append(
         {
@@ -581,9 +613,7 @@ async def test_durable_self_model_is_the_single_interest_projection(
         }
     )
     assert await life.cycle(session)
-    assert await life.recent_interests() == [
-        {"topic": "Geometry", "recentActivities": 1}
-    ]
+    assert await life.recent_interests() == [{"topic": "Geometry", "recentActivities": 1}]
     context = await store.resident_context_block(str(session.id))
     assert "Maki's durable self-model" in context
     assert '"recentActivities": 1' in context
@@ -593,9 +623,7 @@ async def test_durable_self_model_is_the_single_interest_projection(
     replies.append({"action": "rest"})
     assert await life.cycle(session)
     prompt = json.loads(calls[-1][0][1]["content"])
-    assert prompt["recentInterests"] == [
-        {"topic": "Geometry", "recentActivities": 1}
-    ]
+    assert prompt["recentInterests"] == [{"topic": "Geometry", "recentActivities": 1}]
     assert "Maki's durable self-model" in prompt["selfContext"]
 
     # A later cycle must not prefer a stale run-derived topic over the model.
@@ -614,9 +642,7 @@ async def test_durable_self_model_is_the_single_interest_projection(
         stale,
         "d" * 64,
     )
-    assert await life.recent_interests() == [
-        {"topic": "Geometry", "recentActivities": 1}
-    ]
+    assert await life.recent_interests() == [{"topic": "Geometry", "recentActivities": 1}]
 
 
 @pytest.mark.asyncio
@@ -793,15 +819,18 @@ async def test_authority_loss_during_provider_call_cannot_publish(
     assert (await life.status())["recent"][0]["status"] == "interrupted"
     assert not life.workspace().exists()
     if authority_loss == "claim_replaced":
-        assert await database.fetchval(
-            "SELECT claim_owner FROM sessions WHERE id=$1", session.id
-        ) == "replacement"
+        assert (
+            await database.fetchval("SELECT claim_owner FROM sessions WHERE id=$1", session.id)
+            == "replacement"
+        )
 
 
 @pytest.mark.asyncio
 async def test_personal_admission_cannot_spend_the_replacement_profiles_schedule(living_resident):
     database, old_session, _replies, _calls = living_resident
-    replacement = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    replacement = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
     await store.update_profile(session_id=str(replacement))
     initial = await database.fetchval("SELECT next_at FROM resident_life")
     assert await life._admit(old_session.id, life._clock(), 4_000, 1_000) is None
@@ -810,7 +839,9 @@ async def test_personal_admission_cannot_spend_the_replacement_profiles_schedule
 
 
 @pytest.mark.asyncio
-async def test_personal_publication_rechecks_claim_expiry_after_waiting_for_ownership(living_resident):
+async def test_personal_publication_rechecks_claim_expiry_after_waiting_for_ownership(
+    living_resident,
+):
     database, session, _replies, _calls = living_resident
     run = await life._admit(session.id, life._clock(), 4_000, 1_000)
     assert run is not None
@@ -827,7 +858,9 @@ async def test_personal_publication_rechecks_claim_expiry_after_waiting_for_owne
             await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", session.id)
             async with database.acquire() as waiting_connection:
                 waiting_pid = await waiting_connection.fetchval("SELECT pg_backend_pid()")
-            publication = asyncio.create_task(life._commit(run, session.id, "life-fixture", activity))
+            publication = asyncio.create_task(
+                life._commit(run, session.id, "life-fixture", activity)
+            )
             async with asyncio.timeout(3):
                 while not await blocker.fetchval(
                     "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1))", waiting_pid
@@ -1042,7 +1075,9 @@ async def test_expired_life_cycle_releases_only_unused_reservations(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("disk_entry", [None, "artifact", "symlink"])
-async def test_recovery_releases_storage_only_when_the_run_left_no_file(living_resident, disk_entry):
+async def test_recovery_releases_storage_only_when_the_run_left_no_file(
+    living_resident, disk_entry
+):
     database, session, _, _ = living_resident
     now = life._clock().replace(hour=8, minute=0, second=0, microsecond=0)
     await database.execute(
@@ -1050,7 +1085,9 @@ async def test_recovery_releases_storage_only_when_the_run_left_no_file(living_r
     )
     run_id = await life._admit(session.id, now, 100, 10)
     assert run_id
-    await database.execute("UPDATE resident_life_runs SET may_have_dispatched=TRUE WHERE id=$1", run_id)
+    await database.execute(
+        "UPDATE resident_life_runs SET may_have_dispatched=TRUE WHERE id=$1", run_id
+    )
     folder = life.workspace()
     folder.mkdir(exist_ok=True)
     path = folder / f"{run_id}.txt"
@@ -1073,9 +1110,7 @@ async def test_recovery_releases_storage_only_when_the_run_left_no_file(living_r
 
 
 @pytest.mark.asyncio
-async def test_resident_provider_failure_is_visible_to_the_notch(
-    living_resident, monkeypatch
-):
+async def test_resident_provider_failure_is_visible_to_the_notch(living_resident, monkeypatch):
     from machina.core.exceptions import ProviderError
     from machina.core.turn_lifecycle import TurnLifecycle
     from machina.gateway.server import Gateway
@@ -1290,9 +1325,7 @@ async def test_personal_cycle_offers_one_grounded_initiative_and_rest_is_silent(
     }
     assert "Connections" in item["summary"]
     payload = json.loads(
-        await database.fetchval(
-            "SELECT payload FROM resident_events WHERE source='initiative'"
-        )
+        await database.fetchval("SELECT payload FROM resident_events WHERE source='initiative'")
     )
     assert payload["decision"] == "share_now"
     assert payload["evidence"]["runId"] == run["id"]
@@ -1302,6 +1335,7 @@ async def test_personal_cycle_offers_one_grounded_initiative_and_rest_is_silent(
     await database.execute("UPDATE resident_life SET next_at=$1", later)
     replies.append({"action": "rest"})
     assert await life.cycle(session)
-    assert await database.fetchval(
-        "SELECT count(*) FROM resident_events WHERE source='initiative'"
-    ) == 1
+    assert (
+        await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
+        == 1
+    )

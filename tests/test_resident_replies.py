@@ -79,7 +79,9 @@ async def test_expired_turn_cannot_write_a_resident_receipt_after_waiting_for_a_
 
 
 @pytest.mark.asyncio
-async def test_resident_cancel_is_bound_to_the_session_and_exact_reply(disposable_postgres, monkeypatch):
+async def test_resident_cancel_is_bound_to_the_session_and_exact_reply(
+    disposable_postgres, monkeypatch
+):
     from machina.core.turn_lifecycle import TurnLifecycle
 
     db = disposable_postgres
@@ -130,7 +132,9 @@ async def test_resident_cancel_is_bound_to_the_session_and_exact_reply(disposabl
 
 
 @pytest.mark.asyncio
-async def test_resident_reply_is_exact_after_archive_and_claim_change(disposable_postgres, monkeypatch):
+async def test_resident_reply_is_exact_after_archive_and_claim_change(
+    disposable_postgres, monkeypatch
+):
     from machina.core.context import context_manager
     from machina.core.turn_phases import TurnPhases
     from machina.core.turns import end_turn, try_begin_turn
@@ -190,33 +194,43 @@ async def test_resident_reply_is_exact_after_archive_and_claim_change(disposable
             receipt.chunk_id,
         )
         await db.execute("DELETE FROM context_chunks WHERE id=$1", receipt.chunk_id)
-        await context_manager.add_chunks_batch([
-            {
-                "session_id": session_id,
-                "agent_id": "harness",
-                "chunk_type": "assistant_message",
-                "payload": {"content": f"Newer reply {index}"},
-            }
-            for index in range(45)
-        ])
-        assert (await gateway.call("resident.reply", key))["entry"]["content"] == "The verified result."
+        await context_manager.add_chunks_batch(
+            [
+                {
+                    "session_id": session_id,
+                    "agent_id": "harness",
+                    "chunk_type": "assistant_message",
+                    "payload": {"content": f"Newer reply {index}"},
+                }
+                for index in range(45)
+            ]
+        )
+        assert (await gateway.call("resident.reply", key))["entry"][
+            "content"
+        ] == "The verified result."
 
         later_id = uuid4().hex[:12]
         later_owner = await try_begin_turn(session_id, turn_id=later_id)
         assert later_owner
         try:
-            assert await gateway.call("resident.reply", {**key, "turnId": "0" * 12}) == {"state": "missing"}
+            assert await gateway.call("resident.reply", {**key, "turnId": "0" * 12}) == {
+                "state": "missing"
+            }
             assert (await gateway.call("resident.reply", key))["state"] == "finished"
         finally:
             await end_turn(session_id, later_owner)
-        assert await gateway.call("resident.reply", {**key, "turnId": later_id}) == {"state": "missing"}
+        assert await gateway.call("resident.reply", {**key, "turnId": later_id}) == {
+            "state": "missing"
+        }
 
         failed_id = uuid4().hex[:12]
         failed_owner = await try_begin_turn(session_id, turn_id=failed_id)
         assert failed_owner
         token = runtime.turn_reply.set(runtime.ReplyReceipt(session_id, failed_id))
         try:
-            await runtime.record_turn_reply(session_id, failed_owner, "The provider stopped.", failed=True)
+            await runtime.record_turn_reply(
+                session_id, failed_owner, "The provider stopped.", failed=True
+            )
         finally:
             runtime.turn_reply.reset(token)
             await end_turn(session_id, failed_owner)

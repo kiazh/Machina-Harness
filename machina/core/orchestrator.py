@@ -688,7 +688,9 @@ class Orchestrator:
                 from machina.resident.desktop import TOOL_NAMES, worker_turn
 
                 desktop_token = worker_turn.set((child.id, claim_token))
-                question_broker.bind(child.id, None, owner_session_id=resident_worker.coordinator_id)
+                question_broker.bind(
+                    child.id, None, owner_session_id=resident_worker.coordinator_id
+                )
                 resident_question_bound = True
                 if parent_session_id == resident_worker.coordinator_id:
                     from machina.resident.runtime import inherit_screen_text

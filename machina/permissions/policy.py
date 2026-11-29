@@ -24,7 +24,16 @@ from machina.permissions.commands import executable_name
 MODES = ("ask", "workspace", "sandbox", "full")
 # Irreversible external effects get a final operator decision even when the
 # session holds full-mode authority. The exact payload is bound to the digest.
-CONFIRM_OPERATIONS = frozenset({"tool.apple_mail_send", "tool.web_form_submit"})
+CONFIRM_OPERATIONS = frozenset(
+    {
+        "tool.apple_mail_send",
+        "tool.web_form_submit",
+        # Reserved for callers that name the exact send operation. The
+        # opencli tool classifies per invocation with `opencli-send`, checked
+        # by capability below so the ordinary `tool.opencli` name still works.
+        "tool.opencli.send",
+    }
+)
 
 # Opaque execution: npm/pip/build/test scripts can run arbitrary code. Never
 # classify as harmless by name alone.
@@ -890,6 +899,7 @@ REVIEW_CAPABILITIES = frozenset(
         "opaque_execution_review",
         "mcp_external_review",
         "web_form_submission",
+        "opencli-send",
     }
 )
 
@@ -1017,7 +1027,10 @@ def _has_full_grant(grants: list[dict], req: ActionRequest) -> bool:
 def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     """Policy decision without side effects. Grants checked by digest/scope."""
     grants = grants or []
-    if req.operation in CONFIRM_OPERATIONS:
+    if req.operation in CONFIRM_OPERATIONS or "opencli-send" in (req.capabilities or []):
+        # OpenCLI posts/messages/comments/connection invitations and browser
+        # clicks can submit a form. Bind the exact site/command/args/session
+        # and require a final human decision even with full-mode authority.
         return Decision("pending", "confirm the exact external send", req)
     if req.operation == "tool.resident_desktop_run":
         return Decision("pending", "review the exact desktop actions", req)
@@ -1050,6 +1063,15 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         # persistent scope); activating session A never elevates session B.
         return Decision(
             "pending", "full mode requires explicit session activation (/mode full)", req
+        )
+    if "opencli-read" in (req.capabilities or []):
+        # Reading through the user's logged-in browser can expose account
+        # mail/timeline/order data. Workspace (project trust) and an activated
+        # full session may proceed; ask and sandbox still review it.
+        if req.mode == "workspace":
+            return Decision("allowed", "workspace read through the user's browser", req)
+        return Decision(
+            "pending", "logged-in browser reads require approval outside workspace mode", req
         )
     sens = _sensitive_capabilities(req)
     if sens:

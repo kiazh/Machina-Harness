@@ -170,10 +170,7 @@ def _web_url(raw: object) -> bool:
     try:
         url = urlsplit(raw)
         return bool(
-            url.hostname
-            and url.username is None
-            and url.password is None
-            and url.port != 0
+            url.hostname and url.username is None and url.password is None and url.port != 0
         )
     except ValueError:
         return False

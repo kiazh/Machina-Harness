@@ -426,7 +426,9 @@ async def prepare_model_step(
         state.exploration.inject_final_directive(state.messages)
         state.exploration.note_answer_step()
     if getattr(agent, "resident_coordinator", False):
-        result.queued_workers = sum(entry.get("worker_queued") is True for entry in state.tool_calls_made)
+        result.queued_workers = sum(
+            entry.get("worker_queued") is True for entry in state.tool_calls_made
+        )
         if result.queued_workers:
             state.messages.append(
                 {
@@ -439,7 +441,8 @@ async def prepare_model_step(
             )
     tool_defs = (
         []
-        if result.queued_workers or force_exploration_answer
+        if result.queued_workers
+        or force_exploration_answer
         or (state.task_run.active and state.task_run.edited and state.task_run.verified)
         else state.task_run.filter_tool_defs(agent._tool_defs())
     )

@@ -47,7 +47,17 @@ async def apple_mail_draft(to: str, subject: str, body: str) -> str:
         raise ToolError("to must be a valid email address")
     if not shutil.which("osascript"):
         raise ToolError("Apple Mail automation requires macOS osascript")
-    command = ["osascript", "-l", "JavaScript", "-e", _JXA_MAIL_DRAFT, "--", recipient, subject, body]
+    command = [
+        "osascript",
+        "-l",
+        "JavaScript",
+        "-e",
+        _JXA_MAIL_DRAFT,
+        "--",
+        recipient,
+        subject,
+        body,
+    ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -187,5 +197,7 @@ async def apple_calendar_agenda(start: str, end: str) -> str:
         raise ToolError(f"Apple Calendar agenda failed: {type(error).__name__}") from None
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().splitlines()
-        raise ToolError(f"Apple Calendar agenda failed: {detail[-1] if detail else 'osascript error'}")
+        raise ToolError(
+            f"Apple Calendar agenda failed: {detail[-1] if detail else 'osascript error'}"
+        )
     return (result.stdout or "").strip() or "No events in range."

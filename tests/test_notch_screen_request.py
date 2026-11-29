@@ -30,7 +30,5 @@ precondition(ScreenRequest.classify("Can you see my screen if I allow it?") == n
         encoding="utf-8",
     )
     result = tmp_path / "screen-request"
-    subprocess.run(
-        [swiftc, str(source), str(fixture), "-o", str(result)], check=True, timeout=30
-    )
+    subprocess.run([swiftc, str(source), str(fixture), "-o", str(result)], check=True, timeout=30)
     subprocess.run([str(result)], check=True, timeout=10)

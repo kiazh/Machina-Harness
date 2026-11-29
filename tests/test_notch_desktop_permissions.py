@@ -45,5 +45,9 @@ precondition(terminal.missingDesktopPermission(accessibility: false, screenRecor
         encoding="utf-8",
     )
     result = tmp_path / "desktop-permissions"
-    subprocess.run([compiler, "-swift-version", "6", str(client), str(source), "-o", str(result)], check=True, timeout=120)
+    subprocess.run(
+        [compiler, "-swift-version", "6", str(client), str(source), "-o", str(result)],
+        check=True,
+        timeout=120,
+    )
     subprocess.run([str(result)], check=True, timeout=10)

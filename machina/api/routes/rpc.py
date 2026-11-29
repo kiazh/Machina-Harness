@@ -102,7 +102,9 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
                     if (
                         req.method != "resident.approval.resolve"
                         or not isinstance(requested, str)
-                        or not await is_owned_worker(session_id, requested, include_descendants=True)
+                        or not await is_owned_worker(
+                            session_id, requested, include_descendants=True
+                        )
                     ):
                         raise HTTPException(403, "notch credentials are scoped to the resident")
                 params = {**params, "sessionId": requested}

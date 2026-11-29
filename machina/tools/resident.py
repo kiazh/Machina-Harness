@@ -146,7 +146,9 @@ async def resident_project_direct(session_id: str, text: str) -> str:
                     raise ToolError(
                         "The Harness could not accept this turn. Inspect the project again."
                     ) from None
-        receipt = await project_guidance.enqueue(resident_session, session.id, text, binding=binding)
+        receipt = await project_guidance.enqueue(
+            resident_session, session.id, text, binding=binding
+        )
         return f"Guidance queued for the running project. Receipt {receipt}."
     except store.ResidentError as error:
         raise ToolError(str(error)) from None
@@ -199,7 +201,10 @@ async def _resident_session() -> tuple[dict, str]:
     parameters={
         "type": "object",
         "properties": {
-            "question_id": {"type": "integer", "description": "ID of the worker's pending question"},
+            "question_id": {
+                "type": "integer",
+                "description": "ID of the worker's pending question",
+            },
             "reply": {"type": "string", "description": "A concise answer grounded in known facts"},
         },
         "required": ["question_id", "reply"],
@@ -412,7 +417,11 @@ async def resident_batch_finish(item_id: str, status: str, error: str = "") -> s
     from machina.resident import batches
 
     ok = await batches.finish_item(item_id, status=status, error=error)
-    return f"{status} {item_id}" if ok else "This item was not claimed or already has a different result."
+    return (
+        f"{status} {item_id}"
+        if ok
+        else "This item was not claimed or already has a different result."
+    )
 
 
 @registry.register(
@@ -555,7 +564,16 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["open", "navigate", "key", "type", "click", "move", "scroll", "read"],
+                            "enum": [
+                                "open",
+                                "navigate",
+                                "key",
+                                "type",
+                                "click",
+                                "move",
+                                "scroll",
+                                "read",
+                            ],
                         },
                         "url": {
                             "type": "string",

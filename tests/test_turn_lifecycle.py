@@ -53,8 +53,11 @@ async def test_expired_scheduler_owner_cannot_renew_or_finish_before_reclaim(
         "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
     )
     job = await store.create(
-        name="Verify lease bounds", kind="interval", session_id=session_id,
-        prompt="Verify the isolated run", interval_seconds=60,
+        name="Verify lease bounds",
+        kind="interval",
+        session_id=session_id,
+        prompt="Verify the isolated run",
+        interval_seconds=60,
     )
     first = await store.claim_due(job.next_run_at)
     assert first and first.claim_token
@@ -70,7 +73,9 @@ async def test_expired_scheduler_owner_cannot_renew_or_finish_before_reclaim(
 
 
 @pytest.mark.asyncio
-async def test_repeated_job_enable_preserves_the_existing_due_time(disposable_postgres, monkeypatch):
+async def test_repeated_job_enable_preserves_the_existing_due_time(
+    disposable_postgres, monkeypatch
+):
     from machina.core import scheduler
 
     monkeypatch.setattr(scheduler, "db", disposable_postgres)
@@ -79,8 +84,11 @@ async def test_repeated_job_enable_preserves_the_existing_due_time(disposable_po
         "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
     )
     job = await store.create(
-        name="Verify idempotent enable", kind="interval", session_id=session_id,
-        prompt="Test a scheduled run", interval_seconds=60,
+        name="Verify idempotent enable",
+        kind="interval",
+        session_id=session_id,
+        prompt="Test a scheduled run",
+        interval_seconds=60,
     )
     due_at = await disposable_postgres.fetchval(
         """UPDATE jobs SET next_run_at=clock_timestamp()-interval '1 second'
@@ -105,8 +113,12 @@ async def test_reenabling_legacy_cron_with_missing_expression_sets_a_retry(
         "INSERT INTO sessions(agent_id) VALUES ('harness') RETURNING id"
     )
     job = await store.create(
-        name="Recover legacy cron", kind="cron", session_id=session_id,
-        prompt="Test a legacy schedule", interval_seconds=60, cron_expression="* * * * *",
+        name="Recover legacy cron",
+        kind="cron",
+        session_id=session_id,
+        prompt="Test a legacy schedule",
+        interval_seconds=60,
+        cron_expression="* * * * *",
     )
     await disposable_postgres.execute(
         """UPDATE jobs SET enabled=false,cron_expression=NULL,
@@ -116,7 +128,9 @@ async def test_reenabling_legacy_cron_with_missing_expression_sets_a_retry(
     restored = await store.set_enabled(job.id, True)
     now = await disposable_postgres.fetchval("SELECT clock_timestamp()")
     assert restored is not None and restored.enabled
-    assert 0 < (restored.next_run_at - now).total_seconds() <= scheduler.CRON_RESCHEDULE_RETRY_SECONDS
+    assert (
+        0 < (restored.next_run_at - now).total_seconds() <= scheduler.CRON_RESCHEDULE_RETRY_SECONDS
+    )
 
 
 @pytest.mark.asyncio

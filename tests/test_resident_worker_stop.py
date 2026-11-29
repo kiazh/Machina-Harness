@@ -43,9 +43,13 @@ async def test_renewal_already_waiting_for_the_row_cannot_undo_a_fence(
                     assert not renewal.done(), "The renewal did not wait for the session row"
                     await asyncio.sleep(0.01)
             if natural_expiry:
-                await conn.execute("SELECT pg_sleep_until($1::timestamptz)", saved["claim_expires_at"])
+                await conn.execute(
+                    "SELECT pg_sleep_until($1::timestamptz)", saved["claim_expires_at"]
+                )
             else:
-                await conn.execute("UPDATE sessions SET claim_expires_at=clock_timestamp() WHERE id=$1", session)
+                await conn.execute(
+                    "UPDATE sessions SET claim_expires_at=clock_timestamp() WHERE id=$1", session
+                )
         assert not await renewal
         assert not await owns_claim(session, "worker-token")
     finally:

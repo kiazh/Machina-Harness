@@ -76,8 +76,7 @@ def test_grant_without_operations_denies_everything() -> None:
 
 def test_core_memory_block_has_a_hard_character_bound() -> None:
     rows = [
-        {"key": f"fact-{index}", "value": "x" * 500, "pinned": index == 0}
-        for index in range(30)
+        {"key": f"fact-{index}", "value": "x" * 500, "pinned": index == 0} for index in range(30)
     ]
 
     block = store.render_core_memory(rows)
@@ -96,7 +95,9 @@ async def test_create_grant_normalizes_a_jsonb_scope(monkeypatch) -> None:
             seen["args"] = args
             return {
                 "id": "11111111-1111-1111-1111-111111111111",
-                "scope": json.dumps({"operations": ["send_email"], "sessions": ["*"], "targets": ["*"]}),
+                "scope": json.dumps(
+                    {"operations": ["send_email"], "sessions": ["*"], "targets": ["*"]}
+                ),
                 "max_actions": 5,
                 "actions_used": 0,
                 "expires_at": None,
@@ -239,7 +240,12 @@ async def test_resident_memory_set_rejects_empty_values(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_resident_resolve_refuses_a_session_mismatch(monkeypatch) -> None:
     async def fake_get_approval(request_id):
-        return {"request_id": request_id, "session_id": "session-a", "operation": "x", "target": "y"}
+        return {
+            "request_id": request_id,
+            "session_id": "session-a",
+            "operation": "x",
+            "target": "y",
+        }
 
     monkeypatch.setattr(permissions, "get_approval", fake_get_approval)
 
@@ -282,9 +288,8 @@ async def test_resident_context_records_only_app_identity(monkeypatch) -> None:
 
     monkeypatch.setattr(store, "record_frontmost", fake_record)
     payload = await feature.resident_context(
-        _Gateway(), {
-            "app": "Safari", "bundle": "com.apple.Safari", "window": "Inbox", "selection": "hello"
-        }
+        _Gateway(),
+        {"app": "Safari", "bundle": "com.apple.Safari", "window": "Inbox", "selection": "hello"},
     )
     assert payload["recorded"] is True
     assert seen == {"app": "Safari", "bundle": "com.apple.Safari"}
@@ -421,7 +426,9 @@ async def test_inflight_item_completion_preserves_cancelled_batch(resident_batch
 
 
 @pytest.mark.asyncio
-async def test_pause_control_preserves_the_existing_heartbeat_setting(disposable_postgres, monkeypatch):
+async def test_pause_control_preserves_the_existing_heartbeat_setting(
+    disposable_postgres, monkeypatch
+):
     from types import SimpleNamespace
 
     monkeypatch.setattr(store, "db", disposable_postgres)
@@ -431,7 +438,9 @@ async def test_pause_control_preserves_the_existing_heartbeat_setting(disposable
     flags = []
     gateway = SimpleNamespace(
         require_db=lambda: None,
-        _maki_daemon=SimpleNamespace(start=lambda: flags.append("started"), stop=lambda: flags.append("stopped")),
+        _maki_daemon=SimpleNamespace(
+            start=lambda: flags.append("started"), stop=lambda: flags.append("stopped")
+        ),
     )
     await store.update_profile(heartbeat_enabled=False)
     pause = await feature.resident_profile_set(gateway, {"paused": True})
@@ -679,10 +688,16 @@ async def test_resident_approval_budget_is_atomic(disposable_postgres, monkeypat
             return_exceptions=True,
         )
     assert sum(isinstance(result, dict) for result in results) == 1
-    assert await disposable_postgres.fetchval(
-        "SELECT count(*) FROM permission_approvals WHERE session_id=$1 AND status='pending'",
-        session,
-    ) == 1
-    assert await disposable_postgres.fetchval(
-        "SELECT count(*) FROM resident_actions WHERE grant_id=$1", uuid.UUID(grant["id"])
-    ) == 1
+    assert (
+        await disposable_postgres.fetchval(
+            "SELECT count(*) FROM permission_approvals WHERE session_id=$1 AND status='pending'",
+            session,
+        )
+        == 1
+    )
+    assert (
+        await disposable_postgres.fetchval(
+            "SELECT count(*) FROM resident_actions WHERE grant_id=$1", uuid.UUID(grant["id"])
+        )
+        == 1
+    )

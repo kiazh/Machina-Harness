@@ -83,7 +83,9 @@ async def propose_rule(
     return rule_view(dict(row)) if row else {}
 
 
-async def set_rule_status(rule_id: str, status: str, *, approved_by: str = "user") -> dict[str, Any] | None:
+async def set_rule_status(
+    rule_id: str, status: str, *, approved_by: str = "user"
+) -> dict[str, Any] | None:
     if status not in _ALLOWED:
         raise ValueError("status must be proposed|active|retired")
     uid = _uid(rule_id)

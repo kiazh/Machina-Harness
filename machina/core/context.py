@@ -251,7 +251,9 @@ class ContextManager:
             )
             image_context = _image_context_for(chunk_type, payload)
             if image_context is None:
-                row = await (connection if connection is not None else db).fetchrow(query, *base_args)
+                row = await (connection if connection is not None else db).fetchrow(
+                    query, *base_args
+                )
                 chunk = self._row_to_chunk(row)
                 span.note(chunk_id=str(chunk.id))
                 return chunk

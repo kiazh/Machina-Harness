@@ -34,6 +34,15 @@ def action_for_tool(name: str, args: dict) -> dict:
         from machina.tools.web_form import submit_spec
 
         return submit_spec(args)
+    if name == "opencli":
+        # Validation is shared with execution: unknown sites/commands, flags,
+        # session names and URLs fail before authorization. Read-only calls
+        # carry `opencli-read`; reversible writes carry `mutating-tool`;
+        # irreversible sends carry `opencli-send` and are reviewed even in
+        # full mode (see permissions.policy).
+        from machina.tools.opencli import action_spec
+
+        return action_spec(args)
     if name == "apple_mail_send":
         to = str(args.get("to", "")).strip()
         subject = str(args.get("subject", ""))

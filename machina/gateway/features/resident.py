@@ -90,9 +90,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
             default_model=getattr(gw, "model", None),
         )
         payload.update(provider=provider, model=model)
-        if callable(getattr(gw, "_write", None)) and callable(
-            getattr(gw, "event_payload", None)
-        ):
+        if callable(getattr(gw, "_write", None)) and callable(getattr(gw, "event_payload", None)):
             try:
                 await initiative.deliver_ready(
                     database=db,

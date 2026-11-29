@@ -201,7 +201,9 @@ async def test_memory_write_in_transaction_does_not_block_on_its_graph(
     monkeypatch.setattr(memory_graph, "enabled", lambda: True)
     async with database.acquire() as connection, connection.transaction():
         if not graph_available:
-            await connection.execute("ALTER TABLE memory_entity_mentions RENAME TO unavailable_fixture")
+            await connection.execute(
+                "ALTER TABLE memory_entity_mentions RENAME TO unavailable_fixture"
+            )
         async with asyncio.timeout(2):
             memory = await MemoryStore().add(
                 None,
@@ -213,7 +215,10 @@ async def test_memory_write_in_transaction_does_not_block_on_its_graph(
             )
         assert await connection.fetchval("SELECT id FROM memories WHERE id=$1", memory.id)
         if graph_available:
-            assert await connection.fetchval(
-                "SELECT count(*) FROM memory_entity_mentions WHERE memory_id=$1", memory.id
-            ) == 2
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM memory_entity_mentions WHERE memory_id=$1", memory.id
+                )
+                == 2
+            )
     assert await database.fetchval("SELECT id FROM memories WHERE id=$1", memory.id)

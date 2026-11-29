@@ -13,7 +13,9 @@ def test_activity_notices_defer_new_events_and_suppress_repeats(tmp_path):
     swiftc = shutil.which("swiftc")
     if swiftc is None:
         pytest.skip("Swift compiler unavailable")
-    source = Path(__file__).resolve().parents[1] / "notch/Sources/MachinaNotch/ActivityNotices.swift"
+    source = (
+        Path(__file__).resolve().parents[1] / "notch/Sources/MachinaNotch/ActivityNotices.swift"
+    )
     fixture = tmp_path / "fixture.swift"
     fixture.write_text(
         r"""

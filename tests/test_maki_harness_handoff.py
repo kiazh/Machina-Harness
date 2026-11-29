@@ -174,15 +174,18 @@ async def test_maki_project_submit_admits_the_claim_and_exact_grant_together(
         else:
             reply = await resident.resident_project_direct(str(target), "Continue with testing")
             await asyncio.wait_for(gateway._turns[str(target)], 2)
-            (session_id, turn_id, text), = dispatched
+            ((session_id, turn_id, text),) = dispatched
             assert (session_id, text) == (target, "Continue with testing")
             assert turn_id in reply
             assert (await store.get_grant(grant["id"]))["actions_used"] == 1
-            assert await disposable_postgres.fetchval(
-                "SELECT detail->>'turnId' FROM resident_actions "
-                "WHERE grant_id=$1 AND action='harness.project.submit' AND verdict='accepted'",
-                uuid.UUID(grant["id"]),
-            ) == turn_id
+            assert (
+                await disposable_postgres.fetchval(
+                    "SELECT detail->>'turnId' FROM resident_actions "
+                    "WHERE grant_id=$1 AND action='harness.project.submit' AND verdict='accepted'",
+                    uuid.UUID(grant["id"]),
+                )
+                == turn_id
+            )
     finally:
         runtime.turn_gateway.reset(gateway_token)
         agents.current_session_id.reset(turn)
@@ -452,7 +455,9 @@ async def test_project_guidance_rechecks_deadlines_after_lock_wait(
             if lock == "turn":
                 await blocker.fetchval("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", target)
             else:
-                await blocker.fetchval("SELECT id FROM resident_grants WHERE id=$1 FOR UPDATE", grant_id)
+                await blocker.fetchval(
+                    "SELECT id FROM resident_grants WHERE id=$1 FOR UPDATE", grant_id
+                )
             async with database.acquire() as waiting_connection:
                 waiting_pid = await waiting_connection.fetchval("SELECT pg_backend_pid()")
             delivery = asyncio.create_task(project_guidance.deliver(target, "active", "harness"))

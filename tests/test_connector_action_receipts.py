@@ -243,7 +243,9 @@ async def test_review_can_add_one_exact_connector_grant(disposable_postgres, mon
     database = disposable_postgres
     monkeypatch.setattr("machina.db.connection.db", database)
     monkeypatch.setattr(resident, "db", database)
-    parent = await database.fetchval("INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id")
+    parent = await database.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
     worker = await database.fetchval(
         """INSERT INTO sessions (agent_id,parent_session_id)
            VALUES ('harness',$1) RETURNING id""",

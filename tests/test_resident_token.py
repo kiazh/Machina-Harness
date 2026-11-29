@@ -96,7 +96,9 @@ def test_setup_repairs_permissions_without_changing_the_existing_token(tmp_path:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires writable POSIX permissions and symlinks")
-def test_setup_replaces_a_link_without_reading_or_changing_the_other_file(tmp_path: Path, monkeypatch):
+def test_setup_replaces_a_link_without_reading_or_changing_the_other_file(
+    tmp_path: Path, monkeypatch
+):
     unrelated = tmp_path / "other.txt"
     unrelated.write_text("not a token", encoding="utf-8")
     unrelated.chmod(0o600)

@@ -50,15 +50,13 @@ async def test_background_job_records_bounded_result(monkeypatch):
     monkeypatch.setattr(
         interop,
         "run_task",
-        lambda platform, task, **_options: (
-            SimpleNamespace(
-                ok=True,
-                exit_code=0,
-                command=["hermes", "--oneshot=hi"],
-                stdout="HARNESS_OK",
-                stderr="",
-                unsupported_reason="",
-            )
+        lambda platform, task, **_options: SimpleNamespace(
+            ok=True,
+            exit_code=0,
+            command=["hermes", "--oneshot=hi"],
+            stdout="HARNESS_OK",
+            stderr="",
+            unsupported_reason="",
         ),
     )
 

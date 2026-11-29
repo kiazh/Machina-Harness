@@ -226,7 +226,11 @@ def _json_value(value: Any, default: Any) -> Any:
     if isinstance(default, dict):
         return dict(value) if isinstance(value, dict) else dict(default)
     if isinstance(default, list):
-        return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+        return (
+            [dict(item) for item in value if isinstance(item, dict)]
+            if isinstance(value, list)
+            else []
+        )
     return value
 
 
@@ -239,9 +243,7 @@ def _normalize_identity(raw: Any) -> dict[str, Any]:
                 identity[key] = text
         values = raw.get("values")
         if isinstance(values, list):
-            identity["values"] = [
-                text for item in values[:5] if (text := _note(item, 80))
-            ]
+            identity["values"] = [text for item in values[:5] if (text := _note(item, 80))]
     return identity
 
 
@@ -274,13 +276,17 @@ def _normalize_reflection(raw: Any) -> dict[str, Any]:
             elif key == "lastSummary":
                 reflection[key] = _note(value, 240)
             elif key == "lastInsights":
-                reflection[key] = [
-                    text for item in list(value)[:3] if (text := _note(item, 160))
-                ] if isinstance(value, list) else []
+                reflection[key] = (
+                    [text for item in list(value)[:3] if (text := _note(item, 160))]
+                    if isinstance(value, list)
+                    else []
+                )
             elif key == "lastReflectionRunIds":
-                reflection[key] = [
-                    text for item in list(value)[:6] if (text := _note(item, 64))
-                ] if isinstance(value, list) else []
+                reflection[key] = (
+                    [text for item in list(value)[:6] if (text := _note(item, 64))]
+                    if isinstance(value, list)
+                    else []
+                )
             elif key == "interestProjection":
                 reflection[key] = bool(value)
             else:
@@ -577,8 +583,7 @@ def _add_intention(
     if not note:
         return False
     if any(
-        item.get("status") == "open"
-        and str(item.get("text") or "").casefold() == note.casefold()
+        item.get("status") == "open" and str(item.get("text") or "").casefold() == note.casefold()
         for item in items
     ):
         return False
@@ -620,8 +625,7 @@ def _add_question(
     if not note:
         return False
     if any(
-        item.get("status") == "open"
-        and str(item.get("text") or "").casefold() == note.casefold()
+        item.get("status") == "open" and str(item.get("text") or "").casefold() == note.casefold()
         for item in items
     ):
         return False
@@ -946,9 +950,7 @@ async def record_reflection(
         cadence["lastSummary"] = note
         cadence["lastInsights"] = entries
         cadence["lastReflectionRunIds"] = [
-            text
-            for item in list(evidence.get("runIds", []))[:6]
-            if (text := _note(item, 64))
+            text for item in list(evidence.get("runIds", []))[:6] if (text := _note(item, 64))
         ]
         for index, entry in enumerate(entries):
             _upsert_pattern(
@@ -1206,9 +1208,7 @@ def motivation(
     since_rest = max(0, int(model.reflection.get("cyclesSinceRest") or 0))
     fatigue = _clamp(since_rest / 6 + min(1.0, failed / max(1, completed + 1)) * 0.2)
     open_questions = min(1.0, len([q for q in model.questions if q.get("status") == "open"]) / 4)
-    open_intentions = min(
-        1.0, len([i for i in model.intentions if i.get("status") == "open"]) / 4
-    )
+    open_intentions = min(1.0, len([i for i in model.intentions if i.get("status") == "open"]) / 4)
     recent = [interest for interest in model.interests if _recent(interest, when)]
     recent_strength = (
         sum(_effective_strength(interest, when) for interest in recent) / len(recent)
@@ -1217,24 +1217,26 @@ def motivation(
     )
     novelty = min(
         1.0,
-        len([interest for interest in model.interests if int(interest.get("evidenceCount") or 0) <= 1])
+        len(
+            [
+                interest
+                for interest in model.interests
+                if int(interest.get("evidenceCount") or 0) <= 1
+            ]
+        )
         / 3,
     )
     variety = min(
         1.0,
         len(
-            [
-                interest
-                for interest in model.interests
-                if _effective_strength(interest, when) >= 0.2
-            ]
+            [interest for interest in model.interests if _effective_strength(interest, when) >= 0.2]
         )
         / 4,
     )
     focus = _clamp(recent_strength)
     due = reflection_due(model, when)
-    reflection_pressure = 1.0 if due else (
-        0.35 if int(model.reflection.get("cyclesSinceReflection") or 0) else 0.0
+    reflection_pressure = (
+        1.0 if due else (0.35 if int(model.reflection.get("cyclesSinceReflection") or 0) else 0.0)
     )
     return Motivation(
         curiosity=_clamp(0.55 * traits["curiosity"] + 0.25 * novelty + 0.20 * open_questions),
@@ -1242,9 +1244,7 @@ def motivation(
         competence=_clamp(
             0.55 * traits["competence"] + 0.30 * success + 0.15 * min(1.0, completed / 6)
         ),
-        continuity=_clamp(
-            0.55 * traits["continuity"] + 0.30 * engagement + 0.15 * open_intentions
-        ),
+        continuity=_clamp(0.55 * traits["continuity"] + 0.30 * engagement + 0.15 * open_intentions),
         discovery=_clamp(0.55 * traits["discovery"] + 0.25 * novelty + 0.20 * focus),
         reflection=_clamp(
             0.50 * traits["reflection"] + 0.30 * reflection_pressure + 0.20 * open_questions
@@ -1389,7 +1389,9 @@ def score_candidates(
         )
     )
     order = {"continue": 0, "start": 1, "reflect": 2, "share": 3, "rest": 4}
-    return sorted(candidates, key=lambda candidate: (-candidate.score, order.get(candidate.kind, 9)))
+    return sorted(
+        candidates, key=lambda candidate: (-candidate.score, order.get(candidate.kind, 9))
+    )
 
 
 def suggest(
@@ -1465,9 +1467,11 @@ def render_context(
                     key=lambda item: _effective_strength(item, when),
                     reverse=True,
                 ),
-                lambda item: f"{item.get('topic')} "
-                f"({_effective_strength(item, when):.2f}, "
-                f"{int(item.get('evidenceCount') or 0)} experiences)",
+                lambda item: (
+                    f"{item.get('topic')} "
+                    f"({_effective_strength(item, when):.2f}, "
+                    f"{int(item.get('evidenceCount') or 0)} experiences)"
+                ),
             )
         )
     else:
@@ -1477,20 +1481,28 @@ def render_context(
             "Opinions: "
             + _items(
                 model.opinions,
-                lambda item: f"{item.get('topic')}: {item.get('stance')} "
-                f"(confidence {float(item.get('confidence') or 0):.2f})",
+                lambda item: (
+                    f"{item.get('topic')}: {item.get('stance')} "
+                    f"(confidence {float(item.get('confidence') or 0):.2f})"
+                ),
             )
         )
     if model.intentions:
         open_intentions = [item for item in model.intentions if item.get("status") == "open"]
         if open_intentions:
-            lines.append("Intentions: " + _items(open_intentions, lambda item: str(item.get("text"))))
+            lines.append(
+                "Intentions: " + _items(open_intentions, lambda item: str(item.get("text")))
+            )
     if model.questions:
         open_questions = [item for item in model.questions if item.get("status") == "open"]
         if open_questions:
-            lines.append("Open questions: " + _items(open_questions, lambda item: str(item.get("text"))))
+            lines.append(
+                "Open questions: " + _items(open_questions, lambda item: str(item.get("text")))
+            )
     if model.patterns:
-        lines.append("Recent patterns: " + _items(model.patterns, lambda item: str(item.get("note"))))
+        lines.append(
+            "Recent patterns: " + _items(model.patterns, lambda item: str(item.get("note")))
+        )
     cadence = model.reflection
     reflection_state = "due" if reflection_due(model) else "not due"
     lines.append(
@@ -1512,9 +1524,7 @@ def render_context(
     return block.rstrip()
 
 
-def snapshot(
-    model: SelfModel, *, motivation: Motivation | None = None
-) -> dict[str, Any]:
+def snapshot(model: SelfModel, *, motivation: Motivation | None = None) -> dict[str, Any]:
     """Wire-safe, inspectable view of the durable model."""
     return {
         "version": model.version,

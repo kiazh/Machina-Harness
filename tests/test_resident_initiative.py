@@ -132,9 +132,7 @@ def test_random_greetings_and_engagement_bait_stay_silent(kind):
 
 
 def test_low_value_candidate_stays_silent():
-    decision = initiative.decide(
-        candidate(novelty=0.1, relevance=0.1, urgency=0.1), now=NOW
-    )
+    decision = initiative.decide(candidate(novelty=0.1, relevance=0.1, urgency=0.1), now=NOW)
     assert decision.outcome == initiative.STAY_SILENT
     assert "not meaningful" in decision.reason
 
@@ -155,7 +153,10 @@ def test_quiet_hours_defer_without_losing_the_item():
     "situation,reason",
     [
         (initiative.Situation(focus_active=True, resume_at=NOW + timedelta(minutes=20)), "focus"),
-        (initiative.Situation(user_available=False, resume_at=NOW + timedelta(hours=1)), "unavailable"),
+        (
+            initiative.Situation(user_available=False, resume_at=NOW + timedelta(hours=1)),
+            "unavailable",
+        ),
     ],
 )
 def test_focus_and_unavailability_defer(situation, reason):
@@ -192,9 +193,7 @@ def test_recent_interruptions_back_off():
     decision = initiative.decide(
         candidate(),
         now=NOW,
-        situation=initiative.Situation(
-            recent_interruptions=initiative.MAX_RECENT_INTERRUPTIONS
-        ),
+        situation=initiative.Situation(recent_interruptions=initiative.MAX_RECENT_INTERRUPTIONS),
     )
     assert decision.outcome == initiative.DEFER
     assert decision.defer_until == NOW + initiative.INTERRUPTION_BACKOFF
@@ -239,9 +238,7 @@ async def test_personal_work_enqueues_once_and_survives_a_restart(resident, tmp_
     # A new process reads the same durable row; nothing is kept in memory.
     first = await initiative.pending(database=database, now=NOW)
     second = await initiative.pending(database=database, now=NOW + timedelta(minutes=5))
-    assert [item["id"] for item in first] == [item["id"] for item in second] == [
-        recorded.event_id
-    ]
+    assert [item["id"] for item in first] == [item["id"] for item in second] == [recorded.event_id]
     assert first[0]["state"] == "deferred"
     assert first[0]["reference"] == f"personal-run:{run_id}"
     assert first[0]["evidence"] == {
@@ -259,9 +256,10 @@ async def test_personal_work_enqueues_once_and_survives_a_restart(resident, tmp_
         run_id, action="start", artifact_root=root, database=database, now=NOW
     )
     assert duplicate is not None and duplicate.duplicate
-    assert await database.fetchval(
-        "SELECT count(*) FROM resident_events WHERE source='initiative'"
-    ) == 1
+    assert (
+        await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
+        == 1
+    )
 
 
 @pytest.mark.asyncio
@@ -293,9 +291,10 @@ async def test_unverified_or_low_value_personal_work_never_enqueues(resident, tm
         )
         is None
     )
-    assert await database.fetchval(
-        "SELECT count(*) FROM resident_events WHERE source='initiative'"
-    ) == 0
+    assert (
+        await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
+        == 0
+    )
 
 
 @pytest.mark.asyncio
@@ -398,9 +397,7 @@ async def test_commitment_candidate_is_grounded_in_a_recorded_reply(resident):
 
 
 @pytest.mark.asyncio
-async def test_daemon_offers_a_completed_commitment_to_initiative(
-    resident, monkeypatch
-):
+async def test_daemon_offers_a_completed_commitment_to_initiative(resident, monkeypatch):
     _database, session = resident
     called: list[tuple[dict, dict]] = []
 
@@ -437,9 +434,12 @@ async def test_dismissal_is_durable_and_suppresses_the_same_reference(resident, 
     assert recorded is not None and recorded.event_id
     assert await initiative.dismiss(recorded.event_id, database=database)
     assert await initiative.pending(database=database, now=NOW) == []
-    assert await database.fetchval(
-        "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
-    ) == "dropped"
+    assert (
+        await database.fetchval(
+            "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
+        )
+        == "dropped"
+    )
 
     replay = await initiative.record_personal_work(
         run_id, action="start", artifact_root=root, database=database, now=NOW
@@ -447,9 +447,10 @@ async def test_dismissal_is_durable_and_suppresses_the_same_reference(resident, 
     assert replay is not None
     assert replay.decision.outcome == initiative.STAY_SILENT
     assert replay.decision.reason == "dismissed by operator"
-    assert await database.fetchval(
-        "SELECT count(*) FROM resident_events WHERE source='initiative'"
-    ) == 1
+    assert (
+        await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
+        == 1
+    )
 
 
 @pytest.mark.asyncio
@@ -473,9 +474,12 @@ async def test_delivery_claims_one_card_then_honours_the_server_cooldown(residen
     card = await initiative.deliver_ready(database=database, deliver=deliver, now=NOW)
     assert card is not None and delivered == [card]
     assert card["state"] == "shared"
-    assert await database.fetchval(
-        "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
-    ) == "claimed"
+    assert (
+        await database.fetchval(
+            "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
+        )
+        == "claimed"
+    )
 
     # The delivered card remains in status so the notch can resolve it, while
     # the server cooldown prevents a second interruption.
@@ -564,9 +568,7 @@ async def test_resident_status_emits_one_initiative_card(resident, tmp_path, mon
     monkeypatch.setattr(life, "status", life_status)
     monkeypatch.setattr(feature, "notch_local", lambda: False)
     monkeypatch.setattr(feature.resident_store, "worker_history", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        "machina.resident.project_handoffs.recent", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("machina.resident.project_handoffs.recent", AsyncMock(return_value=[]))
     monkeypatch.setattr("machina.core.turns.turn_active", AsyncMock(return_value=False))
 
     payload = await feature.resident_status(Gateway(), {})
@@ -600,9 +602,7 @@ async def test_defer_resolution_sets_a_durable_boundary(resident, tmp_path):
         run_id, action="start", artifact_root=root, database=database, now=NOW
     )
     assert recorded is not None and recorded.event_id
-    assert await initiative.deliver_ready(
-        database=database, deliver=lambda item: True, now=NOW
-    )
+    assert await initiative.deliver_ready(database=database, deliver=lambda item: True, now=NOW)
     assert await initiative.defer(recorded.event_id, minutes=15, database=database)
 
     [item] = await initiative.pending(database=database, now=NOW)
@@ -620,9 +620,7 @@ async def test_defer_resolution_sets_a_durable_boundary(resident, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_delivery_recovery_does_not_repeat_a_delivered_card(
-    resident, tmp_path, monkeypatch
-):
+async def test_delivery_recovery_does_not_repeat_a_delivered_card(resident, tmp_path, monkeypatch):
     database, _ = resident
     root = tmp_path / "personal"
     run_id, _, _, _ = await personal_run(database, root)
@@ -630,9 +628,7 @@ async def test_delivery_recovery_does_not_repeat_a_delivered_card(
         run_id, action="start", artifact_root=root, database=database, now=NOW
     )
     assert recorded is not None and recorded.event_id
-    assert await initiative.deliver_ready(
-        database=database, deliver=lambda item: True, now=NOW
-    )
+    assert await initiative.deliver_ready(database=database, deliver=lambda item: True, now=NOW)
 
     # A delivered card remains claimed until the operator resolves it. Stale
     # claim recovery must not requeue it, even after the cooldown elapses.
@@ -642,12 +638,16 @@ async def test_delivery_recovery_does_not_repeat_a_delivered_card(
         NOW - timedelta(minutes=2),
         uuid.UUID(recorded.event_id),
     )
-    assert await initiative.deliver_ready(
-        database=database, deliver=lambda item: True, now=NOW
-    ) is None
-    assert await database.fetchval(
-        "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
-    ) == "claimed"
+    assert (
+        await initiative.deliver_ready(database=database, deliver=lambda item: True, now=NOW)
+        is None
+    )
+    assert (
+        await database.fetchval(
+            "SELECT status FROM resident_events WHERE id=$1", uuid.UUID(recorded.event_id)
+        )
+        == "claimed"
+    )
 
     # A crash after claim but before delivery is recoverable.
     await database.execute(
@@ -706,9 +706,10 @@ async def test_enqueue_rejects_a_candidate_without_a_recorded_reference(resident
             now=NOW,
             situation=initiative.Situation(),
         )
-    assert await database.fetchval(
-        "SELECT count(*) FROM resident_events WHERE source='initiative'"
-    ) == 0
+    assert (
+        await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
+        == 0
+    )
 
 
 @pytest.mark.asyncio
@@ -747,9 +748,7 @@ async def test_one_outstanding_card_blocks_another(resident, tmp_path, monkeypat
         second_run, action="start", artifact_root=root, database=database, now=NOW
     )
     assert first is not None and second is not None
-    assert await initiative.deliver_ready(
-        database=database, deliver=lambda item: True, now=NOW
-    )
+    assert await initiative.deliver_ready(database=database, deliver=lambda item: True, now=NOW)
     monkeypatch.setattr(initiative, "COOLDOWN", timedelta(0))
     assert await initiative.next_ready(database=database, now=NOW) is None
 

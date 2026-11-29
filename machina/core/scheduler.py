@@ -868,7 +868,9 @@ class JobRunner:
                 if isinstance(self._store, JobStore):
                     raise
                 try:
-                    accepted = await self._store.finish(job.id, error=error, claim_token=claim_token)
+                    accepted = await self._store.finish(
+                        job.id, error=error, claim_token=claim_token
+                    )
                 except TypeError:
                     accepted = await self._store.finish(job.id, error=error)
             span.note(finished=accepted is not False)

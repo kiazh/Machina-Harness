@@ -273,9 +273,13 @@ def compare_delta(text: str, baseline: str) -> list[str]:
         old = current.get(source)
         if old is None:
             if target not in current or spellings.get(source_key) not in {None, target}:
-                errors.append(f"Line {number}: rename source {source!r} is missing from the baseline.")
+                errors.append(
+                    f"Line {number}: rename source {source!r} is missing from the baseline."
+                )
         elif target == source or spellings.get(target_key) not in {None, source}:
-            errors.append(f"Line {number}: rename target {target!r} already exists in the baseline.")
+            errors.append(
+                f"Line {number}: rename target {target!r} already exists in the baseline."
+            )
         else:
             current[target] = current.pop(source)
             spellings.pop(source_key)
@@ -293,15 +297,23 @@ def compare_delta(text: str, baseline: str) -> list[str]:
         original = current.get(item.name)
         if item.operation == "MODIFIED":
             if original is None:
-                errors.append(f"Line {item.line}: modified requirement {item.name!r} is missing from the baseline.")
+                errors.append(
+                    f"Line {item.line}: modified requirement {item.name!r} is missing from the baseline."
+                )
             elif missing := original.scenarios - item.scenarios:
-                errors.append(f"Line {item.line}: modification drops scenario(s) {', '.join(sorted(missing))}.")
+                errors.append(
+                    f"Line {item.line}: modification drops scenario(s) {', '.join(sorted(missing))}."
+                )
         elif item.operation == "ADDED":
             folded = _fold_name(item.name)
             if folded in rename_targets:
-                errors.append(f"Line {item.line}: added requirement {item.name!r} overlaps a rename target.")
+                errors.append(
+                    f"Line {item.line}: added requirement {item.name!r} overlaps a rename target."
+                )
             elif folded in spellings and (original is None or original.body != item.body):
-                errors.append(f"Line {item.line}: added requirement {item.name!r} already exists in the baseline.")
+                errors.append(
+                    f"Line {item.line}: added requirement {item.name!r} already exists in the baseline."
+                )
     return errors
 
 

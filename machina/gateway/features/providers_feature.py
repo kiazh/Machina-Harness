@@ -137,7 +137,9 @@ async def _kiro_models(provider: str, refresh: bool, *, fast: bool = False) -> d
         )
 
 
-async def _opencode_go_models(provider: str, refresh: bool, *, fast: bool = False) -> dict[str, Any]:
+async def _opencode_go_models(
+    provider: str, refresh: bool, *, fast: bool = False
+) -> dict[str, Any]:
     """Go catalog: snapshot/cache for the picker, live on refresh."""
     from machina.core.provider import opencode_go_catalog
 

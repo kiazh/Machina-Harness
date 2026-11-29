@@ -612,8 +612,7 @@ async def resolve_decision(
         async with db.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow(
-                    "SELECT * FROM permission_approvals "
-                    "WHERE request_id = $1 FOR UPDATE",
+                    "SELECT * FROM permission_approvals WHERE request_id = $1 FOR UPDATE",
                     request_id,
                 )
                 if row is None or row["status"] != "pending" or row["consumed"]:

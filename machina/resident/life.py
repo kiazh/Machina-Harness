@@ -108,7 +108,8 @@ def _clock() -> datetime:
 
 def _grant_ok(row: Any, session_id: uuid.UUID | str | None) -> bool:
     return bool(row) and store.grant_allows(
-        dict(row), operation=OPERATION,
+        dict(row),
+        operation=OPERATION,
         session_id=str(session_id) if session_id is not None else None,
         target=str(workspace()),
     )
@@ -219,7 +220,9 @@ async def _cycle_projects() -> tuple[list[dict[str, Any]], bool, list[dict[str, 
     alternatives = ranked[2:]
     if len(alternatives) < 2:
         return ranked[:3], can_start, ranked
-    runs = await db.fetchval("SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE)
+    runs = await db.fetchval(
+        "SELECT count(*) FROM resident_life_runs WHERE profile_key=$1", PROFILE
+    )
     return [*ranked[:2], alternatives[runs % len(alternatives)]], can_start, ranked
 
 
@@ -234,9 +237,7 @@ async def recent_interests(now: datetime | None = None) -> list[dict[str, str | 
         # The durable projection is additive; recorded runs remain the
         # fallback when the self-model connection is unavailable.
         projected = []
-    if model is not None and (
-        model.interests or model.reflection.get("interestProjection")
-    ):
+    if model is not None and (model.interests or model.reflection.get("interestProjection")):
         # Once the model has learned (or explicitly corrected) interests, it
         # owns the projection even if decay removed every topic.
         return projected
@@ -285,10 +286,13 @@ async def set_project_status(project_id: str, status: str) -> bool:
     if status not in ("active", "finished", "abandoned"):
         raise ValueError("project status must be active, finished or abandoned")
     async with db.acquire() as conn, conn.transaction():
-        await conn.fetchval("SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE)
+        await conn.fetchval(
+            "SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE
+        )
         previous = await conn.fetchval(
             "SELECT status FROM resident_life_projects WHERE profile_key=$1 AND id=$2 FOR UPDATE",
-            PROFILE, identifier,
+            PROFILE,
+            identifier,
         )
         if previous is None:
             return False
@@ -298,7 +302,9 @@ async def set_project_status(project_id: str, status: str) -> bool:
             raise ValueError("Finish or abandon one active project before reopening another")
         await conn.execute(
             "UPDATE resident_life_projects SET status=$3, updated_at=now() WHERE profile_key=$1 AND id=$2",
-            PROFILE, identifier, status,
+            PROFILE,
+            identifier,
+            status,
         )
         return True
 
@@ -353,7 +359,8 @@ async def observed_schedule() -> dict[str, Any] | None:
                 "drive": row["cycle_drive"],
                 "candidateKey": row["cycle_candidate_key"],
             }
-            if cycle_status else None
+            if cycle_status
+            else None
         ),
     }
 
@@ -460,7 +467,9 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             PROFILE,
         )
         if uncertain:
-            empty = await asyncio.to_thread(_runs_without_artifacts, [row["id"] for row in uncertain])
+            empty = await asyncio.to_thread(
+                _runs_without_artifacts, [row["id"] for row in uncertain]
+            )
             if empty:
                 await conn.execute(
                     "UPDATE resident_life_runs SET reserved_bytes=0 WHERE id=ANY($1)", empty
@@ -734,9 +743,7 @@ def _messages(
     if motivation is not None:
         projection["motivation"] = {name: round(value, 3) for name, value in motivation.items()}
     if candidates:
-        projection["candidateActivities"] = [
-            dict(candidate) for candidate in candidates[:4]
-        ]
+        projection["candidateActivities"] = [dict(candidate) for candidate in candidates[:4]]
     if suggestion is not None:
         projection["suggestedDirection"] = dict(suggestion)
     start_rule = (
@@ -946,8 +953,7 @@ async def _commit(
                 "SELECT interval_seconds FROM resident_life WHERE profile_key=$1", PROFILE
             )
             rest_floor = (
-                _clock()
-                + timedelta(seconds=min(86400, max(int(interval or 3600), 3600)))
+                _clock() + timedelta(seconds=min(86400, max(int(interval or 3600), 3600)))
                 if next_check is None
                 else None
             )
@@ -1052,7 +1058,9 @@ async def _commit(
             from machina.observability.diagnostics import record_failure
 
             record_failure("resident.life.self_model", error)
-        await _remember(conn, session_id, activity, title=title, interest=interest, artifact=artifact)
+        await _remember(
+            conn, session_id, activity, title=title, interest=interest, artifact=artifact
+        )
         return artifact
 
 
@@ -1114,7 +1122,9 @@ async def _think(
 
     # This is a bounded artifact proposal. On the inherited DeepSeek route,
     # default thinking can spend the entire output allowance before JSON ends.
-    call_options = {"thinking": False} if getattr(provider, "supports_thinking_toggle", False) else {}
+    call_options = (
+        {"thinking": False} if getattr(provider, "supports_thinking_toggle", False) else {}
+    )
     task = asyncio.create_task(
         usage_store.complete_call(
             provider,
@@ -1156,7 +1166,9 @@ async def _finish_cycle(run_id: uuid.UUID, outcome: str, reserve_storage: bool) 
             WHERE id=$1 AND status IN ('running', 'interrupted')
             RETURNING status
             """,
-            run_id, outcome, reserve_storage,
+            run_id,
+            outcome,
+            reserve_storage,
         )
         if status == "failed":
             recent = await conn.fetch(
@@ -1178,15 +1190,21 @@ async def _finish_cycle(run_id: uuid.UUID, outcome: str, reserve_storage: bool) 
                 WHERE profile_key=$1 AND enabled
                 RETURNING next_at
                 """,
-                PROFILE, _clock(), factor,
+                PROFILE,
+                _clock(),
+                factor,
             )
             if next_at is not None:
                 log_event(
                     "resident.life.retry_scheduled",
-                    run_id=run_id, next_at=next_at, interval_multiplier=factor,
+                    run_id=run_id,
+                    next_at=next_at,
+                    interval_multiplier=factor,
                 )
         if status is None:
-            status = await conn.fetchval("SELECT status FROM resident_life_runs WHERE id=$1", run_id)
+            status = await conn.fetchval(
+                "SELECT status FROM resident_life_runs WHERE id=$1", run_id
+            )
         if status == "failed":
             try:
                 async with conn.transaction():

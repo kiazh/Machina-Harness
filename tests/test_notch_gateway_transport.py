@@ -109,6 +109,7 @@ struct GatewayFixture {
             self.wfile.write(body)
 
     with running_server(RedirectTarget) as target_port:
+
         class LocalGateway(BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
@@ -127,9 +128,9 @@ struct GatewayFixture {
                 elif request["method"] == "resident.goal.set":
                     self.send_response(200)
                     assert request["params"]["goalId"] == "fixture-goal"
-                    body = json.dumps({
-                        "result": {"changed": request["params"]["status"] == "paused"}
-                    }).encode()
+                    body = json.dumps(
+                        {"result": {"changed": request["params"]["status"] == "paused"}}
+                    ).encode()
                 else:
                     self.send_response(200)
                     body = b'{"result":{"text":"direct"}}'
@@ -143,7 +144,10 @@ struct GatewayFixture {
             env["MACHINA_NOTCH_TOKEN"] = "fixture-only-token"
             result = subprocess.run(
                 [str(binary), f"http://127.0.0.1:{gateway_port}"],
-                env=env, capture_output=True, text=True, timeout=12,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=12,
             )
     assert not received, "The client forwarded a request to another origin"
     assert result.returncode == 0, result.stderr

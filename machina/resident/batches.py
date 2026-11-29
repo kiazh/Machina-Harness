@@ -48,8 +48,7 @@ async def resolve_batch_id(value: str) -> str | None:
     if not re.fullmatch(r"[0-9a-f-]{6,35}", prefix):
         return None
     rows = await db.fetch(
-        "SELECT id::text AS id FROM resident_batches WHERE id::text LIKE $1 "
-        "LIMIT 2",
+        "SELECT id::text AS id FROM resident_batches WHERE id::text LIKE $1 LIMIT 2",
         prefix + "%",
     )
     return str(rows[0]["id"]) if len(rows) == 1 else None
@@ -217,11 +216,16 @@ async def finish_item(
             error,
         )
         if not updated:
-            return bool(await conn.fetchval(
-                "SELECT TRUE FROM resident_batch_items "
-                "WHERE id=$1 AND status=$2 AND result IS NOT DISTINCT FROM $3::jsonb AND error=$4",
-                uid, status, serialized, error,
-            ))
+            return bool(
+                await conn.fetchval(
+                    "SELECT TRUE FROM resident_batch_items "
+                    "WHERE id=$1 AND status=$2 AND result IS NOT DISTINCT FROM $3::jsonb AND error=$4",
+                    uid,
+                    status,
+                    serialized,
+                    error,
+                )
+            )
         await conn.execute(
             "UPDATE resident_batches SET "
             "done = (SELECT count(*) FROM resident_batch_items WHERE batch_id = $1 AND status = 'done'), "

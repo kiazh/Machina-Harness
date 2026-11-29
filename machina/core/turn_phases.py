@@ -401,8 +401,10 @@ class TurnPhases:
             return
         try:
             marker = _assistant_chunk(
-                session_id, self.agent.agent_id,
-                "This turn was interrupted." if receipt
+                session_id,
+                self.agent.agent_id,
+                "This turn was interrupted."
+                if receipt
                 else f"[{note}] Turn interrupted; partial effects above are retained.",
             )
             if receipt:
@@ -413,8 +415,11 @@ class TurnPhases:
             else:
                 await asyncio.wait_for(
                     context_manager.add_chunk(
-                        session_id=session_id, agent_id=self.agent.agent_id,
-                        chunk_type="assistant_message", payload=marker["payload"], token_count=20,
+                        session_id=session_id,
+                        agent_id=self.agent.agent_id,
+                        chunk_type="assistant_message",
+                        payload=marker["payload"],
+                        token_count=20,
                     ),
                     timeout=10.0,
                 )

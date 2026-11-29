@@ -202,9 +202,14 @@ class ContextPreparer:
             from machina.core.steering_store import record_followup
 
             inbox = steering_inbox.get()
-            async with (inbox.mutation if inbox is not None else nullcontext()):
+            async with inbox.mutation if inbox is not None else nullcontext():
                 remaining = await record_followup(
-                    session_id, followup.turn_owner, followup.id, self.host.agent_id, payload, token_count
+                    session_id,
+                    followup.turn_owner,
+                    followup.id,
+                    self.host.agent_id,
+                    payload,
+                    token_count,
                 )
                 if remaining is None:
                     raise ValueError("Queued steering changed before the turn began")

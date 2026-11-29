@@ -450,14 +450,16 @@ async def owns_claim(session_id: uuid.UUID, token: str | None) -> bool:
 
 async def lock_live_turn(connection: asyncpg.Connection, session_id: uuid.UUID, token: str) -> bool:
     """Within a transaction, lock the session and check the exact turn before a write."""
-    return bool(await connection.fetchval(
-        """WITH locked AS MATERIALIZED (
+    return bool(
+        await connection.fetchval(
+            """WITH locked AS MATERIALIZED (
                SELECT claim_owner,claim_expires_at FROM sessions
                WHERE id=$1 AND claim_kind='turn' FOR UPDATE
            ) SELECT TRUE FROM locked WHERE claim_owner=$2 AND claim_expires_at>clock_timestamp()""",
-        session_id,
-        token,
-    ))
+            session_id,
+            token,
+        )
+    )
 
 
 async def _acquire_claim(

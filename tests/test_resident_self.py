@@ -102,9 +102,7 @@ async def test_self_context_and_personal_prompt_are_bounded(self_resident):
         patterns=[{"note": "a pattern " * 40} for _ in range(30)],
         reflection={"completedCycles": 4, "cyclesSinceReflection": 4},
     )
-    context = self_model.render_context(
-        model, motivation=self_model.motivation(model)
-    )
+    context = self_model.render_context(model, motivation=self_model.motivation(model))
     assert "Maki's durable self-model" in context
     assert len(context.encode()) <= self_model.SELF_CONTEXT_MAX_CHARS
     assert len(context) <= self_model.SELF_CONTEXT_MAX_CHARS
@@ -197,9 +195,7 @@ async def test_model_cannot_rewrite_identity_or_traits_but_operator_can_bounded_
 async def test_opinion_changes_need_repeated_evidence_and_are_clamped(self_resident):
     _, _, _, _ = self_resident
     run = uuid.uuid4()
-    base = _outcome(
-        proposal={"opinion": {"topic": "rest", "stance": "Rest is wasted time."}}
-    )
+    base = _outcome(proposal={"opinion": {"topic": "rest", "stance": "Rest is wasted time."}})
     first = await self_model.apply_outcome(run, "start", **base)
     assert first.opinions[0]["stance"] == "Rest is wasted time."
     assert first.opinions[0]["confidence"] <= 0.3
@@ -214,15 +210,11 @@ async def test_opinion_changes_need_repeated_evidence_and_are_clamped(self_resid
     assert second.opinions[0]["evidenceCount"] == 2
 
     contrary = {"opinion": {"topic": "rest", "stance": "Rest is part of the work."}}
-    third = await self_model.apply_outcome(
-        run, "continue", **{**base, "proposal": contrary}
-    )
+    third = await self_model.apply_outcome(run, "continue", **{**base, "proposal": contrary})
     assert third.opinions[0]["stance"] == "Rest is wasted time."
     assert third.opinions[0]["pendingCount"] == 1
 
-    fourth = await self_model.apply_outcome(
-        run, "continue", **{**base, "proposal": contrary}
-    )
+    fourth = await self_model.apply_outcome(run, "continue", **{**base, "proposal": contrary})
     assert fourth.opinions[0]["stance"] == "Rest is part of the work."
     assert fourth.opinions[0]["confidence"] <= 0.2
     assert fourth.opinions[0]["confidence"] < second.opinions[0]["confidence"]
@@ -267,9 +259,7 @@ def test_motivation_ranks_continuity_curiosity_and_rest():
         },
         interests=[{"topic": "Optics", "strength": 0.9, "evidenceCount": 3}],
     )
-    ranked = self_model.score_candidates(
-        curiosity, self_model.motivation(curiosity), projects=[]
-    )
+    ranked = self_model.score_candidates(curiosity, self_model.motivation(curiosity), projects=[])
     assert ranked[0].kind == "start"
     assert self_model.suggest(curiosity, ranked).kind == "start"
 
@@ -467,9 +457,7 @@ async def test_motivation_and_self_context_guide_the_personal_prompt(self_reside
            VALUES (gen_random_uuid(),'default','A continuing study','Geometry','active')
            RETURNING id"""
     )
-    await self_model.update_identity(
-        traits={"continuity": 1.0, "curiosity": 0.4, "rest": 0.1}
-    )
+    await self_model.update_identity(traits={"continuity": 1.0, "curiosity": 0.4, "rest": 0.1})
     replies.append({"action": "rest"})
     assert await life.cycle(session)
 
@@ -547,9 +535,7 @@ def test_reflect_and_share_suggestions_are_executable():
         reflection={"completedCycles": 3, "cyclesSinceReflection": 3},
         traits={"reflection": 1.0, "rest": 0.1},
     )
-    ranked = self_model.score_candidates(
-        reflective, self_model.motivation(reflective), projects=[]
-    )
+    ranked = self_model.score_candidates(reflective, self_model.motivation(reflective), projects=[])
     reflect = next(candidate for candidate in ranked if candidate.kind == "reflect")
     assert reflect.action == "start"
     parsed = life.parse_activity(
@@ -573,9 +559,7 @@ def test_reflect_and_share_suggestions_are_executable():
         interests=[{"topic": "Optics", "strength": 0.7, "evidenceCount": 2}],
         traits={"social_initiative": 1.0, "rest": 0.1},
     )
-    ranked = self_model.score_candidates(
-        social, self_model.motivation(social), projects=[]
-    )
+    ranked = self_model.score_candidates(social, self_model.motivation(social), projects=[])
     share = next(candidate for candidate in ranked if candidate.kind == "share")
     assert share.action == "start"
     shared = life.parse_activity('{"action":"share","text":"Something worth telling."}', [])
@@ -583,9 +567,7 @@ def test_reflect_and_share_suggestions_are_executable():
 
 
 @pytest.mark.asyncio
-async def test_reflection_kernel_records_once_and_only_proposes_rules(
-    self_resident, monkeypatch
-):
+async def test_reflection_kernel_records_once_and_only_proposes_rules(self_resident, monkeypatch):
     from machina.resident import reflection, rsi
 
     database, _, _, _ = self_resident
@@ -659,9 +641,7 @@ async def test_artifact_survives_self_model_bookkeeping_failure(self_resident, m
 
 
 @pytest.mark.asyncio
-async def test_chosen_drive_is_persisted_and_rest_extends_scheduling(
-    self_resident, monkeypatch
-):
+async def test_chosen_drive_is_persisted_and_rest_extends_scheduling(self_resident, monkeypatch):
     database, session, replies, _ = self_resident
     await life.configure(True, interval=300)
     now = life._clock()

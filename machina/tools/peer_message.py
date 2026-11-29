@@ -18,14 +18,18 @@ _OWNED_TURN = """(
     {worker}.claim_kind = 'turn' AND {worker}.claim_owner IS NOT NULL
     AND {worker}.claim_expires_at > clock_timestamp()
 )"""
-_RUNNING = """
+_RUNNING = (
+    """
     EXISTS (
         SELECT 1 FROM agent_messages AS delegation
         WHERE delegation.child_session_id = {worker}.id
           AND delegation.session_id = {worker}.parent_session_id
           AND delegation.status = 'running'
     )
-""" + " AND " + _OWNED_TURN
+"""
+    + " AND "
+    + _OWNED_TURN
+)
 _PEERS = (
     """
     FROM sessions AS sender

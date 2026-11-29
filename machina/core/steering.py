@@ -98,7 +98,9 @@ class SteeringInbox:
 
 
 steering_inbox: ContextVar[SteeringInbox | None] = ContextVar("steering_inbox", default=None)
-steering_followup: ContextVar[SteeringFollowup | None] = ContextVar("steering_followup", default=None)
+steering_followup: ContextVar[SteeringFollowup | None] = ContextVar(
+    "steering_followup", default=None
+)
 
 
 def pending_steering(session_id: UUID) -> bool:

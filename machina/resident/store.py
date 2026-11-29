@@ -192,7 +192,9 @@ async def fence_resident_workers(session_id: uuid.UUID) -> list[uuid.UUID]:
             WHERE NOT worker.is_fork
               AND (worker.parent_session_id=$1 OR $1=ANY(worker.ancestor_session_ids))
         ),
-        """ + _FENCE_WORKER_FAMILY + "SELECT id FROM fenced_workers",
+        """
+        + _FENCE_WORKER_FAMILY
+        + "SELECT id FROM fenced_workers",
         session_id,
         DEFAULT_PROFILE_KEY,
     )
@@ -221,7 +223,9 @@ async def saved_contact_email() -> str | None:
 
 def valid_contact_email(value: str | None) -> bool:
     return bool(
-        value and len(value) <= 254 and value.isprintable()
+        value
+        and len(value) <= 254
+        and value.isprintable()
         and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value)
     )
 
@@ -241,8 +245,12 @@ async def operator_profile(*, connection: asyncpg.Connection | None = None) -> d
 async def save_operator_profile(name: str, email: str | None) -> dict[str, Any]:
     async with db.acquire() as conn, conn.transaction():
         if email:
-            await upsert_core_memory("contact_email", email, source="maki-setup", pinned=True, connection=conn)
-        await upsert_core_memory("operator_name", name, source="maki-setup", pinned=True, connection=conn)
+            await upsert_core_memory(
+                "contact_email", email, source="maki-setup", pinned=True, connection=conn
+            )
+        await upsert_core_memory(
+            "operator_name", name, source="maki-setup", pinned=True, connection=conn
+        )
         return await operator_profile(connection=conn)
 
 
@@ -607,7 +615,9 @@ async def log_event(source: str, kind: str, payload: dict[str, Any]) -> None:
 async def record_frontmost(payload: dict[str, str]) -> bool:
     """Keep app transitions instead of collecting repeated polling snapshots."""
     async with db.acquire() as connection, connection.transaction():
-        await connection.execute("SELECT pg_advisory_xact_lock(hashtext('machina.resident.frontmost'))")
+        await connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('machina.resident.frontmost'))"
+        )
         return bool(
             await connection.fetchval(
                 """INSERT INTO resident_events (source, kind, payload)
@@ -927,7 +937,9 @@ async def resolve_connector_with_grant(
         if str(current["session_id"]) != session_id or current["digest"] != expected_digest:
             raise ResidentError("This request has changed. Review it again before approving.")
         target = current["target"] or ""
-        if current["operation"] != "tool.mcp_call" or not _CONNECTOR_ACTION_TARGET.fullmatch(target):
+        if current["operation"] != "tool.mcp_call" or not _CONNECTOR_ACTION_TARGET.fullmatch(
+            target
+        ):
             raise ResidentError("Only an exact connector action can be approved for repeated use.")
         owner = await _lock_connector_owner(conn, session_id, allow_waiting=True)
         grant.update(
@@ -1138,7 +1150,9 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
               AND (worker.id=goal.heartbeat_worker_id OR worker.parent_session_id=goal.heartbeat_worker_id
                    OR goal.heartbeat_worker_id=ANY(worker.ancestor_session_ids))
         ),
-        """ + _FENCE_WORKER_FAMILY + """
+        """
+        + _FENCE_WORKER_FAMILY
+        + """
         SELECT CASE WHEN EXISTS (SELECT 1 FROM changed_goal) THEN 'updated'
                     WHEN EXISTS (SELECT 1 FROM requested_goal WHERE missing_worker) THEN 'missing_worker'
                END
@@ -1147,7 +1161,9 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
         status,
     )
     if changed == "missing_worker":
-        raise ResidentError("The saved worker is unavailable. Start a new task if you want to try again.")
+        raise ResidentError(
+            "The saved worker is unavailable. Start a new task if you want to try again."
+        )
     return changed == "updated"
 
 

@@ -60,17 +60,24 @@ async def _grant(
             WHERE project_session_id=$1 AND resident_session_id=$2 AND grant_id=$3
               AND checks=$4 AND status='active' FOR SHARE
             """,
-            project, resident_session, binding.grant, binding.check,
+            project,
+            resident_session,
+            binding.grant,
+            binding.check,
         )
         if not current:
-            raise store.ResidentError("The scheduled project handoff is no longer active for this session.")
+            raise store.ResidentError(
+                "The scheduled project handoff is no longer active for this session."
+            )
     for row in rows:
         if store.grant_allows(dict(row), operation=operation, session_id=str(project)):
             return row["id"]
     raise store.ResidentError("No active grant covers this Harness project action.")
 
 
-async def _consume(conn: asyncpg.Connection, project: uuid.UUID, token: str, grant_id: uuid.UUID) -> None:
+async def _consume(
+    conn: asyncpg.Connection, project: uuid.UUID, token: str, grant_id: uuid.UUID
+) -> None:
     if await conn.fetchval(_LOCKED_TURN, project) != token:
         raise store.ResidentError("The project changed turns. Inspect it again.")
     used = await conn.fetchval(

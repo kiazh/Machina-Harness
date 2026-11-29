@@ -198,16 +198,23 @@ async def record_turn_failure(session_id: uuid.UUID, owner: str | None, error: E
         UsageBudgetExceededError,
         ValidationError,
     )
+
     if isinstance(error, RateLimitError):
         message = "The model provider hit its rate limit. Try again when the limit resets."
     elif isinstance(error, UsageBudgetExceededError):
         message = "This session reached its usage budget. Check your limit before retrying."
     elif isinstance(error, ProviderError):
-        message = "The model provider couldn’t complete my reply. Check its status before trying again."
+        message = (
+            "The model provider couldn’t complete my reply. Check its status before trying again."
+        )
     elif isinstance(error, ValidationError):
-        message = "I couldn’t use part of that request. Check the message or attachment and try again."
+        message = (
+            "I couldn’t use part of that request. Check the message or attachment and try again."
+        )
     else:
-        message = "Something interrupted my reply. Check the worker’s progress before retrying any work."
+        message = (
+            "Something interrupted my reply. Check the worker’s progress before retrying any work."
+        )
     await record_turn_reply(session_id, owner, message, failed=True)
 
 
@@ -241,17 +248,27 @@ async def record_turn_reply(
         if agent_id is None:
             return
         if receipt:
-            await context_manager.add_chunks_batch([
-                {
-                    "id": receipt.chunk_id, "session_id": session_id, "agent_id": agent_id,
-                    "chunk_type": "assistant_message", "payload": payload,
-                    "token_count": len(message) // 4,
-                }
-            ], connection=conn)
+            await context_manager.add_chunks_batch(
+                [
+                    {
+                        "id": receipt.chunk_id,
+                        "session_id": session_id,
+                        "agent_id": agent_id,
+                        "chunk_type": "assistant_message",
+                        "payload": payload,
+                        "token_count": len(message) // 4,
+                    }
+                ],
+                connection=conn,
+            )
         else:
             await context_manager.add_chunk(
-                session_id, agent_id, "assistant_message", payload,
-                token_count=len(message) // 4, connection=conn,
+                session_id,
+                agent_id,
+                "assistant_message",
+                payload,
+                token_count=len(message) // 4,
+                connection=conn,
             )
     if receipt:
         receipt.persisted = True
@@ -400,7 +417,9 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
 
 async def profile_status(*, include_approvals: bool = False) -> dict[str, Any]:
     profile, session = await ensure_session()
-    list_approvals = store.family_pending_approvals if include_approvals else store.pending_approvals
+    list_approvals = (
+        store.family_pending_approvals if include_approvals else store.pending_approvals
+    )
     approvals, grants, memory = await asyncio.gather(
         list_approvals(session_id=str(session.id)),
         store.list_grants(),
