@@ -1064,6 +1064,16 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         return Decision(
             "pending", "full mode requires explicit session activation (/mode full)", req
         )
+    if (
+        "resident-life-artifact" in (req.capabilities or [])
+        and req.operation == "file.write"
+        and req.targets
+        and all(_inside_workspace(target, req_root) for target in req.targets)
+    ):
+        # The resident life cycle writes one bounded, fixed-workspace artifact.
+        # Its creative text must not be mistaken for configuration just because
+        # it happens to contain words like "security settings".
+        return Decision("allowed", "resident personal artifact inside its workspace", req)
     if "opencli-read" in (req.capabilities or []):
         # Reading through the user's logged-in browser can expose account
         # mail/timeline/order data. Workspace (project trust) and an activated

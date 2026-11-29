@@ -705,3 +705,34 @@ async def test_operator_can_correct_the_self_model_through_the_local_endpoint(
 
     forgotten = await resident_self_set(gateway, {"forgetInterest": "Geometry"})
     assert forgotten["self"]["interests"] == []
+
+
+def test_personal_artifact_text_is_not_misread_as_a_sensitive_capability(tmp_path):
+    from machina.permissions.policy import build_request, decide
+
+    workspace = (tmp_path / ".machina" / "resident-life").resolve()
+    workspace.mkdir(parents=True)
+    target = workspace / "artifact.txt"
+    marked = build_request(
+        operation="file.write",
+        targets=[str(target)],
+        content="Notes about security settings and credentials as creative material.",
+        workspace=str(workspace),
+        mode="workspace",
+        tool="write_file",
+        agent_id="maki-life",
+        session_id="00000000-0000-0000-0000-000000000001",
+        capabilities=["resident-life-artifact"],
+    )
+    assert decide(marked).verdict == "allowed"
+    unmarked = build_request(
+        operation="file.write",
+        targets=[str(target)],
+        content="Notes about security settings and credentials as creative material.",
+        workspace=str(workspace),
+        mode="workspace",
+        tool="write_file",
+        agent_id="maki-life",
+        session_id="00000000-0000-0000-0000-000000000001",
+    )
+    assert decide(unmarked).verdict == "pending"

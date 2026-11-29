@@ -94,15 +94,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             for key in oldest:
                 calls.pop(key, None)
 
-    def _client_identity(self, request: Request) -> str:
-        candidates = [request.headers.get("x-api-key", "").strip()]
-        authorization = request.headers.get("authorization", "")
-        if authorization.lower().startswith("bearer "):
-            candidates.append(authorization[7:].strip())
-        for token in candidates:
-            if token and is_device_token(token):
-                digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
-                return f"device:{digest}"
+    def _peer_identity(self, request: Request) -> str:
         peer = request.client.host if request.client else "unknown"
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded and _is_trusted(peer, self._trusted_proxies):
@@ -114,20 +106,38 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return hops[0]
         return peer
 
-    async def _consume(self, calls: dict[str, deque[float]], client: str, now: float, limit: int):
+    def _device_identity(self, request: Request) -> str | None:
+        candidates = [request.headers.get("x-api-key", "").strip()]
+        authorization = request.headers.get("authorization", "")
+        if authorization.lower().startswith("bearer "):
+            candidates.append(authorization[7:].strip())
+        for token in candidates:
+            if token and is_device_token(token):
+                digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+                return f"device:{digest}"
+        return None
+
+    async def _consume(
+        self, calls: dict[str, deque[float]], clients: list[str], now: float, limit: int
+    ):
         if limit <= 0:
             return None
         async with self._lock:
-            bucket = calls[client]
-            while bucket and now - bucket[0] >= 60:
-                bucket.popleft()
-            if len(bucket) >= limit:
-                return JSONResponse(
-                    {"detail": "rate limit exceeded"},
-                    status_code=429,
-                    headers={"Retry-After": str(max(1, int(60 - (now - bucket[0]))))},
-                )
-            bucket.append(now)
+            buckets = []
+            for client in clients:
+                bucket = calls[client]
+                while bucket and now - bucket[0] >= 60:
+                    bucket.popleft()
+                buckets.append(bucket)
+            for bucket in buckets:
+                if len(bucket) >= limit:
+                    return JSONResponse(
+                        {"detail": "rate limit exceeded"},
+                        status_code=429,
+                        headers={"Retry-After": str(max(1, int(60 - (now - bucket[0]))))},
+                    )
+            for bucket in buckets:
+                bucket.append(now)
             self._prune(calls, now)
         return None
 
@@ -140,25 +150,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path == "/ready":
             client = request.client.host if request.client else "unknown"
             limited = await self._consume(
-                self._ready_calls, client, time.monotonic(), self.ready_limit
+                self._ready_calls, [client], time.monotonic(), self.ready_limit
             )
             return limited if limited is not None else await call_next(request)
-        client = self._client_identity(request)
-        now = time.monotonic()
-        async with self._lock:
-            calls = self._calls[client]
-            while calls and now - calls[0] >= 60:
-                calls.popleft()
-            if len(calls) >= self.limit:
-                return JSONResponse(
-                    {"detail": "rate limit exceeded"},
-                    status_code=429,
-                    headers={"Retry-After": str(max(1, int(60 - (now - calls[0]))))},
-                )
-            calls.append(now)
-            # Compact at most once per window, not on every request after the
-            # cap is crossed: rebuilding a 10k-entry map under the lock on
-            # every request serializes the limiter during exactly the flood it
-            # is meant to shed.
-            self._prune(calls, now)
+        peer = self._peer_identity(request)
+        device = self._device_identity(request)
+        # A device token is limited by its credential across addresses, and
+        # every request also drains the resolved peer bucket. Rotating random
+        # device-shaped tokens therefore cannot escape the source-address
+        # budget, while a real phone keeps one device budget across networks.
+        clients = [device, f"peer:{peer}"] if device else [peer]
+        limited = await self._consume(self._calls, clients, time.monotonic(), self.limit)
+        if limited is not None:
+            return limited
         return await call_next(request)

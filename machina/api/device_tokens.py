@@ -94,6 +94,9 @@ def normalize_scopes(scopes: Any) -> tuple[str, ...]:
         raw = [str(part).strip() for part in scopes if str(part).strip()]
     else:
         raise ValueError("scopes must be a list of strings")
+    denied = sorted(set(raw) & DENIED_SCOPES)
+    if denied:
+        raise ValueError(f"scope(s) never available to devices: {', '.join(denied)}")
     unknown = sorted(set(raw) - set(MOBILE_SCOPES))
     if unknown:
         raise ValueError(f"unsupported device scope(s): {', '.join(unknown)}")
@@ -214,6 +217,26 @@ async def list_devices() -> list[dict[str, Any]]:
     return [_view(row) for row in rows]
 
 
+async def device_active(device_id: str) -> bool:
+    """Whether an open stream's device is still valid (fails closed)."""
+    if not db.connected:
+        return False
+    try:
+        identifier = uuid.UUID(str(device_id))
+    except ValueError:
+        return False
+    try:
+        return bool(
+            await db.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM client_devices WHERE id = $1 AND revoked_at IS NULL)",
+                identifier,
+            )
+        )
+    except Exception as error:
+        logger.warning("device liveness check failed (%s)", type(error).__name__)
+        return False
+
+
 async def revoke_device(device_id: str | uuid.UUID) -> bool:
     if not db.connected:
         raise DeviceStoreUnavailable("database is not connected")
@@ -227,7 +250,3 @@ async def revoke_device(device_id: str | uuid.UUID) -> bool:
         identifier,
     )
     return bool(result and result.endswith("1"))
-
-
-def has_scope(scopes: frozenset[str], required: str) -> bool:
-    return required in scopes

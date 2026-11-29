@@ -42,6 +42,11 @@ async def api_env(disposable_postgres, monkeypatch):
     try:
         yield disposable_postgres
     finally:
+        pending = list(mobile_routes._DETACHED_TURNS)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         shared_db._pool = previous
 
 
@@ -87,6 +92,7 @@ async def test_pairing_code_is_one_use_and_revocation_is_immediate(api_env) -> N
         listed = await client.get("/api/v1/devices", headers={"X-API-Key": OPERATOR_KEY})
         assert listed.status_code == 200
         assert [item["id"] for item in listed.json()["devices"]] == [device_id]
+        assert await device_tokens.device_active(device_id) is True
 
         revoked = await client.delete(
             f"/api/v1/devices/{device_id}", headers={"X-API-Key": OPERATOR_KEY}
@@ -95,6 +101,7 @@ async def test_pairing_code_is_one_use_and_revocation_is_immediate(api_env) -> N
 
         after = await client.get("/api/v1/mobile/sessions", headers=_auth(token))
         assert after.status_code == 401
+        assert await device_tokens.device_active(device_id) is False
         again = await client.delete(
             f"/api/v1/devices/{device_id}", headers={"X-API-Key": OPERATOR_KEY}
         )
@@ -126,6 +133,10 @@ async def test_device_scopes_do_not_open_operator_routes_or_rpc(api_env) -> None
             "/rpc", headers=_auth(token), json={"method": "session.list", "params": {}}
         )
         assert rpc.status_code == 403
+        rpc_key = await client.post(
+            "/rpc", headers={"X-API-Key": token}, json={"method": "session.list", "params": {}}
+        )
+        assert rpc_key.status_code == 403
 
         operator_route = await client.get("/api/v1/sessions", headers=_auth(token))
         assert operator_route.status_code == 403
@@ -252,6 +263,24 @@ async def test_turn_event_replay_is_ordered_and_cursor_based(api_env) -> None:
         assert seq == index + 1
     assert [event["seq"] for event in await turn_events.read(session.id, after=2)] == [3, 4, 5]
     assert await turn_events.latest_seq(session.id) == 5
+
+    # Concurrent appends serialize through the session row lock: no gaps, no
+    # duplicate cursor, and reads come back in ascending order.
+    concurrent = await session_manager.create(title="Concurrent session")
+    assigned = await asyncio.gather(
+        *(
+            turn_events.append(
+                concurrent.id,
+                "abcdef123456",
+                "text",
+                {"type": "text", "content": f"parallel-{index}"},
+            )
+            for index in range(20)
+        )
+    )
+    assert sorted(assigned) == list(range(1, 21))
+    all_events = await turn_events.read(concurrent.id, limit=100)
+    assert [event["seq"] for event in all_events] == list(range(1, 21))
 
     app = create_app()
     _device_row, token = await _device()

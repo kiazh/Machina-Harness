@@ -111,15 +111,37 @@ async def _close_iterator(iterator: Any) -> None:
             await aclose()
 
 
-async def _drain(iterator: Any) -> None:
-    """Consume a detached turn stream; its lifecycle persists the events."""
+async def _run_detached(
+    session_id: uuid.UUID,
+    iterator: Any,
+    ready: asyncio.Future[tuple[str, int]],
+) -> None:
+    """Own the entire generator lifecycle in one task/context.
+
+    Running the first ``anext`` here (not in the request task) keeps the turn
+    scope, resume ContextVar, and cleanup in one context, so a phone response
+    finishing early can never leak or strand turn state.
+    """
     try:
+        first = await anext(iterator)  # type: ignore[arg-type]
+        started = _frame_payload(first)
+        turn_id = str((started or {}).get("turnId") or "")
+        if not turn_id:
+            raise HTTPException(500, "turn stream did not report a turn id")
+        cursor = await latest_seq(session_id)
+        if not ready.done():
+            ready.set_result((turn_id, cursor))
         async for _chunk in iterator:
             pass
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as error:
+        if not ready.done():
+            ready.set_exception(error)
         raise
-    except Exception:
-        logger.exception("detached mobile turn failed")
+    except BaseException as error:
+        if not ready.done():
+            ready.set_exception(error)
+        else:
+            logger.exception("detached mobile turn failed")
     finally:
         await _close_iterator(iterator)
 
@@ -133,23 +155,16 @@ async def _start_detached(
     """Start a turn independent of the request and return ``(turn_id, cursor)``."""
     response = await _stream_session(str(session_id), req, resume=resume, persist=True)
     iterator = response.body_iterator
-    try:
-        first = await anext(iterator)  # type: ignore[arg-type]
-        started = _frame_payload(first)
-        turn_id = str((started or {}).get("turnId") or "")
-        if not turn_id:
-            raise HTTPException(500, "turn stream did not report a turn id")
-        cursor = await latest_seq(session_id)
-    except HTTPException:
-        await _close_iterator(iterator)
-        raise
-    except StopAsyncIteration:
-        await _close_iterator(iterator)
-        raise HTTPException(500, "turn stream ended before it started") from None
-    except BaseException:
-        await _close_iterator(iterator)
-        raise
-    task = asyncio.create_task(_drain(iterator), name=f"mobile-turn-{turn_id}")
+    ready: asyncio.Future[tuple[str, int]] = asyncio.get_running_loop().create_future()
+
+    def _consume_result(future: asyncio.Future[tuple[str, int]]) -> None:
+        # Mark a failure as observed even if the request task was cancelled
+        # before awaiting it (no "exception never retrieved" noise).
+        if future.done() and not future.cancelled():
+            future.exception()
+
+    ready.add_done_callback(_consume_result)
+    task = asyncio.create_task(_run_detached(session_id, iterator, ready), name="mobile-turn")
     _DETACHED_TURNS.add(task)
     task.add_done_callback(_DETACHED_TURNS.discard)
     try:
@@ -158,12 +173,22 @@ async def _start_detached(
         runtime_services.track(task)
     except Exception:
         logger.warning("detached turn could not join the runtime registry")
+    try:
+        turn_id, cursor = await ready
+    except BaseException:
+        # Rejected before acceptance (client disconnect, claim error, no turn
+        # id): never leave a turn running that the client never learned about.
+        if not task.done():
+            task.cancel()
+        raise
     return turn_id, cursor
 
 
 # One SSE stream per device (plus one reconnect grace) keeps a phone from
 # exhausting server connections while still allowing foreground/background tabs.
-_stream_lock = asyncio.Lock()
+# All mutations happen on the event loop with no await between check and
+# increment, so a plain dict is atomic here (and a disconnect cannot strand a
+# half-acquired async lock).
 _stream_counts: dict[str, int] = {}
 
 
@@ -178,21 +203,19 @@ def _stream_cap() -> int:
         return 2
 
 
-async def _claim_stream(key: str) -> bool:
-    async with _stream_lock:
-        if _stream_counts.get(key, 0) >= _stream_cap():
-            return False
-        _stream_counts[key] = _stream_counts.get(key, 0) + 1
-        return True
+def _claim_stream(key: str) -> bool:
+    if _stream_counts.get(key, 0) >= _stream_cap():
+        return False
+    _stream_counts[key] = _stream_counts.get(key, 0) + 1
+    return True
 
 
-async def _release_stream(key: str) -> None:
-    async with _stream_lock:
-        remaining = _stream_counts.get(key, 0) - 1
-        if remaining > 0:
-            _stream_counts[key] = remaining
-        else:
-            _stream_counts.pop(key, None)
+def _release_stream(key: str) -> None:
+    remaining = _stream_counts.get(key, 0) - 1
+    if remaining > 0:
+        _stream_counts[key] = remaining
+    else:
+        _stream_counts.pop(key, None)
 
 
 def _uuid_or_400(value: str) -> uuid.UUID:
@@ -202,8 +225,16 @@ def _uuid_or_400(value: str) -> uuid.UUID:
         raise HTTPException(400, "invalid session ID") from None
 
 
+def _prompt_text(value: str) -> str:
+    text = value.strip()
+    if not text:
+        raise HTTPException(400, "text must be a non-empty string")
+    return text
+
+
 async def _session_or_404(session_id: uuid.UUID) -> Any:
-    session = await session_manager.get(session_id)
+    # Fresh read: turn admission must see the current bridged/native state.
+    session = await session_manager.get_fresh(session_id)
     if session is None:
         raise HTTPException(404, "session not found")
     return session
@@ -273,10 +304,17 @@ async def mobile_turn(
 ) -> dict[str, Any]:
     """Start a detached turn; the HTTP client may disconnect immediately."""
     sid = _uuid_or_400(session_id)
-    await _session_or_404(sid)
+    session = await _session_or_404(sid)
+    if isinstance(getattr(session, "state", None), dict) and session.state.get("harness_platform"):
+        # Bridged child chats forward prompts to an external Harness. Running
+        # a native agent here would silently diverge from that project.
+        raise HTTPException(
+            409,
+            "this session is bridged from an external Harness; open it there",
+        )
     turn_id, cursor = await _start_detached(
         sid,
-        PromptRequest(text=req.text, protocolVersion=1, eventFormat="native"),
+        PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
     )
     return {"sessionId": str(sid), "turnId": turn_id, "cursor": cursor}
 
@@ -301,7 +339,7 @@ async def mobile_events(
         except ValueError:
             pass
     key = _stream_key(auth)
-    if not await _claim_stream(key):
+    if not _claim_stream(key):
         raise HTTPException(
             429,
             "too many event streams for this device",
@@ -311,6 +349,7 @@ async def mobile_events(
     async def event_stream() -> AsyncGenerator[str, None]:
         cursor = after
         last_heartbeat = asyncio.get_running_loop().time()
+        last_revocation_check = last_heartbeat
         try:
             yield "retry: 2000\n\n"
             replayed = 0
@@ -332,12 +371,19 @@ async def mobile_events(
                     cursor = int(event["seq"])
                     yield f"id: {cursor}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
                 now = asyncio.get_running_loop().time()
+                if auth.device_id and now - last_revocation_check >= 15.0:
+                    # A revoked phone must not keep an already-open stream.
+                    last_revocation_check = now
+                    from machina.api.device_tokens import device_active
+
+                    if not await device_active(auth.device_id):
+                        return
                 if now - last_heartbeat >= EVENT_HEARTBEAT_SECONDS:
                     last_heartbeat = now
                     yield ": heartbeat\n\n"
                 await asyncio.sleep(EVENT_POLL_SECONDS)
         finally:
-            await _release_stream(key)
+            _release_stream(key)
 
     return StreamingResponse(
         event_stream(),
@@ -366,21 +412,31 @@ async def mobile_approvals(
         return {"approvals": await approval_store.list_pending(str(sessionId))}
     sessions = await session_manager.list_sessions(limit=20)
     session_ids: list[str] = []
+    approvals: list[dict[str, Any]] = []
     try:
         from machina.resident import runtime as resident_runtime
+        from machina.resident import store as resident_store
 
         _profile, resident = await resident_runtime.ensure_session()
-        session_ids.append(str(resident.id))
-    except Exception:
-        pass
+        resident_id = str(resident.id)
+        session_ids.append(resident_id)
+        # Maki's delegated workers are part of the companion surface even when
+        # they fall outside the recent-session page.
+        approvals.extend(await resident_store.family_pending_approvals(resident_id))
+    except Exception as error:
+        logger.warning("mobile approval list could not load Maki (%s)", type(error).__name__)
     session_ids.extend(
         str(session.id) for session in sessions if str(session.id) not in session_ids
     )
-    approvals: list[dict[str, Any]] = []
     for identifier in session_ids[:20]:
         approvals.extend(await approval_store.list_pending(identifier))
-    approvals.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    return {"approvals": approvals[:50]}
+    unique: dict[str, dict[str, Any]] = {}
+    for item in approvals:
+        unique.setdefault(str(item.get("request_id") or ""), item)
+    ordered = sorted(
+        unique.values(), key=lambda item: str(item.get("created_at") or ""), reverse=True
+    )
+    return {"approvals": ordered[:50]}
 
 
 @router.post("/api/v1/mobile/approvals/{request_id}/resolve")
@@ -473,7 +529,8 @@ async def mobile_resident_status(
     from machina.resident import store as resident_store
 
     profile, session = await resident_runtime.ensure_session()
-    pending = await resident_store.pending_approvals(session_id=str(session.id))
+    # Include delegated workers, matching the desktop resident status count.
+    pending = await resident_store.family_pending_approvals(str(session.id))
     return {
         "sessionId": str(session.id),
         "name": profile.get("name"),
@@ -499,6 +556,6 @@ async def mobile_resident_prompt(
     _profile, session = await resident_runtime.ensure_session()
     turn_id, cursor = await _start_detached(
         session.id,
-        PromptRequest(text=req.text, protocolVersion=1, eventFormat="native"),
+        PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
     )
     return {"sessionId": str(session.id), "turnId": turn_id, "cursor": cursor}

@@ -30,6 +30,7 @@ from machina.api.device_tokens import (
     normalize_scopes,
     revoke_device,
 )
+from machina.observability.instrumentation import log_event
 
 router = APIRouter()
 
@@ -154,6 +155,11 @@ async def pair_device(req: PairRequest) -> dict[str, Any]:
         )
     except DeviceStoreUnavailable as error:
         raise _unavailable(error) from None
+    log_event(
+        "mobile.device.paired",
+        device_id=device["id"],
+        scopes=device["scopes"],
+    )
     return {"device": device, "token": token}
 
 
@@ -178,4 +184,5 @@ async def delete_device(
         raise _unavailable(error) from None
     if not revoked:
         raise HTTPException(404, "device not found or already revoked")
+    log_event("mobile.device.revoked", device_id=device_id)
     return {"revoked": True, "id": device_id}

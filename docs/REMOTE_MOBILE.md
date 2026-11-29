@@ -8,6 +8,8 @@ use Maki's grant/kill/setup authority.
 
 This page covers the first remote/mobile slice: the pairing and HTTP contract.
 It does not ship a PWA bundle; any HTTPS-capable client can use the endpoints.
+Serve the app from the same origin as the API or add a deliberate CORS layer;
+this slice adds no CORS headers.
 
 ## Deployment
 
@@ -20,7 +22,7 @@ Install Tailscale on the server and the phone, then serve the loopback API on
 the tailnet:
 
 ```bash
-tailscale serve --bg 8765        # or the port Machina's API listens on
+tailscale serve --bg 8000        # or the port Machina's API listens on
 ```
 
 Open the printed `https://<machine>.<tailnet>.ts.net` URL from the phone.
@@ -33,7 +35,7 @@ Terminate TLS at Caddy and proxy to the loopback listener:
 
 ```caddyfile
 machina.example.com {
-    reverse_proxy 127.0.0.1:8765
+    reverse_proxy 127.0.0.1:8000
     header {
         Strict-Transport-Security "max-age=31536000"
         X-Content-Type-Options "nosniff"
@@ -63,7 +65,7 @@ Pairing has two steps. Only an authenticated operator can mint the code.
    five minutes and can be used once:
 
    ```bash
-   curl -sS -X POST http://127.0.0.1:8765/api/v1/devices/pairing-codes \
+   curl -sS -X POST http://127.0.0.1:8000/api/v1/devices/pairing-codes \
      -H "X-API-Key: $MACHINA_API_KEY" \
      -H "Content-Type: application/json" \
      -d '{"label":"Kiarad phone"}'
@@ -179,19 +181,20 @@ shorter path to execution.
 List devices:
 
 ```bash
-curl -sS http://127.0.0.1:8765/api/v1/devices -H "X-API-Key: $MACHINA_API_KEY"
+curl -sS http://127.0.0.1:8000/api/v1/devices -H "X-API-Key: $MACHINA_API_KEY"
 ```
 
 Revoke one immediately:
 
 ```bash
-curl -sS -X DELETE http://127.0.0.1:8765/api/v1/devices/<device-id> \
+curl -sS -X DELETE http://127.0.0.1:8000/api/v1/devices/<device-id> \
   -H "X-API-Key: $MACHINA_API_KEY"
 ```
 
-Revoked tokens fail the next request with `401`. Their stored transcript and
-approval authority are not retained on the device by Machina; the client
-should delete the token on sign-out. Rotating a phone means pairing a new
+Revoked tokens fail the next request with `401`. An already-open event stream
+is closed within about 15 seconds when the server rechecks device liveness.
+Their stored transcript and approval authority are not retained on the device
+by Machina; the client should delete the token on sign-out. Rotating a phone means pairing a new
 device and revoking the old one.
 
 ## Threat model
@@ -252,6 +255,16 @@ What it does **not** protect against:
   must carry only ids and event kind, never message content.
 - **One session event stream per turn family.** Events are stored per session,
   not per turn; clients filter on `turnId`.
+- **Replay covers mobile-started detached turns.** Foreground `/prompt` and
+  Maki's autonomous gateway turns keep their existing wire-only behavior and do
+  not append replay rows in this slice. Adding them needs a bounded write
+  policy for high-rate token deltas.
+- **Detached turns persist each semantic event.** A very long answer adds one
+  small transaction per event; this is bounded by retention and acceptable for
+  phone use, but it is not a high-throughput telemetry path.
+- **No mobile turn cancel or steering.** A busy session returns `409`; the
+  phone can wait, watch the event stream, or resolve a pending approval. The
+  desktop surface keeps cancel/steer authority.
 - **No device-level self-revocation or token rotation UI.** Revocation is an
   operator action for now.
 - **The mobile facade does not expose job, memory, document, provider, or

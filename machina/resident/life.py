@@ -915,6 +915,10 @@ async def _write_artifact(run_id: uuid.UUID, session_id: uuid.UUID, activity: Ac
         session_id=str(session_id),
         agent_id="maki-life",
         tool="write_file",
+        # Personal artifacts are arbitrary creative text. The fixed-workspace
+        # marker lets policy skip content-based sensitive-capability review
+        # for this one write path without widening any other tool call.
+        capabilities=["resident-life-artifact"],
     )
     if request.workspace_root != str(root) or request.targets != [str(target)]:
         raise PermissionError("personal artifact resolved outside its fixed location")
