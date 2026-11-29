@@ -158,11 +158,9 @@ def _launch_notch() -> bool:
     candidates = [
         Path(override).expanduser() if override else None,
         Path.home() / "Applications" / "MachinaNotch.app",
-        Path("/Applications/MachinaNotch.app"),
-        Path(__file__).resolve().parents[3] / "notch" / "build" / "MachinaNotch.app",
     ]
     app = next((path for path in candidates if path and path.exists()), None)
-    if app is None:
+    if app is None or not (app / "Contents" / "Info.plist").is_file():
         return False
     try:
         subprocess.Popen(

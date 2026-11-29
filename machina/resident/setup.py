@@ -57,6 +57,17 @@ def _wait_for_swift(allow_consent: bool) -> None:
     raise DesktopSetupError("Maki setup is waiting for Apple's Command Line Tools.")
 
 
+def _designated_requirement(app: Path) -> str:
+    completed = _command("/usr/bin/codesign", "-dr", "-", str(app))
+    return f"{completed.stdout}\n{completed.stderr}".strip()
+
+
+def _stably_signed(app: Path) -> bool:
+    """True when the signature is certificate-based, not an ad-hoc cdhash."""
+    requirement = _designated_requirement(app).lower()
+    return bool(requirement) and "cdhash" not in requirement and "certificate" in requirement
+
+
 def _bundle_info(app: Path) -> dict:
     if app.is_symlink() or not (app / EXECUTABLE).is_file():
         return {}
@@ -68,15 +79,70 @@ def _bundle_info(app: Path) -> dict:
         return {}
     if _command("/usr/bin/codesign", "--verify", "--strict", str(app)).returncode:
         return {}
+    if not _stably_signed(app):
+        return {}
     return info
 
 
-def _running(app: Path) -> bool:
+def _ensure_signing_identity(source: Path) -> str:
+    """Create or reuse the stable identity before a build starts."""
+    script = source / "signing.sh"
+    if not script.is_file():
+        raise DesktopSetupError("This Machina installation is missing the notch signing helper.")
+    try:
+        completed = subprocess.run(
+            ["/bin/bash", str(script), "ensure"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        raise DesktopSetupError(
+            "Maki could not prepare its local signing identity in time. See the Setup output."
+        ) from None
+    identity = completed.stdout.strip()
+    if completed.returncode or not identity:
+        detail = (completed.stderr or completed.stdout).strip().splitlines()
+        message = detail[-1] if detail else "The signing helper produced no identity."
+        raise DesktopSetupError(f"Maki could not prepare its signing identity: {message}")
+    log_event("resident.desktop_setup.signing_identity_ready")
+    return identity
+
+
+def _retire_source_build(source: Path, app: Path) -> None:
+    """Remove the second launchable app path TCC could attribute permissions to."""
+    candidate = source / "build" / APP_NAME
+    if not os.path.lexists(candidate):
+        return
+    try:
+        if candidate.resolve() == app.resolve():
+            return
+    except OSError:
+        return
+    if _running(candidate):
+        return
+    retired = candidate.with_name(f"{APP_NAME}.retired-{int(time.time())}")
+    try:
+        candidate.rename(retired)
+    except OSError:
+        return
+    log_event("resident.desktop_setup.retired_dev_bundle", path=str(retired))
+
+
+def _notch_executables() -> list[str]:
     processes = _command("/bin/ps", "-axo", "comm=")
-    executable = str(app / EXECUTABLE)
-    return processes.returncode == 0 and any(
-        line.strip() == executable for line in processes.stdout.splitlines()
-    )
+    if processes.returncode:
+        return []
+    return [
+        line.strip()
+        for line in processes.stdout.splitlines()
+        if line.strip().endswith(f"/{APP_NAME}/{EXECUTABLE}")
+    ]
+
+
+def _running(app: Path) -> bool:
+    return str(app / EXECUTABLE) in _notch_executables()
 
 
 def _open(app: Path) -> None:
@@ -136,15 +202,20 @@ def _ensure_gateway(token_path: Path) -> None:
 def _install_candidate(
     source: Path, app: Path, options: dict[str, str], *, allow_consent: bool
 ) -> None:
-    if not (source / "bundle.sh").is_file() or not (source / "Package.swift").is_file():
+    if (
+        not (source / "bundle.sh").is_file()
+        or not (source / "signing.sh").is_file()
+        or not (source / "Package.swift").is_file()
+    ):
         raise DesktopSetupError("This Machina installation is missing the native app sources.")
+    identity = _ensure_signing_identity(source)
     _wait_for_swift(allow_consent)
     app.parent.mkdir(parents=True, exist_ok=True)
     logs = Path(options["MACHINA_NOTCH_SETUP_HOME"]) / "logs"
     logs.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=app.parent, prefix=".machina-notch-") as staging:
         stage = Path(staging)
-        for name in ("bundle.sh", "Package.swift", "Info.plist"):
+        for name in ("bundle.sh", "signing.sh", "Package.swift", "Info.plist"):
             shutil.copy2(source / name, stage / name)
         shutil.copytree(source / "Sources", stage / "Sources")
         with tempfile.NamedTemporaryFile(
@@ -154,7 +225,7 @@ def _install_candidate(
                 completed = subprocess.run(
                     ["/bin/bash", str(stage / "bundle.sh")],
                     cwd=stage,
-                    env={**os.environ, **options},
+                    env={**os.environ, **options, "MACHINA_NOTCH_SIGN_IDENTITY": identity},
                     stdout=build_log,
                     stderr=subprocess.STDOUT,
                     check=False,
@@ -167,9 +238,12 @@ def _install_candidate(
         candidate = stage / "build" / APP_NAME
         if completed.returncode or not _bundle_info(candidate):
             raise DesktopSetupError(f"The Maki build was not verified. Build log: {build_log.name}")
-        if _running(app):
+        running = _notch_executables()
+        if str(app / EXECUTABLE) in running:
+            raise DesktopSetupError("Machina Notch is running. Quit it to complete Setup.")
+        if any(path != str(app / EXECUTABLE) for path in running):
             raise DesktopSetupError(
-                "A different Machina Notch bundle is running. Close it to complete Setup."
+                "Another Machina Notch build is running. Quit it to complete Setup."
             )
         previous = stage / "previous.app"
         if os.path.lexists(app):
@@ -183,6 +257,7 @@ def _install_candidate(
             if previous.exists() or previous.is_symlink():
                 previous.rename(app)
             raise
+        _retire_source_build(source, app)
 
 
 def setup_desktop(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import plistlib
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,6 +13,11 @@ import pytest
 from typer.testing import CliRunner
 
 from machina.resident import setup as desktop
+
+STABLE_REQUIREMENT = (
+    'designated => identifier "com.machina.notch" and certificate root = '
+    'H"abcdef0123456789abcdef0123456789abcdef01"'
+)
 
 
 def _candidate(app: Path, content: str, **info) -> None:
@@ -31,6 +37,8 @@ def installation(tmp_path, monkeypatch):
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN_FILE", str(home / "notch.token"))
     monkeypatch.setattr("machina.core.config.config.get", lambda _key: str(home))
     monkeypatch.setattr(desktop, "_wait_for_swift", Mock())
+    monkeypatch.setattr(desktop, "_ensure_signing_identity", Mock(return_value="FIXTURE-IDENTITY"))
+    monkeypatch.setattr(desktop, "_retire_source_build", Mock())
     return source, home, target, env_file
 
 
@@ -45,6 +53,7 @@ def test_setup_builds_once_and_reuses_installed_app(installation, monkeypatch):
         assert (cwd / "Package.swift").is_file()
         assert env["MACHINA_NOTCH_SETUP_TOKEN"] == str(home / "notch.token")
         assert env["MACHINA_NOTCH_SETUP_ENV"] == str(env_file)
+        assert env["MACHINA_NOTCH_SIGN_IDENTITY"] == "FIXTURE-IDENTITY"
         _candidate(
             cwd / "build" / desktop.APP_NAME,
             "new release",
@@ -60,7 +69,10 @@ def test_setup_builds_once_and_reuses_installed_app(installation, monkeypatch):
         nonlocal running
         out = ""
         if args[0] == "/usr/bin/codesign":
-            events.append("signed bundle verified")
+            if "-dr" in args:
+                out = STABLE_REQUIREMENT
+            else:
+                events.append("signed bundle verified")
         elif args[0] == "/usr/bin/open":
             assert args[-1] == str(target)
             events.append("opened")
@@ -93,17 +105,77 @@ def test_setup_builds_once_and_reuses_installed_app(installation, monkeypatch):
     assert events.count("compiled") == 1
     assert events.count("opened") == 1
     assert (target / desktop.EXECUTABLE).stat().st_ino == installed
+    desktop._ensure_signing_identity.assert_called_once_with(source)
+
+
+def test_ad_hoc_install_is_rebuilt_with_a_certificate_requirement(installation, monkeypatch):
+    source, home, target, env_file = installation
+    from machina.resident.token import notch_token_path
+
+    _candidate(
+        target,
+        "old ad hoc",
+        MachinaHome=str(home),
+        MachinaEnvFile=str(env_file),
+        MachinaTokenFile=str(notch_token_path()),
+        MachinaLauncher=str(Path(sys.executable).parent / "machina"),
+    )
+    events = []
+    running = False
+
+    def build(args, *, cwd, env, stdout, stderr, check, timeout):
+        _candidate(
+            cwd / "build" / desktop.APP_NAME,
+            "new release",
+            MachinaHome=env["MACHINA_NOTCH_SETUP_HOME"],
+            MachinaEnvFile=env["MACHINA_NOTCH_SETUP_ENV"],
+            MachinaTokenFile=env["MACHINA_NOTCH_SETUP_TOKEN"],
+            MachinaLauncher=env["MACHINA_NOTCH_SETUP_LAUNCHER"],
+        )
+        events.append("compiled")
+        return subprocess.CompletedProcess(args, 0)
+
+    def command(*args, timeout=10):
+        nonlocal running
+        out = ""
+        if args[0] == "/usr/bin/codesign" and "-dr" in args:
+            ad_hoc = Path(args[-1]) == target and (
+                (target / desktop.EXECUTABLE).read_text() == "old ad hoc"
+            )
+            out = (
+                'designated => cdhash H"1111111111111111111111111111111111111111"'
+                if ad_hoc
+                else STABLE_REQUIREMENT
+            )
+        elif args[0] == "/usr/bin/open":
+            events.append("opened")
+            running = True
+        elif args[0] == "/bin/ps" and running:
+            out = str(target / desktop.EXECUTABLE) + "\n"
+        return subprocess.CompletedProcess(args, 0, stdout=out)
+
+    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
+    monkeypatch.setattr(desktop, "_command", command)
+    monkeypatch.setattr(desktop.subprocess, "run", build)
+    desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
+    assert events.count("compiled") == 1
+    assert (target / desktop.EXECUTABLE).read_text() == "new release"
+
+    desktop.setup_desktop(env_file, allow_consent=False, source=source, destination=target)
+    assert events.count("compiled") == 1
+    assert events.count("opened") == 1
 
 
 def test_setup_restores_previous_bundle_if_new_app_does_not_launch(installation, monkeypatch):
     source, _home, target, env_file = installation
     _candidate(target, "previous release", MachinaHome="/old/install")
     monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
-    monkeypatch.setattr(
-        desktop,
-        "_command",
-        lambda *args, **_kwargs: subprocess.CompletedProcess(args, 0, stdout=""),
-    )
+
+    def command(*args, **_kwargs):
+        requirement = STABLE_REQUIREMENT if args[:3] == ("/usr/bin/codesign", "-dr", "-") else ""
+        return subprocess.CompletedProcess(args, 0, stdout=requirement)
+
+    monkeypatch.setattr(desktop, "_command", command)
 
     def build(*_args, cwd, **_kwargs):
         _candidate(cwd / "build" / desktop.APP_NAME, "replacement")
@@ -116,6 +188,46 @@ def test_setup_restores_previous_bundle_if_new_app_does_not_launch(installation,
     with pytest.raises(desktop.DesktopSetupError, match="Launch failed"):
         desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
     assert (target / desktop.EXECUTABLE).read_text() == "previous release"
+
+
+def test_signing_identity_failure_keeps_the_installed_app(installation, monkeypatch):
+    source, _home, target, env_file = installation
+    _candidate(target, "previous release")
+    built = Mock()
+    monkeypatch.setattr(desktop, "_ensure_gateway", Mock())
+    monkeypatch.setattr(
+        desktop,
+        "_ensure_signing_identity",
+        Mock(side_effect=desktop.DesktopSetupError("Could not trust the signing identity.")),
+    )
+    monkeypatch.setattr(
+        desktop,
+        "_command",
+        lambda *args, **_kwargs: subprocess.CompletedProcess(args, 0, stdout=""),
+    )
+    monkeypatch.setattr(desktop.subprocess, "run", built)
+
+    with pytest.raises(desktop.DesktopSetupError, match="signing identity"):
+        desktop.setup_desktop(env_file, allow_consent=True, source=source, destination=target)
+    built.assert_not_called()
+    assert (target / desktop.EXECUTABLE).read_text() == "previous release"
+
+
+def test_setup_retires_the_second_launchable_build_app(monkeypatch, tmp_path):
+    source = tmp_path / "notch"
+    target = tmp_path / "Applications" / desktop.APP_NAME
+    dev = source / "build" / desktop.APP_NAME
+    _candidate(dev, "dev release")
+    monkeypatch.setattr(
+        desktop,
+        "_command",
+        lambda *args, **_kwargs: subprocess.CompletedProcess(args, 0, stdout=""),
+    )
+    desktop._retire_source_build(source, target)
+    retired = list((source / "build").glob(f"{desktop.APP_NAME}.retired-*"))
+    assert len(retired) == 1
+    assert not dev.exists()
+    assert (retired[0] / desktop.EXECUTABLE).read_text() == "dev release"
 
 
 def test_setup_asks_apple_only_when_the_tools_are_missing(monkeypatch):

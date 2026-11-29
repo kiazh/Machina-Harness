@@ -2,7 +2,8 @@
 # Build, sign, and verify Machina Notch before replacing the previous bundle.
 set -euo pipefail
 
-cd "$(dirname "$0")"
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$here"
 swift build -c release
 
 APP="build/MachinaNotch.app"
@@ -29,16 +30,29 @@ if [[ -n "${MACHINA_NOTCH_SETUP_HOME:-}" ]]; then
     /usr/bin/plutil -insert MachinaLauncher -string "$MACHINA_NOTCH_SETUP_LAUNCHER" "$next/Contents/Info.plist"
 fi
 
-identity="${MACHINA_NOTCH_SIGN_IDENTITY:-}"
+# A stable certificate is required. Never fall back to ad-hoc signing: an
+# ad-hoc cdhash changes on every build and macOS treats each build as a new app.
+identity="$("$here/signing.sh" ensure)" || {
+    echo "Machina Notch needs a stable code-signing identity; the previous bundle was kept." >&2
+    exit 1
+}
 if [[ -z "$identity" ]]; then
-    # Prefer a single eligible keychain identity so future builds keep the
-    # same signing identity. Ambiguous or missing identities use ad hoc signing.
-    identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-    identity="$(awk '/"(Apple Development|Developer ID Application):/ { id=$2; count++ }
-                     END { if (count == 1) print id }' <<< "$identities")"
+    echo "Machina Notch did not receive a signing identity; the previous bundle was kept." >&2
+    exit 1
 fi
-codesign --force --sign "${identity:--}" "$next"
+# Unlock again immediately before the key is used. The dedicated keychain may
+# have locked between resolution and signing.
+"$here/signing.sh" unlock
+codesign --force --sign "$identity" "$next"
 codesign --verify --strict "$next"
+
+requirement="$(codesign -dr - "$next" 2>&1 || true)"
+if [[ "$requirement" == *cdhash* || "$requirement" != *certificate* ]]; then
+    echo "Machina Notch was signed with an unstable designated requirement:" >&2
+    echo "$requirement" >&2
+    echo "The previous bundle was kept." >&2
+    exit 1
+fi
 
 if [[ -e "$APP" ]]; then
     mv "$APP" "$previous"

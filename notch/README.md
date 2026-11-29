@@ -23,11 +23,25 @@ open notch/build/MachinaNotch.app
 ```
 
 The bundle script verifies the new app before replacing an existing build. It
-uses the sole eligible Developer ID Application or Apple Development identity
-in the keychain when available. A release process can select a specific
-identity with `MACHINA_NOTCH_SIGN_IDENTITY`. Builds signed with the same
-designated requirement can retain macOS permissions across updates. Ad hoc
-builds can require fresh consent when their signature changes.
+always signs with a stable certificate, never ad hoc. `signing.sh` reuses the
+sole eligible Developer ID Application or Apple Development identity when one
+exists; otherwise it creates `Machina Notch Local Signing` under
+`~/.machina/signing/` (key and keychain password are mode 0600, outside the
+repo) and adds that keychain to the user's keychain search list. Creating the
+identity needs no user interaction. The dedicated keychain may lock after
+sleep; `signing.sh` unlocks it with the stored password before every lookup
+and again immediately before `codesign`, so no Keychain dialog appears and the
+login password is never requested.
+
+A release process can select a specific identity with
+`MACHINA_NOTCH_SIGN_IDENTITY`. Every build signed with the same certificate
+keeps the same certificate-based designated requirement, so macOS keeps the
+permissions the user granted. The script refuses to install a bundle whose
+requirement still contains a `cdhash`.
+
+Setup installs only `~/Applications/MachinaNotch.app`, launches it through
+LaunchServices (`open`), and retires an old `notch/build/MachinaNotch.app` so
+there is only one launchable path TCC can attribute permissions to.
 
 `machina init` and the API lifespan create `~/.machina/notch.token` (0600).
 The notch authenticates `/rpc` with that token. It authorizes resident
