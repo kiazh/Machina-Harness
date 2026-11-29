@@ -29,8 +29,8 @@ Non-negotiables:
 
 ## Tree and live runtime
 
-- Branch: `main`, last pushed commit `d373fb56` ("Persist resident autonomy mode
-  for worker inheritance").
+- Branch: `main`, last green commit `96d85527` (CI run 46271203139, all jobs
+  passed). The handoff commit after it is `89ae1c2f`.
 - Uncommitted at handoff: the UI agent's notch/animation pass in
   `notch/Sources/MachinaNotch/{IslandGeometry,NotchView,MakiLook}.swift`. Do not
   commit or revert these from another thread; the UI agent owns them.
@@ -93,14 +93,16 @@ PY
 - Local verification before handoff: Python `1187 passed, 232 skipped`; UI
   `1446 passed, 6 skipped`; architecture ratchet clean; ruff clean.
 
-## Current blocker: CI is red on the external suite
+## External suite status (green, with a small quarantine)
 
-CI run 46251213437 failed. The repository smoke suite is fine; the pinned
-external suite `kiazh/Machina-DevTools` at SHA `d2a0b2a9...` still imports private
-symbols from `machina.core.agent` that the refactor moved. The pin now tracks
-`b84f5a6b5a91c2c38861997822763849ead8eea4` (Machina commit `769f102c`), CI run
-46259843535, and the lint job timeout is 75 minutes because the suite is ~6,500
-tests and does not fit in 30.
+CI run 46271203139 is green: lint/tests, packaging, UI, Docker, and both
+cross-platform jobs passed. The pinned external suite is now
+`1e78d3b3c14f164805703491590383b76dfcfec9`; the lint job timeout is 75 minutes
+because the suite is ~6,500 tests. Three background-worker lifecycle tests are
+explicitly skipped with a reason and tracked in
+`Machina-DevTools/QUARANTINE.md` (run them with `MACHINA_RUN_QUARANTINE=1`).
+The repository smoke suite is `1188 passed, 232 skipped`; the product
+architecture ratchet is clean.
 
 - `_MAX_PARALLEL_TOOLS`, `_TOOL_TIMEOUTS`, `_TOOL_TIMEOUT_DEFAULT` now live in
   `machina/core/tool_batch.py`.
