@@ -195,6 +195,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         floating.hideAnnotation()
     }
 
+    /// Keep the desktop companion setting in sync with the Screen drawer.
+    func setDesktopCompanionEnabled(_ enabled: Bool) {
+        floating.setDesktopEnabled(enabled)
+    }
+
     /// Capture the screen through the existing Maki path and let the little
     /// companion sit near the notch while the turn runs. It does not invent a
     /// vision result or annotation.
@@ -433,7 +438,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             guard self.model.expanded, self.canAutoCollapse else { return }
             guard let screen = self.screen else { return }
             let point = NSEvent.mouseLocation
-            let island = self.metrics.islandRect(in: screen, expanded: true).insetBy(dx: -2, dy: -3)
+            let island = self.metrics.islandRect(
+                in: screen, expanded: true, width: self.model.shellWidth
+            ).insetBy(dx: -2, dy: -3)
             guard !island.contains(point) else { return }
             self.collapse(restoreFocus: false)
         }
@@ -498,8 +505,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
 
         let point = NSEvent.mouseLocation
         let expanded = model.expanded
-        let island = metrics.islandRect(in: screen, expanded: expanded)
-            .insetBy(dx: -2, dy: -3)
+        let island = metrics.islandRect(
+            in: screen, expanded: expanded,
+            width: expanded ? model.shellWidth : nil
+        ).insetBy(dx: -2, dy: -3)
         let banner = (!expanded && model.banner != nil)
             ? metrics.bannerRect(in: screen)
             : .null
@@ -539,8 +548,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         debugLog("mouseDown at \(point) expanded=\(model.expanded) key=\(panel.isKeyWindow) ignores=\(panel.ignoresMouseEvents) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
 
         if model.expanded {
-            let island = metrics.islandRect(in: screen, expanded: true)
-                .insetBy(dx: -2, dy: -3)
+            let island = metrics.islandRect(
+                in: screen, expanded: true, width: model.shellWidth
+            ).insetBy(dx: -2, dy: -3)
             if island.contains(point) {
                 // A click inside grants key status before the SwiftUI button
                 // action runs, so approvals, typing and shortcuts work on the

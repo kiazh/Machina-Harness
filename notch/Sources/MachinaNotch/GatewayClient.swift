@@ -336,6 +336,15 @@ struct ResidentStatus: Decodable {
     var desktopActions: [DesktopPressRequest]? = nil
     var workers: [ResidentWorker]? = nil
     var life: ResidentLife? = nil
+    var initiative: ResidentInitiative? = nil
+    var selfModel: ResidentSelf? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case profile, sessionId, pendingApprovals, approvalCards, questions
+        case idempotentPrompts, replyByTurn, grants, coreMemoryCount, daemon
+        case turnRunning, handoffs, desktopActions, workers, life, initiative
+        case selfModel = "self"
+    }
 }
 
 struct ResidentWorker: Decodable, Identifiable {
@@ -347,32 +356,191 @@ struct ResidentWorker: Decodable, Identifiable {
     let response: String?
 }
 
+/// Durable self-model returned with `resident.status`. Every field is optional
+/// so an older resident remains readable; the UI shows an honest empty state
+/// instead of inventing a personality.
+struct ResidentSelf: Decodable {
+    struct Interest: Decodable {
+        let topic: String?
+        let strength: Double?
+        let evidenceCount: Int?
+        let lastExperiencedAt: String?
+    }
+
+    struct Opinion: Decodable {
+        let topic: String?
+        let stance: String?
+        let confidence: Double?
+        let evidenceCount: Int?
+    }
+
+    struct Intention: Decodable {
+        let text: String?
+        let projectId: String?
+        let status: String?
+        let createdAt: String?
+    }
+
+    struct Question: Decodable {
+        let text: String?
+        let projectId: String?
+        let status: String?
+        let createdAt: String?
+    }
+
+    struct Pattern: Decodable {
+        let key: String?
+        let note: String?
+        let evidenceCount: Int?
+        let firstSeenAt: String?
+        let lastSeenAt: String?
+    }
+
+    struct Identity: Decodable {
+        let name: String?
+        let role: String?
+        let values: [String]?
+    }
+
+    struct Reflection: Decodable {
+        let completedCycles: Int?
+        let restCycles: Int?
+        let failedCycles: Int?
+        let startedProjects: Int?
+        let continuedProjects: Int?
+        let finishedProjects: Int?
+        let abandonedProjects: Int?
+        let cyclesSinceRest: Int?
+        let cyclesSinceReflection: Int?
+        let lastReflectedAt: String?
+        let lastActivityAt: String?
+        let lastRestAt: String?
+        let nextReflectionAt: String?
+    }
+
+    let version: Int?
+    let updatedAt: String?
+    let identity: Identity?
+    let traits: [String: Double]?
+    let interests: [Interest]?
+    let opinions: [Opinion]?
+    let intentions: [Intention]?
+    let questions: [Question]?
+    let patterns: [Pattern]?
+    let reflection: Reflection?
+    let reflectionDue: Bool?
+    let motivation: [String: Double]?
+}
+
+/// The resident's bounded "worth sharing" queue. A card is shown only for a
+/// real item whose state is `ready`; deferred items wait for their own time.
+struct ResidentInitiative: Decodable {
+    struct Item: Decodable, Identifiable {
+        let id: String
+        let kind: String?
+        let summary: String?
+        let reference: String?
+        let evidence: [String: String]?
+        let score: Double?
+        let reason: String?
+        let decision: String?
+        let state: String?
+        let status: String?
+        let createdAt: String?
+        let notBefore: String?
+        let deliveredAt: String?
+        let expiresAt: String?
+    }
+
+    struct Policy: Decodable {
+        let minScore: Double?
+        let cooldownSeconds: Int?
+        let pendingTtlSeconds: Int?
+        let deferMinutes: [Int]?
+        let claimTimeoutSeconds: Int?
+    }
+
+    let pending: [Item]?
+    let pendingCount: Int?
+    let readyCount: Int?
+    let deferredCount: Int?
+    let sharedCount: Int?
+    let nextReadyAt: String?
+    let quietHours: Bool?
+    let quietUntil: String?
+    let lastSharedAt: String?
+    let cooldownUntil: String?
+    let policy: Policy?
+}
+
+struct ResidentEvent: Decodable, Identifiable {
+    let id: String
+    let source: String
+    let kind: String
+    let status: String
+    let created_at: String?
+}
+
+struct ResidentMemory: Decodable, Identifiable {
+    var id: String { key }
+    let key: String
+    let value: String
+    let category: String?
+    let confidence: Double?
+    let source: String?
+    let pinned: Bool?
+    let updated_at: String?
+}
+
 struct ResidentLife: Decodable {
     struct Project: Decodable, Identifiable {
         let id: String
         let title: String
         let interest: String
         let status: String
+        let updated_at: String?
+        let next_question: String?
         let observation: String?
+        let reflection: String?
         let artifact: String?
         let revision: String?
+        let engagements: Int?
+        let last_activity_at: String?
     }
 
     struct Activity: Decodable {
         let id: String?
+        let project_id: String?
         let status: String
         let artifact: String?
+        let revision: String?
         let observation: String
+        let reflection: String?
+        let started_at: String?
+        let finished_at: String?
     }
 
     let enabled: Bool
     let authorized: Bool?
     let state: String
+    let nextAt: String?
     let intervalSeconds: Int?
     let workspace: String?
     let reason: String?
+    let dailyTokens: Int?
+    let dailyCostMicros: Int?
+    let storageBytes: Int?
     let projects: [Project]
     let recent: [Activity]
+    var selfModel: ResidentSelf? = nil
+    var initiative: ResidentInitiative? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, authorized, state, nextAt, intervalSeconds, workspace, reason
+        case dailyTokens, dailyCostMicros, storageBytes
+        case projects, recent, initiative
+        case selfModel = "self"
+    }
 }
 
 struct ResidentHandoff: Decodable, Identifiable {
@@ -617,6 +785,102 @@ struct GatewayClient {
         return payload.life
     }
 
+    func updatePersonalLife(
+        enabled: Bool,
+        intervalSeconds: Int? = nil,
+        dailyTokens: Int? = nil,
+        dailyCostMicros: Int? = nil
+    ) async throws -> ResidentLife? {
+        struct Payload: Decodable { let life: ResidentLife? }
+        var personal: [String: Any] = ["enabled": enabled]
+        if let intervalSeconds { personal["intervalSeconds"] = intervalSeconds }
+        if let dailyTokens { personal["dailyTokens"] = dailyTokens }
+        if let dailyCostMicros { personal["dailyCostMicros"] = dailyCostMicros }
+        let payload: Payload = try await call(
+            "resident.profile.set",
+            params: ["personalLife": personal]
+        )
+        return payload.life
+    }
+
+    func killResident() async throws -> (revoked: Int, paused: Bool) {
+        struct Payload: Decodable {
+            let revokedGrants: Int
+            let paused: Bool
+        }
+        let payload: Payload = try await call("resident.kill")
+        return (payload.revokedGrants, payload.paused)
+    }
+
+    func updateSelf(
+        name: String? = nil,
+        role: String? = nil,
+        values: [String]? = nil,
+        traits: [String: Double]? = nil
+    ) async throws -> ResidentSelf? {
+        struct Payload: Decodable {
+            let model: ResidentSelf?
+            enum CodingKeys: String, CodingKey { case model = "self" }
+        }
+        var params: [String: Any] = [:]
+        if let name { params["name"] = name }
+        if let role { params["role"] = role }
+        if let values { params["values"] = values }
+        if let traits { params["traits"] = traits }
+        let payload: Payload = try await call("resident.self.set", params: params)
+        return payload.model
+    }
+
+    func correctInterest(
+        topic: String, strength: Double? = nil, remove: Bool = false
+    ) async throws -> ResidentSelf? {
+        struct Payload: Decodable {
+            let model: ResidentSelf?
+            enum CodingKeys: String, CodingKey { case model = "self" }
+        }
+        var interest: [String: Any] = ["topic": topic, "remove": remove]
+        if let strength { interest["strength"] = strength }
+        let payload: Payload = try await call(
+            "resident.self.set",
+            params: ["interest": interest]
+        )
+        return payload.model
+    }
+
+    func events(limit: Int = 20) async throws -> [ResidentEvent] {
+        struct Payload: Decodable { let events: [ResidentEvent] }
+        let payload: Payload = try await call("resident.events", params: ["limit": limit])
+        return payload.events
+    }
+
+    func memories(limit: Int = 24) async throws -> [ResidentMemory] {
+        struct Payload: Decodable { let memory: [ResidentMemory] }
+        let payload: Payload = try await call("resident.memory.get", params: ["limit": limit])
+        return payload.memory
+    }
+
+    func setMemory(
+        key: String,
+        value: String,
+        category: String? = nil,
+        confidence: Double? = nil,
+        pinned: Bool? = nil
+    ) async throws -> ResidentMemory {
+        struct Payload: Decodable { let entry: ResidentMemory }
+        var params: [String: Any] = ["key": key, "value": value]
+        if let category { params["category"] = category }
+        if let confidence { params["confidence"] = confidence }
+        if let pinned { params["pinned"] = pinned }
+        let payload: Payload = try await call("resident.memory.set", params: params)
+        return payload.entry
+    }
+
+    func forgetMemory(key: String) async throws -> Bool {
+        struct Payload: Decodable { let removed: Bool }
+        let payload: Payload = try await call("resident.memory.forget", params: ["key": key])
+        return payload.removed
+    }
+
     func pendingDesktopActions(approvalID: String? = nil) async throws -> [DesktopPressRequest] {
         struct Payload: Decodable { let actions: [DesktopPressRequest] }
         let params = approvalID.map { ["approvalId": $0] } ?? [:]
@@ -634,6 +898,19 @@ struct GatewayClient {
         struct Result: Decodable { let revoked: Bool }
         let response: Result = try await call("resident.grant.revoke", params: ["grantId": id])
         return response.revoked
+    }
+
+    /// Record the operator's answer to a real sharing candidate. `status` is
+    /// `shared`, `dismissed` or `deferred`; deferred items stay durable and
+    /// become ready again after `deferMinutes`.
+    func resolveInitiative(
+        id: String, status: String, deferMinutes: Int? = nil
+    ) async throws -> ResidentInitiative {
+        struct Payload: Decodable { let initiative: ResidentInitiative }
+        var params: [String: Any] = ["id": id, "status": status]
+        if let deferMinutes { params["deferMinutes"] = deferMinutes }
+        let result: Payload = try await call("resident.initiative.resolve", params: params)
+        return result.initiative
     }
 
     func status(includeApprovals: Bool = false, includeQuestions: Bool = false) async throws -> ResidentStatus {

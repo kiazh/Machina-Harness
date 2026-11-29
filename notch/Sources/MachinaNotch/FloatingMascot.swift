@@ -71,7 +71,10 @@ final class FloatingMascotController {
     }
 
     func toggleDesktop() {
-        let enabled = !prefersDesktop
+        setDesktopEnabled(!prefersDesktop)
+    }
+
+    func setDesktopEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: Self.desktopEnabledKey)
         setDesktopVisible(enabled)
     }

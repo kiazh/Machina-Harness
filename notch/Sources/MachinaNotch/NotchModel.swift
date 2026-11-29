@@ -45,9 +45,25 @@ final class NotchModel: ObservableObject {
     @Published var contextAt: Date?
     @Published var lastLookAt: Date?
     @Published var activity: [ActivityItem] = []
+    /// The resident's real, bounded sharing queue. The UI only shows an item
+    /// whose own state is ready; deferred items stay out of the way.
+    @Published private(set) var initiative: ResidentInitiative?
+    @Published private(set) var resolvingInitiativeID: String?
+    @Published private(set) var initiativeError: String?
+    @Published private(set) var memories: [ResidentMemory] = []
+    @Published private(set) var memoriesLoading = false
+    @Published private(set) var memoriesError: String?
+    @Published private(set) var savingLife = false
+    @Published private(set) var savingSelf = false
+    @Published private(set) var killing = false
+    @Published private(set) var lastScreenPreview: Data?
+    /// The controller hit-tests the shell, not the fixed transparent canvas.
+    @Published var shellWidth: CGFloat = 520
+    @Published private(set) var toast: String?
     /// Bumped by the controller when a click (not a hover) opens the island.
     @Published var focusComposerTick = 0
     @Published var showTalkTick = 0
+    private var toastWork: DispatchWorkItem?
 
     struct ChatLine: Identifiable {
         let id = UUID()
@@ -83,6 +99,10 @@ final class NotchModel: ObservableObject {
     private var lastReportedContext: [String: String] = [:]
     private var reportingContext = false
     private var goalsTimer: Timer?
+    private var initiativeTimer: Timer?
+    private var watchingInitiativeEvents = false
+    private var hasSeededInitiativeEvents = false
+    private var seenInitiativeEvents: Set<String> = []
     private var bannerWorkItem: DispatchWorkItem?
     private var knownApprovalIDs: Set<String> = []
     private var hasLoadedApprovals = false
@@ -116,8 +136,12 @@ final class NotchModel: ObservableObject {
         goalsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshGoals() }
         }
+        initiativeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.watchInitiativeEvents() }
+        }
         sendContext()
         refreshGoals()
+        watchInitiativeEvents()
     }
 
     func reconnect() {
@@ -132,6 +156,37 @@ final class NotchModel: ObservableObject {
         contextTimer = nil
         goalsTimer?.invalidate()
         goalsTimer = nil
+        initiativeTimer?.invalidate()
+        initiativeTimer = nil
+    }
+
+    /// The HTTP gateway writes the stdio `resident.initiative` event to a
+    /// channel the notch cannot attach to. The same claim is durable in the
+    /// resident event log, so this lightweight bridge notices a new claimed
+    /// initiative immediately instead of waiting for the next status poll.
+    /// It never decides quiet hours or cooldowns; it only says "look again".
+    private func watchInitiativeEvents() {
+        guard connection == "live", !watchingInitiativeEvents else { return }
+        watchingInitiativeEvents = true
+        Task { @MainActor in
+            defer { watchingInitiativeEvents = false }
+            guard let events = try? await gateway.events(limit: 16) else { return }
+            let claims = events.filter {
+                $0.source == "initiative" && ($0.status == "claimed" || $0.status == "done")
+            }
+            if !hasSeededInitiativeEvents {
+                seenInitiativeEvents = Set(claims.map(\.id))
+                hasSeededInitiativeEvents = true
+                return
+            }
+            let fresh = claims.contains { !seenInitiativeEvents.contains($0.id) }
+            for claim in claims { seenInitiativeEvents.insert(claim.id) }
+            if seenInitiativeEvents.count > 64 {
+                seenInitiativeEvents = Set(claims.map(\.id))
+            }
+            guard fresh else { return }
+            refresh()
+        }
     }
 
     private func sendContext() {
@@ -176,6 +231,33 @@ final class NotchModel: ObservableObject {
     // MARK: - Goals and dashboard state
 
     var daysOld: Int? { status?.profile.ageInDays() }
+
+    /// The server owns readiness. A claimed item arrives as `shared`; an
+    /// undelivered but currently eligible item arrives as `ready`. Both are
+    /// real cards; there is no second client-side quiet/cooldown decision.
+    var readyInitiative: ResidentInitiative.Item? {
+        (initiative?.pending ?? []).first {
+            $0.state == "ready" || $0.state == "shared"
+        }
+    }
+
+    var deferredInitiatives: [ResidentInitiative.Item] {
+        (initiative?.pending ?? []).filter { $0.state == "deferred" }
+    }
+
+    var hasInitiativeToShare: Bool { readyInitiative != nil }
+
+    /// The same durable self-model is returned at top level and under life.
+    /// Prefer the top-level copy, then fall back for older serializers.
+    var residentSelf: ResidentSelf? {
+        status?.selfModel ?? status?.life?.selfModel
+    }
+
+    var reflectionDue: Bool { residentSelf?.reflectionDue == true }
+
+    var activeGoalCount: Int {
+        goals.filter { $0.status == "active" || $0.status == "paused" }.count
+    }
 
     var currentGoal: ResidentGoal? {
         goals.first { $0.status == "active" || $0.status == "paused" }
@@ -259,6 +341,183 @@ final class NotchModel: ObservableObject {
         let revoked = try await gateway.revokeResidentGrant(id)
         refresh()
         return revoked
+    }
+
+    // MARK: - Initiatives worth sharing
+
+    func shareInitiative(_ item: ResidentInitiative.Item) {
+        resolveInitiative(item, status: "share")
+    }
+
+    func dismissInitiative(_ item: ResidentInitiative.Item) {
+        resolveInitiative(item, status: "dismiss")
+    }
+
+    /// "Not later" is a real durable deferral. The resident keeps the item and
+    /// offers it again after the chosen quiet period.
+    func notNowInitiative(_ item: ResidentInitiative.Item) {
+        resolveInitiative(item, status: "defer", deferMinutes: 60)
+    }
+
+    private func resolveInitiative(
+        _ item: ResidentInitiative.Item, status: String, deferMinutes: Int? = nil
+    ) {
+        guard resolvingInitiativeID == nil else { return }
+        resolvingInitiativeID = item.id
+        initiativeError = nil
+        Task { @MainActor in
+            defer { resolvingInitiativeID = nil }
+            do {
+                let updated = try await gateway.resolveInitiative(
+                    id: item.id, status: status, deferMinutes: deferMinutes
+                )
+                self.initiative = updated
+                self.status?.life?.initiative = updated
+                let note: String
+                switch status {
+                case "share": note = "Shared with you"
+                case "defer": note = "I’ll bring this back later"
+                default: note = "Dismissed"
+                }
+                recordActivity(.system, note)
+                if status == "share" { SoundPlayer.shared.play(.chirp) }
+                showToast(note)
+            } catch {
+                let detail = (error as? GatewayError).flatMap { failure -> String? in
+                    if case .rpc(let message) = failure { return message }
+                    return nil
+                }
+                initiativeError = detail ?? "That sharing decision wasn’t saved. Try again."
+            }
+        }
+    }
+
+    // MARK: - Memories and life config
+
+    func loadMemories() {
+        guard connection == "live", !memoriesLoading else { return }
+        memoriesLoading = true
+        memoriesError = nil
+        Task { @MainActor in
+            defer { memoriesLoading = false }
+            do {
+                memories = try await gateway.memories()
+            } catch {
+                memoriesError = "Core memory is unavailable right now."
+            }
+        }
+    }
+
+    func saveMemory(
+        key: String, value: String, category: String? = nil,
+        confidence: Double? = nil, pinned: Bool? = nil
+    ) async throws -> ResidentMemory {
+        let entry = try await gateway.setMemory(
+            key: key, value: value, category: category, confidence: confidence, pinned: pinned
+        )
+        if let index = memories.firstIndex(where: { $0.key == entry.key }) {
+            memories[index] = entry
+        } else {
+            memories.insert(entry, at: 0)
+        }
+        showToast("Memory corrected")
+        return entry
+    }
+
+    func forgetMemory(key: String) async throws -> Bool {
+        let removed = try await gateway.forgetMemory(key: key)
+        if removed { memories.removeAll { $0.key == key } }
+        showToast(removed ? "Memory forgotten" : "Nothing to forget")
+        return removed
+    }
+
+    func updateSelf(
+        name: String? = nil,
+        role: String? = nil,
+        values: [String]? = nil,
+        traits: [String: Double]? = nil
+    ) async throws {
+        savingSelf = true
+        defer { savingSelf = false }
+        let updated = try await gateway.updateSelf(
+            name: name, role: role, values: values, traits: traits
+        )
+        if let updated {
+            status?.selfModel = updated
+            status?.life?.selfModel = updated
+        }
+        showToast("Self-model corrected")
+    }
+
+    func correctInterest(
+        topic: String, strength: Double? = nil, remove: Bool = false
+    ) async throws {
+        savingSelf = true
+        defer { savingSelf = false }
+        let updated = try await gateway.correctInterest(
+            topic: topic, strength: strength, remove: remove
+        )
+        if let updated {
+            status?.selfModel = updated
+            status?.life?.selfModel = updated
+        }
+        showToast(remove ? "Interest removed" : "Interest corrected")
+    }
+
+    func updateLifeConfig(
+        intervalSeconds: Int? = nil,
+        dailyTokens: Int? = nil,
+        dailyCostMicros: Int? = nil
+    ) {
+        guard !savingLife, let life = status?.life else { return }
+        savingLife = true
+        Task { @MainActor in
+            defer { savingLife = false }
+            do {
+                if let updated = try await gateway.updatePersonalLife(
+                    enabled: life.enabled,
+                    intervalSeconds: intervalSeconds,
+                    dailyTokens: dailyTokens,
+                    dailyCostMicros: dailyCostMicros
+                ) {
+                    status?.life = updated
+                    if let initiative = updated.initiative { self.initiative = initiative }
+                    showToast("Settings saved")
+                }
+            } catch {
+                showToast("Settings weren’t saved")
+            }
+        }
+    }
+
+    func killResident() {
+        guard !killing else { return }
+        killing = true
+        Task { @MainActor in
+            defer { killing = false }
+            do {
+                let result = try await gateway.killResident()
+                showToast(
+                    result.revoked > 0
+                        ? "Suspended · \(result.revoked) grant\(result.revoked == 1 ? "" : "s") revoked"
+                        : "Suspended"
+                )
+                refresh()
+            } catch {
+                showToast("Suspend wasn’t confirmed")
+            }
+        }
+    }
+
+    func showToast(_ message: String) {
+        toastWork?.cancel()
+        toast = message
+        let work = DispatchWorkItem { [weak self] in
+            self?.toast = nil
+            self?.toastWork = nil
+        }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: work)
     }
 
     var independentPaused: Bool {
@@ -403,6 +662,9 @@ final class NotchModel: ObservableObject {
                 if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
                 let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status
+                if let initiative = status.initiative ?? status.life?.initiative {
+                    self.initiative = initiative
+                }
                 if let requests = status.desktopActions, !requests.isEmpty {
                     Task { [gateway] in
                         await DesktopPressRequest.deliver(requests, using: gateway)
@@ -674,6 +936,7 @@ final class NotchModel: ObservableObject {
             var submitted = false
             do {
                 let image = try await ScreenCapture.jpeg()
+                lastScreenPreview = image
                 let screenText = textOnly ? try await ScreenCapture.recognizedText(in: image) : nil
                 lastLookAt = Date()
                 recordActivity(.screen, textOnly ? "Read screen text" : "Looked at the screen")
