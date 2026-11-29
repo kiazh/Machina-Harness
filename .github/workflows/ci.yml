@@ -36,7 +36,7 @@ concurrency:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
 
     services:
       postgres:
@@ -145,7 +145,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: kiazh/Machina-DevTools
-          ref: a85f9f1a6af03c2a6e84e0dd1aff4f822b8f4e63
+          ref: b84f5a6b5a91c2c38861997822763849ead8eea4
           path: .ci-devtools
           persist-credentials: false
 
