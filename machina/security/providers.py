@@ -130,6 +130,7 @@ RESERVED_NAMES: frozenset[str] = frozenset(
         "deepseek",
         "xai",
         "opencode",
+        "opencode-go",
         "kimi",
         "kiro",
         "hermes",
