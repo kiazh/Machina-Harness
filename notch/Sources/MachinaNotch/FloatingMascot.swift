@@ -418,7 +418,7 @@ private struct FloatingMascotView: View {
 
     var body: some View {
         Button(action: talk) {
-            MascotView(state: model.mascot, size: size * 0.84, calm: true)
+            MascotView(state: model.mascot, size: size * 0.84, lowPower: true)
                 .frame(width: size, height: size)
                 .clipShape(Circle())
                 .contentShape(Circle())

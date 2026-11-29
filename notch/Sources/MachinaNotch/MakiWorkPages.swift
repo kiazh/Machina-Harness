@@ -58,20 +58,38 @@ struct MakiWorkView: View {
 
             HStack(spacing: 8) {
                 ForEach(Filter.allCases, id: \.self) { item in
-                    Button(item.label) { filter = item }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(filter == item ? Color(hex: 0x111111) : Color(hex: 0xBBBBBB))
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
-                        .background(
-                            Capsule()
-                                .fill(filter == item ? MakiPalette.accent : .clear)
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(filter == item ? .clear : Color(hex: 0x393939), lineWidth: 1)
-                        )
+                    MakiHover { hovering in
+                        Button {
+                            withAnimation(MakiMotion.reduced ? nil : MakiMotion.spring) {
+                                filter = item
+                            }
+                        } label: {
+                            Text(item.label)
+                                .font(.system(size: 12))
+                                .foregroundStyle(
+                                    filter == item ? Color(hex: 0x111111) : Color(hex: 0xBBBBBB)
+                                )
+                                .padding(.horizontal, 11)
+                                .frame(height: 28)
+                                .background(
+                                    Capsule().fill(
+                                        filter == item
+                                            ? MakiPalette.accent
+                                            : hovering ? Color.white.opacity(0.06) : .clear
+                                    )
+                                )
+                                .overlay(
+                                    Capsule().stroke(
+                                        filter == item ? .clear : Color(hex: 0x393939),
+                                        lineWidth: 1
+                                    )
+                                )
+                                .scaleEffect(hovering && !MakiMotion.reduced ? 1.04 : 1)
+                        }
+                        .buttonStyle(MakiPressButtonStyle(scale: 0.92))
+                        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: filter)
+                        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -79,7 +97,7 @@ struct MakiWorkView: View {
 
             if filtered.isEmpty {
                 MakiEmpty.line(
-                    filter == .active ? "No active commitments." : "Nothing in this part of the workbench."
+                    filter == .active ? "No active commitments. Give me something to carry." : "Nothing in this part of the workbench yet."
                 )
             } else {
                 ForEach(filtered) { goal in
@@ -382,9 +400,11 @@ struct MakiLiveView: View {
                                     .offset(x: -3)
                             }
                         }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .padding(.top, 12)
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: recent.count)
             }
         }
         .onAppear {
@@ -550,6 +570,7 @@ struct MakiApprovalView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color(hex: 0x303030), lineWidth: 1)
         )
+        .makiReveal(delay: 0.02)
     }
 
     private func allowLabel(_ approval: ResidentApproval) -> String {
@@ -595,8 +616,9 @@ struct MakiPermissionsView: View {
             }
             .padding(.bottom, 4)
 
-            ForEach(MakiSystemAccess.Kind.allCases) { kind in
+            ForEach(Array(MakiSystemAccess.Kind.allCases.enumerated()), id: \.element) { index, kind in
                 accessRow(kind)
+                    .makiReveal(delay: Double(index) * 0.025)
             }
 
             HStack(spacing: 8) {
@@ -631,21 +653,33 @@ struct MakiPermissionsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if approvals.isEmpty {
-                MakiEmpty.line("Nothing is waiting. Ordinary task work is running without prompts.")
+                MakiEmpty.line("Nothing waiting. I only knock for an external send.")
             } else {
                 ForEach(approvals) { approval in
                     approvalRow(approval)
+                        .transition(
+                            .scale(scale: 0.97)
+                                .combined(with: .move(edge: .top))
+                                .combined(with: .opacity)
+                        )
                 }
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: approvals.map(\.request_id))
             }
 
             MakiDivider()
             MakiSectionLabel(text: "Standing grants", trailing: "\(grants.count)")
             if grants.isEmpty {
-                MakiEmpty.line("No standing grants. Maki holds no long-lived access.")
+                MakiEmpty.line("No standing grants. No long-lived keys — I’ll ask when I need one.")
             } else {
                 ForEach(grants) { grant in
                     grantRow(grant)
+                        .transition(
+                            .scale(scale: 0.96)
+                                .combined(with: .move(edge: .top))
+                                .combined(with: .opacity)
+                        )
                 }
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: grants.map(\.id))
             }
 
             Text("Grants are durable scopes Machina issued to the resident. Revoking one affects future work; it does not undo completed actions.")
@@ -690,6 +724,7 @@ struct MakiPermissionsView: View {
             }
         }
         .padding(.top, 2)
+        .makiReveal()
     }
 
     private var authorityExplanation: String {
@@ -739,6 +774,7 @@ struct MakiPermissionsView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(hex: 0x2D2D2D)).frame(height: 1)
         }
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: status)
     }
 
     private func statusBadge(_ status: MakiSystemAccess.Status) -> some View {
@@ -751,6 +787,8 @@ struct MakiPermissionsView: View {
                 Capsule().stroke(statusColor(status).opacity(0.55), lineWidth: 1)
             )
             .fixedSize()
+            .id(status)
+            .transition(.scale(scale: 0.86).combined(with: .opacity))
     }
 
     private func statusColor(_ status: MakiSystemAccess.Status) -> Color {

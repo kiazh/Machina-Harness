@@ -34,14 +34,16 @@ struct IslandMetrics: Equatable {
         CGSize(width: max(Self.minAlertWidth, notchWidth + 260), height: notchHeight + Self.alertHeight)
     }
 
-    /// Top inset of the shell below the physical camera housing.
-    var shellTop: CGFloat { max(0, notchHeight) }
+    /// The mini shell sits flush with the top edge so the wings sit beside the
+    /// camera housing. The expanded shell starts below the housing instead.
+    var compactTop: CGFloat { 0 }
+    var expandedTop: CGFloat { hasNotch ? max(0, notchHeight) : 0 }
 
     /// One fixed window canvas. Only the shell inside changes width or state.
     var panelSize: CGSize {
         CGSize(
             width: max(deepWidth, alertSize.width) + Self.panelPadding * 2,
-            height: shellTop + expandedHeight + Self.bottomPadding
+            height: expandedTop + expandedHeight + Self.bottomPadding
         )
     }
 
@@ -77,7 +79,7 @@ struct IslandMetrics: Equatable {
         }
         // Keep the whole shell on shorter displays while preserving the
         // reference layout on a normal laptop screen.
-        metrics.expandedHeight = min(760, max(560, frame.height - metrics.notchHeight - 70))
+        metrics.expandedHeight = min(760, max(560, frame.height - metrics.expandedTop - 70))
         return metrics
     }
 
@@ -87,7 +89,7 @@ struct IslandMetrics: Equatable {
             : compactSize
         return NSRect(
             x: screen.frame.midX - size.width / 2,
-            y: screen.frame.maxY - shellTop - size.height,
+            y: screen.frame.maxY - (expanded ? expandedTop : compactTop) - size.height,
             width: size.width,
             height: size.height
         )

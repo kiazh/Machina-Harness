@@ -63,7 +63,7 @@ struct MakiWorldView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                MakiEmpty.line("Maki has not started a personal project yet.")
+                MakiEmpty.line("No project yet. I’m still looking for something worth making.")
             }
 
             MakiDivider()
@@ -240,7 +240,7 @@ struct MakiProjectsView: View {
                 detail: "Independent work, continued over time."
             )
             if projects.isEmpty {
-                MakiEmpty.line("No personal projects yet.")
+                MakiEmpty.line("No projects yet. The good ones take a minute.")
             } else {
                 ForEach(projects) { project in
                     MakiEntry(
@@ -575,7 +575,7 @@ struct MakiJournalView: View {
                 detail: "A record of experiences, not an execution log."
             )
             if recent.isEmpty {
-                MakiEmpty.line("No experiences recorded yet.")
+                MakiEmpty.line("No entries yet. I’ll write when something happens.")
             } else {
                 VStack(alignment: .leading, spacing: 15) {
                     ForEach(Array(recent.enumerated()), id: \.offset) { index, activity in
@@ -609,8 +609,10 @@ struct MakiJournalView: View {
                                     .offset(x: -3)
                             }
                         }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: recent.count)
             }
             let reflections = (model.status?.life?.projects ?? []).filter {
                 !($0.reflection ?? "").isEmpty
@@ -714,7 +716,7 @@ struct MakiCollectionsView: View {
                 detail: "Discoveries and finished work kept for later."
             )
             if items.isEmpty {
-                MakiEmpty.line("Nothing saved yet.")
+                MakiEmpty.line("Nothing kept yet. I’ll bring things back when they’re worth it.")
             } else {
                 ForEach(items) { item in
                     MakiEntry(
@@ -836,7 +838,7 @@ struct MakiWorkspaceView: View {
                 detail: "Local files Maki saved in its personal workspace."
             )
             if projects.isEmpty {
-                MakiEmpty.line("No saved creations yet.")
+                MakiEmpty.line("No saved creations yet. Give me a minute.")
             } else {
                 ForEach(projects) { project in
                     if let workspace = model.status?.life?.workspace,

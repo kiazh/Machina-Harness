@@ -14,7 +14,7 @@ def test_existing_notch_bundle_is_replaced_only_after_signing(tmp_path, signing_
     repo = Path(__file__).resolve().parents[1] / "notch"
     work = tmp_path / "notch"
     work.mkdir()
-    for name in ("bundle.sh", "Info.plist", "THIRD_PARTY_NOTICES.md"):
+    for name in ("bundle.sh", "Info.plist"):
         shutil.copy(repo / name, work / name)
     target = work / "build/MachinaNotch.app/Contents/MacOS/MachinaNotch"
     target.parent.mkdir(parents=True)

@@ -17,7 +17,11 @@ struct MakiHomeView: View {
         VStack(alignment: .leading, spacing: 0) {
             heroBlock
             content
+                .id(mood)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: mood)
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.approvals.map(\.request_id))
     }
 
     private var heroBlock: some View {
@@ -140,7 +144,7 @@ struct MakiHomeView: View {
                     action: { actions.openGoal(goal.id) }
                 )
             } else {
-                MakiEmpty.line("No active commitments.")
+                MakiEmpty.line("Nothing on my plate right now.")
             }
         }
 
@@ -271,6 +275,7 @@ struct MakiHomeView: View {
                 .stroke(Color(hex: 0x383838), lineWidth: 1)
         )
         .padding(.top, 12)
+        .transition(.scale(scale: 0.96).combined(with: .move(edge: .top)).combined(with: .opacity))
     }
 
     private func focusedCard(_ goal: ResidentGoal) -> some View {
@@ -389,6 +394,7 @@ struct MakiHomeView: View {
                 .stroke(MakiPalette.sageDim.opacity(0.55), lineWidth: 1)
         )
         .padding(.top, 12)
+        .transition(.scale(scale: 0.96).combined(with: .move(edge: .top)).combined(with: .opacity))
     }
 
     @ViewBuilder
@@ -436,7 +442,7 @@ struct MakiHomeView: View {
             .buttonStyle(.plain)
             .padding(.top, 12)
         } else {
-            Text("No personal project yet.")
+            Text("No project yet. I’m still looking for something worth making.")
                 .font(.system(size: 13))
                 .foregroundStyle(MakiPalette.muted)
                 .padding(.vertical, 16)
@@ -475,7 +481,7 @@ struct MakiChatView: View {
                         .padding(.bottom, 4)
                 }
                 if model.messages.isEmpty {
-                    MakiEmpty.line("No messages yet. Say something below.")
+                    MakiEmpty.line("Nothing here yet. Say something and I’ll pick it up.")
                         .padding(.vertical, 24)
                 }
                 ForEach(model.messages) { line in
@@ -494,6 +500,7 @@ struct MakiChatView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     } else {
                         HStack(alignment: .top, spacing: 9) {
                             MakiFace(mood: .idle, size: 24, calm: true)
@@ -504,6 +511,7 @@ struct MakiChatView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 }
                 if model.busy || model.waitingToSend {
@@ -513,9 +521,12 @@ struct MakiChatView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(MakiPalette.muted)
                     }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .padding(.bottom, 18)
+            .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.messages.count)
+            .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: model.busy)
         }
     }
 }

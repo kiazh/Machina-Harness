@@ -137,17 +137,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             self.expand(activate: true)
             self.model.showTalkTick += 1
         }
-        if ProcessInfo.processInfo.environment["MACHINA_NOTCH_DEMO_ALERT"] == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.model.showBanner(
-                    NotchBanner(
-                        style: .attention,
-                        title: "Maki",
-                        message: "Needs you · send_email"
-                    )
-                )
-            }
-        }
         DispatchQueue.main.async { [weak self] in
             self?.scheduleHoverEvaluation()
         }
@@ -188,32 +177,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     /// Backend vision is not wired yet; this is ready for structured results.
     func annotate(rect: CGRect, label: String, detail: String = "") {
         floating.annotate(rect: rect, label: label, detail: detail)
-    }
-
-    func hideFloatingMascot() {
-        floating.hide()
-        floating.hideAnnotation()
-    }
-
-    /// Keep the desktop companion setting in sync with the Screen drawer.
-    func setDesktopCompanionEnabled(_ enabled: Bool) {
-        floating.setDesktopEnabled(enabled)
-    }
-
-    /// Capture the screen through the existing Maki path and let the little
-    /// companion sit near the notch while the turn runs. It does not invent a
-    /// vision result or annotation.
-    func lookAtScreen(textOnly: Bool = false) {
-        guard let screen else { return }
-        // Sit below the expanded panel rather than behind it, and away from
-        // the hardware notch. The general look(at:) API accepts any target.
-        let y = max(
-            screen.visibleFrame.minY + 80,
-            screen.frame.maxY - metrics.expandedHeight - 90
-        )
-        model.sendScreenshot(textOnly: textOnly, onSubmitted: { [weak self] in
-            self?.floating.show(at: CGPoint(x: screen.frame.midX, y: y))
-        }, onFinished: { [weak self] in self?.floating.hide() })
     }
 
     // MARK: - Panel
@@ -367,21 +330,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         }
     }
 
-    func collapseSoonIfNotKey() {
-        guard model.expanded, !panel.isKeyWindow else { return }
-        collapseSoon()
-    }
-
-    func collapseSoon() {
-        guard model.expanded else { return }
-        scheduleCollapse()
-    }
-
-    func cancelCollapse() {
-        collapseWork?.cancel()
-        collapseWork = nil
-    }
-
     /// Only resolves after the panel is expanded and key. If a click on an
     /// approval button is what granted key status, the decision is deferred by
     /// one runloop turn so it still runs against a key panel.
@@ -446,6 +394,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         }
         collapseWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + hoverCollapseDelay, execute: work)
+    }
+
+    func cancelCollapse() {
+        collapseWork?.cancel()
+        collapseWork = nil
     }
 
     // MARK: - Pointer tracking

@@ -10,7 +10,7 @@ if ProcessInfo.processInfo.environment["MACHINA_NOTCH_ALLOW_MULTIPLE"] != "1" {
     if let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         .first(where: { $0.processIdentifier != current })
     {
-        existing.activate(options: [.activateIgnoringOtherApps])
+        existing.activate()
         exit(0)
     }
 }

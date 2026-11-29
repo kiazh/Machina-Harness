@@ -21,7 +21,6 @@ trap cleanup EXIT
 mkdir -p "$next/Contents/MacOS" "$next/Contents/Resources"
 cp ".build/release/MachinaNotch" "$next/Contents/MacOS/MachinaNotch"
 cp "Info.plist" "$next/Contents/Info.plist"
-cp "THIRD_PARTY_NOTICES.md" "$next/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
 if [[ -n "${MACHINA_NOTCH_SETUP_HOME:-}" ]]; then
     /usr/bin/plutil -insert MachinaHome -string "$MACHINA_NOTCH_SETUP_HOME" "$next/Contents/Info.plist"

@@ -128,8 +128,8 @@ final class MakiSystemAccess: ObservableObject {
             case .authorized:
                 refresh()
             case .notDetermined:
-                AVCaptureDevice.requestAccess(for: .audio) { _ in
-                    Task { @MainActor in self.refresh() }
+                AVCaptureDevice.requestAccess(for: .audio) { @Sendable _ in
+                    Task { @MainActor [weak self] in self?.refresh() }
                 }
             default:
                 openSettings(kind)
@@ -139,8 +139,8 @@ final class MakiSystemAccess: ObservableObject {
             case .authorized:
                 refresh()
             case .notDetermined:
-                SFSpeechRecognizer.requestAuthorization { _ in
-                    Task { @MainActor in self.refresh() }
+                SFSpeechRecognizer.requestAuthorization { @Sendable _ in
+                    Task { @MainActor [weak self] in self?.refresh() }
                 }
             default:
                 openSettings(kind)

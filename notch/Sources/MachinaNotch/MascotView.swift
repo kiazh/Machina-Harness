@@ -17,9 +17,10 @@ struct MascotView: View {
     let state: MascotState
     var size: CGFloat = 26
     var calm: Bool = false
+    var lowPower: Bool = false
 
     var body: some View {
-        MakiFace(mood: mood, size: size, calm: calm)
+        MakiFace(mood: mood, size: size, calm: calm, lowPower: lowPower)
     }
 
     private var mood: MakiMood {

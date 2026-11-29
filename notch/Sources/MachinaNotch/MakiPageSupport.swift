@@ -47,6 +47,8 @@ enum MakiHero {
             return ("Waiting for you", "A quick question.", "I need your approval before I continue.")
         case .sharing:
             return ("Something to share", "Hey, look.", model.readyInitiative?.summary ?? "I found something I think you’d like.")
+        case .happy:
+            return ("Delighted", "That tickles.", "I’m still here.")
         case .idle:
             return ("A little curious", "Exploring.", "On my own time")
         }

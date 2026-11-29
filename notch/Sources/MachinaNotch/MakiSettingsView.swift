@@ -161,6 +161,8 @@ struct MakiSettingsView: View {
                 .padding(.top, 4)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.approvals.count)
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: life?.enabled)
         .onAppear(perform: loadValues)
         .onChange(of: life?.dailyCostMicros) { _, _ in loadValues() }
         .onChange(of: life?.intervalSeconds) { _, _ in loadValues() }

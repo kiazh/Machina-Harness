@@ -144,7 +144,7 @@ def _install_candidate(
     logs.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=app.parent, prefix=".machina-notch-") as staging:
         stage = Path(staging)
-        for name in ("bundle.sh", "Package.swift", "Info.plist", "THIRD_PARTY_NOTICES.md"):
+        for name in ("bundle.sh", "Package.swift", "Info.plist"):
             shutil.copy2(source / name, stage / name)
         shutil.copytree(source / "Sources", stage / "Sources")
         with tempfile.NamedTemporaryFile(

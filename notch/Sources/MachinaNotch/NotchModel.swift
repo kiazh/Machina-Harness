@@ -27,6 +27,7 @@ final class NotchModel: ObservableObject {
     @Published private(set) var approvalActionError: String?
     @Published var messages: [ChatLine] = []
     @Published var mascot: MascotState = .idle
+    @Published private(set) var petting = false
     @Published var connection = "connecting"
     @Published private(set) var connectionDetail: String?
     @Published var draft = ""
@@ -35,7 +36,6 @@ final class NotchModel: ObservableObject {
     @Published var listening = false
     @Published var composerFocused = false
     @Published var turnStartedAt: Date?
-    @Published var lastTurnDuration: TimeInterval?
     @Published var banner: NotchBanner?
     @Published private(set) var activityNoticesEnabled = false
     @Published private(set) var activityNoticesDenied = false
@@ -44,8 +44,6 @@ final class NotchModel: ObservableObject {
     @Published private var failedGoalAction: (id: String, message: String)?
     @Published var batches: [ResidentBatch] = []
     @Published var context: [String: String] = [:]
-    @Published var contextAt: Date?
-    @Published var lastLookAt: Date?
     @Published var activity: [ActivityItem] = []
     /// The resident's real, bounded sharing queue. The UI only shows an item
     /// whose own state is ready; deferred items stay out of the way.
@@ -217,7 +215,6 @@ final class NotchModel: ObservableObject {
             return
         }
         context = snapshot
-        contextAt = Date()
     }
 
     func refreshGoals() {
@@ -230,7 +227,7 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    // MARK: - Goals and dashboard state
+    // MARK: - Goals and work state
 
     var daysOld: Int? { status?.profile.ageInDays() }
 
@@ -940,7 +937,6 @@ final class NotchModel: ObservableObject {
                 let image = try await ScreenCapture.jpeg()
                 lastScreenPreview = image
                 let screenText = textOnly ? try await ScreenCapture.recognizedText(in: image) : nil
-                lastLookAt = Date()
                 recordActivity(.screen, textOnly ? "Read screen text" : "Looked at the screen")
                 let prompt = text.isEmpty ? (textOnly ? "Read my screen" : "What do you see on my screen?") : text
                 let (receipt, checkpoint) = try await submitResident(
@@ -1107,7 +1103,6 @@ final class NotchModel: ObservableObject {
         }
         guard completed else { return }
         let elapsed = max(0, Date().timeIntervalSince(startedAt))
-        lastTurnDuration = elapsed
         recordActivity(.message, "Turn completed · \(Self.durationLabel(elapsed))")
         showBanner(
             NotchBanner(
@@ -1169,10 +1164,13 @@ final class NotchModel: ObservableObject {
     }
 
     func pet(playSound: Bool = true) {
+        petting = true
         mascot = .happy
         if playSound { SoundPlayer.shared.play(.happy) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, !self.busy else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            guard let self else { return }
+            self.petting = false
+            guard !self.busy else { return }
             self.mascot = self.listening ? .listening : (self.approvals.isEmpty ? .idle : .waiting)
         }
     }
@@ -1352,14 +1350,6 @@ final class NotchModel: ObservableObject {
             return "\(seconds / 60)m \(seconds % 60)s"
         }
         return "\(seconds)s"
-    }
-
-    nonisolated static func elapsedLabel(_ interval: TimeInterval) -> String {
-        let seconds = max(0, Int(interval))
-        if seconds >= 3600 {
-            return String(format: "%d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60)
-        }
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     nonisolated private static func intervalLabel(_ seconds: Int) -> String {
