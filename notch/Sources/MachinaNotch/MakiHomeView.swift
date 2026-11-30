@@ -811,7 +811,7 @@ struct MakiChatView: View {
                 if model.busy || model.waitingToSend {
                     HStack(spacing: 9) {
                         MakiAvatar(mood: .working, size: 24)
-                        Text(model.waitingToSend ? "Waiting for Maki…" : "Maki is working…")
+                        Text(busyLabel)
                             .font(.system(size: 13))
                             .foregroundStyle(MakiPalette.muted)
                     }
@@ -832,5 +832,15 @@ struct MakiChatView: View {
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.messages.count)
             .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: model.busy)
         }
+    }
+
+    private var busyLabel: String {
+        if model.waitingToSend { return "Waiting for Maki…" }
+        if model.queuedMessageCount > 0 {
+            return model.queuedMessageCount == 1
+                ? "Maki is working… 1 follow-up queued"
+                : "Maki is working… \(model.queuedMessageCount) follow-ups queued"
+        }
+        return "Maki is working…"
     }
 }

@@ -14,7 +14,6 @@ struct MakiSettingsView: View {
     @State private var budget: Double = 0
     @State private var tokenBudget: Double = 0
     @State private var intervalMinutes: Int = 15
-    @State private var confirmKill = false
     @State private var loaded = false
 
     private var life: ResidentLife? { model.status?.life }
@@ -225,7 +224,7 @@ struct MakiSettingsView: View {
                 .buttonStyle(MakiButtonStyle(kind: .primary))
                 .disabled(!model.canToggleHeartbeat || model.killing)
 
-                Button("Suspend & revoke grants") { confirmKill = true }
+                Button("Suspend & revoke grants") { confirmKill() }
                     .buttonStyle(MakiButtonStyle(kind: .danger))
                     .disabled(model.killing || model.connection != "live")
                 Spacer(minLength: 0)
@@ -272,11 +271,15 @@ struct MakiSettingsView: View {
         }
         .onChange(of: life?.dailyCostMicros) { _, _ in loadValues() }
         .onChange(of: life?.intervalSeconds) { _, _ in loadValues() }
-        .alert("Suspend Maki and revoke grants?", isPresented: $confirmKill) {
-            Button("Cancel", role: .cancel) {}
-            Button("Suspend & revoke", role: .destructive) { model.killResident() }
-        } message: {
-            Text("This pauses autonomous activity, fences running workers and revokes active grants. You can resume Maki afterwards.")
+    }
+
+    private func confirmKill() {
+        model.askConfirmation(
+            title: "Suspend Maki and revoke grants?",
+            message: "This pauses autonomous activity, fences running workers and revokes active grants. You can resume Maki afterwards.",
+            confirmLabel: "Suspend & revoke"
+        ) {
+            model.killResident()
         }
     }
 

@@ -16,6 +16,20 @@ struct NotchBanner: Identifiable, Equatable {
     let message: String
 }
 
+/// A destructive or irreversible choice stays inside the notch surface. The
+/// previous system alert lived in another window at the normal window level,
+/// so the always-on-top panel could cover it; closing it also stole focus and
+/// collapsed the shell. An in-surface card keeps the decision visible and the
+/// operator's place intact.
+struct NotchConfirmation: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let confirmLabel: String
+    let destructive: Bool
+    let onConfirm: () -> Void
+}
+
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var expanded = false
@@ -60,6 +74,7 @@ final class NotchModel: ObservableObject {
     /// The controller hit-tests the shell, not the fixed transparent canvas.
     @Published var shellWidth: CGFloat = 520
     @Published private(set) var toast: String?
+    @Published private(set) var confirmation: NotchConfirmation?
     /// Bumped by the controller when a click (not a hover) opens the island.
     @Published var focusComposerTick = 0
     @Published var showTalkTick = 0
@@ -557,6 +572,26 @@ final class NotchModel: ObservableObject {
         }
         toastWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: work)
+    }
+
+    func askConfirmation(
+        title: String, message: String, confirmLabel: String, destructive: Bool = true,
+        onConfirm: @escaping () -> Void
+    ) {
+        confirmation = NotchConfirmation(
+            title: title, message: message, confirmLabel: confirmLabel,
+            destructive: destructive, onConfirm: onConfirm
+        )
+    }
+
+    func confirmPendingAction() {
+        guard let pending = confirmation else { return }
+        confirmation = nil
+        pending.onConfirm()
+    }
+
+    func dismissConfirmation() {
+        confirmation = nil
     }
 
     var independentPaused: Bool {

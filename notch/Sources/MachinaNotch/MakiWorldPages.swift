@@ -423,7 +423,6 @@ struct MakiInterestView: View {
     let topic: String?
     @State private var strength: Double = 0
     @State private var loaded = false
-    @State private var confirmForget = false
     @State private var error: String?
 
     private var interest: ResidentSelf.Interest? {
@@ -436,6 +435,25 @@ struct MakiInterestView: View {
         return (model.status?.life?.projects ?? []).filter {
             $0.interest.localizedCaseInsensitiveContains(topic)
                 || topic.localizedCaseInsensitiveContains($0.interest)
+        }
+    }
+
+    private func confirmForget() {
+        guard let topic else { return }
+        model.askConfirmation(
+            title: "Forget this interest?",
+            message: "This removes the interest from Maki’s durable self-model. It does not delete any project or artifact.",
+            confirmLabel: "Forget"
+        ) {
+            error = nil
+            Task { @MainActor in
+                do {
+                    try await model.correctInterest(topic: topic, remove: true)
+                    actions.back()
+                } catch {
+                    self.error = "That interest wasn’t removed."
+                }
+            }
         }
     }
 
@@ -509,7 +527,7 @@ struct MakiInterestView: View {
                             }
                             .buttonStyle(MakiButtonStyle())
                             .disabled(model.savingSelf)
-                            Button("Forget interest") { confirmForget = true }
+                            Button("Forget interest") { confirmForget() }
                                 .buttonStyle(MakiButtonStyle(kind: .danger))
                                 .disabled(model.savingSelf)
                             Spacer()
@@ -547,23 +565,6 @@ struct MakiInterestView: View {
             guard !loaded, let interest else { return }
             strength = interest.strength ?? 0
             loaded = true
-        }
-        .alert("Forget this interest?", isPresented: $confirmForget) {
-            Button("Cancel", role: .cancel) {}
-            Button("Forget", role: .destructive) {
-                guard let topic else { return }
-                error = nil
-                Task { @MainActor in
-                    do {
-                        try await model.correctInterest(topic: topic, remove: true)
-                        actions.back()
-                    } catch {
-                        self.error = "That interest wasn’t removed."
-                    }
-                }
-            }
-        } message: {
-            Text("This removes the interest from Maki’s durable self-model. It does not delete any project or artifact.")
         }
     }
 }
@@ -943,15 +944,10 @@ struct MakiArtifactView: View {
     }
 
     private func saveCopy(_ text: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = ref?.artifact ?? "maki-artifact.txt"
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
-            actions.notify("Saved a copy")
-        } catch {
-            actions.notify("Could not save that copy")
+        actions.controller.saveTextCopy(
+            defaultName: ref?.artifact ?? "maki-artifact.txt", text: text
+        ) { saved in
+            actions.notify(saved ? "Saved a copy" : "Copy was not saved")
         }
     }
 }

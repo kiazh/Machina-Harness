@@ -85,6 +85,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var glanceHideWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
     private var menuOpen = false
+    private var modalWindowOpen = false
     private var suppressHover = false
     private var previousApp: NSRunningApplication?
     private var lastInsideIsland: Bool?
@@ -345,6 +346,41 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         )
     }
 
+    /// A local file panel belongs to the notch workflow. It must sit above the
+    /// always-on-top island and must not collapse the shell when it closes.
+    func saveTextCopy(
+        defaultName: String, text: String, completion: @escaping (Bool) -> Void
+    ) {
+        guard !modalWindowOpen else { return }
+        let savePanel = NSSavePanel()
+        savePanel.nameFieldStringValue = defaultName
+        savePanel.canCreateDirectories = true
+        savePanel.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        modalWindowOpen = true
+        cancelCollapse()
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        savePanel.begin { [weak self] response in
+            var saved = false
+            if response == .OK, let url = savePanel.url {
+                do {
+                    try text.write(to: url, atomically: true, encoding: .utf8)
+                    saved = true
+                } catch {
+                    saved = false
+                }
+            }
+            Task { @MainActor in
+                guard let self else { return }
+                self.modalWindowOpen = false
+                self.scheduleHoverEvaluation()
+                if self.desiredExpanded {
+                    self.activate()
+                }
+                completion(saved)
+            }
+        }
+    }
+
     func activate() {
         guard desiredExpanded else { return }
         debugLog("activate active=\(NSApp.isActive) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
@@ -372,7 +408,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     }
 
     private var canAutoCollapse: Bool {
-        guard !menuOpen else { return false }
+        guard !menuOpen, !modalWindowOpen else { return false }
         guard !panel.isKeyWindow else { return false }
         guard !model.composerFocused else { return false }
         guard model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -655,7 +691,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     /// pointer-on-camera guard keeps a click that is still being aimed at the
     /// notch from collapsing the shell it just opened.
     private var shouldCollapseOnFocusLoss: Bool {
-        guard desiredExpanded, !menuOpen, pendingCameraPressEvent == nil else { return false }
+        guard desiredExpanded, !menuOpen, !modalWindowOpen, pendingCameraPressEvent == nil else { return false }
         guard Date().timeIntervalSinceReferenceDate > suppressActivationCollapseUntil else { return false }
         if let screen, metrics.cameraRect(in: screen).contains(NSEvent.mouseLocation) { return false }
         return true

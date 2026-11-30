@@ -70,6 +70,10 @@ struct NotchView: View {
         .onChange(of: model.metrics) { _, _ in
             updateShellWidth()
         }
+        .onChange(of: model.focusComposerTick) { _, _ in
+            guard model.expanded else { return }
+            focusComposer(after: 0.16)
+        }
         .onChange(of: model.showTalkTick) { _, _ in
             guard model.expanded else { return }
             go(.chat)
@@ -332,83 +336,102 @@ struct NotchView: View {
     private var viewport: some View {
         GeometryReader { viewport in
             ScrollViewReader { proxy in
-                ScrollView {
-                    Color.clear.frame(height: 0).id("maki-page-top")
-                    Group {
-                        switch page {
-                        case .home:
-                            MakiHomeView(model: model, actions: actions)
-                        case .chat:
-                            MakiChatView(model: model, actions: actions)
-                        case .world:
-                            MakiWorldView(model: model, actions: actions)
-                        case .work:
-                            MakiWorkView(model: model, actions: actions)
-                        case .task:
-                            MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
-                        case .live:
-                            MakiLiveView(model: model, actions: actions, goalID: selectedGoalID)
-                        case .project:
-                            MakiProjectView(model: model, actions: actions, projectID: selectedProjectID)
-                        case .interests:
-                            MakiInterestsView(model: model, actions: actions)
-                        case .interestDetail:
-                            MakiInterestView(model: model, actions: actions, topic: selectedInterest)
-                        case .journal:
-                            MakiJournalView(model: model, actions: actions)
-                        case .journalDetail:
-                            MakiJournalEntryView(model: model, actions: actions, index: selectedJournal)
-                        case .selfDetail:
-                            MakiSelfView(model: model, actions: actions)
-                        case .memories:
-                            MakiMemoriesView(model: model, actions: actions)
-                        case .memoryDetail:
-                            MakiMemoryView(model: model, actions: actions, key: selectedMemory)
-                        case .settings:
-                            MakiSettingsView(model: model, actions: actions)
-                        case .approval:
-                            MakiApprovalView(model: model, actions: actions, requestID: selectedApprovalID)
-                        case .inspector:
-                            MakiInspectorView(model: model, actions: actions)
-                        case .projects:
-                            MakiProjectsView(model: model, actions: actions)
-                        case .collections:
-                            MakiCollectionsView(model: model, actions: actions)
-                        case .collectionDetail:
-                            MakiCollectionView(model: model, actions: actions, itemID: selectedCollection)
-                        case .workspace:
-                            MakiWorkspaceView(model: model, actions: actions)
-                        case .artifact:
-                            MakiArtifactView(model: model, actions: actions, ref: selectedArtifact)
-                        case .permissions:
-                            MakiPermissionsView(model: model, actions: actions)
+                ZStack {
+                    ScrollView {
+                        Color.clear.frame(height: 0).id("maki-page-top")
+                        Group {
+                            switch page {
+                            case .home:
+                                MakiHomeView(model: model, actions: actions)
+                            case .chat:
+                                MakiChatView(model: model, actions: actions)
+                            case .world:
+                                MakiWorldView(model: model, actions: actions)
+                            case .work:
+                                MakiWorkView(model: model, actions: actions)
+                            case .task:
+                                MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
+                            case .live:
+                                MakiLiveView(model: model, actions: actions, goalID: selectedGoalID)
+                            case .project:
+                                MakiProjectView(model: model, actions: actions, projectID: selectedProjectID)
+                            case .interests:
+                                MakiInterestsView(model: model, actions: actions)
+                            case .interestDetail:
+                                MakiInterestView(model: model, actions: actions, topic: selectedInterest)
+                            case .journal:
+                                MakiJournalView(model: model, actions: actions)
+                            case .journalDetail:
+                                MakiJournalEntryView(model: model, actions: actions, index: selectedJournal)
+                            case .selfDetail:
+                                MakiSelfView(model: model, actions: actions)
+                            case .memories:
+                                MakiMemoriesView(model: model, actions: actions)
+                            case .memoryDetail:
+                                MakiMemoryView(model: model, actions: actions, key: selectedMemory)
+                            case .settings:
+                                MakiSettingsView(model: model, actions: actions)
+                            case .approval:
+                                MakiApprovalView(model: model, actions: actions, requestID: selectedApprovalID)
+                            case .inspector:
+                                MakiInspectorView(model: model, actions: actions)
+                            case .projects:
+                                MakiProjectsView(model: model, actions: actions)
+                            case .collections:
+                                MakiCollectionsView(model: model, actions: actions)
+                            case .collectionDetail:
+                                MakiCollectionView(model: model, actions: actions, itemID: selectedCollection)
+                            case .workspace:
+                                MakiWorkspaceView(model: model, actions: actions)
+                            case .artifact:
+                                MakiArtifactView(model: model, actions: actions, ref: selectedArtifact)
+                            case .permissions:
+                                MakiPermissionsView(model: model, actions: actions)
+                            }
+                        }
+                        .id(page)
+                        .padding(.horizontal, 23)
+                        .padding(.top, 8)
+                        .padding(.bottom, 16)
+                        .offset(x: pageOffset)
+                        .opacity(pageOpacity)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .coordinateSpace(name: "maki-viewport")
+                    .onPreferenceChange(MakiChatBottomOffsetKey.self) { bottom in
+                        let threshold = page == .chat ? viewport.size.height + 180 : viewport.size.height + 24
+                        chatAtBottom = bottom <= threshold
+                    }
+                    .onChange(of: page) { _, newPage in
+                        if newPage == .chat {
+                            chatAtBottom = true
+                            DispatchQueue.main.async {
+                                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                            }
+                        } else {
+                            proxy.scrollTo("maki-page-top", anchor: .top)
+                            chatAtBottom = true
                         }
                     }
-                    .id(page)
-                    .padding(.horizontal, 23)
-                    .padding(.top, 8)
-                    .padding(.bottom, 16)
-                    .offset(x: pageOffset)
-                    .opacity(pageOpacity)
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .coordinateSpace(name: "maki-viewport")
-                .onPreferenceChange(MakiChatBottomOffsetKey.self) { bottom in
-                    chatAtBottom = bottom <= viewport.size.height + 24
-                }
-                .onChange(of: page) { _, _ in
-                    proxy.scrollTo("maki-page-top", anchor: .top)
-                    chatAtBottom = true
-                }
-                .onChange(of: model.messages.count) { _, _ in
-                    pinChatIfNeeded(proxy)
-                }
-                .onChange(of: model.busy) { _, _ in
-                    pinChatIfNeeded(proxy)
-                }
-                .onChange(of: model.waitingToSend) { _, _ in
-                    pinChatIfNeeded(proxy)
+                    .onChange(of: model.messages.count) { _, _ in
+                        pinChatIfNeeded(proxy)
+                    }
+                    .onChange(of: model.busy) { _, _ in
+                        pinChatIfNeeded(proxy)
+                    }
+                    .onChange(of: model.waitingToSend) { _, _ in
+                        pinChatIfNeeded(proxy)
+                    }
+
+                    if let confirmation = model.confirmation {
+                        MakiConfirmationCard(
+                            confirmation: confirmation,
+                            cancel: { model.dismissConfirmation() },
+                            confirm: { model.confirmPendingAction() }
+                        )
+                        .zIndex(2)
+                    }
                 }
             }
         }
@@ -416,10 +439,16 @@ struct NotchView: View {
 
     /// New messages only follow the viewport when the operator was already at
     /// the bottom. Reading old history never gets yanked forward by a reply.
+    /// A send always follows: the operator just chose to send, and layout may
+    /// not have reported the new bottom offset yet.
     private func pinChatIfNeeded(_ proxy: ScrollViewProxy) {
-        guard page == .chat, chatAtBottom else { return }
-        withAnimation(reduced ? nil : IslandMotion.fast) {
-            proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+        guard page == .chat else { return }
+        let sentByOperator = model.messages.last?.fromUser == true
+        guard sentByOperator || chatAtBottom else { return }
+        DispatchQueue.main.async {
+            withAnimation(reduced ? nil : IslandMotion.fast) {
+                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+            }
         }
     }
 
@@ -693,6 +722,7 @@ struct NotchView: View {
     }
 
     private func go(_ target: MakiPage) {
+        if target != page { model.dismissConfirmation() }
         guard target != page else {
             // Only an explicit Talk action takes focus. Home, glance, page
             // changes and hover never steal the keyboard from the operator.
@@ -706,6 +736,7 @@ struct NotchView: View {
     }
 
     private func back() {
+        model.dismissConfirmation()
         let previous = trail.popLast() ?? .home
         transition(to: previous, direction: -1)
         updateShellWidth()
@@ -743,6 +774,10 @@ struct NotchView: View {
     }
 
     private func handleEscape() {
+        if model.confirmation != nil {
+            model.dismissConfirmation()
+            return
+        }
         if model.glanceVisible {
             model.hideGlance()
             return

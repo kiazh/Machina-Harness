@@ -75,3 +75,27 @@ async def test_goal_clear_rpc_requires_explicit_confirmation(
     assert await feature.resident_goal_clear(_Gateway(), {"confirm": True}) == {"cleared": 4}
     assert calls == [True]
     assert features.METHODS["resident.goal.clear"] is feature.resident_goal_clear
+
+
+@pytest.mark.asyncio
+async def test_clear_goals_counts_rows_in_disposable_database(
+    disposable_postgres, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A DELETE without RETURNING reports None through asyncpg, so the count
+    must come from an explicit CTE. This is the real database path the UI uses."""
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    await disposable_postgres.execute(
+        """
+        INSERT INTO resident_goals (title, detail, status) VALUES
+            ('qa done', '', 'done'),
+            ('qa cancelled', '', 'cancelled'),
+            ('qa active', '', 'active')
+        """
+    )
+
+    assert await store.clear_goals() == 2
+    statuses = await disposable_postgres.fetch(
+        "SELECT status, count(*) AS count FROM resident_goals GROUP BY status"
+    )
+    counts = {row["status"]: row["count"] for row in statuses}
+    assert counts == {"active": 1}

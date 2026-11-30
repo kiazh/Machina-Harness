@@ -104,3 +104,55 @@ enum MakiEmpty {
             .padding(.vertical, 6)
     }
 }
+
+/// In-surface confirmation card. It deliberately never leaves the notch
+/// window: system alerts from this always-on-top nonactivating panel could
+/// open behind it, and dismissing one could hand focus back to the previous
+/// app and collapse the shell mid-decision.
+struct MakiConfirmationCard: View {
+    let confirmation: NotchConfirmation
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.62)
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 9) {
+                Text(confirmation.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MakiPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(confirmation.message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xBDBDBD))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button("Cancel", action: cancel)
+                        .buttonStyle(MakiButtonStyle())
+                    Button(confirmation.confirmLabel, action: confirm)
+                        .buttonStyle(MakiButtonStyle(
+                            kind: confirmation.destructive ? .danger : .primary
+                        ))
+                }
+                .padding(.top, 4)
+            }
+            .padding(16)
+            .frame(maxWidth: 400, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color(hex: 0x141414))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Color(hex: 0x414141), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+            .padding(.horizontal, 24)
+        }
+        .transition(.opacity)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+}

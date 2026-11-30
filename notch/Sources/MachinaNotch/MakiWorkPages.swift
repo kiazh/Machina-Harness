@@ -87,7 +87,6 @@ struct MakiWorkView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     @State private var filter: Filter = .all
-    @State private var confirmingClearHistory = false
 
     enum Filter: String, CaseIterable {
         case all, active, finished
@@ -276,20 +275,23 @@ struct MakiWorkView: View {
                 .foregroundStyle(MakiPalette.dim)
                 .padding(.top, 8)
         }
-        .alert("Clear finished work?", isPresented: $confirmingClearHistory) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear \(finishedGoals.count) finished", role: .destructive) {
-                guard !finishedGoals.isEmpty else { return }
-                model.clearFinishedGoals()
-            }
-        } message: {
-            Text("This removes finished task records from Work. Active tasks are kept.")
+    }
+
+    private func confirmClearHistory() {
+        guard !finishedGoals.isEmpty else { return }
+        let count = finishedGoals.count
+        model.askConfirmation(
+            title: "Clear finished work?",
+            message: "This removes \(count) finished task record\(count == 1 ? "" : "s") from Work. Active tasks are kept.",
+            confirmLabel: "Clear \(count) finished"
+        ) {
+            model.clearFinishedGoals()
         }
     }
 
     private var clearHistoryButton: some View {
         MakiHover { hovering in
-            Button { confirmingClearHistory = true } label: {
+            Button { confirmClearHistory() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "trash")
                         .font(.system(size: 11, weight: .medium))
@@ -429,15 +431,17 @@ struct MakiTaskView: View {
                                     WorkerTranscriptButton(sessionID: session)
                                 }
                             }
-                            if let response = goal.worker_response, !response.isEmpty {
+                            if hasWorkerText(goal), let response = goal.worker_response {
                                 Text(verbatim: response)
                                     .font(.system(size: 12))
                                     .foregroundStyle(Color(hex: 0xBDBDBD))
                                     .lineLimit(8)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                            } else if ["running", "queued", "pending", "waiting_approval"].contains(goal.worker_status ?? "") {
+                                MakiEmpty.line("The worker is still running. No result has been reported yet.")
                             } else {
-                                MakiEmpty.line("No worker result has been saved yet.")
+                                MakiEmpty.line("This attempt ended without a written result.")
                             }
                             Text("Machina records this work as a text result and a worker session. No separate file artifact is attached to this task.")
                                 .font(.system(size: 11))
@@ -468,10 +472,16 @@ struct MakiTaskView: View {
         return goal.attemptLabel ?? "In progress."
     }
 
+    private func hasWorkerText(_ goal: ResidentGoal) -> Bool {
+        let text = (goal.worker_response ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        return !["cancelled", "interrupted", "error", "failed"].contains(text.lowercased())
+    }
+
     private func resultLabel(_ goal: ResidentGoal) -> String {
         switch goal.worker_status {
         case "complete": return "Final worker result"
-        case "running", "queued", "pending", "waiting_approval": return "Partial worker result"
+        case "running", "queued", "pending", "waiting_approval": return "Worker in progress"
         case "interrupted", "cancelled", "error": return "Last saved worker result"
         default: return "Saved worker result"
         }

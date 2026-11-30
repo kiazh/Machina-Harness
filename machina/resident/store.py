@@ -1338,7 +1338,12 @@ async def clear_goals(statuses: Iterable[str] = TERMINAL_GOAL_STATUSES) -> int:
     if not normalized or any(status not in TERMINAL_GOAL_STATUSES for status in normalized):
         raise ResidentError("goal statuses must be done|cancelled")
     cleared = await db.fetchval(
-        "DELETE FROM resident_goals WHERE status = ANY($1::text[])",
+        """
+        WITH removed AS (
+            DELETE FROM resident_goals WHERE status = ANY($1::text[]) RETURNING 1
+        )
+        SELECT count(*) FROM removed
+        """,
         list(normalized),
     )
     return int(cleared or 0)
