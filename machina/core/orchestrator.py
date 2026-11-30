@@ -782,8 +782,7 @@ class Orchestrator:
                     "profile details and verification. Keep work in that account. "
                     "Use the shell only for steps that need it. If an external submission "
                     "has an uncertain result, inspect its receipt and the service history before "
-                    "attempting a new submission."
-                    + RESIDENT_BROWSER_FALLBACK
+                    "attempting a new submission." + RESIDENT_BROWSER_FALLBACK
                 )
             if desktop_worker:
                 child_task += (

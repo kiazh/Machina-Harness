@@ -329,7 +329,7 @@ flowchart TD
 ```
 
 - Extraction asks the provider for preference, decision, fact, event, and transient candidates, then scores and deduplicates them (cosine threshold and normalized-content dedup). A partial write keeps the checkpoint retryable.
-- Retrieval combines dense similarity, keyword search, recency/importance, persona boosts, and graph expansion, then reranks under a budget. Omitted entries are counted rather than silently dropped.
+- Retrieval combines dense similarity and keyword search with graph expansion, persona boosts, and reranking under a budget; recency and importance are tiebreakers, not overrides of relevance. Omitted entries are counted rather than silently dropped.
 - Forgetting, correction, and quarantine are separate operations. Extraction can be wrong; retrieve with care and inspect provenance.
 - RSI records a bounded episode from actual tool outcomes, terminal status, tokens, iterations, and skills. It adjusts strategy and capability weights in a small range and keeps revisions; it does not rewrite model weights, executable code, permissions, or raw turn text. Human feedback can replace the automatic proxy.
 - `rsi_enabled`, `memory_enabled`, and `personality_growth_enabled` must all be on for RSI. Revisions are reversible and capped.
@@ -357,9 +357,9 @@ flowchart TB
   EDITOR --> LSP
   LSP --> PROBLEMS
   CHANGES --> REVIEW[Rules or read-only model review]
-  REVIEW -->|Fix in Chat| ENGINE
-  COMMANDS --> ENGINE
-  STATUS --> ENGINE
+  REVIEW -->|Fix in Chat| GATEWAY
+  COMMANDS --> GATEWAY
+  STATUS --> GATEWAY
   SHELL --> GATEWAY
   EDITOR --> GATEWAY
   LSP --> GATEWAY
