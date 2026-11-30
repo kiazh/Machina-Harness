@@ -422,7 +422,12 @@ async def test_parallel_review_budget_counts_escaped_wire_bytes_and_rejects_only
     waiting = await snapshot_until(
         workflow,
         operation,
-        lambda value: len(store._mem.approvals) == 2 and len(value.get("approvals", [])) == 1,
+        lambda value: (
+            len(store._mem.approvals) == 2
+            and len(value.get("approvals", [])) == 1
+            and sorted(record["status"] for record in store._mem.approvals.values())
+            == ["cancelled", "pending"]
+        ),
     )
     assert len(waiting.get("approvals", [])) == 1
     assert (
