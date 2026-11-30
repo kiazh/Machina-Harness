@@ -72,6 +72,11 @@ __all__ = [
 logger = logging.getLogger(__name__)
 CLAIM_RENEW_INTERVAL_SECONDS = 30.0
 CANCEL_JOIN_TIMEOUT_SECONDS = 0.1
+# A worker completion report waits for the coordinator's current turn, then
+# makes a few attempts if another turn claims the session first.
+WORKER_REPORT_WAIT_SECONDS = 60.0
+WORKER_REPORT_RETRIES = 3
+WORKER_REPORT_RETRY_SECONDS = 2.0
 # W5: bound session.resume history like the REST session endpoint
 # (machina/api/routes/sessions.py reads context chunks with limit=200).
 # RF4-W5: session.resume must not serialize an unbounded transcript, but the
@@ -441,6 +446,65 @@ class Gateway:
     def turn_running(self, session_id: uuid.UUID) -> bool:
         task = self._turns.get(str(session_id))
         return (task is not None and not task.done()) or self.operations.session_running(session_id)
+
+    async def _report_worker_complete(
+        self,
+        parent_session_id: uuid.UUID,
+        child_session_id: uuid.UUID,
+        task: str,
+        status: str,
+        response: str,
+    ) -> None:
+        """Report one finished resident worker back into Talk.
+
+        The coordinator may still be replying to the original request, so the
+        report waits (bounded) for that turn to end. A busy session that never
+        frees, or a submission rejected again, is logged and dropped; the
+        durable result remains in Work.
+        """
+        from machina.resident.runtime import is_coordinator
+        from machina.resident.worker_updates import worker_completion_prompt
+
+        if not self.db_ready or parent_session_id == child_session_id:
+            return
+        try:
+            if not await is_coordinator(parent_session_id):
+                return
+            if await session_manager.get_fresh(parent_session_id) is None:
+                return
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + WORKER_REPORT_WAIT_SECONDS
+            while self.turn_running(parent_session_id):
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    logger.info(
+                        "worker completion report skipped: resident session %s stayed busy",
+                        parent_session_id,
+                    )
+                    return
+                await asyncio.sleep(min(1.0, remaining))
+            text = worker_completion_prompt(child_session_id, task, status, response)
+            for attempt in range(WORKER_REPORT_RETRIES):
+                try:
+                    await self._prompt_submit(
+                        {"sessionId": str(parent_session_id), "text": text},
+                        resident_receipt=True,
+                    )
+                    return
+                except RpcError as error:
+                    if error.code == TURN_IN_PROGRESS and attempt + 1 < WORKER_REPORT_RETRIES:
+                        await asyncio.sleep(WORKER_REPORT_RETRY_SECONDS)
+                        continue
+                    logger.warning(
+                        "worker completion report dropped for %s (%s): %s",
+                        parent_session_id,
+                        error.code,
+                        error.message,
+                    )
+                    return
+        except Exception as error:
+            # Reporting must never surface into the worker's cleanup path.
+            logger.warning("worker completion report failed for %s: %s", parent_session_id, error)
 
     def _cancel_starting_turn(self, session_id: str) -> bool:
         turn_id = self._starting_turns.get(session_id)

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:transparent; }
+  body { width:1200px; height:1190px;
+    font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  .board { position:relative; width:1200px; height:1190px;
+    background:#0A0A0A; border:1px solid #2A2A2A; border-radius:24px;
+    overflow:hidden; color:#F4F3EF; padding:42px 48px 34px; }
+  .head { display:flex; justify-content:space-between; align-items:flex-end;
+    border-bottom:1px solid #2A2A2A; padding-bottom:17px; }
+  .index { font-family:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size:14px; letter-spacing:0.20em; color:#8A8A86; }
+  .title { margin-top:9px; font-size:34px; line-height:1.1; font-weight:600;
+    letter-spacing:-0.022em; color:#F4F3EF; }
+  .meta { font-family:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size:12px; letter-spacing:0.14em; color:#6E6E6A; text-align:right;
+    padding-bottom:4px; white-space:nowrap; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:24px 26px; margin-top:24px; }
+  .strip, .full { grid-column:1 / -1; }
+  .strip-stage { display:flex; justify-content:center; }
+  .compact-frame { width:528px; height:64px; border-radius:10px; }
+  .compact-frame img { width:528px; height:64px; display:block; }
+  .cell { margin:0; }
+  .cell-head { display:flex; justify-content:space-between; align-items:baseline;
+    padding:0 2px 8px; font-family:ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    font-size:18px; letter-spacing:0.14em; color:#B9B7B1; }
+  .cell-index { color:#4A4A47; font-size:12px; letter-spacing:0.10em; }
+  .frame { border:1px solid #2A2A2A; border-radius:14px; overflow:hidden;
+    background:#000000; }
+  .frame img { display:block; width:100%; height:100%; }
+</style></head>
+<body><div class="board">
+  <div class="head">
+    <div><div class="index">02 / MAKI</div>
+    <div class="title">Work, world, approval</div></div>
+    <div class="meta">REAL CAPTURES · macOS NOTCH</div>
+  </div>
+  <div class="grid">
+    <div class="strip">
+      <div class="cell-head"><span class="cell-label">APPROVALS / PENDING 0</span><span class="cell-index"></span></div>
+      <div class="strip-stage"><div class="frame compact-frame"><img src="file:///Users/shadow/machina/docs/assets/captures-final/approvals.png" width="528" height="64" style="object-fit:fill" alt=""></div></div>
+    </div>
+      <figure class="cell" style="width:100%;height:430px">
+        <figcaption class="cell-head">
+          <span class="cell-label">WORK</span>
+          <span class="cell-index">A</span>
+        </figcaption>
+        <div class="frame" style="height:400px">
+          <img src="file:///Users/shadow/machina/docs/assets/captures-final/work.png" style="object-fit:cover;object-position:50% 0%" alt="">
+        </div>
+      </figure>
+      <figure class="cell" style="width:100%;height:430px">
+        <figcaption class="cell-head">
+          <span class="cell-label">HIS WORLD</span>
+          <span class="cell-index">B</span>
+        </figcaption>
+        <div class="frame" style="height:400px">
+          <img src="file:///Users/shadow/machina/docs/assets/captures-final/world.png" style="object-fit:cover;object-position:50% 0%" alt="">
+        </div>
+      </figure>
+      <figure class="cell full" style="width:100%;height:570px">
+        <figcaption class="cell-head">
+          <span class="cell-label">PROJECT</span>
+          <span class="cell-index">C</span>
+        </figcaption>
+        <div class="frame" style="height:540px">
+          <img src="file:///Users/shadow/machina/docs/assets/captures-final/project.png" style="object-fit:cover;object-position:50% 0%" alt="">
+        </div>
+      </figure>
+  </div>
+</div></body></html>

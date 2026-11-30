@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="140" viewBox="0 0 1200 140" role="img" aria-labelledby="title desc">
+  <title id="title">Real captures. Real limits.</title>
+  <desc id="desc">Section header. Three framed evidence marks, one of them marked as a pending limit.</desc>
+  <rect width="1200" height="140" rx="20" fill="#0A0A0A"/>
+  <rect x="0.5" y="0.5" width="1199" height="139" rx="19.5" fill="none" stroke="#2A2A2A"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="64" y="37" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace" font-size="20" letter-spacing="3.2" fill="#8A8A86">05 — PROOF</text>
+    <text x="62" y="89" font-size="42" font-weight="600" letter-spacing="-1.2" fill="#F4F3EF">Real captures. Real limits.</text>
+    <text x="64" y="120" font-size="21" fill="#8A8A86">Captures, evidence, and the limits that apply.</text>
+  </g>
+  <g fill="none" stroke="#2A2A2A" stroke-width="1">
+    <path d="M820 70 H 866"/>
+    <rect x="866" y="34" width="78" height="72" rx="8"/>
+    <rect x="958" y="34" width="78" height="72" rx="8"/>
+    <rect x="1050" y="34" width="78" height="72" rx="8"/>
+    <path d="M884 70 l 8 8 18 -22" stroke="#8A8A86" stroke-width="1.4"/>
+    <path d="M980 54 h 34 M980 66 h 24 M980 78 h 34" stroke="#4A4A47"/>
+    <path d="M1072 54 h 34 M1072 66 h 16" stroke="#4A4A47"/>
+    <path d="M1072 84 h 34" stroke="#8A8A86"/>
+  </g>
+  <g fill="#8A8A86">
+    <circle cx="866" cy="70" r="2.5"/>
+    <circle cx="1128" cy="34" r="2.5"/>
+  </g>
+</svg>

@@ -976,6 +976,24 @@ class Orchestrator:
                 # returned result.
                 final_content = _redacted(final_content)
             await self._record_end(message_id, status=status, response=final_content, tokens=tokens)
+            # A resident worker's result must reach Talk after the coordinator
+            # already replied. Schedule (never await) a bounded report; the
+            # durable row above is the fallback when no reporter is live.
+            if (
+                resident_route is not None
+                and parent_session_id is not None
+                and status in {"complete", "error"}
+                and not task.lstrip().startswith("Commitment:")
+            ):
+                from machina.resident.worker_updates import notify_worker_complete
+
+                notify_worker_complete(
+                    parent_session_id,
+                    child.id,
+                    task,
+                    status,
+                    final_content,
+                )
             if status == "waiting_approval":
                 # Paused: the worker cannot proceed without a decision. Blocker on the board.
                 pause_detail = "; ".join(

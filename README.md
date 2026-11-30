@@ -3,7 +3,7 @@
 **A self-hosted agent harness where PostgreSQL owns the work and the model sees a bounded projection of it.**
 
 <p align="center">
-  <img src="docs/assets/maki-compact-eyes.png" width="520" alt="Maki, the Machina resident, in its compact glance state">
+  <img src="docs/assets/readme/hero.png" srcset="docs/assets/readme/hero.png 1x, docs/assets/readme/hero@2x.png 2x" width="100%" alt="Machina hero: the name and the line “PostgreSQL owns the work. The model sees a bounded projection.” beside a real Maki Now capture in a native notch frame, with a thin state line branching from session to turn, context, memory and approvals, and a PostgreSQL store.">
 </p>
 
 Machina is not a chat window with tools bolted on. It is a durable state machine around a model turn: sessions, context, memory, goals, approvals, usage, and artifacts live in PostgreSQL, and every conversational surface drives the same turn engine. The model is the stateless part of the loop.
@@ -31,6 +31,12 @@ machina doctor
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
 
+<p align="center">
+  <a href="docs/assets/readme/machina-trailer.mp4"><img src="docs/assets/readme/trailer.gif" width="760" alt="Animated Machina trailer loop: the title and a real Maki Now capture reveal in a notch frame."></a>
+</p>
+
+**Watch the 45-second trailer** — real captures + motion graphics. [MP4](docs/assets/readme/machina-trailer.mp4) · [static poster](docs/assets/readme/trailer-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
+
 ## Contents
 
 - [Why this is different](#why-this-is-different)
@@ -41,6 +47,10 @@ Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [T
 - [Feature matrix and evidence](#feature-matrix-and-evidence)
 - [Safety and limits](#safety-and-limits)
 - [Go deeper](#go-deeper)
+
+<p align="center">
+  <img src="docs/assets/readme/section-why.svg" width="100%" alt="Where the work lives. Durable state, not a chat log.">
+</p>
 
 ## Why this is different
 
@@ -66,6 +76,10 @@ The difference is not a bigger prompt, and it is not a claim that other harnesse
 - **One harness, not a pile of tools.** Terminal, CLI, HTTP/SSE, MCP, ACP, mobile, and the notch reach the same lifecycle; they do not each reimplement the loop. See [one system](#one-system-many-surfaces).
 
 The model still makes mistakes, providers still receive what you send them, and local execution still uses your privileges. Those limits are listed [below](#safety-and-limits).
+
+<p align="center">
+  <img src="docs/assets/readme/section-loop.svg" width="100%" alt="A turn is a transaction. Claim, project, act, settle, release.">
+</p>
 
 ## How the agent works
 
@@ -293,6 +307,10 @@ flowchart TB
   MODULES --> WORLD
 ```
 
+<p align="center">
+  <img src="docs/assets/readme/section-workbench.svg" width="100%" alt="Edit, diagnose, review. Editor, LSP, Problems, diffs, status.">
+</p>
+
 ## A real workbench, not just chat
 
 The harness is not only a conversation. The terminal workspace combines an editor, language intelligence, a Problems pane, per-prompt change review, and live status for sessions, agents, shells, and tools.
@@ -334,16 +352,10 @@ flowchart TB
 | Hosting and remote | Loopback gateway, HTTP/SSE, optional TLS edge, paired mobile facade | [`machina/gateway/`](machina/gateway), [`docs/REMOTE_MOBILE.md`](docs/REMOTE_MOBILE.md) | You run the edge; no hosted SLA |
 
 <p>
-  <img src="docs/assets/harness-workspace.png" width="760" alt="Harness editor and workspace with a terminal pane">
+  <img src="docs/assets/readme/showcase-harness-1.png" width="100%" alt="Two framed harness captures: the editor and workspace with a terminal pane, and the language-server settings with Problems, definition, and references actions.">
 </p>
 
-*Harness workspace capture from `internal/docs/verification/20261102-editor-usability.png` (2026-11-02), using a synthetic fixture workspace. It shows the editor, terminal pane, agent turn, and session shell; it is not a live customer session.*
-
-<p>
-  <img src="docs/assets/harness-lsp-problems.png" width="760" alt="Harness language server view with a Problems entry point">
-</p>
-
-*Language-server view from `internal/docs/verification/20261102-lsp-navigation.png`, using the same fixture. The Problems action opens the bounded diagnostics list described above.*
+*Historical browser-UI evidence captures. The workspace is from `internal/docs/verification/20261102-editor-usability.png` (2026-11-02), using a synthetic fixture; it shows the editor, terminal pane, agent turn, and session shell, not a live customer session. The language-server view is from `20261102-lsp-navigation.png` using the same fixture; the Problems action opens the bounded diagnostics list described above.*
 
 ## OpenSpec and change review
 
@@ -375,74 +387,36 @@ Findings are stored per snapshot. **Fix in Chat** queues a normal steering messa
 CodeRabbit is **research input only**: [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted Machina integration. The built-in review pipeline reproduces the local parts that matter here — diff-scoped review runs, severity findings, handled-finding state, and a handoff back to the conversation — but not CodeRabbit's hosted service, GitHub app, or external review corpus.
 
 <p>
-  <img src="docs/assets/harness-review.png" width="760" alt="Archived terminal UI capture of a reviewed file write and diff card">
+  <img src="docs/assets/readme/showcase-harness-2.png" width="100%" alt="Two framed harness captures: an archived terminal review card with a diff, and the activity and communications view.">
 </p>
 
-*Archived terminal-UI capture of a reviewed file write and diff card, cropped from `internal/docs/archive/artifacts/tui-motion.gif`. The request is demo data (`demo-7f2a`) and the card labels its diff as an illustrative preview; it is shown for the review-card layout, not as a live customer session.*
+*The review card is an archived terminal-UI capture of a reviewed file write, cropped from `internal/docs/archive/artifacts/tui-motion.gif`. The request is demo data (`demo-7f2a`) and the card labels its diff as an illustrative preview; it is shown for the review-card layout, not as a live customer session. The activity capture is from `internal/docs/verification/20261103-harness-communications.png` (2026-11-03), using synthetic MCP traffic. It shows an interop exchange and the live “Agent working” state; the full Activity page also lists sessions, agents, shells, and tools.*
 
-<p>
-  <img src="docs/assets/harness-activity.png" width="760" alt="Harness activity and communications view">
+<p align="center">
+  <img src="docs/assets/readme/section-notch.svg" width="100%" alt="A native surface, not a browser tab. One engine behind a native macOS surface.">
 </p>
-
-*Harness communications/activity capture from `internal/docs/verification/20261103-harness-communications.png` (2026-11-03), using synthetic MCP traffic. It shows an interop exchange and the live “Agent working” state; the full Activity page also lists sessions, agents, shells, and tools.*
 
 ## What it feels like
 
 Maki is the resident surface: a native macOS notch client over the same engine. The screenshots below are real captures from the local Machina notch app.
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-compact-eyes.png" width="360" alt="Maki compact glance with eyes"><br>
-      <em>Compact glance: at rest, eyes present, one click opens the workspace.</em>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-listening.png" width="360" alt="Maki listening state"><br>
-      <em>Listening: release to send, with the live input meter.</em>
-    </td>
-  </tr>
-</table>
+<p>
+  <img src="docs/assets/readme/showcase-maki-1.png" width="100%" alt="Four framed real Maki captures: the collapsed notch bar, the at-rest glance widget, the Now page with the For you card, and a Talk conversation.">
+</p>
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-now.png" width="360" alt="Maki Now page"><br>
-      <em>Now: current state, newest discovery, and anything waiting for a decision.</em>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-talk.png" width="360" alt="Maki Talk conversation"><br>
-      <em>Talk: the same conversation as the terminal, with queued work and real replies.</em>
-    </td>
-  </tr>
-</table>
+*Compact, glance, Now, and Talk. The collapsed shell is a thin top-attached bar; glance is the at-rest widget; Now carries the For you card and the newest discovery; Talk is the same conversation as the terminal. Real captures from the installed final notch build.*
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-work.png" width="360" alt="Maki Work page"><br>
-      <em>Work: active and interrupted tasks, plus Maki's separate personal projects.</em>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-world.png" width="360" alt="Maki His world page"><br>
-      <em>His world: personal projects, the self-model, interests, and saved work.</em>
-    </td>
-  </tr>
-</table>
+<p>
+  <img src="docs/assets/readme/showcase-maki-2.png" width="100%" alt="Four framed real Maki captures: Work, His world with the self-model, the pending-approvals strip, and a project detail page.">
+</p>
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-approvals.png" width="360" alt="Maki permissions and approvals page"><br>
-      <em>Approval request: the page that holds the exact action for a decision. No request was waiting when this capture was taken.</em>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/maki-project.png" width="360" alt="Maki personal project detail"><br>
-      <em>Project detail: the saved artifact, notes, and controls for one of Maki's personal projects.</em>
-    </td>
-  </tr>
-</table>
+*Work, His world, approvals, and project detail. The approvals capture was taken with zero pending; it shows where the exact action waits when an external send needs review. His world shows the self-model and separate personal projects; project detail shows the saved artifact for one of Maki’s personal projects.*
 
-> Screenshot provenance: the Maki images are captures from `~/Desktop/MachinaNotch-Screens` and `docs/qa/evidence-2026-11-30`, cropped to the notch panel and resized for this page. The workspace/LSP/activity images are retained browser-UI evidence captures from `internal/docs/verification` (2026-11-02/03), and the review card is an archived terminal capture. The current terminal workbench implements the same layers, but no current live capture of its Changes/Status screens was available in the repository; the captions state where fixtures or demo data were used.
+> Screenshot provenance: the Maki images are captures from the installed final Machina Notch build on 2026-11-30, stored in `docs/assets/captures-final/`, captured at the panel and framed for this page. The workspace/LSP/activity images are retained browser-UI evidence captures from `internal/docs/verification` (2026-11-02/03), and the review card is an archived terminal capture. The current terminal workbench implements the same layers, but no current live capture of its Changes/Status screens was available in the repository; the captions state where fixtures or demo data were used. See [asset provenance](docs/assets/readme/PROVENANCE.md).
+
+<p align="center">
+  <img src="docs/assets/readme/section-proof.svg" width="100%" alt="Real captures. Real limits. Captures, evidence, and the limits that apply.">
+</p>
 
 ## Feature matrix and evidence
 

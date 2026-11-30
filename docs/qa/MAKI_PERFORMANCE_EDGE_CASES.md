@@ -99,7 +99,7 @@ run.
 | Huge transcript | Not run | Transcript was cleared during verification. |
 | 200 hidden worker sessions | Not run | No 200-session fixture was created. |
 | Notification while collapsed | Not run | Requires a notification-capable event during a controlled run. |
-| 1-hour soak | Not run | 4 min 20 s run + 100 toggles: RSS 60.1 MB → 57.2 MB, one process, no timer growth observed. |
+| 1-hour soak | Partial | 35 min, 36 samples: CPU **0.14% avg**, max 1.3%; RSS **40.0 → 41.8 MB (+1.8 MB)**, one process. Thread count unavailable on macOS `ps`; the 1-hour run is still pending. |
 
 ## TUI editor
 
@@ -122,5 +122,6 @@ run.
   the 8% target but p95 29.9% / max 53.2% still miss the 15%/30% target. The
   spike is Speech/mic startup, not the waveform renderer; pausing the waveform
   when silent does not remove it.
-- The 1-hour soak and multi-display/refresh-rate matrix need a longer session
-  and additional hardware.
+- The follow-up soak reached 35 minutes, not the full hour; RSS stayed flat
+  within 1.8 MB. The multi-display/refresh-rate matrix needs additional
+  hardware (only the built-in 60 Hz panel was available).

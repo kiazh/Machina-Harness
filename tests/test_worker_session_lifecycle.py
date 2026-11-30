@@ -7,6 +7,7 @@ resolves, and Maki's coordinator session is never a deletion target.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -75,11 +76,11 @@ class FakeSessions:
 
 
 class FakeAgent:
-    def __init__(self, response: SimpleNamespace | Exception) -> None:
+    def __init__(self, response: SimpleNamespace | BaseException) -> None:
         self.response = response
 
     async def run(self, _session_id, _task, **_kwargs):
-        if isinstance(self.response, Exception):
+        if isinstance(self.response, BaseException):
             raise self.response
         return self.response
 
@@ -97,9 +98,10 @@ def _completed(content: str = "Found the answer") -> SimpleNamespace:
 def _install_fakes(
     monkeypatch: pytest.MonkeyPatch,
     store: FakeSessions,
-    response: SimpleNamespace | Exception,
+    response: SimpleNamespace | BaseException,
     *,
     resident_route: tuple[str, str | None] | None = None,
+    ownership_lost: bool = False,
 ) -> dict:
     from machina.core import orchestrator as module
     from machina.core import session_mode, turns
@@ -133,6 +135,8 @@ def _install_fakes(
             import asyncio
 
             self.ownership_lost = asyncio.Event()
+            if ownership_lost:
+                self.ownership_lost.set()
 
         def start_renewal(self, **_kwargs):
             return None
@@ -183,11 +187,22 @@ def _install_fakes(
     monkeypatch.setattr(orchestrator, "_record_status", no_op)
     monkeypatch.setattr(orchestrator, "_record_end", record_end)
     monkeypatch.setattr(orchestrator, "_settle_child_tokens", settle)
+    monkeypatch.setattr(orchestrator, "_charged_child_tokens", settle)
     return {"orchestrator": orchestrator, "calls": calls}
 
 
 async def _async_value(value):
     return value
+
+
+def _capture_notifications(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    notifications: list[tuple] = []
+
+    def notify(*args):
+        notifications.append(args)
+
+    monkeypatch.setattr("machina.resident.worker_updates.notify_worker_complete", notify)
+    return notifications
 
 
 @pytest.mark.asyncio
@@ -227,6 +242,139 @@ async def test_completed_resident_worker_is_deleted_not_archived(monkeypatch):
     assert store.deleted == [child_id]
     assert store.archived == [], "resident workers are no longer archived"
     assert resident.id in store.sessions, "Maki's coordinator session is never deleted"
+
+
+@pytest.mark.asyncio
+async def test_resident_completion_notifies_talk(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    fakes = _install_fakes(
+        monkeypatch, store, _completed("Resident result"), resident_route=("kiro", "claude")
+    )
+
+    await fakes["orchestrator"].delegate(
+        "researcher", "Summarize findings", parent_session_id=resident.id
+    )
+
+    child_id = store.created[0].id
+    assert notified == [
+        (resident.id, child_id, "Summarize findings", "complete", "Resident result")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_resident_error_notifies_talk(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    failure = SimpleNamespace(
+        content="provider failed",
+        tokens_used=1,
+        iterations=1,
+        needs_approval=[],
+        outcome="failed",
+    )
+    fakes = _install_fakes(monkeypatch, store, failure, resident_route=("kiro", "claude"))
+
+    result = await fakes["orchestrator"].delegate(
+        "researcher", "Summarize findings", parent_session_id=resident.id
+    )
+
+    assert result.status == "error"
+    assert notified == [
+        (resident.id, store.created[0].id, "Summarize findings", "error", "provider failed")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_resident_waiting_approval_does_not_notify(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    paused = SimpleNamespace(
+        content="Need approval",
+        tokens_used=2,
+        iterations=1,
+        needs_approval=[{"kind": "approval", "reason": "send email"}],
+        outcome="completed",
+    )
+    fakes = _install_fakes(monkeypatch, store, paused, resident_route=("kiro", "claude"))
+
+    result = await fakes["orchestrator"].delegate(
+        "researcher", "Draft the message", parent_session_id=resident.id
+    )
+
+    assert result.status == "waiting_approval"
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_non_resident_completion_does_not_notify(monkeypatch):
+    parent = Session(id=uuid.uuid4(), title="User chat")
+    store = FakeSessions(parent)
+    notified = _capture_notifications(monkeypatch)
+    fakes = _install_fakes(monkeypatch, store, _completed())
+
+    await fakes["orchestrator"].delegate(
+        "researcher", "Check one source", parent_session_id=parent.id
+    )
+
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_commitment_completion_does_not_notify(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
+
+    await fakes["orchestrator"].delegate(
+        "harness", "Commitment: check the queue", parent_session_id=resident.id
+    )
+
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_resident_worker_does_not_notify(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    fakes = _install_fakes(
+        monkeypatch,
+        store,
+        asyncio.CancelledError(),
+        resident_route=("kiro", "claude"),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await fakes["orchestrator"].delegate(
+            "researcher", "Summarize findings", parent_session_id=resident.id
+        )
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_interrupted_resident_worker_does_not_notify(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    notified = _capture_notifications(monkeypatch)
+    fakes = _install_fakes(
+        monkeypatch,
+        store,
+        asyncio.CancelledError(),
+        resident_route=("kiro", "claude"),
+        ownership_lost=True,
+    )
+
+    result = await fakes["orchestrator"].delegate(
+        "researcher", "Summarize findings", parent_session_id=resident.id
+    )
+
+    assert result.status == "interrupted"
+    assert notified == []
 
 
 @pytest.mark.asyncio
