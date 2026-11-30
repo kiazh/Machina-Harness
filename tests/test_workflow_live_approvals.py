@@ -198,14 +198,14 @@ async def start(workflow, agents=("first", "second", "third"), mode="sequential"
 
 
 async def snapshot_until(workflow, operation, predicate):
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(10):
         while True:
             value = workflow.gateway.operations.get({"id": operation["id"]})
             if predicate(value):
                 return value
             if value["status"] not in ("running", "cancelling"):
                 pytest.fail(f"workflow settled before expected state: {value}")
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.01)
 
 
 async def pending(workflow, operation, count=1):

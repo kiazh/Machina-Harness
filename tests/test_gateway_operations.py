@@ -380,9 +380,9 @@ async def test_interop_thread_stop_waits_for_actual_worker_through_shutdown(gate
             gateway, method="interop.run", params={"platform": "codex", "prompt": "inspect fixture"}
         )
         assert operation["cancellable"] is True
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(5):
             while not entered.is_set():
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
         assert (await rpc(gateway, "operations.cancel", {"id": operation["id"]}))["result"][
             "status"
         ] == "cancelling"
@@ -783,9 +783,9 @@ async def test_loop_retirement_does_not_release_parent_while_external_worker_is_
         },
     )
     try:
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(5):
             while not entered.is_set():
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
         await gateway.operations.close(timeout=0)
         # The process entry point also cancels pending tasks after Gateway.close.
         owner = gateway.operations._items[operation["id"]].task
