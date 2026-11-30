@@ -91,9 +91,12 @@ class ContextPreparer:
                 # dynamic surface still starts at the core set, so the desktop
                 # schemas must be preloaded explicitly or the worker loops on
                 # tool_load instead of acting.
-                from machina.tools.base import registry
-
-                available = set(allowed) if allowed else set(registry._tools)
+                defs = getattr(self.host, "_tool_defs", None)
+                available = (
+                    set(allowed)
+                    if allowed
+                    else ({definition.name for definition in defs()} if callable(defs) else set())
+                )
                 mark_tools_loaded(list(TOOL_NAMES), available)
         return True
 

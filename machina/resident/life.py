@@ -16,6 +16,7 @@ from typing import Any
 from machina import fsops
 from machina.core.config import config
 from machina.db.connection import db
+from machina.memory.redaction import redact_diagnostic
 from machina.observability.instrumentation import log_event
 from machina.resident import initiative, presence, self_model, store
 
@@ -1382,8 +1383,6 @@ async def cycle(
         outcome = "interrupted"
         return True
     except Exception as error:
-        from machina.memory.redaction import redact_diagnostic
-
         failure_detail = redact_diagnostic(error).strip()[:200]
         log_event(
             "resident.life.cycle_failed",

@@ -30,7 +30,17 @@ def test_desktop_tools_preload_only_in_an_owned_desktop_worker():
 
 def test_desktop_tools_preload_when_the_worker_has_every_tool():
     """allowed_tools=None means the whole registry; still preload desktop."""
-    prep = ContextPreparer(SimpleNamespace(dynamic_tools=True, delegated=True, allowed_tools=None))
+    prep = ContextPreparer(
+        SimpleNamespace(
+            dynamic_tools=True,
+            delegated=True,
+            allowed_tools=None,
+            _tool_defs=lambda: [
+                SimpleNamespace(name="resident_desktop_run"),
+                SimpleNamespace(name="resident_desktop_press"),
+            ],
+        )
+    )
     token = desktop.worker_turn.set((uuid.uuid4(), "fixture-claim"))
     try:
         prep._reset_dynamic_tool_state_if_needed()
