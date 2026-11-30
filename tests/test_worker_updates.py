@@ -104,6 +104,9 @@ def test_completion_prompt_is_bounded_and_has_the_report_contract() -> None:
         uuid.uuid4(), "task " * 2_000, "complete", "result " * 2_000
     )
     assert len(text) <= 6_000
+    assert text.startswith(worker_updates.INTERNAL_WORKER_REPORT_MARKER)
+    assert "task task task" in text
+    assert "result result result" in text
     assert "Report the final result to the operator in Talk now" in text
     assert "Do not re-delegate, do not use tools, and do not ask whether to continue" in text
     assert "If the result names an evidence gap or blocker, state it plainly" in text

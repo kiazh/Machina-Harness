@@ -64,6 +64,7 @@ async def test_reporter_builds_a_bounded_talk_prompt(monkeypatch, coordinator):
     prompt = params["text"]
     assert params["sessionId"]
     assert len(prompt) <= 6_000
+    assert prompt.startswith("[internal:worker-report] Worker ")
     assert "Report the final result to the operator in Talk now" in prompt
     assert "Do not re-delegate, do not use tools, and do not ask whether to continue" in prompt
     assert "Status: complete" in prompt

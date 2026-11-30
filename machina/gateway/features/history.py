@@ -21,7 +21,12 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from machina.core.transcript import TranscriptProjector, decode_payload, truncate_utf8
+from machina.core.transcript import (
+    TranscriptProjector,
+    decode_payload,
+    is_internal_worker_report,
+    truncate_utf8,
+)
 from machina.db.lazy import LazyDb
 from machina.gateway.errors import INVALID_PARAMS, RpcError
 from machina.gateway.features._common import _int, _uuid
@@ -187,14 +192,17 @@ def _entry(row: Any) -> tuple[dict[str, Any], str, bool]:
                 "[Message too large to display]" if row["oversized"] else "[Message unavailable]"
             )
     content = _PROJECTOR.redacted(content)
+    internal = is_internal_worker_report(kind, content)
     content, capped = truncate_utf8(content, MAX_CONTENT_BYTES)
     truncated = truncated or capped
     entry: dict[str, Any] = {
         "id": str(row["id"]),
-        "role": turn.role,
+        "role": "system" if internal else turn.role,
         "content": content,
         "createdAt": row["created_at"].isoformat() if row["created_at"] else None,
     }
+    if internal:
+        entry["internal"] = True
     if tool is not None:
         entry["tool"] = _PROJECTOR.redacted(tool)[:256]
     if kind == "assistant_message":

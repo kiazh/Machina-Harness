@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from machina.core.models import ContextChunk
 
 __all__ = [
+    "INTERNAL_WORKER_REPORT_MARKER",
     "INTERRUPTED_SUFFIX",
     "ROLE_BY_CHUNK_TYPE",
     "ToolDetail",
@@ -38,9 +39,15 @@ __all__ = [
     "TranscriptProjector",
     "TranscriptTurn",
     "decode_payload",
+    "is_internal_worker_report",
     "role_for",
     "truncate_utf8",
 ]
+
+#: System-authored prompt that carries a worker's result back to the resident
+#: coordinator. It stays in the model context but is projected as a system
+#: transcript entry, never as an operator message.
+INTERNAL_WORKER_REPORT_MARKER = "[internal:worker-report]"
 
 ROLE_BY_CHUNK_TYPE: dict[str, str] = {
     "user_message": "user",
@@ -55,6 +62,11 @@ INTERRUPTED_SUFFIX = "\n[Interrupted reply]"
 def role_for(chunk_type: str) -> str:
     """Map one stored chunk type to its public transcript role."""
     return ROLE_BY_CHUNK_TYPE[chunk_type]
+
+
+def is_internal_worker_report(chunk_type: str, content: str) -> bool:
+    """True for the system-authored worker report prompt, not operator text."""
+    return chunk_type == "user_message" and content.startswith(INTERNAL_WORKER_REPORT_MARKER)
 
 
 def decode_payload(raw: Any) -> dict[str, Any] | None:

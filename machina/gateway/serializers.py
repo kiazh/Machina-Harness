@@ -7,7 +7,7 @@ from typing import Any
 
 from machina.core.models import ContextChunk, Session
 from machina.core.provider.aliases import canonical_provider
-from machina.core.transcript import TranscriptProjector
+from machina.core.transcript import TranscriptProjector, is_internal_worker_report
 
 
 def json_safe_payload(value: Any) -> Any:
@@ -69,10 +69,14 @@ def history_from_chunks(chunks: list[ContextChunk]) -> list[dict[str, Any]]:
         turn = projector.chunk(chunk)
         if turn is None:
             continue
+        content = turn.render_content()
+        internal = is_internal_worker_report(chunk.chunk_type, content)
         entry: dict[str, Any] = {
-            "role": turn.role,
-            "content": turn.render_content(),
+            "role": "system" if internal else turn.role,
+            "content": content,
         }
+        if internal:
+            entry["internal"] = True
         if turn.tool is not None:
             entry["tool"] = turn.tool.name
         history.append(entry)

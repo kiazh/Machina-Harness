@@ -19,9 +19,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import TypeAlias
 
+from machina.core.transcript import INTERNAL_WORKER_REPORT_MARKER
 from machina.observability.diagnostics import record_failure
 
 __all__ = [
+    "INTERNAL_WORKER_REPORT_MARKER",
     "WorkerReporter",
     "notify_worker_complete",
     "register_worker_reporter",
@@ -78,7 +80,8 @@ def worker_completion_prompt(
     bounded_task = _bounded(task, 1_200) or "(assignment text unavailable)"
     bounded_response = _bounded(response, 4_300) or "(no result text recorded)"
     return (
-        f"Worker {child_session_id} finished assignment {bounded_task}. The result is below. "
+        f"{INTERNAL_WORKER_REPORT_MARKER} Worker {child_session_id} finished assignment "
+        f"{bounded_task}. The result is below. "
         "Report the final result to the operator in Talk now, with the evidence, links, and "
         "caveats. Do not re-delegate, do not use tools, and do not ask whether to continue. "
         "If the result names an evidence gap or blocker, state it plainly.\n\n"

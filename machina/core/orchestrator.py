@@ -992,7 +992,7 @@ class Orchestrator:
                     child.id,
                     task,
                     status,
-                    final_content,
+                    _redacted(final_content),
                 )
             if status == "waiting_approval":
                 # Paused: the worker cannot proceed without a decision. Blocker on the board.

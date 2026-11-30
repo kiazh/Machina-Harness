@@ -8,7 +8,11 @@ import pytest
 
 from machina import services
 from machina.core.models import ContextChunk, Session
-from machina.core.transcript import INTERRUPTED_SUFFIX, truncate_utf8
+from machina.core.transcript import (
+    INTERNAL_WORKER_REPORT_MARKER,
+    INTERRUPTED_SUFFIX,
+    truncate_utf8,
+)
 from machina.gateway.features.history import _entry
 from machina.gateway.serializers import history_from_chunks
 
@@ -276,6 +280,39 @@ def test_history_caps_oversized_content_on_a_utf8_byte_boundary():
     text, capped = truncate_utf8("😀" * 3, 5)
     assert text == "😀"
     assert capped is True
+
+
+def test_worker_report_prompt_is_projected_as_a_system_entry() -> None:
+    prompt = (
+        f"{INTERNAL_WORKER_REPORT_MARKER} Worker 123 finished assignment fetch the JSON. "
+        "The result is below. Report the final result to the operator in Talk now."
+    )
+    entry, search, complete = _entry(history_row(1, "user_message", {"content": prompt}))
+    assert entry["role"] == "system"
+    assert entry["internal"] is True
+    assert entry["content"] == prompt
+    assert search.startswith("[internal:worker-report]")
+    assert complete is True
+
+    wire = history_from_chunks([chunk(1, "user_message", {"content": prompt})])
+    assert wire == [
+        {
+            "role": "system",
+            "content": prompt,
+            "internal": True,
+        }
+    ]
+
+
+def test_normal_user_message_with_similar_words_is_not_hidden() -> None:
+    text = "Worker 123 finished assignment fetch the JSON. Report the final result to me."
+    entry, _search, _complete = _entry(history_row(1, "user_message", {"content": text}))
+    assert entry["role"] == "user"
+    assert "internal" not in entry
+    assert entry["content"] == text
+
+    wire = history_from_chunks([chunk(1, "user_message", {"content": text})])
+    assert wire == [{"role": "user", "content": text}]
 
 
 def test_serializer_and_history_share_role_content_and_tool_projection():
