@@ -554,7 +554,7 @@ async def search_documents(
 
 registry.declare_effects(
     {
-        "index_document": ("fs.read",),
+        "index_document": ("fs.read", "rag.write"),
         "search_documents": ("rag.read",),
     }
 )

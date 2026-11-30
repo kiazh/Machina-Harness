@@ -9,6 +9,7 @@ TUI `/host` command never needs platform-specific code.
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import platform
@@ -882,21 +883,47 @@ if ! command -v tmux >/dev/null 2>&1; then
   echo "tmux is required inside WSL. Run: sudo {apt_refresh} && sudo apt-get install -y tmux" >&2
   exit 1
 fi
+TTYD_VERSION="1.7.7"
 if [ ! -x "$HOME/.local/bin/ttyd" ]; then
   case "$(uname -m)" in
-    x86_64|amd64) TTYD_ARCH=ttyd.x86_64 ;;
-    aarch64|arm64) TTYD_ARCH=ttyd.aarch64 ;;
+    x86_64|amd64) TTYD_ARCH=ttyd.x86_64; TTYD_SHA256="8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55" ;;
+    aarch64|arm64) TTYD_ARCH=ttyd.aarch64; TTYD_SHA256="b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165" ;;
     *) echo "Unsupported architecture for ttyd: $(uname -m)" >&2; exit 1 ;;
   esac
-  curl -fsSL -o "$HOME/.local/bin/ttyd" "https://github.com/tsl0922/ttyd/releases/download/1.7.7/$TTYD_ARCH"
+  TTYD_TMP="$HOME/.local/bin/.ttyd.partial"
+  rm -f "$TTYD_TMP"
+  if ! curl -fsSL -o "$TTYD_TMP" "https://github.com/tsl0922/ttyd/releases/download/${{TTYD_VERSION}}/${{TTYD_ARCH}}"; then
+    rm -f "$TTYD_TMP"
+    echo "Failed to download ttyd ${{TTYD_VERSION}}." >&2
+    exit 1
+  fi
+  if [ "$(sha256sum "$TTYD_TMP" | awk '{{print $1}}')" != "$TTYD_SHA256" ]; then
+    rm -f "$TTYD_TMP"
+    echo "ttyd ${{TTYD_VERSION}} failed SHA-256 verification; refusing to install." >&2
+    exit 1
+  fi
+  mv "$TTYD_TMP" "$HOME/.local/bin/ttyd"
   chmod +x "$HOME/.local/bin/ttyd"
 fi
 if [ ! -x "$HOME/.machina-host/venv/bin/machina" ]; then
   UV="$HOME/.local/bin/uv"
   if [ ! -x "$UV" ]; then
     if command -v uv >/dev/null 2>&1; then UV="$(command -v uv)"; else
-      curl -LsSf https://astral.sh/uv/install.sh | sh
-      UV="$HOME/.local/bin/uv"
+      if [ "${{MACHINA_HOST_SETUP_ALLOW_UNPINNED_DOWNLOADS:-0}}" = "1" ]; then
+        UV_INSTALLER="$HOME/.machina-host/uv-installer.sh"
+        rm -f "$UV_INSTALLER"
+        if ! curl -fsSL -o "$UV_INSTALLER" "https://astral.sh/uv/install.sh"; then
+          rm -f "$UV_INSTALLER"
+          echo "Failed to download the uv installer." >&2
+          exit 1
+        fi
+        sh "$UV_INSTALLER"
+        rm -f "$UV_INSTALLER"
+        UV="$HOME/.local/bin/uv"
+      else
+        echo "uv is required but not installed. Install uv manually, or set MACHINA_HOST_SETUP_ALLOW_UNPINNED_DOWNLOADS=1 to use the unverified upstream installer." >&2
+        exit 1
+      fi
     fi
   fi
   "$UV" venv "$HOME/.machina-host/venv" --python 3.12
@@ -1047,13 +1074,43 @@ def _capture(command: list[str], timeout: float) -> tuple[int, str]:
         return process.returncode or -1, output or ""
 
 
-def _download(url: str, destination: Path, *, timeout: float = 120.0) -> None:
+def _download(
+    url: str,
+    destination: Path,
+    *,
+    timeout: float = 120.0,
+    expected_sha256: str | None = None,
+) -> None:
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.netloc:
         raise HostSetupError("host setup downloads require an HTTPS URL")
-    request = urllib.request.Request(url, headers={"User-Agent": "Machina-Host-Setup"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - HTTPS-only check above
-        destination.write_bytes(response.read())
+    temporary = destination.with_name(destination.name + ".partial")
+    try:
+        temporary.unlink(missing_ok=True)
+        request = urllib.request.Request(url, headers={"User-Agent": "Machina-Host-Setup"})
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - HTTPS-only check above
+            temporary.write_bytes(response.read())
+        if expected_sha256:
+            import hashlib
+
+            actual = hashlib.sha256(temporary.read_bytes()).hexdigest()
+            if not hmac.compare_digest(actual, expected_sha256.lower()):
+                raise HostSetupError(
+                    f"downloaded {url} failed SHA-256 verification "
+                    f"(expected {expected_sha256}, got {actual})"
+                )
+        temporary.replace(destination)
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _is_windows_admin() -> bool:

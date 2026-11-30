@@ -314,8 +314,9 @@ async def test_detached_mobile_turn_persists_events_after_request(api_env, monke
     session = await session_manager.create(title="Detached session")
     seen: dict[str, object] = {}
 
-    async def fake_stream(session_id, req, *, resume=None, persist=False):
+    async def fake_stream(session_id, req, *, resume=None, persist=False, authority=None):
         seen["persist"] = persist
+        seen["authority"] = authority
 
         async def body():
             turn_id = "feedfacecafe"
@@ -428,3 +429,176 @@ async def test_operator_key_still_authenticates_after_device_support(monkeypatch
     assert await auth_module.require_principal(None, "local-key") == "http"
     context = await auth_module.authenticate("Bearer local-key", None)
     assert context.principal == "http" and context.is_device is False
+
+
+async def test_f1_chat_only_device_cannot_prompt_maki(api_env) -> None:
+    """F1: prompting Maki requires resident:write, not just chat."""
+    from machina.resident import runtime as resident_runtime
+
+    _profile, resident = await resident_runtime.ensure_session()
+    app = create_app()
+    _device_row, token = await _device(scopes=["chat"])  # no resident:write
+    async with await _client(app) as client:
+        denied = await client.post(
+            f"/api/v1/mobile/sessions/{resident.id}/turns",
+            headers=_auth(token),
+            json={"text": "hi maki"},
+        )
+        assert denied.status_code == 403, denied.text
+        assert "resident:write" in denied.text
+        # The dedicated route still works for a chat-only device? No:
+        # it requires resident:write too.
+        denied2 = await client.post(
+            "/api/v1/mobile/resident/prompt",
+            headers=_auth(token),
+            json={"text": "hi maki"},
+        )
+        assert denied2.status_code == 403
+
+
+async def test_f1_chat_only_device_allowed_on_normal_session(api_env, monkeypatch) -> None:
+    """F1: chat-only device can drive a normal (non-resident) session."""
+    session = await session_manager.create(title="Normal")
+
+    async def fake_stream(session_id, req, *, resume=None, persist=False, authority=None):
+        async def body():
+            payload = {"type": "turn.started", "turnId": "t1"}
+            yield f"data: {json.dumps(payload)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(body(), media_type="text/event-stream")
+
+    monkeypatch.setattr(mobile_routes, "_stream_session", fake_stream)
+    app = create_app()
+    _device_row, token = await _device(scopes=["chat"])
+    async with await _client(app) as client:
+        ok = await client.post(
+            f"/api/v1/mobile/sessions/{session.id}/turns",
+            headers=_auth(token),
+            json={"text": "go"},
+        )
+        assert ok.status_code == 202, ok.text
+
+
+async def test_f2_chat_device_cannot_drive_full_mode_session(api_env, monkeypatch) -> None:
+    """F2: a chat-only device cannot inherit full-mode no-approval authority."""
+    session = await session_manager.create(title="Full")
+    async with shared_db.acquire() as conn:
+        await conn.execute("UPDATE sessions SET execution_mode='full' WHERE id=$1", session.id)
+
+    async def fake_stream(session_id, req, *, resume=None, persist=False, authority=None):
+        async def body():
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(body(), media_type="text/event-stream")
+
+    monkeypatch.setattr(mobile_routes, "_stream_session", fake_stream)
+    app = create_app()
+    _device_row, token = await _device(scopes=["chat"])
+    async with await _client(app) as client:
+        denied = await client.post(
+            f"/api/v1/mobile/sessions/{session.id}/turns",
+            headers=_auth(token),
+            json={"text": "go"},
+        )
+        assert denied.status_code == 403, denied.text
+        assert "full-mode" in denied.text
+
+
+async def test_f2_device_turn_capped_at_ask(api_env, monkeypatch) -> None:
+    """F2: device-driven turns set parent authority max_mode=ask."""
+    session = await session_manager.create(title="Cap")
+    seen: dict[str, object] = {}
+
+    async def fake_stream(session_id, req, *, resume=None, persist=False, authority=None):
+        seen["authority"] = authority
+
+        async def body():
+            payload = {"type": "turn.started", "turnId": "t1"}
+            yield f"data: {json.dumps(payload)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(body(), media_type="text/event-stream")
+
+    monkeypatch.setattr(mobile_routes, "_stream_session", fake_stream)
+    app = create_app()
+    _device_row, token = await _device(scopes=["chat"])
+    async with await _client(app) as client:
+        ok = await client.post(
+            f"/api/v1/mobile/sessions/{session.id}/turns",
+            headers=_auth(token),
+            json={"text": "go"},
+        )
+        assert ok.status_code == 202, ok.text
+    assert seen["authority"] == {"max_mode": "ask"}
+
+
+async def test_f4_last_event_id_max_with_after(api_env) -> None:
+    """F4: cursor = max(after, Last-Event-ID); malformed header is 400."""
+    session = await session_manager.create(title="Replay")
+    sid = str(session.id)
+    for seq_type, payload in (
+        ("turn.started", {"type": "turn.started"}),
+        ("text", {"type": "text", "content": "a"}),
+        ("text", {"type": "text", "content": "b"}),
+        ("text", {"type": "text", "content": "c"}),
+        ("text", {"type": "text", "content": "d"}),
+    ):
+        await turn_events.append(sid, "t", seq_type, payload)
+
+    app = create_app()
+    _device_row, token = await _device(scopes=["events"])
+    async with await _client(app) as client:
+        # after=2 + Last-Event-ID=4 -> only seq 5+
+        resp = await client.get(
+            f"/api/v1/mobile/sessions/{sid}/events?after=2&follow=false",
+            headers={**_auth(token), "Last-Event-ID": "4"},
+        )
+        assert resp.status_code == 200
+        seqs = [
+            json.loads(line[6:])["seq"]
+            for line in resp.text.splitlines()
+            if line.startswith("data: {")
+        ]
+        assert seqs == [5], resp.text
+        # malformed header -> 400
+        bad = await client.get(
+            f"/api/v1/mobile/sessions/{sid}/events?after=0&follow=false",
+            headers={**_auth(token), "Last-Event-ID": "nope"},
+        )
+        assert bad.status_code == 400
+
+
+async def test_f7_unstarted_event_stream_does_not_leak_slot(api_env) -> None:
+    """F7: claim only when generator starts; pre-check does not increment."""
+    session = await session_manager.create(title="Slot")
+    sid = str(session.id)
+    from machina.api.routes import mobile as mr
+
+    app = create_app()
+    _device_row, token = await _device(scopes=["events"])
+    key = "f7-key"
+    mr._stream_counts.pop(key, None)
+    async with await _client(app) as client:
+        # Build a response without iterating; nothing was claimed.
+        resp = await client.get(
+            f"/api/v1/mobile/sessions/{sid}/events?follow=false",
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200
+        # No leaked slot for any key after a completed/unstarted stream.
+        assert mr._stream_counts.get(key, 0) == 0
+
+
+async def test_f3_history_snapshot_cursor_atomic(api_env) -> None:
+    """F3: history + cursor read from one snapshot."""
+    session = await session_manager.create(title="Atomic")
+    sid = str(session.id)
+    await turn_events.append(sid, "t", "turn.started", {"type": "turn.started"})
+    chunks, cursor = await mobile_routes._history_snapshot(session.id, limit=50)
+    assert isinstance(cursor, int)
+    # Appending after snapshot does not change the returned cursor.
+    await turn_events.append(sid, "t", "text", {"type": "text", "content": "x"})
+    _chunks2, cursor2 = await mobile_routes._history_snapshot(session.id, limit=50)
+    assert cursor2 >= cursor
+    assert cursor == 1

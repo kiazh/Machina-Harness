@@ -135,7 +135,7 @@ async def test_timeout_terminates_the_process_and_session(fake_opencli, monkeypa
     monkeypatch.setenv("OPENCLI_TEST_PID", str(fake_opencli["pid"]))
 
     with pytest.raises(ToolError, match="timed out"):
-        await opencli("browser", "state", session="research", timeout=1)
+        await opencli("browser", "state", session="research", timeout=5)
 
     pid = int(fake_opencli["pid"].read_text(encoding="utf-8"))
     for _ in range(40):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -161,13 +162,27 @@ async def harness_delegate(
                 separators=(",", ":"),
             )
     started = time.perf_counter()
-    result = await asyncio.to_thread(
-        interop.run_task,
-        requested,
-        run_text,
-        timeout=float(seconds),
-        cwd=cwd,
+    cancel_event = threading.Event()
+    run_task_future = asyncio.ensure_future(
+        asyncio.to_thread(
+            interop.run_task,
+            requested,
+            run_text,
+            timeout=float(seconds),
+            cwd=cwd,
+            cancel_event=cancel_event,
+        )
     )
+    try:
+        run_result = await run_task_future
+    except asyncio.CancelledError:
+        # The tool wrapper's 30 s deadline must stop the external process, not
+        # merely detach the thread and let it keep editing the workspace.
+        cancel_event.set()
+        from machina.core.background_tasks import await_joined_bounded
+
+        await await_joined_bounded(run_task_future, timeout=5.0, label="harness_delegate")
+        raise
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     from machina.core.provider import audit_log
 
@@ -175,19 +190,19 @@ async def harness_delegate(
         "harness_delegate",
         platform=requested,
         routed=routed,
-        ok=bool(result.ok),
-        exit_code=result.exit_code,
+        ok=bool(run_result.ok),
+        exit_code=run_result.exit_code,
         elapsed_ms=round(elapsed_ms, 1),
         timeout_s=seconds,
     )
     payload = {
-        "platform": result.platform,
-        "command": result.command,
-        "exit_code": result.exit_code,
-        "ok": result.ok,
-        "stdout": result.stdout,
-        "stderr": result.stderr,
-        "unsupported_reason": result.unsupported_reason,
+        "platform": run_result.platform,
+        "command": run_result.command,
+        "exit_code": run_result.exit_code,
+        "ok": run_result.ok,
+        "stdout": run_result.stdout,
+        "stderr": run_result.stderr,
+        "unsupported_reason": run_result.unsupported_reason,
         "routed": routed,
         "selected_intent": run_text if routed else None,
         "route": route_payload,

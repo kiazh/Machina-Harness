@@ -2,8 +2,8 @@
 
 The loop owns when to call; this module owns how: one transient retry (never
 after a delta, never for 429), a reservation around each attempt, and
-exactly-once settlement. Keeping it separate makes the retry contract
-testable without constructing an agent.
+exactly-once settlement (post-response ledger failures are recorded, not fatal).
+Keeping it separate makes the retry contract testable without an agent.
 """
 
 from __future__ import annotations
@@ -95,8 +95,7 @@ class LLMCaller:
         """Call ``provider.stream_complete`` with the same retry contract.
 
         A retry is only allowed before the first delta reaches the caller;
-        replaying after a delta would duplicate text and could repeat a tool
-        call.
+        replaying after a delta would duplicate text or repeat a tool call.
         """
         self._log_sections(messages, tools)
         messages = await usage_store.prepare_stream(self, session_id, messages, tools)
@@ -118,6 +117,7 @@ class LLMCaller:
                     cleanup=lambda: self.finish(
                         reservation, usage, failed=not completed, model=actual_model
                     ),
+                    label="llm_calls.stream",
                 ) as events:
                     async for event in events:
                         emitted = True
@@ -187,8 +187,8 @@ class LLMCaller:
         *,
         failed: bool = False,
         model: str | None = None,
-    ) -> None:
-        await finish_usage(reservation, usage, failed=failed, model=model)
+    ) -> bool:
+        return await finish_usage(reservation, usage, failed=failed, model=model)
 
     @staticmethod
     def _log_sections(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:

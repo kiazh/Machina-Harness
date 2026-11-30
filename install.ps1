@@ -116,6 +116,21 @@ function Get-EnvValue($Path, $Key) {
     return $null
 }
 
+function Protect-EnvFile($Path) {
+    # Restrict the .env (which holds secrets) to the current user plus the
+    # service accounts that legitimately need it. Remove inherited broad
+    # access (Users/Everyone) that migrated profiles often carry.
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        & icacls $Path /inheritance:r 2>$null | Out-Null
+        & icacls $Path /grant:r "$($env:USERNAME):(F)" 2>$null | Out-Null
+        & icacls $Path /grant:r "SYSTEM:(F)" 2>$null | Out-Null
+        & icacls $Path /grant:r "Administrators:(F)" 2>$null | Out-Null
+    } catch {
+        Write-Warn "Could not restrict ACL on $Path : $($_.Exception.Message)"
+    }
+}
+
 function Set-EnvValue($Path, $Key, $Value) {
     $lines = if (Test-Path $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
     $pattern = "^\s*$([regex]::Escape($Key))\s*="
@@ -125,6 +140,7 @@ function Set-EnvValue($Path, $Key, $Value) {
     }
     if (-not $found) { $updated = @($updated) + "$Key=$Value" }
     $updated | Set-Content -LiteralPath $Path -Encoding utf8
+    Protect-EnvFile $Path
 }
 
 function New-HexSecret([int]$Bytes = 32) {
@@ -446,6 +462,7 @@ if (-not $oauth -or $oauth -eq "replace-with-a-base64-32-byte-key") {
     Write-Step "Generated MACHINA_OAUTH_MASTER_KEY"
 }
 if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABASE_URL" $DefaultDb }
+Protect-EnvFile $envFile
 $env:MACHINA_ENV_FILE = $envFile
 
 $databaseReady = $null

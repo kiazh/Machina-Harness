@@ -221,7 +221,9 @@ DEFAULTS: dict[str, Any] = {
     "provider": "openrouter",
     # Legacy storage/config compatibility only; runtime uses model context capacity.
     "context_budget": 8000,
-    "turn_timeout": 0,
+    # Backstop deadline for one turn's compute time (approval waits excluded in
+    # the gateway). Zero still disables it explicitly for an operator.
+    "turn_timeout": 3600,
     "agent_id": "harness",
     "temperature": 0.7,
     # Modern reasoning models can spend a full small completion budget on
@@ -833,7 +835,7 @@ class Config:
     model: str = "openrouter/free"
     provider: str = "openrouter"
     context_budget: int = 8000
-    turn_timeout: int = 0
+    turn_timeout: int = 3600
     agent_id: str = "harness"
     temperature: float = 0.7
     max_tokens: int = 16384

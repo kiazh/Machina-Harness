@@ -7,18 +7,17 @@ import uuid
 from typing import Any
 
 from machina.core.agent_support import tool_outcome as _tool_outcome
-from machina.core.assembler import get_token_count
-from machina.core.context import context_manager
 from machina.core.models import LLMResponse
 from machina.core.prompt import append_tool_messages
 from machina.core.tool_entries import build_tool_entry
+from machina.core.tool_result_records import await_bounded as _await_bounded
+from machina.core.tool_result_records import build_payload as _build_payload
+from machina.core.tool_result_records import redact_result as _redact_result
+from machina.core.tool_result_records import write_chunk as _write_chunk
 from machina.core.tool_views import ensure_item_artifact_view
 from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
-
-# Retained evidence is separate from short previews assembled into prompts.
-_STORED_TOOL_RESULT_CHARS = 65536
 
 __all__ = ["ToolResultRecorder"]
 
@@ -45,26 +44,16 @@ class ToolResultRecorder:
         """Build the ``tool_calls_made`` entry for one finished tool action."""
         return build_tool_entry(item)
 
-    async def record_action(
-        self,
-        item: dict[str, Any],
-        session_id: uuid.UUID,
-        pending_chunks: list[dict[str, Any]] | None,
-        tool_calls_made: list[dict[str, Any]],
-    ) -> None:
+    async def record_action(self, item, session_id, pending_chunks, tool_calls_made) -> None:
         """Durably record one finished action exactly once (F02).
 
-        Writes the ``tool_call`` context chunk, retires the action's approval
-        (claimed → completed/failed), and appends its ``tool_calls_made`` entry.
-        Called from Phase D in provider order on the normal path and from
-        ``_finalize_completed_tools`` for completed-but-unrecorded items when a
-        batch is cancelled. Provider-message assembly stays with the caller
-        (order-sensitive). Idempotent via ``item['_recorded']``.
+        Writes the chunk, retires approval, and appends the tool_calls_made
+        entry. Called from Phase D and from cancellation finalization; provider
+        message order stays with the caller. Idempotent via ``_recorded``.
         """
-        from machina.core.background_tasks import await_joined
-
-        await await_joined(
-            self.record_action_joined(item, session_id, pending_chunks, tool_calls_made)
+        await _await_bounded(
+            self.record_action_joined(item, session_id, pending_chunks, tool_calls_made),
+            label="tool_results.record_action",
         )
 
     async def ensure_artifact_view(self, item: dict[str, Any], session_id: uuid.UUID) -> str:
@@ -76,47 +65,17 @@ class ToolResultRecorder:
     async def record_action_joined(self, item, session_id, pending_chunks, tool_calls_made) -> None:
         result_str = item["result"]
         outcome = (
-            "failed" if item.get("_failed") or result_str.startswith("Error:") else "completed"
+            "failed" if item.get("_failed") or str(result_str).startswith("Error:") else "completed"
         )
         await self.retire_approval(item, outcome)
         if item.get("_recorded"):
             return
-        # MCH-010: retention/handle must exist BEFORE the payload is published.
-        # Cancellation finalization and Phase D share this single decision, so
-        # a completed oversized execution never persists a handle-less record.
+        # MCH-010: the retention decision/handle must exist before publishing.
         if item.get("_artifact_view") is None and "elapsed_ms" in item:
             await self.ensure_artifact_view(item, session_id)
-        payload = {
-            "tool": item["name"],
-            "args": item["args"],
-            "result_preview": result_str[:500],
-            "result": result_str[:_STORED_TOOL_RESULT_CHARS],
-            "result_truncated": len(result_str) > _STORED_TOOL_RESULT_CHARS,
-        }
-        # When the full result was retained as an artifact, the durable chunk
-        # points at it so later sessions/turns can recover the exact original
-        # beyond the chunk copy's 65k cap.
-        if item.get("_artifact_handle"):
-            payload["artifact_handle"] = item["_artifact_handle"]
-        if pending_chunks is not None:
-            pending_chunks.append(
-                {
-                    "id": str(uuid.uuid4()),
-                    "session_id": session_id,
-                    "agent_id": self.agent.agent_id,
-                    "chunk_type": "tool_call",
-                    "payload": payload,
-                    "token_count": get_token_count(result_str),
-                }
-            )
-        else:
-            await context_manager.add_chunk(
-                session_id=session_id,
-                agent_id=self.agent.agent_id,
-                chunk_type="tool_call",
-                payload=payload,
-                token_count=get_token_count(result_str),
-            )
+        redacted = _redact_result(item)
+        payload = _build_payload(item, redacted, original_length=len(str(result_str)))
+        await _write_chunk(self.agent, session_id, payload, redacted, pending_chunks)
         tool_calls_made.append(self.tool_entry(item))
         item["_recorded"] = True
 
@@ -135,17 +94,12 @@ class ToolResultRecorder:
             record_failure("agent._retire_tool_approval", error)
 
     async def finalize_completed(
-        self,
-        planned: list[dict[str, Any]],
-        session_id: uuid.UUID,
-        pending_chunks: list[dict[str, Any]] | None,
-        tool_calls_made: list[dict[str, Any]],
+        self, planned, session_id, pending_chunks, tool_calls_made
     ) -> None:
         """Record completed actions and retry unfinished approval retirements."""
-        from machina.core.background_tasks import await_joined
-
-        await await_joined(
-            self.finalize_completed_joined(planned, session_id, pending_chunks, tool_calls_made)
+        await _await_bounded(
+            self.finalize_completed_joined(planned, session_id, pending_chunks, tool_calls_made),
+            label="tool_results.finalize_completed",
         )
 
     async def finalize_completed_joined(

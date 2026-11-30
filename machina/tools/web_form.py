@@ -288,21 +288,58 @@ async def web_form_inspect(url: str) -> str:
     )
 
 
-def _submission_report(result: CallOutcome, confirmation: str) -> str:
-    return json.dumps(
-        {
-            "confirmed": result.ok and result.confirmed,
-            "receipt_id": result.receipt_id,
-            "replayed": result.replayed,
-            "outcome_unknown": result.outcome_unknown,
-            "confirmation": confirmation if result.ok and result.confirmed else None,
-            "message": result.text or result.error,
-        }
-    )
+class _SubmissionResult(str):
+    """Keep failure/unknown metadata through tool_batch's result conversion.
+
+    ``tool_batch`` stringifies tool results for the transcript but reads
+    ``is_error``/``outcome_unknown`` from the original object before doing so.
+    A plain dict-like JSON string would make an ambiguous POST look completed.
+    """
+
+    is_error: bool
+    outcome_unknown: bool
+
+    def __new__(cls, text: str, *, is_error: bool, outcome_unknown: bool):
+        instance = super().__new__(cls, text)
+        instance.is_error = is_error
+        instance.outcome_unknown = outcome_unknown
+        return instance
+
+
+def _submission_report(result: CallOutcome, confirmation: str) -> _SubmissionResult:
+    confirmed = result.ok and result.confirmed
+    unknown = bool(result.outcome_unknown) or (not result.ok and not confirmed)
+    payload = {
+        "confirmed": confirmed,
+        "receipt_id": result.receipt_id,
+        "replayed": result.replayed,
+        "outcome_unknown": unknown,
+        "confirmation": confirmation if confirmed else None,
+        "message": result.text or result.error,
+    }
+    text = json.dumps(payload, ensure_ascii=False)
+    return _SubmissionResult(text, is_error=not result.ok or unknown, outcome_unknown=unknown)
 
 
 @registry.register(
     description="Submit one reviewed static HTTPS form. Supply its inspected action and revision, exact verified field values, the complete line of a known service confirmation, and a stable receipt key. An uncertain result must be checked with the service before submitting again.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "Inspected public HTTPS page URL"},
+            "action": {"type": "string", "description": "Reviewed form action on the same origin"},
+            "revision": {"type": "string", "description": "Revision from web_form_inspect"},
+            "fields": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "description": "Exact verified field values",
+            },
+            "confirmation": {"type": "string", "description": "Expected confirmation line"},
+            "receipt_key": {"type": "string", "description": "Stable idempotency key"},
+        },
+        "required": ["url", "action", "revision", "fields", "confirmation", "receipt_key"],
+        "additionalProperties": False,
+    },
     effects=("net",),
 )
 async def web_form_submit(

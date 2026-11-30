@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-11-29.1"
+_RUNTIME_SCHEMA_VERSION = "2026-11-29.2"
 _RUNTIME_SCHEMA_FILES = (
     "growth_schema.sql",
     "delegation_schema.sql",
@@ -274,6 +274,14 @@ CREATE INDEX IF NOT EXISTS idx_semantic_cache_expiry
     ON semantic_cache_entries(expires_at);
 ALTER TABLE semantic_cache_entries
     ADD COLUMN IF NOT EXISTS workspace_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS authority_fingerprint TEXT NOT NULL DEFAULT '';
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS input_revision TEXT NOT NULL DEFAULT '';
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_workspace_created
+    ON semantic_cache_entries(workspace_root, created_at ASC, id);
 CREATE TABLE IF NOT EXISTS optimization_shadow_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     subsystem TEXT NOT NULL,
@@ -290,12 +298,24 @@ CREATE TABLE IF NOT EXISTS optimization_shadow_events (
     tokens_after INT NOT NULL DEFAULT 0 CHECK (tokens_after >= 0),
     similarity DOUBLE PRECISION,
     latency_ms DOUBLE PRECISION,
+    estimated_savings_usd DOUBLE PRECISION,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_optimization_shadow_created
     ON optimization_shadow_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_optimization_shadow_subsystem
     ON optimization_shadow_events(subsystem, created_at DESC);
+ALTER TABLE optimization_shadow_events
+    ADD COLUMN IF NOT EXISTS estimated_savings_usd DOUBLE PRECISION;
+"""
+
+# Audit hot-path indexes (2026-11-29). Additive/idempotent for existing DBs;
+# schema.sql/resident_schema.sql carry the same indexes for fresh installs.
+_AUDIT_HOT_INDEXES_MIGRATION = """
+CREATE INDEX IF NOT EXISTS idx_sessions_title_fts
+    ON sessions USING GIN (to_tsvector('english', COALESCE(title, '')));
+CREATE INDEX IF NOT EXISTS idx_resident_events_recent
+    ON resident_events(created_at DESC, id DESC);
 """
 
 
@@ -514,6 +534,7 @@ class Database:
             await conn.execute(_USAGE_LEDGER_MIGRATION)
             await conn.execute(_TOOL_ARTIFACTS_MIGRATION)
             await conn.execute(_OPTIMIZATION_MIGRATION)
+            await conn.execute(_AUDIT_HOT_INDEXES_MIGRATION)
             await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
 
     # Standalone growth-migration entry point; migration tests apply it, no production caller. Kept (R4-106).

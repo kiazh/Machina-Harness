@@ -19,6 +19,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
+from logging.handlers import RotatingFileHandler
 from typing import Any, Protocol
 
 from machina import __version__
@@ -91,8 +92,48 @@ _BARE_INITIALIZE_KEYS = frozenset({"protocolVersion", "token"})
 # ---------------------------------------------------------------------------
 # Gateway logging — file + console
 # ---------------------------------------------------------------------------
+def _chmod_quietly(path: str, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+#: Gateway logs may contain DEBUG/secrets-adjacent content; never let the
+#: process umask leave them world-readable. Directory 0700, files 0600,
+#: preserved across rotation/reopen.
+_GATEWAY_LOG_DIR_MODE = 0o700
+_GATEWAY_LOG_FILE_MODE = 0o600
+
+
+def _secure_log_dir(log_dir: str) -> None:
+    os.makedirs(log_dir, exist_ok=True, mode=_GATEWAY_LOG_DIR_MODE)
+    _chmod_quietly(log_dir, _GATEWAY_LOG_DIR_MODE)
+
+
+class _SecureRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler that keeps the log file 0600 across reopen/rollover."""
+
+    def _open(self):
+        stream = super()._open()
+        _chmod_quietly(self.baseFilename, _GATEWAY_LOG_FILE_MODE)
+        return stream
+
+    def doRollover(self) -> None:  # noqa: N802
+        super().doRollover()
+        # rotated backups + the freshly reopened base file
+        _chmod_quietly(self.baseFilename, _GATEWAY_LOG_FILE_MODE)
+        for i in range(1, self.backupCount + 1):
+            _chmod_quietly(f"{self.baseFilename}.{i}", _GATEWAY_LOG_FILE_MODE)
+
+
 def _setup_gateway_logging() -> None:
-    """Configure gateway logging to file and console."""
+    """Configure gateway logging to file and console.
+
+    Security: the log directory is created 0700 and the log file 0600
+    (regardless of process umask); a rotated/reopened file keeps 0600. The
+    file handler stays at DEBUG for diagnostics; it is never world-readable.
+    """
     home = os.environ.get("MACHINA_HOME", "").strip()
     if not home:
         try:
@@ -101,13 +142,19 @@ def _setup_gateway_logging() -> None:
             home = ""
     root = os.path.expanduser(home) if home else os.path.join(os.path.expanduser("~"), ".machina")
     log_dir = os.path.join(root, "logs")
-    os.makedirs(log_dir, exist_ok=True)
+    _secure_log_dir(log_dir)
     log_file = os.path.join(log_dir, "gateway.log")
 
-    # File handler — rotating
-    from logging.handlers import RotatingFileHandler
+    # File handler — rotating, restrictive permissions
+    # pre-create 0600 so the handler's first open never widens it
+    try:
+        fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, _GATEWAY_LOG_FILE_MODE)
+        os.close(fd)
+    except OSError:
+        pass
+    _chmod_quietly(log_file, _GATEWAY_LOG_FILE_MODE)
 
-    file_handler = RotatingFileHandler(
+    file_handler = _SecureRotatingFileHandler(
         log_file, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
     )
     file_handler.setFormatter(

@@ -33,6 +33,7 @@ Invariants
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -58,6 +59,8 @@ from machina.observability.diagnostics import record_failure
 
 if TYPE_CHECKING:
     from machina.core.agent import BaseReActAgent
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "AnswerResult",
@@ -242,14 +245,15 @@ async def run_model_step(
 
     if stream:
         streamed_text: list[str] = []
+        final_response = None
         try:
-            final_response = None
             async with joined_teardown(
                 stream=agent._stream_llm_with_retry(
                     messages=gate.messages,
                     tools=tool_defs,
                     session_id=state.session_id,
-                )
+                ),
+                label="react_phases.model_stream",
             ) as events:
                 async for event in events:
                     if event.type == "text":
@@ -275,17 +279,23 @@ async def run_model_step(
             result.terminal = True
             return
         except Exception as e:
-            yield _LoopTerminal(
-                await terminal_for_provider_failure(
-                    agent,
-                    state,
-                    e,
-                    audit=audit,
-                    label="LLM stream ultimately failed",
+            if final_response is None:
+                yield _LoopTerminal(
+                    await terminal_for_provider_failure(
+                        agent,
+                        state,
+                        e,
+                        audit=audit,
+                        label="LLM stream ultimately failed",
+                    )
                 )
-            )
-            result.terminal = True
-            return
+                result.terminal = True
+                return
+            # The provider already returned the answer (it may already have
+            # been streamed and billed). A teardown/accounting failure must be
+            # recorded, not converted into a provider failure.
+            logger.warning("post-response stream teardown failed; keeping answer: %s", e)
+            record_failure("agent.model_stream_teardown", e)
 
         response = final_response
     else:
@@ -357,7 +367,8 @@ async def run_tool_step(
                     state.session_id,
                     state.pending_chunks,
                     allowed_tool_names=advertised_tool_names,
-                )
+                ),
+                label="react_phases.tool_stream",
             ) as events:
                 async for event in events:
                     yield event

@@ -87,7 +87,12 @@ async def test_mcp_application_uses_the_same_receipt_and_sends_once(
     from machina.connectors.models import ConnectionState, ConnectorConfig, DiscoveredTool
     from machina.connectors.service import ConnectorService
     from machina.permissions import store as permissions
-    from machina.permissions.broker import _turn, clear_execution_context, permission_broker
+    from machina.permissions.broker import (
+        NeedsApproval,
+        _turn,
+        clear_execution_context,
+        permission_broker,
+    )
     from machina.permissions.policy import build_request
     from machina.tools import mcp
 
@@ -144,6 +149,11 @@ async def test_mcp_application_uses_the_same_receipt_and_sends_once(
             "digest": "full-mode-session",
         }
     )
+    # PA-02: an MCP external send under full session authority still requires
+    # the final human confirmation (the full fast path must not bypass it).
+    with pytest.raises(NeedsApproval):
+        await permission_broker.guard(proposal)
+    await permissions.resolve_decision(proposal.request_id, "approved", "tui")
     await permission_broker.guard(proposal)
     try:
         first = json.loads(await mcp.mcp_call(**call))
@@ -176,12 +186,17 @@ async def test_mcp_application_uses_the_same_receipt_and_sends_once(
     )
     turn = _turn.set("connector-revocation")
     try:
+        with pytest.raises(NeedsApproval):
+            await permission_broker.guard(proposal)
+        await permissions.resolve_decision(proposal.request_id, "approved", "tui")
         await permission_broker.guard(proposal)
         task = asyncio.create_task(mcp.mcp_call(**call))
         await asyncio.wait_for(pending.wait(), 2)
         await disposable_postgres.execute(
             "UPDATE permission_grants SET revoked=TRUE WHERE session_id=$1", session
         )
+        await permissions.complete_execution(proposal.request_id, "cancelled")
+        permissions.clear_grant_cache()
         wait.release()
         with pytest.raises(ConnectorToolError, match="revoked|expired"):
             await asyncio.wait_for(task, 2)

@@ -10,6 +10,7 @@ boundary plus summary atomically.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -20,6 +21,8 @@ from machina.core.prompt import (
     build_native_turn_messages,
 )
 from machina.observability.diagnostics import record_failure
+
+logger = logging.getLogger(__name__)
 
 
 async def prepare_continuity(
@@ -233,16 +236,29 @@ async def finish_usage(
     *,
     failed: bool = False,
     model: str | None = None,
-) -> None:
-    """Settle one reservation; accounting failures surface as DatabaseError.
+) -> bool:
+    """Settle one reservation; settlement failures are recorded, not raised.
+
+    Reservation failures happen before the provider call and stay fatal
+    (fail closed). Once the provider has returned, a settlement failure cannot
+    undo the response: the conservative ``reserved`` row remains charged for
+    cleanup and the failure is recorded for operators. Callers therefore get
+    their answer even when the ledger write fails.
 
     Deferred imports keep the module's leaf position (``usage`` is not
     otherwise a dependency here).
     """
-    from machina.core.exceptions import DatabaseError
+    import asyncio
+
     from machina.core.usage import usage_store
+    from machina.observability.diagnostics import record_failure
 
     try:
         await usage_store.finish(reservation, usage, failed=failed, model=model)
+    except asyncio.CancelledError:
+        raise
     except Exception as error:
-        raise DatabaseError("usage accounting unavailable") from error
+        record_failure("usage.settle", error)
+        logger.warning("usage settlement failed reservation=%s: %s", reservation, error)
+        return False
+    return True

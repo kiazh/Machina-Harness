@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from functools import partial
 
 from machina.skills import enrich, repo_install
 from machina.skills.registry import log_skill_metadata_event, skill_registry
@@ -18,6 +22,16 @@ from machina.tools.base import registry
 from machina.tools.file import _run_worker_joined
 
 logger = logging.getLogger(__name__)
+
+# Total budget for the whole post-install metadata phase. The activation
+# worker itself joins at 30 s; the remaining time covers staged-plan loading,
+# installation and registry refresh, so metadata cannot consume the full
+# activation window. Provider calls are not cancellable through the current
+# seam, so a timed-out call is reported as pending and observed to completion
+# in the background.
+_METADATA_BUDGET_SECONDS = 12.0
+_METADATA_MAX_WORKERS = 4
+_pending_metadata_futures: set[Future] = set()
 
 
 def skills_dir_for_install():
@@ -145,7 +159,9 @@ def _stage_result(plan, source, revision) -> str:
         "required": ["digest"],
         "additionalProperties": False,
     },
-    effects=("fs.write",),
+    # Installation writes files, then generates v2 catalog metadata through a
+    # provider/network seam. Both effects must appear on the approval card.
+    effects=("fs.write", "net", "delegate"),
 )
 async def repo_activate(digest: str) -> str:
     try:
@@ -161,68 +177,119 @@ async def repo_activate(digest: str) -> str:
         return "Error: activation failed (filesystem error)"
 
 
+def _observe_metadata_future(future: Future, name: str) -> None:
+    """Keep a timed-out provider call strongly referenced and observe its end."""
+    _pending_metadata_futures.discard(future)
+    if future.cancelled():
+        return
+    try:
+        ok, error_type = future.result()
+    except Exception as error:
+        logger.warning("deferred skill metadata failed for %s: %s", name, type(error).__name__)
+        return
+    if not ok:
+        logger.warning(
+            "deferred skill metadata unavailable for %s: %s",
+            name,
+            error_type or "no schema-v2 metadata produced",
+        )
+
+
+def _generate_one_metadata(skill) -> tuple[bool, str]:
+    try:
+        ok = bool(
+            enrich.ensure_skill_metadata_sync(
+                skill, agent_seam=enrich.default_agent_seam(), registry=skill_registry
+            )
+        )
+    except Exception as exc:
+        return False, type(exc).__name__
+    return ok, ""
+
+
+def _metadata_outcome(
+    name: str, *, generated: bool, usable: bool, error_type: str = "", pending: bool = False
+) -> dict:
+    if pending:
+        return {
+            "name": name,
+            "metadataGenerated": False,
+            "usable": False,
+            "metadataPending": True,
+            "metadataError": (
+                "metadata generation exceeded the "
+                f"{_METADATA_BUDGET_SECONDS:g}s activation budget; "
+                "verify with `machina skills enrich` before using this skill"
+            ),
+        }
+    return {
+        "name": name,
+        "metadataGenerated": generated,
+        "usable": usable,
+        "metadataPending": False,
+        "metadataError": None
+        if usable
+        else f"metadata generation failed ({error_type or 'no schema-v2 metadata produced'})",
+    }
+
+
 def _generate_installed_metadata(names: list[str]) -> list[dict[str, object]]:
     """One-time v2 metadata generation for freshly installed skills.
 
     Runs in the activation worker thread (no event loop), so the sync bridge
     is safe. Idempotent: a skill that already carries v2 metadata triggers no
-    provider call. Returns one structured outcome per skill; a failed
-    generation is reported to the caller and never turns the skill into a
-    normal success (it stays on disk but unusable, retryable via
-    ``machina skills enrich``).
+    provider call. Provider calls share a 12 s total deadline; a call that
+    misses it is reported as pending, never as a successful skill. The
+    background future is retained and observed because the provider seam has
+    no cancellation hook.
     """
     outcomes: list[dict[str, object]] = []
-    for name in names:
-        skill = skill_registry.get(name)
-        if skill is None:
-            log_skill_metadata_event(name, "", status="failed", error_type="SkillMissing")
-            outcomes.append(
-                {
-                    "name": name,
-                    "metadataGenerated": False,
-                    "usable": False,
-                    "metadataError": "skill was not found after installation",
-                }
+    pending: list[tuple[str, Future]] = []
+    deadline = time.monotonic() + _METADATA_BUDGET_SECONDS
+    executor = ThreadPoolExecutor(
+        max_workers=min(_METADATA_MAX_WORKERS, max(1, len(names))),
+        thread_name_prefix="repo-metadata",
+    )
+    try:
+        for name in names:
+            skill = skill_registry.get(name)
+            if skill is None:
+                log_skill_metadata_event(name, "", status="failed", error_type="SkillMissing")
+                outcomes.append(
+                    _metadata_outcome(
+                        name, generated=False, usable=False, error_type="SkillMissing"
+                    )
+                )
+                continue
+            if skill.skill_metadata is not None:
+                log_skill_metadata_event(skill.name, skill.file_path, status="present")
+                outcomes.append(_metadata_outcome(name, generated=False, usable=True))
+                continue
+            pending.append((name, executor.submit(_generate_one_metadata, skill)))
+
+        for name, future in pending:
+            try:
+                ok, error_type = future.result(timeout=max(0.0, deadline - time.monotonic()))
+            except FutureTimeout:
+                _pending_metadata_futures.add(future)
+                future.add_done_callback(partial(_observe_metadata_future, name=name))
+                log_skill_metadata_event(name, "", status="pending", error_type="MetadataTimeout")
+                outcomes.append(
+                    _metadata_outcome(name, generated=False, usable=False, pending=True)
+                )
+                continue
+            log_skill_metadata_event(
+                name,
+                "",
+                status="generated" if ok else "failed",
+                error_type="" if ok else (error_type or "SkillMetadataUnavailable"),
             )
-            continue
-        if skill.skill_metadata is not None:
-            log_skill_metadata_event(skill.name, skill.file_path, status="present")
-            outcomes.append(
-                {
-                    "name": name,
-                    "metadataGenerated": False,
-                    "usable": True,
-                    "metadataError": None,
-                }
-            )
-            continue
-        error_type = ""
-        try:
-            enrich.ensure_skill_metadata_sync(
-                skill, agent_seam=enrich.default_agent_seam(), registry=skill_registry
-            )
-        except Exception as exc:  # reported below, never silent success
-            error_type = type(exc).__name__
-            logger.warning("skill metadata generation failed for %s", name, exc_info=True)
-        usable = skill.skill_metadata is not None
-        log_skill_metadata_event(
-            skill.name,
-            skill.file_path,
-            status="generated" if usable else "failed",
-            error_type="" if usable else (error_type or "SkillMetadataUnavailable"),
-        )
-        outcomes.append(
-            {
-                "name": name,
-                "metadataGenerated": usable,
-                "usable": usable,
-                "metadataError": None
-                if usable
-                else (
-                    f"metadata generation failed ({error_type or 'no schema-v2 metadata produced'})"
-                ),
-            }
-        )
+            outcomes.append(_metadata_outcome(name, generated=ok, usable=ok, error_type=error_type))
+    finally:
+        # Running provider calls cannot be killed through the current seam;
+        # leave them strongly referenced by `_pending_metadata_futures` and
+        # let the done callback observe their eventual result.
+        executor.shutdown(wait=False, cancel_futures=True)
     return outcomes
 
 
@@ -244,7 +311,11 @@ def _activate_result(detail, staged, skills_dir) -> str:
         f"Installed {len(installed)} skill(s): {', '.join(installed)}. "
         "No repo code was executed. MCP drafts (if any) still need human /mcp review."
     ]
-    failed = [outcome for outcome in outcomes if not outcome["usable"]]
+    failed = [
+        outcome
+        for outcome in outcomes
+        if not outcome["usable"] and not outcome.get("metadataPending")
+    ]
     for outcome in outcomes:
         if outcome["usable"]:
             detail_text = (
@@ -252,12 +323,22 @@ def _activate_result(detail, staged, skills_dir) -> str:
                 if outcome["metadataGenerated"]
                 else "metadataGenerated: false; usable: true (metadata already present)"
             )
+        elif outcome.get("metadataPending"):
+            detail_text = f"metadataPending: {_one_line(outcome['metadataError'], 200)}"
         else:
             detail_text = (
                 "metadataGenerated: false; usable: false; "
                 f"metadataError: {_one_line(outcome['metadataError'], 200)}"
             )
         lines.append(f"- {_one_line(outcome['name'], 80)}: {detail_text}")
+    pending = [outcome for outcome in outcomes if outcome.get("metadataPending")]
+    if pending:
+        names = ", ".join(_one_line(outcome["name"], 80) for outcome in pending)
+        lines.append(
+            f"METADATA PENDING: {names} did not finish within the "
+            f"{_METADATA_BUDGET_SECONDS:g}s metadata budget. They are installed but unusable "
+            "until `machina skills enrich` confirms their metadata."
+        )
     if failed:
         names = ", ".join(_one_line(outcome["name"], 80) for outcome in failed)
         lines.append(

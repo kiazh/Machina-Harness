@@ -9,10 +9,9 @@ shapes, and cancellation-safe flushes are owned by the phases and the shared
 
 Invariants
 ----------
-- The phase order and the yielded event order are identical to the previous
-  single-function loop.
-- Phase generators are closed synchronously (``aclosing``) so stream teardown,
-  cleanup, and cancellation flushes keep their original timing.
+- The phase order and yielded event order match the previous single-function loop.
+- Phase generators close synchronously (``aclosing``) so teardown, cleanup, and
+  cancellation flushes keep their original timing.
 - ``evaluate_request``, ``audit_log``, and ``metrics`` stay module globals
   here and are injected into the phases, so the existing test seams that
   monkeypatch this module keep working.
@@ -76,7 +75,10 @@ async def react_loop(
     record_turn_advisory(agent, user_message)
     state = new_turn_state(session_id, user_message)
 
-    async with joined_teardown(cleanup=lambda: finish_turn(agent, state)):
+    async with joined_teardown(
+        cleanup=lambda: finish_turn(agent, state),
+        label="react_loop.finish_turn",
+    ):
         try:
             session, auto_response = await prepare_turn(
                 agent,

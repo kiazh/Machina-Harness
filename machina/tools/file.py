@@ -582,22 +582,33 @@ def _atomic_write_file(file_path: Path, content: str, *, mode: int | None = None
                 pass
 
 
-async def _run_worker_joined(operation: Callable[[], str], *, capture_result: bool = False) -> str:
+_WORKER_JOIN_TIMEOUT_SECONDS = 30.0
+
+
+async def _run_worker_joined(
+    operation: Callable[[], str], *, capture_result: bool = False, label: str = "file-worker"
+) -> str:
     """Run *operation* in a worker thread, joining it on cancellation.
 
     Cancelling the await of ``asyncio.to_thread`` stops the *await*, not the
     worker thread. A cancelled write can therefore still perform its final
     ``os.replace`` after the turn reported cancelled and released ownership,
-    clobbering an edit from a newer turn or a user (finding 4). To keep
-    execution ownership until the filesystem effects are complete, the worker
-    future is created explicitly and shielded so caller cancellation cannot
-    detach it, and cancellation is joined to the worker's completion before
-    ``CancelledError`` propagates. Each join is itself shielded, so a repeated
-    cancellation cannot orphan the running thread mid-write.
+    clobbering an edit from a newer turn or a user. The worker future is
+    created explicitly so caller cancellation cannot detach it, and the join
+    is *bounded*: a wedged filesystem worker is quarantined at the deadline
+    instead of holding the turn open forever (finding P1-09).
     """
     from machina.core.background_tasks import await_joined
 
-    return await await_joined(asyncio.to_thread(operation), capture_result=capture_result)
+    joined = await await_joined(
+        asyncio.to_thread(operation),
+        capture_result=capture_result,
+        timeout=_WORKER_JOIN_TIMEOUT_SECONDS,
+        label=label,
+    )
+    if joined is False:
+        return f"Error: {label} exceeded its join deadline; verify the result on disk"
+    return joined
 
 
 # read_file paging bounds: the byte gate applies to the selected lines (not
@@ -613,27 +624,32 @@ _EDIT_MAX_BYTES = 2_097_152
 # reading a multi-GB file to EOF for a `limit=10` page.
 _READ_TOTAL_SCAN_LINES = 1000
 _READ_TOTAL_SCAN_BYTES = 1 << 20
+# Absolute budget for lines skipped before the requested window. Without this,
+# `offset=1000000000` on a large file scans to EOF (finding P1-07).
+_READ_OFFSET_SCAN_BYTES = 1 << 20
 
 
 def _read_page(
     stream, *, offset: int, limit: int, max_bytes: int, path: str
-) -> tuple[str, int, int, bool]:
+) -> tuple[str, int, int, bool, bool]:
     """Apply offset/limit to *stream* under per-line and per-page byte caps.
 
-    Returns ``(page_text, shown_lines, total_lines, total_exact)``. Lines
-    outside the requested window are consumed piece by piece and discarded; a
-    window whose encoded size exceeds *max_bytes* is rejected (fail closed)
-    instead of returned. Counting stops ``_READ_TOTAL_SCAN_LINES`` past the
-    window or at ``_READ_TOTAL_SCAN_BYTES`` of trailing text, so ``total_exact``
-    is ``False`` for very large files (the caller then reports a lower bound
-    rather than scanning to EOF).
+    Returns ``(page_text, shown_lines, total_lines, total_exact, scan_limited)``.
+    Lines outside the requested window are consumed piece by piece and
+    discarded under an absolute byte budget; a window whose encoded size
+    exceeds *max_bytes* is rejected (fail closed) instead of returned. Counting
+    stops ``_READ_TOTAL_SCAN_LINES`` past the window or at
+    ``_READ_TOTAL_SCAN_BYTES`` of trailing text, so ``total_exact`` is ``False``
+    for very large files.
     """
     page: list[str] = []
     page_bytes = 0
     total_lines = 0
     total_exact = True
+    scan_limited = False
     scan_cap = offset + limit - 1 + _READ_TOTAL_SCAN_LINES
     scan_bytes = 0
+    discarded_bytes = 0
     while True:
         piece = stream.readline(_READ_LINE_CHUNK)
         if piece == "":
@@ -642,10 +658,16 @@ def _read_page(
         parts: list[str] | None = [] if offset <= total_lines < offset + limit else None
         size = 0
         while True:
+            encoded_size = len(piece.encode("utf-8", errors="replace"))
+            if parts is None:
+                discarded_bytes += encoded_size
+                if discarded_bytes > _READ_OFFSET_SCAN_BYTES:
+                    scan_limited = True
+                    break
             if total_lines >= offset + limit:
-                scan_bytes += len(piece.encode("utf-8", errors="replace"))
+                scan_bytes += encoded_size
                 if scan_bytes >= _READ_TOTAL_SCAN_BYTES:
-                    return "".join(page), len(page), total_lines, False
+                    return "".join(page), len(page), total_lines, False, True
             if parts is not None:
                 size += len(piece)
                 if size > max_bytes:
@@ -656,6 +678,9 @@ def _read_page(
             piece = stream.readline(_READ_LINE_CHUNK)
             if piece == "":
                 break
+        if scan_limited:
+            total_exact = False
+            break
         if parts is None:
             if total_lines >= scan_cap:
                 total_exact = False
@@ -666,7 +691,7 @@ def _read_page(
         if page_bytes > max_bytes:
             raise ValueError(f"File '{path}' exceeds max size during read")
         page.append(text)
-    return "".join(page), len(page), total_lines, total_exact
+    return "".join(page), len(page), total_lines, total_exact, scan_limited
 
 
 @registry.register(
@@ -762,7 +787,7 @@ async def read_file(
                     # closes it on every exit. Clear our copy so the error
                     # handler cannot close a reused descriptor number.
                     fd = -1
-                    page, shown, total, total_exact = _read_page(
+                    page, shown, total, total_exact, scan_limited = _read_page(
                         f, offset=offset, limit=limit, max_bytes=effective_max, path=path
                     )
             except BaseException:
@@ -773,6 +798,8 @@ async def read_file(
                         pass
                 raise
             if not page:
+                if scan_limited:
+                    return f"Error: offset exceeds the read scan budget; file has at least {total} lines"
                 return ""
             if total > offset + shown - 1:
                 next_offset = offset + shown
@@ -783,7 +810,7 @@ async def read_file(
                 )
             return page
 
-        return await asyncio.to_thread(_read)
+        return await _run_worker_joined(_read, label="read_file")
     except ToolError:
         raise
     except Exception as e:
@@ -979,19 +1006,21 @@ async def write_file(path: str, content: str) -> str:
         raise ToolError(f"{e}") from e
 
     try:
-        # Capture before the write tool changes the file. The snapshot manager
-        # ignores paths outside the active workspace and oversized files.
-        from machina.workspace.snapshots import record_before_write
-
-        record_before_write(file_path)
-    except Exception:
-        # Snapshotting must never prevent the user's write; an unavailable
-        # snapshot store is reported by `machina snapshots`, not by data loss.
-        pass
-
-    try:
 
         def _write():
+            # Capture and hash in the worker, never on the event loop: a large
+            # workspace file or slow manifest I/O must not block other sessions
+            # (finding P1-06). The snapshot manager ignores paths outside the
+            # active workspace and oversized files.
+            try:
+                from machina.workspace.snapshots import record_before_write
+
+                record_before_write(file_path)
+            except Exception:
+                # Snapshotting must never prevent the user's write; an
+                # unavailable snapshot store is reported by `machina
+                # snapshots`, not by data loss.
+                pass
             _verify_base_revision(file_path)
             inside = file_path.is_relative_to(_base_dir())
             if inside and _dir_fd_supported():
@@ -1060,7 +1089,7 @@ async def write_file(path: str, content: str) -> str:
                 message = f"{message} ({formatted})"
             return message
 
-        return await _run_worker_joined(_write, capture_result=True)
+        return await _run_worker_joined(_write, capture_result=True, label="write_file")
     except Exception as e:
         raise ToolError(f"Error writing file: {e}") from e
 
@@ -1113,14 +1142,15 @@ async def edit_file(path: str, old_text: str, new_text: str, count: int = 1) -> 
     except ValueError as e:
         raise ToolError(f"{e}") from e
 
-    try:
-        from machina.workspace.snapshots import record_before_write
-
-        record_before_write(file_path)
-    except Exception:
-        pass
-
     def _edit() -> str:
+        # Snapshot capture hashes up to 8 MiB and rewrites a manifest; keep it
+        # in the worker with the edit so cancellation owns both effects.
+        try:
+            from machina.workspace.snapshots import record_before_write
+
+            record_before_write(file_path)
+        except Exception:
+            pass
         inside = file_path.is_relative_to(_base_dir())
         fd = _open_secure_read(file_path, check_base=inside)
         try:
@@ -1182,7 +1212,7 @@ async def edit_file(path: str, old_text: str, new_text: str, count: int = 1) -> 
         return f"Edited {path} ({expected} replacement(s)).\n{diff}"
 
     try:
-        return await _run_worker_joined(_edit, capture_result=True)
+        return await _run_worker_joined(_edit, capture_result=True, label="edit_file")
     except ToolError:
         raise
     except Exception as e:

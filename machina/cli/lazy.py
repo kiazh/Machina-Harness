@@ -44,7 +44,6 @@ _SPECS: dict[str, LazySpec] = {
     "audit": LazySpec("machina.cli.audit", "audit", "Show recent sanitized audit events."),
     "mode": LazySpec("machina.cli.maintenance", "set_mode", "Show or set the execution mode."),
     "sessions": LazySpec("machina.cli.sessions", "list_sessions", "List recent sessions."),
-    "session": LazySpec("machina.cli.parity", "session_app", "Manage sessions by subcommand."),
     "sessions-search": LazySpec(
         "machina.cli.sessions", "sessions_search", "Search session titles."
     ),
@@ -94,6 +93,7 @@ _SPECS: dict[str, LazySpec] = {
     "providers": LazySpec("machina.cli.providers", "app", "Manage providers."),
     "optimization": LazySpec("machina.cli.optimization", "app", "Inspect optimization data."),
     "skills": LazySpec("machina.cli.skills", "skills_app", "Manage skills."),
+    "session": LazySpec("machina.cli.parity", "session_app", "Manage sessions by subcommand."),
     "snapshots": LazySpec("machina.cli.snapshots", "app", "Inspect and undo workspace snapshots."),
     "mcp": LazySpec("machina.cli.mcp", "app", "Manage MCP servers."),
     "plugin": LazySpec("machina.cli.plugin", "app", "Inspect opt-in Machina plugins."),

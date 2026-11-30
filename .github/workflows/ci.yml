@@ -155,7 +155,7 @@ jobs:
           PYTHON: python
         run: |
           bash .ci-devtools/bootstrap-links.sh "$MACHINA_REPO"
-          bash .ci-devtools/run-tests.sh tests/ -q -p no:cacheprovider -m "not ui_integration and not workflow_trial"
+          bash .ci-devtools/run-tests.sh tests/ -q -p no:cacheprovider --timeout=120 -m "not ui_integration and not workflow_trial"
 
       # Run after the external suite: the smoke suite shares the gateway's
       # in-process state and must not contaminate the authoritative run.
@@ -163,8 +163,38 @@ jobs:
         env:
           MACHINA_REPO: ${{ github.workspace }}
         run: >-
-          python -m pytest tests -q -p no:cacheprovider
+          python -m pytest tests -q -p no:cacheprovider --timeout=120
           --cov=machina --cov-report=term --cov-fail-under=40
+
+      - name: Run disposable PostgreSQL test suite
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          DB_NAME="machina_desktop_test_$(python -c 'import uuid; print(uuid.uuid4().hex)')"
+          export DB_NAME
+          python - <<'PY'
+          import asyncio, os, asyncpg
+          db_name = os.environ["DB_NAME"]
+          async def main():
+              conn = await asyncpg.connect("postgresql://postgres:postgres@localhost:5432/postgres")
+              try:
+                  await conn.execute(f'CREATE DATABASE "{db_name}"')
+              finally:
+                  await conn.close()
+          asyncio.run(main())
+          PY
+          export MACHINA_TEST_DATABASE_URL="postgresql://postgres:postgres@localhost:5432/$DB_NAME"
+          export MACHINA_HISTORY_SQL_TEST=1
+          python -m pytest tests -m db -q -p no:cacheprovider --timeout=120 2>&1 | tee /tmp/db-tests.txt
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          if grep -Eq '[0-9]+ skipped' /tmp/db-tests.txt; then
+            echo "DB-marked tests must not skip in the disposable PostgreSQL CI step" >&2
+            exit 1
+          fi
 
       - name: Upload distributions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -297,6 +327,22 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Check Windows installer syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'install.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | Format-List * | Out-String | Write-Host
+            throw "install.ps1 has PowerShell parse errors"
+          }
+          Write-Host "install.ps1 parsed cleanly"
       - name: Set up Python 3.11
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
@@ -317,6 +363,20 @@ jobs:
       - name: Run platform-sensitive startup and update tests
         shell: bash
         run: python -m pytest tests/test_entrypoint.py tests/test_gateway_branch.py tests/test_provider_catalog_fast.py tests/test_update.py -q -p no:cacheprovider
+
+  native-notch:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build notch native package
+        working-directory: notch
+        run: swift build -c release
+      - name: Run notch native tests
+        run: ./notch/test-native.sh
 
   docker:
     runs-on: ubuntu-latest

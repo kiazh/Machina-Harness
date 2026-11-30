@@ -489,4 +489,15 @@ async def web_verify(
     return json.dumps(_compact_report(report), ensure_ascii=False)
 
 
+# Chromium is a host process and web_verify also serves the workspace over a
+# loopback socket; declare both as effects so the broker can never treat them
+# as side-effect-free in-process work.
+registry.declare_effects(
+    {
+        "browser_verify": ("exec",),
+        "web_verify": ("exec", "net"),
+    }
+)
+
+
 __all__ = ["browser_verify", "web_verify"]

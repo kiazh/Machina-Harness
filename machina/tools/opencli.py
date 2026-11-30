@@ -20,7 +20,9 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,13 @@ _MAX_ARG_CHARS = 4000
 _MAX_STDOUT_BYTES = 192_000
 _MAX_STDERR_BYTES = 64_000
 _MAX_URL_CHARS = 2048
+_DNS_TIMEOUT_SECONDS = 2.0
+_DNS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="opencli-dns")
+# Cloud metadata addresses that are not covered by a generic private check on
+# every platform (168.63.129.16 is Azure's wire-server endpoint).
+_METADATA_IPS = frozenset({"169.254.169.254", "100.100.100.200", "fd00:ec2::254", "168.63.129.16"})
+# Seam for deterministic tests; production uses the system resolver.
+_getaddrinfo = socket.getaddrinfo
 
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SITE_NAME = re.compile(r"[a-z0-9-]{1,40}")
@@ -72,14 +81,18 @@ _BROWSER_COMMANDS: dict[str, tuple[str, int, int]] = {
     "get": ("read", 1, 2),
     "find": ("read", 1, 1),
     "extract": ("read", 0, 1),
-    "wait": ("read", 1, 2),
+    # `wait download` writes a file and `close` controls the user's tab;
+    # neither is a passive read even though most wait variants are.
+    "wait": ("control", 1, 2),
     "scroll": ("read", 1, 1),
     "back": ("read", 0, 0),
-    "close": ("read", 0, 0),
+    "close": ("control", 0, 0),
 }
 
 _GET_FIELDS = frozenset({"text", "value", "attributes", "html", "title", "url"})
-_WAIT_KINDS = frozenset({"selector", "text", "time", "xhr", "download"})
+# `download` is deliberately absent: it writes a local file and has no safe
+# bounded destination path in this tool. It must not hide behind `read`.
+_WAIT_KINDS = frozenset({"selector", "text", "time", "xhr"})
 
 # Restricted to the requested social/web surfaces. Access values are the
 # manifest's ``access`` field; only these names are accepted by plan_opencli.
@@ -266,6 +279,7 @@ class Plan:
     risk: str
     timeout: int
     network: tuple[str, ...]
+    resolved_ips: tuple[str, ...] = ()
 
     @property
     def description(self) -> str:
@@ -281,6 +295,7 @@ class Plan:
                 "args": list(self.args),
                 "session": self.session or None,
                 "timeout": self.timeout,
+                "resolved_ips": list(self.resolved_ips),
             },
             sort_keys=True,
             ensure_ascii=False,
@@ -340,7 +355,65 @@ def _validate_args(args: list[str] | None) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
-def _validate_public_url(value: str) -> str:
+def _unsafe_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Fail closed for anything that is not a globally routable destination."""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    canonical = str(address)
+    return (
+        not address.is_global
+        or address.is_loopback
+        or address.is_private
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address.is_reserved
+        or canonical in _METADATA_IPS
+    )
+
+
+def _canonical_ips(addresses: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    result: set[str] = set()
+    for value in addresses:
+        try:
+            address = ipaddress.ip_address(value.strip().rstrip("."))
+        except ValueError:
+            raise ToolError("OpenCLI could not validate the destination address") from None
+        if _unsafe_address(address):
+            raise ToolError("OpenCLI open cannot target local or private hosts")
+        result.add(str(address))
+    if not result:
+        raise ToolError("OpenCLI could not resolve the destination host")
+    return tuple(sorted(result))
+
+
+def _resolve_public_host(host: str, port: int) -> tuple[str, ...]:
+    """Resolve *every* A/AAAA answer and reject if any is not public.
+
+    DNS answers are resolved off the event loop but with a bounded wait: a
+    hanging resolver must fail closed instead of freezing the turn. Failures,
+    timeouts and empty answers are all errors. The canonical IP set is returned
+    so the tool can re-check it immediately before execution.
+    """
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return _canonical_ips([str(literal)])
+    try:
+        answers = _DNS_EXECUTOR.submit(_getaddrinfo, host, port, 0, socket.SOCK_STREAM).result(
+            timeout=_DNS_TIMEOUT_SECONDS
+        )
+    except Exception as error:
+        raise ToolError(
+            f"OpenCLI could not verify the destination host: {type(error).__name__}"
+        ) from None
+    return _canonical_ips([str(entry[4][0]) for entry in answers if len(entry) > 4])
+
+
+def _validate_public_url(value: str) -> tuple[str, tuple[str, ...]]:
+    """Validate syntax and all resolved addresses; return (url, public IPs)."""
     url = value.strip()
     if not url or len(url) > _MAX_URL_CHARS or not url.isprintable():
         raise ToolError("OpenCLI open requires a printable public HTTPS URL")
@@ -363,54 +436,45 @@ def _validate_public_url(value: str) -> str:
         ) from error
     if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
         raise ToolError("OpenCLI open cannot target local or private hosts")
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        address = None
-    if address is not None and (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_reserved
-        or address.is_unspecified
-    ):
-        raise ToolError("OpenCLI open cannot target local or private hosts")
-    return url
+    return url, _resolve_public_host(host, 443)
 
 
-def _browser_argv(command: str, args: tuple[str, ...], session: str) -> tuple[str, ...]:
+def _browser_argv(
+    command: str, args: tuple[str, ...], session: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Build exact argv plus the validated IP set for an `open` destination."""
     if command == "open":
-        url = _validate_public_url(args[0])
-        return ("browser", "open", url, "--session", session)
+        url, resolved_ips = _validate_public_url(args[0])
+        return ("browser", "open", url, "--session", session), resolved_ips
     if command == "find":
         if not args[0]:
             raise ToolError("OpenCLI browser find requires a CSS selector")
-        return ("browser", "find", "--css", args[0], "--session", session)
+        return ("browser", "find", "--css", args[0], "--session", session), ()
     if command == "extract":
         if args and not args[0]:
             raise ToolError("OpenCLI browser extract selector cannot be empty")
         extra = ("--selector", args[0]) if args else ()
-        return ("browser", "extract", *extra, "--session", session)
+        return ("browser", "extract", *extra, "--session", session), ()
     if command == "get":
         field = args[0]
         if field not in _GET_FIELDS:
             raise ToolError(f"OpenCLI browser get supports: {', '.join(sorted(_GET_FIELDS))}")
         if field in {"text", "value", "attributes", "html"} and len(args) < 2:
             raise ToolError(f"OpenCLI browser get {field} requires a target ref or CSS selector")
-        return ("browser", "get", *args, "--session", session)
+        return ("browser", "get", *args, "--session", session), ()
     if command == "wait":
         kind = args[0]
         if kind not in _WAIT_KINDS:
             raise ToolError(f"OpenCLI browser wait supports: {', '.join(sorted(_WAIT_KINDS))}")
         if kind != "time" and len(args) < 2:
             raise ToolError(f"OpenCLI browser wait {kind} requires a value")
-        return ("browser", "wait", *args, "--session", session)
+        return ("browser", "wait", *args, "--session", session), ()
     if command == "scroll":
         direction = args[0]
         if direction not in {"up", "down"}:
             raise ToolError("OpenCLI browser scroll direction must be up or down")
-        return ("browser", "scroll", direction, "--session", session)
-    return ("browser", command, *args, "--session", session)
+        return ("browser", "scroll", direction, "--session", session), ()
+    return ("browser", command, *args, "--session", session), ()
 
 
 def plan_opencli(
@@ -453,7 +517,7 @@ def plan_opencli(
                 + " positional argument(s)"
             )
         session_name = _validate_session(session)
-        argv = _browser_argv(command_name, values, session_name)
+        argv, resolved_ips = _browser_argv(command_name, values, session_name)
         network = (values[0],) if command_name == "open" else ()
         return Plan(
             site=site_name,
@@ -464,6 +528,7 @@ def plan_opencli(
             risk=risk,
             timeout=timeout_value,
             network=network,
+            resolved_ips=resolved_ips,
         )
 
     commands = SITE_COMMANDS.get(site_name)
@@ -798,6 +863,13 @@ async def opencli(
         session=session,
         timeout=timeout,
     )
+    if plan.site == "browser" and plan.command == "open":
+        # Re-resolve just before launch. A DNS answer that changed since the
+        # approval/broker plan must never be used: the browser would connect
+        # to a different destination than the one that was reviewed.
+        current_url, current_ips = _validate_public_url(plan.args[0])
+        if current_url != plan.args[0] or frozenset(current_ips) != frozenset(plan.resolved_ips):
+            raise ToolError("OpenCLI destination changed after approval; inspect and retry")
     binary = _binary()
     if binary is None:
         raise ToolError(OPENCLI_SETUP)

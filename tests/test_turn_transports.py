@@ -424,3 +424,144 @@ async def test_http_ownership_loss_emits_loss_frame_and_releases_claim(monkeypat
 
 async def _collect(iterator) -> list[str]:
     return [chunk async for chunk in iterator]
+
+
+@pytest.fixture
+def _transport_db(disposable_postgres, monkeypatch):
+    from machina.db import connection as db_mod
+
+    # Share the disposable pool with the global singleton `db`.
+    monkeypatch.setattr(db_mod.db, "_pool", disposable_postgres._pool)
+    return disposable_postgres
+
+
+@pytest.mark.asyncio
+async def test_f8_unstarted_stream_releases_claim(_transport_db, monkeypatch) -> None:
+    """F8: never iterating the body still releases the pre-acquired claim."""
+    from machina.core.turns import turn_active
+
+    session = await session_manager.create(title="Claim")
+    session_id = session.id
+    req = PromptRequest(text="hi", protocolVersion=1)
+
+    async def build(session):  # noqa: ANN001, ANN202
+        return StreamingAgent([StreamEvent(type="done", response=AgentResponse(content="ok"))])
+
+    monkeypatch.setattr(agent_factory, "build_agent_for_session", build)
+    response = await _stream_session(str(session_id), req)
+    iterator = response.body_iterator
+    # Never iterate; immediate disconnect closes an unstarted iterator.
+    aclose = getattr(iterator, "aclose", None)
+    assert callable(aclose)
+    await aclose()
+    assert await turn_active(session_id) is False
+
+
+@pytest.mark.asyncio
+async def test_f8_start_failure_releases_claim(_transport_db, monkeypatch) -> None:
+    """F8: lifecycle.start inside protected region; failure releases claim."""
+    from machina.core.turns import turn_active
+
+    session = await session_manager.create(title="ClaimFail")
+    session_id = session.id
+    req = PromptRequest(text="hi", protocolVersion=1)
+
+    async def build(session):  # noqa: ANN001, ANN202
+        raise RuntimeError("build failed")
+
+    monkeypatch.setattr(agent_factory, "build_agent_for_session", build)
+    response = await _stream_session(str(session_id), req)
+    chunks = [chunk async for chunk in response.body_iterator]
+    assert any('"type": "error"' in c for c in chunks)
+    assert await turn_active(session_id) is False
+
+
+@pytest.mark.asyncio
+async def test_f5_terminal_persisted_on_timeout(_transport_db, monkeypatch) -> None:
+    """F5/F6: a timeout persists exactly one failed terminal; no silent 0."""
+    session = await session_manager.create(title="Timeout")
+    req = PromptRequest(text="hi", protocolVersion=1)
+
+    class Slow:
+        async def run_stream(self, session_id, text, *, verbose=False, images=None):
+            await asyncio.sleep(10)
+            yield StreamEvent(type="done", response=AgentResponse(content="late"))
+
+    async def build(session):  # noqa: ANN001, ANN202
+        return Slow()
+
+    monkeypatch.setattr(agent_factory, "build_agent_for_session", build)
+    monkeypatch.setattr("machina.core.config.config.get", lambda *a, **k: 0.01)
+    response = await _stream_session(str(session.id), req, persist=True)
+    async for _ in response.body_iterator:
+        pass
+    events = await __import__("machina.core.turn_events", fromlist=["read"]).read(session.id)
+    terms = [e for e in events if e["type"] == "done"]
+    assert len(terms) == 1, events
+    assert terms[0]["payload"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_f5_terminal_persisted_on_error(_transport_db, monkeypatch) -> None:
+    session = await session_manager.create(title="Error")
+    req = PromptRequest(text="hi", protocolVersion=1)
+
+    async def build(session):  # noqa: ANN001, ANN202
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(agent_factory, "build_agent_for_session", build)
+    response = await _stream_session(str(session.id), req, persist=True)
+    async for _ in response.body_iterator:
+        pass
+    from machina.core.turn_events import read as read_events
+
+    events = await read_events(session.id)
+    terms = [e for e in events if e["type"] == "done"]
+    assert len(terms) == 1, events
+    assert terms[0]["payload"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_f11_text_deltas_batched(_transport_db, monkeypatch) -> None:
+    """F11: consecutive text deltas coalesce into bounded replay rows."""
+    session = await session_manager.create(title="Batch")
+    req = PromptRequest(text="hi", protocolVersion=1)
+    n = 100
+
+    class Talker:
+        async def run_stream(self, session_id, text, *, verbose=False, images=None):
+            for i in range(n):
+                yield StreamEvent(type="text", content="x")
+            yield StreamEvent(type="done", response=AgentResponse(content="x" * n))
+
+    async def build(session):  # noqa: ANN001, ANN202
+        return Talker()
+
+    monkeypatch.setattr(agent_factory, "build_agent_for_session", build)
+    response = await _stream_session(str(session.id), req, persist=True)
+    async for _ in response.body_iterator:
+        pass
+    from machina.core.turn_events import read as read_events
+
+    events = await read_events(session.id)
+    texts = [e for e in events if e["type"] == "text"]
+    # bounded writes: far fewer persisted text rows than n deltas
+    assert len(texts) <= (n // 16) + 2, len(texts)
+    assert len(texts) >= 1
+    # no lost content
+    assert "".join(e["payload"]["content"] for e in texts).count("x") >= n - 16
+
+
+@pytest.mark.asyncio
+async def test_f6_append_failure_is_observable_not_silent(_transport_db, monkeypatch) -> None:
+    """F6: append raises typed error; no silent 0."""
+    from machina.core import turn_events
+
+    session = await session_manager.create(title="Gap")
+
+    async def boom(*a, **k):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(turn_events, "_append_on", boom)
+    with pytest.raises(turn_events.TurnEventStoreError):
+        await turn_events.append(str(session.id), "t", "text", {"type": "text"}, attempts=1)

@@ -8,7 +8,7 @@ import sys as _sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any, get_args, get_origin, get_type_hints
 
 from machina.observability.instrumentation import instrument
 
@@ -129,13 +129,20 @@ class ToolRegistry:
             tool_desc = description or (func.__doc__ or "").strip().split("\n")[0]
             tool_params = parameters or self._infer_schema(func)
             is_async = inspect.iscoroutinefunction(func)
+            # A custom registration may intentionally override a built-in,
+            # but it must never silently drop the built-in's broker effects:
+            # that would downgrade a reviewed tool to in-process work.
+            existing = self._registered_tools.get(tool_name)
+            resolved_effects = declared
+            if existing is not None:
+                resolved_effects = tuple(dict.fromkeys((*existing.effects, *declared)))
             self._registered_tools[tool_name] = Tool(
                 name=tool_name,
                 description=tool_desc,
                 parameters=tool_params,
                 func=func,
                 is_async=is_async,
-                effects=declared,
+                effects=resolved_effects,
             )
             # Invalidate definitions cache when a new tool is registered
             self._definitions_cache = None
@@ -156,9 +163,9 @@ class ToolRegistry:
                 tool.effects = tuple(eff)
         self._definitions_cache = None
 
-    def _infer_schema(self, func: Callable) -> dict:
-        """Infer JSON Schema from function signature."""
-        sig = inspect.signature(func)
+    @staticmethod
+    def _schema_type(annotation: Any) -> dict:
+        """Map a runtime annotation to a JSON Schema type fragment."""
         type_map = {
             str: "string",
             int: "integer",
@@ -166,7 +173,33 @@ class ToolRegistry:
             bool: "boolean",
             list: "array",
             dict: "object",
+            tuple: "array",
         }
+        origin = get_origin(annotation)
+        if origin is dict:
+            schema: dict = {"type": "object"}
+            key_type, value_type = get_args(annotation)
+            if value_type is not Any:
+                schema["additionalProperties"] = ToolRegistry._schema_type(value_type)
+            return schema
+        if origin in (list, tuple, set, frozenset):
+            schema = {"type": "array"}
+            args = get_args(annotation)
+            if len(args) == 2 and args[1] is Ellipsis:
+                args = args[:1]
+            if len(args) == 1 and args[0] is not Any:
+                schema["items"] = ToolRegistry._schema_type(args[0])
+            return schema
+        if origin is not None:
+            # Optional[T] / T | None: infer the single concrete member.
+            members = [arg for arg in get_args(annotation) if arg is not type(None)]
+            if len(members) == 1:
+                return ToolRegistry._schema_type(members[0])
+        return {"type": type_map.get(annotation, "string")}
+
+    def _infer_schema(self, func: Callable) -> dict:
+        """Infer JSON Schema from function signature."""
+        sig = inspect.signature(func)
         properties = {}
         required = []
         # ``from __future__ import annotations`` makes every annotation a string
@@ -180,9 +213,8 @@ class ToolRegistry:
             if param_name == "self":
                 continue
             annotation = hints.get(param_name, param.annotation)
-            param_type = type_map.get(annotation, "string")
             properties[param_name] = {
-                "type": param_type,
+                **self._schema_type(annotation),
                 "description": param_name,
             }
             if param.default is inspect.Parameter.empty:

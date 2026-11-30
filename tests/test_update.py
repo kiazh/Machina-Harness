@@ -71,6 +71,7 @@ def _enable_tty(monkeypatch) -> None:
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("MACHINA_AUTO_UPDATE", raising=False)
     monkeypatch.delenv("MACHINA_UPDATE_REEXEC", raising=False)
+    monkeypatch.setenv("MACHINA_UPDATE_ALLOW_UNPINNED", "1")
     monkeypatch.setattr(update.sys, "stdout", Tty())
 
 

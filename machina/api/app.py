@@ -160,6 +160,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
             app.state.gateway = gateway
             if report.get("db") == "ready":
+                # F5: a process restart can leave persisted turns with no
+                # terminal; append exactly one aborted ``done`` for each
+                # unfinished turn before any new turn can run. Safe to call
+                # once; an already-terminated turn is never given a second
+                # terminal.
+                try:
+                    from machina.core.turn_events import reconcile_interrupted_turns
+
+                    reconciled = await reconcile_interrupted_turns()
+                    if reconciled:
+                        logger.warning(
+                            "reconciled %d interrupted turn(s) after restart", reconciled
+                        )
+                except Exception as reconcile_error:
+                    logger.warning("turn restart reconciliation failed: %s", reconcile_error)
                 from machina.resident.daemon import restore as restore_resident
 
                 await restore_resident(gateway)

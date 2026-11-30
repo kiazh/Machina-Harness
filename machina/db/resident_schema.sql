@@ -99,6 +99,9 @@ CREATE INDEX IF NOT EXISTS idx_resident_events_queue
     ON resident_events(status, priority DESC, created_at);
 CREATE INDEX IF NOT EXISTS idx_resident_events_frontmost
     ON resident_events(created_at DESC, id DESC) WHERE source='screen' AND kind='frontmost';
+-- Recent-events listing: ORDER BY created_at DESC LIMIT $1 (store.recent_events).
+CREATE INDEX IF NOT EXISTS idx_resident_events_recent
+    ON resident_events(created_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS resident_batches (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -238,9 +241,18 @@ CREATE INDEX IF NOT EXISTS idx_resident_desktop_pending
 ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps JSONB;
 ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS steps_done INTEGER;
 ALTER TABLE resident_desktop_actions ADD COLUMN IF NOT EXISTS observation TEXT;
-ALTER TABLE resident_desktop_actions DROP CONSTRAINT IF EXISTS resident_desktop_actions_outcome_check;
-ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_outcome_check
-    CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'resident_desktop_actions_outcome_check'
+          AND conrelid = 'resident_desktop_actions'::regclass
+          AND pg_get_constraintdef(oid) = 'CHECK ((outcome = ANY (ARRAY[''pressed''::text, ''changed''::text, ''permission''::text, ''screen-permission''::text, ''unknown''::text, ''cancelled''::text])))'
+    ) THEN
+        ALTER TABLE resident_desktop_actions DROP CONSTRAINT IF EXISTS resident_desktop_actions_outcome_check;
+        ALTER TABLE resident_desktop_actions ADD CONSTRAINT resident_desktop_actions_outcome_check
+            CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));
+    END IF;
+END $$;
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID REFERENCES sessions(id) ON DELETE SET NULL;
 -- A missing resume target must still be distinguishable from a never-started goal.
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_resume_worker_id UUID;

@@ -23,6 +23,15 @@ from machina.workspace.service import (
 _MAX_STATUS_BYTES = 8500
 
 
+def _blocking_status_sections() -> dict:
+    """Filesystem/registry scans that cannot be interrupted on the loop."""
+    return {
+        "installed": _installed_inventory(),
+        "harnesses": interop_mod.state_summary(),
+        "harness_features": _harness_features_summary(),
+    }
+
+
 @registry.register(
     name="harness_status",
     description="Read current harness configuration, persona, and this agent's saved learning/RSI state. Use for live feature/settings questions; read-only, no secrets or other agents' state.",
@@ -38,7 +47,9 @@ async def harness_status() -> str:
 
         growth = await growth_store.get(agent_id)
         rsi = await growth_store.rsi_status(agent_id)
-        installed = _installed_inventory()
+        # Run the blocking filesystem/registry scans in a worker so the 2 s
+        # deadline below is real (the old inline call ignored wait_for).
+        blocking = await asyncio.to_thread(_blocking_status_sections)
         persona = await _persona_summary(agent_id, growth["notes"])
         return {
             # This is a property of the status inspection tool, not a
@@ -75,13 +86,13 @@ async def harness_status() -> str:
                 },
             },
             "features": FEATURES,
-            "installed": installed,
+            "installed": blocking["installed"],
             # Spawn-free (state file + PATH lookup only): lets the agent answer
             # "are you connected to opencode?" truthfully without a live probe.
-            "harnesses": interop_mod.state_summary(),
+            "harnesses": blocking["harnesses"],
             # Cached feature inventory (models/agents/MCP) from the last
             # explicit probe. No subprocess is spawned on this status path.
-            "harness_features": _harness_features_summary(),
+            "harness_features": blocking["harness_features"],
             "workspace": _workspace_section(),
         }
 

@@ -3,5 +3,12 @@ ALTER TABLE IF EXISTS agents ADD COLUMN IF NOT EXISTS soul_spec JSONB;
 -- R4-025: max_iterations was dead configuration (never enforced). The CREATE
 -- TABLE in schema.sql no longer defines it; this is the runtime-upgrade path
 -- for pre-existing databases (applied by initialize_schema and
--- initialize_runtime_schema). Idempotent.
-ALTER TABLE IF EXISTS agents DROP COLUMN IF EXISTS max_iterations;
+-- initialize_runtime_schema). Idempotent and no-op once the column is gone.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'agents' AND column_name = 'max_iterations'
+    ) THEN
+        ALTER TABLE agents DROP COLUMN max_iterations;
+    END IF;
+END $$;

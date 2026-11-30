@@ -98,7 +98,7 @@ A device token carries a subset of:
 
 | Scope | Allows |
 | --- | --- |
-| `chat` | List sessions, read history, start a turn on any visible session. |
+| `chat` | List sessions, read history, start a detached turn on a visible session. Cannot prompt Maki (needs `resident:write`), cannot drive a `full`-mode session, and a device turn runs with `max_mode="ask"`. |
 | `events` | Read replay/live SSE for a session. |
 | `approve` | List pending approvals and resolve/resume them. |
 | `resident:read` | Read Maki's status. |
@@ -259,9 +259,27 @@ What it does **not** protect against:
   Maki's autonomous gateway turns keep their existing wire-only behavior and do
   not append replay rows in this slice. Adding them needs a bounded write
   policy for high-rate token deltas.
-- **Detached turns persist each semantic event.** A very long answer adds one
-  small transaction per event; this is bounded by retention and acceptable for
-  phone use, but it is not a high-throughput telemetry path.
+- **Detached turns persist each semantic event, batched.** `turn.started`,
+  tool, approval, and terminal events are one row each; consecutive `text`
+  deltas are coalesced into a bounded batch (16 events / 2048 chars / ~150 ms)
+  written as one row, flushed before any non-text event and before terminal,
+  so a long answer is not one DB transaction per token. `done.content` is the
+  canonical full answer. A persistence failure is never silent: a durable
+  `turn.event_gap` row is written on recovery, a failed append is logged, and
+  a missing terminal is appended as an `aborted` terminal by startup
+  reconciliation. Retention is bounded per session.
+- **Exactly one terminal.** Every persisted stream ends with one `done` event
+  carrying `status: completed|failed|cancelled|aborted`, persisted once on
+  normal, error, timeout, ownership-loss, cleanup-pending, cancellation, and
+  restart paths. `error`/`turn.ownership_lost`/`turn.cleanup_pending` are
+  additional frames, not replacements for terminal.
+- **Reconnect cursor.** `after=<seq>` plus a standard SSE `Last-Event-ID`
+  header resolves to `max(after, Last-Event-ID)`; a malformed header is `400`.
+  `GET /history` returns transcript + cursor from one repeatable-read snapshot.
+- **Device authority is narrower than session authority.** A paired device
+  driving a turn is intersected with session/agent authority and capped at
+  `max_mode="ask"`; full-mode sessions reject device turns with `403`.
+  Approval resume revalidates one digest-bound exact action.
 - **No mobile turn cancel or steering.** A busy session returns `409`; the
   phone can wait, watch the event stream, or resolve a pending approval. The
   desktop surface keeps cancel/steer authority.

@@ -54,7 +54,16 @@ def test_lazy_group_imports_only_the_selected_command() -> None:
 
 
 def test_lazy_command_set_and_order_match_the_eager_spec() -> None:
-    assert lazy_app.list_commands(None) == list(_SPECS)
+    from machina.cli import app as eager_app
+
+    lazy_names = lazy_app.list_commands(None)
+    assert lazy_names == list(_SPECS)
+
+    eager_commands = tuple(info.name for info in eager_app.registered_commands)
+    eager_groups = tuple(info.name for info in eager_app.registered_groups)
+    eager_names = list(eager_commands) + list(eager_groups)
+    assert lazy_names == eager_names
+    assert set(_SPECS) == set(eager_commands) | set(eager_groups)
 
 
 def test_lazy_version_command_runs_through_typer() -> None:

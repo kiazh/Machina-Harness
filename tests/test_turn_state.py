@@ -121,6 +121,12 @@ def _tool_limit_stop() -> TurnState:
     return state_
 
 
+def _chat_turn_limit_stop() -> TurnState:
+    state_ = state(prompt=CHAT, max_turns=2, max_tool_calls=0)
+    state_.iteration = 2
+    return state_
+
+
 def _repeated_failure_stop() -> TurnState:
     return _observe(state(max_turns=0, max_tool_calls=0), _failed(), 3)
 
@@ -152,6 +158,7 @@ def _exploration_stop() -> TurnState:
         (_token_stop, STOP_REPAIR_TOKEN_BUDGET, REPAIR_TOKEN_BUDGET_TEXT),
         (_turn_limit_stop, STOP_TASK_RUN, TASK_RUN_TURN_LIMIT_TEXT),
         (_tool_limit_stop, STOP_TASK_RUN, TASK_RUN_TOOL_LIMIT_TEXT),
+        (_chat_turn_limit_stop, STOP_TASK_RUN, TASK_RUN_TURN_LIMIT_TEXT),
         (_repeated_failure_stop, STOP_TASK_RUN, TASK_RUN_REPEAT_TEXT),
         (_repeated_action_stop, STOP_TASK_RUN, TASK_RUN_REPEAT_ACTION_TEXT),
         (_recall_stop, STOP_TASK_RUN, TASK_RUN_RECALL_LIMIT_TEXT),
@@ -165,8 +172,8 @@ def test_every_stop_reason_and_its_precedence_kind(
     assert stop == TurnStop(kind=kind, text=text)
 
 
-def test_check_stop_returns_none_when_no_rail_applies() -> None:
-    idle = state(prompt=CHAT, max_turns=1, max_tool_calls=1)
+def test_check_stop_returns_none_when_limits_are_disabled() -> None:
+    idle = state(prompt=CHAT, max_turns=0, max_tool_calls=0)
     idle.iteration = 99
     idle.tool_calls_made.append(_terminal())
     assert idle.check_stop() is None

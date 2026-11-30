@@ -505,9 +505,16 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
             else await desktop.outcome(action) or "unknown"
         )
     except asyncio.CancelledError:
-        from machina.core.background_tasks import await_joined
+        from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
 
-        await await_joined(desktop.interrupt(action))
+        # A wedged native interrupt must not hold the turn open after the
+        # caller has been cancelled. Use the same 30 s turn join budget as
+        # teardown/persistence paths, with an identifiable label.
+        await await_joined(
+            desktop.interrupt(action),
+            timeout=TURN_JOIN_TIMEOUT_SECONDS,
+            label="resident_desktop_interrupt",
+        )
         raise
     log_event("resident.desktop.finished", receipt=str(action), outcome=result)
     if steps is not None:

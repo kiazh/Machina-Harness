@@ -31,9 +31,18 @@ UPDATE sessions SET ancestor_session_ids = deepest.session_ids,
                     ancestor_agent_ids = deepest.agent_ids
 FROM deepest WHERE sessions.id = deepest.child_id;
 
-ALTER TABLE agent_messages DROP CONSTRAINT IF EXISTS agent_messages_status_check;
-ALTER TABLE agent_messages ADD CONSTRAINT agent_messages_status_check
-    CHECK (status IN ('queued', 'running', 'pending', 'complete', 'error', 'cancelled', 'waiting_approval', 'interrupted'));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'agent_messages_status_check'
+          AND conrelid = 'agent_messages'::regclass
+          AND pg_get_constraintdef(oid) = 'CHECK ((status = ANY (ARRAY[''queued''::text, ''running''::text, ''pending''::text, ''complete''::text, ''error''::text, ''cancelled''::text, ''waiting_approval''::text, ''interrupted''::text])))'
+    ) THEN
+        ALTER TABLE agent_messages DROP CONSTRAINT IF EXISTS agent_messages_status_check;
+        ALTER TABLE agent_messages ADD CONSTRAINT agent_messages_status_check
+            CHECK (status IN ('queued', 'running', 'pending', 'complete', 'error', 'cancelled', 'waiting_approval', 'interrupted'));
+    END IF;
+END $$;
 
 -- R4-029: a post-run ledger failure closes the delegation row with NULL
 -- (= explicitly unknown) tokens instead of stranding it non-terminal.

@@ -2,37 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import machina.skills.registry as skills_module
 from machina.tools.base import registry
 
 
-@registry.register(
-    name="skill_list",
-    description="Search and rank skills for a task by query (4 per page). Use a specific query; page with offset only while results stay relevant. Never enumerate the whole catalog; empty query browses.",
-    parameters={
-        "type": "object",
-        "properties": {
-            "query": {
-                "type": "string",
-                "default": "",
-                "description": (
-                    "Case-insensitive term matched against skill names, descriptions, "
-                    "and triggers; leave empty to browse (4 skills per page)"
-                ),
-            },
-            "offset": {
-                "type": "integer",
-                "minimum": 0,
-                "default": 0,
-                "description": "Number of matching skills to skip when paging (default 0)",
-            },
-        },
-        "required": [],
-    },
-)
-def skill_list(query: str = "", offset: int = 0) -> str:
+def _skill_list_impl(query: str = "", offset: int = 0) -> str:
     skills = skills_module.skill_registry
     skills.load_all()
     if offset < 0:
@@ -73,57 +50,34 @@ def skill_list(query: str = "", offset: int = 0) -> str:
 
 
 @registry.register(
-    name="skill_read",
-    description="Read skill instructions. query jumps to a relevant heading or passage; offset continues an excerpt; section reads one exact versioned section (revision from a previous section read detects edits). limit defaults to 800, up to 8000 characters. Read relevant workflow steps before using them.",
+    name="skill_list",
+    description="Search and rank skills for a task by query (4 per page). Use a specific query; page with offset only while results stay relevant. Never enumerate the whole catalog; empty query browses.",
     parameters={
         "type": "object",
         "properties": {
-            "skill_name": {
+            "query": {
                 "type": "string",
-                "description": "Skill name to read, e.g. 'python-patterns'",
+                "default": "",
+                "description": (
+                    "Case-insensitive term matched against skill names, descriptions, "
+                    "and triggers; leave empty to browse (4 skills per page)"
+                ),
             },
             "offset": {
                 "type": "integer",
                 "minimum": 0,
                 "default": 0,
-                "description": "Character offset into the skill text to start from (default 0)",
-            },
-            "limit": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 8000,
-                "default": 800,
-                "description": "Maximum characters to return (1–8000, default 800)",
-            },
-            "query": {
-                "type": "string",
-                "default": "",
-                "description": (
-                    "Optional keyword; jumps to the first matching heading or passage "
-                    "instead of the offset"
-                ),
-            },
-            "section": {
-                "type": "string",
-                "default": "",
-                "description": (
-                    "Optional section anchor/heading; reads that exact version-bound section. "
-                    "Continuation responses say how to resume with section, revision, and offset"
-                ),
-            },
-            "revision": {
-                "type": "string",
-                "default": "",
-                "description": (
-                    "Optional content revision from a previous section read; a mismatch "
-                    "returns a stale notice instead of different text at the same address"
-                ),
+                "description": "Number of matching skills to skip when paging (default 0)",
             },
         },
-        "required": ["skill_name"],
+        "required": [],
     },
 )
-def skill_read(
+async def skill_list(query: str = "", offset: int = 0) -> str:
+    return await asyncio.to_thread(_skill_list_impl, query, offset)
+
+
+def _skill_read_impl(
     skill_name: str,
     offset: int = 0,
     limit: int = 800,
@@ -162,6 +116,23 @@ def skill_read(
         )
     return (
         f"Skill {skill_name[:80]} [{offset}:{end}/{len(content)}]:\n{content[offset:end]}{suffix}"
+    )
+
+
+@registry.register(
+    name="skill_read",
+    description="Read skill instructions. query jumps to a relevant heading or passage; offset continues an excerpt; section reads one exact versioned section (revision from a previous section read detects edits). limit defaults to 800, up to 8000 characters. Read relevant workflow steps before using them.",
+)
+async def skill_read(
+    skill_name: str,
+    offset: int = 0,
+    limit: int = 800,
+    query: str = "",
+    section: str = "",
+    revision: str = "",
+) -> str:
+    return await asyncio.to_thread(
+        _skill_read_impl, skill_name, offset, limit, query, section, revision
     )
 
 
@@ -219,11 +190,9 @@ def _skill_read_section(
     return body
 
 
-@registry.register(
-    name="skill_resource",
-    description="List or read ECC supporting files. Empty path lists files; path accepts skill-relative references/scripts or ECC-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
-)
-def skill_resource(skill_name: str, path: str = "", offset: int = 0, limit: int = 4000) -> str:
+def _skill_resource_impl(
+    skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
+) -> str:
     skills = skills_module.skill_registry
     skills.load_all()
     skill = skills.get(skill_name)
@@ -251,6 +220,16 @@ def skill_resource(skill_name: str, path: str = "", offset: int = 0, limit: int 
         return "Error: offset is outside the resource"
     end = min(len(text), offset + limit)
     return f"ECC resource {path or skill_name} [{offset}:{end}/{len(text)}]:\n{text[offset:end]}"
+
+
+@registry.register(
+    name="skill_resource",
+    description="List or read ECC supporting files. Empty path lists files; path accepts skill-relative references/scripts or ECC-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
+)
+async def skill_resource(
+    skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
+) -> str:
+    return await asyncio.to_thread(_skill_resource_impl, skill_name, path, offset, limit)
 
 
 registry.declare_effects(

@@ -28,6 +28,7 @@ from machina.core.repair_gate import (
 from machina.core.session import session_manager
 from machina.core.tool_views import mark_turn_accepted
 from machina.core.usage import usage_store
+from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
 
@@ -322,7 +323,14 @@ class TurnPhases:
         flushed = await self.agent._flush_pending_chunks(pending_chunks)
         if receipt and flushed:
             receipt.persisted = True
-        await session_manager.update_activity(session_id)
+        try:
+            await session_manager.update_activity(session_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            # Activity is display/ordering metadata; its failure must not
+            # discard an answer the user already received.
+            record_failure("turn.update_activity", error)
         audit_log(
             "agent_run_complete",
             session_id=str(session_id),
@@ -341,8 +349,15 @@ class TurnPhases:
         self.agent._schedule_learning_review(session_id, user_message, completed)
         if outcome == "completed":
             # T0: attribute the accepted completion for cost views. A paused
-            # turn is not accepted until the approval is resolved.
-            await mark_turn_accepted(session_id, self.agent.agent_id, usage_store)
+            # turn is not accepted until the approval is resolved. Attribution
+            # is best-effort: a DB failure downgrades the cost metric, never
+            # the completed answer.
+            try:
+                await mark_turn_accepted(session_id, self.agent.agent_id, usage_store)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                record_failure("turn.mark_turn_accepted", error)
         return completed
 
     async def append_assistant_content(
@@ -376,9 +391,13 @@ class TurnPhases:
         #6). Appends an explicit interruption marker instead of misrepresenting
         partial effects as complete.
         """
-        from machina.core.background_tasks import await_joined
+        from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
 
-        await await_joined(self.flush_pending_cancellation_joined(pending_chunks, session_id, note))
+        await await_joined(
+            self.flush_pending_cancellation_joined(pending_chunks, session_id, note),
+            timeout=TURN_JOIN_TIMEOUT_SECONDS,
+            label="turn_phases.cancellation_flush",
+        )
 
     async def flush_pending_cancellation_joined(self, pending_chunks, session_id, note) -> None:
         from machina.resident.runtime import reply_receipt

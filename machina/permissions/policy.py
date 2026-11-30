@@ -1032,6 +1032,12 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         # clicks can submit a form. Bind the exact site/command/args/session
         # and require a final human decision even with full-mode authority.
         return Decision("pending", "confirm the exact external send", req)
+    if req.operation == "tool.mcp_call" and "mcp_external_review" in (req.capabilities or []):
+        # Irreversible external sends through MCP connectors carry the
+        # `mcp_external_review` capability. Full-mode session authority means
+        # no further approval, so the final human confirmation must be forced
+        # here rather than falling through to the full fast path below.
+        return Decision("pending", "confirm the exact external send", req)
     if req.operation == "tool.resident_desktop_run":
         return Decision("pending", "review the exact desktop actions", req)
     if req.operation == "tool.resident_desktop_press":

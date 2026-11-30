@@ -5,19 +5,22 @@ a connection without replaying an entire turn through the agent. This module
 owns the small persistence surface:
 
 - :func:`append` writes one semantic wire event and returns its per-session
-  sequence number.
+  sequence number, or raises :class:`TurnEventStoreError`.
 - :func:`read` returns events strictly after a cursor.
 - :func:`latest_seq` returns the newest cursor for a session.
+- :func:`reconcile_interrupted_turns` writes exactly one terminal row for
+  persisted turns that were interrupted by a process restart.
 
 Ordering is guaranteed by allocating ``seq`` under a ``FOR UPDATE`` lock on
-the session row. Appends are bounded best-effort: a missing database or a
-transient write failure returns ``0``/``[]`` instead of breaking the live
-turn. Events are retained to a bounded window per session; replay is a
-convenience layer, not an audit log (audit events remain authoritative).
+the session row. A persistence failure is never reported as sequence ``0``:
+callers either observe the typed error or receive a real sequence number.
+Events are retained to a bounded window per session; replay is a convenience
+layer, not an audit log (audit events remain authoritative).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -32,6 +35,17 @@ MAX_EVENTS_PER_SESSION = 5_000
 _PRUNE_EVERY = 500
 #: Replay page bound so one reconnect cannot request an unbounded response.
 MAX_READ_LIMIT = 1_000
+#: Small bounded retry for transient store failures (pool timeout, deadlock).
+_APPEND_ATTEMPTS = 2
+_APPEND_RETRY_DELAY_S = 0.05
+
+
+class TurnEventStoreError(RuntimeError):
+    """A turn event could not be persisted.
+
+    Replay is the only transport for detached mobile turns, so callers must
+    treat this as an observable gap (log/retry/mark), never as "no event".
+    """
 
 
 def _session_id(value: str | uuid.UUID) -> uuid.UUID:
@@ -57,55 +71,80 @@ def _row_event(row: Any) -> dict[str, Any]:
     }
 
 
+async def _append_on(
+    connection: Any,
+    sid: uuid.UUID,
+    turn_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+) -> int:
+    """Append one event on an open connection/transaction; 0 when session is gone."""
+    locked = await connection.fetchval("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sid)
+    if locked is None:
+        raise TurnEventStoreError(f"session {sid} no longer exists")
+    seq = int(
+        await connection.fetchval(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM turn_events WHERE session_id = $1",
+            sid,
+        )
+    )
+    await connection.execute(
+        """INSERT INTO turn_events (session_id, seq, turn_id, type, payload)
+           VALUES ($1, $2, $3, $4, $5::jsonb)""",
+        sid,
+        seq,
+        str(turn_id or "")[:64],
+        str(event_type or "event")[:80],
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+    )
+    if seq % _PRUNE_EVERY == 0:
+        await connection.execute(
+            "DELETE FROM turn_events WHERE session_id = $1 AND seq <= $2",
+            sid,
+            seq - MAX_EVENTS_PER_SESSION,
+        )
+    return seq
+
+
 async def append(
     session_id: str | uuid.UUID,
     turn_id: str,
     event_type: str,
     payload: dict[str, Any],
+    *,
+    attempts: int = _APPEND_ATTEMPTS,
 ) -> int:
-    """Append one event and return its sequence number (0 when not stored).
+    """Append one event and return its sequence number.
 
-    Never raises for transport callers: replay is additive and a persistence
-    failure must not abort the turn or the approval decision. Failures are
-    logged at warning level once per call site without event content.
+    Raises :class:`TurnEventStoreError` when the event could not be stored.
+    A missing database and a transient write failure are never reported as a
+    successful append with sequence ``0``. Transient failures get a small
+    bounded retry so a pool blip does not silently drop an event.
     """
     if not db.connected:
-        return 0
+        raise TurnEventStoreError("turn event store is unavailable")
     sid = _session_id(session_id)
-    try:
-        async with db.acquire() as connection, connection.transaction():
-            locked = await connection.fetchval(
-                "SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sid
-            )
-            if locked is None:
-                return 0
-            seq = int(
-                await connection.fetchval(
-                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM turn_events WHERE session_id = $1",
-                    sid,
-                )
-            )
-            await connection.execute(
-                """INSERT INTO turn_events (session_id, seq, turn_id, type, payload)
-                   VALUES ($1, $2, $3, $4, $5::jsonb)""",
-                sid,
-                seq,
-                str(turn_id or "")[:64],
-                str(event_type or "event")[:80],
-                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-            )
-            if seq % _PRUNE_EVERY == 0:
-                await connection.execute(
-                    "DELETE FROM turn_events WHERE session_id = $1 AND seq <= $2",
-                    sid,
-                    seq - MAX_EVENTS_PER_SESSION,
-                )
-        return seq
-    except Exception as error:
-        logger.warning(
-            "turn event append failed for session %s (%s)", session_id, type(error).__name__
-        )
-        return 0
+    last_error: BaseException | None = None
+    for attempt in range(max(1, int(attempts))):
+        try:
+            async with db.acquire() as connection, connection.transaction():
+                return await _append_on(connection, sid, turn_id, event_type, payload)
+        except asyncio.CancelledError:
+            raise
+        except TurnEventStoreError:
+            raise
+        except Exception as error:
+            last_error = error
+            if attempt + 1 < max(1, int(attempts)):
+                await asyncio.sleep(_APPEND_RETRY_DELAY_S * (attempt + 1))
+    logger.error(
+        "turn event append failed for session %s (%s)",
+        session_id,
+        type(last_error).__name__,
+    )
+    raise TurnEventStoreError(
+        f"turn event append failed: {type(last_error).__name__}"
+    ) from last_error
 
 
 async def read(
@@ -149,3 +188,123 @@ async def latest_seq(session_id: str | uuid.UUID) -> int:
             type(error).__name__,
         )
         return 0
+
+
+# ─── restart reconciliation ────────────────────────────────────────────────
+
+_UNFINISHED_TURN_SQL = """
+SELECT turn_id,
+       MAX(seq) FILTER (WHERE type = 'turn.started') AS started_seq,
+       MAX(seq) FILTER (WHERE type = 'done') AS done_seq
+FROM turn_events
+WHERE session_id = $1
+GROUP BY turn_id
+HAVING MAX(seq) FILTER (WHERE type = 'turn.started') IS NOT NULL
+ORDER BY started_seq DESC
+LIMIT 1
+"""
+
+
+async def _unfinished_turn_on(connection: Any, sid: uuid.UUID) -> str | None:
+    row = await connection.fetchrow(_UNFINISHED_TURN_SQL, sid)
+    if row is None:
+        return None
+    if row["done_seq"] is None or int(row["done_seq"]) < int(row["started_seq"]):
+        return str(row["turn_id"] or "")
+    return None
+
+
+def _interrupted_terminal() -> dict[str, Any]:
+    return {
+        "type": "done",
+        "status": "aborted",
+        "reason": "turn interrupted by server restart",
+        "content": "",
+        "tokens": 0,
+        "iterations": 0,
+        "toolCalls": 0,
+    }
+
+
+async def reconcile_session_turn(session_id: str | uuid.UUID) -> dict[str, Any] | None:
+    """Persist exactly one aborted terminal for an unfinished persisted turn.
+
+    Runs under the same session row lock as :func:`append`, and re-checks the
+    terminal after acquiring it, so two reconcilers cannot append two rows.
+    Returns the stored event when one was written.
+    """
+    if not db.connected:
+        return None
+    sid = _session_id(session_id)
+    try:
+        async with db.acquire() as connection, connection.transaction():
+            locked = await connection.fetchval(
+                "SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sid
+            )
+            if locked is None:
+                return None
+            turn_id = await _unfinished_turn_on(connection, sid)
+            if turn_id is None:
+                return None
+            payload = _interrupted_terminal()
+            seq = await _append_on(connection, sid, turn_id, "done", payload)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        logger.error(
+            "turn reconciliation failed for session %s (%s)",
+            session_id,
+            type(error).__name__,
+        )
+        return None
+    logger.warning(
+        "reconciled interrupted turn %s for session %s at seq %d", turn_id, session_id, seq
+    )
+    return {
+        "sessionId": str(sid),
+        "seq": seq,
+        "turnId": turn_id,
+        "type": "done",
+        "payload": payload,
+    }
+
+
+async def reconcile_interrupted_turns(*, limit: int = 200) -> int:
+    """Write one aborted terminal for every turn left unfinished by a restart.
+
+    Intended for API startup, before any new turn can run. Safe to call more
+    than once: an already-terminated turn is never given a second terminal.
+    """
+    if not db.connected:
+        return 0
+    try:
+        rows = await db.fetch(
+            """
+            SELECT session_id
+            FROM (
+                SELECT session_id,
+                       MAX(seq) FILTER (WHERE type = 'turn.started') AS started_seq,
+                       MAX(seq) FILTER (WHERE type = 'done') AS done_seq
+                FROM turn_events
+                GROUP BY session_id, turn_id
+            ) turns
+            WHERE started_seq IS NOT NULL
+              AND (done_seq IS NULL OR done_seq < started_seq)
+            ORDER BY started_seq DESC
+            LIMIT $1
+            """,
+            max(1, int(limit)),
+        )
+    except Exception as error:
+        logger.error("turn reconciliation scan failed (%s)", type(error).__name__)
+        return 0
+    written = 0
+    seen: set[str] = set()
+    for row in rows:
+        identifier = str(row["session_id"])
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+        if await reconcile_session_turn(identifier) is not None:
+            written += 1
+    return written

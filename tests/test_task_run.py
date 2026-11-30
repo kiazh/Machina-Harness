@@ -52,14 +52,28 @@ def _failed(command: str) -> dict:
     }
 
 
-def test_chat_turns_are_not_controlled_or_mutated() -> None:
+def test_chat_turns_are_not_repair_controlled_but_stay_bounded() -> None:
     policy = TaskRunPolicy(CHAT, max_turns=1, max_tool_calls=1)
     policy.observe([_failed("pytest -q")])
 
     assert policy.active is False
-    assert policy.stop_reason(turns=99, tool_calls=99) is None
     assert policy.take_nudge() is None
     assert policy.phase == "orient"
+    assert policy.stop_reason(turns=0, tool_calls=1) == TASK_RUN_TOOL_LIMIT_TEXT
+    assert policy.stop_reason(turns=1, tool_calls=0) == TASK_RUN_TURN_LIMIT_TEXT
+
+
+def test_non_repair_turns_obey_the_configured_turn_cap(monkeypatch) -> None:
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "2")
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TOOL_CALLS", "100")
+    policy = TaskRunPolicy(CHAT)
+    read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
+    for _ in range(3):
+        policy.observe([read])
+
+    assert policy.active is False
+    assert policy.turns == 3
+    assert policy.stop_reason() == TASK_RUN_TURN_LIMIT_TEXT
 
 
 def test_phases_follow_reproduction_edit_and_verification() -> None:

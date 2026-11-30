@@ -408,8 +408,10 @@ async def _resident_full_setup(database, monkeypatch):
     reset_for_tests()
     permission_store.clear_grant_cache()
     coordinator = await _new_session(database, mode="full")
-    await store.update_profile(session_id=str(coordinator))
     grant = await _full_grant(coordinator)
+    # Keep the declared posture coherent with the minted full grant: full
+    # authority is only coherent when the profile declares full (PA-01/PA-03).
+    await store.update_profile(autonomy_mode="full", session_id=str(coordinator))
     return coordinator, grant, _delegation_orchestrator(monkeypatch)
 
 
@@ -553,17 +555,23 @@ async def test_resident_full_without_live_grant_does_not_mint_full_worker(
     database = disposable_postgres
     _wire_database(database, monkeypatch)
     from machina.core.session_mode import reset_for_tests
-    from machina.resident import store
 
     reset_for_tests()
     coordinator = await _new_session(database, mode="full")
+    from machina.resident import store
+
+    # Declare the full posture without minting a full grant: this test asserts
+    # that a full label without a live grant is not full authority.
     await store.update_profile(session_id=str(coordinator))
+    await database.execute(
+        "UPDATE resident_profile SET autonomy_mode = 'full' WHERE profile_key = $1",
+        "default",
+    )
     orchestration = _delegation_orchestrator(monkeypatch)
 
     result = await orchestration.delegate(
         "harness", "Inspect the repository", parent_session_id=coordinator
     )
-
     worker_mode, authority = await _worker_row(database, result.session_id)
     assert worker_mode == "ask"
     assert authority["max_mode"] == "ask"
@@ -604,7 +612,8 @@ async def test_resident_grant_resolution_bypasses_a_stale_turn_mode_cache(
 
     session_mode.reset_for_tests()
     coordinator = await _new_session(database, mode="ask")
-    await store.update_profile(session_id=str(coordinator))
+    grant = await _full_grant(coordinator)
+    await store.update_profile(autonomy_mode="full", session_id=str(coordinator))
     orchestration = _delegation_orchestrator(monkeypatch)
 
     token = session_mode.begin_turn_scope()
@@ -614,7 +623,6 @@ async def test_resident_grant_resolution_bypasses_a_stale_turn_mode_cache(
         await database.execute(
             "UPDATE sessions SET execution_mode = 'full' WHERE id = $1", coordinator
         )
-        grant = await _full_grant(coordinator)
         result = await orchestration.delegate(
             "harness", "Inspect the repository", parent_session_id=coordinator
         )
@@ -716,3 +724,78 @@ def test_final_external_send_still_requires_review_under_inherited_full(operatio
     decision = decide(request, [grant])
     assert decision.verdict == "pending"
     assert "confirm" in decision.reason
+
+
+def test_final_external_send_still_requires_review_for_mcp_send_under_full():
+    """PA-02: MCP connector sends under full authority still need final review."""
+    from machina.permissions.policy import build_request, decide
+
+    session_id = str(uuid.uuid4())
+    request = build_request(
+        operation="tool.mcp_call",
+        mode="full",
+        agent_id="harness",
+        session_id=session_id,
+        tool="mcp_call",
+        capabilities=["mcp_external_review"],
+    )
+    grant = {
+        "session_id": session_id,
+        "agent_id": "harness",
+        "mode": "full",
+        "capability": "session",
+        "digest": "full-mode-session",
+    }
+    decision = decide(request, [grant])
+    assert decision.verdict == "pending"
+    assert "confirm" in decision.reason
+
+
+@pytest.mark.asyncio
+async def test_autonomy_downgrade_revokes_full_grant_and_persists_mapped_mode(
+    disposable_postgres, monkeypatch
+):
+    """PA-01: moving autonomy away from full must revoke live full authority."""
+    database = disposable_postgres
+    coordinator, grant, orchestration = await _resident_full_setup(database, monkeypatch)
+    from machina.resident import runtime, store
+
+    authority = await runtime.coordinator_authority(coordinator)
+    assert authority[0] == "full"
+    assert authority[1] is not None
+
+    downgraded = await store.update_profile(autonomy_mode="ask", session_id=str(coordinator))
+    assert downgraded["autonomy_mode"] == "ask"
+
+    # The live full grant is revoked, so stale authority is fenced.
+
+    assert await _live_full_grant(coordinator) is None
+    assert await runtime.revoke_full_authority(str(coordinator)) is False
+    assert await runtime.coordinator_authority(coordinator) == ("ask", None)
+
+    # The mapped durable session mode is persisted (ask) and full authority
+    # no longer resolves for the coordinator.
+    mode_row = await database.fetchrow(
+        "SELECT execution_mode FROM sessions WHERE id = $1", coordinator
+    )
+    assert str(mode_row["execution_mode"]) == "ask"
+
+
+@pytest.mark.asyncio
+async def test_autonomy_downgrade_to_auto_safe_maps_to_workspace(disposable_postgres, monkeypatch):
+    """PA-01/PA-03: auto-safe maps to workspace and full authority is revoked."""
+    database = disposable_postgres
+    coordinator, grant, orchestration = await _resident_full_setup(database, monkeypatch)
+    from machina.resident import runtime, store
+
+    assert (await runtime.coordinator_authority(coordinator))[0] == "full"
+
+    downgraded = await store.update_profile(autonomy_mode="auto-safe", session_id=str(coordinator))
+    assert downgraded["autonomy_mode"] == "auto-safe"
+
+    assert await _live_full_grant(coordinator) is None
+    assert await runtime.coordinator_authority(coordinator) == ("workspace", None)
+    mode_row = await database.fetchrow(
+        "SELECT execution_mode FROM sessions WHERE id = $1", coordinator
+    )
+    assert str(mode_row["execution_mode"]) == "workspace"

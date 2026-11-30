@@ -165,7 +165,50 @@ async def update_profile(
     )
     if row is None:  # pragma: no cover - ensured above
         raise ResidentError("resident profile disappeared")
-    return dict(row)
+    profile = dict(row)
+    # Autonomy changes are authority changes: persist the mapped durable
+    # session mode and revoke full-mode session grants whenever the operator
+    # moves away from (or into) a full posture. Without this, a downgrade to
+    # ask/auto-safe left the live full grant in place and a live full worker
+    # kept acting after the operator believed Maki had been lowered.
+    if autonomy_mode is not None:
+        mapped = {"ask": "ask", "auto-safe": "workspace", "full": "full"}.get(
+            str(autonomy_mode), "ask"
+        )
+        session_id = str(profile.get("session_id") or "")
+        if str(autonomy_mode) != "full":
+            if session_id:
+                await db.execute(
+                    "UPDATE sessions SET execution_mode = $2, last_activity = now() WHERE id = $1",
+                    uuid.UUID(session_id),
+                    mapped,
+                )
+            await revoke_full_authority(session_id, profile_key=profile_key)
+        elif session_id:
+            # Full posture: mint the live full grant for the coordinator so
+            # full authority cannot be left half-elevated (mode without grant).
+            from machina.permissions import store as permission_store
+
+            existing = await permission_store.list_grants(session_id, fresh=True)
+            if not any(
+                grant.get("mode") == "full"
+                and grant.get("capability") == "session"
+                and grant.get("digest") == "full-mode-session"
+                for grant in existing
+            ):
+                await permission_store.save_grant(
+                    {
+                        "session_id": session_id,
+                        "agent_id": "harness",
+                        "mode": "full",
+                        "capability": "session",
+                        "scope_path": None,
+                        "scope_type": "file",
+                        "grant_kind": "session",
+                        "digest": "full-mode-session",
+                    }
+                )
+    return profile
 
 
 _FENCE_WORKER_FAMILY = """
@@ -550,6 +593,68 @@ async def revoke_grant(grant_id: str) -> bool:
     result = await db.execute(
         "UPDATE resident_grants SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
         uid,
+    )
+    return result.endswith(" 1")
+
+
+# Full-mode session authority for the resident coordinator and every
+# descendant worker. Revoking the family rows is what makes an autonomy
+# downgrade actually stop an already-minted full worker: the coordinator's
+# source grant stops being live (broker source check) and each worker's own
+# full grant is marked revoked (permission_grants reader filters revoked).
+_REVOKE_FULL_AUTHORITY_SQL = """
+    WITH family AS (
+        SELECT worker.id AS worker_id FROM sessions AS worker
+        JOIN resident_profile AS profile ON profile.profile_key = $2 AND profile.session_id = $1
+        WHERE NOT worker.is_fork
+          AND (worker.parent_session_id = $1 OR $1 = ANY(worker.ancestor_session_ids))
+    ), coordinator AS (
+        SELECT session_id AS session_id FROM resident_profile
+        WHERE profile_key = $2 AND session_id = $1
+    )
+    UPDATE permission_grants AS full_grant
+    SET revoked = TRUE
+    WHERE (full_grant.session_id IN (SELECT worker_id FROM family)
+           OR full_grant.session_id IN (SELECT session_id FROM coordinator))
+      AND full_grant.mode = 'full'
+      AND full_grant.capability = 'session'
+      AND full_grant.digest = 'full-mode-session'
+      AND full_grant.revoked = FALSE
+    RETURNING full_grant.id
+"""
+
+
+async def revoke_full_authority(
+    session_id: str | uuid.UUID, *, profile_key: str = DEFAULT_PROFILE_KEY
+) -> bool:
+    """Revoke full-mode session grants for the resident coordinator + descendants.
+
+    Returns True when at least one full grant was revoked. After this call the
+    coordinator and any already-minted full worker can no longer act with full
+    authority: the durable permission rows are marked revoked and the broker's
+    inherited-source liveness check fails for delegated workers.
+    """
+    from machina.db.connection import db
+
+    row = await db.fetchrow(_REVOKE_FULL_AUTHORITY_SQL, uuid.UUID(str(session_id)), profile_key)
+    revoked = row is not None
+    if revoked:
+        from machina.permissions import store as permission_store
+
+        # Drop the per-turn / per-worker grant caches so the revocation is
+        # observed on the next guard instead of serving a stale full grant.
+        permission_store.invalidate_grant_cache(str(session_id))
+    return revoked
+
+
+async def clear_profile_session(
+    connection: asyncpg.Connection, profile_key: str = DEFAULT_PROFILE_KEY
+) -> bool:
+    """Clear a dangling resident_profile.session_id so a new session can be created."""
+    result = await connection.execute(
+        "UPDATE resident_profile SET session_id = NULL, updated_at = now() "
+        "WHERE profile_key = $1 AND session_id IS NOT NULL",
+        profile_key,
     )
     return result.endswith(" 1")
 

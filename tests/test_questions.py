@@ -105,11 +105,19 @@ async def test_notch_question_resumes_only_its_delegated_worker(
     for module in (
         "machina.db.connection",
         "machina.core.context",
-        "machina.core.session",
         "machina.core.orchestrator",
+        "machina.core.session",
+        "machina.core.usage",
         "machina.gateway.server",
-        "machina.resident.store",
+        "machina.resident.batches",
+        "machina.resident.initiative",
         "machina.resident.life",
+        "machina.resident.presence",
+        "machina.resident.reflection",
+        "machina.resident.review",
+        "machina.resident.rsi",
+        "machina.resident.self_model",
+        "machina.resident.store",
     ):
         monkeypatch.setattr(importlib.import_module(module), "db", database)
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN", "isolated-notch-question")

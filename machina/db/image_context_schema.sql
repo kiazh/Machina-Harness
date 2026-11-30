@@ -12,8 +12,18 @@ CREATE TABLE IF NOT EXISTS session_image_context (
 );
 
 -- CREATE TABLE IF NOT EXISTS cannot update a previously installed bound.
-ALTER TABLE session_image_context
-    DROP CONSTRAINT IF EXISTS session_image_context_images_msgpack_check;
-ALTER TABLE session_image_context
-    ADD CONSTRAINT session_image_context_images_msgpack_check
-    CHECK (octet_length(images_msgpack) <= 20979712);
+-- Guarded so a second boot is a no-op (no ACCESS EXCLUSIVE revalidation).
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'session_image_context_images_msgpack_check'
+          AND conrelid = 'session_image_context'::regclass
+          AND pg_get_constraintdef(oid) = 'CHECK ((octet_length(images_msgpack) <= 20979712))'
+    ) THEN
+        ALTER TABLE session_image_context
+            DROP CONSTRAINT IF EXISTS session_image_context_images_msgpack_check;
+        ALTER TABLE session_image_context
+            ADD CONSTRAINT session_image_context_images_msgpack_check
+            CHECK (octet_length(images_msgpack) <= 20979712);
+    END IF;
+END $$;

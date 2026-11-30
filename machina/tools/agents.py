@@ -24,6 +24,25 @@ current_session_id: ContextVar[uuid.UUID | None] = ContextVar("agent_session_id"
 current_agent_id: ContextVar[str | None] = ContextVar("agent_tool_owner_id", default=None)
 _background_delegations: set[asyncio.Task] = set()
 
+# Inline delegation is a bounded convenience, not an unbounded fork. Callers
+# poll ``delegate_status`` for children that outlive this window. Keeping the
+# ceiling in the tool contract also makes the broker digest truthful when the
+# agent supplies an arbitrary ``wait_seconds``.
+_INLINE_WAIT_DEFAULT = 120
+_INLINE_WAIT_MAX = 120
+_SETUP_WAIT_SECONDS = 30
+
+
+def _delegate_wait_limit(configured_wait: int | None, *, headless: bool = False) -> int:
+    """Return the cooperative inline wait, clamped to the tool contract."""
+    if headless:
+        return 0
+    try:
+        value = _INLINE_WAIT_DEFAULT if configured_wait is None else int(configured_wait)
+    except (TypeError, ValueError):
+        value = _INLINE_WAIT_DEFAULT
+    return max(0, min(value, _INLINE_WAIT_MAX))
+
 
 class DelegationToolResult(str):
     """Readable tool output carrying typed child pauses and cumulative spend."""
@@ -261,7 +280,9 @@ async def delegate(
 
         operation.add_done_callback(forget)
         ready, _ = await asyncio.wait(
-            {operation, child_started}, return_when=asyncio.FIRST_COMPLETED, timeout=30
+            {operation, child_started},
+            return_when=asyncio.FIRST_COMPLETED,
+            timeout=_SETUP_WAIT_SECONDS,
         )
         if operation in ready:
             result = await operation
@@ -277,21 +298,17 @@ async def delegate(
                 )
                 receipt.is_error = False
                 return receipt
-            try:
-                configured_wait = (
-                    wait_seconds
-                    if wait_seconds is not None
-                    else config.get("delegate_inline_wait_seconds")
-                )
-                wait_limit = max(
-                    0, min(int(120 if configured_wait is None else configured_wait), 3600)
-                )
-            except (TypeError, ValueError):
-                wait_limit = 120
+            configured_wait = (
+                wait_seconds
+                if wait_seconds is not None
+                else config.get("delegate_inline_wait_seconds")
+            )
             if get_current_principal() == "headless":
                 # The one-shot CLI closes its event loop after the turn. A
                 # detached worker would be lost before it could report back.
                 wait_limit = 0
+            else:
+                wait_limit = _delegate_wait_limit(configured_wait)
             if wait_limit:
                 done, _ = await asyncio.wait({operation}, timeout=wait_limit)
                 if not done:

@@ -20,6 +20,12 @@ def pytest_addoption(parser) -> None:
     )
 
 
+def pytest_collection_modifyitems(items) -> None:
+    for item in items:
+        if "disposable_postgres" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.db)
+
+
 @pytest_asyncio.fixture
 async def disposable_postgres():
     """Only the acceptance harness's local disposable database may be written."""

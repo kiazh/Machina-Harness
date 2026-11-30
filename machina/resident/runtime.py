@@ -16,7 +16,9 @@ from machina.resident import store
 __all__ = [
     "coordinator_authority",
     "ensure_session",
+    "grant_full_authority",
     "profile_status",
+    "revoke_full_authority",
     "resolve_approval",
 ]
 
@@ -320,6 +322,39 @@ def _apply_mode(profile: dict[str, Any], session: Any) -> None:
     set_session_mode(str(session.id), _SESSION_MODES.get(mode, "ask"))
 
 
+async def revoke_full_authority(session_id: uuid.UUID | str) -> bool:
+    """Revoke full-mode authority for the resident coordinator and descendants.
+
+    Called when the operator moves the autonomy posture away from ``full``
+    (or when a durable downgrade is detected): the live full grants are revoked
+    and the mapped durable session mode is applied, so a previously-minted full
+    worker can no longer act with full authority.
+    """
+    from machina.core.session_mode import set_session_mode
+
+    mapped = "ask"
+    profile = await store.get_profile()
+    if profile is not None:
+        mapped = {
+            "ask": "ask",
+            "auto-safe": "workspace",
+            "full": "full",
+        }.get(str(profile.get("autonomy_mode") or "auto-safe"), "ask")
+    revoked = await store.revoke_full_authority(session_id)
+    try:
+        from machina.core.session import session_manager
+
+        session = await session_manager.get_fresh(uuid.UUID(str(session_id)))
+        if session is not None:
+            set_session_mode(str(session.id), mapped)
+            await session_manager.set_execution_mode(uuid.UUID(str(session.id)), mapped)
+    except Exception:
+        # Revocation is the authority change; a session readback failure must
+        # not block it.
+        pass
+    return revoked
+
+
 async def coordinator_authority(
     session_id: uuid.UUID | str | None,
 ) -> tuple[str, dict | None] | None:
@@ -329,6 +364,11 @@ async def coordinator_authority(
     durable mode and the grant are read directly (never through the turn
     cache), so a revoked or downgraded coordinator cannot keep minting full
     workers for the rest of a long turn.
+
+    The durable session mode is reconciled against the profile's declared
+    autonomy posture here: if the profile has moved away from ``full`` while
+    the durable session still holds ``full``, the downgrade is applied (full
+    grant revoked, mapped durable mode persisted) before authority is returned.
     """
     from machina.permissions import store as permission_store
 
@@ -339,6 +379,13 @@ async def coordinator_authority(
         return None
     mode = str(session.execution_mode or "ask").lower()
     if mode != "full":
+        return mode, None
+    declared = str((await store.get_profile() or {}).get("autonomy_mode") or "auto-safe")
+    if declared != "full":
+        # Operator-downgrade reconciliation: full durable authority that the
+        # profile no longer declares must not survive as live authority.
+        await revoke_full_authority(session_id)
+        mode = {"ask": "ask", "auto-safe": "workspace", "full": "full"}.get(declared, "ask")
         return mode, None
     for grant in await permission_store.list_grants(str(session.id), fresh=True):
         if (
@@ -382,6 +429,13 @@ async def grant_full_authority(session: Any) -> bool:
     return True
 
 
+def _resident_session_mode(profile: dict[str, Any]) -> str:
+    """Map the profile autonomy posture onto a session execution mode."""
+    autonomy = str((profile or {}).get("autonomy_mode") or "auto-safe")
+    mapped = {"ask": "ask", "auto-safe": "workspace", "full": "full"}.get(autonomy, "ask")
+    return mapped if mapped in ("ask", "workspace", "sandbox", "full") else "ask"
+
+
 async def ensure_session() -> tuple[dict[str, Any], Any]:
     """Return the resident profile and its live session, creating both."""
     from machina.db.connection import db
@@ -399,18 +453,46 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
             profile = await store.get_profile(lock_with=connection)
             if profile is None:
                 raise store.ResidentError("resident profile disappeared")
-            if profile["session_id"] is not None:
+            # A concurrent first caller may have committed the session between
+            # the optimistic read above and this lock. Check the link on THIS
+            # connection: calling get_fresh() here would acquire a second pool
+            # connection while the profile row is locked, which deadlocks under
+            # a small pool. If it exists, reuse it after the transaction.
+            linked = profile.get("session_id")
+            linked_uuid = uuid.UUID(linked) if linked else None
+            linked_exists = (
+                await connection.fetchval(
+                    "SELECT 1 FROM sessions WHERE id = $1 AND status = 'active'",
+                    linked_uuid,
+                )
+                if linked_uuid is not None
+                else None
+            )
+            if linked_exists:
+                profile["session_id"] = str(linked_uuid)
+                session = None
+            else:
+                if linked is not None:
+                    # Genuinely dangling reference (e.g. a restored row whose
+                    # FK was never migrated): clear it instead of looping.
+                    await store.clear_profile_session(connection, profile["profile_key"])
+                session = await session_manager.create(
+                    title="Maki",
+                    agent_id="harness",
+                    goal="Maki, the resident companion",
+                    execution_mode=_resident_session_mode(profile),
+                    connection=connection,
+                )
+                profile["updated_at"] = await store.attach_session(
+                    connection, profile["profile_key"], session.id
+                )
+                profile["session_id"] = str(session.id)
+        if session is None:
+            # Reuse the session linked by the winner. Read after the
+            # transaction, so no pool connection is held while waiting.
+            session = await session_manager.get_fresh(uuid.UUID(profile["session_id"]))
+            if session is None:
                 continue
-            session = await session_manager.create(
-                title="Maki",
-                agent_id="harness",
-                goal="Maki, the resident companion",
-                connection=connection,
-            )
-            profile["updated_at"] = await store.attach_session(
-                connection, profile["profile_key"], session.id
-            )
-            profile["session_id"] = str(session.id)
         _apply_mode(profile, session)
         return profile, session
 

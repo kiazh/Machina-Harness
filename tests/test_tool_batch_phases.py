@@ -10,13 +10,16 @@ as-ready, and recording/replies are provider-ordered.
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from machina.core import tool_batch as batch_module
+from machina.core import tool_batch_guards as guards_module
 from machina.core.models import LLMResponse, StreamEvent
 from machina.core.parent_questions import current_parent_questions
 from machina.core.prompt import append_tool_messages
@@ -208,6 +211,120 @@ async def test_mixed_batch_runs_valid_siblings_and_keeps_provider_order(monkeypa
     ]
 
 
+def test_p1_05_timeout_entries_cover_internal_tool_budgets() -> None:
+    timeouts = batch_module._TOOL_TIMEOUTS
+    assert timeouts["web_form_submit"] == 46.0
+    assert timeouts["repo_stage"] == 121.0
+    assert timeouts["repo_activate"] == 121.0
+    assert timeouts["harness_delegate"] == 901.0
+    assert timeouts["harness_job"] == 301.0
+    assert timeouts["harness_features"] == 41.0
+    assert timeouts["resident_desktop_press"] == 42.0
+    assert timeouts["resident_desktop_run"] == 42.0
+    assert batch_module._PREFLIGHT_TIMEOUT_SECONDS == 45.0
+
+
+@pytest.mark.asyncio
+async def test_preflight_deadline_bounds_a_stuck_connector(monkeypatch):
+    hang = asyncio.Event()
+
+    async def stuck(_executor, _run):
+        await hang.wait()
+        return {}
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_resolve_spec", stuck)
+    monkeypatch.setattr(batch_module, "_PREFLIGHT_TIMEOUT_SECONDS", 0.05)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    events, _messages, _made, _pending = await _run(
+        _Host(), _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+    elapsed = loop.time() - started
+    hang.set()
+
+    assert elapsed < 1.0
+    assert _kinds(events) == [("tool_call", "one"), ("tool_result", "one")]
+    assert events[1].tool_result == "Error: tool 'read_file' preflight timed out after 0.05s"
+    assert events[1].tool_outcome == "failed"
+
+
+@pytest.mark.asyncio
+async def test_trace_context_exception_still_emits_a_tool_result(monkeypatch):
+    class _BadTrace:
+        def trace_tool_call(self, _item):
+            raise RuntimeError("trace exploded")
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_trace_hook", lambda _self: _BadTrace())
+    host = _Host()
+
+    events, _messages, made, pending = await _run(
+        host, _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+
+    assert _kinds(events) == [("tool_call", "one"), ("tool_result", "one")]
+    assert events[1].tool_result == "Error: trace exploded"
+    assert events[1].tool_outcome == "failed"
+    assert made[0]["outcome"] == "failed"
+    assert "trace exploded" in pending[0]["payload"]["result"]
+
+
+@pytest.mark.asyncio
+async def test_trace_finish_exception_still_emits_a_tool_result(monkeypatch):
+    class _BadFinish:
+        def finish(self, _outcome):
+            raise RuntimeError("finish exploded")
+
+    @contextmanager
+    def _trace_call(_item):
+        yield _BadFinish()
+
+    class _BadFinishTrace:
+        trace_tool_call = staticmethod(_trace_call)
+
+    monkeypatch.setattr(
+        batch_module.ToolBatchExecutor, "_trace_hook", lambda _self: _BadFinishTrace()
+    )
+    host = _Host()
+
+    events, _messages, made, _pending = await _run(
+        host, _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+
+    assert _kinds(events) == [("tool_call", "one"), ("tool_result", "one")]
+    assert events[1].tool_result == "Error: finish exploded"
+    assert made[0]["outcome"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_reaches_the_inline_tool_cancel_event(monkeypatch):
+    killed = threading.Event()
+    started = asyncio.Event()
+
+    async def execute(_name, **_args):
+        started.set()
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            # Mirrors meta_harness passing cancel_event to interop.run_task.
+            killed.set()
+            raise
+
+    monkeypatch.setattr(batch_module.registry, "execute", AsyncMock(side_effect=execute))
+    # The fixture host has no approval UI; bypass the broker so execution
+    # (the inline harness seam) is what gets cancelled.
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_guard_tool", AsyncMock(return_value=True))
+    task = asyncio.create_task(
+        _run(_Host(), _response(_call("harness_delegate", '{"task":"x"}', "one")))
+    )
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert killed.is_set()
+
+
 @pytest.mark.asyncio
 async def test_tool_exception_becomes_a_failed_result_and_is_recorded(monkeypatch):
     monkeypatch.setattr(
@@ -225,6 +342,69 @@ async def test_tool_exception_becomes_a_failed_result_and_is_recorded(monkeypatc
     assert made[0]["outcome"] == "failed"
     assert "boom" in pending[0]["payload"]["result"]
     assert messages[-1]["content"].startswith("Error: boom")
+
+
+@pytest.mark.asyncio
+async def test_completion_wrapper_exception_still_emits_and_records_a_failed_result(
+    monkeypatch,
+):
+    async def explode(_executor, _item, _session_id):
+        raise RuntimeError("wrapper exploded")
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_run_one", explode)
+    host = _Host()
+
+    events, messages, made, pending = await _run(
+        host, _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+
+    assert _kinds(events) == [("tool_call", "one"), ("tool_result", "one")]
+    assert events[1].tool_result == "Error: wrapper exploded"
+    assert events[1].tool_outcome == "failed"
+    assert made[0]["outcome"] == "failed"
+    assert "wrapper exploded" in pending[0]["payload"]["result"]
+    assert messages[-1]["content"].startswith("Error: wrapper exploded")
+
+
+@pytest.mark.asyncio
+async def test_missing_result_is_typed_before_the_event_and_durable_record(monkeypatch):
+    boundaries: list[str] = []
+    monkeypatch.setattr(
+        guards_module, "record_failure", lambda boundary, _error: boundaries.append(boundary)
+    )
+
+    async def no_result(_executor, item, _session_id):
+        item["result"] = None
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_run_one", no_result)
+    host = _Host()
+
+    events, messages, made, pending = await _run(
+        host, _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+
+    expected = "Error: tool 'read_file' returned no textual result"
+    assert _kinds(events) == [("tool_call", "one"), ("tool_result", "one")]
+    assert events[1].tool_result == expected
+    assert events[1].tool_outcome == "failed"
+    assert made[0]["outcome"] == "failed"
+    assert pending[0]["payload"]["result"] == expected
+    assert messages[-1]["content"] == expected
+    assert boundaries.count("agent.tool_result_missing") == 1
+
+
+@pytest.mark.asyncio
+async def test_artifact_view_normalizes_a_missing_result():
+    from machina.core.tool_views import ensure_item_artifact_view
+
+    item = {"name": "read_file", "result": None}
+
+    view = await ensure_item_artifact_view(item, uuid.uuid4(), "harness")
+
+    assert item["result"].startswith("Error:")
+    assert item["_failed"] is True
+    assert item["elapsed_ms"] == 0.0
+    assert view == item["result"]
 
 
 @pytest.mark.asyncio
@@ -321,7 +501,9 @@ async def test_completions_are_as_ready_but_recording_is_provider_ordered(monkey
         inflight += 1
         max_inflight = max(max_inflight, inflight)
         try:
-            await asyncio.sleep({"a": 0.03, "b": 0.02, "c": 0.01}[args["path"]])
+            # Generous gaps keep readiness order deterministic even with the
+            # bounded preflight's thread scheduling jitter.
+            await asyncio.sleep({"a": 0.12, "b": 0.08, "c": 0.04}[args["path"]])
         finally:
             inflight -= 1
         return f"read {args['path']}"

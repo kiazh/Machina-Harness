@@ -24,7 +24,7 @@ import os
 import secrets
 import sys
 import threading
-from queue import Full, Queue
+from queue import Empty, Full, Queue
 from typing import Any
 
 
@@ -57,10 +57,43 @@ logger = logging.getLogger(__name__)
 # requests such as prompt.cancel have to stay dispatchable) and must never
 # grow this process's memory without limit. 4096 frames is far above any
 # healthy UI's backlog; reaching it means the channel is effectively dead.
+#
+# F9: two lanes. A PRIORITY lane carries terminal/control/approval/JSON-RPC
+# response frames and can never be dropped for lack of space; only best-
+# effort text deltas on the NORMAL lane are droppable. The stop sentinel is
+# placed on the NORMAL lane and the writer drains priority first. A dropped
+# delta increments a gap counter and emits a priority ``event.gap`` frame so
+# the client knows replay may have holes.
 _WRITE_QUEUE_MAX = 4096
-_write_queue: Queue[str | None] = Queue(maxsize=_WRITE_QUEUE_MAX)
+_PRIORITY_QUEUE_MAX = 1024
+_write_queue: Queue[str | None] = Queue(maxsize=_WRITE_QUEUE_MAX)  # normal lane
+_write_queue_priority: Queue[str | None] = Queue(maxsize=_PRIORITY_QUEUE_MAX)
 _write_thread: threading.Thread | None = None
 _write_failures = 0
+_dropped_deltas = 0
+
+#: Notification event types that are best-effort and may be dropped under
+#: backpressure. Everything else is priority and reserved.
+_DROPPABLE_DELTA_TYPES = frozenset({"message.delta", "text", "delta"})
+#: Terminal/control/approval notification types always take the priority lane.
+_PRIORITY_EVENT_TYPES = frozenset(
+    {
+        "message.complete",
+        "message.stopping",
+        "error",
+        "needs_approval",
+        "permission.required",
+        "approval.resolved",
+        "turn.ownership_lost",
+        "turn.cleanup_pending",
+        "turn.aborted",
+        "event.gap",
+        "shutdown",
+    }
+)
+#: Bounded blocking deadline for priority writes before escalating.
+PRIORITY_WRITE_TIMEOUT_SECONDS = 5.0
+WRITER_FLUSH_TIMEOUT_SECONDS = 5.0
 
 # Inbound protocol lines are bounded too: a flooding client applies
 # back-pressure to its own reader thread instead of growing the queue
@@ -83,30 +116,57 @@ _CONTROL_METHODS = frozenset({"prompt.cancel", "approvals.resolve", "mode.revoke
 # before their handlers are cancelled and joined.
 REQUEST_DRAIN_TIMEOUT_SECONDS = 10.0
 REQUEST_CANCEL_GRACE_SECONDS = 0.35
-WRITER_FLUSH_TIMEOUT_SECONDS = 5.0
+
+
+def _emit_line(line: str) -> None:
+    try:
+        _protocol_out.write(line)
+        _protocol_out.flush()
+    except (OSError, ValueError) as exc:
+        global _write_failures
+        _write_failures += 1
+        # The UI went away or the fd is non-blocking. Keep the loop alive
+        # (stdin EOF still drives shutdown) but never lose the evidence.
+        if _write_failures == 1 or _write_failures % 100 == 0:
+            logger.error("gateway protocol write failed (%d so far): %s", _write_failures, exc)
+
+
+def _drain_priority() -> None:
+    """Write every queued priority frame."""
+    while True:
+        try:
+            line = _write_queue_priority.get_nowait()
+        except Empty:
+            break
+        if line is None:
+            continue
+        _emit_line(line)
 
 
 def _writer_loop() -> None:
-    """Write protocol frames off the event loop, in order.
+    """Write protocol frames off the event loop, priority lane first.
 
     ``write``/``flush`` on a pipe the UI stopped draining blocks until the
     pipe buffer frees; running that on the loop thread would make cancel and
-    shutdown requests undispatchable. A single thread preserves frame order.
+    shutdown requests undispatchable. A single thread preserves per-lane
+    order; terminal/control/approval/JSON-RPC frames drain before best-effort
+    deltas. The stop sentinel is on the normal lane; priority is drained
+    first on shutdown.
     """
     while True:
-        line = _write_queue.get()
-        if line is None:
-            return
+        # Always prefer priority so a terminal is never stuck behind a full
+        # normal backlog.
+        _drain_priority()
         try:
-            _protocol_out.write(line)
-            _protocol_out.flush()
-        except (OSError, ValueError) as exc:
-            global _write_failures
-            _write_failures += 1
-            # The UI went away or the fd is non-blocking. Keep the loop alive
-            # (stdin EOF still drives shutdown) but never lose the evidence.
-            if _write_failures == 1 or _write_failures % 100 == 0:
-                logger.error("gateway protocol write failed (%d so far): %s", _write_failures, exc)
+            line = _write_queue.get(timeout=0.05)
+        except Empty:
+            continue
+        if line is None:
+            # Sentinel on the normal lane; drain any reserved frames first.
+            _drain_priority()
+            return
+        _emit_line(line)
+        _drain_priority()
 
 
 def _start_writer() -> None:
@@ -130,6 +190,9 @@ def _stop_writer() -> None:
         logger.error(
             "gateway protocol writer backlog exceeded; %d frame(s) discarded", _write_queue.qsize()
         )
+        # Still try to drain priority before stopping.
+        _drain_priority()
+        thread.join(WRITER_FLUSH_TIMEOUT_SECONDS)
         return
     thread.join(WRITER_FLUSH_TIMEOUT_SECONDS)
     if thread.is_alive():
@@ -138,19 +201,84 @@ def _stop_writer() -> None:
         )
 
 
+def _is_priority_frame(frame: dict[str, Any]) -> bool:
+    """True for terminal/control/approval/JSON-RPC-response frames (F9)."""
+    if not isinstance(frame, dict):
+        return True
+    # JSON-RPC response: has id + result/error, no method.
+    if "method" not in frame and ("result" in frame or "error" in frame or "id" in frame):
+        return True
+    method = frame.get("method")
+    params = frame.get("params")
+    event_type = None
+    if isinstance(params, dict):
+        event_type = params.get("type") or params.get("eventType")
+    if method not in (None, "event"):
+        # Non-event notifications (shell.job, shutdown, ...) are not droppable.
+        return True
+    if event_type in _DROPPABLE_DELTA_TYPES:
+        return False
+    if event_type in _PRIORITY_EVENT_TYPES:
+        return True
+    # Unknown event types default to reserved (safer than dropping protocol).
+    return True
+
+
+def _emit_gap(dropped: int) -> None:
+    line = (
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {"type": "event.gap", "dropped": dropped},
+            },
+            ensure_ascii=False,
+            default=str,
+        )
+        + "\n"
+    )
+    try:
+        _write_queue_priority.put_nowait(line)
+    except Full:
+        logger.error("event.gap could not be queued; gateway output is saturated")
+
+
 def _write(frame: dict[str, Any]) -> None:
-    """Hand one frame to the writer thread; never blocks the event loop."""
+    """Hand one frame to the writer thread; only best-effort deltas drop."""
     line = json.dumps(frame, ensure_ascii=False, default=str) + "\n"
     _start_writer()
+    if _is_priority_frame(frame):
+        try:
+            _write_queue_priority.put_nowait(line)
+            return
+        except Full:
+            pass
+        # Bounded blocking backpressure; never unbounded, never dropped.
+        try:
+            _write_queue_priority.put(line, timeout=PRIORITY_WRITE_TIMEOUT_SECONDS)
+            return
+        except Full:
+            logger.error(
+                "gateway priority queue full (%d frames); terminal/control frame "
+                "delivery is saturated",
+                _PRIORITY_QUEUE_MAX,
+            )
+            _emit_gap(1)
+            return
     try:
         _write_queue.put_nowait(line)
     except Full:
-        # Back-pressure is exhausted: the UI is not draining. Dropping the
-        # frame keeps the loop responsive so the user can still cancel or
-        # shut the gateway down; log it rather than losing it silently.
+        # Back-pressure is exhausted on best-effort deltas only. Dropping the
+        # delta keeps the loop responsive; record a gap for the client.
+        global _dropped_deltas
+        _dropped_deltas += 1
         logger.error(
-            "gateway protocol write queue is full (%d frames); dropping a frame", _WRITE_QUEUE_MAX
+            "gateway protocol write queue is full (%d frames); dropping a delta "
+            "(%d dropped so far)",
+            _WRITE_QUEUE_MAX,
+            _dropped_deltas,
         )
+        _emit_gap(_dropped_deltas)
 
 
 def _put_inbound(

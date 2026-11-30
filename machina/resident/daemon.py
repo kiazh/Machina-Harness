@@ -30,6 +30,11 @@ DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
 COMMITMENT_TIMEOUT_SECONDS = 300
 COMMITMENT_POLL_SECONDS = 1
+#: Bound for one operator approval wait inside a commitment worker. The
+#: permission broker already supports an approval timeout; this bounds the
+#: resident-side handler so a single unanswered card cannot hold the
+#: commitment (and the rest of the heartbeat) open indefinitely.
+APPROVAL_WAIT_SECONDS = 900
 HEARTBEAT_RETRY_MESSAGE = "Couldn’t check for scheduled work. Maki will retry."
 
 
@@ -335,7 +340,10 @@ class ResidentDaemon:
                     pending[request_id] = entry
                 try:
                     with waiting_for_operator():
-                        return await _await_approval_decision(future, request_id)
+                        return await asyncio.wait_for(
+                            _await_approval_decision(future, request_id),
+                            timeout=APPROVAL_WAIT_SECONDS,
+                        )
                 finally:
                     if pending is not None and pending.get(request_id) is entry:
                         pending.pop(request_id)

@@ -160,20 +160,23 @@ def _flags() -> tuple[bool, bool]:
         return True, True
 
 
-def _blind_cap(result_str: str, limit: int, *, reason: str) -> str:
+def _blind_cap(result_str: Any, limit: int, *, reason: str) -> str:
     """Bounded blind cap with an explicit unrecoverable marker (C06).
 
     The marker is appended to the kept prefix (the established disclosure
     shape) so it survives later condensation; it states exactly what was
     kept, that the omitted text cannot be recovered this turn, and the honest
-    remedy — re-run the tool. No artifact path is claimed.
+    remedy — re-run the tool. No artifact path is claimed. Non-string results
+    are coerced first: a fail-open handler must not raise on the value it is
+    trying to bound.
     """
-    kept = min(len(result_str), max(0, limit))
+    text = result_str if isinstance(result_str, str) else str(result_str or "")
+    kept = min(len(text), max(0, limit))
     marker = (
-        f"\n[no_artifact: {reason}; showing {kept} of {len(result_str)} chars — "
+        f"\n[no_artifact: {reason}; showing {kept} of {len(text)} chars — "
         f"the omitted text is unrecoverable, re-run the tool for the full output]"
     )
-    return result_str[:kept] + marker
+    return text[:kept] + marker
 
 
 async def bounded_tool_view(
@@ -197,6 +200,8 @@ async def bounded_tool_view(
     observed at capture time; the store derives ``content_revision`` as a
     content hash and records the audited producer-truncation state.
     """
+    if not isinstance(result_str, str):
+        result_str = f"Error: tool '{tool_name}' returned no textual result"
     try:
         limit = _append_limit(tool_name)
         if len(result_str) <= limit:
@@ -301,9 +306,15 @@ async def ensure_item_artifact_view(
     view = item.get("_artifact_view")
     if view is not None:
         return view
+    result = item.get("result")
+    if not isinstance(result, str):
+        result = f"Error: tool '{item.get('name') or 'tool'}' produced no result"
+        item["result"] = result
+        item["_failed"] = True
+        item.setdefault("elapsed_ms", 0.0)
     view, artifact_id = await bounded_tool_view(
         item["name"],
-        item["result"],
+        result,
         session_id=session_id,
         agent_id=agent_id,
         status=status,

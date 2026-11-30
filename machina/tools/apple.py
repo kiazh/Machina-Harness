@@ -2,11 +2,55 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 import shutil
-import subprocess
+import signal
 
 from machina.core.exceptions import ToolError
 from machina.tools.base import registry
+
+
+async def _run_osascript(command: list[str], timeout: float) -> tuple[int, str, str]:
+    """Run osascript off the event loop with a hard, killable deadline."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=os.name != "nt",
+        )
+    except OSError as error:
+        raise ToolError(f"osascript could not be started: {type(error).__name__}") from None
+
+    async def finish() -> tuple[bytes, bytes]:
+        stdout, stderr = await proc.communicate()
+        return stdout, stderr
+
+    async def stop() -> None:
+        try:
+            if os.name != "nt":
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            else:
+                proc.kill()
+        except (OSError, ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+
+    try:
+        stdout, stderr = await asyncio.wait_for(finish(), timeout=timeout)
+    except asyncio.CancelledError:
+        await stop()
+        raise
+    except TimeoutError:
+        await stop()
+        raise ToolError(f"osascript timed out after {timeout:g}s") from None
+    return (
+        proc.returncode or 0,
+        stdout.decode("utf-8", "replace"),
+        stderr.decode("utf-8", "replace"),
+    )
+
 
 _JXA_MAIL_DRAFT = r"""
 function run(argv) {
@@ -58,14 +102,11 @@ async def apple_mail_draft(to: str, subject: str, body: str) -> str:
         subject,
         body,
     ]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ToolError(f"Apple Mail draft failed: {type(error).__name__}") from None
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip().splitlines()
+    returncode, stdout, stderr = await _run_osascript(command, 30)
+    if returncode != 0:
+        detail = (stderr or stdout).strip().splitlines()
         raise ToolError(f"Apple Mail draft failed: {detail[-1] if detail else 'osascript error'}")
-    identifier = (result.stdout or "").strip()
+    identifier = stdout.strip()
     return f"Apple Mail draft created{f' (id {identifier})' if identifier else ''}; review it before sending."
 
 
@@ -122,14 +163,11 @@ async def apple_mail_send(to: str, subject: str, body: str) -> str:
         subject,
         body,
     ]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ToolError(f"Apple Mail send failed: {type(error).__name__}") from None
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip().splitlines()
+    returncode, stdout, stderr = await _run_osascript(command, 45)
+    if returncode != 0:
+        detail = (stderr or stdout).strip().splitlines()
         raise ToolError(f"Apple Mail send failed: {detail[-1] if detail else 'osascript error'}")
-    identifier = (result.stdout or "").strip()
+    identifier = stdout.strip()
     return f"Email sent{f' (id {identifier})' if identifier else ''}."
 
 
@@ -191,13 +229,10 @@ async def apple_calendar_agenda(start: str, end: str) -> str:
         start.strip(),
         end.strip(),
     ]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ToolError(f"Apple Calendar agenda failed: {type(error).__name__}") from None
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip().splitlines()
+    returncode, stdout, stderr = await _run_osascript(command, 45)
+    if returncode != 0:
+        detail = (stderr or stdout).strip().splitlines()
         raise ToolError(
             f"Apple Calendar agenda failed: {detail[-1] if detail else 'osascript error'}"
         )
-    return (result.stdout or "").strip() or "No events in range."
+    return stdout.strip() or "No events in range."

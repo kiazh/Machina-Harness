@@ -475,7 +475,9 @@ async def terminal(
     try:
         from machina.workspace import snapshots as snapshot_module
 
-        snapshot_module.begin_terminal_capture()
+        # git rev-parse/status are synchronous disk work; keep them off the
+        # event loop so other sessions are not blocked by the first command.
+        await asyncio.to_thread(snapshot_module.begin_terminal_capture)
     except Exception as error:
         record_failure("terminal.begin_snapshot_capture", error)
 

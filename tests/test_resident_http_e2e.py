@@ -100,13 +100,17 @@ async def test_notch_approval_round_trip(disposable_postgres, monkeypatch, tmp_p
         "machina.db.connection",
         "machina.core.context",
         "machina.core.session",
+        "machina.core.usage",
         "machina.gateway.server",
-        "machina.resident.store",
-        "machina.resident.life",
-        "machina.resident.self_model",
+        "machina.resident.batches",
         "machina.resident.initiative",
+        "machina.resident.life",
         "machina.resident.presence",
+        "machina.resident.reflection",
+        "machina.resident.review",
         "machina.resident.rsi",
+        "machina.resident.self_model",
+        "machina.resident.store",
     ):
         monkeypatch.setattr(importlib.import_module(module), "db", disposable_postgres)
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN", "isolated-notch-test-token")
@@ -194,6 +198,9 @@ async def test_notch_approval_round_trip(disposable_postgres, monkeypatch, tmp_p
                 async def rpc(method, **params):
                     return await client.post("/rpc", json={"method": method, "params": params})
 
+                # Concurrent first-status calls must converge on one session:
+                # a waiter that acquires the profile lock after another caller
+                # created it must reuse the committed link, not replace it.
                 statuses = await asyncio.gather(*(rpc("resident.status") for _ in range(4)))
                 status = statuses[0].raise_for_status().json()["result"]
                 session_id = status["sessionId"]

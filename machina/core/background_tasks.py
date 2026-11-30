@@ -17,9 +17,51 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from typing import Any
+
+from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
+
+#: Narrow, transport-owned sink for turn-path work that outlives its join.
+#: A transport installs ``engine.register_retirement`` for the turn so claim
+#: release and provider close cannot race still-running owned work. Core never
+#: imports the engine; a missing sink keeps the strong-reference quarantine.
+TurnRetirementSink = Callable[[asyncio.Future], None]
+_turn_retirement_sink: ContextVar[TurnRetirementSink | None] = ContextVar(
+    "turn_retirement_sink", default=None
+)
+
+
+def set_turn_retirement_sink(sink: TurnRetirementSink) -> Any:
+    """Attach the active turn's retirement sink; returns a reset token."""
+    return _turn_retirement_sink.set(sink)
+
+
+def reset_turn_retirement_sink(token: Any) -> None:
+    _turn_retirement_sink.reset(token)
+
+
+def report_quarantined_retirement(task: asyncio.Future, label: str) -> None:
+    """Hand a quarantined join to the active turn engine, or report pending."""
+    sink = _turn_retirement_sink.get()
+    if sink is None:
+        # No engine is attached (CLI/headless/offline): keep the strong
+        # reference below and make the unowned pending work observable.
+        record_failure(
+            "turn.retirement_pending",
+            RuntimeError(f"quarantined join {label} has no attached turn engine"),
+        )
+        return
+    try:
+        sink(task)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        record_failure("turn.retirement_sink", error)
 
 
 # Strong references so scheduled tasks are never garbage-collected mid-flight.
@@ -131,6 +173,12 @@ class CompletedOnCancellation(asyncio.CancelledError):
         self.result = result
 
 
+# Turn-path teardown/persistence joins must retire in bounded time: a provider
+# ``aclose()`` against a half-open socket or a DB write stuck on a recycled pool
+# must not hold the turn claim forever. Quarantined work stays strongly
+# referenced and is observed, never reported as retired.
+TURN_JOIN_TIMEOUT_SECONDS = 30.0
+
 # Strong references so a quarantined join is never GC'd mid-flight and its
 # eventual failure is observed instead of silently lost.
 _quarantined_joins: set[asyncio.Task] = set()
@@ -139,6 +187,9 @@ _quarantined_joins: set[asyncio.Task] = set()
 def _quarantine_join(task: asyncio.Task, label: str) -> None:
     """Cancel an unsettled join, keep it referenced, observe its outcome."""
     _quarantined_joins.add(task)
+    # Feed the active turn engine before cancelling: its deferred close must
+    # see this task as an outstanding retirement until it actually settles.
+    report_quarantined_retirement(task, label)
     task.cancel()
 
     def retired(done: asyncio.Task) -> None:
@@ -203,28 +254,81 @@ async def await_joined_bounded(operation, *, timeout: float, label: str) -> bool
     return True
 
 
-async def await_joined(operation, *, capture_result: bool = False):
-    """Finish an operation before propagating caller cancellation."""
+async def await_joined(
+    operation,
+    *,
+    capture_result: bool = False,
+    timeout: float | None = None,
+    label: str = "join",
+):
+    """Finish an operation before propagating caller cancellation.
+
+    ``timeout=None`` keeps the historical transport behavior (wait for the
+    operation, consuming repeated cancellations). Turn teardown and
+    persistence seams pass a deadline so cancellation-resistant work cannot
+    hold the claim forever: on expiry the operation is quarantined (cancelled,
+    strongly referenced, outcome observed), ``False`` is returned when the
+    caller is not cancelled, and caller cancellation is re-raised when it is.
+    A settled failure is raised/logged exactly like the unbounded path. An
+    operation that cancels itself is never reported as successful: it returns
+    ``False`` and records a ``join.cancelled`` failure.
+    """
     task = asyncio.ensure_future(operation)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
+    caller_cancelled: asyncio.CancelledError | None = None
+    retried_cancellation = False
+    while True:
+        try:
+            await asyncio.wait({task}, timeout=timeout)
+            break
+        except asyncio.CancelledError as exc:
+            caller_cancelled = exc
+            if timeout is None:
+                # Historical transport behavior: an unbounded join waits for
+                # the operation through repeated cancellations. Claim release
+                # depends on retirement, not on the caller stopping.
                 continue
-            except Exception:
-                break
-        if not task.cancelled() and task.exception() is not None:
-            logger.warning("Joined operation failed during cancellation: %s", task.exception())
-        if capture_result and not task.cancelled() and task.exception() is None:
+            if retried_cancellation:
+                # A second cancellation is uncertainty, not proof of
+                # retirement: quarantine the work and let the caller stop.
+                if not task.done():
+                    _quarantine_join(task, label)
+                raise
+            retried_cancellation = True
+    if not task.done():
+        _quarantine_join(task, label)
+        logger.warning("join deadline exceeded label=%s; work quarantined", label)
+        if caller_cancelled is not None:
+            raise caller_cancelled
+        return False
+    if task.cancelled():
+        if caller_cancelled is not None:
+            raise caller_cancelled
+        # The operation cancelled itself: it did not settle. A settlement
+        # that lands here must never look successful — observe it and report
+        # "pending" to the caller instead.
+        record_failure("join.cancelled", asyncio.CancelledError(label))
+        return False
+    error = task.exception()
+    if error is not None:
+        if caller_cancelled is not None:
+            logger.warning("Joined operation failed during cancellation: %s", error)
+            raise caller_cancelled
+        raise error
+    if caller_cancelled is not None:
+        if capture_result:
             raise CompletedOnCancellation(task.result()) from None
-        raise
+        raise caller_cancelled
+    return task.result()
 
 
 @asynccontextmanager
-async def joined_teardown(*, stream=None, cleanup=None):
+async def joined_teardown(
+    *,
+    stream=None,
+    cleanup=None,
+    timeout: float = TURN_JOIN_TIMEOUT_SECONDS,
+    label: str = "joined_teardown",
+):
     try:
         yield stream
     finally:
@@ -237,4 +341,4 @@ async def joined_teardown(*, stream=None, cleanup=None):
                 if cleanup is not None:
                     await cleanup()
 
-        await await_joined(finish())
+        await await_joined(finish(), timeout=timeout, label=label)

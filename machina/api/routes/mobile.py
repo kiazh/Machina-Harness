@@ -151,9 +151,12 @@ async def _start_detached(
     req: PromptRequest,
     *,
     resume: tuple[dict, dict] | None = None,
+    authority: dict[str, Any] | None = None,
 ) -> tuple[str, int]:
     """Start a turn independent of the request and return ``(turn_id, cursor)``."""
-    response = await _stream_session(str(session_id), req, resume=resume, persist=True)
+    response = await _stream_session(
+        str(session_id), req, resume=resume, persist=True, authority=authority
+    )
     iterator = response.body_iterator
     ready: asyncio.Future[tuple[str, int]] = asyncio.get_running_loop().create_future()
 
@@ -225,6 +228,72 @@ def _uuid_or_400(value: str) -> uuid.UUID:
         raise HTTPException(400, "invalid session ID") from None
 
 
+async def _resident_session_id() -> str | None:
+    """Maki's current session id without creating a resident (F1)."""
+    try:
+        from machina.resident.store import get_profile
+
+        profile = await get_profile()
+    except Exception as error:
+        logger.warning("could not load resident profile (%s)", type(error).__name__)
+        return None
+    if profile and profile.get("session_id"):
+        return str(profile["session_id"])
+    return None
+
+
+def _device_authority(auth: AuthContext) -> dict[str, Any] | None:
+    """A paired device can never raise the session above ``ask`` (F2).
+
+    Execution-time authority is intersected with session/agent authority by
+    ``merge_authority`` + ``check_mode_cap``; this overlay only ever narrows.
+    Approval resume is intentionally not capped here (one digest-bound exact
+    action, revalidated). Operators are not devices and keep existing authority.
+    """
+    if auth.is_device:
+        return {"max_mode": "ask"}
+    return None
+
+
+async def _history_snapshot(sid: uuid.UUID, *, limit: int) -> tuple[list[Any], int]:
+    """Read transcript + event cursor atomically (F3).
+
+    One ``REPEATABLE READ`` transaction on one connection reads ``MAX(seq)``
+    from ``turn_events`` and the newest ``context_chunks`` at the same snapshot
+    boundary, decoded via ``context_manager._row_to_chunk``. No event appended
+    between two reads can be skipped, and no chunk written between them can
+    slip past the cursor.
+    """
+    from machina.db.connection import db
+
+    if not db.connected:
+        # No DB: no replay cursor exists; transcript read is the snapshot.
+        chunks = await context_manager.get_chunks(sid, limit=limit, include_embedding=False)
+        return chunks, 0
+    async with db.acquire() as connection:
+        async with connection.transaction(isolation="repeatable_read"):
+            cursor = int(
+                await connection.fetchval(
+                    "SELECT COALESCE(MAX(seq), 0) FROM turn_events WHERE session_id = $1",
+                    sid,
+                )
+                or 0
+            )
+            rows = await connection.fetch(
+                """SELECT id, session_id, agent_id, chunk_type, payload_msgpack,
+                          token_count, NULL::vector AS embedding, created_at,
+                          accessed_at, document_source
+                   FROM context_chunks
+                   WHERE session_id = $1
+                   ORDER BY created_at DESC, event_seq DESC NULLS LAST, id DESC
+                   LIMIT $2""",
+                sid,
+                max(1, int(limit)),
+            )
+    chunks = [context_manager._row_to_chunk(row) for row in rows]
+    return chunks, cursor
+
+
 def _prompt_text(value: str) -> str:
     text = value.strip()
     if not text:
@@ -278,7 +347,7 @@ async def mobile_history(
     """Transcript snapshot plus the event cursor that follows it."""
     sid = _uuid_or_400(session_id)
     session = await _session_or_404(sid)
-    chunks = await context_manager.get_chunks(sid, limit=limit, include_embedding=False)
+    chunks, cursor = await _history_snapshot(sid, limit=limit)
     history = _redact_value(history_from_chunks(chunks))
     resident_id = None
     try:
@@ -292,7 +361,10 @@ async def mobile_history(
     return {
         "session": _mobile_session(session, resident_id),
         "history": history,
-        "cursor": await latest_seq(sid),
+        # Cursor and transcript are read from one repeatable-read snapshot
+        # (F3): no event between them can be skipped. Clients replay
+        # ``GET /events?after=cursor`` and dedupe by seq.
+        "cursor": cursor,
     }
 
 
@@ -300,7 +372,7 @@ async def mobile_history(
 async def mobile_turn(
     session_id: str,
     req: MobileTurnRequest,
-    _auth: AuthContext = Depends(require_scope("chat")),
+    auth: AuthContext = Depends(require_scope("chat")),
 ) -> dict[str, Any]:
     """Start a detached turn; the HTTP client may disconnect immediately."""
     sid = _uuid_or_400(session_id)
@@ -312,9 +384,28 @@ async def mobile_turn(
             409,
             "this session is bridged from an external Harness; open it there",
         )
+    # F1: prompting Maki is `resident:write`, not a side effect of `chat`.
+    resident_id = await _resident_session_id()
+    if resident_id is not None and str(sid) == resident_id:
+        if "resident:write" not in auth.scopes:
+            raise HTTPException(
+                403,
+                "prompting Maki requires the resident:write scope; "
+                "use POST /api/v1/mobile/resident/prompt",
+            )
+    # F2: a paired device can never inherit a full-mode session's
+    # no-approval host authority. Reject full-mode sessions outright for a
+    # generic device turn; operators are unaffected.
+    if auth.is_device and str(getattr(session, "execution_mode", "ask") or "ask").lower() == "full":
+        raise HTTPException(
+            403,
+            "a paired device cannot drive a full-mode session; "
+            "the session must not grant no-approval host authority",
+        )
     turn_id, cursor = await _start_detached(
         sid,
         PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
+        authority=_device_authority(auth),
     )
     return {"sessionId": str(sid), "turnId": turn_id, "cursor": cursor}
 
@@ -333,13 +424,22 @@ async def mobile_events(
     """SSE replay from ``after`` (or Last-Event-ID), then live polling."""
     sid = _uuid_or_400(session_id)
     await _session_or_404(sid)
-    if after == 0 and last_event_id:
+    # F4: cursor is max(query, valid Last-Event-ID); a malformed header is a
+    # 400, never silently treated as after=0. A browser reconnect to the same
+    # URL plus Last-Event-ID cannot replay already-seen events.
+    if last_event_id:
         try:
-            after = max(0, int(last_event_id))
+            header_cursor = int(last_event_id)
         except ValueError:
-            pass
+            raise HTTPException(400, "malformed Last-Event-ID header") from None
+        if header_cursor < 0:
+            raise HTTPException(400, "malformed Last-Event-ID header")
+        after = max(after, header_cursor)
     key = _stream_key(auth)
-    if not _claim_stream(key):
+    # F7: pre-check cap WITHOUT incrementing; the slot is claimed only when
+    # the generator actually starts (and released in its finally). An
+    # unstarted response cannot leak a slot.
+    if _stream_counts.get(key, 0) >= _stream_cap():
         raise HTTPException(
             429,
             "too many event streams for this device",
@@ -347,6 +447,8 @@ async def mobile_events(
         )
 
     async def event_stream() -> AsyncGenerator[str, None]:
+        if not _claim_stream(key):
+            return
         cursor = after
         last_heartbeat = asyncio.get_running_loop().time()
         last_revocation_check = last_heartbeat
@@ -548,7 +650,7 @@ async def mobile_resident_status(
 @router.post("/api/v1/mobile/resident/prompt", status_code=202)
 async def mobile_resident_prompt(
     req: MobileResidentPromptRequest,
-    _auth: AuthContext = Depends(require_scope("resident:write")),
+    auth: AuthContext = Depends(require_scope("resident:write")),
 ) -> dict[str, Any]:
     """Send Maki a turn without exposing resident.grant/kill/setup."""
     from machina.resident import runtime as resident_runtime
@@ -557,5 +659,10 @@ async def mobile_resident_prompt(
     turn_id, cursor = await _start_detached(
         session.id,
         PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
+        # F2: a paired device cannot lift Maki above ask-mode; one digest-
+        # bound approval is still required for sensitive actions. Capped
+        # without widening session/agent authority. Resident prompt already
+        # requires resident:write.
+        authority=_device_authority(auth),
     )
     return {"sessionId": str(session.id), "turnId": turn_id, "cursor": cursor}

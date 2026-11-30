@@ -21,6 +21,38 @@ from pathlib import Path
 _VERSION_RE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 _UPDATE_STATE = "machina-update-state.json"
 
+_PIN_ENV_VARS = (
+    "MACHINA_UPDATE_PIN",
+    "MACHINA_AUTO_UPDATE_PIN",
+    "MACHINA_PINNED_COMMIT",
+    "MACHINA_PINNED_REF",
+    "MACHINA_UPDATE_COMMIT",
+    "MACHINA_UPDATE_REF",
+)
+_ALLOW_UNPINNED_ENV_VARS = (
+    "MACHINA_UPDATE_ALLOW_UNPINNED",
+    "MACHINA_ALLOW_UNPINNED_UPDATE",
+    "MACHINA_AUTO_UPDATE_ALLOW_UNPINNED",
+    "MACHINA_UPDATE_UNPINNED",
+    "MACHINA_ALLOW_UNPINNED",
+)
+
+
+def _configured_pin() -> str | None:
+    for name in _PIN_ENV_VARS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
+
+
+def _allow_unpinned_updates() -> bool:
+    for name in _ALLOW_UNPINNED_ENV_VARS:
+        value = os.environ.get(name, "").strip().lower()
+        if value in {"1", "true", "yes", "on"}:
+            return True
+    return False
+
 
 def _run(args: list[str], *, cwd: Path, timeout: float) -> subprocess.CompletedProcess[str] | None:
     try:
@@ -438,11 +470,36 @@ def auto_update(*, force: bool = False) -> None:
 
 
 def _check_and_apply_update(root: Path, status: _UpdateSpinner, *, reexec: bool = True) -> None:
+    pin = _configured_pin()
+    allow_unpinned = _allow_unpinned_updates()
+    if pin is None and not allow_unpinned:
+        message = (
+            "Auto-update is disabled: no pinned release/commit configured. "
+            "Set MACHINA_UPDATE_PIN=<commit> (or MACHINA_UPDATE_ALLOW_UNPINNED=1) to enable."
+        )
+        status.finish(message, "warning")
+        return
     fetched = _fetch_origin(root)
     if fetched is None or fetched.returncode != 0:
         message = "Could not check for updates; continuing on the local version."
         status.finish(message, "error")
         return
+    remote_head_result = _run(["git", "rev-parse", "origin/main"], cwd=root, timeout=5)
+    remote_head = (
+        remote_head_result.stdout.strip()
+        if remote_head_result is not None and remote_head_result.returncode == 0
+        else ""
+    )
+    if pin is not None:
+        if not remote_head or not (
+            remote_head == pin or remote_head.startswith(pin) or pin.startswith(remote_head)
+        ):
+            message = (
+                "Auto-update refused: fetched origin/main does not match the pinned "
+                f"commit {pin!r} (got {remote_head or 'unknown'})."
+            )
+            status.finish(message, "error")
+            return
     remote = _run(["git", "show", "origin/main:pyproject.toml"], cwd=root, timeout=5)
     remote_version = None
     if remote is not None and remote.returncode == 0:

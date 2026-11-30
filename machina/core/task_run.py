@@ -102,12 +102,12 @@ REPAIR_COLLABORATION_TOOLS = frozenset(
 _COLLABORATION_CUES = ("delegat", "subagent", "multi-agent", "skill")
 
 TASK_RUN_TURN_LIMIT_TEXT = (
-    "Task-run turn limit reached. The turn stopped to prevent a runaway loop; "
-    "the current working-tree changes are preserved for verification."
+    "Task-run turn limit reached. The turn stopped before producing a final answer "
+    "to prevent a runaway loop; any completed tool effects above are preserved."
 )
 TASK_RUN_TOOL_LIMIT_TEXT = (
-    "Task-run tool-call limit reached. The turn stopped to prevent a runaway loop; "
-    "the current working-tree changes are preserved for verification."
+    "Task-run tool-call limit reached. The turn stopped before producing a final answer "
+    "to prevent a runaway loop; any completed tool effects above are preserved."
 )
 TASK_RUN_REPEAT_TEXT = (
     "Repeated identical failed action detected. The turn stopped after the same "
@@ -544,14 +544,13 @@ class TaskRunPolicy:
         repeatedly re-reading the same retained result is wasteful on ordinary
         web/verification turns too.
         """
-        self.turns += 1 if self.active else 0
+        self.turns += 1
         edited_this_turn = False
         for entry in batch or []:
             if not isinstance(entry, dict):
                 continue
             tool = str(entry.get("tool") or "")
-            if self.active:
-                self.tool_calls += 1
+            self.tool_calls += 1
             if tool in {"artifact_read", "artifact_search"}:
                 self.artifact_reads += 1
                 args = entry.get("args") if isinstance(entry.get("args"), dict) else {}
@@ -643,8 +642,8 @@ class TaskRunPolicy:
             return TASK_RUN_RECALL_LIMIT_TEXT
         if self.repeated_action:
             return TASK_RUN_REPEAT_ACTION_TEXT
-        if not self.active:
-            return None
+        # The turn/tool caps bound every turn, not just repair work; the
+        # repair-specific repeat/edit nudges above stay repair-only.
         if self.max_turns > 0 and current_turns >= self.max_turns:
             return TASK_RUN_TURN_LIMIT_TEXT
         if self.max_tool_calls > 0 and current_tools >= self.max_tool_calls:

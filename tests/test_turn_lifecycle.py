@@ -519,3 +519,128 @@ def test_cli_terminal_report_prints_only_the_withheld_suffix(monkeypatch):
 
 async def _return(value):
     return value
+
+
+@pytest.mark.asyncio
+async def test_f5_restart_reconciliation_appends_one_aborted(disposable_postgres) -> None:
+    """F5: restart reconciliation appends exactly one aborted terminal."""
+    import machina.core.turn_events as turn_events_mod
+    from machina.core import turn_events
+    from machina.core.session import session_manager
+    from machina.db import connection as db_mod
+
+    db_mod.db._pool = disposable_postgres._pool
+    turn_events_mod.db._pool = disposable_postgres._pool
+    session = await session_manager.create(title="Restart")
+    sid = str(session.id)
+    # a turn started but never terminated (as if process died mid-turn)
+    await turn_events.append(sid, "t", "turn.started", {"type": "turn.started"})
+    await turn_events.append(sid, "t", "text", {"type": "text", "content": "partial"})
+
+    first = await turn_events.reconcile_interrupted_turns()
+    assert first == 1
+    events = await turn_events.read(sid)
+    done = [e for e in events if e["type"] == "done"]
+    assert len(done) == 1
+    assert done[0]["payload"]["status"] == "aborted"
+
+    # idempotent: no second terminal
+    second = await turn_events.reconcile_interrupted_turns()
+    assert second == 0
+    events2 = await turn_events.read(sid)
+    assert len([e for e in events2 if e["type"] == "done"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_f10_deferred_close_is_bounded(disposable_postgres, monkeypatch) -> None:
+    """F10: deferred close has a hard retirement deadline; renewal stops."""
+    import asyncio
+    import uuid
+
+    from machina.core.turn_engine import TurnEngine, TurnSpec
+
+    engine = TurnEngine(
+        TurnSpec(session_id=uuid.uuid4(), turn_id="t", token=None),
+        deferred_close_timeout_s=0.05,
+    )
+    released = {"n": 0}
+
+    async def fake_release():
+        released["n"] += 1
+        return False
+
+    monkeypatch.setattr(engine, "_release_claim", fake_release)
+    # a cancellation-resistant pending retirement
+    resistant = asyncio.create_task(_never_returns())
+    engine._source_retirement = resistant
+    engine._defer_close(cancelled=False, timed_out=False)
+    task = engine._deferred_close_task
+    assert task is not None
+    await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
+    # released once, not renewing forever, not re-deferring
+    assert released["n"] == 1
+    assert engine._deferred_close_task is None
+    resistant.cancel()
+
+
+async def _never_returns():
+    try:
+        await asyncio.sleep(3600)
+    except asyncio.CancelledError:
+        await asyncio.sleep(3600)  # resist cancellation briefly
+        raise
+
+
+@pytest.mark.asyncio
+async def test_f4_retirement_sink_registers_quarantine_and_defers_close(
+    disposable_postgres, monkeypatch
+) -> None:
+    """F4 bridge: quarantined turn work lands in engine pending retirements.
+
+    A cancellation-resistant `finish_turn`-style task, quarantined by a
+    bounded teardown while a turn sink is installed, must make
+    ``_pending_retirements()`` non-empty and defer ``close()`` releasing the
+    claim/provider until it settles or the bound resets.
+    """
+    import asyncio
+    import uuid
+
+    from machina.core import background_tasks as bt
+    from machina.core.turn_engine import TurnEngine, TurnSpec
+
+    engine = TurnEngine(
+        TurnSpec(session_id=uuid.uuid4(), turn_id="t", token=None),
+        deferred_close_timeout_s=5.0,
+    )
+    token = bt.set_turn_retirement_sink(engine.register_retirement)
+    try:
+        assert engine._pending_retirements() == set()
+        resistant = asyncio.create_task(asyncio.sleep(3600))
+        # simulate a bounded teardown quarantining cancellation-resistant work
+        bt.report_quarantined_retirement(resistant, "finish_turn")
+        # it's tracked
+        pending = engine._pending_retirements()
+        assert resistant in pending, pending
+        assert len(pending) >= 1
+
+        released = {"n": 0}
+
+        async def fake_release():
+            released["n"] += 1
+            return False
+
+        async def fake_close_source():
+            return True
+
+        monkeypatch.setattr(engine, "_release_claim", fake_release)
+        monkeypatch.setattr(engine, "_close_source", fake_close_source)
+        await engine.close()
+        # deferred, not released inline while resistant work pending
+        assert released["n"] == 0
+    finally:
+        bt.reset_turn_retirement_sink(token)
+    resistant.cancel()
+    try:
+        await asyncio.wait_for(asyncio.shield(resistant), timeout=0.5)
+    except (asyncio.CancelledError, TimeoutError):
+        pass

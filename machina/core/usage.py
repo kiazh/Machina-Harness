@@ -37,10 +37,17 @@ from machina.core.optimization.semantic_cache import SemanticCache
 from machina.core.optimization.shadow import ShadowEvent, schedule_shadow
 from machina.core.pricing import estimate_cost, parse_overrides
 from machina.db.lazy import LazyDb, parse_command_count
+from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
 
 db = LazyDb()
+
+
+def _note_incomplete_settlement(context: str) -> None:
+    """Record a settlement that never reached a durable outcome."""
+    record_failure("usage.settle", RuntimeError(f"settlement did not complete: {context}"))
+    logger.warning("usage settlement did not complete: %s", context)
 
 
 def _row_int(row: Any, key: str, default: int = 0) -> int:
@@ -319,14 +326,35 @@ class UsageStore:
             response = await provider.complete(**call_kwargs)
         except BaseException:
             try:
-                from machina.core.background_tasks import await_joined
+                from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
 
-                await await_joined(self.finish(reservation, failed=True))
+                settled = False
+
+                async def settle_failed_call() -> bool:
+                    nonlocal settled
+                    result = await self.finish(reservation, failed=True)
+                    settled = True  # a completed finish(False) is still settled
+                    return result
+
+                await await_joined(
+                    settle_failed_call(),
+                    timeout=TURN_JOIN_TIMEOUT_SECONDS,
+                    label="usage.settle_failed_call",
+                )
+                if not settled:
+                    # A self-cancelled or quarantined settlement is not a
+                    # success; the reserved row stays for cleanup.
+                    _note_incomplete_settlement("provider error")
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
-                raise DatabaseError("usage accounting unavailable") from e
+                # Settlement cannot change the provider outcome. Record it and
+                # keep the original failure (the reserved row stays charged).
+                record_failure("usage.settle", e)
+                logger.warning("usage settlement failed after provider error: %s", e)
             raise
         try:
-            from machina.core.background_tasks import await_joined
+            from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
 
             usage = (
                 {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -334,16 +362,36 @@ class UsageStore:
                 else getattr(response, "usage", {})
             )
             cache_source = getattr(response, "cache_source", "none")
-            await await_joined(
-                self.finish(
+            settled = False
+
+            async def settle_call() -> bool:
+                nonlocal settled
+                result = await self.finish(
                     reservation,
                     usage,
                     model=getattr(response, "model", None),
                     cache_source=cache_source if cache_source in ("exact", "semantic") else None,
                 )
+                settled = True  # a completed finish(False) is still settled
+                return result
+
+            await await_joined(
+                settle_call(),
+                timeout=TURN_JOIN_TIMEOUT_SECONDS,
+                label="usage.settle",
             )
+            if not settled:
+                # Cancellation/quarantine inside the settlement task must not
+                # be mistaken for a completed, attributed call.
+                _note_incomplete_settlement("successful provider response")
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            raise DatabaseError("usage accounting unavailable") from e
+            # The provider already returned (and was billed). A settlement
+            # failure must not discard the answer: keep the conservative
+            # 'reserved' row for cleanup and surface the failure to operators.
+            record_failure("usage.settle", e)
+            logger.warning("usage settlement failed after a successful provider response: %s", e)
 
         if (
             semantic_cache is not None

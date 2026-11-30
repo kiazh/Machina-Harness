@@ -211,6 +211,10 @@ class Operations:
         operation.cancel_requested = True
         operation.cancel_event.set()
         operation.snapshot["status"] = "cancelling"
+        # Retire this operation's approval waits before cancelling the task.
+        # The child can be parked on an approval future; waiting for the
+        # operation finally to cancel it deadlocks until approval_timeout.
+        self._gateway.cancel_turn_approvals(f"operation-{operation.snapshot['id']}")
         # A Task cancelled before its coroutine enters never runs finally.
         # In that case _run observes the flag and retires the claim itself.
         if operation.entered:

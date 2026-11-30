@@ -173,8 +173,9 @@ async def test_harness_delegate_routes_and_runs_one_task(monkeypatch, tmp_path: 
     _enable_all(monkeypatch)
     seen: dict = {}
 
-    def fake_run(platform: str, task: str, *, timeout: float, cwd):
+    def fake_run(platform: str, task: str, *, timeout: float, cwd, cancel_event=None):
         seen.update(platform=platform, task=task, timeout=timeout, cwd=cwd)
+        assert cancel_event is not None
         return interop.RunResult(
             platform=platform,
             command=["opencode", "run"],

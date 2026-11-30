@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -14,6 +15,7 @@ from machina.api.routes.streaming import _stream_session
 from machina.core.session import session_manager
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
@@ -92,8 +94,9 @@ async def apply_approval_decision(
         "turnId": rec.get("turn_id") or "",
         "status": verdict,
     }
-    # Replay/visibility only: the decision is already durable. Never let a
-    # replay write failure turn into a failed decision.
+    # Replay/visibility only: the decision is already durable. A replay write
+    # failure must not turn into a failed decision, but F6 says it is never
+    # silently swallowed — log it so a replay gap is observable.
     try:
         from machina.core import turn_events
 
@@ -103,8 +106,16 @@ async def apply_approval_decision(
             "approval.resolved",
             event,
         )
-    except Exception:
-        pass
+    except turn_events.TurnEventStoreError as error:
+        logger.error(
+            "approval.resolved replay append failed (%s); decision is durable, replay has a gap",
+            type(error).__name__,
+        )
+    except Exception as error:
+        logger.error(
+            "approval.resolved replay append failed unexpectedly (%s)",
+            type(error).__name__,
+        )
     return {
         "approval": {"requestId": request_id, "status": verdict},
         "event": event,

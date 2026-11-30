@@ -23,14 +23,14 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Iterator
-from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Protocol
 
 from rich.console import Console
 
 from machina.core.agent_support import tool_outcome as _tool_outcome
-from machina.core.background_tasks import joined_teardown
+from machina.core.background_tasks import await_joined, joined_teardown
 from machina.core.config import config
 from machina.core.exceptions import DelegationAccountingError
 from machina.core.metrics import metrics
@@ -38,6 +38,12 @@ from machina.core.models import LLMResponse, StreamEvent, ToolDefinition
 from machina.core.prompt import _ensure_tool_call_id
 from machina.core.provider import audit_log
 from machina.core.tool_authority import publish_authority
+from machina.core.tool_batch_guards import (
+    completion_events,
+    join_finish_batch,
+    run_one_guarded,
+    save_tool_result,
+)
 from machina.core.tool_events import approval_pause_events
 from machina.core.tool_outcomes import mask_turn_contact, note_skill_read
 from machina.core.tool_scope import clear_tool_scope, invoke_with_parent_questions
@@ -77,9 +83,27 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     # own timeout is the upper bound; this keeps the wrapper from cancelling
     # the question first.
     "ask_user": 620.0,
+    # P1-05: derive the wrapper bound from each tool's own budget, with the
+    # same +1s slack used above so the wrapper never cancels first.
+    "web_form_submit": 46.0,  # submit_spec timeout=45 (tools/web_form.py)
+    "repo_stage": 121.0,  # CLONE_TIMEOUT=120 (skills/repo_install.py)
+    # repo_activate does provider metadata generation after staging; it has
+    # no internal deadline, so the wrapper is the only bound.
+    "repo_activate": 121.0,
+    "harness_delegate": 901.0,  # schema timeout up to 900 (tools/meta_harness.py)
+    "harness_job": 301.0,  # wait_seconds up to 300
+    "harness_features": 41.0,  # fresh inventory probe timeout=40
+    "resident_desktop_press": 42.0,  # 41s internal outcome wait + 1s slack
+    "resident_desktop_run": 42.0,
 }
 _TOOL_TIMEOUT_DEFAULT = 30.0
 _TERMINAL_CAP = 300.0  # R4-019: terminal's schema max (1..300); tools/terminal.py.
+# P1-05: connector refresh, execution-context resolution, and request hashing
+# run BEFORE registry.execute. Bound that preflight independently so a stuck
+# connector or a slow hash cannot hold the batch indefinitely.
+_PREFLIGHT_TIMEOUT_SECONDS = 45.0
+# P1-09: a cancelled call may be wedged; keep its retirement bounded.
+_CANCEL_JOIN_TIMEOUT_SECONDS = 5.0
 
 # Independent tool calls in one assistant message run concurrently, capped so a
 # model that emits a large batch cannot spawn unbounded subprocesses / queries.
@@ -195,7 +219,8 @@ class ToolBatchExecutor:
                 session_id,
                 pending_chunks,
                 allowed_tool_names=allowed_tool_names,
-            )
+            ),
+            label="tool_batch.execute_stream",
         ) as events:
             async for event in events:
                 if not verbose:
@@ -460,12 +485,7 @@ class ToolBatchExecutor:
 
             async def _bounded(item: dict[str, Any]) -> dict[str, Any]:
                 slots = delegate_semaphore if item["name"] == "delegate" else semaphore
-                async with slots:
-                    with s3trace.trace_tool_call(item) if s3trace else nullcontext() as _trace:
-                        await self._run_one(item, session_id)
-                        if _trace is not None:
-                            _trace.finish(_tool_outcome(item))
-                return item
+                return await run_one_guarded(self, item, session_id, slots, s3trace)
 
             tasks = [asyncio.create_task(_bounded(item)) for item in runnable]
             # MCH-010: Phase C finalization exists for EXCEPTIONAL exits only
@@ -479,55 +499,33 @@ class ToolBatchExecutor:
                         finished = await coro
                     except DelegationAccountingError:
                         raise
-                    except Exception:
-                        continue
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        # Defensive only: ``_bounded`` normalizes generic
+                        # failures. Never drop an announced call silently.
+                        logger.exception("tool completion escaped normalization")
+                        record_failure("agent.tool_completion", error)
+                        raise
                     completion_order.append(finished)
-                    # Yield completion immediately (out-of-order OK — call ID
-                    # pairs it with its start). Metrics + persistence happen
-                    # in Phase D in provider-required original order.
-                    tool_name = finished["name"]
-                    result_str = finished["result"]
-                    if "elapsed_ms" in finished:
-                        metrics.record_latency(f"tool.{tool_name}", finished["elapsed_ms"])
-                        metrics.increment_counter(f"tool.{tool_name}.calls")
-                        if result_str.startswith("Error:"):
-                            metrics.record_error(f"tool.{tool_name}")
-                    yield StreamEvent(
-                        type="tool_result",
-                        tool_name=tool_name,
-                        tool_result=result_str,
-                        tool_call_id=finished["call_id"],
-                        tool_outcome=_tool_outcome(finished),
-                    )
-                    # AH-AUDIT-030: typed pause alongside the result so live
-                    # consumers need not wait for the terminal response.
-                    pauses = finished.get("_needs_approvals") or [finished.get("_needs_approval")]
-                    for event in approval_pause_events(
-                        pauses,
-                        tool_name=tool_name,
-                        call_id=finished["call_id"],
-                        trace=s3trace,
-                    ):
+                    # Yield completions as-ready; metrics and durable records
+                    # stay in Phase D's provider-required order.
+                    for event in completion_events(finished, s3trace):
                         yield event
                 finalize_on_exit = False
             finally:
-                # Ensure no task leaks on cancellation.
+                # Ensure no task leaks on cancellation. The exceptional-exit
+                # join is bounded and quarantines resistant work.
                 for t in tasks:
                     if not t.done():
                         t.cancel()
-                # Cancellation is complete only when children retire their
-                # claims, reservations, and owned providers.
-                from machina.core.background_tasks import await_joined
-
                 if finalize_on_exit:
-
-                    async def finish_batch():
-                        await asyncio.gather(*tasks, return_exceptions=True)
-                        await self.agent._finalize_completed_tools(
+                    await join_finish_batch(
+                        tasks,
+                        lambda: self.agent._finalize_completed_tools(
                             planned, session_id, pending_chunks, tool_calls_made
-                        )
-
-                    await await_joined(finish_batch())
+                        ),
+                    )
 
     # ── Phase D ─────────────────────────────────────────────────────────────
 
@@ -660,8 +658,9 @@ class ToolBatchExecutor:
             if isinstance(e, asyncio.TimeoutError) and "elapsed_ms" in item:
                 return
             if isinstance(e, asyncio.TimeoutError):
-                # R4-019: wait_for raises a message-less TimeoutError; type it.
-                error_text = f"tool '{tool_name}' timed out after {run.timeout:g}s"
+                # R4-019: wait_for raises a message-less TimeoutError; a bounded
+                # preflight supplies its own labeled deadline message.
+                error_text = str(e) or f"tool '{tool_name}' timed out after {run.timeout:g}s"
             else:
                 error_text = str(e)
             logger.exception("Tool execution failed for '%s'", tool_name)
@@ -713,7 +712,36 @@ class ToolBatchExecutor:
         publish_authority(self.agent, run)
 
     async def _authorize_and_execute(self, run: _ToolRun) -> bool:
-        """Resolve the execution context, guard the action, then execute it."""
+        """Bound preflight, then execute under the per-tool deadline."""
+        allowed = False
+        settled_flag = False
+
+        async def preflight() -> None:
+            nonlocal allowed, settled_flag
+            allowed = await self._preflight(run)
+            settled_flag = True
+
+        await await_joined(
+            preflight(),
+            timeout=_PREFLIGHT_TIMEOUT_SECONDS,
+            label="tool_batch.preflight",
+        )
+        if not settled_flag:
+            raise TimeoutError(
+                f"tool '{run.tool_name}' preflight timed out after {_PREFLIGHT_TIMEOUT_SECONDS:g}s"
+            )
+        if not allowed:
+            return False
+        await self._execute_tool(run)
+        return True
+
+    async def _preflight(self, run: _ToolRun) -> bool:
+        """Resolve spec/context/request and guard; bounded by the caller.
+
+        Request building hashes files synchronously; running it in a thread
+        keeps the event loop responsive and makes the preflight deadline real
+        (``asyncio.wait_for`` alone cannot preempt sync hashing).
+        """
         spec = await self._resolve_spec(run)
         from machina.core.execution_context import resolve_execution_context
 
@@ -731,11 +759,8 @@ class ToolBatchExecutor:
         if mode == "sandbox" or backend == "sandbox":
             run.merged["terminal_backend"] = "sandbox"
         _pav.set(run.merged)
-        request = self._build_request(run, spec, mode, backend, context)
-        if not await self._guard_tool(run, request):
-            return False
-        await self._execute_tool(run)
-        return True
+        request = await asyncio.to_thread(self._build_request, run, spec, mode, backend, context)
+        return await self._guard_tool(run, request)
 
     async def _resolve_spec(self, run: _ToolRun) -> dict[str, Any]:
         """Refresh connector state when needed and resolve broker kwargs."""
@@ -832,22 +857,9 @@ class ToolBatchExecutor:
 
     async def _execute_tool(self, run: _ToolRun) -> None:
         """Execute the authorized tool with its deadline and cancellation join."""
-        from machina.core.background_tasks import CompletedOnCancellation, await_joined
+        from machina.core.background_tasks import CompletedOnCancellation
 
-        def save_result(completed):
-            run.item["result"] = str(completed)
-            run.item["_failed"] = bool(getattr(completed, "is_error", False)) or str(
-                completed
-            ).startswith("Error:")
-            run.item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
-            run.item["_delegation_status"] = getattr(completed, "delegation_status", "")
-            if getattr(completed, "outcome_unknown", False):
-                run.item["_outcome_unknown"] = True
-            from machina.tools.agents import DelegationToolResult
-
-            if isinstance(completed, DelegationToolResult):
-                run.item["_needs_approvals"] = completed.needs_approval
-                run.item["_delegated_tokens"] = completed.tokens_used
+        save_result = partial(save_tool_result, run)
 
         async def execute():
             try:
@@ -878,6 +890,10 @@ class ToolBatchExecutor:
                         run.item["_cancelled"] = True
                         await self.agent._retire_tool_approval(run.item, "cancelled")
 
-            await await_joined(finish_execution())
+            await await_joined(
+                finish_execution(),
+                timeout=_CANCEL_JOIN_TIMEOUT_SECONDS,
+                label="tool_batch.cancelled_execution",
+            )
             raise
         run.result = result

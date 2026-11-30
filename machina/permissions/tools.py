@@ -63,6 +63,16 @@ def action_for_tool(name: str, args: dict) -> dict:
         # Removal closes reach and deletes durable configuration; same review
         # capability as adding, never implicit.
         return disconnect_spec(args)
+    if name in ("browser_verify", "web_verify"):
+        # These launch a real Chromium process (and, for web_verify, a loopback
+        # HTTP server over the workspace). They are host effects, never
+        # unclassified in-process work. Bind the full check list/arguments.
+        return {
+            "operation": f"tool.{name}",
+            "targets": [str(args.get("url", args.get("path", "")))],
+            "capabilities": ["mutating-tool", "fx:exec"],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
     if name in ("read_file",):
         return {"operation": "file.read", "targets": [str(args.get("path", ""))]}
     if name == "openspec_inspect":
@@ -134,8 +144,16 @@ def action_for_tool(name: str, args: dict) -> dict:
             "timeout": 0 if args.get("background") is True else timeout,
             "capabilities": ["background-process"] if args.get("background") is True else [],
         }
-    if name in ("index_document",):
-        return {"operation": "file.read", "targets": [str(args.get("path", ""))]}
+    if name == "index_document":
+        # Indexing chunks, embeddings and metadata is a durable write to the
+        # RAG store, not a file read. Bind the source path and all arguments so
+        # an approval cannot be replayed for a different document or metadata.
+        return {
+            "operation": "tool.index_document",
+            "targets": [str(args.get("path", ""))],
+            "capabilities": ["mutating-tool", "fx:rag.write", "fx:fs.read"],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
     if name == "search_documents":
         return {"operation": "context.read", "targets": []}
     if name in ("web_search", "web_extract", "web_research", "web_crawl", "web_form_inspect"):
@@ -146,18 +164,31 @@ def action_for_tool(name: str, args: dict) -> dict:
             "network": [str(args.get("url", args.get("query", "")))],
         }
     if name in ("delegate",):
+        # Delegation inherits the parent's tools and spends provider budget;
+        # it is an external effect, not harmless in-process computation. The
+        # full task is bound so one approval cannot authorize a different task.
+        from machina.tools.agents import _INLINE_WAIT_MAX, _SETUP_WAIT_SECONDS
+
         return {
             "operation": "delegate",
             "targets": [str(args.get("agent", ""))],
-            # The task text is the execution payload: bind it so one reviewed
-            # delegation approval cannot be reused for a different task.
+            "capabilities": ["mutating-tool", "fx:delegate"],
             "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+            "timeout": _SETUP_WAIT_SECONDS + _INLINE_WAIT_MAX,
         }
-    if name in ("share_memory", "remember", "recall", "learn_personality"):
+    if name in ("share_memory", "remember", "learn_personality"):
+        # These mutate the durable shared/growth store. `recall` is a pure read
+        # and stays on the in-process path.
         return {
             "operation": "memory",
             "targets": [],
-            # Bind the memory body/arguments for the same reason.
+            "capabilities": ["mutating-tool", "fx:memory"],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
+    if name == "recall":
+        return {
+            "operation": "memory",
+            "targets": [],
             "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
         }
     if name in ("skill_list", "skill_read", "skill_resource"):
@@ -196,4 +227,4 @@ def _declared_effects(name: str) -> tuple[str, ...]:
     return tuple(getattr(tool, "effects", None) or ())
 
 
-_MUTATING_EFFECTS = frozenset({"fs.write", "exec", "net", "delegate"})
+_MUTATING_EFFECTS = frozenset({"fs.write", "exec", "net", "delegate", "rag.write", "memory"})

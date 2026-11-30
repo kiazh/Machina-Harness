@@ -181,6 +181,7 @@ class TurnEngine:
         source_close_timeout_s: float = 5.0,
         max_tool_result_chars: int = MAX_TOOL_RESULT_CHARS,
         emit_pause_markers: bool = True,
+        deferred_close_timeout_s: float = 30.0,
     ) -> None:
         self.spec = spec
         self._hooks: TurnHooks = hooks if hooks is not None else _NullHooks()
@@ -193,11 +194,22 @@ class TurnEngine:
         self._source_close_timeout_s = source_close_timeout_s
         self._max_tool_result_chars = max_tool_result_chars
         self._emit_pause_markers = emit_pause_markers
+        # F10: hard retirement deadline for deferred close. At the deadline
+        # renewal stops, still-pending work is quarantined, the claim is
+        # released (TTL fallback) and the deferred task stops re-deferring.
+        self._deferred_close_timeout_s = max(0.0, float(deferred_close_timeout_s))
         self._agent: Any | None = None
         self._source: Any | None = None
         self._source_task: asyncio.Task | None = None
         self._source_retirement: asyncio.Future | None = None
         self._transport_retirement: asyncio.Task | None = None
+        # F10-residual: owned turn-path work quarantined by bounded teardown
+        # (e.g. finish_turn/record_action/finish_batch that resisted
+        # cancellation). The claim is retained until these settle; the
+        # ``deferred_close_timeout_s`` bound still stops renewal. Strongly
+        # referenced + observed; never GC'd. ``register_retirement`` is the
+        # seam non-core code uses to opt a quarantined task in.
+        self._quarantined_retirements: set[asyncio.Future] = set()
         self._deferred_close_task: asyncio.Task | None = None
         self._redactor = StreamingSecretRedactor()
         self._tail_flushed = False
@@ -425,9 +437,32 @@ class TurnEngine:
             return True
         return False
 
+    def register_retirement(self, task: asyncio.Future | None) -> None:
+        """Track an owned turn-path task so close can't release early (F10).
+
+        A bounded teardown that quarantines cancellation-resistant work calls
+        this so ``_pending_retirements`` (and thus deferred close + claim
+        retention) sees it. The task is strongly referenced and observed;
+        a done callback discards it. Never widens what a turn may do.
+        """
+        if task is None or task.done():
+            return
+        self._quarantined_retirements.add(task)
+
+        def _clear(done: asyncio.Future) -> None:
+            self._quarantined_retirements.discard(done)
+            if not done.cancelled():
+                try:
+                    done.exception()
+                except Exception:
+                    pass
+
+        task.add_done_callback(_clear)
+
     def _pending_retirements(self) -> set[asyncio.Future]:
         current = asyncio.current_task()
         tasks = [self._source_retirement, self._transport_retirement, self._source_task]
+        tasks.extend(self._quarantined_retirements)
         if self._agent is not None:
             tasks.extend(getattr(self._agent, "_consolidation_tasks", ()))
             tasks.extend(getattr(self._agent, "_learning_tasks", ()))
@@ -438,7 +473,16 @@ class TurnEngine:
         }
 
     def _defer_close(self, *, cancelled: bool, timed_out: bool) -> None:
-        """Keep renewal/resources until every still-owned operation retires."""
+        """Keep renewal/resources until every still-owned operation retires.
+
+        F10: bounded. A cancellation-resistant or genuinely hung operation
+        cannot hold renewal forever. At ``deferred_close_timeout_s`` we stop
+        renewal, cancel + quarantine (strongly referenced, observed) any
+        still-pending work, release the claim once (TTL is the backstop), and
+        stop re-deferring. The transport emits the persisted
+        ``turn.cleanup_pending``/aborted terminal; a reconciliation record is
+        emitted. Claim/provider ownership is not held past the deadline.
+        """
         pending = self._pending_retirements()
         if not pending:
             return
@@ -449,8 +493,29 @@ class TurnEngine:
         async def retire() -> None:
             # Independent barriers preserve both an HTTP driver and a source
             # finalizer: completion of one never overwrites proof of the other.
-            await asyncio.wait(pending)
+            _done, still = await asyncio.wait(pending, timeout=self._deferred_close_timeout_s)
             self._deferred_close_task = None
+            if still:
+                logger.error(
+                    "deferred close exceeded %.1fs with %d pending retirement(s) "
+                    "for session %s; stopping renewal, releasing claim, quarantining",
+                    self._deferred_close_timeout_s,
+                    len(still),
+                    self.spec.session_id,
+                )
+                self._record(
+                    "deferred_close_timeout",
+                    TimeoutError(f"{len(still)} retirement(s) did not finish within bound"),
+                )
+                for task in still:
+                    if not task.done():
+                        task.cancel()
+                # Stop renewal + release claim once; do NOT re-defer.
+                try:
+                    await self._release_claim()
+                except Exception as exc:
+                    self._record("deferred_release", exc)
+                return
             await self.close(cancelled=cancelled, timed_out=timed_out)
 
         task = asyncio.create_task(retire())

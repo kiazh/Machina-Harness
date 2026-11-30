@@ -39,6 +39,65 @@ logger = logging.getLogger(__name__)
 # call time so tests can shorten it.
 RETIRE_JOIN_TIMEOUT_SECONDS = 5.0
 
+# F11: coalesce persisted text deltas so a detached turn does not take one
+# DB transaction per token. Live SSE frames are unchanged; only replay rows
+# are batched. A buffer flushes before any non-text event and before terminal,
+# on whichever bound is hit first, and is never left pending at stream exit.
+PERSIST_TEXT_MAX_EVENTS = 16
+PERSIST_TEXT_MAX_CHARS = 2048
+PERSIST_TEXT_MAX_DELAY_S = 0.150
+#: Bounded retry for the terminal row (the one event replay cannot lose).
+_TERMINAL_APPEND_ATTEMPTS = 3
+_TERMINAL_APPEND_RETRY_DELAY_S = 0.05
+#: Bounded wait for persisting the terminal on cancellation/timeout/cleanup.
+_TERMINAL_PERSIST_TIMEOUT_S = 10.0
+
+
+class _ClaimGuardedStream:
+    """Async iterator that releases the turn claim even if never started.
+
+    An unstarted async generator's ``finally`` does not run, and Starlette
+    does not ``aclose`` a body iterator it never iterated. The claim is
+    acquired before headers, so this guard must release it on an early
+    ``aclose`` and must not double-release a stream that ran its own cleanup
+    (``end_turn`` is stale-safe). ``aclose`` always drains the source first,
+    then releases.
+    """
+
+    def __init__(self, source: AsyncGenerator[str, None], release: Any) -> None:
+        self._source = source
+        self._release = release
+        self._started = False
+        self._closed = False
+
+    def __aiter__(self) -> _ClaimGuardedStream:
+        return self
+
+    async def __anext__(self) -> str:
+        if self._closed:
+            raise StopAsyncIteration
+        self._started = True
+        return await self._source.__anext__()
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            aclose = getattr(self._source, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except (asyncio.CancelledError, GeneratorExit):
+                    raise
+                except Exception:
+                    logger.exception("claim-guarded stream aclose failed")
+        finally:
+            try:
+                await self._release()
+            except Exception:
+                logger.exception("claim release on stream aclose failed")
+
 
 async def _stream_session(
     session_id: str,
@@ -46,6 +105,7 @@ async def _stream_session(
     *,
     resume: tuple[dict, dict] | None = None,
     persist: bool = False,
+    authority: dict[str, Any] | None = None,
 ) -> StreamingResponse:
     """Stream agent events as Server-Sent Events.
 
@@ -113,9 +173,16 @@ async def _stream_session(
             data = wrap_event(data, source=f"/machina/sessions/{session_id}")
         return f"data: {json.dumps(data)}\n\n"
 
-    async def _persist_event(data: dict[str, Any]) -> None:
-        if not persist:
-            return
+    # F6: a persistence failure is an observable gap, never a silent drop.
+    # Non-terminal appends keep the wire going but are counted; the next
+    # successful append writes a durable ``turn.event_gap`` marker. The
+    # terminal append retries with a small bound and, if it still cannot be
+    # stored, is logged and left for startup restart reconciliation
+    # (``turn_events.reconcile_interrupted_turns``): exactly one terminal is
+    # attempted, never zero, never two.
+    _persist_gap_count = 0
+
+    async def _persist_raw(data: dict[str, Any]) -> None:
         from machina.core import turn_events
 
         await turn_events.append(
@@ -125,6 +192,164 @@ async def _stream_session(
             data,
         )
 
+    async def _flush_gap() -> None:
+        nonlocal _persist_gap_count
+        if not _persist_gap_count:
+            return
+        from machina.core import turn_events
+
+        count = _persist_gap_count
+        gap = {
+            "type": "turn.event_gap",
+            "sessionId": session_id,
+            "turnId": turn_id,
+            "count": count,
+            "reason": "one or more events could not be persisted; replay has a gap",
+        }
+        try:
+            await _persist_raw(gap)
+            _persist_gap_count = 0
+        except turn_events.TurnEventStoreError:
+            # Still unavailable; keep counting for the next recovery.
+            pass
+
+    async def _persist_event(data: dict[str, Any]) -> None:
+        nonlocal _persist_gap_count
+        if not persist:
+            return
+        event_type = str(data.get("type") or "event")
+        if event_type == "text":
+            # F11: coalesce persisted text; live frame is already yielded.
+            await _persist_text(str(data.get("content") or ""))
+            return
+        # Flush any buffered text first so replay order matches live order.
+        await _flush_text()
+        from machina.core.turn_events import TurnEventStoreError
+
+        await _flush_gap()
+        try:
+            await _persist_raw(data)
+        except TurnEventStoreError as error:
+            _persist_gap_count += 1
+            logger.error(
+                "turn event append failed (%s); replay gap recorded",
+                type(error).__name__,
+            )
+
+    # F11: pending coalesced text buffer for replay persistence only.
+    _pending_text: list[str] = []
+    _pending_text_chars = 0
+    _pending_text_since = 0.0
+    _pending_text_events = 0
+
+    async def _persist_text(text: str) -> None:
+        nonlocal _pending_text_chars, _pending_text_since, _pending_text_events
+        if not persist or not text:
+            return
+        loop_time = asyncio.get_running_loop().time()
+        # Time bound: flush what is already buffered before adding more.
+        if _pending_text and loop_time - _pending_text_since >= PERSIST_TEXT_MAX_DELAY_S:
+            await _flush_text()
+        if not _pending_text:
+            _pending_text_since = loop_time
+        _pending_text.append(text)
+        _pending_text_chars += len(text)
+        _pending_text_events += 1
+        if (
+            _pending_text_events >= PERSIST_TEXT_MAX_EVENTS
+            or _pending_text_chars >= PERSIST_TEXT_MAX_CHARS
+        ):
+            await _flush_text()
+
+    async def _flush_text() -> None:
+        nonlocal _pending_text_chars, _pending_text_since, _pending_text_events, _persist_gap_count
+        if not persist or not _pending_text:
+            return
+        merged = "".join(_pending_text)
+        _pending_text.clear()
+        _pending_text_chars = 0
+        _pending_text_since = 0.0
+        _pending_text_events = 0
+        data = _serialize_event(StreamEvent(type="text", content=merged), _pre_redacted=True)
+        from machina.core.turn_events import TurnEventStoreError
+
+        await _flush_gap()
+        try:
+            await _persist_raw(data)
+        except TurnEventStoreError as error:
+            _persist_gap_count += 1
+            logger.error(
+                "turn text append failed (%s); replay gap recorded",
+                type(error).__name__,
+            )
+
+    # F5: exactly one persisted terminal per stream.
+    _terminal_persisted = False
+
+    async def _persist_terminal(data: dict[str, Any]) -> None:
+        nonlocal _terminal_persisted
+        if not persist or _terminal_persisted:
+            return
+        _terminal_persisted = True
+        data.setdefault("type", "done")
+        data.setdefault("status", "completed")
+        from machina.core.background_tasks import await_joined_bounded
+        from machina.core.turn_events import TurnEventStoreError
+
+        async def write_terminal() -> None:
+            await _flush_text()
+            await _flush_gap()
+            last_error: TurnEventStoreError | None = None
+            for attempt in range(_TERMINAL_APPEND_ATTEMPTS):
+                try:
+                    await _persist_raw(data)
+                    return
+                except TurnEventStoreError as error:
+                    last_error = error
+                    if attempt + 1 < _TERMINAL_APPEND_ATTEMPTS:
+                        await asyncio.sleep(_TERMINAL_APPEND_RETRY_DELAY_S * (attempt + 1))
+            logger.error(
+                "terminal event could not be persisted for session %s turn %s (%s); "
+                "startup reconciliation will append an aborted terminal",
+                session_id,
+                turn_id,
+                type(last_error).__name__,
+            )
+
+        try:
+            await await_joined_bounded(
+                write_terminal(),
+                timeout=_TERMINAL_PERSIST_TIMEOUT_S,
+                label="app.terminal_persist",
+            )
+        except asyncio.CancelledError:
+            # Cancellation already propagating; terminal persistence is bounded
+            # and must not re-raise over it. Reconciliation is the backstop.
+            logger.warning("terminal persistence interrupted for session %s", session_id)
+        except Exception:
+            logger.exception("terminal persistence failed for session %s", session_id)
+
+    async def _persist_terminal_status(
+        status: str,
+        *,
+        reason: str = "",
+        content: str = "",
+        tokens: int = 0,
+        iterations: int = 0,
+        tool_calls: int = 0,
+    ) -> None:
+        data: dict[str, Any] = {
+            "type": "done",
+            "status": status,
+            "content": content,
+            "tokens": tokens,
+            "iterations": iterations,
+            "toolCalls": tool_calls,
+        }
+        if reason:
+            data["reason"] = reason
+        await _persist_terminal(data)
+
     async def event_stream() -> AsyncGenerator[str, None]:
         terminal_data = None
         resume_token = None
@@ -133,6 +358,12 @@ async def _stream_session(
         _usage_emitted = 0
         _emitted_approvals: set[str] = set()
         _stage = "turn_started"
+        # Approval-aware compute accounting (mirrors the gateway): time spent
+        # waiting on / rendering an approval is not charged against the
+        # compute-time deadline. The HTTP compute timeout excludes approval
+        # waits; approval itself is separately broker-bounded.
+        _approval_wait_total = 0.0
+        _approval_wait_started: float | None = None
 
         def _record_stage(stage: str) -> None:
             nonlocal _stage
@@ -169,6 +400,12 @@ async def _stream_session(
             hooks=_TurnHooks(),
         )
 
+        # F10/F4 bridge: install this engine as the retirement sink for the
+        # turn so any bounded teardown that quarantines a cancellation-
+        # resistant turn-path task (finish_turn/record_action/finish_batch/…)
+        # registers it via ``TurnEngine.register_retirement`` and lands in
+        # ``_pending_retirements``; ``close`` cannot release claim/provider
+        # while it runs. Keep the token; reset in ``finally`` below.
         async def close_turn(*, retirement_task: asyncio.Task | None = None):
             """Close the turn; a quarantined step defers release until it ends.
 
@@ -186,7 +423,9 @@ async def _stream_session(
 
             return await await_joined(finish())
 
-        lifecycle.start(ownership_lost=supervisor.ownership_lost)
+        # F8: ``lifecycle.start`` (approval install + renewal) runs INSIDE
+        # the protected region so a start failure still runs bounded cleanup
+        # and claim release; a partially started lifecycle can never leak.
         # R4-010: driver-owned turn scope — every `_owned_step` task runs in a
         # context that carries this scope (the stream steps share the armed
         # context below; the agent-build step copies this one), so the scope is
@@ -202,8 +441,27 @@ async def _stream_session(
         # driver owns no span; gateway/CLI (single-task drivers) carry the
         # stream span. Evidence: proofs/codebase_review_round4_2026-10-14/
         # R4-063_064_observability.md.
-        turn_scope_token = begin_turn_scope()
+        turn_scope_token = None
+        _retirement_sink_token = None
+        # F2: a caller-imposed authority cap (e.g. a paired device's
+        # ``max_mode="ask"``) is applied BEFORE arming so every supervised
+        # step and tool authorization sees it. It can only NARROW authority;
+        # the broker intersects it with session/agent authority and never
+        # widens. Reset in ``finally``.
+        authority_token = None
+        if authority:
+            from machina.core.agent_factory import parent_authority_var
+
+            authority_token = parent_authority_var.set(dict(authority))
+        from machina.core.background_tasks import (
+            reset_turn_retirement_sink,
+            set_turn_retirement_sink,
+        )
+
+        _retirement_sink_token = set_turn_retirement_sink(lifecycle.engine.register_retirement)
         try:
+            lifecycle.start(ownership_lost=supervisor.ownership_lost)
+            turn_scope_token = begin_turn_scope()
             started = {"type": "turn.started", "sessionId": session_id, "turnId": turn_id}
             await _persist_event(started)
             yield frame(started)
@@ -225,8 +483,8 @@ async def _stream_session(
                 builder=lambda _session: supervisor.run(build_owned_agent(), 300),
             )
             _record_stage("waiting_for_provider")
-            # An explicit positive turn_timeout remains available; zero lets
-            # per-operation guards and ownership checks govern long work.
+            # The configured turn timeout is a compute-time backstop (default
+            # 3600s); zero explicitly disables it for per-operation guards.
             try:
                 timeout = float(config.get("turn_timeout"))
             except (TypeError, ValueError):
@@ -247,7 +505,11 @@ async def _stream_session(
             supervisor.arm(contextvars.copy_context())
             stream = lifecycle.stream()
             while True:
-                remaining = deadline - asyncio.get_running_loop().time() if timeout > 0 else None
+                remaining = (
+                    deadline - asyncio.get_running_loop().time() + _approval_wait_total
+                    if timeout > 0
+                    else None
+                )
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError("turn timed out")
                 try:
@@ -306,6 +568,7 @@ async def _stream_session(
                     # Stream pause marker (AH-AUDIT-030): typed and
                     # actionable, never a generic error. Continuation frames
                     # from the done response are emitted after the loop.
+                    _approval_wait_started = asyncio.get_running_loop().time()
                     data = _serialize_event(
                         StreamEvent(
                             type="needs_approval",
@@ -319,6 +582,11 @@ async def _stream_session(
                     _emitted_approvals.add(str(turn_event.payload["request_id"]))
                     await _persist_event(data)
                     yield frame(data)
+                    if _approval_wait_started is not None:
+                        _approval_wait_total += (
+                            asyncio.get_running_loop().time() - _approval_wait_started
+                        )
+                        _approval_wait_started = None
                 elif turn_event.kind == "usage":
                     # Transport shape preserved: SSE usage frames carry the
                     # per-call count while the engine reports the running
@@ -341,7 +609,7 @@ async def _stream_session(
                     if lifecycle.final is None:
                         # Defensive parity: a done without a response still
                         # terminates the stream with the bare done frame.
-                        terminal_data = {"type": "done"}
+                        terminal_data = {"type": "done", "status": "completed"}
                         continue
                     # AH-AUDIT-027: the withheld tail is flushed exactly once
                     # as a delta before the terminal; the done payload carries
@@ -387,6 +655,7 @@ async def _stream_session(
                     terminal_payload = lifecycle.build_terminal(cancelled=False)
                     terminal_data = {
                         "type": "done",
+                        "status": "completed",
                         "content": terminal_payload["text"],
                         "tokens": terminal_payload["tokens"],
                         "iterations": terminal_payload["iterations"],
@@ -407,15 +676,19 @@ async def _stream_session(
             error_data = {"type": "error", "message": "turn timed out"}
             await _persist_event(error_data)
             yield frame(error_data)
+            # F5: failed terminal exactly once.
+            await _persist_terminal_status("failed", reason="turn timed out")
         except StaleOwnershipError:
             data = {"type": "turn.ownership_lost", "sessionId": session_id, "turnId": turn_id}
             await _persist_event(data)
             yield frame(data)
+            await _persist_terminal_status("aborted", reason="turn ownership lost")
         except Exception:
             logger.exception("Prompt stream failed for session %s", session_id)
             error_data = {"type": "error", "message": "prompt failed; check server logs"}
             await _persist_event(error_data)
             yield frame(error_data)
+            await _persist_terminal_status("failed", reason="prompt failed")
         except GeneratorExit:
             _stream_cancelled = True
             raise
@@ -428,7 +701,17 @@ async def _stream_session(
         finally:
             if isinstance(sys.exc_info()[1], (GeneratorExit, asyncio.CancelledError)):
                 _stream_cancelled = True
-            end_turn_scope(turn_scope_token)
+            if authority_token is not None:
+                from machina.core.agent_factory import parent_authority_var
+
+                try:
+                    parent_authority_var.reset(authority_token)
+                except ValueError:
+                    # An async-generator close can run in a different task
+                    # context; the armed context is already gone.
+                    pass
+            if turn_scope_token is not None:
+                end_turn_scope(turn_scope_token)
             _record_stage("cleanup_started")
             if resume_token is not None:
                 from machina.permissions.broker import resume_approval_var
@@ -491,6 +774,7 @@ async def _stream_session(
                     }
                     await _persist_event(data)
                     yield frame(data)
+                await _persist_terminal_status("aborted", reason="cleanup pending")
             else:
                 _release_failed = close.release_failed
                 # H-03: Auto-compaction is fire-and-forget background work.
@@ -508,15 +792,46 @@ async def _stream_session(
                         }
                         await _persist_event(data)
                         yield frame(data)
+                        await _persist_terminal_status(
+                            "aborted", reason="ownership release unavailable"
+                        )
                     else:
                         _record_stage("answer_complete")
                         if terminal_data is not None:
-                            await _persist_event(terminal_data)
+                            await _persist_terminal(terminal_data)
                             yield frame(terminal_data)
                         yield "data: [DONE]\n\n"
+            # F5: exactly one persisted terminal per stream on EVERY path
+            # (normal/error/timeout/ownership/cleanup-pending/cancellation).
+            # ``_persist_terminal`` is idempotent; this is a backstop for
+            # cancellation. Cancellation persists without yielding. Restart
+            # is covered separately by ``reconcile_interrupted_turns``.
+            if persist and not _terminal_persisted and _stream_cancelled:
+                await _persist_terminal_status(
+                    "cancelled",
+                    reason="stream cancelled or client disconnected",
+                )
+            # F10/F4 bridge: reset the retirement sink AFTER owned work/close
+            # handling, so no quarantined turn-path task registers past this
+            # turn's cleanup. ``reset_turn_retirement_sink`` is context-local;
+            # an async-generator close in another task context can't reset.
+            if _retirement_sink_token is not None:
+                try:
+                    reset_turn_retirement_sink(_retirement_sink_token)
+                except ValueError:
+                    pass
+
+    async def _release_turn_on_stream_close() -> None:
+        """Stale-safe claim release for an unstarted/unfinished stream (F8)."""
+        from machina.core.turns import end_turn
+
+        try:
+            await end_turn(sid, turn_token)
+        except Exception:
+            logger.exception("claim release on stream close failed for session %s", session_id)
 
     return StreamingResponse(
-        event_stream(),
+        _ClaimGuardedStream(event_stream(), _release_turn_on_stream_close),
         media_type="text/event-stream",
         headers={
             # Canonical forward name + legacy alias (B4 documents both until a

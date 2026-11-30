@@ -77,6 +77,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_status_last_activity ON sessions(status,
 CREATE INDEX IF NOT EXISTS idx_sessions_active_last_activity ON sessions(status, last_activity DESC) WHERE status = 'active';
 -- Keep the simple status index for other status-only lookups
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+-- FTS index for session title search/recall (session.py search, session_recall title branch).
+CREATE INDEX IF NOT EXISTS idx_sessions_title_fts
+    ON sessions USING GIN (to_tsvector('english', COALESCE(title, '')));
 
 -- ─── Context Chunks ─────────────────────────────────────────────────────────
 
@@ -675,6 +678,16 @@ CREATE INDEX IF NOT EXISTS idx_semantic_cache_expiry
     ON semantic_cache_entries(expires_at);
 ALTER TABLE semantic_cache_entries
     ADD COLUMN IF NOT EXISTS workspace_root TEXT NOT NULL DEFAULT '';
+-- Audit-drift columns: present in some live DBs, absent from older DDL.
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS authority_fingerprint TEXT NOT NULL DEFAULT '';
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS input_revision TEXT NOT NULL DEFAULT '';
+ALTER TABLE semantic_cache_entries
+    ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT '';
+-- Prune path: WHERE workspace_root=$2 ORDER BY created_at ASC OFFSET $1.
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_workspace_created
+    ON semantic_cache_entries(workspace_root, created_at ASC, id);
 
 -- ─── Optimization: bounded shadow telemetry ────────────────────────────────
 -- Hashes, counts, and decisions only. No prompt or response bodies.
@@ -694,12 +707,16 @@ CREATE TABLE IF NOT EXISTS optimization_shadow_events (
     tokens_after INT NOT NULL DEFAULT 0 CHECK (tokens_after >= 0),
     similarity DOUBLE PRECISION,
     latency_ms DOUBLE PRECISION,
+    estimated_savings_usd DOUBLE PRECISION,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_optimization_shadow_created
     ON optimization_shadow_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_optimization_shadow_subsystem
     ON optimization_shadow_events(subsystem, created_at DESC);
+-- Audit-drift column: present in some live DBs, absent from older DDL.
+ALTER TABLE optimization_shadow_events
+    ADD COLUMN IF NOT EXISTS estimated_savings_usd DOUBLE PRECISION;
 
 -- ─── Agent Beliefs (Gap 2: Identity Model) ─────────────────────────────────
 
