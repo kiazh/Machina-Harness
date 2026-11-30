@@ -28,6 +28,7 @@ class ProviderSpec:
         description: str = "",
         stream_usage: bool = False,
         requires_key: bool = True,
+        read_timeout: float = 300.0,
     ) -> None:
         self.name = name
         self.base_url = base_url
@@ -36,6 +37,11 @@ class ProviderSpec:
         self.default_model = default_model
         self.reasoning = reasoning
         self.description = description
+        # Per-provider socket read budget. A stalled body should surface as a
+        # typed provider error, not hold a turn for five minutes. The default
+        # stays generous for slow reasoning models; fast subscription routes
+        # set their own bound.
+        self.read_timeout = float(read_timeout)
         # Whether the vendor honors stream_options.include_usage. Only set
         # for vendors whose docs confirm it — others 400 on the param.
         self.stream_usage = stream_usage
@@ -125,6 +131,10 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         reasoning="none",
         description="OpenCode Go subscription",
         requires_key=False,
+        # DeepSeek Flash normally answers in seconds. A five-minute socket
+        # read let a stalled stream masquerade as work for the whole turn;
+        # two minutes is still far above normal latency and fails sooner.
+        read_timeout=120.0,
     ),
     "kimi": ProviderSpec(
         name="kimi",

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import os
+import QuartzCore
 import ServiceManagement
 import SwiftUI
 
@@ -23,10 +24,69 @@ private final class NotchPanel: NSPanel {
 }
 
 final class IslandHostingView<Content: View>: NSHostingView<Content> {
+    private var frameLink: CADisplayLink?
+
     /// The panel is non-activating, so the first click must be delivered to
     /// the SwiftUI island rather than merely bringing the window forward.
     nonisolated override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard ProcessInfo.processInfo.environment["MACHINA_NOTCH_FRAME_LOG"] == "1",
+              window != nil, frameLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(frameTick(_:)))
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+    }
+
+    @objc private func frameTick(_ link: CADisplayLink) {
+        FrameMetrics.shared.record(link.timestamp)
+    }
+}
+
+/// Debug-only main-thread frame source. Enabled with MACHINA_NOTCH_FRAME_LOG=1;
+/// writes p95/max and >50 ms stalls to /tmp/machina-frames.log every 5 s.
+@MainActor
+final class FrameMetrics {
+    static let shared = FrameMetrics()
+    private var last: CFTimeInterval = 0
+    private var intervals: [Double] = []
+    private var lastFlush = Date()
+
+    func record(_ timestamp: CFTimeInterval) {
+        defer { last = timestamp }
+        guard last > 0 else { return }
+        let ms = (timestamp - last) * 1_000
+        guard ms > 0, ms < 2_000 else { return }
+        intervals.append(ms)
+        if intervals.count >= 900 || Date().timeIntervalSince(lastFlush) >= 5 {
+            flush()
+        }
+    }
+
+    private func flush() {
+        guard !intervals.isEmpty else { return }
+        let sorted = intervals.sorted()
+        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let stalls = intervals.filter { $0 > 50 }.count
+        let line = String(
+            format: "frames=%d p50=%.2fms p95=%.2fms max=%.2fms stalls>50ms=%d\n",
+            intervals.count, sorted[sorted.count / 2], p95, sorted.last ?? 0, stalls
+        )
+        if let data = line.data(using: .utf8) {
+            let url = URL(fileURLWithPath: "/tmp/machina-frames.log")
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
+        intervals.removeAll(keepingCapacity: true)
+        lastFlush = Date()
     }
 }
 
@@ -90,6 +150,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var previousApp: NSRunningApplication?
     private var lastInsideIsland: Bool?
     private var lastPointerPoint: NSPoint?
+    private var lastPointerPostAt: TimeInterval = 0
     private var lastBlockedReason = ""
     private var cameraClickConsumed = false
     private var lastCameraEventTimestamp: TimeInterval = 0
@@ -103,6 +164,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var shellSignpostWork: DispatchWorkItem?
     private var shellConvergenceWork: DispatchWorkItem?
     private var voiceReplyWatchWork: DispatchWorkItem?
+    private var prewarmedShell = false
     private let shortcut = GlobalVoiceShortcut.shared
 
     private let glanceDelay: TimeInterval = 0.52
@@ -166,6 +228,24 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         shortcut.start()
         DispatchQueue.main.async { [weak self] in
             self?.scheduleHoverEvaluation()
+            self?.prewarmExpandedShell()
+        }
+    }
+
+    /// Build the expanded page once while the panel is transparent. This warms
+    /// SwiftUI's first layout/font/glyph caches so the operator's first expand
+    /// does not pay the full cold cost.
+    private func prewarmExpandedShell() {
+        guard !prewarmedShell else { return }
+        prewarmedShell = true
+        let alpha = panel.alphaValue
+        panel.alphaValue = 0
+        setExpanded(true, activate: false, restoreFocus: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+            guard let self else { return }
+            self.setExpanded(false, activate: false, restoreFocus: false)
+            self.panel.alphaValue = alpha
+            self.scheduleHoverEvaluation()
         }
     }
 
@@ -339,6 +419,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     /// delayed state change, so back-to-back clicks retarget the same morph.
     private func setExpanded(_ target: Bool, activate: Bool, restoreFocus: Bool) {
         MakiHoverCoordinator.shared.reset()
+        model.suppressRefreshUntil = Date().addingTimeInterval(0.55)
         glanceWork?.cancel()
         glanceWork = nil
         glanceHideWork?.cancel()
@@ -614,7 +695,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
                 DropdownGeometry.contains(
                     point,
                     in: rect.insetBy(dx: -inset, dy: -inset),
-                    bottomRadius: IslandMetrics.dropdownBottomRadius
+                    topRadius: IslandMetrics.expandedCornerRadius,
+                    bottomRadius: IslandMetrics.expandedCornerRadius
                 )
             }
         }
@@ -707,8 +789,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         guard let screen else { return }
 
         let point = NSEvent.mouseLocation
-        if lastPointerPoint != point {
+        let now = ProcessInfo.processInfo.systemUptime
+        let moved = lastPointerPoint.map { hypot(point.x - $0.x, point.y - $0.y) > 0.4 } ?? true
+        if moved, now - lastPointerPostAt >= 1.0 / 120.0 {
             lastPointerPoint = point
+            lastPointerPostAt = now
             NotificationCenter.default.post(
                 name: .makiPointerDidMove,
                 object: nil,
@@ -810,7 +895,24 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         }
 
         if model.glanceVisible {
-            // Glance actions are real SwiftUI buttons. Let the click land.
+            let glance = metrics.islandRect(in: screen, expanded: false, glance: true)
+            guard glance.contains(point) else { return }
+            // The whole glance is a target. The global monitor sees the first
+            // physical click even when the non-key panel would normally swallow
+            // it, so body clicks expand here instead of waiting for activation.
+            panel.ignoresMouseEvents = false
+            switch glanceControl(at: point, screen: screen) {
+            case .close:
+                model.hideGlance()
+            case .primary where glancePrimaryOpensTalk:
+                expand(activate: true)
+                model.showTalkTick += 1
+            case .primary, .later:
+                // Real control: grant key/focus first so its first click lands.
+                activate()
+            case nil:
+                expand(activate: true)
+            }
             return
         }
 
@@ -820,6 +922,40 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             // never swallow it for activation.
             return
         }
+    }
+
+    private enum GlanceControl {
+        case close
+        case primary
+        case later
+    }
+
+    private var glancePrimaryOpensTalk: Bool {
+        model.status?.profile.paused != true
+            && model.approvals.isEmpty
+            && model.readyInitiative == nil
+            && [.resting, .listening, .offline].contains(model.makiMood)
+    }
+
+    /// Control frames mirror MakiGlanceView's 17pt side padding, 28pt X and
+    /// bottom button row. Everything else in the glance is the expand target.
+    private func glanceControl(at point: NSPoint, screen: NSScreen) -> GlanceControl? {
+        let rect = metrics.islandRect(in: screen, expanded: false, glance: true)
+        // The glance surface starts below the compact camera strip.
+        let cardTop = rect.maxY - metrics.compactHeight
+        let close = NSRect(
+            x: rect.maxX - 17 - 28, y: cardTop - 7 - 28,
+            width: 28, height: 28
+        )
+        if close.contains(point) { return .close }
+        let rowY = rect.minY + 14
+        let primary = NSRect(x: rect.maxX - 17 - 180, y: rowY, width: 180, height: 34)
+        if primary.contains(point) { return .primary }
+        if model.approvals.first != nil || model.readyInitiative != nil {
+            let later = NSRect(x: rect.minX + 17, y: rowY, width: 130, height: 34)
+            if later.contains(point) { return .later }
+        }
+        return nil
     }
 
     // MARK: - Focus handoff

@@ -254,7 +254,13 @@ DO $$ BEGIN
             CHECK (outcome IN ('pressed', 'changed', 'permission', 'screen-permission', 'unknown', 'cancelled'));
     END IF;
 END $$;
-ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID REFERENCES sessions(id) ON DELETE SET NULL;
+ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_worker_id UUID;
+-- The worker session is intentionally ephemeral: the durable record of the
+-- delegation is the agent_messages row. Keeping a session FK here made
+-- Postgres null the goal's worker id when the orchestrator deleted the child,
+-- so Work/history lost the worker it had just run. The id is an audit
+-- reference, not a live FK; list_goals treats a missing session as interrupted.
+ALTER TABLE resident_goals DROP CONSTRAINT IF EXISTS resident_goals_heartbeat_worker_id_fkey;
 -- A missing resume target must still be distinguishable from a never-started goal.
 ALTER TABLE resident_goals ADD COLUMN IF NOT EXISTS heartbeat_resume_worker_id UUID;
 

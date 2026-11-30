@@ -28,7 +28,7 @@ enum DesktopYieldCoverageCheck {
 
         // Final shape: a partial rectangle that starts at the physical screen
         // edge, animates 520 -> 680 per tab, and lives in a 680 pt window.
-        precondition(metrics.expandedTop == 0, "The shell must reach y=0, with no menu-bar gap")
+        precondition(metrics.expandedTop == 0, "The expanded shell must attach to the screen top")
         precondition(metrics.glanceTop == 38, "Compact and glance states must stay at the notch")
         precondition(metrics.expandedShoulder == 0, "No shoulders may remain")
         precondition(metrics.expandedWidth == 520, "Shallow tabs must use the narrow rectangle")
@@ -39,8 +39,8 @@ enum DesktopYieldCoverageCheck {
         let deep = DesktopYieldCoverage.expandedDesktopRects(metrics: metrics, in: frame, width: metrics.deepWidth)
         precondition(shallow.count == 1 && deep.count == 1, "Expanded hit test must be one rectangle")
         precondition(shallow[0].width == 520 && deep[0].width == 680, "Per-tab width animation drifted")
-        precondition(shallow[0].height == 760 && deep[0].height == 760, "Rectangle height drifted")
-        precondition(shallow[0].minY == 0 && deep[0].minY == 0, "Rectangle must cover the top strip")
+        precondition(shallow[0].height == metrics.expandedHeight && deep[0].height == metrics.expandedHeight, "Card height drifted")
+        precondition(shallow[0].minY == 0 && deep[0].minY == 0, "Card must attach to the screen top")
 
         // Shape hit testing runs in AppKit coordinates: square top at maxY and
         // rounded bottom corners at minY. The top strip is inside both widths.
@@ -58,24 +58,36 @@ enum DesktopYieldCoverageCheck {
             metrics: metrics, in: frame, width: metrics.deepWidth
         )[0]
         precondition(
-            DropdownGeometry.contains(CGPoint(x: rect.minX, y: rect.maxY - 100), in: rect, bottomRadius: 20),
+            DropdownGeometry.contains(CGPoint(x: rect.minX, y: rect.maxY - 100), in: rect, topRadius: 30, bottomRadius: 30),
             "Top corners must be square and left side straight"
         )
         precondition(
-            DropdownGeometry.contains(CGPoint(x: rect.maxX - 0.5, y: rect.maxY - 100), in: rect, bottomRadius: 20),
+            DropdownGeometry.contains(CGPoint(x: rect.maxX - 0.5, y: rect.maxY - 100), in: rect, topRadius: 30, bottomRadius: 30),
             "Right side must be straight"
         )
         precondition(
-            DropdownGeometry.contains(CGPoint(x: rect.midX, y: rect.minY + 2), in: rect, bottomRadius: 20),
+            DropdownGeometry.contains(CGPoint(x: rect.midX, y: rect.minY + 2), in: rect, topRadius: 30, bottomRadius: 30),
             "Bottom edge between the corners must be clickable"
         )
         precondition(
-            !DropdownGeometry.contains(CGPoint(x: rect.minX + 1, y: rect.minY + 1), in: rect, bottomRadius: 20),
+            !DropdownGeometry.contains(CGPoint(x: rect.minX + 1, y: rect.minY + 1), in: rect, topRadius: 30, bottomRadius: 30),
             "Bottom-left rounded corner must be excluded from hit testing"
         )
         precondition(
-            !DropdownGeometry.contains(CGPoint(x: rect.maxX - 1, y: rect.minY + 1), in: rect, bottomRadius: 20),
+            !DropdownGeometry.contains(CGPoint(x: rect.maxX - 1, y: rect.minY + 1), in: rect, topRadius: 30, bottomRadius: 30),
             "Bottom-right rounded corner must be excluded from hit testing"
+        )
+        precondition(
+            !DropdownGeometry.contains(CGPoint(x: rect.minX + 1, y: rect.maxY - 1), in: rect, topRadius: 30, bottomRadius: 30),
+            "Top-left rounded corner must be excluded from hit testing"
+        )
+        precondition(
+            !DropdownGeometry.contains(CGPoint(x: rect.maxX - 1, y: rect.maxY - 1), in: rect, topRadius: 30, bottomRadius: 30),
+            "Top-right rounded corner must be excluded from hit testing"
+        )
+        precondition(
+            DesktopYieldCoverage.covers(CGPoint(x: 855, y: 1111), metrics: metrics, in: frame),
+            "The flat top segment must stay attached to the edge"
         )
 
         // The fixed panel canvas still owns a transparent band below the shell.

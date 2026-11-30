@@ -20,6 +20,7 @@ import {
 import { displayWidth, normalizeWidth, padRow, truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "../editor/display.ts";
 import { selectionBar, theme } from "../design/theme.ts";
+import { diagnosticStyle } from "../editor/syntaxTheme.ts";
 import { uriDisplayPath } from "./EditorPane.ts";
 import type { ProblemRow, ProblemsModel, SeverityCounts } from "../editor/intelligence.ts";
 
@@ -53,25 +54,28 @@ export interface ProblemRowOptions {
 	root?: string;
 	/** Row width (excluding the pane's selection marker): ellipsizes the message. */
 	width?: number;
+	/** Optional severity ink from the active theme (the marker only). */
+	tone?: (text: string) => string;
 }
 
 /** One diagnostic row: `path:line:col severity message (source)`. */
 export function formatProblemRow(row: ProblemRow, options: ProblemRowOptions = {}): string {
 	const where = sanitizeDisplay(`${problemDisplayPath(row.uri, options.root)}:${row.line + 1}:${row.character + 1}`);
 	const marker = SEVERITY_MARKERS[row.severity] ?? "?";
+	const painted = options.tone ? options.tone(marker) : marker;
 	const message = sanitizeDisplay(row.message);
 	const source = row.source !== undefined && row.source.length > 0 ? ` (${sanitizeDisplay(row.source)})` : "";
 	const unversioned = row.version === null ? " [unversioned]" : "";
 	const tail = `${source}${unversioned}`;
 	if (options.width === undefined || !Number.isFinite(options.width)) {
-		return `${where} ${marker} ${message}${tail}`;
+		return `${where} ${painted} ${message}${tail}`;
 	}
 	// Finding 4: the MESSAGE ellipsizes at the row width; the location, glyph
 	// and producer label stay at their own columns (no blind row truncation).
 	const head = `${where} ${marker} `;
 	const room = Math.max(0, Math.floor(options.width) - displayWidth(head) - displayWidth(tail));
 	const shown = truncateToWidth(message, room, "…");
-	return `${head}${shown}${tail}`;
+	return `${where} ${painted} ${shown}${tail}`;
 }
 
 export interface ProblemsPaneOptions {
@@ -292,7 +296,11 @@ export class ProblemsPane implements Component, Focusable {
 					const marker = selected ? "▶" : " ";
 					const width = Math.max(0, content - 2);
 					let line = truncateDisplay(
-						`${marker} ${formatProblemRow(row, { root: this.workspaceRoot, width })}`,
+						`${marker} ${formatProblemRow(row, {
+							root: this.workspaceRoot,
+							width,
+							tone: diagnosticStyle(row.severity),
+						})}`,
 						content,
 					);
 					if (selected) line = selectionBar(line, content);
@@ -317,9 +325,9 @@ export class ProblemsPane implements Component, Focusable {
 		const part = (marker: string, value: number, paint: (text: string) => string): string =>
 			zero ? theme.dim(`${marker} ${value}`) : paint(`${marker} ${value}`);
 		const parts = [
-			part("✗", counts.error, theme.error),
-			part("!", counts.warning, theme.warning),
-			part("i", counts.info, theme.info),
+			part("✗", counts.error, diagnosticStyle(1)),
+			part("!", counts.warning, diagnosticStyle(2)),
+			part("i", counts.info, diagnosticStyle(3)),
 		];
 		if (counts.hint > 0) parts.push(theme.muted(`~ ${counts.hint}`));
 		return parts.join(theme.dim(" · "));

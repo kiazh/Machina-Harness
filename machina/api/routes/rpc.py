@@ -88,7 +88,7 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
         raise HTTPException(503, "RPC gateway not initialized")
     try:
         notch = is_notch_token(request.headers.get("x-machina-notch"))
-        if notch and req.method.startswith("resident."):
+        if notch and (req.method.startswith("resident.") or req.method.startswith("nowplaying.")):
             params = req.params
             if req.method in _NOTCH_RESIDENT_APPROVALS:
                 from machina.resident.runtime import ensure_session

@@ -385,6 +385,45 @@ async def test_direct_stream_retries_a_truncated_stream_before_output(monkeypatc
     assert events[0].content == "hello"
 
 
+async def test_direct_stream_retries_one_read_timeout_before_output(monkeypatch) -> None:
+    calls = _patch_stream(
+        monkeypatch,
+        [
+            httpx.ReadTimeout("stalled body", request=_request()),
+            _SSEResponse(_HELLO_STREAM),
+        ],
+    )
+    provider = _provider()
+    try:
+        events = [
+            event async for event in provider.stream_complete([{"role": "user", "content": "hi"}])
+        ]
+    finally:
+        await provider.close()
+
+    assert len(calls) == 2
+    assert [event.type for event in events] == ["text", "done"]
+
+
+async def test_direct_stream_bounds_read_timeout_retries(monkeypatch) -> None:
+    calls = _patch_stream(
+        monkeypatch,
+        [
+            httpx.ReadTimeout("stalled body", request=_request()),
+            httpx.ReadTimeout("stalled body", request=_request()),
+            _SSEResponse(_HELLO_STREAM),
+        ],
+    )
+    provider = _provider()
+    try:
+        with pytest.raises(httpx.ReadTimeout):
+            [event async for event in provider.stream_complete([{"role": "user", "content": "hi"}])]
+    finally:
+        await provider.close()
+
+    assert len(calls) == 2
+
+
 async def test_direct_stream_does_not_retry_a_truncated_stream_after_output(monkeypatch) -> None:
     calls = _patch_stream(
         monkeypatch,

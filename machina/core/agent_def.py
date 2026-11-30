@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from machina.core.delegation_gate import RESEARCH_STANDARD
 from machina.db.connection import db
 from machina.observability.diagnostics import record_failure
 
@@ -86,16 +87,19 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
         system_prompt=(
             "You are a focused research assistant. Gather information with the available "
             "read and search tools, then answer concisely with sources. You cannot modify "
-            "files or run commands. For pages that need JavaScript or when ordinary "
-            "fetching fails or reports sparse/incomplete text, remember that web_extract, "
-            "web_research, and web_crawl use static HTTP and do not run JavaScript. Do not "
-            "treat an app shell as the page's content: use web_browse to read one public "
-            "JavaScript-rendered page, or use mcp_list and mcp_describe to find a connected, "
+            "files or run commands. For public static pages, APIs, and PDFs, start with the "
+            "fastest read-only route: web_extract, web_research, or web_crawl. When this "
+            "role lacks terminal, shell work belongs to a harness worker; do not pretend "
+            "otherwise. For pages that need JavaScript or when ordinary fetching fails or "
+            "reports sparse/incomplete text, remember that web_extract, web_research, and "
+            "web_crawl use static HTTP and do not run JavaScript. Do not treat an app shell "
+            "as the page's content: use web_browse to read one public JavaScript-rendered "
+            "page, or use mcp_list and mcp_describe to find a connected, "
             "host-authorized trusted-read browser tool such as Firecrawl, then mcp_call with "
             "its documented arguments. If neither can reach it, report the source as "
             "incomplete and say that a general harness worker with opencli, desktop browser "
             "control, or terminal HTTP can. Never sign in, enter credentials, or bypass a "
-            "CAPTCHA or access control."
+            "CAPTCHA or access control. " + RESEARCH_STANDARD
         ),
         tools=[
             "read_file",

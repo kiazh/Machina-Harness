@@ -1,0 +1,106 @@
+"""The research standard and coordinator stance are part of the shipped prompts."""
+
+from __future__ import annotations
+
+from machina.core.agent import SUBAGENT_SYSTEM_PROMPT, SYSTEM_PROMPT
+from machina.core.agent_def import BUILTIN_AGENTS
+from machina.core.delegation_gate import (
+    RESEARCH_STANDARD,
+    TOOL_CHOICE_RULE,
+    is_research_task,
+)
+from machina.core.orchestrator import RESIDENT_BROWSER_FALLBACK, Orchestrator
+from machina.resident.life import PERSONA
+from machina.resident.runtime import COORDINATOR_POLICY
+
+RESEARCH_TASK = (
+    "Find the five cheapest real hotels in Tokyo for 2026-12-12 to 2026-12-14, "
+    "2 adults, 1 room. Open the actual booking pages."
+)
+CODING_TASK = "Fix the failing parser test and run the focused pytest."
+
+
+def test_research_assignment_carries_the_depth_contract() -> None:
+    prompt = Orchestrator._with_research_contract(RESEARCH_TASK)
+    assert is_research_task(RESEARCH_TASK)
+    assert "## Research Standard" in prompt
+    assert "at least three query variants" in prompt
+    assert "AI overviews" in prompt
+    assert "at least five candidates or both pages" in prompt
+    assert "cancellation policy" in prompt
+    assert "what I could not verify" in prompt
+    assert "Never ask the parent or user whether to continue" in prompt
+
+
+def test_coding_assignment_does_not_carry_the_contract() -> None:
+    prompt = Orchestrator._with_research_contract(CODING_TASK)
+    assert not is_research_task(CODING_TASK)
+    assert prompt == CODING_TASK
+    assert "## Research Standard" not in prompt
+
+
+def test_researcher_agent_def_uses_the_same_standard() -> None:
+    researcher = BUILTIN_AGENTS["researcher"]
+    assert RESEARCH_STANDARD in researcher.system_prompt
+    assert {"web_browse", "web_crawl", "web_search"} <= set(researcher.tools)
+    assert "write_file" not in researcher.tools
+    assert "terminal" not in researcher.tools
+
+
+def test_coordinator_policy_forbids_relaying_partial_work_and_open_questions() -> None:
+    policy = COORDINATOR_POLICY
+    assert "Never relay a worker's partial, truncated, or snippet-only result" in policy
+    assert "Want me to" in policy
+    assert "finish it or name the real blocker" in policy
+    assert "check the standing instructions first" in policy
+    assert "prepare the exact final step" in policy
+    assert "explicit approval card" in policy
+    assert "Do not lecture or refuse by default" in policy
+
+
+def test_tool_choice_rule_is_in_every_research_surface() -> None:
+    assert "Choose the fastest reliable route" in TOOL_CHOICE_RULE
+    assert "curl | jq" in TOOL_CHOICE_RULE
+    assert "curl + pdftotext" in TOOL_CHOICE_RULE
+    assert "yt-dlp" in TOOL_CHOICE_RULE
+    assert "Never open a browser to read a page curl can read" in TOOL_CHOICE_RULE
+    assert "never use desktop control for something shell can do" in TOOL_CHOICE_RULE
+
+    assert TOOL_CHOICE_RULE in SYSTEM_PROMPT
+    assert TOOL_CHOICE_RULE in SUBAGENT_SYSTEM_PROMPT
+    assert TOOL_CHOICE_RULE in COORDINATOR_POLICY
+    assert TOOL_CHOICE_RULE in BUILTIN_AGENTS["researcher"].system_prompt
+    assert TOOL_CHOICE_RULE in RESEARCH_STANDARD
+    assert TOOL_CHOICE_RULE in Orchestrator._with_research_contract(RESEARCH_TASK)
+
+
+def test_research_contract_starts_static_then_escalates() -> None:
+    assert "Start with a fast static fetch" in RESEARCH_STANDARD
+    assert "terminal/curl or web_extract" in RESEARCH_STANDARD
+    assert "Record which route (tool and URL) produced each number" in RESEARCH_STANDARD
+
+
+def test_resident_fallback_lists_terminal_before_browser() -> None:
+    text = RESIDENT_BROWSER_FALLBACK
+    assert "terminal/curl" in text
+    assert text.index("Prefer terminal/shell") < text.index("Use web_browse/OpenCLI")
+    assert text.index("Start with terminal/curl") < text.index("Escalate to web_browse")
+    assert "Escalate to web_browse" in text
+    assert "record which route produced each number" in text
+
+
+def test_coordinator_gives_objective_not_a_browser_route() -> None:
+    assert "not a mandatory browser route" in COORDINATOR_POLICY
+    assert "the worker picks the fastest reliable tool" in COORDINATOR_POLICY
+    assert "explicit approval card" in COORDINATOR_POLICY
+    assert "your first sentence is one short question" in COORDINATOR_POLICY
+    assert "whether to lift it" in COORDINATOR_POLICY
+    assert "Do not answer with a policy statement or a lecture" in COORDINATOR_POLICY
+
+
+def test_maki_persona_has_operator_agency_and_no_offer_ending() -> None:
+    persona = " ".join(PERSONA.lower().split())
+    assert "work like an operator with agency" in persona
+    assert "finish authorized work" in persona
+    assert "offering to continue" in persona
+    assert "want me to" not in persona

@@ -7,9 +7,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CURSOR_MARKER, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { theme } from "../src/design/theme.ts";
 import { EditorStore, type DocumentRecord } from "../src/editor/model.ts";
 import { EditorView } from "../src/editor/view.ts";
+import { styleSpan } from "../src/editor/syntaxTheme.ts";
 
 function openDoc(store: EditorStore, text: string, languageId: string, uri = "file:///w/f"): DocumentRecord {
 	const result = store.openDocument({
@@ -54,15 +54,15 @@ test("a python line renders keyword/string/comment/number SGR distinctly with in
 	view.setViewportRows(4);
 	const rows = view.render(80);
 	const first = rows[0] ?? "";
-	assert.ok(first.includes(theme.accent("def")), `keyword styled: ${first}`);
-	assert.ok(first.includes(theme.info("str")), "builtin type styled");
-	assert.ok(first.includes(theme.warning("42")), "number styled");
-	assert.ok(first.includes(theme.dim("# say hi")), "comment styled");
+	assert.ok(first.includes(styleSpan("keyword", "def")), `keyword styled: ${first}`);
+	assert.ok(first.includes(styleSpan("type", "str")), "builtin type styled");
+	assert.ok(first.includes(styleSpan("number", "42")), "number styled");
+	assert.ok(first.includes(styleSpan("comment", "# say hi")), "comment styled");
 	assert.ok(first.includes("\x1b["), "ANSI styling present");
 	assert.equal(plain(rows)[0]?.trimEnd(), "1  def greet(name: str, n=42):  # say hi", "visible text intact with the gutter");
 	const second = rows[1] ?? "";
-	assert.ok(second.includes(theme.success('"ok"')), "string styled");
-	assert.ok(second.includes(theme.accent("return")), "keyword on the continuation line");
+	assert.ok(second.includes(styleSpan("string", '"ok"')), "string styled");
+	assert.ok(second.includes(styleSpan("keyword", "return")), "keyword on the continuation line");
 });
 
 test("a multi-line state carries across lines (triple-quoted string) and invalidates from the edit", () => {
@@ -75,19 +75,19 @@ test("a multi-line state carries across lines (triple-quoted string) and invalid
 	assert.equal(rows[2]?.trimEnd(), "3  still inside", "gutter + content text");
 	// Line 3 ("still inside") is inside the triple-quoted string → success ink.
 	let styled = view.render(60);
-	assert.ok(styled[2]?.includes(theme.success("still inside")), `continuation line carries string state: ${styled[2]}`);
+	assert.ok(styled[2]?.includes(styleSpan("string", "still inside")), `continuation line carries string state: ${styled[2]}`);
 
 	// Edit line 0 to open a NEW string before the old one: the cached states
 	// from the edited line onward must be recomputed (no stale prefix reuse).
 	store.setSelection(doc.id, { cursorOffset: 0 });
 	view.handleInput("'''");
 	styled = view.render(60);
-	assert.ok(styled[0]?.includes(theme.success("'''x = 1")), `edit invalidated the cache: ${styled[0]}`);
+	assert.ok(styled[0]?.includes(styleSpan("string", "'''x = 1")), `edit invalidated the cache: ${styled[0]}`);
 	// Line 1 (`'''`) now CLOSES the new string, so line 2 is no longer inside
 	// one — exactly the recompute this test exists for (a stale cache would
 	// still paint it as string ink).
-	assert.ok(styled[1]?.includes(theme.success("'''")), "the closing line participates in the new state");
-	assert.ok(!styled[2]?.includes(theme.success("still inside")), `line 3 left the string state: ${styled[2]}`);
+	assert.ok(styled[1]?.includes(styleSpan("string", "'''")), "the closing line participates in the new state");
+	assert.ok(!styled[2]?.includes(styleSpan("string", "still inside")), `line 3 left the string state: ${styled[2]}`);
 	assert.equal(plain(view.render(60)).length, 6);
 });
 
@@ -99,7 +99,7 @@ test("width invariants hold at 20/40/80/120 with CJK and tabs; toggling off is b
 	const view = makeView(store, doc.id);
 	view.setViewportRows(5);
 	const off80 = view.render(80);
-	assert.ok(off80.every((row) => !row.includes(theme.success("ok"))), "off by default");
+	assert.ok(off80.every((row) => !row.includes(styleSpan("string", "ok"))), "off by default");
 	for (const width of [20, 40, 80, 120]) {
 		view.setSyntaxEnabled(false);
 		const off = view.render(width);
@@ -133,7 +133,7 @@ test("the caret column, its marker and the inverse cell survive highlighting", (
 	assert.equal(rows.join("").split(CURSOR_MARKER).length - 1, 1, "exactly one cursor marker");
 	assert.ok(rows[0]?.includes("\x1b[7m"), "the inverse caret cell is present");
 	assert.equal(plain(rows)[0], plain(offRows)[0], "visible text unchanged under the caret");
-	assert.ok(rows[0]?.includes(theme.accent("const")), "keyword styling next to the caret still applies");
+	assert.ok(rows[0]?.includes(styleSpan("keyword", "const")), "keyword styling next to the caret still applies");
 });
 
 test("horizontal scrolling slices styled runs without shifting columns", () => {
@@ -162,17 +162,17 @@ test("a wide window over a long file stays correct after typing at the top", () 
 	view.setViewportRows(6);
 	view.setSyntaxEnabled(true);
 	const first = view.render(60);
-	assert.ok(first[1]?.includes(theme.success("inside")), "state computed through the visible window");
+	assert.ok(first[1]?.includes(styleSpan("string", "inside")), "state computed through the visible window");
 	// Type at the top: the cached prefix above the edit is reused, the state
 	// from the edited line is recomputed.
 	store.setSelection(doc.id, { cursorOffset: 0 });
 	view.handleInput("#");
 	const rows = view.render(60);
-	assert.ok(rows[0]?.includes(theme.dim("#x = '''")), "the edited line re-highlights as a comment");
+	assert.ok(rows[0]?.includes(styleSpan("comment", "#x = '''")), "the edited line re-highlights as a comment");
 	// The comment closed the previously-open string; the state change must
 	// flow down (stale cached states would keep line 2 painted as a string).
-	assert.ok(!rows[1]?.includes(theme.success("inside")), `line 2 left the string state: ${rows[1]}`);
-	assert.ok(rows[2]?.includes(theme.success("'''")), "line 3 opens a fresh (unterminated) string");
+	assert.ok(!rows[1]?.includes(styleSpan("string", "inside")), `line 2 left the string state: ${rows[1]}`);
+	assert.ok(rows[2]?.includes(styleSpan("string", "'''")), "line 3 opens a fresh (unterminated) string");
 });
 
 test("editing the LAST scanned line rescans it (through==line stale-span case)", () => {
@@ -186,12 +186,12 @@ test("editing the LAST scanned line rescans it (through==line stale-span case)",
 	view.setSyntaxEnabled(true);
 	view.setViewportRows(5);
 	let styled = view.render(60);
-	assert.ok(styled[2]?.includes(theme.success('"abc')), "string ink before the edit");
+	assert.ok(styled[2]?.includes(styleSpan("string", '"abc')), "string ink before the edit");
 
 	// Caret to the end (the empty last line) through view keys; type a comment.
 	view.handleInput("\x1b[1;5F");
 	view.handleInput("# c");
 	styled = view.render(60);
-	assert.ok(styled[3]?.includes(theme.dim("# c")), `comment ink after the edit: ${styled[3]}`);
+	assert.ok(styled[3]?.includes(styleSpan("comment", "# c")), `comment ink after the edit: ${styled[3]}`);
 	assert.equal(stripTerminalSequences(styled[3] ?? "").trimEnd(), "4  # c");
 });

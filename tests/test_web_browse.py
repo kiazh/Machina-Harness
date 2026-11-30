@@ -45,6 +45,21 @@ def test_request_guard_blocks_private_subresources() -> None:
     assert not browse._blocked_request("data:text/plain,ok")
 
 
+def test_web_browse_is_a_builtin_read_in_ask_mode() -> None:
+    from machina.permissions.policy import build_request, decide
+
+    request = build_request(
+        operation="network.fetch",
+        tool="web_browse",
+        network=["https://example.com/"],
+        mode="ask",
+        session_id="00000000-0000-0000-0000-000000000001",
+        agent_id="harness",
+    )
+
+    assert decide(request, []).verdict == "allowed"
+
+
 @pytest.mark.asyncio
 async def test_web_browse_returns_bounded_json(monkeypatch) -> None:
     async def fake_extract(url, *, wait_ms, max_chars, selector):

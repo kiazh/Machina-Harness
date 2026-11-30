@@ -499,8 +499,28 @@ struct ResidentEvent: Decodable, Identifiable {
     let created_at: String?
 }
 
-struct ResidentMemory: Decodable, Identifiable {
-    var id: String { key }
+struct NowPlayingState: Decodable {
+    let available: Bool
+    let state: String?
+    let title: String?
+    let artist: String?
+    let album: String?
+    let source: String?
+    let elapsed: Double?
+    let duration: Double?
+    let error: String?
+
+    var isPlaying: Bool { state == "playing" }
+    var hasTrack: Bool { !(title ?? "").isEmpty }
+}
+
+struct NowPlayingCommandResult: Decodable {
+    let ok: Bool
+    let source: String?
+    let error: String?
+}
+
+struct ResidentMemory: Decodable, Identifiable {    var id: String { key }
     let key: String
     let value: String
     let category: String?
@@ -872,8 +892,15 @@ struct GatewayClient {
         return payload.events
     }
 
-    func memories(limit: Int = 24) async throws -> [ResidentMemory] {
-        struct Payload: Decodable { let memory: [ResidentMemory] }
+    func nowPlaying() async throws -> NowPlayingState {
+        try await call("nowplaying.get")
+    }
+
+    func nowPlayingCommand(_ action: String) async throws -> NowPlayingCommandResult {
+        try await call("nowplaying.command", params: ["action": action])
+    }
+
+    func memories(limit: Int = 24) async throws -> [ResidentMemory] {        struct Payload: Decodable { let memory: [ResidentMemory] }
         let payload: Payload = try await call("resident.memory.get", params: ["limit": limit])
         return payload.memory
     }
@@ -898,6 +925,21 @@ struct GatewayClient {
         struct Payload: Decodable { let removed: Bool }
         let payload: Payload = try await call("resident.memory.forget", params: ["key": key])
         return payload.removed
+    }
+
+    func addMemory(
+        value: String,
+        key: String? = nil,
+        category: String = "fact",
+        pinned: Bool = false
+    ) async throws -> ResidentMemory {
+        struct Payload: Decodable { let entry: ResidentMemory }
+        var params: [String: Any] = [
+            "value": value, "category": category, "pinned": pinned,
+        ]
+        if let key, !key.isEmpty { params["key"] = key }
+        let payload: Payload = try await call("resident.memory.add", params: params)
+        return payload.entry
     }
 
     func pendingDesktopActions(approvalID: String? = nil) async throws -> [DesktopPressRequest] {

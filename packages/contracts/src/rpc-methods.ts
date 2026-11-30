@@ -149,6 +149,7 @@ export const RPC_METHODS = [
   "resident.grant.revoke",
   "resident.initiative.resolve",
   "resident.kill",
+  "resident.memory.add",
   "resident.memory.forget",
   "resident.memory.get",
   "resident.memory.set",

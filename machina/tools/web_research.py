@@ -26,9 +26,11 @@ _RESEARCH_TEXT_LIMIT = 60_000
 @registry.register(
     name="web_research",
     description=(
-        "Search the public web, fetch up to three pages, and save their text to the active "
-        "session's RAG context for later turns. Uses static HTTP and does not run JavaScript; "
-        "sparse results include a browser-backed retrieval hint. Returns excerpts and source URLs."
+        "Search the public web and index up to eight pages (default five) in the active "
+        "session's RAG context for later turns. Snippets are leads, not evidence: read the "
+        "indexed excerpts and open the pages. Uses static HTTP and does not run JavaScript, "
+        "so use web_browse or the desktop browser for JavaScript-rendered page content. "
+        "Sparse results include a browser-backed retrieval hint. Returns excerpts and source URLs."
     ),
     parameters={
         "type": "object",
@@ -36,20 +38,23 @@ _RESEARCH_TEXT_LIMIT = 60_000
             "query": {"type": "string", "description": "Research question or search terms"},
             "limit": {
                 "type": "integer",
-                "description": "Maximum pages to fetch and index (1–3, default 3)",
+                "minimum": 1,
+                "maximum": 8,
+                "default": 5,
+                "description": "Maximum pages to fetch and index (1–8, default 5)",
             },
         },
         "required": ["query"],
     },
 )
-async def web_research(query: str, limit: int = 3) -> str:
+async def web_research(query: str, limit: int = 5) -> str:
     """Search, fetch and index public pages in the caller's current session."""
     if not isinstance(query, str) or not query.strip():
         raise ValidationError("Empty research query")
     try:
-        result_limit = max(1, min(int(limit), 3))
+        result_limit = max(1, min(int(limit), 8))
     except (TypeError, ValueError):
-        raise ValidationError("Research page limit must be an integer from 1 to 3") from None
+        raise ValidationError("Research page limit must be an integer from 1 to 8") from None
 
     agent_id, session_id = await active_agent_scope()
     results = await _search_web_results(query.strip(), limit=max(result_limit * 2, result_limit))

@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 
 private struct MakiHomeSuggestion: Identifiable {
@@ -31,6 +32,9 @@ struct MakiHomeView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     @State private var dismissedApprovalID: String?
+    @AppStorage("maki.widget.nowPlaying") private var showNowPlaying = true
+    @AppStorage("maki.widget.suggestions") private var showSuggestedTasks = true
+    @AppStorage("maki.widget.calendar") private var showCalendar = false
 
     private var mood: MakiMood { model.makiMood }
     private var hero: (label: String, heading: String, subtitle: String) {
@@ -158,8 +162,16 @@ struct MakiHomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             heroBlock
+            if showNowPlaying {
+                MakiNowPlayingWidget(model: model)
+            }
+            if showSuggestedTasks {
+                MakiSuggestedTasksWidget(model: model, actions: actions)
+            }
+            if showCalendar {
+                MakiCalendarWidget()
+            }
             content
-                .id(mood)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: mood)
@@ -259,7 +271,7 @@ struct MakiHomeView: View {
         if showsDiscoverySurface {
             discoveriesBlock
         }
-        if showsSuggestions {
+        if showsSuggestions && !showSuggestedTasks {
             suggestionsBlock
         }
 
@@ -823,6 +835,322 @@ struct MakiChatView: View {
             .padding(.bottom, 18)
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.messages.count)
             .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: model.busy)
+        }
+    }
+}
+
+// MARK: - Now page widgets
+
+struct MakiNowPlayingWidget: View {
+    @ObservedObject var model: NotchModel
+    @State private var state: NowPlayingState?
+    @State private var commandError: String?
+    @State private var busy = false
+
+    var body: some View {
+        Group {
+            if let state, state.available, state.hasTrack {
+                card(state)
+            }
+        }
+        .task { await poll() }
+    }
+
+    private func card(_ state: NowPlayingState) -> some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(MakiPalette.field)
+                        MakiIcon(name: "music.note", size: 18)
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                    .frame(width: 42, height: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.title ?? "Now playing")
+                            .font(MakiType.label)
+                            .foregroundStyle(MakiPalette.text)
+                            .lineLimit(1)
+                        Text(state.artist ?? state.source ?? "System audio")
+                            .font(MakiType.caption)
+                            .foregroundStyle(MakiPalette.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(state.source ?? "")
+                        .font(MakiType.caption)
+                        .foregroundStyle(MakiPalette.tertiary)
+                        .lineLimit(1)
+                }
+                if let elapsed = state.elapsed, let duration = state.duration, duration > 0 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        MakiProgress(value: min(1, max(0, elapsed / duration)), height: 3)
+                        HStack {
+                            Text(time(elapsed)).monospacedDigit()
+                            Spacer()
+                            Text(time(duration)).monospacedDigit()
+                        }
+                        .font(MakiType.caption)
+                        .foregroundStyle(MakiPalette.tertiary)
+                    }
+                }
+                HStack(spacing: 8) {
+                    transport("backward.fill", "Previous") { send("previous") }
+                    transport(state.isPlaying ? "pause.fill" : "play.fill", "Play or pause") { send("toggle") }
+                    transport("forward.fill", "Next") { send("next") }
+                    Spacer(minLength: 8)
+                    if let commandError {
+                        Text(commandError)
+                            .font(MakiType.caption)
+                            .foregroundStyle(MakiPalette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .disabled(busy)
+                .opacity(busy ? 0.55 : 1)
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private func transport(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            MakiIcon(name: icon, size: 12)
+                .foregroundStyle(MakiPalette.text)
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(MakiPalette.field)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(MakiPalette.line, lineWidth: 1)
+                )
+        }
+        .buttonStyle(MakiPressButtonStyle(scale: 0.92))
+        .accessibilityLabel(label)
+    }
+
+    private func send(_ action: String) {
+        guard !busy else { return }
+        busy = true
+        commandError = nil
+        Task { @MainActor in
+            defer { busy = false }
+            if let failure = await model.sendNowPlaying(action) {
+                commandError = failure
+                return
+            }
+            if let next = await model.fetchNowPlaying() {
+                state = next.available && next.hasTrack ? next : nil
+            }
+        }
+    }
+
+    private func poll() async {
+        // Let the shell finish its morph before the first network read.
+        try? await Task.sleep(for: .milliseconds(700))
+        while !Task.isCancelled, model.expanded {
+            if let next = await model.fetchNowPlaying() {
+                if next.available && next.hasTrack {
+                    state = next
+                } else {
+                    state = nil
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(1_700))
+        }
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let value = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+struct MakiSuggestedTasksWidget: View {
+    @ObservedObject var model: NotchModel
+    let actions: MakiActions
+
+    private struct Suggestion: Identifiable {
+        let id: String
+        let label: String
+        let prompt: String
+    }
+
+    private var suggestions: [Suggestion] {
+        var items: [Suggestion] = []
+        if let goal = model.currentGoal {
+            items.append(Suggestion(
+                id: "goal-\(goal.id)",
+                label: "Continue \(goal.title)",
+                prompt: "Continue working on \(goal.title). Tell me what changed and what needs me."
+            ))
+        }
+        if let project = model.status?.life?.projects.first(where: { $0.status == "active" })
+            ?? model.status?.life?.projects.first {
+            items.append(Suggestion(
+                id: "project-\(project.id)",
+                label: "Review \(project.title)",
+                prompt: "Review my project \(project.title) and tell me what deserves attention next."
+            ))
+        }
+        if let initiative = model.readyInitiative {
+            items.append(Suggestion(
+                id: "initiative-\(initiative.id)",
+                label: "Hear the latest",
+                prompt: "Tell me about \(initiative.summary ?? "what you found") and why it matters."
+            ))
+        }
+        if let worker = (model.status?.workers ?? []).first(where: {
+            ["running", "queued", "pending", "waiting_approval"].contains($0.status)
+        }) {
+            items.append(Suggestion(
+                id: "worker-\(worker.id)",
+                label: "Check the running work",
+                prompt: "Check on the running work and tell me what is happening."
+            ))
+        }
+        if items.isEmpty {
+            items = [
+                Suggestion(
+                    id: "fallback-review",
+                    label: "Review my open projects",
+                    prompt: "Review my open projects and tell me what deserves attention next."
+                ),
+                Suggestion(
+                    id: "fallback-catchup",
+                    label: "Catch me up",
+                    prompt: "Catch me up on what you’ve been doing and why it mattered."
+                ),
+            ]
+        }
+        return Array(items.prefix(3))
+    }
+
+    var body: some View {
+        Group {
+            if !suggestions.isEmpty {
+                MakiCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("For you")
+                            .font(MakiType.label)
+                            .foregroundStyle(MakiPalette.muted)
+                        ForEach(suggestions) { suggestion in
+                            Button {
+                                model.draft = suggestion.prompt
+                                model.showTalkTick += 1
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(suggestion.label)
+                                        .font(MakiType.bodySecondary)
+                                        .foregroundStyle(MakiPalette.text)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    MakiIcon(name: "arrow.up.right", size: 11)
+                                        .foregroundStyle(MakiPalette.tertiary)
+                                }
+                                .frame(minHeight: 30)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(MakiPressButtonStyle(scale: 0.99))
+                        }
+                    }
+                }
+                .padding(.top, 12)
+            }
+        }
+    }
+}
+
+struct MakiCalendarWidget: View {
+    @State private var events: [EKEvent] = []
+    @State private var status = EKEventStore.authorizationStatus(for: .event)
+    @State private var error: String?
+    @State private var loading = false
+    private let store = EKEventStore()
+
+    var body: some View {
+        Group {
+            if status == .denied || status == .restricted {
+                MakiCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Calendar access is off")
+                            .font(MakiType.label)
+                            .foregroundStyle(MakiPalette.text)
+                        Text("Allow Calendar access in System Settings to see your next events.")
+                            .font(MakiType.caption)
+                            .foregroundStyle(MakiPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Open Settings") { openSettings() }
+                            .buttonStyle(MakiButtonStyle())
+                    }
+                }
+                .padding(.top, 12)
+            } else if !events.isEmpty {
+                MakiCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Next")
+                            .font(MakiType.label)
+                            .foregroundStyle(MakiPalette.muted)
+                        ForEach(events.prefix(2), id: \.eventIdentifier) { event in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(timeLabel(event))
+                                    .font(MakiType.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(MakiPalette.tertiary)
+                                    .frame(width: 58, alignment: .leading)
+                                Text(event.title ?? "Untitled event")
+                                    .font(MakiType.bodySecondary)
+                                    .foregroundStyle(MakiPalette.text)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 12)
+            }
+        }
+        .task { await refreshLoop() }
+    }
+
+    private func refreshLoop() async {
+        while !Task.isCancelled {
+            await load()
+            try? await Task.sleep(for: .seconds(60))
+        }
+    }
+
+    private func load() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        status = EKEventStore.authorizationStatus(for: .event)
+        if status == .notDetermined {
+            _ = try? await store.requestFullAccessToEvents()
+            status = EKEventStore.authorizationStatus(for: .event)
+        }
+        guard status == .fullAccess else { return }
+        let start = Date()
+        let end = start.addingTimeInterval(7 * 24 * 60 * 60)
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        events = store.events(matching: predicate)
+            .sorted { $0.startDate < $1.startDate }
+            .prefix(2)
+            .map { $0 }
+        error = nil
+    }
+
+    private func timeLabel(_ event: EKEvent) -> String {
+        if event.isAllDay { return "All day" }
+        return event.startDate.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+            NSWorkspace.shared.open(url)
         }
     }
 }

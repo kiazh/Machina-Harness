@@ -194,11 +194,17 @@ struct NotchView: View {
     // MARK: - Expanded surface
 
     private var expanded: some View {
-        let shape = MakiExpandedShellShape(bottomRadius: IslandMetrics.dropdownBottomRadius)
-        let edge = MakiExpandedShellEdge(bottomRadius: IslandMetrics.dropdownBottomRadius)
+        let shape = MakiExpandedShellShape(
+            topRadius: IslandMetrics.expandedCornerRadius,
+            bottomRadius: IslandMetrics.expandedCornerRadius
+        )
+        let edge = MakiExpandedShellEdge(
+            topRadius: IslandMetrics.expandedCornerRadius,
+            bottomRadius: IslandMetrics.expandedCornerRadius
+        )
         let surface = VStack(spacing: 0) {
-            // No transparent strip: the rectangle covers the menu-bar band
-            // around the camera and starts at the physical screen edge.
+            // The expanded shell is attached to the physical screen edge. Its
+            // rounded top corners curve inward below the edge.
             Color.clear.frame(height: metrics.expandedTop)
             VStack(spacing: 0) {
                 chrome
@@ -209,12 +215,12 @@ struct NotchView: View {
                 viewport
                 composer
             }
-            .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
+            .frame(width: shellWidth, height: metrics.expandedCardHeight, alignment: .top)
             .background(shape.fill(Color.black))
             .clipShape(shape)
-            .overlay(edge.stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
+            .overlay(edge.stroke(Color(hex: 0x303030), lineWidth: 0.7))
         }
-        .frame(width: shellWidth, height: metrics.expandedTop + metrics.expandedHeight)
+        .frame(width: shellWidth, height: metrics.expandedHeight)
         // A plain tap gesture lets child controls and the mascot consume their
         // own taps; the old simultaneous gesture activated the panel for them.
         .onTapGesture { controller.activate() }
@@ -239,7 +245,7 @@ struct NotchView: View {
                         )
                 }
             }
-            .frame(width: shellWidth, height: metrics.expandedTop + metrics.expandedHeight)
+            .frame(width: shellWidth, height: metrics.expandedHeight)
 
             // Physical camera clicks are owned by AppKit. This invisible target
             // only gives keyboard and VoiceOver a collapse action.
@@ -858,7 +864,14 @@ private struct MakiGlanceView: View {
 
     var body: some View {
         let copy = glanceCopy
-        VStack(alignment: .leading, spacing: 0) {
+        ZStack(alignment: .topLeading) {
+            // The glance is one large open target. Controls above consume
+            // their own taps; the empty body expands the shell.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { openExpanded() }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 MakiDot(
                     live: model.connection == "live" && !suspended,
@@ -923,6 +936,13 @@ private struct MakiGlanceView: View {
         .padding(.top, 7)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func openExpanded() {
+        model.hideGlance()
+        actions.controller.expand(activate: true)
     }
 
     private var glanceCopy: (

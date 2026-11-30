@@ -1221,6 +1221,7 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         if req.operation == "network.fetch" and req.tool in {
             "web_search",
             "web_extract",
+            "web_browse",
             "web_research",
             "web_crawl",
             "web_form_inspect",

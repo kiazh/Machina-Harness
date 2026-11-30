@@ -58,7 +58,7 @@ import {
 // API fails the parity test loudly instead of silently dropping Kitty input.
 import { decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
 import { displayWidth, sanitizeLabelText, truncateDisplay } from "../design/text.ts";
-import { backgroundColorAnsi, isOpaqueBackground, selectionFill, selectionInk, theme } from "../design/theme.ts";
+import { backgroundColorAnsi, isOpaqueBackground, theme } from "../design/theme.ts";
 import type { DocumentRecord, EditorViewState } from "./model.ts";
 import { EditorStore } from "./model.ts";
 import {
@@ -68,7 +68,7 @@ import {
 	type LineSyntaxState,
 	type SyntaxSpan,
 } from "./syntax.ts";
-import { applySyntax } from "./syntaxTheme.ts";
+import { applySyntax, currentLineStyle, selectionFillHex, selectionInkHex } from "./syntaxTheme.ts";
 import {
 	EDITOR_TAB_WIDTH,
 	displayColumnToOffset,
@@ -187,8 +187,8 @@ function paintSelected(text: string): string {
 	}
 	return styleTextWithAnsi(
 		text,
-		foregroundAnsi(parseColor(selectionInk()), terminalColorMode),
-		backgroundColorAnsi(parseColor(selectionFill())),
+		foregroundAnsi(parseColor(selectionInkHex()), terminalColorMode),
+		backgroundColorAnsi(parseColor(selectionFillHex())),
 		{},
 	);
 }
@@ -579,7 +579,7 @@ export class EditorView implements Component, Focusable {
 			}
 			const info = this.lineInfo(record, starts, row.line);
 			const gutterNumber = String(row.line + 1).padStart(digits);
-			const gutter = row.line === activeLine ? theme.accent(gutterNumber) : theme.dim(gutterNumber);
+			const gutter = row.line === activeLine ? currentLineStyle(gutterNumber) : theme.dim(gutterNumber);
 			const caretCell = this.focused && rowIndex === caretRow ? this.cellInLine(info, cursor) : undefined;
 			const windowFrom = this.softWrap ? row.fromCell : state.horizontalCellOffset;
 			const spans = highlight ? this.syntaxSpansFor(record, starts, language, row.line) : undefined;

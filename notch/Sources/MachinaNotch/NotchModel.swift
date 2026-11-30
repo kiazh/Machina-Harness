@@ -114,6 +114,10 @@ final class NotchModel: ObservableObject {
     private let outbox: ResidentOutbox
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
+    private var lastRefreshAt = Date.distantPast
+    /// Rapid morphs suppress background polls so a status decode cannot land
+    /// in the middle of the animation.
+    var suppressRefreshUntil = Date.distantPast
     private var refreshing = false
     private var approvalRevision = 0
     private var contextTimer: Timer?
@@ -149,19 +153,38 @@ final class NotchModel: ObservableObject {
         }
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                guard let self, Date() > self.suppressRefreshUntil else { return }
+                // Compact idle does not need a full status decode every 5 s.
+                let due = Date().timeIntervalSince(self.lastRefreshAt)
+                if self.expanded || self.glanceVisible || due >= 45 {
+                    self.refresh()
+                }
+            }
         }
         contextTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sendContext() }
+            Task { @MainActor in
+                guard let self, self.expanded || self.glanceVisible,
+                      Date() > self.suppressRefreshUntil else { return }
+                self.sendContext()
+            }
         }
         goalsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshGoals() }
+            Task { @MainActor in
+                guard let self, self.expanded || self.glanceVisible,
+                      Date() > self.suppressRefreshUntil else { return }
+                self.refreshGoals()
+            }
         }
         // A 2 s poll woke the app (and the network stack) twice as often as
         // the status refresh that already carries approvals. Claims stay fresh
         // within the same 5 s cadence without a separate hot timer.
         initiativeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.watchInitiativeEvents() }
+            Task { @MainActor in
+                guard let self, self.expanded || self.glanceVisible,
+                      Date() > self.suppressRefreshUntil else { return }
+                self.watchInitiativeEvents()
+            }
         }
         sendContext()
         refreshGoals()
@@ -496,8 +519,25 @@ final class NotchModel: ObservableObject {
 
     // MARK: - Memories and life config
 
-    func loadMemories() {
-        guard connection == "live", !memoriesLoading else { return }
+    func fetchNowPlaying() async -> NowPlayingState? {
+        try? await gateway.nowPlaying()
+    }
+
+    /// Sends one transport command and returns the source's honest error, if
+    /// any. The caller re-reads state; this never guesses playback.
+    func sendNowPlaying(_ action: String) async -> String? {
+        do {
+            let result = try await gateway.nowPlayingCommand(action)
+            return result.ok ? nil : (result.error ?? "That control was rejected.")
+        } catch {
+            return (error as? GatewayError).flatMap { failure -> String? in
+                if case .rpc(let detail) = failure { return detail }
+                return nil
+            } ?? "That control could not reach the player."
+        }
+    }
+
+    func loadMemories() {        guard connection == "live", !memoriesLoading else { return }
         memoriesLoading = true
         memoriesError = nil
         Task { @MainActor in
@@ -523,6 +563,18 @@ final class NotchModel: ObservableObject {
             memories.insert(entry, at: 0)
         }
         showToast("Memory corrected")
+        return entry
+    }
+
+    func addMemory(
+        value: String, key: String?, category: String, pinned: Bool
+    ) async throws -> ResidentMemory {
+        let entry = try await gateway.addMemory(
+            value: value, key: key, category: category, pinned: pinned
+        )
+        memories.removeAll { $0.key == entry.key }
+        memories.insert(entry, at: 0)
+        showToast("Memory added")
         return entry
     }
 
@@ -756,6 +808,7 @@ final class NotchModel: ObservableObject {
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
+        lastRefreshAt = Date()
         let revision = approvalRevision
         let lifeRevision = self.lifeRevision
         let heartbeatRevision = self.heartbeatRevision

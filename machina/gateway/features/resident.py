@@ -618,6 +618,22 @@ async def resident_memory_set(gw: Gateway, params: dict[str, Any]) -> dict[str, 
     return {"entry": row}
 
 
+async def resident_memory_add(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.memory.add")
+    gw.require_db()
+    try:
+        row = await resident_store.add_core_memory(
+            _str(params, "value", max_len=2_000),
+            key=_str(params, "key", required=False, max_len=120) or None,
+            category=_str(params, "category", required=False, max_len=40) or "fact",
+            pinned=_bool(params, "pinned"),
+            source="operator",
+        )
+    except resident_store.ResidentError as error:
+        raise RpcError(INVALID_PARAMS, str(error)) from None
+    return {"entry": row}
+
+
 async def resident_memory_forget(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.memory.forget")
     gw.require_db()

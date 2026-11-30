@@ -29,8 +29,11 @@ Non-negotiables:
 
 ## Final notch build (2026-11-30 ~15:00 UTC)
 
-- Shape: expanded rectangle reaches the screen top (y=0), flat top, straight
-  sides, bottom corners; 520→680 pt per-tab width animation; pixel-run checked.
+- Shape: expanded shell is attached to the screen top with 30 pt continuous
+  rounded top and bottom corners; the top edge is inset by the radius and curves
+  into the sides; full hairline border; 520→680 pt per-tab width animation. The
+  triangular regions above the rounded top corners pass through. Compact and
+  glance stay anchored at the notch.
 - Voice: Command–` hold-to-talk, shared `VoiceInput`, small listening surface
   with real mic level, release sends. All four TCC grants report Granted.
 - Buddy: mascot click reacts without navigation or focus theft.

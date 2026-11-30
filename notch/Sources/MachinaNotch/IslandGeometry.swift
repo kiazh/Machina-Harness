@@ -45,11 +45,13 @@ struct IslandMetrics: Equatable {
     static let minAlertWidth: CGFloat = 460
     static let bannerGap: CGFloat = 8
     static let menuBarHeight: CGFloat = 24
-    static let dropdownBottomRadius: CGFloat = 20
+    static let expandedCornerRadius: CGFloat = 30
+    static let dropdownBottomRadius: CGFloat = 30
 
     var compactSize: CGSize { CGSize(width: compactWidth, height: compactHeight) }
-    var expandedSize: CGSize { CGSize(width: expandedWidth, height: expandedHeight) }
-    var deepSize: CGSize { CGSize(width: deepWidth, height: expandedHeight) }
+    var expandedCardHeight: CGFloat { max(200, expandedHeight - expandedTop) }
+    var expandedSize: CGSize { CGSize(width: expandedWidth, height: expandedCardHeight) }
+    var deepSize: CGSize { CGSize(width: deepWidth, height: expandedCardHeight) }
     var alertSize: CGSize {
         CGSize(width: max(Self.minAlertWidth, notchWidth + 260), height: notchHeight + Self.alertHeight)
     }
@@ -58,6 +60,8 @@ struct IslandMetrics: Equatable {
     /// The expanded rectangle is anchored at the physical screen edge. It
     /// covers the menu-bar strip around the camera, so there is no floating
     /// card top or desktop gap above the shell.
+    /// The expanded shell is attached to the screen top; its rounded top
+    /// corners curve inward from the physical edge.
     var expandedTop: CGFloat { 0 }
     /// Compact and glance states still sit at the notch, above the expanded
     /// rectangle's top edge.
@@ -81,7 +85,7 @@ struct IslandMetrics: Equatable {
             x: screen.frame.midX - shellWidth / 2,
             y: screen.frame.maxY - expandedHeight,
             width: shellWidth,
-            height: expandedHeight
+            height: expandedCardHeight
         )
     }
 
@@ -207,19 +211,32 @@ struct IslandMetrics: Equatable {
 /// sides, and only the two bottom corners rounded. Shared by AppKit hit tests
 /// and the native geometry check so they cannot drift apart.
 enum DropdownGeometry {
-    static func contains(_ point: CGPoint, in rect: CGRect, bottomRadius: CGFloat) -> Bool {
+    static func contains(
+        _ point: CGPoint, in rect: CGRect,
+        topRadius: CGFloat = 0, bottomRadius: CGFloat
+    ) -> Bool {
         guard rect.contains(point) else { return false }
-        let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
-        guard radius > 0 else { return true }
-        let withinBottomBand = point.y < rect.minY + radius
-        guard withinBottomBand else { return true }
-        if point.x < rect.minX + radius {
-            let centre = CGPoint(x: rect.minX + radius, y: rect.minY + radius)
-            return hypot(point.x - centre.x, point.y - centre.y) <= radius
+        let bottom = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
+        if bottom > 0, point.y < rect.minY + bottom {
+            if point.x < rect.minX + bottom {
+                let centre = CGPoint(x: rect.minX + bottom, y: rect.minY + bottom)
+                return hypot(point.x - centre.x, point.y - centre.y) <= bottom
+            }
+            if point.x > rect.maxX - bottom {
+                let centre = CGPoint(x: rect.maxX - bottom, y: rect.minY + bottom)
+                return hypot(point.x - centre.x, point.y - centre.y) <= bottom
+            }
         }
-        if point.x > rect.maxX - radius {
-            let centre = CGPoint(x: rect.maxX - radius, y: rect.minY + radius)
-            return hypot(point.x - centre.x, point.y - centre.y) <= radius
+        let top = min(max(0, topRadius), rect.width / 2, rect.height / 2)
+        if top > 0, point.y > rect.maxY - top {
+            if point.x < rect.minX + top {
+                let centre = CGPoint(x: rect.minX + top, y: rect.maxY - top)
+                return hypot(point.x - centre.x, point.y - centre.y) <= top
+            }
+            if point.x > rect.maxX - top {
+                let centre = CGPoint(x: rect.maxX - top, y: rect.maxY - top)
+                return hypot(point.x - centre.x, point.y - centre.y) <= top
+            }
         }
         return true
     }
@@ -275,7 +292,7 @@ enum DesktopYieldCoverage {
                 x: frame.midX - shellWidth / 2,
                 y: frame.minY + metrics.expandedTop,
                 width: shellWidth,
-                height: metrics.expandedHeight
+                height: metrics.expandedCardHeight
             )
         ]
     }
@@ -314,9 +331,9 @@ enum DesktopYieldCoverage {
         return [
             CGRect(
                 x: frame.midX - shellWidth / 2,
-                y: frame.maxY - metrics.expandedTop - metrics.expandedHeight,
+                y: frame.maxY - metrics.expandedHeight,
                 width: shellWidth,
-                height: metrics.expandedHeight
+                height: metrics.expandedCardHeight
             )
         ]
     }
@@ -329,7 +346,9 @@ enum DesktopYieldCoverage {
     ) -> Bool {
         expandedRects(metrics: metrics, in: frame, width: width).contains { rect in
             DropdownGeometry.contains(
-                point, in: rect, bottomRadius: IslandMetrics.dropdownBottomRadius
+                point, in: rect,
+                topRadius: IslandMetrics.expandedCornerRadius,
+                bottomRadius: IslandMetrics.expandedCornerRadius
             )
         }
     }

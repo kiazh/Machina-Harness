@@ -27,7 +27,10 @@ struct MakiWorldView: View {
                     actions.openProject(project.id)
                 } label: {
                     VStack(spacing: 0) {
-                        MakiLandscapeArt(height: 123, animated: true)
+                        MakiLandscapeArt(
+                            height: 123, animated: true,
+                            seed: MakiLandscapeArt.seed(for: project.id + project.title)
+                        )
                             .background(MakiPalette.black)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
@@ -277,7 +280,10 @@ struct MakiProjectView: View {
             MakiBackButton(action: actions.back)
             if let project {
                 MakiPageTitle(title: project.title, detail: project.interest)
-                MakiLandscapeArt(height: 190, animated: true)
+                MakiLandscapeArt(
+                    height: 190, animated: true,
+                    seed: MakiLandscapeArt.seed(for: project.id + project.title)
+                )
                     .background(MakiPalette.black)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(
@@ -965,6 +971,15 @@ struct MakiMemoriesView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     @State private var query = ""
+    @State private var adding = false
+    @State private var content = ""
+    @State private var newKey = ""
+    @State private var category = "fact"
+    @State private var pinned = false
+    @State private var saving = false
+    @State private var addError: String?
+
+    private let categories = ["fact", "preference", "event", "decision", "transient"]
 
     private var filtered: [ResidentMemory] {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return model.memories }
@@ -977,10 +992,24 @@ struct MakiMemoriesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
-            MakiPageTitle(
-                title: "Memories",
-                detail: "Inspect, correct or forget stored resident memories."
-            )
+            HStack(alignment: .top, spacing: 12) {
+                MakiPageTitle(
+                    title: "Memories",
+                    detail: "Inspect, correct or add stored resident memories."
+                )
+                Spacer(minLength: 8)
+                Button(adding ? "Close form" : "Add memory") {
+                    adding.toggle()
+                    addError = nil
+                }
+                .buttonStyle(MakiButtonStyle(kind: .flat))
+                .font(MakiType.label)
+                .padding(.top, 2)
+                .accessibilityLabel("Add a memory")
+            }
+            if adding {
+                addCard
+            }
             TextField("Search memories", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -1019,6 +1048,121 @@ struct MakiMemoriesView: View {
                 .padding(.top, 12)
         }
         .onAppear { model.loadMemories() }
+        .onChange(of: model.connection) { _, connection in
+            if connection == "live" { model.loadMemories() }
+        }
+    }
+
+    private var addCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Add a memory")
+                .font(MakiType.heading)
+                .foregroundStyle(MakiPalette.text)
+            TextEditor(text: $content)
+                .font(.system(size: 13))
+                .foregroundStyle(MakiPalette.text)
+                .scrollContentBackground(.hidden)
+                .padding(7)
+                .frame(minHeight: 64)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(MakiPalette.field)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(MakiPalette.line, lineWidth: 1)
+                )
+            TextField("Key (optional)", text: $newKey)
+                .textFieldStyle(.plain)
+                .font(MakiType.bodySecondary)
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8).fill(MakiPalette.field)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8).stroke(MakiPalette.line, lineWidth: 1)
+                )
+            HStack(spacing: 10) {
+                Picker("Category", selection: $category) {
+                    ForEach(categories, id: \.self) { value in
+                        Text(value.capitalized).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 128)
+                Toggle("Pinned", isOn: $pinned)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(MakiPalette.accent)
+                Spacer(minLength: 0)
+            }
+            if let addError {
+                Text(addError)
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.amberSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Cancel") {
+                    adding = false
+                    addError = nil
+                }
+                .buttonStyle(MakiButtonStyle())
+                Button(saving ? "Adding…" : "Add memory") {
+                    save()
+                }
+                .buttonStyle(MakiButtonStyle(kind: .primary))
+                .disabled(saving || content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(MakiPalette.raised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(MakiPalette.line, lineWidth: 1)
+        )
+        .padding(.bottom, 10)
+    }
+
+    private func save() {
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            addError = "Memory content is required."
+            return
+        }
+        let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty, model.memories.contains(where: { $0.key == key }) {
+            addError = "That key already exists. Open it and edit the existing memory."
+            return
+        }
+        saving = true
+        addError = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                _ = try await model.addMemory(
+                    value: text,
+                    key: key.isEmpty ? nil : key,
+                    category: category,
+                    pinned: pinned
+                )
+                content = ""
+                newKey = ""
+                pinned = false
+                adding = false
+            } catch {
+                if let failure = error as? GatewayError, case .rpc(let detail) = failure {
+                    addError = detail
+                } else {
+                    addError = "Couldn’t add that memory. Check the connection and try again."
+                }
+            }
+        }
     }
 }
 

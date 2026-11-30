@@ -405,48 +405,37 @@ struct MakiExpandedShellShape: Shape {
     var topWidth: CGFloat = 0
     var topHeight: CGFloat = 0
     var shoulderHeight: CGFloat = 0
-    var bottomRadius: CGFloat = IslandMetrics.dropdownBottomRadius
+    var topRadius: CGFloat = IslandMetrics.expandedCornerRadius
+    var bottomRadius: CGFloat = IslandMetrics.expandedCornerRadius
     var hasNotch: Bool = true
 
     func path(in rect: CGRect) -> Path {
         let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
+        let top = min(max(0, topRadius), rect.width / 2, rect.height / 2)
         return UnevenRoundedRectangle(
-            topLeadingRadius: 0,
+            topLeadingRadius: top,
             bottomLeadingRadius: radius,
             bottomTrailingRadius: radius,
-            topTrailingRadius: 0,
+            topTrailingRadius: top,
             style: .continuous
         ).path(in: rect)
     }
 }
 
-/// Strokes only the vertical sides and rounded bottom. The flat top is left
-/// clean so the dropdown reads as anchored to the physical screen edge.
+/// Full hairline around the floating card, including the top edge.
 struct MakiExpandedShellEdge: Shape {
     var topWidth: CGFloat = 0
     var topHeight: CGFloat = 0
     var shoulderHeight: CGFloat = 0
-    var bottomRadius: CGFloat = IslandMetrics.dropdownBottomRadius
+    var topRadius: CGFloat = IslandMetrics.expandedCornerRadius
+    var bottomRadius: CGFloat = IslandMetrics.expandedCornerRadius
     var hasNotch: Bool = true
 
     func path(in rect: CGRect) -> Path {
-        let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
-        p.addArc(
-            center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
-            radius: radius,
-            startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true
-        )
-        p.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY))
-        p.addArc(
-            center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
-            radius: radius,
-            startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true
-        )
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        return p
+        MakiExpandedShellShape(
+            topRadius: topRadius,
+            bottomRadius: bottomRadius
+        ).path(in: rect)
     }
 }
 
@@ -523,10 +512,15 @@ struct MakiAvatar: View {
     var suspended = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
     @State private var dynamics = MakiAvatarDynamics()
 
-    private var reduced: Bool { calm || suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited || mood == .offline }
+    private var reduced: Bool {
+        calm || suspended || systemReduce || reducePreference
+            || MakiMotionBudget.thermallyLimited || mood == .offline
+            || controlActiveState == .inactive
+    }
     private var unit: CGFloat { min(size, size) }
 
     var body: some View {
@@ -812,9 +806,13 @@ struct MakiWaveform: View {
     var lowPower = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
-    private var reduced: Bool { calm || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited }
+    private var reduced: Bool {
+        calm || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
+            || controlActiveState == .inactive
+    }
 
     private var animateInLowPower: Bool {
         mood == .listening
@@ -911,10 +909,12 @@ struct MakiAsciiWave: View {
     var detail: Double = 1
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
     private var reduced: Bool {
-        suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
+        suspended || systemReduce || reducePreference
+            || MakiMotionBudget.thermallyLimited || controlActiveState == .inactive
     }
 
     var body: some View {
@@ -952,24 +952,31 @@ struct MakiAsciiWave: View {
         let scale = max(0.5, min(1, detail))
         let columnStep = fontSize * 0.62 / scale
         let rows = max(3, Int(height / fontSize))
+        let columns = max(1, Int((size.width - 4) / columnStep))
+        var grid = Array(
+            repeating: Array(repeating: Character(" "), count: columns),
+            count: rows
+        )
         for row in 0..<rows {
-            let y = fontSize * 0.5 + CGFloat(row) * fontSize
-            for x in stride(from: CGFloat(2), to: size.width - 2, by: columnStep) {
-                let u = Double(x / size.width)
+            for column in 0..<columns {
+                let u = (Double(column) * Double(columnStep) + 2) / Double(size.width)
                 let value = MakiWaveField.density(
                     u: u, row: row, rows: rows, time: time, base: Double(base)
                 )
                 let index = MakiWaveField.symbolIndex(density: value)
-                guard index > 0, index < MakiWaveField.ramp.count else { continue }
-                let alpha = 0.42 + value * 0.42
-                context.draw(
-                    Text(String(MakiWaveField.ramp[index]))
-                        .font(.system(size: fontSize, weight: .regular, design: .monospaced))
-                        .foregroundColor(MakiPalette.text.opacity(alpha)),
-                    at: CGPoint(x: x, y: y)
-                )
+                if index > 0, index < MakiWaveField.ramp.count {
+                    grid[row][column] = MakiWaveField.ramp[index]
+                }
             }
         }
+        let picture = grid.map { String($0) }.joined(separator: "\n")
+        context.draw(
+            Text(picture)
+                .font(.system(size: fontSize, weight: .regular, design: .monospaced))
+                .foregroundColor(MakiPalette.text.opacity(0.72)),
+            at: .zero,
+            anchor: .topLeading
+        )
     }
 }
 
@@ -1031,12 +1038,25 @@ struct MakiDotAge: View {
 struct MakiLandscapeArt: View {
     var height: CGFloat = 123
     var animated = false
+    /// Stable project identity. The same seed reproduces the same terrain.
+    var seed: UInt64 = 0
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
     private var reduced: Bool {
         systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
+            || controlActiveState == .inactive
+    }
+
+    static func seed(for text: String) -> UInt64 {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return hash
     }
 
     var body: some View {
@@ -1054,6 +1074,16 @@ struct MakiLandscapeArt: View {
         .makiReveal(delay: 0.04)
     }
 
+    private func unit(_ index: Int) -> Double {
+        var x = seed &+ UInt64(index) &* 0x9E37_79B9_7F4A_7C15
+        x ^= x >> 30
+        x &*= 0xBF58_476D_1CE4_E5B9
+        x ^= x >> 27
+        x &*= 0x94D0_49BB_1331_11EB
+        x ^= x >> 31
+        return Double(x % 1_000_000) / 1_000_000
+    }
+
     private func draw(context: GraphicsContext, size: CGSize, time: Double) {
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(MakiPalette.raised))
         let characterSize: CGFloat = 8.7
@@ -1062,7 +1092,14 @@ struct MakiLandscapeArt: View {
         let columns = max(1, Int(size.width / columnWidth))
         let rows = max(1, Int(size.height / rowHeight))
         let chars = Array(" .,:;+=*#%@")
-        let drift = time * 0.012
+        let driftSpeed = 0.006 + unit(4) * 0.008
+        let drift = time * driftSpeed
+        let horizon = 0.34 + unit(0) * 0.14
+        let peakFrequency = 3.0 + unit(1) * 4.5
+        let peakAmplitude = 0.09 + unit(2) * 0.12
+        let phase = unit(3) * 6.283
+        let starCount = 8 + Int(unit(5) * 18)
+        let snowCount = animated ? (reduced ? 10 + Int(unit(6) * 8) : 12 + Int(unit(6) * 16)) : 0
         var grid = Array(
             repeating: Array(repeating: Character(" "), count: columns),
             count: rows
@@ -1075,13 +1112,16 @@ struct MakiLandscapeArt: View {
                 let noise = abs(sin(Double(column) * 17.87 + Double(row) * 3.17)
                     * cos(Double(row) * 7.19 + Double(column) * 1.47))
 
-                // Three ridges at different depths drift at different speeds.
-                let far = 0.40 + 0.15 * sin((u + drift * 0.35) * 5.5)
-                    + 0.055 * cos((u - drift * 0.2) * 13)
-                let mid = 0.60 + 0.16 * sin((u - drift * 0.6) * 4.2 + 1.1)
-                    + 0.055 * cos((u + drift * 0.4) * 11)
-                let near = 0.78 + 0.17 * sin((u + drift) * 3.1 - 1.2)
-                    + 0.06 * cos((u - drift * 0.8) * 9)
+                // Seeded ridges: peak count, height and phase differ per project.
+                let far = horizon + peakAmplitude * (0.55 + 0.35 * sin(
+                    (u + drift * 0.35) * peakFrequency + phase
+                )) + 0.03 * cos((u - drift * 0.2) * (peakFrequency * 2.1))
+                let mid = far + 0.09 + peakAmplitude * 0.5 * (0.5 + 0.5 * sin(
+                    (u - drift * 0.6) * (peakFrequency * 0.8) + phase + 1.1
+                )) + 0.025 * cos((u + drift * 0.4) * (peakFrequency * 1.7))
+                let near = min(0.93, mid + 0.09 + peakAmplitude * 0.45 * (0.5 + 0.5 * sin(
+                    (u + drift) * (peakFrequency * 0.62) + phase - 1.2
+                )) + 0.03 * cos((u - drift * 0.8) * (peakFrequency * 1.3)))
 
                 let value: Double
                 if v > near {
@@ -1100,13 +1140,22 @@ struct MakiLandscapeArt: View {
             }
         }
 
+        // Seeded stars sit in the sky and never flicker.
+        for star in 0..<starCount {
+            let x = Int(unit(40 + star * 3) * Double(columns))
+            let y = Int(unit(41 + star * 3) * Double(rows))
+            guard y < rows, x < columns, grid[y][x] == " " else { continue }
+            let sky = Double(y) / Double(rows)
+            if sky < horizon + 0.08 {
+                grid[y][x] = star % 4 == 0 ? "*" : "·"
+            }
+        }
+
         // Sparse deterministic snow, slower than the ridges.
-        let flakes = animated ? (reduced ? 14 : 18) : 0
-        for flake in 0..<flakes {
-            let seed = Double(flake) * 12.9898
-            let xSeed = fract(sin(seed) * 43_758.5453)
-            let ySeed = fract(sin(seed * 2.3) * 24_634.6345)
-            let speed = 0.012 + 0.018 * fract(sin(seed * 4.1) * 9_821.23)
+        for flake in 0..<snowCount {
+            let xSeed = unit(100 + flake * 5)
+            let ySeed = unit(101 + flake * 5)
+            let speed = 0.012 + 0.018 * unit(102 + flake * 5)
             let rawX = xSeed * Double(size.width) + time * 2.2 * (0.4 + xSeed)
             let x = rawX.truncatingRemainder(dividingBy: max(1, Double(size.width)))
             let y = (ySeed + time * speed).truncatingRemainder(dividingBy: 1) * Double(size.height)
@@ -1122,10 +1171,6 @@ struct MakiLandscapeArt: View {
             .font(.system(size: characterSize, design: .monospaced))
             .foregroundColor(MakiPalette.text.opacity(0.62))
         context.draw(text, at: .zero, anchor: .topLeading)
-    }
-
-    private func fract(_ value: Double) -> Double {
-        value - floor(value)
     }
 }
 
@@ -1241,7 +1286,6 @@ struct MakiCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(MakiPalette.line, lineWidth: 1)
             )
-            .makiReveal(delay: 0.02)
     }
 }
 
@@ -1293,9 +1337,10 @@ struct MakiProgress: View {
     var height: CGFloat = 4
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
-    private var reduced: Bool { reduceMotion || reducePreference }
+    private var reduced: Bool { reduceMotion || reducePreference || controlActiveState == .inactive }
 
     var body: some View {
         GeometryReader { geometry in

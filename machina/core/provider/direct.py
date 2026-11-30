@@ -79,7 +79,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             base_url=spec.base_url,
             headers=headers,
             # Reasoning models can take over two minutes after a tool result.
-            timeout=httpx.Timeout(300.0, connect=15.0),
+            # The provider spec may lower the body-read budget for a fast
+            # subscription route so a stalled stream fails instead of holding
+            # the turn for five minutes.
+            timeout=httpx.Timeout(getattr(spec, "read_timeout", 300.0), connect=15.0),
         )
 
     def _effort_payload(self, reasoning_effort: str | None) -> dict[str, Any]:
@@ -308,10 +311,19 @@ class DirectProvider(LLMProvider, RateLimitBinding):
                     # httpcore closes the failed connection, so the next open
                     # cannot reuse it. Anything after output is never replayed.
                     truncated = isinstance(exc, TruncatedStreamError)
+                    # A read timeout before the first event is a stalled
+                    # connection, not partial output. One fresh-socket retry is
+                    # safe; a second timeout is reported to the turn instead of
+                    # holding it for another full read budget.
+                    timeout_before_output = (
+                        isinstance(exc, httpx.ReadTimeout) and not emitted and transport_attempt < 1
+                    )
                     if (
                         emitted
                         or transport_attempt >= _MAX_TRANSPORT_RETRIES
-                        or not (truncated or _is_retryable_transport_error(exc))
+                        or not (
+                            truncated or timeout_before_output or _is_retryable_transport_error(exc)
+                        )
                     ):
                         raise
                     delay = _transport_retry_delay(transport_attempt)
@@ -321,6 +333,8 @@ class DirectProvider(LLMProvider, RateLimitBinding):
                         "%.1fs (attempt %d/%d).",
                         "truncated stream before output"
                         if truncated
+                        else "stream read timeout before output"
+                        if timeout_before_output
                         else "transient stream transport error",
                         type(exc).__name__,
                         self.spec.name,

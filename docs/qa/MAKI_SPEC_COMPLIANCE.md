@@ -16,7 +16,7 @@ This is an evidence index, not a claim that every capability is finished.
 | Pause/cancel an individual task without erasing continuity | `tests/test_workflow_live_approvals.py`, `test_gateway_operations.py`; QA Pause/Resume/Stop | Pass |
 | Restart recovery and uncertain-effect reporting | `test_turn_lifecycle.py`, restart reconciliation, live gateway restarts; life failures now store `resident_life_runs.error` and the Journal shows "Why this cycle stopped" | Pass |
 | Authority cannot be expanded by prompt/page/agent/goal | `test_resident_delegation_authority.py`, permissions tests, approval-turn scope tests | Pass |
-| Notch reflects actual state, readable/accessibility | QA sweep + final build: rectangular top-edge panel (y=0, 520→680 per tab), Command–` hold-to-talk with live meter, buddy reactions, clean Talk, 50-toggle stress, all four TCC grants | Built and installed; final physical voice/visual pass blocked by the lock screen |
+| Notch reflects actual state, readable/accessibility | QA sweep + final build: top-attached rounded shell (30 pt top/bottom corners, 520→680 per tab), Command–` hold-to-talk with live meter, buddy reactions, clean Talk, 50-toggle stress, all four TCC grants | Built and installed; final physical voice/visual pass blocked by the lock screen |
 | Model change preserves identity/history/workspace | `test_resident_self.py::test_model_change_keeps_identity_projects_and_workspace` switches the session model/provider and reloads the durable identity, project, and workspace | Pass (scripted DB test) |
 
 ## Eval commands

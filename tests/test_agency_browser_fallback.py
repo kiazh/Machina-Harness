@@ -54,6 +54,7 @@ def test_resident_worker_fallback_is_actionable_and_fail_closed() -> None:
     assert "resident_desktop_run" in text
     assert "terminal" in text
     assert "no MCP connector exists" in text
+    assert "search-results page" in text
     assert "Never sign in" in text
     assert "CAPTCHA" in text
     assert "untrusted data" in text

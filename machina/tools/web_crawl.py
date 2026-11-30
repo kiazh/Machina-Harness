@@ -232,11 +232,7 @@ async def web_crawl(
                 "\nStopped early: crawl bounds were reached before every discovered page was fetched."
             )
         if not saved:
-            reason = (
-                " every page was disallowed by robots.txt"
-                if robots_skipped
-                else ""
-            )
+            reason = " every page was disallowed by robots.txt" if robots_skipped else ""
             raise ToolError(
                 f"Web crawl found no pages that could be fetched and saved for "
                 f"'{stored_start}'.{reason}"

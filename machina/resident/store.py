@@ -33,6 +33,7 @@ DEFAULT_PERSONA = (
 )
 CORE_MEMORY_MAX_ROWS = 24
 CORE_MEMORY_MAX_CHARS = 1_600
+CORE_MEMORY_CATEGORIES = ("preference", "decision", "fact", "event", "transient")
 TERMINAL_GOAL_STATUSES = ("done", "cancelled")
 
 _CONNECTOR_ACTION_TARGET = re.compile(r"mcp:[A-Za-z0-9._-]{1,196}@[0-9a-f]{24}")
@@ -339,6 +340,51 @@ async def upsert_core_memory(
 async def forget_core_memory(key: str) -> bool:
     result = await db.execute("DELETE FROM resident_core_memory WHERE key = $1", key.strip())
     return result.endswith(" 1")
+
+
+def _memory_key_from_text(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "memory"
+    return f"{slug}-{uuid.uuid4().hex[:6]}"
+
+
+async def add_core_memory(
+    value: str,
+    *,
+    key: str | None = None,
+    category: str = "fact",
+    pinned: bool = False,
+    source: str = "operator",
+) -> dict[str, Any]:
+    """Create an operator-authored memory without silently replacing a key."""
+    text = value.strip()
+    if not text:
+        raise ResidentError("memory content is required")
+    if len(text) > 2_000:
+        raise ResidentError("memory content is too large")
+    if any(ord(character) < 32 and character not in "\n\t" for character in text):
+        raise ResidentError("memory content contains control characters")
+    normalized = category.strip().lower() or "fact"
+    if normalized not in CORE_MEMORY_CATEGORIES:
+        raise ResidentError("memory category must be one of " + ", ".join(CORE_MEMORY_CATEGORIES))
+    name = (key or "").strip() or _memory_key_from_text(text)
+    if len(name) > 120:
+        raise ResidentError("memory key is too large")
+    row = await db.fetchrow(
+        "INSERT INTO resident_core_memory (key, value, category, confidence, source, pinned) "
+        "VALUES ($1, $2, $3, 1.0, $4, $5) "
+        "ON CONFLICT (key) DO NOTHING "
+        "RETURNING key, value, category, confidence, source, pinned, updated_at",
+        name,
+        text,
+        normalized,
+        source.strip() or "operator",
+        pinned,
+    )
+    if row is None:
+        raise ResidentError(
+            "A memory with that key already exists. Edit the existing memory instead."
+        )
+    return dict(row)
 
 
 def render_core_memory(
@@ -1232,7 +1278,8 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
     rows = await db.fetch(
         """
         SELECT g.id::text AS id, g.title, g.detail, g.status, g.budget, g.created_at,
-               greatest(g.updated_at, worker.completed_at) AS updated_at, g.heartbeat_dispatched_at, s.id::text AS worker_session_id,
+               greatest(g.updated_at, worker.completed_at) AS updated_at, g.heartbeat_dispatched_at,
+               g.heartbeat_worker_id::text AS worker_session_id,
                CASE WHEN g.heartbeat_resume_worker_id IS NOT NULL AND resume.id IS NULL THEN 'interrupted'
                     WHEN worker.status IN ('queued','pending','running')
                           AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= now()) THEN 'interrupted'
@@ -1249,8 +1296,11 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
              AND resume.status IN ('active','archived') AND NOT resume.is_fork
              AND resume.parent_session_id=(SELECT session_id FROM resident_profile WHERE profile_key=$3)
         LEFT JOIN LATERAL (
+            -- The child session may be intentionally deleted after the turn
+            -- (ephemeral workers); the durable delegation row and the goal's
+            -- stored worker id must still describe what happened.
             SELECT m.status,m.response,m.completed_at FROM agent_messages m
-            WHERE m.child_session_id=s.id AND m.session_id=s.parent_session_id
+            WHERE m.child_session_id=g.heartbeat_worker_id
             ORDER BY m.created_at DESC,m.id DESC LIMIT 1
         ) worker ON TRUE
         WHERE ($1::text IS NULL OR g.status=$1) ORDER BY updated_at DESC LIMIT $2
@@ -1284,11 +1334,21 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
     changed = await db.fetchval(
         """
         WITH requested_goal AS (
-            SELECT id, ($2::text='active' AND status='paused'
-                    AND heartbeat_worker_id IS NULL AND heartbeat_resume_worker_id IS NULL
-                    AND heartbeat_dispatched_at IS NOT NULL AND heartbeat_admission_deadline IS NULL
-                ) AS missing_worker
-            FROM resident_goals WHERE id=$1 FOR UPDATE
+            SELECT id, ($2::text='active' AND status='paused' AND (
+                    (heartbeat_worker_id IS NULL AND heartbeat_resume_worker_id IS NULL
+                     AND heartbeat_dispatched_at IS NOT NULL
+                     AND heartbeat_admission_deadline IS NULL)
+                    OR (
+                        COALESCE(heartbeat_worker_id, heartbeat_resume_worker_id) IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM sessions s
+                            WHERE s.id = COALESCE(
+                                goal.heartbeat_worker_id, goal.heartbeat_resume_worker_id
+                            )
+                        )
+                    )
+                )) AS missing_worker
+            FROM resident_goals AS goal WHERE goal.id=$1 FOR UPDATE
         ), changed_goal AS (
             UPDATE resident_goals AS goal SET status=$2, updated_at=now(), heartbeat_requested=$2='active',
                 heartbeat_resume_worker_id=CASE

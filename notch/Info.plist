@@ -33,6 +33,8 @@
     </dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>Maki records only while you hold the microphone button.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Maki shows your next events on the Now page only when you enable the Calendar widget.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Maki transcribes your voice on-device so you can talk to it.</string>
     <key>NSScreenCaptureUsageDescription</key>

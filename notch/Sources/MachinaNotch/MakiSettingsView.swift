@@ -8,6 +8,9 @@ struct MakiSettingsView: View {
     @AppStorage(ActivityNotices.quietKey) private var quietHours = true
     @AppStorage("maki.screenPreview") private var screenPreview = false
     @AppStorage("maki.reduceMotion") private var reduceMotion = false
+    @AppStorage("maki.widget.nowPlaying") private var showNowPlaying = true
+    @AppStorage("maki.widget.suggestions") private var showSuggestedTasks = true
+    @AppStorage("maki.widget.calendar") private var showCalendar = false
     @AppStorage("maki.voiceShortcut.keyCode") private var shortcutKeyCode = 10
     @AppStorage("maki.voiceShortcut.modifiers") private var shortcutModifiers = 256
 
@@ -222,6 +225,24 @@ struct MakiSettingsView: View {
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
+
+            MakiDivider()
+            heading("Now page")
+            toggleRow(
+                "Now Playing",
+                detail: "Show what is actually playing, with real transport controls.",
+                isOn: $showNowPlaying
+            )
+            toggleRow(
+                "Suggested tasks",
+                detail: "Show a few next steps drawn from current goals, projects and work.",
+                isOn: $showSuggestedTasks
+            )
+            toggleRow(
+                "Calendar",
+                detail: "Show the next events from your macOS calendars. Off by default.",
+                isOn: $showCalendar
+            )
 
             MakiDivider()
             heading("Attention & privacy")

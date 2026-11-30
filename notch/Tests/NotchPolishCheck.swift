@@ -58,8 +58,20 @@ enum NotchPolishCheck {
         }
 
         let home = source("MakiHomeView.swift")
-        for marker in ["Clear chat", "model.requestClearChat()", "title: \"Talk\""] {
-            precondition(home.contains(marker), "Talk header lost \(marker)")
+        for marker in [
+            "Clear chat",
+            "model.requestClearChat()",
+            "title: \"Talk\"",
+            "MakiNowPlayingWidget",
+            "MakiSuggestedTasksWidget",
+            "MakiCalendarWidget",
+        ] {
+            precondition(home.contains(marker), "Now page widget lost \(marker)")
+        }
+
+        let settings = source("MakiSettingsView.swift")
+        for marker in ["Now page", "maki.widget.nowPlaying", "maki.widget.calendar"] {
+            precondition(settings.contains(marker), "Widget setting lost \(marker)")
         }
 
         // The desktop pointer must move in steps, not teleport.
@@ -72,6 +84,17 @@ enum NotchPolishCheck {
             "owner(at: point) == pid",
         ] {
             precondition(desktop.contains(marker), "Smooth desktop pointer lost \(marker)")
+        }
+
+        let view = source("NotchView.swift")
+        for marker in [
+            "openExpanded()",
+            "onTapGesture { openExpanded() }",
+            "glanceControl(at:",
+            "glancePrimaryOpensTalk",
+            "expand(activate: true)",
+        ] {
+            precondition(view.contains(marker) || panel.contains(marker), "Glance body tap target lost \(marker)")
         }
 
         let work = source("MakiWorkPages.swift")
@@ -95,19 +118,30 @@ enum NotchPolishCheck {
             "MakiPalette.codeAccent",
             "MakiPalette.codeQuiet",
             "struct MakiLandscapeArt",
-            "let flakes = animated",
-            "func fract(",
+            "let snowCount = animated",
+            "static func seed(for text: String)",
         ] {
             precondition(look.contains(marker), "Calm code/mountain rendering lost \(marker)")
         }
 
         let world = source("MakiWorldPages.swift")
         for marker in [
-            "MakiLandscapeArt(height: 123, animated: true)",
-            "MakiLandscapeArt(height: 190, animated: true)",
+            "MakiLandscapeArt(",
+            "MakiLandscapeArt.seed(for: project.id + project.title)",
             "MakiCodeText(code: contents)",
+            "Add memory",
+            "model.addMemory(",
         ] {
-            precondition(world.contains(marker), "Project/artifact view lost \(marker)")
+            precondition(world.contains(marker), "Project/artifact/memory view lost \(marker)")
+        }
+
+        let landscape = source("MakiLook.swift")
+        for marker in [
+            "static func seed(for text: String)",
+            "let snowCount = animated",
+            "let starCount =",
+        ] {
+            precondition(landscape.contains(marker), "Seeded project art lost \(marker)")
         }
 
         print("Dictation hit region, transcript-only clear, Talk control, smooth pointer, task strip, calm code and animated project wave passed.")

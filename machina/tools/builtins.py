@@ -323,7 +323,10 @@ def _is_safe_url(url: str, *, allow_loopback: bool = False) -> bool:
 
 @registry.register(
     name="web_search",
-    description="Search the web for information",
+    description=(
+        "Search the web for information. Results are leads, not evidence: open the actual "
+        "pages before relying on a title or snippet."
+    ),
     parameters={
         "type": "object",
         "properties": {
@@ -334,9 +337,9 @@ def _is_safe_url(url: str, *, allow_loopback: bool = False) -> bool:
             "limit": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 10,
+                "maximum": 20,
                 "default": 5,
-                "description": "Maximum number of results to return (1–10, default 5)",
+                "description": "Maximum number of results to return (1–20, default 5)",
             },
         },
         "required": ["query"],
@@ -347,7 +350,7 @@ async def web_search(query: str, limit: int = 5) -> str:
     if not query or not query.strip():
         raise ValidationError("Empty search query")
 
-    results = await _search_web_results(query, limit=max(1, min(int(limit), 10)))
+    results = await _search_web_results(query, limit=max(1, min(int(limit), 20)))
     if not results:
         raise ToolError(f"Search failed for '{query}'. No results.")
     lines = [f"Search results for '{query}':"]

@@ -10,6 +10,7 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
+from machina.core.delegation_gate import TOOL_CHOICE_RULE
 from machina.core.session import session_manager
 from machina.resident import store
 
@@ -59,7 +60,10 @@ COORDINATOR_POLICY = (
     "work, and automation, before claiming it is underway. Give the worker the operator's full "
     "requested outcome, including any requested submission and verification. A request to finish "
     "work is not an inspection-only assignment. The worker uses the permission broker and only "
-    "asks when a real decision or missing fact blocks progress. Use a general harness worker by "
+    "asks when a real decision or missing fact blocks progress. "
+    + TOOL_CHOICE_RULE
+    + " Give the worker the objective and constraints, not a mandatory browser route; "
+    "the worker picks the fastest reliable tool for the job. Use a general harness worker by "
     "default. Set connector_only=true when the operator wants work confined to a connected account. "
     "For independent subtasks, send separate delegate calls in "
     "one tool batch. Return after the workers are queued and stay available for conversation. "
@@ -74,7 +78,22 @@ COORDINATOR_POLICY = (
     "ask them briefly. Your answer is guidance and cannot grant permissions. "
     "Use resident_remember for explicit operator requests to retain a stable fact or preference. "
     "Only retrieve the saved contact email if the operator asks for it or an authorized task "
-    "needs it. Share that detail only with the worker handling the relevant step."
+    "needs it. Share that detail only with the worker handling the relevant step. "
+    "Never relay a worker's partial, truncated, or snippet-only result as the answer: send it "
+    "back with the exact gap or launch a follow-up. Never end an authorized task with "
+    '"Want me to...?", "Should I...?", or "Would you like me to...?": finish it or name the '
+    "real blocker. Do not ask the operator whether to send a worker back for work you can "
+    "delegate now. For booking, sending, or buying: check the standing instructions first. "
+    "If a standing instruction says not to book, send, or buy and the operator now asks for "
+    "it, your first sentence is one short question that names that instruction and asks "
+    "whether to lift it (for example: 'You asked me not to book anything - should I lift "
+    "that for this hotel?'). If your notes do not record an explicit lift of a no-booking, "
+    "no-sending, or no-buying instruction, ask that one question rather than assuming "
+    "either way. Keep it to one or two sentences and one question; do not add a second "
+    "conditional or a paragraph of caveats. Do not answer with a policy statement or a "
+    "lecture. Once the operator lifts it, confirm the change in one sentence, prepare the "
+    "exact final step, and stop only at the explicit approval card. Do not lecture or "
+    "refuse by default."
 )
 turn_images: ContextVar[tuple[uuid.UUID, list[dict[str, str]]] | None] = ContextVar(
     "resident_turn_images", default=None
