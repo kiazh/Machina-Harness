@@ -27,7 +27,22 @@ Non-negotiables:
   variants.
 - Use parallel subagents and push progress.
 
-## Current state (2026-11-30 03:00 UTC)
+## Final notch build (2026-11-30 ~15:00 UTC)
+
+- Shape: expanded rectangle reaches the screen top (y=0), flat top, straight
+  sides, bottom corners; 520→680 pt per-tab width animation; pixel-run checked.
+- Voice: Command–` hold-to-talk, shared `VoiceInput`, small listening surface
+  with real mic level, release sends. All four TCC grants report Granted.
+- Buddy: mascot click reacts without navigation or focus theft.
+- Chat: no tool receipts or system notices in Talk.
+- Pull-down: 50 rapid + 20 pointer-jitter toggles end compact, no stale state.
+- Life: journal-write carve-out, one JSON repair, failures count as reflection
+  evidence, and `resident_life_runs.error` is stored and shown in the Journal.
+- Installed app: one canonical process; stable signing root `4da464cd…`.
+- 24 h acceptance window: starts `2026-11-30T15:05Z` on this build. Do not
+  restart the gateway, Postgres, or rebuild the notch during the window.
+
+## Earlier state (2026-11-30 03:00 UTC)
 
 - Branch `main` at `d90b79ed`; CI run `46375795755` is **fully green**
   (external suite, smoke, disposable PostgreSQL, UI, native notch, Docker,
