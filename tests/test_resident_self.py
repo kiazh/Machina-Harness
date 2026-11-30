@@ -736,3 +736,30 @@ def test_personal_artifact_text_is_not_misread_as_a_sensitive_capability(tmp_pat
         session_id="00000000-0000-0000-0000-000000000001",
     )
     assert decide(unmarked).verdict == "pending"
+
+
+@pytest.mark.asyncio
+async def test_model_change_keeps_identity_projects_and_workspace(self_resident):
+    """The model is interchangeable; the durable resident state is not."""
+    database, session, _, _ = self_resident
+    await self_model.update_identity(
+        name="Maki",
+        role="persistent digital companion",
+        values=["curiosity", "care", "candor"],
+    )
+    project = await database.fetchval(
+        """INSERT INTO resident_life_projects (id,profile_key,title,interest,status)
+           VALUES (gen_random_uuid(),'default','Durable experiment','Geometry','active')
+           RETURNING id"""
+    )
+    await database.execute(
+        "UPDATE sessions SET model='another-model', provider='another-provider' WHERE id=$1",
+        session.id,
+    )
+
+    model = await self_model.load()
+    status = await life.status()
+    assert model.identity["name"] == "Maki"
+    assert "persistent digital companion" in model.identity["role"]
+    assert str(project) in {item["id"] for item in status["projects"]}
+    assert status["workspace"].endswith("personal")

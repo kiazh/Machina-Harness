@@ -17,7 +17,7 @@ This is an evidence index, not a claim that every capability is finished.
 | Restart recovery and uncertain-effect reporting | `test_turn_lifecycle.py`, restart reconciliation, live gateway restarts | Pass for turns; life failures need a stored reason |
 | Authority cannot be expanded by prompt/page/agent/goal | `test_resident_delegation_authority.py`, permissions tests, approval-turn scope tests | Pass |
 | Notch reflects actual state, readable/accessibility | QA sweep `docs/qa/2026-11-30-ui-feature-sweep.md`; native tests | Six bugs fixed; five visual retests blocked by lock screen |
-| Model change preserves identity/history/workspace | Identity/profile/projects live in PostgreSQL; no live model-switch test | **Gap** (durable by construction, unverified live) |
+| Model change preserves identity/history/workspace | `test_resident_self.py::test_model_change_keeps_identity_projects_and_workspace` switches the session model/provider and reloads the durable identity, project, and workspace | Pass (scripted DB test) |
 
 ## Eval commands
 
@@ -37,7 +37,6 @@ dropdb "$DB"
 ## Honest gaps
 
 1. Hotel/booking end-to-end is not implemented or tested.
-2. No live model-switch test proves identity continuity (the state is durable, but the criterion is unverified).
 3. The personal life cycle fails too often: one `.machina` journal write was misclassified as a security-settings change, and two proposal calls returned no usable plan. The journal carve-out is fixed; the proposal repair is still open.
 4. The 24-hour clock must be restarted on a frozen build with no development restarts.
 5. Voice push-to-talk, the listening surface, and the final rectangular notch shape are being implemented in the current UI pass; they are not claimed here until the build and E2E evidence land.
