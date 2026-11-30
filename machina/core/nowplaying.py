@@ -30,9 +30,11 @@ source accepted them.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -56,6 +58,9 @@ _CACHE_TTL_S = 0.75
 # permission result briefly so polling never re-triggers dialogs or waits.
 _PERMISSION_CACHE_TTL_S = 20.0
 _LINE = "\x1f"  # ASCII unit separator: never appears in titles
+_ARTWORK_MAX_BYTES = 200 * 1024
+_ARTWORK_CACHE_MAX = 32
+_artwork_cache: dict[str, dict[str, str]] = {}
 
 # Chromium-family apps share the same scripting dictionary shape.
 _CHROMIUM_APPS = (
@@ -207,6 +212,11 @@ def _load_media_remote() -> dict[str, Any] | None:
             cf.CFNumberGetValue.restype = ctypes.c_bool
             cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
             cf.CFRelease.argtypes = [ctypes.c_void_p]
+            if hasattr(cf, "CFDataGetLength"):
+                cf.CFDataGetLength.restype = ctypes.c_long
+                cf.CFDataGetLength.argtypes = [ctypes.c_void_p]
+                cf.CFDataGetBytePtr.restype = ctypes.POINTER(ctypes.c_ubyte)
+                cf.CFDataGetBytePtr.argtypes = [ctypes.c_void_p]
 
             remote = ctypes.CDLL(
                 "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
@@ -257,11 +267,12 @@ def _load_media_remote() -> dict[str, Any] | None:
                     key_ref = _mr_function_string(cf, key)
                     value_ref = cf.CFDictionaryGetValue(info, key_ref)
                     cf.CFRelease(key_ref)
-                    found[label] = (
-                        _mr_string_value(cf, value_ref)
-                        if label in ("title", "artist", "album")
-                        else _mr_number_value(cf, value_ref)
-                    )
+                    if label == "artworkData":
+                        found[label] = _mr_data_value(cf, value_ref)
+                    elif label in ("title", "artist", "album"):
+                        found[label] = _mr_string_value(cf, value_ref)
+                    else:
+                        found[label] = _mr_number_value(cf, value_ref)
                 _mr_record("info", found)
 
             def on_playing(_block: int, playing: int) -> None:
@@ -306,6 +317,7 @@ _MR_KEYS = {
     "duration": "kMRMediaRemoteNowPlayingInfoDuration",
     "elapsed": "kMRMediaRemoteNowPlayingInfoElapsedTime",
     "rate": "kMRMediaRemoteNowPlayingInfoPlaybackRate",
+    "artworkData": "kMRMediaRemoteNowPlayingInfoArtworkData",
 }
 
 
@@ -320,6 +332,19 @@ def _mr_string_value(cf: Any, ref: int | None) -> str | None:
     if cf.CFStringGetCString(ref, buf, len(buf), _CF_UTF8):
         return buf.value.decode("utf-8", "replace")
     return None
+
+
+def _mr_data_value(cf: Any, ref: int | None) -> str | None:
+    if not ref or not hasattr(cf, "CFDataGetLength"):
+        return None
+    try:
+        length = int(cf.CFDataGetLength(ref))
+        if length <= 0 or length > _ARTWORK_MAX_BYTES:
+            return None
+        raw = bytes(cf.CFDataGetBytePtr(ref)[:length])
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:
+        return None
 
 
 def _mr_number_value(cf: Any, ref: int | None) -> float | None:
@@ -462,7 +487,11 @@ _MEDIA_APP_SCRIPT = """
 if application "{app}" is running then
     tell application "{app}"
         if player state is stopped then return "STOPPED"
-        return (player state as text) & "{sep}" & (name of current track) & "{sep}" & (artist of current track) & "{sep}" & (album of current track) & "{sep}" & ((duration of current track) as text) & "{sep}" & ((player position) as text)
+        set artUrl to ""
+        try
+            set artUrl to {artwork} as text
+        end try
+        return (player state as text) & "{sep}" & (name of current track) & "{sep}" & (artist of current track) & "{sep}" & (album of current track) & "{sep}" & ((duration of current track) as text) & "{sep}" & ((player position) as text) & "{sep}" & artUrl
     end tell
 end if
 return "NOT_RUNNING"
@@ -472,20 +501,21 @@ return "NOT_RUNNING"
 def _media_app_probe(app: str, timeout: float = OSASCRIPT_TIMEOUT_S) -> dict[str, Any] | None:
     if not _app_running(app):
         return None
-    script = _MEDIA_APP_SCRIPT.format(app=app, sep=_LINE)
+    artwork_expr = "(artwork url of current track)" if app == "Spotify" else '""'
+    script = _MEDIA_APP_SCRIPT.format(app=app, sep=_LINE, artwork=artwork_expr)
     code, out, err = _osascript(script, timeout)
     permission = _osascript_error(code, err, app)
     if permission is not None:
         return permission
     if code != 0:
         return None
-    raw = out.strip()
+    raw = out.rstrip("\r\n")
     if raw in ("NOT_RUNNING", "STOPPED", ""):
         return None
     parts = raw.split(_LINE)
-    if len(parts) < 6:
+    if len(parts) < 7:
         return None
-    state, title, artist, album, duration, position = parts[:6]
+    state, title, artist, album, duration, position, artwork = parts[:7]
     try:
         # Spotify reports duration in milliseconds; Music in seconds. Normalize:
         duration_s = float(duration) / (1000.0 if app == "Spotify" else 1.0)
@@ -503,7 +533,45 @@ def _media_app_probe(app: str, timeout: float = OSASCRIPT_TIMEOUT_S) -> dict[str
         "duration": duration_s,
         "elapsed": elapsed_s,
         "state": "playing" if state == "playing" else "paused",
+        "artworkUrl": artwork.strip() if artwork.strip().startswith("https://") else None,
     }
+
+
+_MUSIC_ARTWORK_SCRIPT = """
+tell application "Music"
+    if (count of artwork of current track) is 0 then return ""
+    set artPath to (POSIX path of (path to temporary items)) & "machina-artwork-" & (random number from 100000 to 999999) & ".img"
+    set f to open for access (POSIX file artPath) with write permission
+    write (data of artwork 1 of current track) to f
+    close access f
+    return artPath
+end tell
+"""
+
+
+def _music_artwork_data(timeout: float = OSASCRIPT_TIMEOUT_S) -> str | None:
+    """Best-effort Music artwork as a bounded data URL; never blocks playback."""
+    code, out, _ = _osascript(_MUSIC_ARTWORK_SCRIPT, timeout)
+    if code != 0:
+        return None
+    path = out.strip()
+    if not path:
+        return None
+    try:
+        if os.path.getsize(path) > _ARTWORK_MAX_BYTES:
+            return None
+        with open(path, "rb") as handle:
+            raw = handle.read(_ARTWORK_MAX_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if not raw or len(raw) > _ARTWORK_MAX_BYTES:
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
 
 
 # ─── layer 4: front-window YouTube tab (Chromium family + Safari) ───────────
@@ -593,6 +661,42 @@ def _browser_sources() -> list[dict[str, Any]]:
 # ─── public API ─────────────────────────────────────────────────────────────
 
 
+def _artwork_key(result: dict[str, Any]) -> str | None:
+    title = str(result.get("title") or "").strip()
+    if not title:
+        return None
+    return "|".join(
+        str(result.get(key) or "").strip().lower()
+        for key in ("source", "title", "artist", "album")
+    )
+
+
+def _finish(
+    result: dict[str, Any],
+    *,
+    artwork_url: str | None = None,
+    artwork_data: str | None = None,
+) -> dict[str, Any]:
+    """Attach cached artwork without re-encoding or re-running AppleScript."""
+    key = _artwork_key(result)
+    if key and key in _artwork_cache:
+        result.update(_artwork_cache[key])
+    else:
+        artwork: dict[str, str] = {}
+        if artwork_url and artwork_url.startswith("https://"):
+            artwork["artworkUrl"] = artwork_url
+        elif artwork_data:
+            artwork["artwork"] = artwork_data
+        if key and artwork:
+            if len(_artwork_cache) >= _ARTWORK_CACHE_MAX:
+                _artwork_cache.pop(next(iter(_artwork_cache)))
+            _artwork_cache[key] = artwork
+            result.update(artwork)
+    result.setdefault("artworkUrl", None)
+    result.setdefault("artwork", None)
+    return result
+
+
 def _empty(error: str | None = None) -> dict[str, Any]:
     return {
         "available": error is None,
@@ -603,6 +707,8 @@ def _empty(error: str | None = None) -> dict[str, Any]:
         "source": None,
         "elapsed": None,
         "duration": None,
+        "artworkUrl": None,
+        "artwork": None,
         "error": error,
     }
 
@@ -632,7 +738,7 @@ def _detect() -> dict[str, Any]:
                 if (playing is False or (rate is not None and rate == 0))
                 else "unknown"
             )
-            return {
+            return _finish({
                 "available": True,
                 "state": state,
                 "title": info.get("title"),
@@ -642,13 +748,13 @@ def _detect() -> dict[str, Any]:
                 "elapsed": info.get("elapsed"),
                 "duration": info.get("duration"),
                 "error": None,
-            }
+            }, artwork_data=info.get("artworkData"))
 
     # Layer 2: CLI adapters
     cli = _cli_probe()
     if cli is not None:
         if cli.get("title"):
-            return {
+            return _finish({
                 "available": True,
                 "state": cli.get("state", "unknown"),
                 "title": cli.get("title"),
@@ -658,7 +764,7 @@ def _detect() -> dict[str, Any]:
                 "elapsed": cli.get("elapsed"),
                 "duration": cli.get("duration"),
                 "error": None,
-            }
+            })
 
     # Layer 3: Spotify / Music
     for app in ("Spotify", "Music"):
@@ -672,7 +778,7 @@ def _detect() -> dict[str, Any]:
             permission_denied = permission_denied or app
             continue
         if probe.get("title"):
-            return {
+            result = {
                 "available": True,
                 "state": probe.get("state", "unknown"),
                 "title": probe.get("title"),
@@ -683,6 +789,10 @@ def _detect() -> dict[str, Any]:
                 "duration": probe.get("duration"),
                 "error": None,
             }
+            artwork_data = None
+            if app == "Music" and _artwork_key(result) not in _artwork_cache:
+                artwork_data = _music_artwork_data(min(OSASCRIPT_TIMEOUT_S, remaining))
+            return _finish(result, artwork_url=probe.get("artworkUrl"), artwork_data=artwork_data)
 
     # Layer 4: front-window YouTube tab
     for entry in _browser_sources():
@@ -701,7 +811,7 @@ def _detect() -> dict[str, Any]:
             permission_denied = permission_denied or entry["app"]
             continue
         if probe.get("title"):
-            return {
+            return _finish({
                 "available": True,
                 "state": probe.get("state", "unknown"),
                 "title": probe.get("title"),
@@ -711,7 +821,7 @@ def _detect() -> dict[str, Any]:
                 "elapsed": None,
                 "duration": None,
                 "error": None,
-            }
+            })
 
     if permission_denied:
         return _empty(

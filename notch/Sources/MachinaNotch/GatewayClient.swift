@@ -508,6 +508,8 @@ struct NowPlayingState: Decodable {
     let source: String?
     let elapsed: Double?
     let duration: Double?
+    let artworkUrl: String?
+    let artwork: String?
     let error: String?
 
     var isPlaying: Bool { state == "playing" }

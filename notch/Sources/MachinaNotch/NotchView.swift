@@ -185,7 +185,7 @@ struct NotchView: View {
         case .listening: return "Maki is listening. Click to open."
         case .working: return "Maki is working. Click to open."
         case .sharing: return "Maki has something to share. Click to open."
-        case .resting: return "Maki is resting. Click to open."
+        case .resting: return "Maki is ready. Click to open."
         case .offline: return "Maki is offline. Click to open."
         case .idle: return "Open Maki"
         }
@@ -310,7 +310,7 @@ struct NotchView: View {
             HStack(spacing: 6) {
                 MakiDot(
                     live: model.connection == "live" && !suspended,
-                    breathing: model.connection == "live" && !suspended && mood != .resting
+                    breathing: model.connection == "live" && !suspended
                 )
                 Text(statusText)
                     .font(.system(size: 12))
@@ -876,7 +876,7 @@ private struct MakiGlanceView: View {
                 MakiDot(
                     live: model.connection == "live" && !suspended,
                     size: 5,
-                    breathing: model.connection == "live" && !suspended && mood != .resting
+                    breathing: model.connection == "live" && !suspended
                 )
                 Text(copy.kicker)
                     .font(.system(size: 11, weight: .medium))
@@ -1009,7 +1009,7 @@ private struct MakiGlanceView: View {
             )
         case .resting:
             return (
-                "At rest",
+                "Ready",
                 "Nothing needs you.",
                 "I’ll keep watch and surface what matters.",
                 "Talk",

@@ -523,6 +523,20 @@ final class NotchModel: ObservableObject {
         try? await gateway.nowPlaying()
     }
 
+    /// Like `fetchNowPlaying`, but keeps the honest transport error so the UI
+    /// can show a permission card instead of silently hiding.
+    func fetchNowPlayingReport() async -> (state: NowPlayingState?, error: String?) {
+        do {
+            return (try await gateway.nowPlaying(), nil)
+        } catch {
+            let detail = (error as? GatewayError).flatMap { failure -> String? in
+                if case .rpc(let message) = failure { return message }
+                return nil
+            } ?? "Couldn’t reach the player."
+            return (nil, detail)
+        }
+    }
+
     /// Sends one transport command and returns the source's honest error, if
     /// any. The caller re-reads state; this never guesses playback.
     func sendNowPlaying(_ action: String) async -> String? {

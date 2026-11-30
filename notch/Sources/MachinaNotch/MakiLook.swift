@@ -278,7 +278,8 @@ enum MakiMood: String {
 
     var eyeHeight: CGFloat {
         switch self {
-        case .offline, .resting: return 0.035
+        case .offline: return 0.035
+        case .resting: return 0.19
         case .working: return 0.135
         case .sharing: return 0.235
         case .listening: return 0.23
@@ -289,7 +290,8 @@ enum MakiMood: String {
 
     var compactEyeHeight: CGFloat {
         switch self {
-        case .offline, .resting: return 2
+        case .offline: return 2
+        case .resting: return 11
         case .working: return 8
         case .listening, .sharing: return 15
         case .waiting: return 13
@@ -473,7 +475,7 @@ final class MakiAvatarDynamics {
         let dt = min(0.1, max(0.001, time - lastTime))
         lastTime = time
 
-        let still = reduced || suspended || mood == .resting || mood == .offline
+        let still = reduced || suspended || mood == .offline
         let target = still ? (x: CGFloat(0), y: CGFloat(0)) : gazeTarget()
         let k = 1 - exp(-dt * (still ? 30 : 11))
         x += (target.x - x) * k
@@ -487,7 +489,7 @@ final class MakiAvatarDynamics {
             blinkStart = time
             blinkAt = time + Double.random(in: 2.7...7.5)
         }
-        if still || mood == .resting || mood == .offline {
+        if still {
             blink = 0
         } else {
             blink = max(0, min(1, 1 - abs((time - blinkStart - 0.085) / 0.085)))
@@ -638,7 +640,7 @@ struct MakiAvatar: View {
     private var accessibilityLabel: String {
         switch mood {
         case .offline: return "Maki is offline"
-        case .resting: return "Maki is resting"
+        case .resting: return "Maki is ready"
         case .idle: return "Maki"
         case .listening: return "Maki is listening"
         case .working: return "Maki is working"
@@ -736,7 +738,7 @@ struct MakiSplitEyes: View {
     @State private var gaze: CGSize = .zero
 
     private var reduced: Bool { suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited }
-    private var still: Bool { reduced || mood == .resting || mood == .offline }
+    private var still: Bool { reduced || mood == .offline }
 
     var body: some View {
         ZStack {
@@ -852,7 +854,7 @@ struct MakiWaveform: View {
         } else {
             switch mood {
             case .offline: amp = 0
-            case .resting: amp = 0.025
+            case .resting: amp = 0.13
             case .idle: amp = 0.16
             case .working: amp = 0.21
             case .sharing: amp = 0.25
@@ -862,7 +864,7 @@ struct MakiWaveform: View {
         }
         let speed: Double
         switch mood {
-        case .resting: speed = 0.19
+        case .resting: speed = 0.8
         case .working: speed = 1.5
         default: speed = 0.8
         }
@@ -939,7 +941,7 @@ struct MakiAsciiWave: View {
         } else {
             switch mood {
             case .offline: base = 0
-            case .resting: base = 0.11
+            case .resting: base = 0.18
             case .idle: base = 0.20
             case .working: base = 0.24
             case .sharing: base = 0.27

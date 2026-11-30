@@ -48,7 +48,7 @@ enum MakiHero {
         case .offline:
             return ("Connection", "Reconnecting.", model.connectionDetail ?? "Machina is out of reach.")
         case .resting:
-            return ("At rest", "Nothing needs you.", "I’ll keep watch and surface what matters.")
+            return ("Ready", "Nothing needs you.", "I’ll keep watch and surface what matters.")
         case .listening:
             return ("Listening", "I’m listening.", "Say what’s on your mind.")
         case .working:

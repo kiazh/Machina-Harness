@@ -1,3 +1,4 @@
+import AppKit
 import EventKit
 import SwiftUI
 
@@ -844,29 +845,58 @@ struct MakiChatView: View {
 struct MakiNowPlayingWidget: View {
     @ObservedObject var model: NotchModel
     @State private var state: NowPlayingState?
+    @State private var lastError: String?
     @State private var commandError: String?
     @State private var busy = false
 
     var body: some View {
-        Group {
-            if let state, state.available, state.hasTrack {
-                card(state)
+        VStack(spacing: 0) {
+            Group {
+                if let state, state.available, state.hasTrack {
+                    card(state)
+                } else if let lastError, !lastError.isEmpty {
+                    errorCard(lastError)
+                }
             }
+            // Always-present zero-height sibling: the task must start even when
+            // the conditional body is EmptyView.
+            Color.clear.frame(height: 0)
         }
         .task { await poll() }
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        MakiCard {
+            HStack(alignment: .top, spacing: 9) {
+                MakiIcon(name: "speaker.slash", size: 16)
+                    .foregroundStyle(MakiPalette.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Now Playing needs access")
+                        .font(MakiType.label)
+                        .foregroundStyle(MakiPalette.text)
+                    Text(message)
+                        .font(MakiType.caption)
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                Button("Settings") {
+                    NSWorkspace.shared.open(URL(
+                        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+                    )!)
+                }
+                .buttonStyle(MakiButtonStyle())
+            }
+        }
+        .padding(.top, 12)
     }
 
     private func card(_ state: NowPlayingState) -> some View {
         MakiCard {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(MakiPalette.field)
-                        MakiIcon(name: "music.note", size: 18)
-                            .foregroundStyle(MakiPalette.muted)
-                    }
-                    .frame(width: 42, height: 42)
+                    MakiNowPlayingArtwork(state: state)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.title ?? "Now playing")
                             .font(MakiType.label)
@@ -944,6 +974,7 @@ struct MakiNowPlayingWidget: View {
             }
             if let next = await model.fetchNowPlaying() {
                 state = next.available && next.hasTrack ? next : nil
+                if state != nil { lastError = nil }
             }
         }
     }
@@ -952,12 +983,21 @@ struct MakiNowPlayingWidget: View {
         // Let the shell finish its morph before the first network read.
         try? await Task.sleep(for: .milliseconds(700))
         while !Task.isCancelled, model.expanded {
-            if let next = await model.fetchNowPlaying() {
+            let report = await model.fetchNowPlayingReport()
+            if let next = report.state {
                 if next.available && next.hasTrack {
                     state = next
+                    lastError = nil
+                } else if let message = next.error, !message.isEmpty {
+                    state = nil
+                    lastError = message
                 } else {
                     state = nil
+                    lastError = nil
                 }
+            } else {
+                state = nil
+                lastError = report.error
             }
             try? await Task.sleep(for: .milliseconds(1_700))
         }
@@ -966,6 +1006,63 @@ struct MakiNowPlayingWidget: View {
     private func time(_ seconds: Double) -> String {
         let value = max(0, Int(seconds.rounded()))
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+struct MakiNowPlayingArtwork: View {
+    let state: NowPlayingState
+    @State private var image: NSImage?
+
+    private var identity: String {
+        "\(state.artworkUrl ?? "")|\(state.artwork ?? "")|\(state.title ?? "")"
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(MakiPalette.field)
+                MakiIcon(name: "music.note", size: 18)
+                    .foregroundStyle(MakiPalette.muted)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(MakiPalette.line, lineWidth: 1)
+        )
+        .task(id: identity) { await load() }
+    }
+
+    private func load() async {
+        image = nil
+        if let artwork = state.artwork, let data = decodeDataURL(artwork), let decoded = NSImage(data: data) {
+            image = decoded
+            return
+        }
+        guard let raw = state.artworkUrl,
+              let url = URL(string: raw), url.scheme == "https" else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 4
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= 1_500_000,
+              let decoded = NSImage(data: data) else { return }
+        image = decoded
+    }
+
+    private func decodeDataURL(_ raw: String) -> Data? {
+        guard raw.hasPrefix("data:"),
+              let comma = raw.firstIndex(of: ","),
+              raw[..<comma].contains(";base64") else { return nil }
+        let encoded = String(raw[raw.index(after: comma)...])
+        guard encoded.count <= 400_000 else { return nil }
+        return Data(base64Encoded: encoded)
     }
 }
 
@@ -1067,53 +1164,146 @@ struct MakiSuggestedTasksWidget: View {
 struct MakiCalendarWidget: View {
     @State private var events: [EKEvent] = []
     @State private var status = EKEventStore.authorizationStatus(for: .event)
-    @State private var error: String?
     @State private var loading = false
     private let store = EKEventStore()
 
     var body: some View {
-        Group {
-            if status == .denied || status == .restricted {
-                MakiCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Calendar access is off")
-                            .font(MakiType.label)
-                            .foregroundStyle(MakiPalette.text)
-                        Text("Allow Calendar access in System Settings to see your next events.")
-                            .font(MakiType.caption)
-                            .foregroundStyle(MakiPalette.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Open Settings") { openSettings() }
-                            .buttonStyle(MakiButtonStyle())
+        VStack(spacing: 0) {
+            Group {
+                if status == .notDetermined {
+                    connectCard
+                } else if status == .denied || status == .restricted {
+                    deniedCard
+                } else if status == .fullAccess {
+                    if loading && events.isEmpty {
+                        statusCard("Checking Calendar…")
+                    } else if events.isEmpty {
+                        statusCard("No events this week", showGoogle: true)
+                    } else {
+                        eventsCard
                     }
+                } else {
+                    connectCard
                 }
-                .padding(.top, 12)
-            } else if !events.isEmpty {
-                MakiCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Next")
-                            .font(MakiType.label)
-                            .foregroundStyle(MakiPalette.muted)
-                        ForEach(events.prefix(2), id: \.eventIdentifier) { event in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(timeLabel(event))
-                                    .font(MakiType.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(MakiPalette.tertiary)
-                                    .frame(width: 58, alignment: .leading)
-                                Text(event.title ?? "Untitled event")
-                                    .font(MakiType.bodySecondary)
-                                    .foregroundStyle(MakiPalette.text)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 12)
             }
+            // Always-present zero-height sibling so the refresh/permission task
+            // starts even when the conditional body is a single empty card.
+            Color.clear.frame(height: 0)
         }
         .task { await refreshLoop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await load() }
+        }
+    }
+
+    private var connectCard: some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Connect Calendar")
+                    .font(MakiType.label)
+                    .foregroundStyle(MakiPalette.text)
+                Text("See the next events from your macOS calendars.")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(loading ? "Connecting…" : "Connect Calendar") { connect() }
+                    .buttonStyle(MakiButtonStyle(kind: .primary))
+                    .disabled(loading)
+                Text("Add Google → enable Calendars. Your Google events appear here with your Mac calendars.")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Connect Google Calendar") { openInternetAccounts() }
+                    .buttonStyle(MakiButtonStyle())
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private var deniedCard: some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Calendar access is off")
+                    .font(MakiType.label)
+                    .foregroundStyle(MakiPalette.text)
+                Text("Allow Calendar access in System Settings to see your next events.")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Settings") { openSettings() }
+                    .buttonStyle(MakiButtonStyle())
+                Text("Add Google → enable Calendars. Your Google events appear here with your Mac calendars.")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Connect Google Calendar") { openInternetAccounts() }
+                    .buttonStyle(MakiButtonStyle())
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private func statusCard(_ text: String, showGoogle: Bool = false) -> some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    MakiDot(live: false, size: 4, breathing: false)
+                    Text(text)
+                        .font(MakiType.label)
+                        .foregroundStyle(MakiPalette.muted)
+                    Spacer(minLength: 0)
+                }
+                if showGoogle {
+                    Button("Connect Google Calendar") { openInternetAccounts() }
+                        .buttonStyle(MakiButtonStyle())
+                }
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private var eventsCard: some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Next")
+                    .font(MakiType.label)
+                    .foregroundStyle(MakiPalette.muted)
+                ForEach(events.prefix(2), id: \.eventIdentifier) { event in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(timeLabel(event))
+                            .font(MakiType.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(MakiPalette.tertiary)
+                            .frame(width: 58, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(event.title ?? "Untitled event")
+                                .font(MakiType.bodySecondary)
+                                .foregroundStyle(MakiPalette.text)
+                                .lineLimit(1)
+                            if let source = calendarLabel(event) {
+                                Text(source)
+                                    .font(MakiType.caption)
+                                    .foregroundStyle(MakiPalette.tertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(.top, 12)
+    }
+
+    private func connect() {
+        guard !loading else { return }
+        loading = true
+        Task { @MainActor in
+            _ = try? await store.requestFullAccessToEvents()
+            status = EKEventStore.authorizationStatus(for: .event)
+            loading = false
+            await load()
+        }
     }
 
     private func refreshLoop() async {
@@ -1128,11 +1318,10 @@ struct MakiCalendarWidget: View {
         loading = true
         defer { loading = false }
         status = EKEventStore.authorizationStatus(for: .event)
-        if status == .notDetermined {
-            _ = try? await store.requestFullAccessToEvents()
-            status = EKEventStore.authorizationStatus(for: .event)
+        guard status == .fullAccess else {
+            events = []
+            return
         }
-        guard status == .fullAccess else { return }
         let start = Date()
         let end = start.addingTimeInterval(7 * 24 * 60 * 60)
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
@@ -1140,7 +1329,12 @@ struct MakiCalendarWidget: View {
             .sorted { $0.startDate < $1.startDate }
             .prefix(2)
             .map { $0 }
-        error = nil
+    }
+
+    private func calendarLabel(_ event: EKEvent) -> String? {
+        let title = event.calendar?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty, !title.contains("@") else { return nil }
+        return title
     }
 
     private func timeLabel(_ event: EKEvent) -> String {
@@ -1151,6 +1345,16 @@ struct MakiCalendarWidget: View {
     private func openSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func openInternetAccounts() {
+        let candidates = [
+            "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension",
+            "x-apple.systempreferences:com.apple.preferences.internetaccounts",
+        ]
+        for raw in candidates {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
         }
     }
 }

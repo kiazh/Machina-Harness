@@ -65,12 +65,29 @@ enum NotchPolishCheck {
             "MakiNowPlayingWidget",
             "MakiSuggestedTasksWidget",
             "MakiCalendarWidget",
+            "MakiNowPlayingArtwork",
+            "artworkUrl",
+            "Color.clear.frame(height: 0)",
+            ".task { await poll() }",
+            ".task { await refreshLoop() }",
+            "Now Playing needs access",
+            "Connect Calendar",
+            "Connect Google Calendar",
+            "openInternetAccounts()",
+            "didBecomeActiveNotification",
+            "No events this week",
         ] {
             precondition(home.contains(marker), "Now page widget lost \(marker)")
         }
 
         let settings = source("MakiSettingsView.swift")
-        for marker in ["Now page", "maki.widget.nowPlaying", "maki.widget.calendar"] {
+        for marker in [
+            "Now page",
+            "maki.widget.nowPlaying",
+            "maki.widget.calendar",
+            "Google Calendar",
+            "Internet-Accounts-Settings.extension",
+        ] {
             precondition(settings.contains(marker), "Widget setting lost \(marker)")
         }
 
@@ -120,9 +137,14 @@ enum NotchPolishCheck {
             "struct MakiLandscapeArt",
             "let snowCount = animated",
             "static func seed(for text: String)",
+            "case .resting: return 0.19",
+            "private var still: Bool { reduced || mood == .offline }",
+            "case .resting: amp = 0.13",
+            "case .resting: return \"Maki is ready\"",
         ] {
-            precondition(look.contains(marker), "Calm code/mountain rendering lost \(marker)")
+            precondition(look.contains(marker), "Awake resting / calm code / mountain lost \(marker)")
         }
+        precondition(!look.contains("Maki is resting"), "Maki must never announce a sleeping state")
 
         let world = source("MakiWorldPages.swift")
         for marker in [
