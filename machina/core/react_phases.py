@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -396,6 +397,62 @@ async def run_tool_step(
         result.replanned = True
 
 
+_QUEUED_WORKER_CLAIM = re.compile(r"\bqueued\b[^\n]{0,80}\b[0-9a-f]{8}\b", re.IGNORECASE)
+
+
+async def _recover_empty_tool_answer(
+    agent: Any,
+    state: Any,
+    response: LLMResponse,
+    content: str,
+    tool_defs: list[Any],
+    user_message: str,
+    audit: Audit,
+) -> tuple[LLMResponse, str]:
+    """Retry once when a tool turn ends with no text; returns the live pair."""
+    if content or not state.tool_calls_made or state.empty_recoveries >= 8:
+        return response, content
+    recovery, recovery_messages, recovery_tokens = await agent._continue_after_empty_tool_turn(
+        state.session_id, user_message, state.tool_calls_made, tool_defs
+    )
+    state.note_empty_recovery()
+    state.record_tokens(recovery_tokens)
+    if recovery is None:
+        return response, content
+    if recovery.tool_calls:
+        state.messages = recovery_messages
+        audit(
+            "agent_empty_tool_recovery",
+            session_id=str(state.session_id),
+            tool_calls=len(recovery.tool_calls),
+        )
+    return recovery, recovery.content or ""
+
+
+async def _nudge_unbacked_delegation(agent: Any, state: Any, content: str) -> None:
+    """Force one retry when prose claims a worker the turn never queued."""
+    await agent._append_repair_nudge(
+        session_id=state.session_id,
+        content=content,
+        text=(
+            "You wrote a queued-worker claim but did not call the delegate tool in "
+            "this turn. Do not invent a worker id. If the task still needs doing, "
+            "call delegate now with the full task. Otherwise say plainly that "
+            "nothing is running."
+        ),
+        messages=state.messages,
+        pending_chunks=state.pending_chunks,
+        event="agent_unbacked_delegation",
+    )
+
+
+def _claims_unbacked_delegation(content: str, tool_calls_made: list[dict[str, Any]]) -> bool:
+    """True when prose claims a queued worker but no delegate call happened."""
+    if not content or not _QUEUED_WORKER_CLAIM.search(content):
+        return False
+    return not any(str(entry.get("tool") or "") == "delegate" for entry in tool_calls_made)
+
+
 async def finish_answer(
     agent: BaseReActAgent,
     state: TurnState,
@@ -410,26 +467,9 @@ async def finish_answer(
 ) -> AsyncGenerator[StreamEvent | _LoopTerminal, None]:
     """Recover empty responses, nudge repairs, or complete a tool-free turn."""
     content = response.content or ""
-    if not content and state.tool_calls_made and state.empty_recoveries < 8:
-        (
-            recovery,
-            recovery_messages,
-            recovery_tokens,
-        ) = await agent._continue_after_empty_tool_turn(
-            state.session_id, user_message, state.tool_calls_made, tool_defs
-        )
-        state.note_empty_recovery()
-        state.record_tokens(recovery_tokens)
-        if recovery is not None:
-            response = recovery
-            content = response.content or ""
-            if response.tool_calls:
-                state.messages = recovery_messages
-                audit(
-                    "agent_empty_tool_recovery",
-                    session_id=str(state.session_id),
-                    tool_calls=len(response.tool_calls),
-                )
+    response, content = await _recover_empty_tool_answer(
+        agent, state, response, content, tool_defs, user_message, audit
+    )
     if not response.tool_calls:
         if repair_guard is not None and await repair_guard(
             session_id=state.session_id,
@@ -453,6 +493,14 @@ async def finish_answer(
             nudges=state.verification_nudges,
         ):
             state.note_verification_nudge()
+            state.advance_iteration()
+            result.replanned = True
+            return
+        if _claims_unbacked_delegation(content, state.tool_calls_made) and (
+            state.repair_nudges < 1
+        ):
+            await _nudge_unbacked_delegation(agent, state, content)
+            state.note_repair_nudge()
             state.advance_iteration()
             result.replanned = True
             return
