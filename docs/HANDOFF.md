@@ -48,7 +48,12 @@ Non-negotiables:
 - Gmail end-to-end: Maki opened Chrome, composed to the operator's address with
   the prefill URL, and the message was sent and confirmed by Gmail. The final
   click initially failed because the expanded notch panel covered the Send
-  coordinates; the UI agent is making delivery collapse the panel first.
+  coordinates; the panel now yields during delivery.
+- Unbacked delegation guard: a tool-free answer that claims a queued worker
+  without a `delegate` call gets one repair nudge (`agent_unbacked_delegation`)
+  instead of being shown as real activity.
+- Full local suite: 1542 passed, 9 skipped. CI run `46356370451` covers the
+  speed/desktop/mesh commit plus the guard.
 - Gateway: `python -m machina serve --host 127.0.0.1 --port 8000`, PID 39158.
 - Notch: the UI polish agent is rebuilding/reinstalling
   `~/Applications/MachinaNotch.app`, so no notch process is running at this
