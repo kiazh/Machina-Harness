@@ -151,7 +151,7 @@ async def web_crawl(
             attempted += 1
             stored_page = redact_secrets(page).text
             try:
-                if not await _robots_allows(
+                if depth > 0 and not await _robots_allows(
                     page, robots, timeout=min(_CRAWL_FETCH_TIMEOUT, deadline - time.monotonic())
                 ):
                     robots_skipped += 1

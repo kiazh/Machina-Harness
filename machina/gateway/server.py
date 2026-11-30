@@ -17,7 +17,7 @@ import os
 import secrets
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 from logging.handlers import RotatingFileHandler
 from typing import Any, Protocol
@@ -450,22 +450,24 @@ class Gateway:
     async def _report_worker_complete(
         self,
         parent_session_id: uuid.UUID,
-        child_session_id: uuid.UUID,
-        task: str,
-        status: str,
-        response: str,
+        completions: Sequence[Any],
     ) -> None:
-        """Report one finished resident worker back into Talk.
+        """Report a coalesced batch of finished resident workers into Talk.
 
         The coordinator may still be replying to the original request, so the
         report waits (bounded) for that turn to end. A busy session that never
         frees, or a submission rejected again, is logged and dropped; the
-        durable result remains in Work.
+        durable results remain in Work.
         """
         from machina.resident.runtime import is_coordinator
         from machina.resident.worker_updates import worker_completion_prompt
 
-        if not self.db_ready or parent_session_id == child_session_id:
+        completions = [
+            completion
+            for completion in completions
+            if getattr(completion, "child_session_id", None) != parent_session_id
+        ]
+        if not self.db_ready or not completions:
             return
         try:
             if not await is_coordinator(parent_session_id):
@@ -483,7 +485,7 @@ class Gateway:
                     )
                     return
                 await asyncio.sleep(min(1.0, remaining))
-            text = worker_completion_prompt(child_session_id, task, status, response)
+            text = worker_completion_prompt(completions)
             for attempt in range(WORKER_REPORT_RETRIES):
                 try:
                     await self._prompt_submit(

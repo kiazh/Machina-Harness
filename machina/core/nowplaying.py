@@ -666,8 +666,7 @@ def _artwork_key(result: dict[str, Any]) -> str | None:
     if not title:
         return None
     return "|".join(
-        str(result.get(key) or "").strip().lower()
-        for key in ("source", "title", "artist", "album")
+        str(result.get(key) or "").strip().lower() for key in ("source", "title", "artist", "album")
     )
 
 
@@ -738,33 +737,38 @@ def _detect() -> dict[str, Any]:
                 if (playing is False or (rate is not None and rate == 0))
                 else "unknown"
             )
-            return _finish({
-                "available": True,
-                "state": state,
-                "title": info.get("title"),
-                "artist": info.get("artist"),
-                "album": info.get("album"),
-                "source": _process_name(raw.get("pid")) or "system audio",
-                "elapsed": info.get("elapsed"),
-                "duration": info.get("duration"),
-                "error": None,
-            }, artwork_data=info.get("artworkData"))
+            return _finish(
+                {
+                    "available": True,
+                    "state": state,
+                    "title": info.get("title"),
+                    "artist": info.get("artist"),
+                    "album": info.get("album"),
+                    "source": _process_name(raw.get("pid")) or "system audio",
+                    "elapsed": info.get("elapsed"),
+                    "duration": info.get("duration"),
+                    "error": None,
+                },
+                artwork_data=info.get("artworkData"),
+            )
 
     # Layer 2: CLI adapters
     cli = _cli_probe()
     if cli is not None:
         if cli.get("title"):
-            return _finish({
-                "available": True,
-                "state": cli.get("state", "unknown"),
-                "title": cli.get("title"),
-                "artist": cli.get("artist"),
-                "album": cli.get("album"),
-                "source": cli.get("source"),
-                "elapsed": cli.get("elapsed"),
-                "duration": cli.get("duration"),
-                "error": None,
-            })
+            return _finish(
+                {
+                    "available": True,
+                    "state": cli.get("state", "unknown"),
+                    "title": cli.get("title"),
+                    "artist": cli.get("artist"),
+                    "album": cli.get("album"),
+                    "source": cli.get("source"),
+                    "elapsed": cli.get("elapsed"),
+                    "duration": cli.get("duration"),
+                    "error": None,
+                }
+            )
 
     # Layer 3: Spotify / Music
     for app in ("Spotify", "Music"):
@@ -811,17 +815,19 @@ def _detect() -> dict[str, Any]:
             permission_denied = permission_denied or entry["app"]
             continue
         if probe.get("title"):
-            return _finish({
-                "available": True,
-                "state": probe.get("state", "unknown"),
-                "title": probe.get("title"),
-                "artist": probe.get("artist"),
-                "album": None,
-                "source": probe["source"],
-                "elapsed": None,
-                "duration": None,
-                "error": None,
-            })
+            return _finish(
+                {
+                    "available": True,
+                    "state": probe.get("state", "unknown"),
+                    "title": probe.get("title"),
+                    "artist": probe.get("artist"),
+                    "album": None,
+                    "source": probe["source"],
+                    "elapsed": None,
+                    "duration": None,
+                    "error": None,
+                }
+            )
 
     if permission_denied:
         return _empty(

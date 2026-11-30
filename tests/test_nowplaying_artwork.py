@@ -92,7 +92,9 @@ def test_artwork_absence_does_not_remove_track_fields() -> None:
     assert entry["artwork"] is None
 
 
-def test_music_artwork_data_is_bounded_and_cleaned(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_music_artwork_data_is_bounded_and_cleaned(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     art = tmp_path / "cover.img"
     art.write_bytes(b"\xff\xd8fakejpeg")
     monkeypatch.setattr(nowplaying, "_osascript", lambda script, timeout=3.0: (0, str(art), ""))

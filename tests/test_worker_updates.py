@@ -1,4 +1,4 @@
-"""Resident worker completion reports are bounded and fire-and-forget."""
+"""Resident worker completion reports are bounded, coalesced, fire-and-forget."""
 
 from __future__ import annotations
 
@@ -8,13 +8,21 @@ from types import SimpleNamespace
 import pytest
 
 from machina.resident import worker_updates
+from machina.resident.worker_updates import WorkerCompletion
 
 
 @pytest.fixture(autouse=True)
-def _clear_reporter():
+def _clear_reporter(monkeypatch):
+    monkeypatch.setattr(worker_updates, "WORKER_REPORT_COALESCE_SECONDS", 0.02)
     worker_updates.register_worker_reporter(None)
+    worker_updates._pending.clear()
+    worker_updates._flush_tasks.clear()
+    worker_updates._seen.clear()
     yield
     worker_updates.register_worker_reporter(None)
+    worker_updates._pending.clear()
+    worker_updates._flush_tasks.clear()
+    worker_updates._seen.clear()
 
 
 @pytest.mark.asyncio
@@ -39,7 +47,60 @@ async def test_notify_schedules_the_registered_reporter() -> None:
     task = worker_updates.notify_worker_complete(parent, child, "task", "complete", "result")
     assert task is not None
     await task
-    assert seen == [(parent, child, "task", "complete", "result")]
+    assert len(seen) == 1
+    reported_parent, completions = seen[0]
+    assert reported_parent == parent
+    assert completions == [WorkerCompletion(child, "task", "complete", "result")]
+
+
+@pytest.mark.asyncio
+async def test_parallel_completions_are_coalesced_into_one_report() -> None:
+    seen: list[tuple] = []
+
+    async def reporter(*args) -> None:
+        seen.append(args)
+
+    worker_updates.register_worker_reporter(reporter)
+    parent = uuid.uuid4()
+    children = [uuid.uuid4() for _ in range(3)]
+    tasks = [
+        worker_updates.notify_worker_complete(
+            parent, child, f"task {index}", "complete", f"result {index}"
+        )
+        for index, child in enumerate(children)
+    ]
+    assert all(task is not None for task in tasks)
+    await tasks[0]
+    assert len(seen) == 1
+    reported_parent, completions = seen[0]
+    assert reported_parent == parent
+    assert [completion.child_session_id for completion in completions] == children
+    assert [completion.response for completion in completions] == [
+        "result 0",
+        "result 1",
+        "result 2",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_late_completion_outside_the_window_reports_again() -> None:
+    seen: list[tuple] = []
+
+    async def reporter(*args) -> None:
+        seen.append(args)
+
+    worker_updates.register_worker_reporter(reporter)
+    parent = uuid.uuid4()
+    first = worker_updates.notify_worker_complete(parent, uuid.uuid4(), "first", "complete", "one")
+    assert first is not None
+    await first
+    second = worker_updates.notify_worker_complete(
+        parent, uuid.uuid4(), "second", "complete", "two"
+    )
+    assert second is not None
+    await second
+    assert len(seen) == 2
+    assert [len(completions) for _, completions in seen] == [1, 1]
 
 
 @pytest.mark.asyncio
@@ -101,7 +162,14 @@ async def test_daemon_restore_registers_the_gateway_reporter(monkeypatch) -> Non
 
 def test_completion_prompt_is_bounded_and_has_the_report_contract() -> None:
     text = worker_updates.worker_completion_prompt(
-        uuid.uuid4(), "task " * 2_000, "complete", "result " * 2_000
+        [
+            WorkerCompletion(
+                uuid.uuid4(),
+                "task " * 2_000,
+                "complete",
+                "result " * 2_000,
+            )
+        ]
     )
     assert len(text) <= 6_000
     assert text.startswith(worker_updates.INTERNAL_WORKER_REPORT_MARKER)
@@ -109,5 +177,23 @@ def test_completion_prompt_is_bounded_and_has_the_report_contract() -> None:
     assert "result result result" in text
     assert "Report the final result to the operator in Talk now" in text
     assert "Do not re-delegate, do not use tools, and do not ask whether to continue" in text
-    assert "If the result names an evidence gap or blocker, state it plainly" in text
+    assert "If any result names an evidence gap or blocker, state it plainly" in text
     assert "[truncated]" in text
+
+
+def test_combined_prompt_contains_every_worker_and_asks_for_one_report() -> None:
+    children = [uuid.uuid4() for _ in range(3)]
+    text = worker_updates.worker_completion_prompt(
+        [
+            WorkerCompletion(child, f"assignment {index}", "complete", f"result {index}")
+            for index, child in enumerate(children, start=1)
+        ]
+    )
+    assert len(text) <= 6_000
+    assert text.startswith(worker_updates.INTERNAL_WORKER_REPORT_MARKER)
+    assert "3 workers finished for this assignment" in text
+    assert "Report one combined result" in text
+    for index, child in enumerate(children, start=1):
+        assert str(child) in text
+        assert f"assignment {index}" in text
+        assert f"result {index}" in text

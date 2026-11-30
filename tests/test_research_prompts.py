@@ -89,6 +89,15 @@ def test_resident_fallback_lists_terminal_before_browser() -> None:
     assert "record which route produced each number" in text
 
 
+def test_coordinator_fans_out_broad_research_and_synthesizes_one_result() -> None:
+    assert "2-4 independent workers" in COORDINATOR_POLICY
+    assert "one batch" in COORDINATOR_POLICY
+    assert "by source or candidate group" in COORDINATOR_POLICY
+    assert "synthesize one ranked result" in COORDINATOR_POLICY
+    assert "never relay each worker separately" in COORDINATOR_POLICY
+    assert "one parallel track" in Orchestrator._with_research_contract("Find hotels in Tokyo")
+
+
 def test_coordinator_gives_objective_not_a_browser_route() -> None:
     assert "not a mandatory browser route" in COORDINATOR_POLICY
     assert "the worker picks the fastest reliable tool" in COORDINATOR_POLICY

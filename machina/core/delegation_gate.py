@@ -78,7 +78,10 @@ _CONTRACT = """## Research Standard (required for this assignment)
 {standard}
 
 Apply it now. Do not stop after one search page, a search-engine answer box, or an
-AI overview. Keep going until the objective is met, then return the evidence.
+AI overview. Keep going until the objective is met, then return the evidence. If
+this is one parallel track in a broader comparison, cover only your assigned
+source or candidate group and return the same schema so the coordinator can merge
+the tracks without a second search.
 """
 
 _RESEARCH_CUES = re.compile(

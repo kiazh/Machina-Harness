@@ -378,6 +378,71 @@ async def test_interrupted_resident_worker_does_not_notify(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_three_parallel_research_tracks_coalesce_into_one_report(monkeypatch):
+    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
+    store = FakeSessions(resident)
+    fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
+
+    class TaskAgent:
+        async def run(self, _session_id, task, **_kwargs):
+            for label in ("booking", "agoda", "direct"):
+                if label in task:
+                    return SimpleNamespace(
+                        content=f"result {label}",
+                        tokens_used=1,
+                        iterations=1,
+                        needs_approval=[],
+                        outcome="completed",
+                    )
+            raise AssertionError("unexpected assignment")
+
+    fakes["orchestrator"]._agent_factory = lambda _definition: TaskAgent()
+    reports: list[tuple] = []
+
+    async def reporter(parent, completions):
+        reports.append(
+            (parent, list(completions), worker_updates.worker_completion_prompt(completions))
+        )
+
+    from machina.resident import worker_updates
+
+    monkeypatch.setattr(worker_updates, "WORKER_REPORT_COALESCE_SECONDS", 0.02)
+    worker_updates.register_worker_reporter(reporter)
+    try:
+        results = await fakes["orchestrator"].run_parallel(
+            [
+                ("researcher", "booking track 1"),
+                ("researcher", "agoda track 2"),
+                ("researcher", "direct track 3"),
+            ],
+            parent_session_id=resident.id,
+        )
+        for _ in range(100):
+            if reports:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        worker_updates.register_worker_reporter(None)
+
+    assert len(results) == 3
+    assert all(result.status == "complete" for result in results)
+    assert len(fakes["calls"]["ends"]) == 3
+    assert len({end["id"] for end in fakes["calls"]["ends"]}) == 3
+    assert len(store.created) == 3
+    assert store.deleted == [session.id for session in store.created]
+
+    assert len(reports) == 1
+    parent, completions, prompt = reports[0]
+    assert parent == resident.id
+    assert len(completions) == 3
+    assert prompt.startswith(worker_updates.INTERNAL_WORKER_REPORT_MARKER)
+    assert "3 workers finished for this assignment" in prompt
+    assert "Report one combined result" in prompt
+    for label in ("booking", "agoda", "direct"):
+        assert f"result {label}" in prompt
+
+
+@pytest.mark.asyncio
 async def test_paused_worker_is_retained_then_deleted_after_resume(monkeypatch):
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
