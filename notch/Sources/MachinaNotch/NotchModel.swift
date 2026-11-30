@@ -48,6 +48,9 @@ final class NotchModel: ObservableObject {
     @Published var busy = false
     @Published var muted = SoundPlayer.shared.muted
     @Published var listening = false
+    /// Keeps a spoken reply visible without granting key status or stealing
+    /// focus from the app the operator was using when they held the key.
+    @Published var voiceReplyPinned = false
     @Published var composerFocused = false
     @Published var turnStartedAt: Date?
     @Published var banner: NotchBanner?
@@ -86,6 +89,9 @@ final class NotchModel: ObservableObject {
         let fromUser: Bool
         var historyID: String? = nil
         var turnID: String? = nil
+        /// Local operational notices are not conversation turns. They stay in
+        /// activity/toasts and never appear in the Talk thread.
+        var isSystemNotice = false
     }
 
     struct ActivityItem: Identifiable {
@@ -872,7 +878,8 @@ final class NotchModel: ObservableObject {
                 // request as a draft until the operator can send it explicitly.
                 if dictation != nil { keepUnsentDictation(text) }
                 let message = "I’m still answering. Send the draft again when you’re ready to share the screen."
-                messages.append(ChatLine(text: message, fromUser: false))
+                messages.append(ChatLine(text: message, fromUser: false, isSystemNotice: true))
+                showToast(message)
                 onReply?(message)
                 return
             }
@@ -904,9 +911,11 @@ final class NotchModel: ObservableObject {
             messages.append(
                 ChatLine(
                     text: message,
-                    fromUser: false
+                    fromUser: false,
+                    isSystemNotice: true
                 )
             )
+            showToast(message)
             onReply?(message)
             return
         }
@@ -955,7 +964,8 @@ final class NotchModel: ObservableObject {
                     else if draft.isEmpty { draft = text }
                 }
                 let message = requestErrorText(error)
-                messages.append(ChatLine(text: message, fromUser: false))
+                messages.append(ChatLine(text: message, fromUser: false, isSystemNotice: true))
+                showToast(message)
                 onReply?(message)
                 recordActivity(.system, "Turn failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
@@ -978,7 +988,8 @@ final class NotchModel: ObservableObject {
         guard let sessionId = status?.sessionId, connection == "live" else {
             if let dictation { keepUnsentDictation(dictation) }
             let message = "Start the gateway before capturing the screen."
-            messages.append(ChatLine(text: message, fromUser: false))
+            messages.append(ChatLine(text: message, fromUser: false, isSystemNotice: true))
+            showToast(message)
             onReply?(message)
             return
         }
@@ -1016,7 +1027,8 @@ final class NotchModel: ObservableObject {
                     else if draft.isEmpty { draft = text }
                 }
                 let message = requestErrorText(error, fallback: "Screen request failed")
-                messages.append(ChatLine(text: message, fromUser: false))
+                messages.append(ChatLine(text: message, fromUser: false, isSystemNotice: true))
+                showToast(message)
                 onReply?(message)
                 recordActivity(.system, "Screen capture failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
@@ -1070,8 +1082,11 @@ final class NotchModel: ObservableObject {
 
     private func requestErrorText(_ error: Error, fallback: String = "Resident request failed") -> String {
         switch error {
-        case GatewayError.turnBusy, GatewayError.waitingForApproval, GatewayError.replyUnavailable:
+        case GatewayError.turnBusy, GatewayError.waitingForApproval:
             return error.localizedDescription
+        case GatewayError.replyUnavailable:
+            // This is only thrown when a turn ended without a saved reply.
+            return "Something interrupted my reply. Check the worker’s progress before retrying any work."
         case GatewayError.replyTimeout:
             return "This turn is taking longer than expected. Check Talk for its reply before sending it again."
         case GatewayError.noToken, GatewayError.http(401), GatewayError.http(403):
@@ -1173,7 +1188,7 @@ final class NotchModel: ObservableObject {
               !busy else { return }
         restoredConversationFor = sessionId
         messages = entries.reversed().compactMap { entry in
-            guard ["user", "assistant"].contains(entry.role), !entry.content.isEmpty else { return nil }
+            guard entry.isConversationTurn else { return nil }
             return ChatLine(
                 text: entry.content, fromUser: entry.role == "user", historyID: entry.id, turnID: entry.turnId
             )
@@ -1195,7 +1210,8 @@ final class NotchModel: ObservableObject {
     private func holdQueuedMessages(_ items: [QueuedMessage], notice: String) {
         guard !items.isEmpty else { return }
         draft = ([draft] + items.map(\.entry.text)).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        messages.append(ChatLine(text: notice, fromUser: false))
+        messages.append(ChatLine(text: notice, fromUser: false, isSystemNotice: true))
+        showToast(notice)
         for item in items {
             removeQueuedMessage(item)
             item.onReply?(notice)

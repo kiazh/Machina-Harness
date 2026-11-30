@@ -83,11 +83,18 @@ class ContextPreparer:
 
         reset_dynamic_tool_state()
         allowed = getattr(self.host, "allowed_tools", None)
-        if allowed and getattr(self.host, "delegated", False):
+        if getattr(self.host, "delegated", False):
             from machina.resident.desktop import TOOL_NAMES, worker_turn
 
             if worker_turn.get() is not None:
-                mark_tools_loaded(list(TOOL_NAMES), set(allowed))
+                # ``allowed_tools is None`` means every registry tool. The
+                # dynamic surface still starts at the core set, so the desktop
+                # schemas must be preloaded explicitly or the worker loops on
+                # tool_load instead of acting.
+                from machina.tools.base import registry
+
+                available = set(allowed) if allowed else set(registry._tools)
+                mark_tools_loaded(list(TOOL_NAMES), available)
         return True
 
     async def prepare(

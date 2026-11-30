@@ -903,6 +903,7 @@ async def record_failure(
         cadence = model.reflection
         cadence["failedCycles"] = int(cadence.get("failedCycles") or 0) + 1
         cadence["cyclesSinceRest"] = int(cadence.get("cyclesSinceRest") or 0) + 1
+        cadence["cyclesSinceReflection"] = int(cadence.get("cyclesSinceReflection") or 0) + 1
         return await _write(
             conn,
             model,

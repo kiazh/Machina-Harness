@@ -383,7 +383,9 @@ async def test_self_model_updates_only_after_a_saved_artifact(self_resident, mon
     assert promoted.opinions[0]["topic"] == "paper"
     assert promoted.questions[0]["text"] == "Does it hold for five folds?"
     assert any(item["text"] == "Return to the five-fold case." for item in promoted.intentions)
-    assert promoted.reflection["cyclesSinceReflection"] == 1
+    # The failed attempt and the completed artifact both count toward the
+    # reflection cadence; only the completed one may change interests.
+    assert promoted.reflection["cyclesSinceReflection"] == 2
     assert promoted.reflection["lastReflectedAt"] is None
     run = (await life.status())["recent"][0]
     audit = await database.fetchrow(
@@ -763,3 +765,28 @@ async def test_model_change_keeps_identity_projects_and_workspace(self_resident)
     assert "persistent digital companion" in model.identity["role"]
     assert str(project) in {item["id"] for item in status["projects"]}
     assert status["workspace"].endswith("personal")
+
+
+@pytest.mark.asyncio
+async def test_failed_cycles_become_reflection_evidence(self_resident, monkeypatch):
+    """A run of failures is a real experience and must reach reflection."""
+    from machina.resident import reflection
+
+    database, _, _, _ = self_resident
+    monkeypatch.setattr(reflection, "db", database)
+    now = life._clock()
+    for _ in range(3):
+        await database.execute(
+            """INSERT INTO resident_life_runs
+                   (id,profile_key,status,budget_day,reserved_tokens,
+                    reserved_cost_micros,reserved_bytes,started_at,expires_at,finished_at)
+               VALUES (gen_random_uuid(),'default','failed',CURRENT_DATE,100,0,0,$1,$1,$1)""",
+            now - timedelta(hours=1),
+        )
+        await self_model.record_failure(uuid.uuid4(), at=now - timedelta(hours=1))
+    model = await self_model.load()
+    assert model.reflection["cyclesSinceReflection"] >= 3
+    assert self_model.reflection_due(model, now)
+    assert await reflection.run(now=now) is not None
+    summary = (await self_model.load()).reflection["lastSummary"]
+    assert "failed" in summary

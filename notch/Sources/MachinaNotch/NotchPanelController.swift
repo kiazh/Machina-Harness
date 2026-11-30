@@ -100,6 +100,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var suppressActivationCollapseUntil: TimeInterval = 0
     private var hoverEvaluationScheduled = false
     private var shellSignpostWork: DispatchWorkItem?
+    private var shellConvergenceWork: DispatchWorkItem?
+    private var voiceReplyWatchWork: DispatchWorkItem?
+    private let shortcut = GlobalVoiceShortcut.shared
 
     private let glanceDelay: TimeInterval = 0.52
     private let glanceHideDelay: TimeInterval = 0.32
@@ -107,10 +110,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private let debugEnabled = ProcessInfo.processInfo.environment["MACHINA_NOTCH_DEBUG"] == "1"
     private let measureMode = ProcessInfo.processInfo.environment["MACHINA_NOTCH_MEASURE"] == "1"
     private let signposter = OSSignposter(subsystem: "com.machina.notch", category: "island")
-    private lazy var voiceShortcut = GlobalVoiceShortcut(
-        onPress: { [weak self] in self?.openConversation() },
-        onRelease: {}
-    )
 
     func debugLog(_ message: String) {
         guard debugEnabled else { return }
@@ -128,6 +127,21 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             defer: false
         )
         super.init()
+
+        shortcut.configure(
+            onPress: { [weak self] in self?.startPushToTalk() },
+            onRelease: { [weak self] in self?.finishPushToTalk() }
+        )
+        VoiceInput.shared.onFinal = { [weak self] text in
+            guard let self else { return }
+            self.model.send(spoken: true, dictation: text)
+            self.showSpokenReply()
+            self.model.voiceReplyPinned = true
+            VoiceInput.shared.acknowledgeFinal()
+        }
+        VoiceInput.shared.onPartial = { [weak self] text in
+            self?.model.draft = text
+        }
 
         DesktopPressRequest.panelYielder = self
         configurePanel()
@@ -148,7 +162,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         panel.acceptsKeyStatus = false
         panel.orderFrontRegardless()
         model.start()
-        voiceShortcut.start()
+        shortcut.start()
         DispatchQueue.main.async { [weak self] in
             self?.scheduleHoverEvaluation()
         }
@@ -160,7 +174,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     }
 
     func shutDown() {
-        voiceShortcut.stop()
+        shortcut.stop()
         model.stop()
     }
 
@@ -187,9 +201,50 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         setExpanded(!desiredExpanded, activate: !desiredExpanded, restoreFocus: false)
     }
 
-    private func openConversation() {
-        expand(activate: true)
+    /// Global press: start the shared dictation session and expose the small
+    /// listening surface without activating the panel or the app.
+    private func startPushToTalk() {
+        model.voiceReplyPinned = false
+        cancelVoiceReplyWatch()
+        model.hideGlance()
+        if desiredExpanded {
+            setExpanded(false, activate: false, restoreFocus: true)
+        }
+        VoiceInput.shared.start()
+        panel.orderFrontRegardless()
+        scheduleHoverEvaluation()
+    }
+
+    /// Global release: stop the microphone and let recognition deliver its
+    /// final transcript to the shared send path.
+    private func finishPushToTalk() {
+        VoiceInput.shared.stop()
+    }
+
+    /// A finished spoken turn opens Talk in the background so the reply is
+    /// visible while the operator's own app keeps focus.
+    func showSpokenReply() {
+        model.shellWidth = metrics.expandedWidth
+        setExpanded(true, activate: false, restoreFocus: false)
         model.showTalkTick += 1
+        scheduleVoiceReplyWatch()
+    }
+
+    private func scheduleVoiceReplyWatch() {
+        cancelVoiceReplyWatch()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.voiceReplyPinned else { return }
+            self.model.voiceReplyPinned = false
+            self.voiceReplyWatchWork = nil
+            if !self.panel.isKeyWindow { self.collapse(restoreFocus: false) }
+        }
+        voiceReplyWatchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: work)
+    }
+
+    private func cancelVoiceReplyWatch() {
+        voiceReplyWatchWork?.cancel()
+        voiceReplyWatchWork = nil
     }
 
     var isExpandedAndKey: Bool {
@@ -280,6 +335,12 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         glanceHideWork = nil
         collapseWork?.cancel()
         collapseWork = nil
+        shellConvergenceWork?.cancel()
+        shellConvergenceWork = nil
+        if !target {
+            cancelVoiceReplyWatch()
+            model.voiceReplyPinned = false
+        }
 
         // An interrupted transition must not leave a stale "end" signpost.
         shellSignpostWork?.cancel()
@@ -299,11 +360,18 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         shellSignpostWork = work
 
         if desiredExpanded == target {
+            // Even a redundant intent must repair a stale published value or a
+            // frame left behind by an interrupted morph.
+            if model.expanded != target {
+                withAnimation(nil) { model.expanded = target }
+            }
+            if target { updatePanelFrame(compact: false) }
             if target, activate { self.activate() }
             if !target {
                 suppressHover = true
                 panel.ignoresMouseEvents = true
             }
+            scheduleShellConvergence(reduced: reduced)
             return
         }
 
@@ -344,6 +412,37 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             deadline: .now() + (reduced ? 0.02 : 0.60),
             execute: work
         )
+        scheduleShellConvergence(reduced: reduced)
+    }
+
+    /// After the morph, verify the one owner of shell state and the physical
+    /// window frame still agree. Rapid toggles can otherwise leave a stale
+    /// published expansion or a compact frame behind the full-width shell.
+    private func scheduleShellConvergence(reduced: Bool) {
+        shellConvergenceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.shellConvergenceWork = nil
+            self.convergeShell()
+        }
+        shellConvergenceWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (reduced ? 0.06 : 0.72),
+            execute: work
+        )
+    }
+
+    private func convergeShell() {
+        if model.expanded != desiredExpanded {
+            debugLog("repairing stale shell state model=\(model.expanded) desired=\(desiredExpanded)")
+            withAnimation(nil) { model.expanded = desiredExpanded }
+        }
+        if desiredExpanded {
+            // `model.shellWidth` belongs to the visible page. Resetting it here
+            // would break the deep-page hit region after a tab width animation.
+            updatePanelFrame(compact: false)
+        }
+        scheduleHoverEvaluation()
     }
 
     /// A local file panel belongs to the notch workflow. It must sit above the
@@ -383,6 +482,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
 
     func activate() {
         guard desiredExpanded else { return }
+        model.voiceReplyPinned = false
+        cancelVoiceReplyWatch()
         debugLog("activate active=\(NSApp.isActive) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
         rememberFrontmost()
         panel.acceptsKeyStatus = true
@@ -409,6 +510,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
 
     private var canAutoCollapse: Bool {
         guard !menuOpen, !modalWindowOpen else { return false }
+        // A spoken reply is intentionally visible in the background. Pointer
+        // movement must not dismiss it before the operator can read it.
+        guard !model.voiceReplyPinned else { return false }
         guard !panel.isKeyWindow else { return false }
         guard !model.composerFocused else { return false }
         guard model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -497,7 +601,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     ) -> Bool {
         if expanded {
             return metrics.expandedHitRects(in: screen, width: width).contains { rect in
-                rect.insetBy(dx: -inset, dy: -inset).contains(point)
+                DropdownGeometry.contains(
+                    point,
+                    in: rect.insetBy(dx: -inset, dy: -inset),
+                    bottomRadius: IslandMetrics.dropdownBottomRadius
+                )
             }
         }
         return metrics.islandRect(in: screen, expanded: false, glance: glance)
@@ -655,6 +763,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
                 point, screen: screen, expanded: true,
                 width: model.shellWidth, inset: 2
             ) {
+                model.voiceReplyPinned = false
+                cancelVoiceReplyWatch()
                 if !panel.isKeyWindow { activate() }
             } else {
                 collapse(restoreFocus: false)
@@ -711,6 +821,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         if #available(macOS 14.0, *) { NSApp.deactivate() }
         cancelCollapse()
         cancelGlanceHide()
+        shellConvergenceWork?.cancel()
+        shellConvergenceWork = nil
+        model.voiceReplyPinned = false
+        cancelVoiceReplyWatch()
         glanceWork?.cancel()
         glanceWork = nil
 

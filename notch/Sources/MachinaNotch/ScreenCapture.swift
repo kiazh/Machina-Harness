@@ -29,7 +29,6 @@ enum ScreenCapture {
     static var isAuthorized: Bool { CGPreflightScreenCaptureAccess() }
 
     static func requestPermission() {
-        MakiSystemAccess.markRequested(.screenRecording)
         MakiSystemAccess.shared.request(.screenRecording)
     }
 
@@ -58,7 +57,12 @@ enum ScreenCapture {
     }
 
     static func jpeg() async throws -> Data {
-        guard isAuthorized || CGRequestScreenCaptureAccess() else {
+        guard isAuthorized else {
+            // Only an undetermined TCC state may show the system prompt. A
+            // denial goes through MakiSystemAccess's Settings path exactly once.
+            if MakiSystemAccess.shared.status(.screenRecording).needsRequest {
+                MakiSystemAccess.shared.request(.screenRecording)
+            }
             throw ScreenCaptureError.permissionRequired
         }
         let content = try await SCShareableContent.excludingDesktopWindows(

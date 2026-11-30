@@ -31,7 +31,7 @@ async def _evidence_since(profile_key: str, since: datetime) -> bool:
         await db.fetchval(
             """SELECT EXISTS (
                    SELECT 1 FROM resident_life_runs
-                   WHERE profile_key=$1 AND status IN ('completed','rested')
+                   WHERE profile_key=$1 AND status IN ('completed','rested','failed')
                      AND finished_at > $2
                )""",
             profile_key,
@@ -70,7 +70,7 @@ async def run(
                   r.artifact,r.revision,r.finished_at,p.title,p.interest
            FROM resident_life_runs r
            LEFT JOIN resident_life_projects p ON p.id=r.project_id
-           WHERE r.profile_key=$1 AND r.status IN ('completed','rested')
+           WHERE r.profile_key=$1 AND r.status IN ('completed','rested','failed')
              AND r.finished_at > $2
            ORDER BY r.finished_at DESC, r.id LIMIT $3""",
         profile_key,
@@ -81,7 +81,8 @@ async def run(
         return None
 
     completed = [row for row in rows if row["status"] == "completed"]
-    rests = len(rows) - len(completed)
+    failed = [row for row in rows if row["status"] == "failed"]
+    rests = len(rows) - len(completed) - len(failed)
     interests = Counter(
         str(row["interest"]).strip()
         for row in completed
@@ -106,6 +107,7 @@ async def run(
         "windowStart": since.isoformat(),
         "completed": len(completed),
         "rested": rests,
+        "failed": len(failed),
     }
 
     if topics:
@@ -114,9 +116,12 @@ async def run(
             f"Over {len(rows)} recorded personal cycles, Maki returned most often to {top} "
             f"({count} completed {'artifact' if count == 1 else 'artifacts'})"
             + (f" and rested {rests} times." if rests else ".")
+            + (f" {len(failed)} cycles failed." if failed else "")
         )
     else:
         summary = f"Over {len(rows)} recorded personal cycles, Maki rested {rests} times."
+        if failed:
+            summary += f" {len(failed)} cycles failed."
     insights: list[str] = []
     if topics and topics[0][1] >= 2:
         insights.append(f"Continuity in {topics[0][0]} is carrying recent personal work.")

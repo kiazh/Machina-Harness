@@ -25,8 +25,10 @@ struct IslandMetrics: Equatable {
     var compactHeight: CGFloat = 32
     var glanceWidth: CGFloat = 354
     var glanceHeight: CGFloat = 200
+    /// Shallow tabs animate from this narrow rectangle; deep tabs widen to
+    /// `deepWidth`. The window itself is sized for the wide state.
     var expandedWidth: CGFloat = 520
-    var deepWidth: CGFloat = 650
+    var deepWidth: CGFloat = 680
     var expandedHeight: CGFloat = 760
 
     static let panelPadding: CGFloat = 40
@@ -34,6 +36,8 @@ struct IslandMetrics: Equatable {
     static let alertHeight: CGFloat = 58
     static let minAlertWidth: CGFloat = 460
     static let bannerGap: CGFloat = 8
+    static let menuBarHeight: CGFloat = 24
+    static let dropdownBottomRadius: CGFloat = 20
 
     var compactSize: CGSize { CGSize(width: compactWidth, height: compactHeight) }
     var expandedSize: CGSize { CGSize(width: expandedWidth, height: expandedHeight) }
@@ -43,15 +47,33 @@ struct IslandMetrics: Equatable {
     }
 
     var compactTop: CGFloat { 0 }
-    var expandedTop: CGFloat { hasNotch ? max(0, notchHeight) : 0 }
-    /// The notch cap and the shoulder below it are one continuous shell. The
-    /// hit region must include both or the top strip keeps a stale hover state.
-    var expandedShoulder: CGFloat { hasNotch ? 24 : 12 }
+    /// The expanded rectangle is anchored at the physical screen edge. It
+    /// covers the menu-bar strip around the camera, so there is no floating
+    /// card top or desktop gap above the shell.
+    var expandedTop: CGFloat { 0 }
+    /// Compact and glance states still sit at the notch, above the expanded
+    /// rectangle's top edge.
+    var glanceTop: CGFloat { hasNotch ? max(Self.menuBarHeight, notchHeight) : Self.menuBarHeight }
+    /// The accepted final shell is a plain rectangle. There are no shoulders,
+    /// cap curves or side flares left to hit-test.
+    var expandedShoulder: CGFloat { 0 }
 
     var panelSize: CGSize {
         CGSize(
-            width: max(deepWidth, max(glanceWidth, alertSize.width)) + Self.panelPadding * 2,
-            height: expandedTop + expandedHeight + Self.bottomPadding
+            width: max(expandedWidth, deepWidth, glanceWidth, alertSize.width),
+            height: expandedHeight + Self.bottomPadding
+        )
+    }
+
+    /// The visible expanded rectangle, in AppKit coordinates. The narrow state
+    /// is the default; callers pass `model.shellWidth` for deep pages.
+    func expandedRect(in screen: NSScreen, width: CGFloat? = nil) -> NSRect {
+        let shellWidth = width ?? expandedWidth
+        return NSRect(
+            x: screen.frame.midX - shellWidth / 2,
+            y: screen.frame.maxY - expandedHeight,
+            width: shellWidth,
+            height: expandedHeight
         )
     }
 
@@ -127,22 +149,15 @@ struct IslandMetrics: Equatable {
         width: CGFloat? = nil
     ) -> NSRect {
         if expanded {
-            // Include the camera-cap strip and shoulder. Before this fix the
-            // hit rect started below `expandedTop`, so the visible seam and
-            // camera cap were outside the island's hover/collapse region.
-            let height = expandedTop + expandedShoulder + expandedHeight
-            let size = CGSize(width: width ?? expandedWidth, height: height)
-            return NSRect(
-                x: screen.frame.midX - size.width / 2,
-                y: screen.frame.maxY - size.height,
-                width: size.width,
-                height: size.height
-            )
+            // The drawn rectangle starts at the physical screen edge and covers
+            // the menu-bar strip around the camera. The hit rect matches it.
+            return expandedRect(in: screen, width: width)
         }
         if glance {
+            // Compact and glance stay anchored at the notch, not at y=0.
             let size = CGSize(
                 width: min(glanceWidth, screen.frame.width - 24),
-                height: expandedTop + glanceHeight
+                height: glanceTop + glanceHeight
             )
             return NSRect(
                 x: screen.frame.midX - size.width / 2,
@@ -159,9 +174,8 @@ struct IslandMetrics: Equatable {
         )
     }
 
-    /// Real hit rects of the expanded shell: a camera-width cap glued to the
-    /// display, then the full-width body below the shoulder. A single bounding
-    /// rect would make the transparent area beside the cap clickable.
+    /// The expanded shell is one partial-width rectangle from y=0. Its top strip
+    /// sits over the menu bar and stays clickable inside the shell width.
     func expandedHitRects(in screen: NSScreen, width: CGFloat? = nil) -> [NSRect] {
         DesktopYieldCoverage.expandedRects(metrics: self, in: screen.frame, width: width)
     }
@@ -179,6 +193,28 @@ struct IslandMetrics: Equatable {
 
     /// The legacy banner overlay is not part of this surface.
     func bannerRect(in screen: NSScreen) -> NSRect { .null }
+}
+
+/// Hit test for the final dropdown: square top corners, straight vertical
+/// sides, and only the two bottom corners rounded. Shared by AppKit hit tests
+/// and the native geometry check so they cannot drift apart.
+enum DropdownGeometry {
+    static func contains(_ point: CGPoint, in rect: CGRect, bottomRadius: CGFloat) -> Bool {
+        guard rect.contains(point) else { return false }
+        let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
+        guard radius > 0 else { return true }
+        let withinBottomBand = point.y < rect.minY + radius
+        guard withinBottomBand else { return true }
+        if point.x < rect.minX + radius {
+            let centre = CGPoint(x: rect.minX + radius, y: rect.minY + radius)
+            return hypot(point.x - centre.x, point.y - centre.y) <= radius
+        }
+        if point.x > rect.maxX - radius {
+            let centre = CGPoint(x: rect.maxX - radius, y: rect.minY + radius)
+            return hypot(point.x - centre.x, point.y - centre.y) <= radius
+        }
+        return true
+    }
 }
 
 /// Frame-only version of the expanded hit test. It has no `NSScreen` dependency
@@ -218,34 +254,22 @@ enum DesktopYieldCoverage {
         )
     }
 
-    /// Expanded shell rects in Quartz top-left coordinates. The cap sits at the
-    /// top of the display, followed by the shoulder and the full-width body.
+    /// Expanded shell rects in Quartz top-left coordinates. The final shell is
+    /// one partial-width rectangle from the screen edge; no cap or shoulders.
     static func expandedDesktopRects(
         metrics: IslandMetrics,
         in frame: CGRect,
         width: CGFloat? = nil
     ) -> [CGRect] {
         let shellWidth = width ?? metrics.expandedWidth
-        var rects: [CGRect] = []
-        if metrics.expandedTop > 0 {
-            rects.append(
-                CGRect(
-                    x: frame.midX - metrics.cameraWidth / 2,
-                    y: frame.minY,
-                    width: metrics.cameraWidth,
-                    height: metrics.expandedTop
-                )
-            )
-        }
-        rects.append(
+        return [
             CGRect(
                 x: frame.midX - shellWidth / 2,
                 y: frame.minY + metrics.expandedTop,
                 width: shellWidth,
-                height: metrics.expandedShoulder + metrics.expandedHeight
+                height: metrics.expandedHeight
             )
-        )
-        return rects
+        ]
     }
 
     static func coversDesktop(
@@ -279,27 +303,14 @@ enum DesktopYieldCoverage {
         width: CGFloat? = nil
     ) -> [CGRect] {
         let shellWidth = width ?? metrics.expandedWidth
-        var rects: [CGRect] = []
-        if metrics.expandedTop > 0 {
-            rects.append(
-                CGRect(
-                    x: frame.midX - metrics.cameraWidth / 2,
-                    y: frame.maxY - metrics.expandedTop,
-                    width: metrics.cameraWidth,
-                    height: metrics.expandedTop
-                )
-            )
-        }
-        let bodyHeight = metrics.expandedShoulder + metrics.expandedHeight
-        rects.append(
+        return [
             CGRect(
                 x: frame.midX - shellWidth / 2,
-                y: frame.maxY - metrics.expandedTop - bodyHeight,
+                y: frame.maxY - metrics.expandedTop - metrics.expandedHeight,
                 width: shellWidth,
-                height: bodyHeight
+                height: metrics.expandedHeight
             )
-        )
-        return rects
+        ]
     }
 
     static func covers(
@@ -308,7 +319,11 @@ enum DesktopYieldCoverage {
         in frame: CGRect,
         width: CGFloat? = nil
     ) -> Bool {
-        expandedRects(metrics: metrics, in: frame, width: width).contains { $0.contains(point) }
+        expandedRects(metrics: metrics, in: frame, width: width).contains { rect in
+            DropdownGeometry.contains(
+                point, in: rect, bottomRadius: IslandMetrics.dropdownBottomRadius
+            )
+        }
     }
 
     static func wouldRecover(

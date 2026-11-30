@@ -221,105 +221,42 @@ struct MakiCompactShape: Shape {
     }
 }
 
-/// The expanded surface grows out of the physical camera instead of sitting
-/// as a wide rectangle behind the menu bar. The top edge is camera-width, then
-/// two cubic shoulders flare to the full page width below the notch.
+/// The accepted expanded surface is a plain partial-width dropdown: flat top,
+/// straight vertical sides, and only the two bottom corners rounded. The legacy
+/// parameters remain in the initializer so call sites and tests can name the
+/// intent, but they no longer draw shoulders or a camera dome.
 struct MakiExpandedShellShape: Shape {
-    var topWidth: CGFloat
-    var topHeight: CGFloat
-    var shoulderHeight: CGFloat
-    var bottomRadius: CGFloat = 24
+    var topWidth: CGFloat = 0
+    var topHeight: CGFloat = 0
+    var shoulderHeight: CGFloat = 0
+    var bottomRadius: CGFloat = IslandMetrics.dropdownBottomRadius
     var hasNotch: Bool = true
 
-    private func geometry(in rect: CGRect) -> (
-        leftTop: CGFloat, rightTop: CGFloat, straightY: CGFloat,
-        fullY: CGFloat, radius: CGFloat
-    ) {
-        let narrow = min(max(1, topWidth), rect.width)
-        let inset = (rect.width - narrow) / 2
-        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
-        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
-        let availableShoulder = max(6, rect.height - straight - radius - 1)
-        let shoulder = min(max(6, shoulderHeight), availableShoulder)
-        return (
-            rect.minX + inset,
-            rect.maxX - inset,
-            rect.minY + straight,
-            rect.minY + straight + shoulder,
-            radius
-        )
-    }
-
     func path(in rect: CGRect) -> Path {
-        let g = geometry(in: rect)
-        var p = Path()
-        p.move(to: CGPoint(x: g.leftTop, y: rect.minY))
-        p.addLine(to: CGPoint(x: g.rightTop, y: rect.minY))
-        if g.straightY > rect.minY {
-            p.addLine(to: CGPoint(x: g.rightTop, y: g.straightY))
-        }
-        p.addCurve(
-            to: CGPoint(x: rect.maxX, y: g.fullY),
-            control1: CGPoint(
-                x: g.rightTop + (rect.maxX - g.rightTop) * 0.55,
-                y: g.straightY
-            ),
-            control2: CGPoint(
-                x: rect.maxX,
-                y: g.straightY + (g.fullY - g.straightY) * 0.55
-            )
-        )
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - g.radius))
-        p.addArc(
-            center: CGPoint(x: rect.maxX - g.radius, y: rect.maxY - g.radius),
-            radius: g.radius,
-            startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false
-        )
-        p.addLine(to: CGPoint(x: rect.minX + g.radius, y: rect.maxY))
-        p.addArc(
-            center: CGPoint(x: rect.minX + g.radius, y: rect.maxY - g.radius),
-            radius: g.radius,
-            startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false
-        )
-        p.addLine(to: CGPoint(x: rect.minX, y: g.fullY))
-        p.addCurve(
-            to: CGPoint(x: g.leftTop, y: g.straightY),
-            control1: CGPoint(
-                x: rect.minX,
-                y: g.straightY + (g.fullY - g.straightY) * 0.55
-            ),
-            control2: CGPoint(
-                x: g.leftTop - (g.leftTop - rect.minX) * 0.55,
-                y: g.straightY
-            )
-        )
-        if g.straightY > rect.minY {
-            p.addLine(to: CGPoint(x: g.leftTop, y: rect.minY))
-        }
-        p.closeSubpath()
-        return p
+        let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: radius,
+            bottomTrailingRadius: radius,
+            topTrailingRadius: 0,
+            style: .continuous
+        ).path(in: rect)
     }
 }
 
-/// Only the lower sides and bottom are stroked. Nothing is drawn across the
-/// camera, the top edge, or the shoulders.
+/// Strokes only the vertical sides and rounded bottom. The flat top is left
+/// clean so the dropdown reads as anchored to the physical screen edge.
 struct MakiExpandedShellEdge: Shape {
-    var topWidth: CGFloat
-    var topHeight: CGFloat
-    var shoulderHeight: CGFloat
-    var bottomRadius: CGFloat = 24
+    var topWidth: CGFloat = 0
+    var topHeight: CGFloat = 0
+    var shoulderHeight: CGFloat = 0
+    var bottomRadius: CGFloat = IslandMetrics.dropdownBottomRadius
     var hasNotch: Bool = true
 
     func path(in rect: CGRect) -> Path {
-        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
-        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
-        let shoulder = min(
-            max(6, shoulderHeight),
-            max(6, rect.height - straight - radius - 1)
-        )
-        let fullY = rect.minY + straight + shoulder
+        let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
         var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: fullY))
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
         p.addArc(
             center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
@@ -332,7 +269,7 @@ struct MakiExpandedShellEdge: Shape {
             radius: radius,
             startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true
         )
-        p.addLine(to: CGPoint(x: rect.maxX, y: fullY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         return p
     }
 }
@@ -541,6 +478,53 @@ struct MakiAvatar: View {
     }
 }
 
+/// A mascot-only reaction. It is deliberately not a `Button`: a tap changes the
+/// face and plays a soft cue without opening a page, taking focus, or firing a
+/// nearby control.
+struct MakiMascotButton: View {
+    var mood: MakiMood
+    var size: CGFloat = 86
+    var calm = false
+    var suspended = false
+    var action: (() -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+    @State private var reacting = false
+    @State private var resetWork: DispatchWorkItem?
+
+    private var reduced: Bool { systemReduce || reducePreference }
+
+    var body: some View {
+        MakiAvatar(
+            mood: reacting ? .sharing : mood,
+            size: size,
+            calm: calm,
+            suspended: suspended
+        )
+        .scaleEffect(reacting ? 1.08 : 1)
+        .offset(y: reacting ? -5 : 0)
+        .contentShape(Circle())
+        .onTapGesture(perform: react)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Maki")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { react() }
+    }
+
+    private func react() {
+        action?()
+        SoundPlayer.shared.play(.happy)
+        resetWork?.cancel()
+        withAnimation(reduced ? nil : IslandMotion.spring) { reacting = true }
+        let work = DispatchWorkItem {
+            withAnimation(reduced ? nil : IslandMotion.medium) { reacting = false }
+        }
+        resetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.46, execute: work)
+    }
+}
+
 /// The collapsed face: two eyes in the wings around the real camera cutout.
 /// Event-driven: no continuous TimelineView. Gaze updates only when the pointer
 /// actually moves; blink is a short animation every few seconds.
@@ -673,7 +657,7 @@ struct MakiWaveform: View {
             case .idle: amp = 0.16
             case .working: amp = 0.21
             case .sharing: amp = 0.25
-            case .listening: amp = 0.28 + CGFloat(min(1, max(0, level))) * 0.08
+            case .listening: amp = 0.16 + CGFloat(min(1, max(0, level))) * 0.30
             case .waiting: amp = 0.10
             }
         }

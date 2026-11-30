@@ -6,7 +6,7 @@ struct NotchView: View {
     let controller: NotchPanelController
 
     @FocusState private var composerFocused: Bool
-    @StateObject private var voice = VoiceInput()
+    @ObservedObject private var voice = VoiceInput.shared
     @State private var page: MakiPage = .home
     @State private var trail: [MakiPage] = []
     @State private var selectedGoalID: String?
@@ -20,6 +20,7 @@ struct NotchView: View {
     @State private var pageOffset: CGFloat = 0
     @State private var pageOpacity: Double = 1
     @State private var chatAtBottom = true
+    @State private var micHeld = false
     @Namespace private var navNamespace
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
@@ -36,7 +37,9 @@ struct NotchView: View {
     private var metrics: IslandMetrics { model.metrics }
     private var mood: MakiMood { model.makiMood }
     private var suspended: Bool { model.status?.profile.paused == true }
-    private var shellWidth: CGFloat { page.deep ? metrics.deepWidth : metrics.expandedWidth }
+    /// The visible width animates; `NotchModel` owns the target so AppKit hit
+    /// tests and the SwiftUI shell read the same value.
+    private var shellWidth: CGFloat { model.shellWidth }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -51,7 +54,6 @@ struct NotchView: View {
         // AppKit owns hover; there is deliberately no SwiftUI .onHover here.
         .onExitCommand(perform: handleEscape)
         .onAppear {
-            configureVoice()
             updateShellWidth()
             // Test-only route selector. It opens a real page at launch; it does
             // not create or fake any resident data.
@@ -77,24 +79,41 @@ struct NotchView: View {
         .onChange(of: model.showTalkTick) { _, _ in
             guard model.expanded else { return }
             go(.chat)
-            focusComposer(after: 0.16)
+            // A spoken reply is shown without taking the keyboard away from the
+            // operator's app. An explicit in-notch action can still focus.
+            if controller.isExpandedAndKey { focusComposer(after: 0.16) }
+        }
+        .onChange(of: voice.isSurfaceVisible) { _, visible in
+            if visible { model.hideGlance() }
         }
     }
 
     // MARK: - Ambient and glance
 
+    private var voiceSurfaceVisible: Bool { voice.isSurfaceVisible }
+
+    /// Amber/listening belongs only to an open microphone. Starting, finishing
+    /// and failures use neutral states so the face never lies about recording.
+    private var voiceMood: MakiMood {
+        if voice.isRecording && voice.error.isEmpty { return .listening }
+        if !voice.error.isEmpty { return .waiting }
+        if voice.isStarting || voice.isFinalizing { return .working }
+        return mood
+    }
+
     private var collapsedWidth: CGFloat {
-        model.glanceVisible ? metrics.glanceWidth : metrics.compactWidth
+        voiceSurfaceVisible || model.glanceVisible ? metrics.glanceWidth : metrics.compactWidth
     }
 
     private var collapsed: some View {
         let top: CGFloat = metrics.hasNotch ? 0 : 6
-        let bottom: CGFloat = model.glanceVisible ? 19 : 13
+        let wide = voiceSurfaceVisible || model.glanceVisible
+        let bottom: CGFloat = wide ? 19 : 13
         let shape = MakiShellShape(topRadius: top, bottomRadius: bottom)
         return VStack(spacing: 0) {
             ZStack {
                 MakiSplitEyes(
-                    mood: mood,
+                    mood: voiceMood,
                     compactWidth: metrics.compactWidth,
                     wingWidth: metrics.wingWidth,
                     height: metrics.compactHeight,
@@ -104,11 +123,20 @@ struct NotchView: View {
             }
             .frame(width: metrics.compactWidth, height: metrics.compactHeight)
 
-            if model.glanceVisible {
+            if voiceSurfaceVisible {
+                MakiListeningSurface(
+                    model: model,
+                    voice: voice,
+                    suspended: suspended,
+                    close: { voice.dismissSurface() }
+                )
+                .frame(height: max(0, metrics.glanceHeight - metrics.compactHeight))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            } else if model.glanceVisible {
                 MakiGlanceView(
                     model: model,
                     actions: actions,
-                    level: voice.isRecording ? voice.level : 0,
+                    level: 0,
                     suspended: suspended,
                     close: { model.hideGlance() }
                 )
@@ -119,12 +147,13 @@ struct NotchView: View {
         .frame(width: collapsedWidth, alignment: .top)
         .background(shape.fill(Color.black))
         .clipShape(shape)
-        .overlay(MakiShellBorder(topRadius: metrics.hasNotch ? 0 : 6, bottomRadius: model.glanceVisible ? 19 : 13).stroke(Color(hex: 0x252525), lineWidth: model.glanceVisible ? 0.5 : 0))
+        .overlay(MakiShellBorder(topRadius: metrics.hasNotch ? 0 : 6, bottomRadius: wide ? 19 : 13).stroke(Color(hex: 0x252525), lineWidth: wide ? 0.5 : 0))
         .shadow(
-            color: model.glanceVisible ? .black.opacity(0.28) : .clear,
+            color: wide ? .black.opacity(0.28) : .clear,
             radius: 14,
             y: 7
         )
+        .animation(reduced ? nil : IslandMotion.slow, value: voiceSurfaceVisible)
         .animation(reduced ? nil : IslandMotion.slow, value: model.glanceVisible)
         .padding(.top, metrics.hasNotch ? 0 : 2)
         .frame(maxWidth: .infinity, alignment: .top)
@@ -161,28 +190,12 @@ struct NotchView: View {
     // MARK: - Expanded surface
 
     private var expanded: some View {
-        let bottom: CGFloat = 24
-        let shoulder: CGFloat = metrics.expandedShoulder
-        let topInset = metrics.expandedTop + shoulder
-        let topWidth = metrics.hasNotch
-            ? metrics.cameraWidth
-            : min(180, shellWidth * 0.44)
-        let shape = MakiExpandedShellShape(
-            topWidth: topWidth,
-            topHeight: metrics.expandedTop,
-            shoulderHeight: shoulder,
-            bottomRadius: bottom,
-            hasNotch: metrics.hasNotch
-        )
-        let edge = MakiExpandedShellEdge(
-            topWidth: topWidth,
-            topHeight: metrics.expandedTop,
-            shoulderHeight: shoulder,
-            bottomRadius: bottom,
-            hasNotch: metrics.hasNotch
-        )
+        let shape = MakiExpandedShellShape(bottomRadius: IslandMetrics.dropdownBottomRadius)
+        let edge = MakiExpandedShellEdge(bottomRadius: IslandMetrics.dropdownBottomRadius)
         let surface = VStack(spacing: 0) {
-            Color.clear.frame(height: topInset)
+            // No transparent strip: the rectangle covers the menu-bar band
+            // around the camera and starts at the physical screen edge.
+            Color.clear.frame(height: metrics.expandedTop)
             VStack(spacing: 0) {
                 chrome
                 if let banner = model.banner {
@@ -193,13 +206,14 @@ struct NotchView: View {
                 composer
             }
             .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
+            .background(shape.fill(Color.black))
+            .clipShape(shape)
+            .overlay(edge.stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
         }
-        .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
-        .background(shape.fill(Color.black))
-        .clipShape(shape)
-        .overlay(edge.stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
-        .simultaneousGesture(TapGesture().onEnded { controller.activate() })
-        .animation(reduced ? nil : IslandMotion.slow, value: page.deep)
+        .frame(width: shellWidth, height: metrics.expandedTop + metrics.expandedHeight)
+        // A plain tap gesture lets child controls and the mascot consume their
+        // own taps; the old simultaneous gesture activated the panel for them.
+        .onTapGesture { controller.activate() }
 
         return ZStack(alignment: .top) {
             ZStack(alignment: .bottom) {
@@ -221,13 +235,12 @@ struct NotchView: View {
                         )
                 }
             }
-            .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
+            .frame(width: shellWidth, height: metrics.expandedTop + metrics.expandedHeight)
 
+            // Physical camera clicks are owned by AppKit. This invisible target
+            // only gives keyboard and VoiceOver a collapse action.
             Color.clear
-                .frame(
-                    width: metrics.cameraWidth,
-                    height: metrics.hasNotch ? metrics.cameraHeight : min(12, topInset)
-                )
+                .frame(width: metrics.cameraWidth, height: 1)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Collapse Maki")
@@ -237,6 +250,7 @@ struct NotchView: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, alignment: .top)
+        .animation(reduced ? nil : IslandMotion.page, value: shellWidth)
         .animation(reduced ? nil : IslandMotion.medium, value: model.toast)
         .animation(reduced ? nil : IslandMotion.medium, value: model.banner)
     }
@@ -457,7 +471,7 @@ struct NotchView: View {
     private var composer: some View {
         VStack(spacing: 9) {
             if voice.isStarting {
-                voiceLine("Starting microphone…")
+                voiceLine("Opening microphone…")
             } else if voice.isFinalizing {
                 voiceLine("Finishing that thought…")
             } else if voice.isRecording || !voice.transcript.isEmpty {
@@ -487,33 +501,35 @@ struct NotchView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 7)
 
-                Button {
-                    if voice.isStarting || voice.isRecording || voice.isFinalizing {
-                        voice.cancel()
-                        model.listening = false
-                    } else {
-                        voice.start()
-                    }
-                } label: {
-                    MakiIcon(
-                        name: voice.isStarting ? "hourglass" : (voice.isRecording ? "stop.fill" : "mic"),
-                        size: 15
-                    )
-                    .foregroundStyle(
-                        voice.isRecording || voice.isStarting
-                            ? MakiPalette.amber
-                            : Color(hex: 0xBBBBBB)
-                    )
-                }
-                .buttonStyle(MakiIconButtonStyle())
+                MakiIcon(
+                    name: voice.isStarting ? "hourglass" : (voice.isRecording ? "waveform" : "mic"),
+                    size: 15
+                )
+                .foregroundStyle(voice.isRecording ? MakiPalette.amber : Color(hex: 0xBBBBBB))
+                .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(voice.isRecording ? MakiPalette.amber.opacity(0.12) : .clear)
                 )
-                .help(voice.isStarting ? "Cancel microphone" : (voice.isRecording ? "Stop dictation" : "Dictate"))
-                .accessibilityLabel(
-                    voice.isStarting ? "Cancel microphone" : (voice.isRecording ? "Stop dictation" : "Start dictation")
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !micHeld else { return }
+                            micHeld = true
+                            voice.start()
+                        }
+                        .onEnded { _ in
+                            guard micHeld else { return }
+                            micHeld = false
+                            if voice.isStarting || voice.isRecording { voice.stop() }
+                        }
                 )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Hold to dictate")
+                .accessibilityAction(named: "Start dictation") { voice.start() }
+                .accessibilityAction(named: "Stop dictation") { voice.stop() }
+                .help("Hold to dictate; release to send")
                 .onChange(of: voice.isRecording) { _, recording in
                     model.listening = recording
                 }
@@ -763,7 +779,15 @@ struct NotchView: View {
     }
 
     private func updateShellWidth() {
-        model.shellWidth = page.deep ? metrics.deepWidth : metrics.expandedWidth
+        let target = page.deep ? metrics.deepWidth : metrics.expandedWidth
+        guard model.shellWidth != target else { return }
+        if reduced {
+            model.shellWidth = target
+        } else {
+            // The page change itself uses a no-animation transaction so the
+            // content swaps cleanly. Width gets its own explicit animation.
+            withAnimation(IslandMotion.page) { model.shellWidth = target }
+        }
     }
 
     private func focusComposer(after delay: TimeInterval) {
@@ -774,6 +798,7 @@ struct NotchView: View {
     }
 
     private func handleEscape() {
+        model.voiceReplyPinned = false
         if model.confirmation != nil {
             model.dismissConfirmation()
             return
@@ -792,17 +817,6 @@ struct NotchView: View {
             controller.collapse()
         } else {
             back()
-        }
-    }
-
-    private func configureVoice() {
-        voice.onFinal = { text in
-            model.draft = text
-            model.send(spoken: true)
-            go(.chat)
-        }
-        voice.onPartial = { text in
-            model.draft = text
         }
     }
 }

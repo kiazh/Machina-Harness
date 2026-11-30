@@ -19,7 +19,6 @@ struct FocusedControl: Identifiable {
     static var isAuthorized: Bool { AXIsProcessTrusted() }
 
     static func requestPermission() {
-        MakiSystemAccess.markRequested(.accessibility)
         MakiSystemAccess.shared.request(.accessibility)
     }
 

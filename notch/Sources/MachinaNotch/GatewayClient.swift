@@ -249,6 +249,21 @@ struct ResidentHistoryEntry: Decodable {
     let createdAt: String?
     let failed: Bool?
     let turnId: String?
+
+    /// Talk shows conversation turns only. Tool receipts, worker queue notices
+    /// and other operational records belong in Work, not in the main thread.
+    var isConversationTurn: Bool {
+        guard ["user", "assistant"].contains(role) else { return false }
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        guard role == "assistant" else { return true }
+        let lower = text.lowercased()
+        if lower.hasPrefix("queued —") || lower.hasPrefix("queued -") { return false }
+        if lower.hasPrefix("worker queued") || lower.hasPrefix("turn queued") { return false }
+        if lower.contains("[harness queued]") || lower.contains("[tool receipt]") { return false }
+        if lower.contains("worker `") && lower.hasPrefix("queued") { return false }
+        return true
+    }
 }
 
 private struct ResidentHistoryPayload: Decodable {
@@ -268,8 +283,8 @@ struct ResidentPromptResult: Decodable {
 
     func matchesReply(_ entry: ResidentHistoryEntry) -> Bool {
         entry.role == "assistant" &&
-            (correlatedHistory != true || entry.turnId == turnId) &&
-            !entry.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            entry.isConversationTurn &&
+            (correlatedHistory != true || entry.turnId == turnId)
     }
 }
 

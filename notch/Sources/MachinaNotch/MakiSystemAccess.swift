@@ -99,17 +99,16 @@ final class MakiSystemAccess: ObservableObject {
     /// Fire the real TCC prompt the first time, then fall back to the exact
     /// Privacy & Security pane. No API can grant these on the user's behalf.
     func request(_ kind: Kind) {
-        let alreadyAsked = Self.wasRequested(kind)
-        Self.markRequested(kind)
         switch kind {
         case .accessibility:
             if AXIsProcessTrusted() {
                 refresh()
                 return
             }
-            if alreadyAsked {
+            if Self.wasRequested(kind) {
                 openSettings(kind)
             } else {
+                Self.markRequested(kind)
                 let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
             }
@@ -118,16 +117,18 @@ final class MakiSystemAccess: ObservableObject {
                 refresh()
                 return
             }
-            if alreadyAsked {
+            if Self.wasRequested(kind) {
                 openSettings(kind)
-            } else if !CGRequestScreenCaptureAccess() {
-                openSettings(kind)
+            } else {
+                Self.markRequested(kind)
+                if !CGRequestScreenCaptureAccess() { openSettings(kind) }
             }
         case .microphone:
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized:
                 refresh()
             case .notDetermined:
+                Self.markRequested(kind)
                 AVCaptureDevice.requestAccess(for: .audio) { @Sendable _ in
                     Task { @MainActor [weak self] in self?.refresh() }
                 }
@@ -139,6 +140,7 @@ final class MakiSystemAccess: ObservableObject {
             case .authorized:
                 refresh()
             case .notDetermined:
+                Self.markRequested(kind)
                 SFSpeechRecognizer.requestAuthorization { @Sendable _ in
                     Task { @MainActor [weak self] in self?.refresh() }
                 }

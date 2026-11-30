@@ -40,6 +40,8 @@ private final class SpeechAudioFeeder: @unchecked Sendable {
 /// microphone is never open unless the button is held.
 @MainActor
 final class VoiceInput: ObservableObject {
+    static let shared = VoiceInput()
+
     private static weak var activeInput: VoiceInput?
     private let logger = Logger(subsystem: "com.machina.notch", category: "dictation")
     @Published var isRecording = false
@@ -62,9 +64,32 @@ final class VoiceInput: ObservableObject {
     private var finalization: Task<Void, Never>?
     private var recordingDeadline: Task<Void, Never>?
     private var recognitionID = UUID()
+    /// A fast tap can release before the microphone finishes opening. Remember
+    /// it so that press/release still produces one short dictation turn.
+    private var releaseRequested = false
+
+    private init() {}
 
     var isStarting: Bool { startupID != nil }
     var hasDeniedPermission: Bool { deniedPermission != nil }
+    /// The compact hold-to-talk surface stays up after a failed or empty turn
+    /// so its honest message can be read and acted on.
+    var isSurfaceVisible: Bool {
+        isStarting || isRecording || isFinalizing || !error.isEmpty || !transcript.isEmpty
+    }
+
+    func dismissSurface() {
+        cancel()
+        error = ""
+        transcript = ""
+        level = 0
+    }
+
+    func acknowledgeFinal() {
+        transcript = ""
+        error = ""
+        level = 0
+    }
 
     private var deniedPermission: MakiSystemAccess.Kind? {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .denied { return .microphone }
@@ -87,6 +112,7 @@ final class VoiceInput: ObservableObject {
         level = 0
         finalDelivered = false
         finalReceived = false
+        releaseRequested = false
         Task { @MainActor in
             guard startupID == id else { return }
             defer {
@@ -127,7 +153,7 @@ final class VoiceInput: ObservableObject {
     /// Release the microphone immediately and let recognition finish the audio.
     func stop() {
         if isStarting {
-            cancel()
+            releaseRequested = true
             return
         }
         guard isRecording, !isFinalizing else { return }
@@ -151,6 +177,7 @@ final class VoiceInput: ObservableObject {
     /// Abort recognition, discard the transcript, and tear everything down.
     func cancel() {
         startupID = nil
+        releaseRequested = false
         guard isRecording || isFinalizing || engine != nil else {
             transcript = ""
             releaseIfIdle()
@@ -225,6 +252,10 @@ final class VoiceInput: ObservableObject {
                 }
             }
         }
+        if releaseRequested {
+            releaseRequested = false
+            stop()
+        }
     }
 
     private func finish() {
@@ -234,7 +265,11 @@ final class VoiceInput: ObservableObject {
         request?.endAudio()
         task?.finish()
         cleanup()
-        if !text.isEmpty { onFinal?(text) }
+        if text.isEmpty {
+            error = "I didn’t hear any words. Hold the key and try again."
+        } else {
+            onFinal?(text)
+        }
     }
 
     private func keepPartial(_ reason: String) {

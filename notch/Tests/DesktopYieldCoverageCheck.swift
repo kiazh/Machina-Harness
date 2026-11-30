@@ -11,6 +11,7 @@ enum DesktopYieldCoverageCheck {
         metrics.compactWidth = metrics.cameraWidth + metrics.wingWidth * 2
         metrics.compactHeight = metrics.notchHeight
         metrics.expandedWidth = 520
+        metrics.deepWidth = 680
         metrics.expandedHeight = 760
 
         let appKitFrame = CGRect(x: 0, y: 0, width: 1710, height: 1112)
@@ -25,10 +26,62 @@ enum DesktopYieldCoverageCheck {
             "Camera point must flip into AppKit coordinates"
         )
 
-        // The fixed panel canvas is 730 x 838 pt. A worker target near its
-        // left edge looks transparent but still owns the click unless the
-        // panel is ordered out or physically shrunk.
-        let workerTarget = CGPoint(x: 492, y: 112)
+        // Final shape: a partial rectangle that starts at the physical screen
+        // edge, animates 520 -> 680 per tab, and lives in a 680 pt window.
+        precondition(metrics.expandedTop == 0, "The shell must reach y=0, with no menu-bar gap")
+        precondition(metrics.glanceTop == 38, "Compact and glance states must stay at the notch")
+        precondition(metrics.expandedShoulder == 0, "No shoulders may remain")
+        precondition(metrics.expandedWidth == 520, "Shallow tabs must use the narrow rectangle")
+        precondition(metrics.deepWidth == 680, "Deep tabs must animate to the large rectangle")
+        precondition(metrics.panelSize.width == 680, "Panel window must fit the large rectangle")
+        precondition(metrics.panelSize.height == 800, "Panel canvas must end at the screen edge plus bottom padding")
+        let shallow = DesktopYieldCoverage.expandedDesktopRects(metrics: metrics, in: frame)
+        let deep = DesktopYieldCoverage.expandedDesktopRects(metrics: metrics, in: frame, width: metrics.deepWidth)
+        precondition(shallow.count == 1 && deep.count == 1, "Expanded hit test must be one rectangle")
+        precondition(shallow[0].width == 520 && deep[0].width == 680, "Per-tab width animation drifted")
+        precondition(shallow[0].height == 760 && deep[0].height == 760, "Rectangle height drifted")
+        precondition(shallow[0].minY == 0 && deep[0].minY == 0, "Rectangle must cover the top strip")
+
+        // Shape hit testing runs in AppKit coordinates: square top at maxY and
+        // rounded bottom corners at minY. The top strip is inside both widths.
+        precondition(
+            DesktopYieldCoverage.covers(CGPoint(x: 855, y: 1111), metrics: metrics, in: frame),
+            "Shallow top strip must be clickable"
+        )
+        precondition(
+            DesktopYieldCoverage.covers(
+                CGPoint(x: 855, y: 1111), metrics: metrics, in: frame, width: metrics.deepWidth
+            ),
+            "Deep top strip must be clickable"
+        )
+        let rect = DesktopYieldCoverage.expandedRects(
+            metrics: metrics, in: frame, width: metrics.deepWidth
+        )[0]
+        precondition(
+            DropdownGeometry.contains(CGPoint(x: rect.minX, y: rect.maxY - 100), in: rect, bottomRadius: 20),
+            "Top corners must be square and left side straight"
+        )
+        precondition(
+            DropdownGeometry.contains(CGPoint(x: rect.maxX - 0.5, y: rect.maxY - 100), in: rect, bottomRadius: 20),
+            "Right side must be straight"
+        )
+        precondition(
+            DropdownGeometry.contains(CGPoint(x: rect.midX, y: rect.minY + 2), in: rect, bottomRadius: 20),
+            "Bottom edge between the corners must be clickable"
+        )
+        precondition(
+            !DropdownGeometry.contains(CGPoint(x: rect.minX + 1, y: rect.minY + 1), in: rect, bottomRadius: 20),
+            "Bottom-left rounded corner must be excluded from hit testing"
+        )
+        precondition(
+            !DropdownGeometry.contains(CGPoint(x: rect.maxX - 1, y: rect.minY + 1), in: rect, bottomRadius: 20),
+            "Bottom-right rounded corner must be excluded from hit testing"
+        )
+
+        // The fixed panel canvas still owns a transparent band below the shell.
+        // A worker target there must be treated as intercepted unless the panel
+        // is ordered out or physically shrunk.
+        let workerTarget = CGPoint(x: 855, y: 780)
         precondition(
             DesktopYieldCoverage.coversDesktop(workerTarget, metrics: metrics, in: frame),
             "Full panel bounds must be treated as intercepting"
@@ -49,6 +102,6 @@ enum DesktopYieldCoverageCheck {
             "The camera target itself stays inside the compact frame"
         )
 
-        print("Desktop yield coverage and compact delivery frame passed.")
+        print("Final rectangle geometry and desktop yield coverage passed.")
     }
 }

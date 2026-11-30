@@ -169,7 +169,7 @@ struct MakiHomeView: View {
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 17) {
-                MakiAvatar(mood: mood, size: 86, suspended: suspended)
+                MakiMascotButton(mood: mood, size: 86, suspended: suspended)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(hero.label.uppercased())
                         .font(.system(size: 11, weight: .medium))
@@ -778,7 +778,7 @@ struct MakiChatView: View {
                     MakiEmpty.line("Nothing here yet. Say something and I’ll pick it up.")
                         .padding(.vertical, 24)
                 }
-                ForEach(model.messages) { line in
+                ForEach(model.messages.filter { !$0.isSystemNotice }) { line in
                     if line.fromUser {
                         HStack {
                             Spacer(minLength: 48)
@@ -808,15 +808,6 @@ struct MakiChatView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 }
-                if model.busy || model.waitingToSend {
-                    HStack(spacing: 9) {
-                        MakiAvatar(mood: .working, size: 24)
-                        Text(busyLabel)
-                            .font(.system(size: 13))
-                            .foregroundStyle(MakiPalette.muted)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
                 GeometryReader { geometry in
                     Color.clear
                         .preference(
@@ -832,15 +823,5 @@ struct MakiChatView: View {
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.messages.count)
             .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: model.busy)
         }
-    }
-
-    private var busyLabel: String {
-        if model.waitingToSend { return "Waiting for Maki…" }
-        if model.queuedMessageCount > 0 {
-            return model.queuedMessageCount == 1
-                ? "Maki is working… 1 follow-up queued"
-                : "Maki is working… \(model.queuedMessageCount) follow-ups queued"
-        }
-        return "Maki is working…"
     }
 }

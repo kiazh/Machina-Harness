@@ -8,8 +8,11 @@ struct MakiSettingsView: View {
     @AppStorage(ActivityNotices.quietKey) private var quietHours = true
     @AppStorage("maki.screenPreview") private var screenPreview = false
     @AppStorage("maki.reduceMotion") private var reduceMotion = false
+    @AppStorage("maki.voiceShortcut.keyCode") private var shortcutKeyCode = 10
+    @AppStorage("maki.voiceShortcut.modifiers") private var shortcutModifiers = 256
 
     @StateObject private var access = MakiSystemAccess()
+    @StateObject private var shortcut = GlobalVoiceShortcut.shared
 
     @State private var budget: Double = 0
     @State private var tokenBudget: Double = 0
@@ -181,6 +184,41 @@ struct MakiSettingsView: View {
                 .foregroundStyle(MakiPalette.tertiary)
                 .padding(.top, 8)
                 .fixedSize(horizontal: false, vertical: true)
+
+            MakiDivider()
+            heading("Hold to talk")
+            fieldRow(
+                title: "Listening shortcut",
+                detail: "Press and hold to dictate; release to send. The frontmost app stays active."
+            ) {
+                Picker("", selection: Binding(
+                    get: {
+                        VoiceShortcutBinding.presets.firstIndex {
+                            Int($0.keyCode) == shortcutKeyCode && Int($0.modifiers) == shortcutModifiers
+                        } ?? 0
+                    },
+                    set: { index in
+                        let binding = VoiceShortcutBinding.presets[index]
+                        binding.persist()
+                        shortcut.restart()
+                    }
+                )) {
+                    ForEach(Array(VoiceShortcutBinding.presets.indices), id: \.self) { index in
+                        Text(VoiceShortcutBinding.presets[index].label)
+                            .tag(index)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 140)
+            }
+            Text(shortcut.status.summary)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(
+                    shortcut.status.active == nil ? MakiPalette.amberSoft : MakiPalette.muted
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
 
             MakiDivider()
             heading("Attention & privacy")
