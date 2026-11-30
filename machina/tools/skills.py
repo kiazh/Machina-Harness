@@ -122,6 +122,53 @@ def _skill_read_impl(
 @registry.register(
     name="skill_read",
     description="Read skill instructions. query jumps to a relevant heading or passage; offset continues an excerpt; section reads one exact versioned section (revision from a previous section read detects edits). limit defaults to 800, up to 8000 characters. Read relevant workflow steps before using them.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "skill_name": {
+                "type": "string",
+                "description": "Skill name to read, e.g. 'python-patterns'",
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "Character offset into the skill text to start from (default 0)",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8000,
+                "default": 800,
+                "description": "Maximum characters to return (1–8000, default 800)",
+            },
+            "query": {
+                "type": "string",
+                "default": "",
+                "description": (
+                    "Optional keyword; jumps to the first matching heading or passage "
+                    "instead of the offset"
+                ),
+            },
+            "section": {
+                "type": "string",
+                "default": "",
+                "description": (
+                    "Optional section anchor/heading; reads that exact version-bound section. "
+                    "Continuation responses say how to resume with section, revision, and offset"
+                ),
+            },
+            "revision": {
+                "type": "string",
+                "default": "",
+                "description": (
+                    "Optional content revision from a previous section read; a mismatch "
+                    "returns a stale notice instead of different text at the same address"
+                ),
+            },
+        },
+        "required": ["skill_name"],
+    },
 )
 async def skill_read(
     skill_name: str,

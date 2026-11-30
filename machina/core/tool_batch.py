@@ -712,24 +712,20 @@ class ToolBatchExecutor:
         publish_authority(self.agent, run)
 
     async def _authorize_and_execute(self, run: _ToolRun) -> bool:
-        """Bound preflight, then execute under the per-tool deadline."""
-        allowed = False
-        settled_flag = False
+        """Bound preflight, then execute under the per-tool deadline.
 
-        async def preflight() -> None:
-            nonlocal allowed, settled_flag
-            allowed = await self._preflight(run)
-            settled_flag = True
-
-        await await_joined(
-            preflight(),
-            timeout=_PREFLIGHT_TIMEOUT_SECONDS,
-            label="tool_batch.preflight",
-        )
-        if not settled_flag:
+        Preflight stays in this task: the broker publishes execution context,
+        mode, and approval identity through context variables that the tool
+        execution must observe. Moving preflight into a child task silently
+        dropped those context changes.
+        """
+        try:
+            async with asyncio.timeout(_PREFLIGHT_TIMEOUT_SECONDS):
+                allowed = await self._preflight(run)
+        except asyncio.TimeoutError as exc:
             raise TimeoutError(
                 f"tool '{run.tool_name}' preflight timed out after {_PREFLIGHT_TIMEOUT_SECONDS:g}s"
-            )
+            ) from exc
         if not allowed:
             return False
         await self._execute_tool(run)
