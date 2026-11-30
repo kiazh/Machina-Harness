@@ -1086,6 +1086,20 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     # (the same root normalize_request resolved targets against), never the
     # live global setting, which may have changed since the request was built.
     req_root = Path(req.workspace_root).resolve() if req.workspace_root else workspace_root()
+    if (
+        req.agent_id == "maki-life"
+        and req.operation == "file.write"
+        and req.targets
+        and all(
+            _inside_workspace(target, Path.home() / ".machina" / "resident-life")
+            for target in req.targets
+        )
+    ):
+        # The resident's own journal/notes live under the protected .machina
+        # root, so the generic security_settings classifier would otherwise
+        # stop an unattended cycle for approval. The life agent may only write
+        # inside its own workspace; config, grants, and tokens remain blocked.
+        return Decision("allowed", "resident personal workspace write", req)
     if req.mode == "full" and _has_full_grant(grants, req):
         # Full mode is explicit no-approval authority for THIS session:
         # a live full-mode session grant allows everything, including
