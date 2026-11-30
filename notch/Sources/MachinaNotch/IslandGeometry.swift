@@ -28,8 +28,6 @@ struct IslandMetrics: Equatable {
     var expandedWidth: CGFloat = 520
     var deepWidth: CGFloat = 650
     var expandedHeight: CGFloat = 760
-    var screenWidth: CGFloat = 1710
-    var screenHeight: CGFloat = 1112
 
     static let panelPadding: CGFloat = 40
     static let bottomPadding: CGFloat = 40
@@ -48,23 +46,22 @@ struct IslandMetrics: Equatable {
     var expandedTop: CGFloat { hasNotch ? max(0, notchHeight) : 0 }
     /// The notch cap and the shoulder below it are one continuous shell. The
     /// hit region must include both or the top strip keeps a stale hover state.
-    /// A broad, visible shoulder is what makes the sheet belong to the screen.
-    /// A 24 pt flare over a 1710 pt span reads as a square step at the edges.
-    var expandedShoulder: CGFloat { hasNotch ? 64 : 12 }
+    var expandedShoulder: CGFloat { hasNotch ? 24 : 12 }
 
-    var panelHeight: CGFloat {
-        expandedTop + expandedShoulder + expandedHeight + Self.bottomPadding
+    var panelSize: CGSize {
+        CGSize(
+            width: max(deepWidth, max(glanceWidth, alertSize.width)) + Self.panelPadding * 2,
+            height: expandedTop + expandedHeight + Self.bottomPadding
+        )
     }
-
-    var panelSize: CGSize { CGSize(width: screenWidth, height: panelHeight) }
 
     func windowFrame(in screen: NSScreen) -> NSRect {
         let area = screen.frame
         let size = panelSize
         return NSRect(
-            x: area.minX,
+            x: area.midX - size.width / 2,
             y: area.maxY - size.height,
-            width: area.width,
+            width: size.width,
             height: size.height
         )
     }
@@ -89,8 +86,6 @@ struct IslandMetrics: Equatable {
     static func read(from screen: NSScreen) -> IslandMetrics {
         var metrics = IslandMetrics()
         let frame = screen.frame
-        metrics.screenWidth = frame.width
-        metrics.screenHeight = frame.height
         let safeTop = screen.safeAreaInsets.top
 
         if safeTop > 0 {
@@ -136,9 +131,9 @@ struct IslandMetrics: Equatable {
             // hit rect started below `expandedTop`, so the visible seam and
             // camera cap were outside the island's hover/collapse region.
             let height = expandedTop + expandedShoulder + expandedHeight
-            let size = CGSize(width: width ?? screen.frame.width, height: height)
+            let size = CGSize(width: width ?? expandedWidth, height: height)
             return NSRect(
-                x: screen.frame.minX,
+                x: screen.frame.midX - size.width / 2,
                 y: screen.frame.maxY - size.height,
                 width: size.width,
                 height: size.height
@@ -164,6 +159,13 @@ struct IslandMetrics: Equatable {
         )
     }
 
+    /// Real hit rects of the expanded shell: a camera-width cap glued to the
+    /// display, then the full-width body below the shoulder. A single bounding
+    /// rect would make the transparent area beside the cap clickable.
+    func expandedHitRects(in screen: NSScreen, width: CGFloat? = nil) -> [NSRect] {
+        DesktopYieldCoverage.expandedRects(metrics: self, in: screen.frame, width: width)
+    }
+
     /// The physical camera/notch center. This never follows the expression,
     /// the glance width, or the expanded page width.
     func cameraRect(in screen: NSScreen) -> NSRect {
@@ -177,111 +179,6 @@ struct IslandMetrics: Equatable {
 
     /// The legacy banner overlay is not part of this surface.
     func bannerRect(in screen: NSScreen) -> NSRect { .null }
-}
-
-/// Shared analytic geometry for the expanded top sheet. SwiftUI draws it and
-/// AppKit hit-tests the same path, so the transparent flare outside the curve
-/// stays click-through instead of being swallowed by a bounding rectangle.
-struct ExpandedShellGeometry {
-    var topWidth: CGFloat
-    var topHeight: CGFloat
-    var shoulderHeight: CGFloat
-    var bottomRadius: CGFloat = 24
-    var hasNotch: Bool = true
-
-    struct Measures {
-        let leftTop: CGFloat
-        let rightTop: CGFloat
-        let straightY: CGFloat
-        let fullY: CGFloat
-        let radius: CGFloat
-    }
-
-    func measures(in rect: CGRect) -> Measures {
-        let narrow = min(max(1, topWidth), rect.width)
-        let inset = (rect.width - narrow) / 2
-        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
-        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
-        let availableShoulder = max(6, rect.height - straight - radius - 1)
-        let shoulder = min(max(6, shoulderHeight), availableShoulder)
-        return Measures(
-            leftTop: rect.minX + inset,
-            rightTop: rect.maxX - inset,
-            straightY: rect.minY + straight,
-            fullY: rect.minY + straight + shoulder,
-            radius: radius
-        )
-    }
-
-    /// The rect is in AppKit coordinates; `point` must use the same space.
-    func contains(_ point: CGPoint, in rect: CGRect) -> Bool {
-        guard rect.contains(point) else { return false }
-        // Work in the shape's own top-left space, matching SwiftUI's path.
-        let y = rect.maxY - point.y
-        let narrow = min(max(1, topWidth), rect.width)
-        let inset = (rect.width - narrow) / 2
-        let leftTop = rect.minX + inset
-        let rightTop = rect.maxX - inset
-        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
-        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
-        let availableShoulder = max(6, rect.height - straight - radius - 1)
-        let flare = min(max(6, shoulderHeight), availableShoulder)
-        let full = straight + flare
-        let rightRun = rect.maxX - rightTop
-        let leftRun = leftTop - rect.minX
-
-        var left = rect.minX
-        var right = rect.maxX
-        if y <= straight {
-            left = leftTop
-            right = rightTop
-        } else if y < full {
-            left = Self.cubicX(
-                y: y, fromX: leftTop, fromY: straight,
-                c1x: leftTop - leftRun * 0.55, c1y: straight,
-                c2x: rect.minX, c2y: straight + flare * 0.55,
-                toX: rect.minX, toY: full
-            )
-            right = Self.cubicX(
-                y: y, fromX: rightTop, fromY: straight,
-                c1x: rightTop + rightRun * 0.55, c1y: straight,
-                c2x: rect.maxX, c2y: straight + flare * 0.55,
-                toX: rect.maxX, toY: full
-            )
-        }
-
-        // The bottom corners are rounded, not square; keep their wedges open.
-        let cornerStart = rect.height - radius
-        if y > cornerStart {
-            let reach = sqrt(max(0, radius * radius - (y - cornerStart) * (y - cornerStart)))
-            left = max(left, rect.minX + radius - reach)
-            right = min(right, rect.maxX - radius + reach)
-        }
-        return point.x >= left && point.x <= right
-    }
-
-    private static func cubic(
-        _ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ t: CGFloat
-    ) -> CGFloat {
-        let u = 1 - t
-        return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d
-    }
-
-    private static func cubicX(
-        y: CGFloat,
-        fromX: CGFloat, fromY: CGFloat,
-        c1x: CGFloat, c1y: CGFloat,
-        c2x: CGFloat, c2y: CGFloat,
-        toX: CGFloat, toY: CGFloat
-    ) -> CGFloat {
-        var low: CGFloat = 0
-        var high: CGFloat = 1
-        for _ in 0..<28 {
-            let mid = (low + high) / 2
-            if cubic(fromY, c1y, c2y, toY, mid) < y { low = mid } else { high = mid }
-        }
-        return cubic(fromX, c1x, c2x, toX, (low + high) / 2)
-    }
 }
 
 /// Frame-only version of the expanded hit test. It has no `NSScreen` dependency
@@ -312,11 +209,12 @@ enum DesktopYieldCoverage {
         metrics: IslandMetrics,
         in frame: CGRect
     ) -> CGRect {
+        let size = metrics.panelSize
         return CGRect(
-            x: frame.minX,
+            x: frame.midX - size.width / 2,
             y: frame.minY,
-            width: frame.width,
-            height: metrics.panelSize.height
+            width: size.width,
+            height: size.height
         )
     }
 
@@ -327,7 +225,7 @@ enum DesktopYieldCoverage {
         in frame: CGRect,
         width: CGFloat? = nil
     ) -> [CGRect] {
-        let shellWidth = width ?? frame.width
+        let shellWidth = width ?? metrics.expandedWidth
         var rects: [CGRect] = []
         if metrics.expandedTop > 0 {
             rects.append(
@@ -341,7 +239,7 @@ enum DesktopYieldCoverage {
         }
         rects.append(
             CGRect(
-                x: frame.minX,
+                x: frame.midX - shellWidth / 2,
                 y: frame.minY + metrics.expandedTop,
                 width: shellWidth,
                 height: metrics.expandedShoulder + metrics.expandedHeight
@@ -380,7 +278,7 @@ enum DesktopYieldCoverage {
         in frame: CGRect,
         width: CGFloat? = nil
     ) -> [CGRect] {
-        let shellWidth = width ?? frame.width
+        let shellWidth = width ?? metrics.expandedWidth
         var rects: [CGRect] = []
         if metrics.expandedTop > 0 {
             rects.append(
@@ -395,7 +293,7 @@ enum DesktopYieldCoverage {
         let bodyHeight = metrics.expandedShoulder + metrics.expandedHeight
         rects.append(
             CGRect(
-                x: frame.minX,
+                x: frame.midX - shellWidth / 2,
                 y: frame.maxY - metrics.expandedTop - bodyHeight,
                 width: shellWidth,
                 height: bodyHeight

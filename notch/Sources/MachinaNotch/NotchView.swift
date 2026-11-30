@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 import SwiftUI
 
@@ -37,8 +36,7 @@ struct NotchView: View {
     private var metrics: IslandMetrics { model.metrics }
     private var mood: MakiMood { model.makiMood }
     private var suspended: Bool { model.status?.profile.paused == true }
-    /// The drawn page width. The black sheet itself is the whole display.
-    private var contentWidth: CGFloat { page.deep ? metrics.deepWidth : metrics.expandedWidth }
+    private var shellWidth: CGFloat { page.deep ? metrics.deepWidth : metrics.expandedWidth }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -50,12 +48,8 @@ struct NotchView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // AppKit owns hover and Escape; there is deliberately no SwiftUI
-        // .onHover or .onExitCommand here because the composer field editor
-        // consumes plain Escape before SwiftUI can receive it.
-        .onReceive(NotificationCenter.default.publisher(for: .makiEscapePressed)) { _ in
-            handleEscape()
-        }
+        // AppKit owns hover; there is deliberately no SwiftUI .onHover here.
+        .onExitCommand(perform: handleEscape)
         .onAppear {
             configureVoice()
             updateShellWidth()
@@ -168,8 +162,15 @@ struct NotchView: View {
         let topInset = metrics.expandedTop + shoulder
         let topWidth = metrics.hasNotch
             ? metrics.cameraWidth
-            : min(180, contentWidth * 0.44)
+            : min(180, shellWidth * 0.44)
         let shape = MakiExpandedShellShape(
+            topWidth: topWidth,
+            topHeight: metrics.expandedTop,
+            shoulderHeight: shoulder,
+            bottomRadius: bottom,
+            hasNotch: metrics.hasNotch
+        )
+        let edge = MakiExpandedShellEdge(
             topWidth: topWidth,
             topHeight: metrics.expandedTop,
             shoulderHeight: shoulder,
@@ -187,11 +188,12 @@ struct NotchView: View {
                 viewport
                 composer
             }
-            .frame(width: contentWidth, height: metrics.expandedHeight, alignment: .top)
+            .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
         }
-        .frame(width: metrics.screenWidth, height: topInset + metrics.expandedHeight)
+        .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
         .background(shape.fill(Color.black))
         .clipShape(shape)
+        .overlay(edge.stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
         .simultaneousGesture(TapGesture().onEnded { controller.activate() })
         .animation(reduced ? nil : IslandMotion.slow, value: page.deep)
 
@@ -215,7 +217,7 @@ struct NotchView: View {
                         )
                 }
             }
-            .frame(width: metrics.screenWidth, height: topInset + metrics.expandedHeight)
+            .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
 
             Color.clear
                 .frame(
@@ -730,8 +732,7 @@ struct NotchView: View {
     }
 
     private func updateShellWidth() {
-        // AppKit hit tests the physical window/shell width, not the page width.
-        model.shellWidth = metrics.screenWidth
+        model.shellWidth = page.deep ? metrics.deepWidth : metrics.expandedWidth
     }
 
     private func focusComposer(after delay: TimeInterval) {

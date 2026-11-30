@@ -301,6 +301,42 @@ struct MakiExpandedShellShape: Shape {
     }
 }
 
+/// Only the lower sides and bottom are stroked. Nothing is drawn across the
+/// camera, the top edge, or the shoulders.
+struct MakiExpandedShellEdge: Shape {
+    var topWidth: CGFloat
+    var topHeight: CGFloat
+    var shoulderHeight: CGFloat
+    var bottomRadius: CGFloat = 24
+    var hasNotch: Bool = true
+
+    func path(in rect: CGRect) -> Path {
+        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
+        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
+        let shoulder = min(
+            max(6, shoulderHeight),
+            max(6, rect.height - straight - radius - 1)
+        )
+        let fullY = rect.minY + straight + shoulder
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: fullY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
+        p.addArc(
+            center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
+            radius: radius,
+            startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
+            radius: radius,
+            startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: fullY))
+        return p
+    }
+}
+
 // MARK: - Face canvas
 
 /// One matte porcelain sphere: analytic radial lighting, a soft contact
