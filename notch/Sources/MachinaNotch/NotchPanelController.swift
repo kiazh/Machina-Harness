@@ -7,6 +7,9 @@ import SwiftUI
 extension Notification.Name {
     /// Coalesced pointer updates replace a 70 ms polling loop in the eyes.
     static let makiPointerDidMove = Notification.Name("com.machina.notch.pointerDidMove")
+    /// Plain Escape is handled by AppKit because the composer's field editor
+    /// consumes the key before SwiftUI's `.onExitCommand` can see it.
+    static let makiEscapePressed = Notification.Name("com.machina.notch.escapePressed")
 }
 
 private final class NotchPanel: NSPanel {
@@ -460,9 +463,28 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         inset: CGFloat = 0
     ) -> Bool {
         if expanded {
-            return metrics.expandedHitRects(in: screen, width: width).contains { rect in
-                rect.insetBy(dx: -inset, dy: -inset).contains(point)
-            }
+            // Hit-test the drawn silhouette. A bounding rect would make the
+            // transparent wedges beside the shoulder intercept desktop clicks.
+            let shellHeight = metrics.expandedTop + metrics.expandedShoulder + metrics.expandedHeight
+            let shellRect = NSRect(
+                x: screen.frame.minX,
+                y: screen.frame.maxY - shellHeight,
+                width: width ?? screen.frame.width,
+                height: shellHeight
+            )
+            let geometry = ExpandedShellGeometry(
+                topWidth: metrics.cameraWidth,
+                topHeight: metrics.expandedTop,
+                shoulderHeight: metrics.expandedShoulder,
+                bottomRadius: 24,
+                hasNotch: metrics.hasNotch
+            )
+            if geometry.contains(point, in: shellRect) { return true }
+            // Preserve the small hover grace band without opening the wedges.
+            return inset > 0 && geometry.contains(
+                point,
+                in: shellRect.insetBy(dx: -inset, dy: -inset)
+            )
         }
         return metrics.islandRect(in: screen, expanded: false, glance: glance)
             .insetBy(dx: -inset, dy: -inset)
@@ -513,6 +535,21 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             return event
         }) {
             monitors.append(localUp)
+        }
+
+        // Plain Escape must work while the composer's field editor has focus;
+        // `.onExitCommand` never sees that key. Command-Escape remains the
+        // reply-cancel shortcut and is passed through untouched.
+        if let key = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] event in
+            guard event.keyCode == 53,
+                  event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
+            DispatchQueue.main.async {
+                guard let self, !self.menuOpen else { return }
+                NotificationCenter.default.post(name: .makiEscapePressed, object: nil)
+            }
+            return nil
+        }) {
+            monitors.append(key)
         }
     }
 
