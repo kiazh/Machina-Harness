@@ -150,6 +150,7 @@ async def test_only_one_notch_can_claim_the_live_worker_action(worker_session):
     assert await desktop.claim(changed_owner) is None
 
 
+@pytest.mark.macos_only
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires the macOS worker policy")
 @pytest.mark.asyncio
 async def test_reviewed_worker_tool_round_trips_through_local_rpc(worker_session, monkeypatch):

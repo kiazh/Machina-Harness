@@ -186,7 +186,7 @@ jobs:
           PY
           export MACHINA_TEST_DATABASE_URL="postgresql://postgres:postgres@localhost:5432/$DB_NAME"
           export MACHINA_HISTORY_SQL_TEST=1
-          python -m pytest tests -m db -q -p no:cacheprovider --timeout=120 2>&1 | tee /tmp/db-tests.txt
+          python -m pytest tests -m "db and not macos_only" -q -p no:cacheprovider --timeout=120 2>&1 | tee /tmp/db-tests.txt
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             exit "$status"

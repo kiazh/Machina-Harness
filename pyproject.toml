@@ -336,6 +336,7 @@ known-third-party = ["tests"]
 testpaths = ["tests"]
 markers = [
     "db: requires the disposable local PostgreSQL acceptance harness",
+    "macos_only: requires the native macOS worker policy or Swift toolchain",
     "ui_integration: needs a live gateway",
     "workflow_trial: LangGraph workflow trial",
 ]
