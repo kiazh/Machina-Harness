@@ -358,7 +358,10 @@ final class NotchModel: ObservableObject {
     }
 
     var canClearChat: Bool {
-        connection == "live" && !messages.isEmpty && !busy && !clearingChat
+        // The gateway is the authority on a live turn. Keeping the local gate
+        // open avoids a stale busy flag disabling the control after an
+        // externally-started turn.
+        connection == "live" && !messages.isEmpty && !clearingChat
     }
 
     /// Ask first, in the notch surface, then remove only the transcript. This

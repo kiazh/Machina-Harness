@@ -58,16 +58,23 @@ enum MakiType {
 /// blue-grey, strings/comments stay quiet grey, and line numbers recede.
 struct MakiCodeText: View {
     let code: String
+    @State private var rendered: AttributedString?
 
     var body: some View {
-        Text(attributed)
+        Text(rendered ?? AttributedString(code))
             .font(.system(size: 12, design: .monospaced))
             .lineSpacing(2)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear {
+                if rendered == nil { rendered = buildAttributed() }
+            }
+            .onChange(of: code) { _, _ in
+                rendered = buildAttributed()
+            }
     }
 
-    private var attributed: AttributedString {
+    private func buildAttributed() -> AttributedString {
         var out = AttributedString()
         let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
         let width = String(max(1, lines.count)).count
@@ -1033,7 +1040,7 @@ struct MakiLandscapeArt: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 10, paused: reduced || !animated)) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / 6, paused: reduced || !animated)) { timeline in
             Canvas { context, size in
                 draw(
                     context: context,
@@ -1056,11 +1063,13 @@ struct MakiLandscapeArt: View {
         let rows = max(1, Int(size.height / rowHeight))
         let chars = Array(" .,:;+=*#%@")
         let drift = time * 0.012
+        var grid = Array(
+            repeating: Array(repeating: Character(" "), count: columns),
+            count: rows
+        )
 
         for row in 0..<rows {
             let v = Double(row) / Double(rows)
-            var line = Array(repeating: Character(" "), count: columns)
-            var hasMountain = false
             for column in 0..<columns {
                 let u = Double(column) / Double(columns)
                 let noise = abs(sin(Double(column) * 17.87 + Double(row) * 3.17)
@@ -1086,24 +1095,13 @@ struct MakiLandscapeArt: View {
                 }
                 if value > 0 {
                     let index = max(0, min(chars.count - 1, Int(value * Double(chars.count))))
-                    line[column] = chars[index]
-                    hasMountain = true
+                    grid[row][column] = chars[index]
                 }
             }
-            guard hasMountain else { continue }
-            let depth = v > 0.78 ? 1.0 : v > 0.60 ? 0.72 : 0.48
-            let text = Text(String(line))
-                .font(.system(size: characterSize, design: .monospaced))
-                .foregroundColor(MakiPalette.text.opacity(0.20 + 0.58 * depth))
-            context.draw(
-                text,
-                at: CGPoint(x: 0, y: Double(row) * Double(rowHeight) + Double(rowHeight) / 2),
-                anchor: .leading
-            )
         }
 
         // Sparse deterministic snow, slower than the ridges.
-        let flakes = animated ? (reduced ? 18 : 24) : 0
+        let flakes = animated ? (reduced ? 14 : 18) : 0
         for flake in 0..<flakes {
             let seed = Double(flake) * 12.9898
             let xSeed = fract(sin(seed) * 43_758.5453)
@@ -1112,11 +1110,18 @@ struct MakiLandscapeArt: View {
             let rawX = xSeed * Double(size.width) + time * 2.2 * (0.4 + xSeed)
             let x = rawX.truncatingRemainder(dividingBy: max(1, Double(size.width)))
             let y = (ySeed + time * speed).truncatingRemainder(dividingBy: 1) * Double(size.height)
-            let text = Text(flake % 3 == 0 ? "*" : ".")
-                .font(.system(size: characterSize - 1, design: .monospaced))
-                .foregroundColor(MakiPalette.text.opacity(0.30 + 0.25 * xSeed))
-            context.draw(text, at: CGPoint(x: x, y: y))
+            let column = min(columns - 1, max(0, Int(x / Double(columnWidth))))
+            let row = min(rows - 1, max(0, Int(y / Double(rowHeight))))
+            if grid[row][column] == " " {
+                grid[row][column] = flake % 3 == 0 ? "*" : "."
+            }
         }
+
+        let picture = grid.map { String($0) }.joined(separator: "\n")
+        let text = Text(picture)
+            .font(.system(size: characterSize, design: .monospaced))
+            .foregroundColor(MakiPalette.text.opacity(0.62))
+        context.draw(text, at: .zero, anchor: .topLeading)
     }
 
     private func fract(_ value: Double) -> Double {

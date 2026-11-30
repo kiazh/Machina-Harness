@@ -15,6 +15,8 @@ export interface SessionInfo {
 	isFork?: boolean;
 	/** External harness backing this child chat (two-way harness session). */
 	harnessPlatform?: string;
+	/** Maki's resident profile session; hidden from the Harness list by default. */
+	isResident?: boolean;
 }
 
 export interface InitializeResult {
