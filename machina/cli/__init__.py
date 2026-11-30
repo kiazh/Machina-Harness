@@ -87,6 +87,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "config_show": ("machina.cli.maintenance", "config_show"),
     "doctor": ("machina.cli.maintenance", "doctor"),
     "init": ("machina.cli.maintenance", "init"),
+    "maintenance_app": ("machina.cli.maintenance", "maintenance_app"),
     "serve": ("machina.cli.maintenance", "serve"),
     "set_mode": ("machina.cli.maintenance", "set_mode"),
     "setup": ("machina.cli.maintenance", "setup"),

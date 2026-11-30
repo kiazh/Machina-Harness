@@ -56,7 +56,12 @@ def _validate_url(url: str) -> str:
         raise ToolError("browser_verify only accepts http:// or https:// URLs")
     host = (parsed.hostname or "").strip().lower()
     if host not in _LOOPBACK_HOSTS:
-        raise ToolError("browser_verify is loopback-only (localhost or 127.0.0.1)")
+        raise ToolError(
+            "browser_verify is loopback-only (localhost or 127.0.0.1). "
+            "For a public page, use an offered browser path instead: web_browse, opencli "
+            "browser commands, a local Maki worker's resident_desktop_run with navigate + "
+            "read, or a bounded headless-browser/HTTP step through terminal. MCP is optional."
+        )
     if parsed.username or parsed.password:
         raise ToolError("credentials in browser_verify URLs are not allowed")
     return raw

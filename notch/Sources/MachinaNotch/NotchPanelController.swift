@@ -89,6 +89,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var suppressHover = false
     private var previousApp: NSRunningApplication?
     private var lastInsideIsland: Bool?
+    private var lastPointerPoint: NSPoint?
     private var lastBlockedReason = ""
     private var cameraClickConsumed = false
     private var lastCameraEventTimestamp: TimeInterval = 0
@@ -310,10 +311,16 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
 
     private func updatePanelFrame(compact: Bool = false) {
         guard let screen else { return }
-        let target = compact ? metrics.deliveryFrame(in: screen) : metrics.windowFrame(in: screen)
+        // Expanded always owns the full canvas. A desktop delivery may ask for
+        // the smaller physical window, but that request must never win against
+        // a live expand intent.
+        let useCompact = ShellFramePolicy.useCompactFrame(
+            requestedCompact: compact, expanded: desiredExpanded
+        )
+        let target = useCompact ? metrics.deliveryFrame(in: screen) : metrics.windowFrame(in: screen)
         if panel.frame.equalTo(target) { return }
         // The panel is one fixed canvas for every island state. Only layout
-        // changes (screen/scale) move it; expand/collapse never resizes it.
+        // changes (screen/scale) or a delivery yield move it.
         panel.setFrame(target, display: true)
     }
 
@@ -700,15 +707,23 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         guard let screen else { return }
 
         let point = NSEvent.mouseLocation
-        NotificationCenter.default.post(
-            name: .makiPointerDidMove,
-            object: nil,
-            userInfo: ["point": NSValue(point: point)]
-        )
+        if lastPointerPoint != point {
+            lastPointerPoint = point
+            NotificationCenter.default.post(
+                name: .makiPointerDidMove,
+                object: nil,
+                userInfo: ["point": NSValue(point: point)]
+            )
+        }
         let expanded = desiredExpanded
         let glance = !expanded && model.glanceVisible
+        // The listening/dictation surface is a separate compact state. It uses
+        // the same glance-sized shell, so its X and Settings buttons must join
+        // the hit region even when the glance card itself is not visible.
+        let voiceSurface = !expanded && VoiceInput.shared.isSurfaceVisible
+        let wideCompact = glance || voiceSurface
         let insideIsland = islandContains(
-            point, screen: screen, expanded: expanded, glance: glance,
+            point, screen: screen, expanded: expanded, glance: wideCompact,
             width: expanded ? model.shellWidth : nil, inset: 2
         )
         let banner = (!expanded && model.banner != nil)
@@ -719,7 +734,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
 
         if insideIsland != lastInsideIsland {
             lastInsideIsland = insideIsland
-            debugLog("pointer insideIsland=\(insideIsland) insideBanner=\(insideBanner) expanded=\(expanded) glance=\(glance) visible=\(model.glanceVisible) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow)")
+            debugLog("pointer insideIsland=\(insideIsland) insideBanner=\(insideBanner) expanded=\(expanded) glance=\(glance) voice=\(voiceSurface) visible=\(model.glanceVisible) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow)")
         }
 
         panel.ignoresMouseEvents = !inside
@@ -731,6 +746,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             } else if !insideBanner {
                 scheduleCollapse()
             }
+        } else if voiceSurface {
+            // The surface owns the whole compact shell. Never arm the glance
+            // timer underneath it; after dismissal the operator is back to a
+            // plain camera strip, not a surprise card.
+            cancelGlanceHide()
         } else if glance {
             if insideIsland {
                 cancelGlanceHide()
@@ -793,6 +813,13 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             // Glance actions are real SwiftUI buttons. Let the click land.
             return
         }
+
+        if VoiceInput.shared.isSurfaceVisible {
+            // Dictation controls are real SwiftUI buttons too. The hit region
+            // above already made the compact shell accept this first click;
+            // never swallow it for activation.
+            return
+        }
     }
 
     // MARK: - Focus handoff
@@ -846,10 +873,15 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         glanceWork = nil
 
         defer {
-            if restoreExpanded {
-                // Non-activating restore: the target app keeps focus.
+            // A delivery can overlap a real expand (for example the operator
+            // clicks the camera while a sequence runs). The current intent, not
+            // the value captured before the body, owns the final frame.
+            let stillExpanded = desiredExpanded || model.expanded
+            if restoreExpanded || stillExpanded {
+                if !desiredExpanded {
+                    setExpanded(true, activate: false, restoreFocus: false)
+                }
                 updatePanelFrame(compact: false)
-                setExpanded(true, activate: false, restoreFocus: false)
             } else {
                 // The normal fixed canvas would still cover the step target, so
                 // keep the smaller physical window and the compact shell.
@@ -857,6 +889,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             }
             panel.orderFrontRegardless()
             scheduleHoverEvaluation()
+            scheduleShellConvergence(reduced: true)
         }
 
         await body()
@@ -955,7 +988,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private func observeModel() {
         model.$expanded
             .removeDuplicates()
-            .sink { [weak self] _ in self?.scheduleHoverEvaluation() }
+            .sink { [weak self] expanded in
+                guard let self else { return }
+                if expanded { self.updatePanelFrame(compact: false) }
+                self.scheduleHoverEvaluation()
+            }
             .store(in: &cancellables)
 
         model.$banner
@@ -979,6 +1016,13 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         ]
         Publishers.MergeMany(signals)
             .sink { [weak self] _ in self?.updateStatusItem() }
+            .store(in: &cancellables)
+
+        // The dictation surface appears under a pointer that may not move
+        // again. Re-evaluate when its visibility can change so the compact
+        // shell starts accepting the X/Settings click immediately.
+        VoiceInput.shared.surfaceChanges
+            .sink { [weak self] _ in self?.scheduleHoverEvaluation() }
             .store(in: &cancellables)
     }
 

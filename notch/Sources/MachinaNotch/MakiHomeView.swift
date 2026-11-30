@@ -169,24 +169,22 @@ struct MakiHomeView: View {
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 17) {
-                MakiMascotButton(mood: mood, size: 86, suspended: suspended)
+                MakiMascotButton(mood: mood, size: 92, suspended: suspended)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(hero.label.uppercased())
-                        .font(.system(size: 11, weight: .medium))
-                        .tracking(1.0)
-                        .foregroundStyle(Color(hex: 0xB1B1B1))
-                        .padding(.bottom, 5)
                     Text(hero.heading)
-                        .font(.system(size: 29, weight: .semibold))
-                        .tracking(-1.2)
+                        .font(MakiType.display)
+                        .tracking(-0.8)
                         .foregroundStyle(MakiPalette.text)
-                        .lineLimit(2)
-                    Text(hero.subtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: 0xBDBDBD))
-                        .padding(.top, 5)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(hero.subtitle)
+                        .font(MakiType.bodySecondary)
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineSpacing(2)
+                        .padding(.top, 6)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 430, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
@@ -211,7 +209,7 @@ struct MakiHomeView: View {
 
             MakiAsciiWave(
                 mood: mood,
-                height: 48,
+                height: 58,
                 level: 0,
                 suspended: suspended
             )
@@ -239,7 +237,6 @@ struct MakiHomeView: View {
                 action: actions.stopListening
             )
         } else if mood == .resting {
-            restingNotice
             if let approval { approvalNotice(approval) }
         } else if mood == .waiting, let approval {
             approvalNotice(approval)
@@ -275,9 +272,9 @@ struct MakiHomeView: View {
                 Button {
                     actions.go(.work)
                 } label: {
-                    Text("\(model.activeWorkCount) active · See all")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: 0xE0E0E0))
+                    Text("See all work")
+                        .font(MakiType.label)
+                        .foregroundStyle(MakiPalette.muted)
                 }
                 .buttonStyle(.plain)
             }
@@ -416,15 +413,9 @@ struct MakiHomeView: View {
                     }
                     Text(discovery.note)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: 0xBDBDBD))
+                        .foregroundStyle(Color(hex: 0xC8C8C8))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    HStack {
-                        Spacer(minLength: 0)
-                        Text("His world ↗")
-                            .font(.system(size: 11))
-                            .foregroundStyle(hovering ? MakiPalette.text : Color(hex: 0xC8C8C8))
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 11)
@@ -499,15 +490,6 @@ struct MakiHomeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 12)
-    }
-
-    private var restingNotice: some View {
-        Text("Nothing urgent right now.")
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(MakiPalette.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
     }
 
     private func quietBlock(
@@ -693,10 +675,6 @@ struct MakiHomeView: View {
                 VStack(spacing: 0) {
                     MakiLandscapeArt(height: 96)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("From my world".uppercased())
-                            .font(.system(size: 11, weight: .medium))
-                            .tracking(1.0)
-                            .foregroundStyle(Color(hex: 0xB1B1B1))
                         Text(project.title)
                             .font(.system(size: 18, weight: .semibold))
                             .tracking(-0.3)
@@ -762,13 +740,31 @@ struct MakiHomeView: View {
 struct MakiChatView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
+    var measureBottom = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MakiPageTitle(
-                title: "Conversation",
-                detail: "A conversation that continues over time."
-            )
+            HStack(alignment: .top, spacing: 12) {
+                MakiPageTitle(
+                    title: "Talk",
+                    detail: "What you and Maki said, kept on this Mac."
+                )
+                Spacer(minLength: 8)
+                Button {
+                    model.requestClearChat()
+                } label: {
+                    Text(model.clearingChat ? "Clearing…" : "Clear chat")
+                        .font(MakiType.label)
+                        .frame(minWidth: 68, minHeight: 30, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(MakiButtonStyle(kind: .flat))
+                .disabled(!model.canClearChat)
+                .opacity(model.canClearChat ? 1 : 0.45)
+                .padding(.top, 2)
+                .help("Clear the Talk transcript only")
+                .accessibilityLabel("Clear chat transcript")
+            }
             VStack(alignment: .leading, spacing: 15) {
                 if let question = model.status?.questions?.first {
                     MakiQuestionCard(model: model, question: question)
@@ -808,16 +804,21 @@ struct MakiChatView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 }
-                GeometryReader { geometry in
-                    Color.clear
-                        .preference(
-                            key: MakiChatBottomOffsetKey.self,
-                            value: geometry.frame(in: .named("maki-viewport")).maxY
-                        )
+                Color.clear
+                    .frame(height: 1)
+                    .id("maki-chat-bottom")
+                    .accessibilityHidden(true)
+                if measureBottom {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .preference(
+                                key: MakiChatBottomOffsetKey.self,
+                                value: geometry.frame(in: .named("maki-viewport")).maxY
+                            )
+                    }
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
                 }
-                .frame(height: 1)
-                .id("maki-chat-bottom")
-                .accessibilityHidden(true)
             }
             .padding(.bottom, 18)
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.messages.count)

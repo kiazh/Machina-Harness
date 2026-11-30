@@ -65,6 +65,9 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "web_extract": 45.0,
     "web_research": 120.0,
     "web_crawl": 120.0,
+    # One public page load + settle + text read. The tool itself is bounded
+    # at 45 s goto + 8 s settle; leave room for browser start/teardown.
+    "web_browse": 90.0,
     "browser_verify": 140.0,
     "web_verify": 140.0,
     # OpenCLI owns its per-call timeout (1..180s); leave a little room for

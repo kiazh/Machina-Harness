@@ -18,9 +18,9 @@ enum MakiPalette {
     static let surface = Color(hex: 0x151515)
     static let line = Color(hex: 0x303030)
     static let text = Color(hex: 0xF1F1EF)
-    static let muted = Color(hex: 0xAAAAAA)
-    static let dim = Color(hex: 0x929292)
-    static let tertiary = Color(hex: 0x6F6F6F)
+    static let muted = Color(hex: 0xB4B4B4)
+    static let dim = Color(hex: 0x9A9A9A)
+    static let tertiary = Color(hex: 0x858585)
     static let accent = Color(hex: 0xE6E6E4)
     static let raised = Color(hex: 0x101010)
     static let field = Color(hex: 0x181818)
@@ -29,6 +29,175 @@ enum MakiPalette {
     static let amber = Color(hex: 0xE0A46A)
     static let amberSoft = Color(hex: 0xF0C9A4)
     static let amberDim = Color(hex: 0x775C46)
+
+    // Calm code palette: one soft blue-grey accent, quiet strings/comments,
+    // low-contrast line numbers. No success/warning rainbow.
+    static let codeAccent = Color(hex: 0x9DB4C8)
+    static let codeQuiet = Color(hex: 0x8F8F8F)
+    static let codeNumber = Color(hex: 0xB8B8B8)
+    static let codeLine = Color(hex: 0x5E5E5E)
+}
+
+/// One type scale for every notch page. Display is reserved for the home
+/// headline; page titles, body, labels and code stay on the same ramp.
+enum MakiType {
+    static let display = Font.system(size: 29, weight: .semibold)
+    static let title = Font.system(size: 22, weight: .semibold)
+    static let heading = Font.system(size: 15, weight: .semibold)
+    static let body = Font.system(size: 14)
+    static let bodySecondary = Font.system(size: 13)
+    static let label = Font.system(size: 12, weight: .medium)
+    static let caption = Font.system(size: 11)
+    static let code = Font.system(size: 11, design: .monospaced)
+}
+
+/// Nested surfaces use the same radius language: an inner surface is the outer
+/// radius minus the padding that separates it from the parent edge.
+/// Read-only code rendering for artifacts. Monospace stays reserved for code;
+/// identifiers and punctuation are near-white, keywords/types share one muted
+/// blue-grey, strings/comments stay quiet grey, and line numbers recede.
+struct MakiCodeText: View {
+    let code: String
+
+    var body: some View {
+        Text(attributed)
+            .font(.system(size: 12, design: .monospaced))
+            .lineSpacing(2)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var attributed: AttributedString {
+        var out = AttributedString()
+        let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
+        let width = String(max(1, lines.count)).count
+        var inBlockComment = false
+        for (index, line) in lines.enumerated() {
+            var gutter = AttributedString(
+                String(format: "%*d  ", width, index + 1)
+            )
+            gutter.foregroundColor = MakiPalette.codeLine
+            out += gutter
+            out += highlight(String(line), inBlockComment: &inBlockComment)
+            if index < lines.count - 1 {
+                out += AttributedString("\n")
+            }
+        }
+        return out
+    }
+
+    private func highlight(_ line: String, inBlockComment: inout Bool) -> AttributedString {
+        let chars = Array(line)
+        var out = AttributedString()
+        var index = 0
+        let trimmed = line.drop { $0 == " " || $0 == "\t" }
+
+        func append(_ text: String, _ color: Color) {
+            guard !text.isEmpty else { return }
+            var run = AttributedString(text)
+            run.foregroundColor = color
+            out += run
+        }
+
+        while index < chars.count {
+            if inBlockComment {
+                let rest = String(chars[index...])
+                if let end = rest.range(of: "*/") {
+                    let stop = rest.distance(from: rest.startIndex, to: end.upperBound)
+                    append(String(rest.prefix(stop)), MakiPalette.codeQuiet)
+                    index += stop
+                    inBlockComment = false
+                } else {
+                    append(rest, MakiPalette.codeQuiet)
+                    index = chars.count
+                }
+                continue
+            }
+            let character = chars[index]
+            let next = index + 1 < chars.count ? chars[index + 1] : nil
+            if character == "/", next == "/" {
+                append(String(chars[index...]), MakiPalette.codeQuiet)
+                break
+            }
+            if character == "/", next == "*" {
+                inBlockComment = true
+                continue
+            }
+            if character == "#", trimmed.first == "#", index == line.distance(from: line.startIndex, to: trimmed.startIndex) {
+                append(String(chars[index...]), MakiPalette.codeQuiet)
+                break
+            }
+            if character == "\"" || character == "'" || character == "`" {
+                var end = index + 1
+                var escaped = false
+                while end < chars.count {
+                    let value = chars[end]
+                    if escaped {
+                        escaped = false
+                    } else if value == "\\" {
+                        escaped = true
+                    } else if value == character {
+                        end += 1
+                        break
+                    }
+                    end += 1
+                }
+                append(String(chars[index..<end]), MakiPalette.codeQuiet)
+                index = end
+                continue
+            }
+            if character.isNumber {
+                var end = index + 1
+                while end < chars.count, chars[end].isNumber || chars[end] == "." || chars[end] == "_" {
+                    end += 1
+                }
+                append(String(chars[index..<end]), MakiPalette.codeNumber)
+                index = end
+                continue
+            }
+            if character.isLetter || character == "_" {
+                var end = index + 1
+                while end < chars.count, chars[end].isLetter || chars[end].isNumber || chars[end] == "_" {
+                    end += 1
+                }
+                let word = String(chars[index..<end])
+                append(word, Self.keywords.contains(word) || Self.types.contains(word)
+                    ? MakiPalette.codeAccent : MakiPalette.text)
+                index = end
+                continue
+            }
+            append(String(character), MakiPalette.text)
+            index += 1
+        }
+        return out
+    }
+
+    private static let keywords: Set<String> = [
+        "const", "let", "var", "function", "return", "if", "else", "for", "while",
+        "class", "new", "import", "from", "export", "default", "async", "await",
+        "try", "catch", "finally", "throw", "typeof", "instanceof", "in", "of",
+        "this", "null", "undefined", "true", "false", "def", "lambda", "yield",
+        "with", "as", "pass", "break", "continue", "and", "or", "not", "is",
+        "None", "True", "False", "self", "interface", "type", "enum", "struct",
+        "protocol", "extension", "public", "private", "static", "final", "override",
+        "guard", "switch", "case", "do", "defer", "where", "throws", "throw",
+    ]
+
+    private static let types: Set<String> = [
+        "String", "Int", "Double", "Float", "Bool", "Array", "Object", "Promise",
+        "Map", "Set", "Number", "void", "any", "unknown", "never", "Date", "Error",
+        "Result", "URL", "Data", "UUID", "View", "Text", "Color", "CGFloat",
+    ]
+}
+
+enum MakiRadius {
+    static let card: CGFloat = 12
+    static let control: CGFloat = 9
+    static let pill: CGFloat = 999
+
+    static func inner(outer: CGFloat, padding: CGFloat) -> CGFloat {
+        max(4, outer - padding)
+    }
 }
 
 extension Color {
@@ -730,6 +899,9 @@ struct MakiAsciiWave: View {
     var height: CGFloat = 48
     var level: Double = 0
     var suspended = false
+    /// 1 = full dither resolution. Larger surfaces use less so the same
+    /// travelling phase stays cheap while visible.
+    var detail: Double = 1
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
@@ -770,7 +942,8 @@ struct MakiAsciiWave: View {
         }
 
         let fontSize = min(8.5, max(6, height / 6))
-        let columnStep = fontSize * 0.62
+        let scale = max(0.5, min(1, detail))
+        let columnStep = fontSize * 0.62 / scale
         let rows = max(3, Int(height / fontSize))
         for row in 0..<rows {
             let y = fontSize * 0.5 + CGFloat(row) * fontSize
@@ -850,43 +1023,104 @@ struct MakiDotAge: View {
 
 struct MakiLandscapeArt: View {
     var height: CGFloat = 123
+    var animated = false
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+
+    private var reduced: Bool {
+        systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
+    }
 
     var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(MakiPalette.raised))
-            let characterSize: CGFloat = 8.7
-            let columnWidth = characterSize * 0.61
-            let rowHeight = characterSize * 1.23
-            let columns = max(1, Int(size.width / columnWidth))
-            let rows = max(1, Int(size.height / rowHeight))
-            let chars = Array(" .,:;+=*#%@")
-            for row in 0..<rows {
-                for column in 0..<columns {
-                    let u = Double(column) / Double(columns)
-                    let v = Double(row) / Double(rows)
-                    let horizon = 0.45 + 0.12 * sin(u * 9) + 0.065 * cos(u * 20)
-                    let ridge = 0.72 + 0.10 * sin(u * 12 - 1) + 0.04 * cos(u * 28)
-                    let noise = abs(sin(Double(column) * 17.87 + Double(row) * 3.17)
-                        * cos(Double(row) * 7.19 + Double(column) * 1.47))
-                    let value = v > horizon
-                        ? (v > ridge ? 0.45 : 0.21) + 0.33 * noise + 0.13 * sin(u * 40 + v * 22)
-                        : (noise > 0.985 ? 0.33 : 0)
-                    let index = max(0, min(chars.count - 1, Int(value * Double(chars.count))))
-                    let character = chars[index]
-                    guard character != " " else { continue }
-                    let text = Text(String(character))
-                        .font(.system(size: characterSize, design: .monospaced))
-                        .foregroundColor(MakiPalette.text.opacity(0.28 + 0.58 * v))
-                    context.draw(text, at: CGPoint(
-                        x: Double(column) * Double(columnWidth) + Double(columnWidth) / 2,
-                        y: Double(row) * Double(rowHeight) + Double(rowHeight) / 2
-                    ))
-                }
+        TimelineView(.animation(minimumInterval: 1 / 10, paused: reduced || !animated)) { timeline in
+            Canvas { context, size in
+                draw(
+                    context: context,
+                    size: size,
+                    time: reduced || !animated ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                )
             }
         }
         .frame(height: height)
         .clipped()
         .makiReveal(delay: 0.04)
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(MakiPalette.raised))
+        let characterSize: CGFloat = 8.7
+        let columnWidth = characterSize * 0.61
+        let rowHeight = characterSize * 1.23
+        let columns = max(1, Int(size.width / columnWidth))
+        let rows = max(1, Int(size.height / rowHeight))
+        let chars = Array(" .,:;+=*#%@")
+        let drift = time * 0.012
+
+        for row in 0..<rows {
+            let v = Double(row) / Double(rows)
+            var line = Array(repeating: Character(" "), count: columns)
+            var hasMountain = false
+            for column in 0..<columns {
+                let u = Double(column) / Double(columns)
+                let noise = abs(sin(Double(column) * 17.87 + Double(row) * 3.17)
+                    * cos(Double(row) * 7.19 + Double(column) * 1.47))
+
+                // Three ridges at different depths drift at different speeds.
+                let far = 0.40 + 0.15 * sin((u + drift * 0.35) * 5.5)
+                    + 0.055 * cos((u - drift * 0.2) * 13)
+                let mid = 0.60 + 0.16 * sin((u - drift * 0.6) * 4.2 + 1.1)
+                    + 0.055 * cos((u + drift * 0.4) * 11)
+                let near = 0.78 + 0.17 * sin((u + drift) * 3.1 - 1.2)
+                    + 0.06 * cos((u - drift * 0.8) * 9)
+
+                let value: Double
+                if v > near {
+                    value = 0.34 + 0.22 * noise + 0.05 * sin(u * 44 + v * 24)
+                } else if v > mid {
+                    value = 0.22 + 0.18 * noise + 0.04 * sin(u * 37 - v * 19)
+                } else if v > far {
+                    value = 0.13 + 0.14 * noise
+                } else {
+                    value = 0
+                }
+                if value > 0 {
+                    let index = max(0, min(chars.count - 1, Int(value * Double(chars.count))))
+                    line[column] = chars[index]
+                    hasMountain = true
+                }
+            }
+            guard hasMountain else { continue }
+            let depth = v > 0.78 ? 1.0 : v > 0.60 ? 0.72 : 0.48
+            let text = Text(String(line))
+                .font(.system(size: characterSize, design: .monospaced))
+                .foregroundColor(MakiPalette.text.opacity(0.20 + 0.58 * depth))
+            context.draw(
+                text,
+                at: CGPoint(x: 0, y: Double(row) * Double(rowHeight) + Double(rowHeight) / 2),
+                anchor: .leading
+            )
+        }
+
+        // Sparse deterministic snow, slower than the ridges.
+        let flakes = animated ? (reduced ? 18 : 24) : 0
+        for flake in 0..<flakes {
+            let seed = Double(flake) * 12.9898
+            let xSeed = fract(sin(seed) * 43_758.5453)
+            let ySeed = fract(sin(seed * 2.3) * 24_634.6345)
+            let speed = 0.012 + 0.018 * fract(sin(seed * 4.1) * 9_821.23)
+            let rawX = xSeed * Double(size.width) + time * 2.2 * (0.4 + xSeed)
+            let x = rawX.truncatingRemainder(dividingBy: max(1, Double(size.width)))
+            let y = (ySeed + time * speed).truncatingRemainder(dividingBy: 1) * Double(size.height)
+            let text = Text(flake % 3 == 0 ? "*" : ".")
+                .font(.system(size: characterSize - 1, design: .monospaced))
+                .foregroundColor(MakiPalette.text.opacity(0.30 + 0.25 * xSeed))
+            context.draw(text, at: CGPoint(x: x, y: y))
+        }
+    }
+
+    private func fract(_ value: Double) -> Double {
+        value - floor(value)
     }
 }
 
@@ -942,20 +1176,19 @@ struct MakiBadge: View {
     var warn = false
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(warn ? Color(hex: 0xD9AE88) : Color(hex: 0xC6C6C6))
-            .padding(.horizontal, 8)
-            .frame(height: 21)
-            .background(
-                Capsule().fill(warn ? Color(hex: 0x241C15) : Color(hex: 0x171717))
-            )
-            .overlay(
-                Capsule().stroke(warn ? Color(hex: 0x6A513C) : Color(hex: 0x383838), lineWidth: 1)
-            )
-            .fixedSize()
-            .transition(.scale(scale: 0.88).combined(with: .opacity))
-            .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: text)
+        HStack(spacing: 5) {
+            Circle()
+                .fill(warn ? MakiPalette.amber : MakiPalette.dim)
+                .frame(width: 4, height: 4)
+            Text(text)
+                .font(MakiType.caption)
+                .foregroundStyle(warn ? MakiPalette.amberSoft : MakiPalette.muted)
+                .lineLimit(1)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .transition(.opacity)
+        .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: text)
     }
 }
 
@@ -1014,13 +1247,15 @@ struct MakiPageTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.6)
+                .font(MakiType.title)
+                .tracking(-0.4)
                 .foregroundStyle(MakiPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: 0xBDBDBD))
+                    .font(MakiType.bodySecondary)
+                    .foregroundStyle(MakiPalette.muted)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

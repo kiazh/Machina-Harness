@@ -156,7 +156,14 @@ def action_for_tool(name: str, args: dict) -> dict:
         }
     if name == "search_documents":
         return {"operation": "context.read", "targets": []}
-    if name in ("web_search", "web_extract", "web_research", "web_crawl", "web_form_inspect"):
+    if name in (
+        "web_search",
+        "web_extract",
+        "web_research",
+        "web_crawl",
+        "web_browse",
+        "web_form_inspect",
+    ):
         return {
             "operation": "network.fetch",
             # FM3-F4: the full URL/query is bound and digested; the card

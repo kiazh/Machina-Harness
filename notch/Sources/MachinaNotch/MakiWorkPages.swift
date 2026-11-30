@@ -45,7 +45,8 @@ private struct MakiWorkRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if count > 1 {
                         Text("\(count) records")
-                            .font(.system(size: 11))
+                            .font(MakiType.caption)
+                            .monospacedDigit()
                             .foregroundStyle(MakiPalette.dim)
                             .fixedSize()
                     }
@@ -357,23 +358,21 @@ struct MakiTaskView: View {
                     title: goal.title,
                     detail: goal.detail ?? "A commitment Maki is carrying for you."
                 )
-                HStack {
-                    MakiBadge(text: statusLabel(goal), warn: goal.status == "paused")
-                    Spacer()
-                    if let created = MakiDate.relative(goal.created_at) {
-                        Text("Started \(created)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(MakiPalette.muted)
-                    }
-                }
-                MakiProgress(value: batch.flatMap { item in
-                    item.total > 0 ? Double(item.done) / Double(item.total) : nil
-                })
+                MakiTaskStateStrip(
+                    label: taskStateLabel(goal),
+                    running: taskRunning(goal),
+                    started: MakiDate.relative(goal.created_at),
+                    lastActivity: MakiDate.relative(goal.updated_at),
+                    progress: taskProgress(goal),
+                    steps: taskSteps(goal)
+                )
                 .padding(.vertical, 10)
-                Text(statusSentence(goal))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: 0xBDBDBD))
-                    .fixedSize(horizontal: false, vertical: true)
+                if goal.status != "active" {
+                    Text(statusSentence(goal))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: 0xC8C8C8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 HStack(spacing: 8) {
                     if goal.status == "active" || goal.status == "paused" {
@@ -457,6 +456,42 @@ struct MakiTaskView: View {
         }
     }
 
+    private func taskRunning(_ goal: ResidentGoal) -> Bool {
+        guard goal.status == "active" else { return false }
+        if let status = goal.worker_status,
+           ["running", "queued", "pending", "waiting_approval"].contains(status) {
+            return true
+        }
+        return batch?.status == "running"
+    }
+
+    /// Only a real, known batch fraction may draw a determinate bar. An
+    /// interrupted or unknown attempt never gets an invented percentage.
+    private func taskProgress(_ goal: ResidentGoal) -> Double? {
+        guard taskRunning(goal), let batch, batch.total > 0 else { return nil }
+        return min(1, max(0, Double(batch.done) / Double(batch.total)))
+    }
+
+    private func taskSteps(_ goal: ResidentGoal) -> (done: Int, total: Int)? {
+        guard taskProgress(goal) != nil, let batch, batch.total > 0 else { return nil }
+        return (batch.done, batch.total)
+    }
+
+    private func taskStateLabel(_ goal: ResidentGoal) -> String {
+        if taskRunning(goal) { return "Running" }
+        switch goal.worker_status {
+        case "interrupted": return "Interrupted"
+        case "error", "failed": return "Failed"
+        case "cancelled": return "Stopped"
+        case "complete": return "Complete"
+        default: break
+        }
+        if goal.status == "active" {
+            return goal.attemptLabel ?? "Not started"
+        }
+        return statusLabel(goal)
+    }
+
     private func statusLabel(_ goal: ResidentGoal) -> String {
         if goal.status == "active" { return goal.attemptLabel ?? "In progress" }
         if goal.status == "paused" { return "Paused" }
@@ -498,6 +533,70 @@ struct MakiTaskView: View {
         }
         .font(.system(size: 13))
         .padding(.vertical, 5)
+    }
+}
+
+// MARK: - Task state strip
+
+/// Honest task timing. A determinate bar appears only for a running batch with
+/// a known total; interrupted or unknown attempts get the state strip and no
+/// invented percentage. The pulsing dot is reserved for genuinely running work.
+struct MakiTaskStateStrip: View {
+    let label: String
+    let running: Bool
+    let started: String?
+    let lastActivity: String?
+    let progress: Double?
+    let steps: (done: Int, total: Int)?
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+
+    private var reduced: Bool { systemReduce || reducePreference }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                MakiDot(live: running, size: 5, breathing: running)
+                Text(label)
+                    .font(MakiType.label)
+                    .foregroundStyle(running ? MakiPalette.text : MakiPalette.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let steps {
+                    Text("\(steps.done) of \(steps.total)")
+                        .font(MakiType.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(MakiPalette.muted)
+                }
+            }
+            HStack(spacing: 6) {
+                if let started {
+                    Text("Started \(started)")
+                }
+                Text("→")
+                if let lastActivity {
+                    Text("Last activity \(lastActivity)")
+                }
+                Text("→")
+                Text(label)
+            }
+            .font(MakiType.caption)
+            .foregroundStyle(MakiPalette.tertiary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            ZStack(alignment: .leading) {
+                if let progress {
+                    MakiProgress(value: progress, height: 4)
+                } else {
+                    Color.clear.frame(height: 4)
+                }
+            }
+            .frame(height: 4)
+        }
+        .animation(reduced ? nil : MakiMotion.quick, value: label)
+        .animation(reduced ? nil : MakiMotion.quick, value: progress)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -704,7 +803,8 @@ struct MakiApprovalView: View {
                     }
                     .buttonStyle(MakiIconButtonStyle())
                     Text("\(min(index + 1, model.approvals.count)) of \(model.approvals.count)")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(MakiType.caption)
+                        .monospacedDigit()
                         .foregroundStyle(MakiPalette.muted)
                     Button {
                         index = (index + 1) % model.approvals.count
@@ -1193,7 +1293,8 @@ struct MakiPermissionsView: View {
                 HStack(spacing: 10) {
                     if let limit = grant.maxActions {
                         Text("\(max(0, limit - grant.actionsUsed)) of \(limit) actions left")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(MakiType.caption)
+                            .monospacedDigit()
                             .foregroundStyle(MakiPalette.tertiary)
                     }
                     if let expiry = expiryLabel(grant.expiresAt) {

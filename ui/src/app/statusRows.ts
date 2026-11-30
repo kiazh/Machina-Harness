@@ -13,6 +13,7 @@ import type { StatusRow } from "../components/StatusPage.ts";
 import type { FamilySession } from "../features/index.ts";
 import { toolCallDisplayName } from "../mcpNames.ts";
 import type { SessionInfo } from "../protocol.ts";
+import { isWorkerSession } from "../sessionVisibility.ts";
 
 /** Gateway view of one background harness run (interop.jobs / harness.job). */
 export interface HarnessJobView {
@@ -197,11 +198,15 @@ export function statusSessionRows(
 	sessions: SessionInfo[],
 	options: { currentId: string | undefined; live: Set<string>; defaultProject: string },
 ): StatusRow[] {
-	return sessions.slice(0, 40)
+	const rows = sessions
 		.map((session) => {
 			const project = session.workspaceRoot
 				? (session.workspaceRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || options.defaultProject)
 				: options.defaultProject;
+			// Resident Maki, delegated children and archived sessions are
+			// debug-only rows; the page hides them unless the workers toggle
+			// is on.
+			const worker = isWorkerSession(session);
 			// A persisted session's "active" status means "not archived";
 			// it is not proof that a turn is running right now. Only the
 			// in-flight turn registry can make the live dot green.
@@ -217,6 +222,7 @@ export function statusSessionRows(
 				detail: `${session.provider || "?"} / ${session.model || "?"}`,
 				state,
 				running,
+				worker,
 				updatedAt: session.lastActivity ?? undefined,
 				logs: [
 					`Session: ${session.id}`,
@@ -225,6 +231,13 @@ export function statusSessionRows(
 					`Route: ${session.provider || "?"} / ${session.model || "?"}`,
 					`Status: ${state}`,
 					`Last activity: ${session.lastActivity || "unknown"}`,
+					...(session.isResident
+						? ["Kind: resident (Maki)"]
+						: session.parentSessionId
+							? ["Kind: delegated worker"]
+							: session.status === "archived"
+								? ["Kind: archived"]
+								: []),
 					...(session.parentSessionId ? [`Parent: ${session.parentSessionId}`] : []),
 				],
 			};
@@ -234,4 +247,8 @@ export function statusSessionRows(
 			if (right.id === `session:${options.currentId}`) return 1;
 			return (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "");
 		});
+	// Keep the 40-row bound but never let debug-only rows crowd user chats
+	// out of the default view. The workers toggle still reveals them after
+	// the user rows.
+	return [...rows.filter(row => !row.worker), ...rows.filter(row => row.worker)].slice(0, 40);
 }

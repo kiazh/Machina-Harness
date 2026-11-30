@@ -27,13 +27,10 @@ struct MakiWorldView: View {
                     actions.openProject(project.id)
                 } label: {
                     VStack(spacing: 0) {
-                        MakiLandscapeArt(height: 123)
+                        MakiLandscapeArt(height: 123, animated: true)
+                            .background(MakiPalette.black)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("Personal project".uppercased())
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .tracking(1.1)
-                                    .foregroundStyle(Color(hex: 0xB1B1B1))
                                 Spacer()
                                 Text(MakiDate.relative(project.updated_at).map { "Updated \($0)" } ?? "")
                                     .font(.system(size: 12))
@@ -280,7 +277,8 @@ struct MakiProjectView: View {
             MakiBackButton(action: actions.back)
             if let project {
                 MakiPageTitle(title: project.title, detail: project.interest)
-                MakiLandscapeArt(height: 190)
+                MakiLandscapeArt(height: 190, animated: true)
+                    .background(MakiPalette.black)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -473,7 +471,8 @@ struct MakiInterestView: View {
                                 .foregroundStyle(Color(hex: 0xD7D7D7))
                             Spacer()
                             Text(String(format: "%.2f", interest.strength ?? 0))
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(MakiType.label)
+                                .monospacedDigit()
                                 .foregroundStyle(MakiPalette.muted)
                         }
                         MakiProgress(value: interest.strength ?? 0)
@@ -483,7 +482,8 @@ struct MakiInterestView: View {
                                 .foregroundStyle(Color(hex: 0xD7D7D7))
                             Spacer()
                             Text("\(interest.evidenceCount ?? 0) experiences")
-                                .font(.system(size: 12))
+                                .font(MakiType.label)
+                                .monospacedDigit()
                                 .foregroundStyle(MakiPalette.muted)
                         }
                         if let last = MakiDate.relative(interest.lastExperiencedAt) {
@@ -912,11 +912,7 @@ struct MakiArtifactView: View {
             } else if let error {
                 MakiEmpty.line(error)
             } else if let contents {
-                Text(verbatim: contents)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: 0xD7D7D7))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                MakiCodeText(code: contents)
                     .padding(12)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)

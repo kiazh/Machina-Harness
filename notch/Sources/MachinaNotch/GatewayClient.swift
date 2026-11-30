@@ -964,6 +964,17 @@ struct GatewayClient {
         return payload.cleared
     }
 
+    /// Local-only transcript clear. The gateway refuses non-notch transports
+    /// and keeps memories, projects, Work and Maki's self-model untouched.
+    func clearChat(sessionId: String) async throws -> Int {
+        struct Payload: Decodable { let cleared: Int }
+        let payload: Payload = try await call(
+            "resident.chat.clear",
+            params: ["sessionId": sessionId, "confirm": true]
+        )
+        return payload.cleared
+    }
+
     func setPersonalProject(id: String, status: String) async throws -> ResidentLife {
         struct Receipt: Decodable { let id: String; let status: String }
         struct Payload: Decodable { let life: ResidentLife; let project: Receipt }

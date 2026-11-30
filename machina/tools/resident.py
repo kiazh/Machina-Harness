@@ -609,7 +609,7 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
                         },
                         "waitMs": {
                             "type": "integer",
-                            "description": "Optional read delay from 0 to 1200 ms",
+                            "description": "Optional read delay from 0 to 2500 ms",
                         },
                     },
                     "required": ["action"],

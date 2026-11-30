@@ -24,7 +24,7 @@ struct MakiListeningSurface: View {
                 Button(action: close) {
                     MakiIcon(name: "xmark", size: 12)
                         .foregroundStyle(MakiPalette.muted)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28, height: 28)
                 }
                 .buttonStyle(MakiPressButtonStyle(scale: 0.9))
                 .accessibilityLabel("Dismiss listening")

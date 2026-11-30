@@ -977,7 +977,16 @@ def normalize_request(req: ActionRequest) -> ActionRequest:
     except (OSError, ValueError) as error:
         raise ValueError("invalid execution working directory") from error
     canon_targets = []
+    # Email recipients are identities, not filesystem paths. Canonicalizing
+    # them under the workspace turned `operator@example.test` into
+    # `<workspace>/operator@example.test`, so the approval target no longer
+    # matched the recipient the operator was asked to review. Every other
+    # current tool target is path/URL-free and stays on the path branch.
+    identity_targets = req.operation == "tool.apple_mail_send"
     for t in req.targets:
+        if identity_targets:
+            canon_targets.append(str(t))
+            continue
         try:
             target_path = Path(t)
             if not target_path.is_absolute():

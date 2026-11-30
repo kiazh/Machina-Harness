@@ -415,7 +415,7 @@
 	],
 	"activity-40x8": [
 		"[Act]  Chat   Chg    Preview   ● working",
-		"  Recent work",
+		"  Recent work  ·  w Show workers",
 		" [1 All]  2 Sess   3 Agen   4 Shel",
 		"  5 Tools   6 MCP   7 Harn",
 		"  ❯ Main · Preview             running",
@@ -425,7 +425,7 @@
 	],
 	"activity-40x15": [
 		"[Act]  Chat   Chg    Preview   ● working",
-		"  Recent work",
+		"  Recent work  ·  w Show workers",
 		" [1 All]  2 Sessions   3 Agents",
 		"  4 Shells   5 Tools   6 MCP",
 		"  7 Harnesses",
@@ -442,7 +442,7 @@
 	],
 	"activity-40x40": [
 		"[Act]  Chat   Chg    Preview   ● working",
-		"  Recent work",
+		"  Recent work  ·  w Show workers",
 		" [1 All]  2 Sessions   3 Agents",
 		"  4 Shells   5 Tools   6 MCP",
 		"  7 Harnesses",
@@ -484,17 +484,17 @@
 	],
 	"activity-80x8": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
-		"  Recent work                                                 Updated <time>",
+		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1",
 		"  ❯ Main · Preview                                                     running",
 		"  Main · Preview",
 		"  Session: reference-session",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-80x15": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
-		"  Recent work                                                 Updated <time>",
+		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1",
 		"",
@@ -507,11 +507,11 @@
 		"  Session: reference-session",
 		"  Title: Preview",
 		"  More lines · Space to expand",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-80x40": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
-		"  Recent work                                                 Updated <time>",
+		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1",
 		"",
@@ -549,21 +549,21 @@
 		"",
 		"",
 		"",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x8": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
-		"  Recent work                                                                                         Updated <time>",
+		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1",
 		"  ❯ Main · Preview                                                                                             running",
 		"  Main · Preview",
 		"  Agents · running",
 		"  Session: reference-session",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x15": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
-		"  Recent work                                                                                         Updated <time>",
+		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1",
 		"",
 		"   Agents                                │ Main · Preview",
@@ -576,11 +576,11 @@
 		"    docs                       connected │ Route: fixture / preview",
 		"   Harnesses                             │ More lines · Space to expand",
 		"    Hermes                       running │",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x40": [
 		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
-		"  Recent work                                                                                         Updated <time>",
+		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1",
 		"",
 		"   Agents                                │ Main · Preview",
@@ -618,7 +618,7 @@
 		"                                         │",
 		"                                         │",
 		"                                         │",
-		"  ↑↓ Select   Space Output   PgUp/PgDn Read   ? Keys"
+		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"changes-40x8": [
 		" Act   Chat  [Chg 2]           ● working",

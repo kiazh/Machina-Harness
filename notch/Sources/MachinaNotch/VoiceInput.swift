@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 import Foundation
 import OSLog
 import Speech
@@ -72,6 +73,18 @@ final class VoiceInput: ObservableObject {
 
     var isStarting: Bool { startupID != nil }
     var hasDeniedPermission: Bool { deniedPermission != nil }
+    /// Visibility changes only. Microphone level is intentionally excluded so
+    /// the window's hit region does not re-evaluate on every audio frame.
+    var surfaceChanges: AnyPublisher<Void, Never> {
+        let signals: [AnyPublisher<Void, Never>] = [
+            $startupID.map { _ in () }.eraseToAnyPublisher(),
+            $isRecording.map { _ in () }.eraseToAnyPublisher(),
+            $isFinalizing.map { _ in () }.eraseToAnyPublisher(),
+            $error.map { _ in () }.eraseToAnyPublisher(),
+            $transcript.map { _ in () }.eraseToAnyPublisher(),
+        ]
+        return Publishers.MergeMany(signals).eraseToAnyPublisher()
+    }
     /// The compact hold-to-talk surface stays up after a failed or empty turn
     /// so its honest message can be read and acted on.
     var isSurfaceVisible: Bool {
@@ -79,10 +92,23 @@ final class VoiceInput: ObservableObject {
     }
 
     func dismissSurface() {
-        cancel()
+        // Invalidate in-flight startup/finalization callbacks first. A late
+        // recognition result must not re-open a surface the operator closed,
+        // and this must work while recognition is still finalizing.
+        startupID = nil
+        recognitionID = UUID()
+        finalDelivered = true
+        releaseRequested = false
+        finalization?.cancel()
+        finalization = nil
+        task?.cancel()
+        task = nil
+        isRecording = false
+        isFinalizing = false
         error = ""
         transcript = ""
         level = 0
+        cleanup()
     }
 
     func acknowledgeFinal() {

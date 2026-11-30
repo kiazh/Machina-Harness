@@ -146,9 +146,14 @@ def sequence_spec(args: dict) -> dict:
                 continue
         if action == "read" and index == len(steps) - 1 and set(step) <= {"action", "waitMs"}:
             delay = step.get("waitMs", 250)
-            if type(delay) is int and 0 <= delay <= 1200:
+            if type(delay) is int and 0 <= delay <= 2_500:
                 continue
-        raise ToolError("Invalid desktop step")
+        raise ToolError(
+            f"Invalid desktop step {index + 1} ({action or 'missing action'}). "
+            "Allowed steps: open; navigate with a public http(s) url; key with a listed "
+            "key; type with printable text up to 240 characters; click or move with x,y; "
+            "scroll with lines; and read last with waitMs from 0 to 2500."
+        )
     content = json.dumps({"app": bundle, "steps": steps}, ensure_ascii=False, sort_keys=True)
     if len(content) > 3500 or redact_secrets(content).text != content:
         raise ToolError("The desktop sequence must be bounded and visible in full for review")

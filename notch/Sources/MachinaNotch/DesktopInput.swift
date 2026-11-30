@@ -14,20 +14,28 @@ enum DesktopInput {
         var done = 0
         var observation: String?
         do {
-            for step in steps {
+            var index = 0
+            while index < steps.count {
+                let step = steps[index]
                 guard try await stillAuthorized() else { throw Failure.changed }
+                // open → navigate is one activation, not two. The combined
+                // call lands the complete URL directly in the requested app.
+                if step.action == "open",
+                   index + 1 < steps.count,
+                   steps[index + 1].action == "navigate",
+                   let address = steps[index + 1].url,
+                   let url = webURL(address) {
+                    try await open(bundle, url: url)
+                    done += 2
+                    index += 2
+                    continue
+                }
                 if step.action == "open" {
                     try await open(bundle)
                 } else if step.action == "navigate" {
-                    guard let address = step.url,
-                          address.count <= 2_048,
-                          let url = URL(string: address, encodingInvalidCharacters: false),
-                          url.absoluteString == address,
-                          let scheme = url.scheme, scheme == "http" || scheme == "https",
-                          let host = url.host(), !host.isEmpty,
-                          url.user() == nil, url.password() == nil,
-                          url.port.map({ (1...65_535).contains($0) }) ?? true
-                    else { throw Failure.unavailable }
+                    guard let address = step.url, let url = webURL(address) else {
+                        throw Failure.unavailable
+                    }
                     try await open(bundle, url: url)
                 } else if step.action == "read" {
                     let waitMs = step.waitMs ?? 250
@@ -42,12 +50,13 @@ enum DesktopInput {
                     guard FocusedControl.isAuthorized else { throw Failure.permission }
                     guard let front = NSWorkspace.shared.frontmostApplication,
                           front.bundleIdentifier == bundle else { throw Failure.changed }
-                    try input(step, pid: front.processIdentifier)
+                    try await input(step, pid: front.processIdentifier)
                 }
                 done += 1
                 if done < steps.count && step.action != "open" && step.action != "navigate" {
                     try await Task.sleep(for: .milliseconds(55))
                 }
+                index += 1
             }
             return ("pressed", done, observation)
         } catch ScreenCaptureError.permissionRequired {
@@ -59,6 +68,18 @@ enum DesktopInput {
         } catch {
             return ("unknown", done, nil)
         }
+    }
+
+    private static func webURL(_ address: String) -> URL? {
+        guard address.count <= 2_048,
+              let url = URL(string: address, encodingInvalidCharacters: false),
+              url.absoluteString == address,
+              let scheme = url.scheme, scheme == "http" || scheme == "https",
+              let host = url.host(), !host.isEmpty,
+              url.user() == nil, url.password() == nil,
+              url.port.map({ (1...65_535).contains($0) }) ?? true
+        else { return nil }
+        return url
     }
 
     private static func open(_ bundle: String, url: URL? = nil) async throws {
@@ -81,7 +102,7 @@ enum DesktopInput {
         throw Failure.changed
     }
 
-    private static func input(_ step: DesktopStep, pid: pid_t) throws {
+    private static func input(_ step: DesktopStep, pid: pid_t) async throws {
         switch step.action {
         case "key":
             guard let key = step.key, let (code, flags) = keys[key] else { throw Failure.unavailable }
@@ -93,14 +114,33 @@ enum DesktopInput {
             }
         case "move", "click":
             guard let x = step.x, let y = step.y else { throw Failure.unavailable }
-            let point = CGPoint(x: x, y: y)
-            guard owner(at: point) == pid else { throw Failure.changed }
-            let events: [CGEventType] = step.action == "move" ? [.mouseMoved] : [.leftMouseDown, .leftMouseUp]
-            for event in events {
-                guard let input = CGEvent(mouseEventSource: nil, mouseType: event, mouseCursorPosition: point, mouseButton: .left) else {
-                    throw Failure.unavailable
+            let target = CGPoint(x: x, y: y)
+            guard owner(at: target) == pid else { throw Failure.changed }
+            let start = CGEvent(source: nil)?.location ?? target
+            let bounds = windowRect(for: pid, containing: target)
+            for (index, point) in pointerPath(from: start, to: target, inside: bounds).enumerated() {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                    throw Failure.changed
                 }
-                input.post(tap: .cghidEventTap)
+                // A few honest owner checks along the path catch a window that
+                // moved or lost key while the pointer was travelling.
+                if index % 4 == 0, owner(at: point) != pid { throw Failure.changed }
+                guard let move = CGEvent(
+                    mouseEventSource: nil, mouseType: .mouseMoved,
+                    mouseCursorPosition: point, mouseButton: .left
+                ) else { throw Failure.unavailable }
+                move.post(tap: .cghidEventTap)
+                try await Task.sleep(for: .milliseconds(stepDelay))
+            }
+            guard owner(at: target) == pid else { throw Failure.changed }
+            if step.action == "click" {
+                for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                    guard let click = CGEvent(
+                        mouseEventSource: nil, mouseType: type,
+                        mouseCursorPosition: target, mouseButton: .left
+                    ) else { throw Failure.unavailable }
+                    click.post(tap: .cghidEventTap)
+                }
             }
         case "scroll":
             guard let lines = step.lines, let point = CGEvent(source: nil)?.location,
@@ -112,6 +152,42 @@ enum DesktopInput {
         default:
             throw Failure.unavailable
         }
+    }
+
+    /// 12 small moves over ~160 ms, ease-out. Points are clamped to the target
+    /// app's own window so a path from outside never lands an event on another
+    /// app or the desktop.
+    private static let pointerSteps = 12
+    private static let stepDelay: Int64 = 14
+
+    private static func pointerPath(
+        from start: CGPoint, to target: CGPoint, inside bounds: CGRect?
+    ) -> [CGPoint] {
+        guard let bounds, bounds.width > 2, bounds.height > 2 else {
+            return (1...pointerSteps).map { index in
+                let t = easeOut(Double(index) / Double(pointerSteps))
+                return CGPoint(
+                    x: start.x + (target.x - start.x) * t,
+                    y: start.y + (target.y - start.y) * t
+                )
+            }
+        }
+        let safe = bounds.insetBy(dx: 1, dy: 1)
+        let origin = CGPoint(
+            x: min(max(start.x, safe.minX), safe.maxX),
+            y: min(max(start.y, safe.minY), safe.maxY)
+        )
+        return (1...pointerSteps).map { index in
+            let t = easeOut(Double(index) / Double(pointerSteps))
+            return CGPoint(
+                x: origin.x + (target.x - origin.x) * t,
+                y: origin.y + (target.y - origin.y) * t
+            )
+        }
+    }
+
+    private static func easeOut(_ t: Double) -> CGFloat {
+        CGFloat(1 - pow(1 - min(max(t, 0), 1), 3))
     }
 
     private static func keyboard(_ code: CGKeyCode, flags: CGEventFlags = [], text: [UInt16] = [], pid: pid_t) throws {
@@ -137,6 +213,20 @@ enum DesktopInput {
                   (window[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return false }
             return rect.contains(point)
         }?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    private static func windowRect(for pid: pid_t, containing point: CGPoint) -> CGRect? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        return windows?.first { window in
+            guard (window[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  (window[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return false }
+            return rect.contains(point)
+        }.flatMap { window in
+            guard let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
     }
 
     private static let keys: [String: (CGKeyCode, CGEventFlags)] = [

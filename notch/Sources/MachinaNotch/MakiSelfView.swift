@@ -88,7 +88,8 @@ struct MakiSelfView: View {
                                 .foregroundStyle(Color(hex: 0xD7D7D7))
                             Spacer()
                             Text(String(format: "%.2f", traits[key] ?? 0))
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(MakiType.caption)
+                                .monospacedDigit()
                                 .foregroundStyle(MakiPalette.muted)
                         }
                         Slider(
@@ -122,7 +123,7 @@ struct MakiSelfView: View {
                     Spacer()
                     if selfModel.reflectionDue == true {
                         Text("due")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(MakiType.caption)
                             .foregroundStyle(MakiPalette.text)
                     }
                 }
@@ -133,7 +134,8 @@ struct MakiSelfView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let last = MakiDate.relative(reflection.lastReflectedAt) {
                         Text("Last reflection \(last)")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(MakiType.caption)
+                            .monospacedDigit()
                             .foregroundStyle(MakiPalette.muted)
                     }
                 } else {

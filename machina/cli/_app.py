@@ -47,6 +47,7 @@ from machina.cli.maintenance import (
     config_show,
     doctor,
     init,
+    maintenance_app,
     serve,
     set_mode,
     setup,
@@ -135,6 +136,7 @@ __all__ = [
     "learn",
     "list_sessions",
     "main",
+    "maintenance_app",
     "memory_approve",
     "memory_approve_all",
     "memory_forget",
@@ -188,6 +190,7 @@ app.add_typer(plugin_app, name="plugin")
 app.add_typer(plugin_app, name="plugins")
 app.add_typer(service_app, name="service")
 app.add_typer(debug_app, name="debug")
+app.add_typer(maintenance_app, name="maintenance")
 
 
 @app.callback()

@@ -4,5 +4,5 @@ cd "$(dirname "$0")"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 swiftc -swift-version 6 -parse-as-library Sources/MachinaNotch/{ActivityNotices,IslandGeometry,MakiWaveField,ResidentOutbox,ScreenRequest,VoiceShortcutBinding}.swift \
-    Tests/{ActivityNoticesCheck,DesktopYieldCoverageCheck,MakiOperatorFixCheck,ResidentOutboxCheck,ScreenRequestCheck,VoiceShortcutBindingCheck}.swift -o "$scratch/check"
+    Tests/{ActivityNoticesCheck,DesktopYieldCoverageCheck,MakiOperatorFixCheck,NotchPolishCheck,ResidentOutboxCheck,ScreenRequestCheck,VoiceShortcutBindingCheck}.swift -o "$scratch/check"
 "$scratch/check" "$scratch"

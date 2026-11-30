@@ -183,6 +183,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                         logger.warning("closed %d stale delegation row(s) after restart", stale)
                 except Exception as reconcile_error:
                     logger.warning("delegation restart reconciliation failed: %s", reconcile_error)
+                try:
+                    from machina.core.worker_lifecycle import purge_archived_workers
+
+                    purged = await purge_archived_workers()
+                    if purged:
+                        logger.warning(
+                            "purged %d archived worker session(s) left by older runs", purged
+                        )
+                except Exception as purge_error:
+                    logger.warning("archived worker purge failed: %s", purge_error)
                 from machina.resident.daemon import restore as restore_resident
 
                 await restore_resident(gateway)

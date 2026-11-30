@@ -233,6 +233,26 @@ async def resident_goal_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, 
     return {"cleared": await resident_store.clear_goals()}
 
 
+async def resident_chat_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.chat.clear")
+    gw.require_db()
+    if params.get("confirm") is not True:
+        raise RpcError(INVALID_PARAMS, "confirm: true is required to clear the conversation")
+    _, session = await resident_runtime.ensure_session()
+    if "sessionId" in params:
+        try:
+            requested = uuid.UUID(_str(params, "sessionId", max_len=64))
+        except ValueError:
+            raise RpcError(INVALID_PARAMS, "sessionId must be a UUID") from None
+        if requested != session.id:
+            raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
+    from machina.core.turns import turn_active
+
+    if await turn_active(session.id):
+        raise RpcError(INVALID_PARAMS, "Stop the current reply before clearing the conversation.")
+    return {"cleared": await resident_store.clear_chat(session.id)}
+
+
 async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.prompt")
     gw.require_db()

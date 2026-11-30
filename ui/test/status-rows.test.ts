@@ -13,6 +13,7 @@ import {
 	statusSessionRows,
 	statusShellRows,
 } from "../src/app/statusRows.ts";
+import { visibleSessionChoices } from "../src/sessionVisibility.ts";
 
 function session(id: string, title = id): SessionInfo {
 	return {
@@ -108,6 +109,39 @@ test("session rows pin the visible chat first and derive live state from turns",
 	assert.equal(rows[0]?.state, "inactive", "a persisted active row is not a live turn");
 	assert.equal(rows[1]?.state, "active");
 	assert.ok(rows[1]?.logs?.includes("Project: child"));
+});
+
+test("session rows mark resident, child and archived sessions as worker-only", () => {
+	const rows = statusSessionRows(
+		[
+			{ ...MAIN, id: "user" },
+			{ ...session("maki", "Maki"), isResident: true },
+			{ ...session("child-worker", "Worker"), parentSessionId: "user" },
+			{ ...session("old", "Old worker"), status: "archived", parentSessionId: "user" },
+		],
+		{ currentId: "user", live: new Set(), defaultProject: "global" },
+	);
+
+	assert.equal(rows.find(row => row.id === "session:user")?.worker, false);
+	assert.equal(rows.find(row => row.id === "session:maki")?.worker, true);
+	assert.equal(rows.find(row => row.id === "session:child-worker")?.worker, true);
+	assert.equal(rows.find(row => row.id === "session:old")?.worker, true);
+	assert.ok(rows.find(row => row.id === "session:maki")?.logs?.includes("Kind: resident (Maki)"));
+});
+
+test("the default session picker keeps only top-level user chats", () => {
+	const sessions: SessionInfo[] = [
+		{ ...MAIN, id: "user" },
+		{ ...session("maki", "Maki"), isResident: true },
+		{ ...session("worker", "Worker"), parentSessionId: "user" },
+		{ ...session("archived", "Archived"), status: "archived" },
+	];
+
+	assert.deepEqual(visibleSessionChoices(sessions).map(session => session.id), ["user"]);
+	assert.deepEqual(
+		visibleSessionChoices(sessions, true).map(session => session.id),
+		["user", "maki", "worker", "archived"],
+	);
 });
 
 test("shell rows bound output to the recent evidence window", () => {

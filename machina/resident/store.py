@@ -1328,6 +1328,42 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
     return changed == "updated"
 
 
+CONVERSATION_CHUNK_TYPES = ("user_message", "assistant_message", "tool_call")
+
+
+async def clear_chat(session_id: uuid.UUID) -> int:
+    """Delete one session's conversation transcript and nothing else.
+
+    Memories, goals, projects, worker receipts, self-model rows and identity
+    live outside these chunk types. Archived copies are removed in the same
+    statement so a cleared turn cannot reappear through the history projector.
+    """
+    cleared = await db.fetchval(
+        """
+        WITH archived AS (
+            DELETE FROM context_archive
+            WHERE session_id = $1
+              AND (
+                chunk_type = ANY($2::text[])
+                OR chunk_id IN (
+                    SELECT id FROM context_chunks
+                    WHERE session_id = $1 AND chunk_type = ANY($2::text[])
+                )
+              )
+            RETURNING 1
+        ), live AS (
+            DELETE FROM context_chunks
+            WHERE session_id = $1 AND chunk_type = ANY($2::text[])
+            RETURNING 1
+        )
+        SELECT (SELECT count(*) FROM archived) + (SELECT count(*) FROM live)
+        """,
+        session_id,
+        list(CONVERSATION_CHUNK_TYPES),
+    )
+    return int(cleared or 0)
+
+
 async def clear_goals(statuses: Iterable[str] = TERMINAL_GOAL_STATUSES) -> int:
     """Delete terminal goal records without touching active or paused work."""
     try:

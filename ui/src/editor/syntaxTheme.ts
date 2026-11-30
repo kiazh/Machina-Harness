@@ -13,15 +13,18 @@ import type { SyntaxKind, SyntaxSpan } from "./syntax.ts";
 
 type StyleFn = (text: string) => string;
 
+// Calm syntax mapping for the graphite shell. One restrained accent carries
+// keywords and types; strings/comments stay in quiet greys; numbers and
+// operators are muted. No success/warning/info rainbow.
 const STYLES: Record<Exclude<SyntaxKind, "plain">, StyleFn> = {
 	keyword: theme.accent,
-	string: theme.success,
-	comment: theme.dim,
-	number: theme.warning,
-	function: theme.secondary,
 	type: theme.info,
-	decorator: theme.accentBold,
+	function: theme.secondary,
+	string: theme.dim,
+	comment: theme.dim,
+	number: theme.muted,
 	operator: theme.muted,
+	decorator: theme.accentBold,
 };
 
 /** Style one already-extracted span; plain (or unknown) renders verbatim. */

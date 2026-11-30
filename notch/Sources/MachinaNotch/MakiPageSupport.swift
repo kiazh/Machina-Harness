@@ -48,17 +48,17 @@ enum MakiHero {
         case .offline:
             return ("Connection", "Reconnecting.", model.connectionDetail ?? "Machina is out of reach.")
         case .resting:
-            return ("At rest", "Just here.", "A quiet moment. Talk when you like.")
+            return ("At rest", "Nothing needs you.", "I’ll keep watch and surface what matters.")
         case .listening:
-            return ("Attentive", "I’m listening.", "Say what’s on your mind.")
+            return ("Listening", "I’m listening.", "Say what’s on your mind.")
         case .working:
-            return ("Focused", "Making progress.", model.currentWorkTitle ?? "Working for you")
+            return ("Working", "Making progress.", model.currentWorkTitle ?? "Working for you")
         case .waiting:
-            return ("Waiting for you", "A quick question.", "I need your approval before I continue.")
+            return ("Waiting", "A quick decision.", "I need your approval before I continue.")
         case .sharing:
-            return ("Something to share", "Hey, look.", model.readyInitiative?.summary ?? "I found something I think you’d like.")
+            return ("Sharing", "I found something.", model.readyInitiative?.summary ?? "I found something worth showing you.")
         case .idle:
-            return ("A little curious", "Exploring.", "On my own time")
+            return ("Ready", "What should we do?", "Ask me to research, organize, or make something.")
         }
     }
 }
@@ -120,12 +120,13 @@ struct MakiConfirmationCard: View {
                 .ignoresSafeArea()
             VStack(alignment: .leading, spacing: 9) {
                 Text(confirmation.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(MakiType.heading)
                     .foregroundStyle(MakiPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(confirmation.message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: 0xBDBDBD))
+                    .font(MakiType.bodySecondary)
+                    .foregroundStyle(MakiPalette.muted)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
@@ -146,7 +147,7 @@ struct MakiConfirmationCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(Color(hex: 0x414141), lineWidth: 1)
+                    .stroke(Color(hex: 0x4A4A4A), lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
             .padding(.horizontal, 24)

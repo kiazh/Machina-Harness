@@ -215,6 +215,31 @@ test("selectDefault resets the retained-output window with the selection", () =>
 	assert.doesNotMatch(text(), /line 30/);
 });
 
+test("resident, worker and archived sessions stay hidden until the workers toggle", () => {
+	const tui = { terminal: { columns: 96, rows: 24 }, requestRender() {} } as unknown as TUI;
+	const page = new StatusPage(tui, () => ({
+		...snapshot,
+		sessions: [
+			{ id: "session:user", label: "User chat", state: "inactive" },
+			{ id: "session:maki", label: "Maki", state: "inactive", worker: true },
+			{ id: "session:worker", label: "Delegated worker", state: "inactive", worker: true },
+			{ id: "session:old", label: "Archived worker", state: "archived", worker: true },
+		],
+	}));
+	const text = () => page.render(96).map(stripTerminalSequences).join("\n");
+
+	assert.match(text(), /User chat/);
+	assert.doesNotMatch(text(), /Maki/);
+	assert.doesNotMatch(text(), /Delegated worker/);
+	assert.doesNotMatch(text(), /Archived worker/);
+
+	assert.equal(page.handleInput("w"), true);
+	assert.match(text(), /Maki/);
+	assert.match(text(), /Delegated worker/);
+	assert.match(text(), /Archived worker/);
+	assert.match(text(), /Hide workers/);
+});
+
 test("disconnected is an error, not a successful connection", () => {
 	const tui = { terminal: { columns: 100, rows: 24 }, requestRender() {} } as unknown as TUI;
 	const page = new StatusPage(tui, () => ({ ...snapshot, mcp: [{ label: "docs", state: "disconnected" }] }));

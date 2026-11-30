@@ -20,6 +20,7 @@ struct NotchView: View {
     @State private var pageOffset: CGFloat = 0
     @State private var pageOpacity: Double = 1
     @State private var chatAtBottom = true
+    @State private var chatMeasureEnabled = true
     @State private var micHeld = false
     @Namespace private var navNamespace
     @Environment(\.accessibilityReduceMotion) private var systemReduce
@@ -63,10 +64,12 @@ struct NotchView: View {
             }
         }
         .onChange(of: model.expanded) { _, expanded in
+            scheduleChatMeasure()
             guard expanded else { return }
             updateShellWidth()
         }
         .onChange(of: page) { _, _ in
+            scheduleChatMeasure()
             MakiHoverCoordinator.shared.reset()
             updateShellWidth()
         }
@@ -296,11 +299,6 @@ struct NotchView: View {
             .buttonStyle(MakiPressButtonStyle(scale: 0.96))
             .accessibilityLabel("Maki home")
 
-            Text("resident")
-                .font(.system(size: 11, weight: .medium))
-                .tracking(0.5)
-                .foregroundStyle(MakiPalette.muted)
-
             Spacer(minLength: 8)
 
             HStack(spacing: 6) {
@@ -359,7 +357,10 @@ struct NotchView: View {
                             case .home:
                                 MakiHomeView(model: model, actions: actions)
                             case .chat:
-                                MakiChatView(model: model, actions: actions)
+                                MakiChatView(
+                                    model: model, actions: actions,
+                                    measureBottom: chatMeasureEnabled
+                                )
                             case .world:
                                 MakiWorldView(model: model, actions: actions)
                             case .work:
@@ -415,8 +416,10 @@ struct NotchView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(name: "maki-viewport")
                     .onPreferenceChange(MakiChatBottomOffsetKey.self) { bottom in
+                        guard chatMeasureEnabled else { return }
                         let threshold = page == .chat ? viewport.size.height + 180 : viewport.size.height + 24
-                        chatAtBottom = bottom <= threshold
+                        let atBottom = bottom <= threshold
+                        if chatAtBottom != atBottom { chatAtBottom = atBottom }
                     }
                     .onChange(of: page) { _, newPage in
                         if newPage == .chat {
@@ -449,6 +452,16 @@ struct NotchView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The chat bottom marker only needs to be live once the shell has settled.
+    /// Detaching it during the morph removes a preference graph traversal from
+    /// every animation frame while keeping the marker for scroll-to-bottom.
+    private func scheduleChatMeasure() {
+        chatMeasureEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            chatMeasureEnabled = true
         }
     }
 
@@ -857,10 +870,9 @@ private struct MakiGlanceView: View {
                     .foregroundStyle(MakiPalette.muted)
                 Spacer(minLength: 6)
                 Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .medium))
+                    MakiIcon(name: "xmark", size: 12)
                         .foregroundStyle(MakiPalette.muted)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28, height: 28)
                 }
                 .buttonStyle(MakiPressButtonStyle(scale: 0.9))
                 .accessibilityLabel("Close glance")
@@ -874,8 +886,8 @@ private struct MakiGlanceView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(copy.desc)
-                .font(.system(size: 12))
-                .foregroundStyle(Color(hex: 0xBCBCBC))
+                .font(MakiType.bodySecondary)
+                .foregroundStyle(MakiPalette.muted)
                 .padding(.top, 5)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -894,10 +906,12 @@ private struct MakiGlanceView: View {
             .padding(.vertical, 3)
 
             HStack(spacing: 8) {
-                Button(copy.later) {
-                    close()
+                if copy.later != "Close" {
+                    Button(copy.later) {
+                        close()
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
                 }
-                .buttonStyle(MakiButtonStyle(kind: .flat))
                 Spacer(minLength: 8)
                 Button(copy.primary) {
                     perform(copy.target)
@@ -976,8 +990,8 @@ private struct MakiGlanceView: View {
         case .resting:
             return (
                 "At rest",
-                "Just here.",
-                "Nothing needs your attention. I’m taking a quiet moment.",
+                "Nothing needs you.",
+                "I’ll keep watch and surface what matters.",
                 "Talk",
                 "Close",
                 .page(.chat),

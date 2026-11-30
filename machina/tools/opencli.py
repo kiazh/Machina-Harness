@@ -757,7 +757,10 @@ def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
         "version": None,
         "bridge": "not_checked",
         "detail": "",
-        "setup": OPENCLI_SETUP,
+        # The install copy is only a next action when the binary is missing.
+        # An installed CLI with a disconnected bridge needs `opencli doctor`,
+        # not `npm install` (which would mislead the agent and the operator).
+        "setup": OPENCLI_SETUP if binary is None else "",
     }
     if binary is None:
         return status

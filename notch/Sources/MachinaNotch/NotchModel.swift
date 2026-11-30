@@ -58,6 +58,7 @@ final class NotchModel: ObservableObject {
     @Published private(set) var activityNoticesDenied = false
     @Published var goals: [ResidentGoal] = []
     @Published private(set) var changingGoal = false
+    @Published private(set) var clearingChat = false
     @Published private var failedGoalAction: (id: String, message: String)?
     @Published var batches: [ResidentBatch] = []
     @Published var context: [String: String] = [:]
@@ -352,6 +353,55 @@ final class NotchModel: ObservableObject {
                 } ?? "Couldn’t clear finished work. Check the connection and try again."
                 recordActivity(.system, "Couldn’t clear finished work")
                 showToast(message)
+            }
+        }
+    }
+
+    var canClearChat: Bool {
+        connection == "live" && !messages.isEmpty && !busy && !clearingChat
+    }
+
+    /// Ask first, in the notch surface, then remove only the transcript. This
+    /// deliberately leaves memories, projects, Work and the self-model alone.
+    func requestClearChat() {
+        guard canClearChat else {
+            if connection != "live" { showToast("Talk is reconnecting. Nothing was cleared.") }
+            return
+        }
+        askConfirmation(
+            title: "Clear this conversation?",
+            message: "The transcript on this Mac is removed. Memories, projects, Work and Maki’s self-model stay.",
+            confirmLabel: "Clear chat"
+        ) { [weak self] in
+            self?.clearChat()
+        }
+    }
+
+    func clearChat() {
+        guard canClearChat, let sessionId = status?.sessionId else { return }
+        clearingChat = true
+        Task { @MainActor in
+            defer { clearingChat = false }
+            do {
+                let cleared = try await gateway.clearChat(sessionId: sessionId)
+                guard status?.sessionId == sessionId else {
+                    showToast("Maki’s session changed. Nothing was cleared.")
+                    return
+                }
+                messages.removeAll()
+                // A later status refresh must not pull the cleared transcript
+                // back from the history endpoint.
+                restoredConversationFor = sessionId
+                let noun = cleared == 1 ? "record" : "records"
+                showToast(cleared > 0 ? "Cleared \(cleared) transcript \(noun)." : "Conversation cleared.")
+                recordActivity(.message, "Conversation cleared")
+            } catch {
+                let message = (error as? GatewayError).flatMap { failure -> String? in
+                    if case .rpc(let detail) = failure { return detail }
+                    return nil
+                } ?? "Couldn’t clear the conversation. Check the connection and try again."
+                showToast(message)
+                recordActivity(.system, "Couldn’t clear the conversation")
             }
         }
     }

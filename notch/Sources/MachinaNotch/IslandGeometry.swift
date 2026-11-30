@@ -1,8 +1,16 @@
 import AppKit
 import SwiftUI
 
-enum IslandMotion {
-    static let fast: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.14)
+/// One frame invariant for the shell. A delivery may request the small physical
+/// window, but an expanded intent always wins. Extracted so the native check
+/// can pin the rule without standing up an AppKit panel.
+enum ShellFramePolicy {
+    static func useCompactFrame(requestedCompact: Bool, expanded: Bool) -> Bool {
+        requestedCompact && !expanded
+    }
+}
+
+enum IslandMotion {    static let fast: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.14)
     static let medium: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.25)
     static let slow: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.42)
     static let spring: Animation = .timingCurve(0.18, 1.15, 0.38, 1, duration: 0.22)

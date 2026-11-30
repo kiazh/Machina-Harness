@@ -908,6 +908,19 @@ class Gateway:
             # (UsageStore.cleanup_orphaned_reservations docstring): only rows
             # older than an entire turn can be orphans.
             await usage_store.cleanup_orphaned_reservations(older_than_minutes=10)
+            # Older builds archived completed resident workers. Purge that
+            # bounded backlog now; agent_messages (Work history), active or
+            # paused workers, Maki's session and user sessions are preserved.
+            try:
+                from machina.core.worker_lifecycle import purge_archived_workers
+
+                purged = await purge_archived_workers()
+                if purged:
+                    logger.warning(
+                        "purged %d archived worker session(s) left by older runs", purged
+                    )
+            except Exception as purge_error:
+                logger.warning("archived worker purge failed: %s", purge_error)
             from machina.observability.audit import audit_persistence
 
             audit_persistence.start()
@@ -1015,6 +1028,20 @@ class Gateway:
             record_failure("server._session_create", _boundary_error)
         return {"session": session_to_dict(session)}
 
+    async def _resident_session_id(self) -> str | None:
+        """Return Maki's durable session id for UI visibility filtering."""
+        try:
+            from machina.resident.store import get_profile
+
+            profile = await get_profile()
+            session_id = profile.get("session_id") if profile else None
+            return str(session_id) if session_id else None
+        except Exception as error:
+            # Visibility is additive presentation data; a profile read failure
+            # must not break session listing.
+            logger.debug("resident profile lookup for session list failed: %s", error)
+            return None
+
     async def _session_list(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()
         limit = params.get("limit", 20)
@@ -1030,8 +1057,12 @@ class Gateway:
         if offset > 100_000:
             raise RpcError(INVALID_PARAMS, "cursor offset too large (max 100000)")
         sessions = await session_manager.list_sessions(limit=limit + 1, offset=offset)
+        resident_id = await self._resident_session_id()
         result: dict[str, Any] = {
-            "sessions": [session_to_dict(s) for s in sessions[:limit]],
+            "sessions": [
+                session_to_dict(s, resident=resident_id is not None and str(s.id) == resident_id)
+                for s in sessions[:limit]
+            ],
         }
         if len(sessions) > limit:
             result["nextCursor"] = str(offset + limit)
@@ -1047,7 +1078,15 @@ class Gateway:
             else session.id
         )
         family = await session_manager.list_family(root_id)
-        return {"sessions": [session_to_dict(member) for member in family]}
+        resident_id = await self._resident_session_id()
+        return {
+            "sessions": [
+                session_to_dict(
+                    member, resident=resident_id is not None and str(member.id) == resident_id
+                )
+                for member in family
+            ]
+        }
 
     async def _session_resume(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()
@@ -1065,8 +1104,11 @@ class Gateway:
             # implementations; the real query is already bounded.
             history = history_from_chunks(chunks[:MAX_RESUME_HISTORY_CHUNKS])
             span.note(history_chunks=len(history))
+        resident_id = await self._resident_session_id()
         return {
-            "session": session_to_dict(session),
+            "session": session_to_dict(
+                session, resident=resident_id is not None and str(session.id) == resident_id
+            ),
             "history": history,
         }
 

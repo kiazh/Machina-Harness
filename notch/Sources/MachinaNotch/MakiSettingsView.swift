@@ -38,7 +38,7 @@ struct MakiSettingsView: View {
                 detail: "Machina owns the resident’s autonomy mode. This notch can change budgets and cadence, not widen authority."
             ) {
                 Text((model.status?.profile.autonomyMode ?? "unknown").capitalized)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(MakiType.caption)
                     .foregroundStyle(MakiPalette.muted)
             }
 
@@ -68,11 +68,13 @@ struct MakiSettingsView: View {
             ) {
                 HStack(spacing: 5) {
                     Text("$")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(MakiType.label)
+                        .monospacedDigit()
                         .foregroundStyle(MakiPalette.muted)
                     TextField("", value: $budget, format: .number.precision(.fractionLength(2)))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(MakiType.label)
+                        .monospacedDigit()
                         .frame(width: 58)
                         .onSubmit(saveBudget)
                     Button("Set", action: saveBudget)
@@ -87,7 +89,8 @@ struct MakiSettingsView: View {
             ) {
                 TextField("", value: $tokenBudget, format: .number)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(MakiType.label)
+                    .monospacedDigit()
                     .frame(width: 70)
                     .onSubmit(saveTokenBudget)
                 Button("Set", action: saveTokenBudget)
@@ -137,7 +140,7 @@ struct MakiSettingsView: View {
                 detail: "Managed by Machina’s permission broker. This notch cannot grant or widen network access."
             ) {
                 Text("Managed")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(MakiType.caption)
                     .foregroundStyle(MakiPalette.muted)
             }
 
@@ -160,7 +163,7 @@ struct MakiSettingsView: View {
                         .foregroundStyle(MakiPalette.text)
                     Spacer(minLength: 6)
                     Text(status.label)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(MakiType.caption)
                         .foregroundStyle(
                             status == .granted ? MakiPalette.text : MakiPalette.muted
                         )
@@ -213,7 +216,7 @@ struct MakiSettingsView: View {
                 .frame(width: 140)
             }
             Text(shortcut.status.summary)
-                .font(.system(size: 11, design: .monospaced))
+                .font(MakiType.caption)
                 .foregroundStyle(
                     shortcut.status.active == nil ? MakiPalette.amberSoft : MakiPalette.muted
                 )

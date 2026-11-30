@@ -155,7 +155,9 @@ export class StatusController {
 				sessionId
 					? this.host.request<{ items?: SteeringItem[] }>("prompt.steering", { sessionId })
 					: Promise.resolve({ items: [] }),
-				slow ? this.host.request<SessionListResult>("session.list", { limit: 40 }) : Promise.resolve(null),
+				// Fetch a wider window so hidden worker/archived rows cannot
+				// crowd user chats out of the visible 40-row projection.
+				slow ? this.host.request<SessionListResult>("session.list", { limit: 200 }) : Promise.resolve(null),
 			]);
 			if (this.host.screen() !== "status") return;
 			if (sessionId) {

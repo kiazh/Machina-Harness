@@ -100,6 +100,9 @@ _SPECS: dict[str, LazySpec] = {
     "plugins": LazySpec("machina.cli.plugin", "app", "Inspect opt-in Machina plugins."),
     "service": LazySpec("machina.cli.service", "app", "Manage the background HTTP service."),
     "debug": LazySpec("machina.cli.debug", "app", "Debugging and path inspection tools."),
+    "maintenance": LazySpec(
+        "machina.cli.maintenance", "maintenance_app", "Purge archived worker sessions."
+    ),
 }
 
 

@@ -92,6 +92,44 @@ def status():
     _run(_status())
 
 
+maintenance_app = typer.Typer(
+    name="maintenance",
+    help="Bounded housekeeping for durable state.",
+    no_args_is_help=True,
+)
+
+
+@maintenance_app.callback()
+def _maintenance_root() -> None:
+    """Bounded housekeeping for durable state."""
+
+
+@maintenance_app.command("purge-workers")
+def purge_workers(
+    limit: int = typer.Option(
+        500,
+        "--limit",
+        min=1,
+        max=500,
+        help="Maximum archived worker sessions to delete in this pass.",
+    ),
+) -> None:
+    """Delete archived delegated worker sessions, keeping Work history."""
+
+    async def _purge() -> None:
+        async with _db_connected():
+            from machina.core.worker_lifecycle import purge_archived_workers
+
+            deleted = await purge_archived_workers(limit=limit)
+            output.status_line("Archived workers", f"{deleted} deleted", "success")
+            if deleted:
+                output.muted("Delegation history (agent_messages) was preserved.")
+            else:
+                output.muted("Nothing to purge; active, paused and user sessions were kept.")
+
+    _run(_purge())
+
+
 def set_mode(
     mode: str = typer.Argument(None, help="ask|workspace|sandbox|full (empty shows current)"),
     revoke: bool = typer.Option(False, "--revoke", help="Revoke grants and return to ask mode"),

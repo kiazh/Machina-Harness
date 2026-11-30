@@ -3,6 +3,7 @@
 import type { SelectItem } from "@earendil-works/pi-tui";
 import { resolvePrefix, shortId, when } from "../format.ts";
 import type { ContextResult, RecallResult, RecallWindowResult, ResumeResult, SessionListResult, SessionInfo, SessionResult } from "../protocol.ts";
+import { visibleSessionChoices } from "../sessionVisibility.ts";
 import { confirm, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
 
 /**
@@ -68,6 +69,11 @@ async function openSession(host: FeatureHost, id: string): Promise<void> {
 	host.print(`Resumed "${session.title || "untitled"}" (${shortId(session.id)}).`, "plain");
 }
 
+/** Pickers hide resident/worker/archived chats unless the operator asks. */
+function includeWorkers(args: string): boolean {
+	return /(?:^|\s)--all(?=\s|$)/i.test(args);
+}
+
 function sessionItems(sessions: SessionInfo[]): SelectItem[] {
 	return sessions.map((s) => ({
 		value: s.id,
@@ -83,15 +89,21 @@ async function pickAndOpen(host: FeatureHost, title: string, sessions: SessionIn
 
 const sessionsCommand: Command = {
 	name: "sessions",
-	description: "Resume a session (menu when empty)",
-	async run(_args, host) {
-		const { sessions } = await host.request<SessionListResult>("session.list", { limit: 50 });
-		if (!sessions.length) {
+	description: "Resume a session (menu when empty; --all shows workers)",
+	async run(args, host) {
+		const { sessions } = await host.request<SessionListResult>("session.list", { limit: 200 });
+		// The default picker is top-level user conversations only: Maki's
+		// resident chat, delegated workers and archived leftovers stay out of
+		// the way unless the operator explicitly asks for them.
+		const visible = visibleSessionChoices(sessions, includeWorkers(args)).slice(0, 50);
+		if (!visible.length) {
 			host.print(
-				"No sessions yet. Send a message to create the first one; /sessions will then list it here.",
+				sessions.length
+					? "No user sessions to resume. Use /sessions --all to inspect workers."
+					: "No sessions yet. Send a message to create the first one; /sessions will then list it here.",
 				"guidance",
 			);
-		} else await pickAndOpen(host, "Resume a session", sessions);
+		} else await pickAndOpen(host, "Resume a session", visible);
 	},
 };
 
@@ -125,13 +137,21 @@ export const sessionCommands: Command[] = [
 	},
 	{
 		name: "search",
-		description: "Find sessions by title",
-		argumentHint: "<words>",
+		description: "Find sessions by title (--all includes workers)",
+		argumentHint: "<words> [--all]",
 		async run(args, host) {
-			const query = requireArgs(args, "/search <words>");
+			const showWorkers = includeWorkers(args);
+			const query = requireArgs(args.replace(/(?:^|\s)--all(?=\s|$)/gi, "").trim(), "/search <words>");
 			const { sessions } = await host.request<SessionListResult>("session.search", { query, limit: 30 });
-			if (!sessions.length) host.print(`No sessions match "${query}".`, "plain");
-			else await pickAndOpen(host, `Sessions matching "${query}"`, sessions);
+			const visible = visibleSessionChoices(sessions, showWorkers);
+			if (!visible.length) {
+				host.print(
+					sessions.length
+						? `No user sessions match "${query}". Use /search ${query} --all to include workers.`
+						: `No sessions match "${query}".`,
+					"plain",
+				);
+			} else await pickAndOpen(host, `Sessions matching "${query}"`, visible);
 		},
 	},
 	{
@@ -209,22 +229,30 @@ export const sessionCommands: Command[] = [
 	},
 	{
 		name: "delete",
-		description: "Select sessions to delete",
-		argumentHint: "[id]",
+		description: "Select sessions to delete (--all includes workers)",
+		argumentHint: "[id] [--all]",
 		async run(args, host) {
 			const current = host.session();
+			const showWorkers = includeWorkers(args);
+			const idArg = args.replace(/(?:^|\s)--all(?=\s|$)/gi, "").trim();
 			let ids: string[];
-			if (args) {
-				ids = [await resolveSessionId(host, args)];
+			if (idArg) {
+				ids = [await resolveSessionId(host, idArg)];
 			} else {
 				const sessions: SessionInfo[] = [];
 				host.print("Loading sessions…", "plain");
 				await listAllSessions(host, { maxPages: MAX_LIST_PAGES, onPage: (page) => sessions.push(...page) });
-				if (!sessions.length) {
-					host.print("No sessions to delete.", "plain");
+				const visible = visibleSessionChoices(sessions, showWorkers);
+				if (!visible.length) {
+					host.print(
+						sessions.length
+							? "No user sessions to delete. Use /delete --all to include workers."
+							: "No sessions to delete.",
+						"plain",
+					);
 					return;
 				}
-				const selected = await host.pickMany("Select sessions to delete", sessionItems(sessions).map(item => ({
+				const selected = await host.pickMany("Select sessions to delete", sessionItems(visible).map(item => ({
 					...item, description: `${item.value === current?.id ? "current · " : ""}${item.description}`,
 				})));
 				if (!selected?.length) return;

@@ -20,6 +20,7 @@ _TOOL_MODULES = (
     "apple",  # Apple Mail draft (macOS)
     "artifacts",  # artifact_read, artifact_search, artifact_describe
     "browser",  # browser_verify (local headless checks)
+    "web_browse",  # read-only public JavaScript-rendered pages
     "builtins",  # web_search, web_extract, search_files
     "code_intelligence",  # read-only workspace code intelligence
     "file",  # read_file, write_file, list_files

@@ -21,13 +21,17 @@ def json_safe_payload(value: Any) -> Any:
     return value
 
 
-def session_to_dict(session: Session) -> dict[str, Any]:
+def session_to_dict(session: Session, *, resident: bool = False) -> dict[str, Any]:
     return {
         "id": str(session.id),
         "title": session.title or "",
         "model": session.model or "",
         "provider": canonical_provider(session.provider),
         "status": session.status,
+        # Maki's profile chat lives in the notch, not the Harness session
+        # list. The UI hides resident/child/archived rows by default and
+        # reveals them only through its explicit debug toggle.
+        **({"isResident": True} if resident else {}),
         "lastActivity": session.last_activity.isoformat() if session.last_activity else None,
         # Additive orchestration link: delegated child sessions carry the
         # session that spawned them; root sessions carry null. The UI uses it

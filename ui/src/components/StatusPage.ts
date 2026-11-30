@@ -27,6 +27,8 @@ export interface StatusRow {
 	logs?: string[];
 	/** Actual output when the retained log also contains setup and bookkeeping. */
 	preview?: string[];
+	/** Resident/child/archived session row: hidden unless the workers toggle is on. */
+	worker?: boolean;
 }
 
 export interface StatusSnapshot {
@@ -67,6 +69,7 @@ interface Hitbox {
 	y: number;
 	key?: string;
 	filter?: StatusFilter;
+	toggleWorkers?: boolean;
 }
 
 function stateStyle(state: string | undefined): (text: string) => string {
@@ -104,6 +107,8 @@ export class StatusPage implements Component {
 	private readonly snapshot: () => StatusSnapshot;
 	private readonly onOpen?: (row: StatusRow, section: string | undefined) => boolean;
 	private filter: StatusFilter = "all";
+	/** Debug view: show Maki/worker/archived sessions as well as user chats. */
+	private showWorkers = false;
 	private viewportRows: number | undefined;
 	private selectedKey: string | undefined;
 	private logScroll = 0;
@@ -146,6 +151,10 @@ export class StatusPage implements Component {
 				this.tui.requestRender();
 				return true;
 			}
+		}
+		if (data.toLowerCase() === "w") {
+			this.toggleWorkers();
+			return true;
 		}
 		if (matchesKey(data, Key.tab) || data === "\x1b[Z") {
 			this.cycleFilter(data === "\x1b[Z" ? -1 : 1);
@@ -216,6 +225,10 @@ export class StatusPage implements Component {
 			event.y === candidate.y && event.x >= candidate.x && event.x < candidate.x + candidate.width,
 		);
 		if (!hit) return undefined;
+		if (hit.toggleWorkers) {
+			this.toggleWorkers();
+			return { handled: true, focus: true, render: true };
+		}
 		if (hit.filter) {
 			this.filter = hit.filter;
 			this.selectedKey = undefined;
@@ -255,12 +268,14 @@ export class StatusPage implements Component {
 		const snap = this.snapshot();
 		const out: string[] = [];
 		const push = (line = ""): void => { out.push(line); };
+		this.hitboxes = [];
+		const workersLabel = this.showWorkers ? "Hide workers" : "Show workers";
+		const header = `  Recent work  ·  w ${workersLabel}`;
 		push(between(
-			`  ${theme.bold(theme.text("Recent work"))}`,
+			theme.bold(theme.text(header)),
 			width >= 62 ? theme.muted(snap.updatedAt ? `Updated ${lineText(snap.updatedAt)}  ` : "Refreshing…  ") : "",
 			width,
 		));
-
 		const filters = FILTERS.map((entry, index) => {
 			const count = this.filterCount(snap, entry.id);
 			const active = entry.id === this.filter;
@@ -294,6 +309,7 @@ export class StatusPage implements Component {
 		}
 		this.hitboxes = [];
 		this.wheelRegions = [];
+		this.hitboxes.push({ x: 2, width: visibleWidth(header) - 2, y: 0, toggleWorkers: true });
 		const filterTop = out.length;
 		for (const [rowIndex, row] of filterRows.entries()) {
 			push(truncateToWidth(` ${row.text}`, width, "…", true));
@@ -364,7 +380,7 @@ export class StatusPage implements Component {
 			}
 		}
 		while (out.length < bottom) push("");
-		const help = selected?.row.logs?.length ? "↑↓ Select   Space Output   PgUp/PgDn Read" : "↑↓ Select   Enter Open";
+		const help = selected?.row.logs?.length ? "↑↓ Select   Space Output   PgUp/PgDn Read   w Workers" : "↑↓ Select   Enter Open   w Workers";
 		push(`  ${theme.muted(`${help}   ? Keys`)}`);
 		return out;
 	}
@@ -417,7 +433,7 @@ export class StatusPage implements Component {
 	/** Selectable rows in reading order (shared by keys and the viewport). */
 	private rows(snap = this.snapshot()): ActivityEntry[] {
 		const groups = [
-			["sessions", "Sessions", snap.sessions ?? []],
+			["sessions", "Sessions", this.visibleSessions(snap)],
 			["agents", "Agents", snap.agents],
 			["shells", "Shells", snap.shells],
 			["tools", "Tools", snap.tools],
@@ -442,6 +458,20 @@ export class StatusPage implements Component {
 			?? rows.find(line => line.key)?.key;
 		this.logScroll = 0;
 		this.tui.requestRender();
+	}
+
+	private toggleWorkers(): void {
+		this.showWorkers = !this.showWorkers;
+		this.selectedKey = undefined;
+		this.logScroll = 0;
+		this.selectFirst();
+		this.tui.requestRender();
+	}
+
+	/** Session rows after the default resident/worker/archived filter. */
+	private visibleSessions(snap: StatusSnapshot): StatusRow[] {
+		const sessions = snap.sessions ?? [];
+		return this.showWorkers ? sessions : sessions.filter(row => !row.worker);
 	}
 
 	private selectFirst(): void {
@@ -491,13 +521,13 @@ export class StatusPage implements Component {
 
 	private filterCount(snap: StatusSnapshot, filter: StatusFilter): number {
 		switch (filter) {
-			case "sessions": return snap.sessions?.length ?? 0;
+			case "sessions": return this.visibleSessions(snap).length;
 			case "agents": return snap.agents.length;
 			case "shells": return snap.shells.length;
 			case "tools": return snap.tools.length;
 			case "mcp": return snap.mcp.length;
 			case "harnesses": return snap.harnesses.length;
-			case "all": return (snap.sessions?.length ?? 0) + snap.agents.length + snap.shells.length + snap.tools.length + snap.mcp.length + snap.harnesses.length;
+			case "all": return this.visibleSessions(snap).length + snap.agents.length + snap.shells.length + snap.tools.length + snap.mcp.length + snap.harnesses.length;
 		}
 	}
 }

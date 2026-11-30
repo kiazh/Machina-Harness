@@ -102,6 +102,21 @@ enum DesktopYieldCoverageCheck {
             "The camera target itself stays inside the compact frame"
         )
 
-        print("Final rectangle geometry and desktop yield coverage passed.")
+        // A delivery may ask for the compact frame, but a live expand always
+        // wins. This is the regression guard for the half-height clipped shell.
+        precondition(
+            ShellFramePolicy.useCompactFrame(requestedCompact: true, expanded: false),
+            "A compact delivery must use the small frame"
+        )
+        precondition(
+            !ShellFramePolicy.useCompactFrame(requestedCompact: true, expanded: true),
+            "An expanded shell must never keep the compact delivery frame"
+        )
+        precondition(
+            !ShellFramePolicy.useCompactFrame(requestedCompact: false, expanded: true),
+            "An expanded shell must use the full canvas"
+        )
+
+        print("Final rectangle geometry, shell frame invariant and desktop yield coverage passed.")
     }
 }

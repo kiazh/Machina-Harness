@@ -854,10 +854,11 @@ test("/resume with no args delegates to the sessions command (named reference)",
 	const host = new FakeHost();
 	host.responses["session.list"] = { sessions: [] };
 	await run("/resume", host);
-	// Should call session.list with limit=50 (sessions command), not limit=200 (resolveSessionId)
+	// Should call session.list through the sessions picker, not page through
+	// resolveSessionId's scan.
 	const call = host.calls.at(-1)!;
 	assert.equal(call.method, "session.list");
-	assert.equal(call.params.limit, 50);
+	assert.equal(call.params.limit, 200);
 });
 
 test("/resume with a prefix resolves via paginated session.list", async () => {

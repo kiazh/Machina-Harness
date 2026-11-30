@@ -7,42 +7,67 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | Area | Status | Source of truth |
 | --- | --- | --- |
 | Turn engine, leases, bounded projection, tool broker | Implemented | [`machina/core/`](../machina/core), [`machina/permissions/`](../machina/permissions) |
+| Durable context, memory, RSI, usage, artifacts | Implemented | [`machina/db/`](../machina/db), [`machina/memory/`](../machina/memory) |
 | Delegation and sibling peer messages | Implemented with parent-scoped access | [`machina/core/orchestrator.py`](../machina/core/orchestrator.py), [`machina/tools/peer_message.py`](../machina/tools/peer_message.py) |
+| Workbench editor, LSP, Problems, status | Implemented in the terminal UI | [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts), [`ui/src/app/workspace.ts`](../ui/src/app/workspace.ts) |
+| Changes, diff, review, Fix in Chat | Implemented | [`machina/workspace/reviews.py`](../machina/workspace/reviews.py), [`ui/src/app/changes.ts`](../ui/src/app/changes.ts) |
 | OpenSpec | Read-only workspace inspection, not a full workflow runner | [`machina/tools/openspec.py`](../machina/tools/openspec.py) |
 | Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
 | Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
 | Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
-| CodeRabbit | Research notes only; no shipped integration in this checkout | `internal/docs/RESEARCH_CODERABBIT_2026-11-25.md` |
+| CodeRabbit | Research notes only; no shipped integration in this checkout | [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) |
 | Sentience, hosted SLA, benchmark superiority | Absent / not claimed | — |
 
 If a claim is not tied to a file or document here, treat it as unverified.
 
+## Contents
+
+1. [Architecture and data model](#1-architecture-and-data-model)
+2. [Turn lifecycle and request gate](#2-turn-lifecycle-and-request-gate)
+3. [Tool broker, timeout, cancellation, and artifacts](#3-tool-broker-timeout-cancellation-and-artifacts)
+4. [Authority model](#4-authority-model)
+5. [Resident, self-model, motivation, and personal life](#5-resident-self-model-motivation-and-personal-life)
+6. [Delegation and peer messaging](#6-delegation-and-peer-messaging)
+7. [Memory, RSI, and growth](#7-memory-rsi-and-growth)
+8. [Workbench: editor, LSP, Problems, and status](#8-workbench-editor-lsp-problems-and-status)
+9. [Changes, diff, and review](#9-changes-diff-and-review)
+10. [OpenSpec inspection](#10-openspec-inspection)
+11. [Gateway, API, SSE, and mobile](#11-gateway-api-sse-and-mobile)
+12. [Notch, signing, TCC, and remote deployment](#12-notch-signing-tcc-and-remote-deployment)
+13. [Providers and deterministic routing](#13-providers-and-deterministic-routing)
+14. [Skills, agents, and extensibility](#14-skills-agents-and-extensibility)
+15. [Testing and CI](#15-testing-and-ci)
+16. [Security, performance, and current limits](#16-security-performance-and-current-limits)
+17. [Contribution and runbooks](#17-contribution-and-runbooks)
+
 ## 1. Architecture and data model
 
-One core turn engine serves the terminal UI, CLI, HTTP/SSE, MCP bridge, ACP bridge, and the resident session. Each surface supplies transport and an approval policy; none gets a separate model loop.
+One core turn lifecycle and engine serve the terminal UI, CLI, HTTP/SSE, MCP bridge, ACP bridge, mobile facade, and the resident session. Each surface supplies transport and an approval policy; none gets a separate model loop.
 
 ```mermaid
 flowchart TB
   SURFACES[Surfaces] --> EDGE[Protocol adapters]
-  EDGE --> LIFECYCLE[Turn lifecycle]
-  LIFECYCLE --> ENGINE[Turn engine]
-  ENGINE --> MODULES[Context, memory, routing, tools, permissions]
+  EDGE --> LIFECYCLE[TurnLifecycle: claim, renew, build, release]
+  LIFECYCLE --> ENGINE[TurnEngine: relay, settle, cleanup]
+  ENGINE --> MODULES[Context, memory, RSI, routing, tools, permissions]
   MODULES --> PG[(PostgreSQL)]
   MODULES --> PROVIDERS[Providers]
   MODULES --> WORLD[Workspace and external effects]
-  RESIDENT[Resident cycle] --> LIFECYCLE
+  RESIDENT[Resident heartbeat] --> LIFECYCLE
 ```
 
 ### Durable storage groups
 
 | Group | Representative tables | Purpose |
 | --- | --- | --- |
-| Sessions and ownership | `sessions`, `context_chunks`, `context_archive` | Business state, `claim_owner` / `claim_kind` / `claim_expires_at`, durable context |
-| Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `persona_memories`, `learning_reviews` | Provenance, review graph, corrections, persona facts |
+| Sessions, ownership, context | `sessions`, `context_chunks`, `context_archive`, `session_image_context` | Business state, `claim_owner` / `claim_kind` / `claim_expires_at`, durable and archived context |
+| Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `memory_provenance`, `persona_memories`, `learning_reviews`, `agent_beliefs` | Provenance, review graph, corrections, persona facts, beliefs |
+| Adaptation | `agent_growth`, `growth_episodes`, `rsi_profiles`, `rsi_revisions`, `rsi_episodes`, `resident_preference_rules` | Outcome episodes, bounded strategy/skill weights, reversible revisions |
 | Authority | `permission_grants`, `permission_approvals`, `agent_messages` | Grants, one-shot approvals, delegation ledger |
-| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs` | Exact retained output, usage ledger, sanitized audit, scheduled work |
-| Identity and residents | `agents`, `user_profiles`, `resident_*` tables | Agent definitions, profiles, self-model, motivation, personal projects |
-| Remote and protocol | `client_devices`, `turn_events`, `delegation_peer_messages`, `session_queued_messages` | Paired devices, SSE replay, peer mailbox, steering |
+| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering |
+| Delegation | `delegation_peer_messages`, `delegation_team_events` | Peer mailbox and append-only worker-team mesh |
+| Identity and residents | `agents`, `user_profiles`, `resident_profile`, `resident_self_model`, `resident_core_memory`, `resident_goals`, `resident_life*` | Agent definitions, profiles, self-model, goals, personal projects |
+| Remote and protocol | `client_devices`, `turn_events`, `connector_action_receipts` | Paired devices, SSE replay, connector receipts |
 | Optimization | `semantic_cache_entries`, `optimization_shadow_events` | Prompt cache and shadow comparison |
 
 Schema files live in [`machina/db/`](../machina/db). `machina init` is replayable and uses additive, transactional migrations where specified; there are no destructive reverse migrations. Rollback is backup restore, described in [OPERATIONS.md](../OPERATIONS.md#backup-and-restore).
@@ -50,19 +75,28 @@ Schema files live in [`machina/db/`](../machina/db). `machina init` is replayabl
 ```mermaid
 erDiagram
   SESSIONS ||--o{ CONTEXT_CHUNKS : has
+  SESSIONS ||--o{ CONTEXT_ARCHIVE : archives
   SESSIONS ||--o{ PERMISSION_APPROVALS : requests
-  SESSIONS ||--o{ AGENT_MESSAGES : delegates
-  AGENT_MESSAGES ||--o{ PEER_MESSAGES : coordinates
+  SESSIONS ||--o{ PERMISSION_GRANTS : grants
+  SESSIONS ||--o{ AGENT_MESSAGES : parent
   SESSIONS ||--o{ TOOL_ARTIFACTS : retains
   SESSIONS ||--o{ LLM_USAGE : spends
   SESSIONS ||--o{ TURN_EVENTS : replays
+  SESSIONS ||--o{ DELEGATION_PEER_MESSAGES : receives
+  SESSIONS ||--o{ SESSION_STEERING : steers
   MEMORIES ||--o{ MEMORY_EDGES : links
-  PERMISSION_GRANTS ||--o{ PERMISSION_APPROVALS : authorizes
+  MEMORIES ||--o{ MEMORY_PROVENANCE : documents
+  AGENT_GROWTH ||--o{ GROWTH_EPISODES : records
+  GROWTH_EPISODES ||--|| RSI_EPISODES : adapts
 ```
 
 ### Ownership and fencing
 
-`try_begin_turn` returns an opaque owner token stored in `claim_owner`; expiry reopens the claim. Release matches the token exactly, so a stale worker cannot clear a successor's claim. Interactive waits can renew a live claim; failure to confirm ownership or authority fails protected effects closed. See [`turns.py`](../machina/core/turns.py) and [ADR 0001](adr/0001-harness-as-state-machine.md).
+`try_begin_turn` returns an opaque owner token stored in `claim_owner`; the default TTL is 360 seconds and renewal runs every 30 seconds. Expiry reopens the claim. Release matches the token exactly, so a stale worker cannot clear a successor's claim. Interactive waits can renew a live claim; failure to confirm ownership or authority fails protected effects closed. See [`turns.py`](../machina/core/turns.py) and [ADR 0001](adr/0001-harness-as-state-machine.md).
+
+### What survives a restart
+
+The database is the durable copy. Sessions, context, archives, memories, goals, approvals, usage, artifacts, devices, and RSI records are ordinary rows. A process restart loses in-flight work unless it is explicitly resumable, but it does not lose the state those rows describe. The 2026-11-30 QA sweep verified that sessions and goals survived a gateway restart and that no live expired claims were presented as running: [`backend-evidence.md`](qa/evidence-2026-11-30/backend-evidence.md#database-consistency).
 
 ## 2. Turn lifecycle and request gate
 
@@ -71,7 +105,7 @@ The shared path is `TurnLifecycle` → `TurnEngine` → `ReActAgent`. `agent.py`
 ```mermaid
 sequenceDiagram
   participant E as Protocol edge
-  participant L as Turn lifecycle
+  participant L as TurnLifecycle
   participant C as Context preparer
   participant R as Router
   participant M as Model caller
@@ -80,19 +114,19 @@ sequenceDiagram
   participant D as PostgreSQL
 
   E->>L: submit
-  L->>D: claim session by owner token
+  L->>D: try_begin_turn owner token
+  L->>D: persist input before first provider call
   L->>C: prepare session and messages
   C->>D: read durable context and memory
   opt planning or routing
     C->>R: rank connected inventory
   end
-  L->>D: persist input before first model call
   loop bounded model steps
-    L->>M: fit and call provider
+    L->>M: request gate and provider call
     M-->>L: answer or tool calls
     opt tools
       L->>B: plan batch
-      B->>P: authorize each action
+      B->>P: authorize each canonical action
       P-->>B: allow, deny, or approval pause
       B->>D: store results and artifacts
     end
@@ -112,31 +146,62 @@ Key contracts:
 
 ### Context projection
 
-Context preparation gathers history, images, skills, memory, and document evidence. The request gate fits messages and tool definitions to the effective model window. It can disclose omissions or refuse a request that cannot fit without dropping protected material.
+Context preparation gathers history, images, skills, memory, and document evidence. The request gate fits messages and tool definitions to the effective model window. It can disclose omissions or refuse a request that cannot fit without dropping protected material. The wired projector is enabled by default (`request_projection_enabled=True`) and degrades to the legacy hard guard only on failure.
 
-Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md).
+```mermaid
+flowchart LR
+  subgraph PG[PostgreSQL]
+    CHUNKS[context_chunks]
+    ARCHIVE[context_archive]
+    ART[tool_artifacts]
+    MEM[memories and graph]
+  end
+  PREP[Context preparation]
+  GATE[Request gate]
+  MODEL[Provider request]
+  LOOP[Turn loop]
+  SURFACE[Transport]
 
-## 3. Tool broker, timeouts, cancellation, and artifacts
+  CHUNKS --> PREP
+  ARCHIVE --> PREP
+  MEM --> PREP
+  ART --> GATE
+  PREP --> GATE
+  GATE -->|fitted messages and tools| MODEL
+  GATE -->|cannot fit| LOOP
+  LOOP -->|omission or refusal disclosed| SURFACE
+  MODEL --> LOOP
+  LOOP -->|durable records| CHUNKS
+  LOOP -->|compaction| ARCHIVE
+```
+
+Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced only after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md).
+
+## 3. Tool broker, timeout, cancellation, and artifacts
 
 The registry in [`tools/base.py`](../machina/tools/base.py) infers JSON Schema from function signatures and stores explicit `effects`. Tool names are not authority: the permission policy evaluates effects and the canonical action, not a string match.
 
 ```mermaid
 flowchart TD
-  MODEL[Model tool calls] --> PLAN[Tool batch plans work]
-  PLAN --> AUTH[Authorize each canonical action]
+  MODEL[Model tool calls] --> PLAN[Plan and validate whole batch]
+  PLAN --> STARTS[Emit starts in request order]
+  STARTS --> RUN[Run bounded concurrent calls]
+  RUN --> AUTH[Authorize each canonical action]
   AUTH --> GATE{Needs review}
-  GATE -->|no| RUN[Run under stamped authority]
-  GATE -->|yes| APPROVAL[Persist approval and wait]
+  GATE -->|no| STAMP[Stamp execution context]
+  GATE -->|yes| APPROVAL[Persist approval and pause]
   APPROVAL --> DECIDE[Human decision]
   DECIDE -->|allow| REVALIDATE[One-shot claim and recheck]
-  REVALIDATE --> RUN
   DECIDE -->|deny| SKIP[No effect]
-  RUN --> RECORD[Record result]
+  REVALIDATE --> STAMP
+  STAMP --> EFFECT[Run under stamped authority]
+  EFFECT --> RECORD[Record result]
   RECORD --> RETAIN[Retain exact artifact]
   RETAIN --> PUBLISH[Publish reduced or full view]
+  SKIP --> RECORD
 ```
 
-- `ToolBatchExecutor` bounds concurrency, emits starts in request order, and records completions as they become ready. Wrapper or trace failures cannot silently drop a tool call.
+- `ToolBatchExecutor` bounds concurrency, emits starts in request order, and records completions as they become ready. Persistence and provider replies follow the original order so the transcript stays deterministic. Wrapper or trace failures cannot silently drop a tool call.
 - Timeouts are enforced on owned operations, but they are not a guarantee against cancellation-resistant code. Process children and provider streams need their own transport-level handling.
 - Results are redacted before persistence. Exact output is stored in `tool_artifacts` before reduced views are published.
 - A session-authorized `artifact_read` can page retained artifacts. Retention defaults and quota behavior are in [OPERATIONS.md](../OPERATIONS.md#monitoring-audit-and-retention).
@@ -182,22 +247,26 @@ Maki is a dedicated session using the normal turn engine with a stable profile, 
 
 ```mermaid
 flowchart TD
-  HEARTBEAT[Heartbeat] --> LIFE{Personal activity due}
-  LIFE -->|yes| ADMIT[Claim and reserve daily budget]
-  ADMIT --> SELF[Bounded self-model]
-  SELF --> MOTIVE[Motivation scores]
-  MOTIVE --> CHOICE[Continue, start, reflect, share, or rest]
-  CHOICE --> CALL[One tool-free provider call]
-  CALL --> FILE[One fixed-name artifact through broker]
-  FILE --> CHECKPOINT[Project checkpoint and SHA-256 revision]
+  HEARTBEAT[Heartbeat] --> BUSY{Foreground turn running}
+  BUSY -->|yes| WAIT[Wait]
+  BUSY -->|no| PRESENCE[Presence and reflection]
+  PRESENCE --> DUE{Due commitment or personal cycle}
+  DUE -->|commitment| COMMIT[Bounded commitment through the engine]
+  DUE -->|personal| CLAIM[Claim resident session]
+  CLAIM --> ADMIT[Reserve daily tokens, cost, and storage]
+  ADMIT --> SELF[Load bounded self-model and motivation]
+  SELF --> CALL[One tool-free provider call]
+  CALL --> ARTIFACT[One fixed-name artifact through the broker]
+  ARTIFACT --> CHECKPOINT[Project checkpoint and SHA-256 revision]
   CHECKPOINT --> MEMORY[Episodic memory and initiative]
   MEMORY --> NEXT[Next interval]
-  LIFE -->|no| REST[Rest]
+  DUE -->|no| REST[Rest]
 ```
 
 - The self-model holds identity, traits, interests, opinions, intentions, open questions, patterns, and reflection cadence. Identity and traits stay operator-owned; outcomes may gradually adjust other fields from saved evidence.
 - Motivation ranks continue, start, reflect, share, and rest candidates. Rest extends scheduling.
-- The personal grant permits one action type in `<machina_home>/resident-life`. The model proposes text; the runtime chooses the filename and writes through the existing broker. There is no model-facing shell, connector, browser, screen, or microphone tool.
+- The personal grant permits one action type in `<machina_home>/resident-life`. The model proposes text; the runtime chooses the filename and writes through the permission broker. The personal cycle has no model-facing shell, connector, browser, screen, or microphone tool.
+- The resident session also has explicit `resident_*` tools for goals, project inspection/direction, worker replies, batches, and desktop runs. Those are ordinary broker-guarded tools outside the tool-free personal cycle.
 - Defaults are four hours, 12,000 reserved tokens per UTC day, $0.05 estimated cost per UTC day, and 1 MiB lifetime artifact allocation. Configured prices come from `pricing_table_json`; actual billing depends on the provider.
 - Handoff lets Maki inspect and guide an existing Harness session for a bounded time with explicit grants. Approval decisions need a separate session and operation grant.
 
@@ -205,7 +274,24 @@ Full detail and controls are in [RESIDENT.md](RESIDENT.md); acceptance checks ar
 
 ## 6. Delegation and peer messaging
 
-[`orchestrator.py`](../machina/core/orchestrator.py) creates child sessions, records exchanges in `agent_messages`, applies parent authority, and caps active concurrency with `max_delegate_concurrency`. Product child agents cannot recursively delegate.
+[`orchestrator.py`](../machina/core/orchestrator.py) creates child sessions, records the exchange in `agent_messages`, applies parent authority, and caps active concurrency with `max_delegate_concurrency` (default 8). Product child agents cannot recursively delegate.
+
+```mermaid
+flowchart LR
+  PARENT[Parent turn] --> ORCH[Orchestrator]
+  ORCH -->|agent_messages row| C1[Child session A]
+  ORCH -->|agent_messages row| C2[Child session B]
+  ORCH -->|agent_messages row| C3[Child session C]
+  C1 -->|peer_message send| MAIL[(delegation_peer_messages)]
+  MAIL -->|inbox| C2
+  C3 -->|ask_parent| PARENT
+  C1 -->|team event| MESH[(delegation_team_events)]
+  C2 -->|team event| MESH
+  C3 -->|team event| MESH
+  C1 --> USAGE[(llm_usage with ancestry)]
+  C2 --> USAGE
+  C3 --> USAGE
+```
 
 `peer_message` in [`peer_message.py`](../machina/tools/peer_message.py) supports `list`, `send`, `inbox`, and `ask_parent`:
 
@@ -213,21 +299,126 @@ Full detail and controls are in [RESIDENT.md](RESIDENT.md); acceptance checks ar
 - Recipients must be running siblings of the same parent.
 - Messages are bounded to 2,000 characters, redacted at the store boundary, and returned as `untrusted_peer_messages`.
 - `ask_parent` uses the immediate reply channel when available; if closed, a question can be queued for Maki's next turn while the worker turn is live.
+- `delegation_team_events` is append-only under one root session and can carry an optional directed recipient. It is team context, not authority.
+- Usage rows snapshot ancestor session/agent IDs so subtree spend survives deleting an intermediate worker.
 
 External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [ECC_AGENTS.md](ECC_AGENTS.md), and [ROUTING.md](ROUTING.md).
 
-## 7. OpenSpec workflow
+## 7. Memory, RSI, and growth
+
+### Memory pipeline
+
+Memory consolidation is a post-turn pipeline, not a rewrite of the transcript. Candidates carry provenance; importance, deduplication, embeddings, and the entity/time graph decide what can be retrieved later. The approval gate is opt-in (`memory_approval_enabled`, default off); when enabled, `pending_memories` holds the candidate until `machina memory-approve` or `memory-reject`.
+
+```mermaid
+flowchart TD
+  TURN[Turn and tool results] --> EXTRACT[LLM extraction]
+  EXTRACT --> CAND[Candidates with provenance]
+  CAND --> SCORE[Importance, dedup, embeddings]
+  SCORE --> GATE{Approval enabled}
+  GATE -->|yes| PENDING[(pending_memories)]
+  PENDING -->|approve| MEM[(memories)]
+  GATE -->|no, default| MEM
+  MEM --> GRAPH[memory_entities and memory_edges]
+  GRAPH --> RETRIEVE[Budgeted retrieval]
+  RETRIEVE --> PROMPT[Next projection]
+  MEM --> FORGET[Correct, quarantine, or forget]
+  TURN --> EPISODE[RSI episode]
+  EPISODE --> WEIGHTS[Strategy and skill weights]
+  WEIGHTS --> PROMPT
+```
+
+- Extraction asks the provider for preference, decision, fact, event, and transient candidates, then scores and deduplicates them (cosine threshold and normalized-content dedup). A partial write keeps the checkpoint retryable.
+- Retrieval combines dense similarity, keyword search, recency/importance, persona boosts, and graph expansion, then reranks under a budget. Omitted entries are counted rather than silently dropped.
+- Forgetting, correction, and quarantine are separate operations. Extraction can be wrong; retrieve with care and inspect provenance.
+- RSI records a bounded episode from actual tool outcomes, terminal status, tokens, iterations, and skills. It adjusts strategy and capability weights in a small range and keeps revisions; it does not rewrite model weights, executable code, permissions, or raw turn text. Human feedback can replace the automatic proxy.
+- `rsi_enabled`, `memory_enabled`, and `personality_growth_enabled` must all be on for RSI. Revisions are reversible and capped.
+
+See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
+
+## 8. Workbench: editor, LSP, Problems, and status
+
+The terminal UI is a real workbench, not only a chat pane. It is built on `@earendil-works/pi-tui` and talks to the Python gateway over JSON-RPC on stdio.
+
+```mermaid
+flowchart TB
+  subgraph UI[Terminal UI]
+    SHELL[App shell, nav, command strip]
+    EDITOR[Editor, tabs, explorer]
+    LSP[LSP intelligence]
+    PROBLEMS[Problems pane]
+    CHANGES[Changes, diff, review]
+    STATUS[Activity: sessions, agents, shells, tools]
+    COMMANDS[Commands, pickers, quick open]
+  end
+  ENGINE[Shared turn engine]
+  GATEWAY[Gateway RPC]
+
+  EDITOR --> LSP
+  LSP --> PROBLEMS
+  CHANGES --> REVIEW[Rules or read-only model review]
+  REVIEW -->|Fix in Chat| ENGINE
+  COMMANDS --> ENGINE
+  STATUS --> ENGINE
+  SHELL --> GATEWAY
+  EDITOR --> GATEWAY
+  LSP --> GATEWAY
+  CHANGES --> GATEWAY
+  GATEWAY --> ENGINE
+```
+
+| Layer | What the code does | Boundaries |
+| --- | --- | --- |
+| Workspace and editor | Opens a trusted workspace, tracks tabs and buffers, save-as, compare-and-swap saves, conflict choices, dirty-close sequencing, quick open | `ui/src/features/workspace.ts`, `ui/src/app/workspace.ts`, `ui/src/editor/` |
+| LSP | Starts/restarts language servers, sends document/version/position requests, tracks server generation and freshness, cancels superseded work | [`machina/workspace/lsp.py`](../machina/workspace/lsp.py), `ui/src/editor/intelligence.ts` |
+| Problems | Version-aware per-producer diagnostics; stale pushes dropped; bounded rows; severity ordering; jump-to-line | [`ui/src/components/ProblemsPane.ts`](../ui/src/components/ProblemsPane.ts), [`ui/test/editor-problems.test.ts`](../ui/test/editor-problems.test.ts) |
+| Changes | Per-prompt snapshot list, diff files, review runs, handled findings, Fix in Chat | [`machina/gateway/features/changes.py`](../machina/gateway/features/changes.py), [`ui/src/app/changes.ts`](../ui/src/app/changes.ts) |
+| Status | Sessions, agents, shells, tools, MCP, harness jobs, queued steering, approvals count | [`ui/src/app/status.ts`](../ui/src/app/status.ts), [`ui/src/app/statusRows.ts`](../ui/src/app/statusRows.ts) |
+| Commands | `/workspace`, `/lsp`, `/changes`, `/activity`, model/mode/session/skill commands, pickers | [`ui/src/commands.ts`](../ui/src/commands.ts), [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts) |
+
+Limits: this is a TUI workspace, not a VS Code extension host or a general IDE. LSP quality depends on the servers you configure and the trust state of the workspace. Status lists are bounded projections, not an audit log.
+
+## 9. Changes, diff, and review
+
+The Changes screen is prompt-centric, not commit-centric. Each row is the snapshot opened at the start of one agent turn and finalized at its end. Before a file tool changes a path, the previous bytes are copied once into that turn's snapshot; at turn end the manifest records post-write hashes. Undo refuses to overwrite edits made after the snapshot.
+
+```mermaid
+flowchart LR
+  TURN[Turn starts] --> SNAP[Open workspace snapshot]
+  SNAP --> EDIT[File tools copy prior bytes]
+  EDIT --> END[Turn ends and finalize hashes]
+  END --> LIST[changes.list per prompt]
+  LIST --> DIFF[changes.diff]
+  DIFF --> RULES[Rules review]
+  DIFF --> MODEL[Read-only model review]
+  RULES --> FINDINGS[Stored findings]
+  MODEL --> FINDINGS
+  FINDINGS --> FIX[Fix in Chat steering]
+  FIX --> ENGINE[Shared turn engine]
+  ENGINE --> BROKER[Permission broker]
+  BROKER --> APPLY[Any actual edit]
+```
+
+- Two engines share one record shape: deterministic rules and an optional read-only model reviewer. Rules cover secrets, dangerous permissions, bare exceptions, unsafe deserialization, SQL construction, and similar patterns. The model reviewer receives the stable diff (80k chars cap), returns severity-ranked findings, and has findings outside the diff omitted and truncation disclosed.
+- Review runs are workspace- and snapshot-scoped. They do not depend on a Git commit and do not touch working-tree state.
+- **Fix in Chat** queues a normal steering message through the shared engine. It does not apply a patch. The model's actual edit still passes the ordinary permission broker, including digest-bound approval when policy requires it. This is the permissioned apply path.
+- `review-readonly` is a deterministic task class recognized by [`intent.py`](../machina/core/intent.py) and [`task_descriptor.py`](../machina/core/task_descriptor.py). It sets read-only operation scope and pins the request accordingly. [`controller/complexity.py`](../machina/controller/complexity.py) scores that class for routing. The controller package is deterministic triage/scoring; parts are wired into routing and the meta-harness, but it is not a separate reviewer loop or a fully wired controller.
+- CodeRabbit is research input only: [`RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted integration. The built-in pipeline reproduces diff-scoped review runs, severity findings, handled state, and a conversation handoff; it does not reproduce CodeRabbit's hosted service, GitHub app, or external corpus.
+
+## 10. OpenSpec inspection
 
 [`machina/tools/openspec.py`](../machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect. It performs read-only workspace inspection:
 
 - lists active changes and baseline capabilities;
 - checks Requirement/Scenario headings and delta/baseline conflicts;
-- identifies missing artifacts and maps unlinked tasks to GitHub issue drafts;
-- reports linked issues separately and requires approval before publication.
+- identifies missing artifacts and invalid change metadata;
+- pages local tasks, linked GitHub issues, and issue drafts with explicit offsets (20 drafts and 64 linked issues per page);
+- reports linked issues separately because the tracker owns their state;
+- returns issue drafts with a deterministic marker; publication is a separate authorized action.
 
-This is an inspection and drafting aid, not an autonomous OpenSpec change runner. The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py).
+This is an inspection and drafting aid, not an autonomous OpenSpec change runner. It does not edit specs, create branches, or publish issues. The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md).
 
-## 8. Gateway, API, SSE, and mobile
+## 11. Gateway, API, SSE, and mobile
 
 | Surface | Entry | Notes |
 | --- | --- | --- |
@@ -236,6 +427,7 @@ This is an inspection and drafting aid, not an autonomous OpenSpec change runner
 | HTTP | [`machina/api/`](../machina/api) | `/health`, `/ready`, authenticated `/metrics`, `/rpc` subset, and the prompt stream. |
 | MCP | [`machina/tools/`](../machina/tools) and headless CLI | Inbound MCP clients invoke headless chat; outbound MCP tools are broker effects. |
 | ACP | `machina acp` | Editor bridge into the shared engine. |
+| Notch | Loopback HTTP `/rpc` with a 0600 token | Resident-scoped local surface; not a generic remote credential. |
 | Mobile | `/api/v1/mobile/*` | Narrow facade for paired devices. |
 
 Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials` and `interop.run` even with a valid API key. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
@@ -261,24 +453,24 @@ sequenceDiagram
 
 Mobile limits are explicit: no PWA assets, no push notifications, no mobile cancel/steer, process-local pairing codes, in-process detached turns, no restart-resume, and bounded event replay. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) for the full contract and threat model.
 
-## 9. Notch, signing, TCC, and remote deployment
+## 12. Notch, signing, TCC, and remote deployment
 
-The native Swift client in [`notch/`](../notch/README.md) talks to the loopback gateway with `~/.machina/notch.token` (mode 0600). It never receives host credentials. `machina init` and the API lifespan create the token.
+The native Swift client in [`notch/`](../notch/README.md) reaches the gateway over loopback HTTP with `~/.machina/notch.token` (mode 0600). It never receives host credentials. `machina init` and the API lifespan create the token. The notch credential is scoped to resident routes; it is not a generic API key.
 
 The bundle script verifies a new app before replacing an existing build. Signing uses a stable certificate: an eligible Developer ID Application or Apple Development identity when available, otherwise a locally generated `Machina Notch Local Signing` identity under `~/.machina/signing/`. Stable signing preserves the certificate-based designated requirement so macOS keeps granted TCC permissions across rebuilds. There is only one launchable path for TCC to attribute permissions to.
 
-For remote access, keep Machina on loopback and put Tailscale or a TLS reverse proxy in front of it. Never publish the API port directly. `X-Forwarded-For` is ignored unless the TCP peer is explicitly listed in `MACHINA_TRUSTED_PROXIES`. See [REMOTE_MOBILE.md](REMOTE_MOBILE.md#deployment).
+For remote access, keep Machina on loopback and put Tailscale or a TLS reverse proxy in front of it. Never publish the API port directly. `X-Forwarded-For` is ignored unless the TCP peer is explicitly listed in `MACHINA_TRUSTED_PROXIES`. See [REMOTE_MOBILE.md](REMOTE_MOBILE.md#deployment) and [REMOTE_HOST.md](REMOTE_HOST.md).
 
 Open work: Developer ID signing and notarization. A rebuilt development bundle can require macOS permissions to be granted again.
 
-## 10. Providers and deterministic routing
+## 13. Providers and deterministic routing
 
 The router filters the connected-model inventory by capability and policy, then ranks planner, supervisor, worker, and utility routes without an LLM call to choose the model. The same inventory, task profile, and policy produce the same route; credentials, limits, and availability can still change between runs.
 
 ```mermaid
 flowchart LR
   INV[Connected inventory] --> FILTER[Capability and policy filters]
-  PROFILE[Task profile] --> SCORE[Role and task scores]
+  PROFILE[Task profile and complexity] --> SCORE[Role and task scores]
   FILTER --> SCORE
   SCORE --> ROUTE[Selected route and reasons]
   ROUTE --> FALLBACK[Fallback candidates]
@@ -290,10 +482,11 @@ flowchart LR
 - Explicit parallel plans validate track count, dependencies, artifact ownership, and caps before fan-out.
 - `worker_transport` can be `native`, `proxy`, or `mcp`; MCP harness transports are text-only and cannot carry Machina tool schemas.
 - Pricing and usage that cannot be established remain unknown rather than guessed.
+- `score_complexity` feeds routing and the meta-harness. It is deterministic and has no provider call; it is not a hidden second agent.
 
 Commands and examples are in [ROUTING.md](ROUTING.md). Provider-specific connections are documented in [KIRO_PROXY.md](KIRO_PROXY.md), [HERMES_PROXY.md](HERMES_PROXY.md), and [MCP.md](MCP.md).
 
-## 11. Skills, agents, and extensibility
+## 14. Skills, agents, and extensibility
 
 Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled ECC skills and agents are documented in [ECC_SKILLS.md](ECC_SKILLS.md) and [ECC_AGENTS.md](ECC_AGENTS.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -308,22 +501,25 @@ Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only 
 
 Use `machina skills`, `machina providers`, `machina mcp`, and `machina harnesses` to inspect extension state.
 
-## 12. Testing and CI
+## 15. Testing and CI
 
 The repository suite, CI gates, architecture ratchet, and static analysis are described in [tests-CI audit](audit/2026-11-29/tests-ci-quality.md) and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 | Evidence | What it checks | Limit |
 | --- | --- | --- |
-| Pytest suite | Turn transports, approval binding, tool phases, usage settlement, resident authority, remote mobile | Collection count is inventory, not a passing run |
+| Pytest suite | Turn transports, approval binding, tool phases, usage settlement, resident authority, remote mobile, memory, delegation, OpenSpec, review | Collection count is inventory, not a passing run |
+| UI unit and golden suites | Workspace, editor, LSP, Problems, Changes, review, approval, activity frames | Fixtures cover selected states and terminal sizes |
 | Disposable PostgreSQL CI | Schema and database-backed flows | Results apply to the pinned workflow environment |
 | Golden turn traces | Normalized event order, content hashes, usage, and terminals for scripted providers | No live-provider calls |
-| UI golden frames and replay | Rendered states and keyboard checkpoints | Fixtures cover selected states and terminal sizes |
+| Golden UI frames | Byte-stable Chat/Activity/Changes/approval screens | Deterministic fixtures, not live customer sessions |
 | Swift and PowerShell gates | Notch build behavior and installer contract | Platform-specific |
 | Architecture ratchet | Tracked file/method lengths and import cycles | Baseline is a policy, not proof of correctness |
 
+Useful focused tests: [`test_turn_lifecycle.py`](../tests/test_turn_lifecycle.py), [`test_tool_batch_phases.py`](../tests/test_tool_batch_phases.py), [`test_approval_resume.py`](../tests/test_approval_resume.py), [`test_post_turn_memory.py`](../tests/test_post_turn_memory.py), [`test_peer_message.py`](../tests/test_peer_message.py), [`test_review_model.py`](../tests/test_review_model.py), [`test_openspec.py`](../tests/test_openspec.py), [`editor-problems.test.ts`](../ui/test/editor-problems.test.ts), [`changes.test.ts`](../ui/test/changes.test.ts), and [`test_remote_mobile.py`](../tests/test_remote_mobile.py).
+
 Live provider behavior, platform isolation, alert delivery, and a verified restore still depend on the actual deployment.
 
-## 13. Security, performance, and current limits
+## 16. Security, performance, and current limits
 
 ### Security model
 
@@ -333,13 +529,15 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - Browser and connector targets are validated before send and rechecked at execution.
 - Tool results are redacted before persistence; audit and diagnostic surfaces are sanitized.
 - Plugins run in-process with host privileges. Local-first is not local-only: providers receive sent prompts and tool results.
+- Review findings are advisory. They do not grant authority and do not apply edits.
 
 ### Performance notes
 
 - Context projection and tokenization are on the turn hot path; the request gate can disclose omissions instead of silently dropping protected material.
-- Usage reservation and settlement are durable and now preserve successful answers on settlement failure.
+- Usage reservation and settlement are durable and preserve successful answers on settlement failure.
 - Mobile text deltas are coalesced before persistence, but event replay remains a reconnect convenience with bounded retention, not an audit log.
 - Hot indexes and idempotent startup DDL were added in the fix wave; profile your own workload before changing retention or concurrency defaults.
+- Problems and status lists are bounded projections; they are not unbounded logs.
 - The deep audit reports remain useful for understanding historical bottlenecks; do not treat pre-fix line numbers as current.
 
 ### Known limits
@@ -350,10 +548,15 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - Redaction cannot identify every unknown, encoded, or transformed secret. Protect `.env`, PostgreSQL, backups, logs, and the workspace.
 - Mobile detached turns are in-process and lost on server restart; pairing codes are process-local; no push, PWA, cancel, or steering path exists.
 - Resident personal activity supports small text artifacts only. A crash between file write and database commit can leave an unlisted file whose reservation still counts. A complete project correction and forgetting interface remains open.
+- RSI is bounded strategy/skill weighting, not model self-modification. It can be wrong and should be inspected.
+- The memory approval gate is opt-in; default behavior writes approved-by-policy memories directly.
+- The workbench is a TUI. LSP quality depends on configured servers; the Problems pane is diagnostic state, not a full static-analysis product.
+- Change review is per-prompt and diff-scoped. The model reviewer can miss issues, and the rules engine is pattern-based. "Fix in Chat" is a conversation handoff, not an automatic patch.
+- OpenSpec inspection does not publish issues or run a change. Publication is a separate authorized agent action.
 - Notarization remains open. Stable local signing preserves TCC grants, but a development rebuild can still require fresh macOS permissions.
 - Compose has no Docker socket, so terminal sandbox execution is unavailable there by design.
 
-## 14. Contribution and runbooks
+## 17. Contribution and runbooks
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — development workflow
 - [OPERATIONS.md](../OPERATIONS.md) — deployment, configuration contract, backup, restore, upgrades
