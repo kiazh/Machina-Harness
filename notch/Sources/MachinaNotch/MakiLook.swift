@@ -478,9 +478,10 @@ struct MakiAvatar: View {
     }
 }
 
-/// A mascot-only reaction. It is deliberately not a `Button`: a tap changes the
-/// face and plays a soft cue without opening a page, taking focus, or firing a
-/// nearby control.
+/// A mascot-only wake reaction. It is deliberately not a `Button`: a tap lifts
+/// and opens the eyes, plays a soft wake cue, keeps the happy reaction inside
+/// that same motion, then settles. It never opens a page, takes focus, fires a
+/// nearby control, or turns amber unless the microphone is actually listening.
 struct MakiMascotButton: View {
     var mood: MakiMood
     var size: CGFloat = 86
@@ -490,20 +491,33 @@ struct MakiMascotButton: View {
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
-    @State private var reacting = false
-    @State private var resetWork: DispatchWorkItem?
+    @State private var waking = false
+    @State private var awake = false
+    @State private var settleWork: DispatchWorkItem?
+    @State private var restWork: DispatchWorkItem?
 
     private var reduced: Bool { systemReduce || reducePreference }
 
+    /// The wake is a visual state only. It never substitutes `.listening`, so
+    /// amber stays reserved for an open microphone.
+    private var shownMood: MakiMood {
+        if waking { return .sharing }
+        if awake { return .idle }
+        return mood
+    }
+
     var body: some View {
         MakiAvatar(
-            mood: reacting ? .sharing : mood,
+            mood: shownMood,
             size: size,
             calm: calm,
             suspended: suspended
         )
-        .scaleEffect(reacting ? 1.08 : 1)
-        .offset(y: reacting ? -5 : 0)
+        .scaleEffect(
+            x: waking && !reduced ? 1.05 : 1,
+            y: waking && !reduced ? 1.11 : 1
+        )
+        .offset(y: waking && !reduced ? -6 : (awake && !reduced ? -2 : 0))
         .contentShape(Circle())
         .onTapGesture(perform: react)
         .accessibilityElement(children: .ignore)
@@ -514,14 +528,25 @@ struct MakiMascotButton: View {
 
     private func react() {
         action?()
-        SoundPlayer.shared.play(.happy)
-        resetWork?.cancel()
-        withAnimation(reduced ? nil : IslandMotion.spring) { reacting = true }
-        let work = DispatchWorkItem {
-            withAnimation(reduced ? nil : IslandMotion.medium) { reacting = false }
+        settleWork?.cancel()
+        restWork?.cancel()
+        SoundPlayer.shared.play(.wake)
+        withAnimation(reduced ? nil : IslandMotion.spring) {
+            waking = true
+            awake = true
         }
-        resetWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.46, execute: work)
+        let settle = DispatchWorkItem {
+            // The happy beat is the landing half of the wake, not a second cue.
+            SoundPlayer.shared.play(.happy)
+            withAnimation(reduced ? nil : IslandMotion.medium) { waking = false }
+        }
+        let rest = DispatchWorkItem {
+            withAnimation(reduced ? nil : IslandMotion.medium) { awake = false }
+        }
+        settleWork = settle
+        restWork = rest
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduced ? 0.12 : 0.42), execute: settle)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.2, execute: rest)
     }
 }
 
@@ -693,6 +718,78 @@ struct MakiWaveform: View {
         }
         let opacity = mood == .offline ? 0.24 : 0.82
         context.fill(path, with: .color(MakiPalette.text.opacity(opacity)))
+    }
+}
+
+/// The wide monochrome dither wave under the hero. It is drawn from real time:
+/// a slow travelling phase plus subtle amplitude breathing, never a static
+/// image. Characters stay inside their own band so surrounding text remains
+/// legible, and Reduce Motion freezes one honest frame.
+struct MakiAsciiWave: View {
+    var mood: MakiMood
+    var height: CGFloat = 48
+    var level: Double = 0
+    var suspended = false
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+
+    private var reduced: Bool {
+        suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 12, paused: reduced)) { timeline in
+            Canvas { context, size in
+                draw(
+                    context: context,
+                    size: size,
+                    time: reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                )
+            }
+        }
+        .frame(height: height)
+        .accessibilityLabel("Maki signal")
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
+        guard size.width > 0, size.height > 0 else { return }
+        let base: CGFloat
+        if suspended {
+            base = 0
+        } else {
+            switch mood {
+            case .offline: base = 0
+            case .resting: base = 0.11
+            case .idle: base = 0.20
+            case .working: base = 0.24
+            case .sharing: base = 0.27
+            case .listening: base = 0.18 + CGFloat(min(1, max(0, level))) * 0.22
+            case .waiting: base = 0.15
+            }
+        }
+
+        let fontSize = min(8.5, max(6, height / 6))
+        let columnStep = fontSize * 0.62
+        let rows = max(3, Int(height / fontSize))
+        for row in 0..<rows {
+            let y = fontSize * 0.5 + CGFloat(row) * fontSize
+            for x in stride(from: CGFloat(2), to: size.width - 2, by: columnStep) {
+                let u = Double(x / size.width)
+                let value = MakiWaveField.density(
+                    u: u, row: row, rows: rows, time: time, base: Double(base)
+                )
+                let index = MakiWaveField.symbolIndex(density: value)
+                guard index > 0, index < MakiWaveField.ramp.count else { continue }
+                let alpha = 0.42 + value * 0.42
+                context.draw(
+                    Text(String(MakiWaveField.ramp[index]))
+                        .font(.system(size: fontSize, weight: .regular, design: .monospaced))
+                        .foregroundColor(MakiPalette.text.opacity(alpha)),
+                    at: CGPoint(x: x, y: y)
+                )
+            }
+        }
     }
 }
 
@@ -993,6 +1090,66 @@ struct MakiProgress: View {
 
 // MARK: - Motion primitives
 
+extension Notification.Name {
+    /// Scroll and page changes must drop every row highlight at once.
+    static let makiHoverReset = Notification.Name("com.machina.notch.hoverReset")
+}
+
+/// Exactly one row can be lit. Every `MakiHover` registers with this shared
+/// coordinator, so a new row takes over atomically and an exiting row cannot
+/// leave a stale highlight behind. The exit is deferred by one turn to avoid a
+/// one-frame flicker when the pointer crosses directly between adjacent rows.
+@MainActor
+final class MakiHoverCoordinator: ObservableObject {
+    static let shared = MakiHoverCoordinator()
+
+    @Published private(set) var activeID: UUID?
+    private var exitWork: DispatchWorkItem?
+    private let debugEnabled = ProcessInfo.processInfo.environment["MACHINA_NOTCH_DEBUG"] == "1"
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: .makiHoverReset, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reset() }
+        }
+    }
+
+    func enter(_ id: UUID) {
+        exitWork?.cancel()
+        exitWork = nil
+        guard activeID != id else { return }
+        debugLog("enter \(id.uuidString.prefix(8))")
+        activeID = id
+    }
+
+    func exit(_ id: UUID) {
+        guard activeID == id else { return }
+        exitWork?.cancel()
+        debugLog("exit scheduled \(id.uuidString.prefix(8))")
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.activeID == id else { return }
+            self.activeID = nil
+            self.exitWork = nil
+            self.debugLog("cleared \(id.uuidString.prefix(8))")
+        }
+        exitWork = work
+        DispatchQueue.main.async(execute: work)
+    }
+
+    func reset() {
+        exitWork?.cancel()
+        exitWork = nil
+        debugLog("reset")
+        activeID = nil
+    }
+
+    private func debugLog(_ message: String) {
+        guard debugEnabled else { return }
+        FileHandle.standardError.write(Data("[hover] \(message)\n".utf8))
+    }
+}
+
 /// AppKit tracking areas are stable inside the notch panel. SwiftUI `.onHover`
 /// tears its tracking area down during the expand swap and has crashed this
 /// process before, so every hover state goes through this small view instead.
@@ -1046,11 +1203,14 @@ struct MakiHoverTracker: NSViewRepresentable {
     }
 }
 
-/// Gives a child a boolean hover state without SwiftUI's `.onHover`.
+/// Gives a child a boolean hover state without SwiftUI's `.onHover`. All rows
+/// share one active identity, so moving down a list lights only the row under
+/// the pointer; exit, scroll and page changes clear it through the coordinator.
 struct MakiHover<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
-    @State private var hovering = false
+    @ObservedObject private var coordinator = MakiHoverCoordinator.shared
+    @State private var identity = UUID()
 
     private let content: (Bool) -> Content
 
@@ -1059,20 +1219,18 @@ struct MakiHover<Content: View>: View {
     }
 
     private var reduced: Bool { systemReduce || reducePreference }
+    private var hovering: Bool { coordinator.activeID == identity && !reduced }
 
     var body: some View {
-        content(hovering && !reduced)
+        content(hovering)
             .overlay(
                 MakiHoverTracker { value in
-                    guard hovering != value else { return }
-                    if reduced {
-                        hovering = value
-                    } else {
-                        withAnimation(MakiMotion.quick) { hovering = value }
-                    }
+                    if value { coordinator.enter(identity) }
+                    else { coordinator.exit(identity) }
                 }
                 .allowsHitTesting(false)
             )
+            .onDisappear { coordinator.exit(identity) }
     }
 }
 

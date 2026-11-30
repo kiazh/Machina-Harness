@@ -4,6 +4,7 @@ import Foundation
     @MainActor static func main() async throws {
         ScreenRequestCheck.run()
         VoiceShortcutBindingCheck.run()
+        MakiOperatorFixCheck.run()
         DesktopYieldCoverageCheck.run()
         await ActivityNoticesCheck.run()
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)

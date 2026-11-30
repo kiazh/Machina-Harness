@@ -204,6 +204,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     /// Global press: start the shared dictation session and expose the small
     /// listening surface without activating the panel or the app.
     private func startPushToTalk() {
+        debugLog("push-to-talk press from page state")
         model.voiceReplyPinned = false
         cancelVoiceReplyWatch()
         model.hideGlance()
@@ -218,6 +219,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     /// Global release: stop the microphone and let recognition deliver its
     /// final transcript to the shared send path.
     private func finishPushToTalk() {
+        debugLog("push-to-talk release")
         VoiceInput.shared.stop()
     }
 
@@ -329,6 +331,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     /// published model value is its mirror for SwiftUI. Callers never queue a
     /// delayed state change, so back-to-back clicks retarget the same morph.
     private func setExpanded(_ target: Bool, activate: Bool, restoreFocus: Bool) {
+        MakiHoverCoordinator.shared.reset()
         glanceWork?.cancel()
         glanceWork = nil
         glanceHideWork?.cancel()
@@ -632,6 +635,20 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             return event
         }) {
             monitors.append(local)
+        }
+
+        // A scroll changes which rows sit under the pointer. Clear every row
+        // highlight at once instead of waiting for a stale tracking area exit.
+        if let localScroll = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel], handler: { event in
+            DispatchQueue.main.async { MakiHoverCoordinator.shared.reset() }
+            return event
+        }) {
+            monitors.append(localScroll)
+        }
+        if let globalScroll = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel], handler: { _ in
+            DispatchQueue.main.async { MakiHoverCoordinator.shared.reset() }
+        }) {
+            monitors.append(globalScroll)
         }
 
         if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] event in

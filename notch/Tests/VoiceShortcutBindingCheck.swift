@@ -3,7 +3,7 @@ import Foundation
 enum VoiceShortcutBindingCheck {
     static func run() {
         let requested = VoiceShortcutBinding.commandGrave
-        precondition(requested.keyCode == 10, "Command–` must use the ANSI grave key code")
+        precondition(requested.keyCode == 50, "Command–` must use the ANSI grave key code (50)")
         precondition(requested.modifiers == 1 << 8, "Command–` must use the command modifier")
         precondition(requested.label == "Command–`", "Requested shortcut label drifted")
 

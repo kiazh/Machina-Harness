@@ -8,11 +8,13 @@ struct VoiceShortcutBinding: Equatable, Hashable {
     var modifiers: UInt32
     var label: String
 
+    // kVK_ANSI_Grave is 50 on a US/ANSI keyboard. 10 is the ISO section
+    // key, which is not the backtick most MacBooks send.
     static let commandGrave = VoiceShortcutBinding(
-        keyCode: 10, modifiers: 1 << 8, label: "Command–`"
+        keyCode: 50, modifiers: 1 << 8, label: "Command–`"
     )
     static let optionGrave = VoiceShortcutBinding(
-        keyCode: 10, modifiers: 1 << 11, label: "Option–`"
+        keyCode: 50, modifiers: 1 << 11, label: "Option–`"
     )
     static let optionSpace = VoiceShortcutBinding(
         keyCode: 49, modifiers: 1 << 11, label: "Option–Space"
@@ -36,7 +38,9 @@ struct VoiceShortcutBinding: Equatable, Hashable {
               defaults.object(forKey: Defaults.modifiers) != nil else {
             return .commandGrave
         }
-        let keyCode = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.keyCode)))
+        let storedKeyCode = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.keyCode)))
+        // Migrate the earlier ISO-section code to the real ANSI backtick.
+        let keyCode = storedKeyCode == 10 ? 50 : storedKeyCode
         let modifiers = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.modifiers)))
         return presets.first { $0.keyCode == keyCode && $0.modifiers == modifiers }
             ?? VoiceShortcutBinding(
@@ -75,7 +79,8 @@ struct VoiceShortcutStatus: Equatable {
         let defaults = UserDefaults.standard
         let active: VoiceShortcutBinding? = {
             guard defaults.object(forKey: Defaults.keyCode) != nil else { return nil }
-            let keyCode = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.keyCode)))
+            let storedKeyCode = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.keyCode)))
+            let keyCode = storedKeyCode == 10 ? 50 : storedKeyCode
             let modifiers = UInt32(bitPattern: Int32(defaults.integer(forKey: Defaults.modifiers)))
             return VoiceShortcutBinding.presets.first {
                 $0.keyCode == keyCode && $0.modifiers == modifiers

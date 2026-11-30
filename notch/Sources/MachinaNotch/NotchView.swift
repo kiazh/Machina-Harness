@@ -67,6 +67,7 @@ struct NotchView: View {
             updateShellWidth()
         }
         .onChange(of: page) { _, _ in
+            MakiHoverCoordinator.shared.reset()
             updateShellWidth()
         }
         .onChange(of: model.metrics) { _, _ in
@@ -739,6 +740,7 @@ struct NotchView: View {
 
     private func go(_ target: MakiPage) {
         if target != page { model.dismissConfirmation() }
+        MakiHoverCoordinator.shared.reset()
         guard target != page else {
             // Only an explicit Talk action takes focus. Home, glance, page
             // changes and hover never steal the keyboard from the operator.
@@ -753,6 +755,7 @@ struct NotchView: View {
 
     private func back() {
         model.dismissConfirmation()
+        MakiHoverCoordinator.shared.reset()
         let previous = trail.popLast() ?? .home
         transition(to: previous, direction: -1)
         updateShellWidth()

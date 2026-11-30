@@ -209,7 +209,7 @@ struct MakiHomeView: View {
             .padding(.top, 8)
             .padding(.bottom, 10)
 
-            MakiWaveform(
+            MakiAsciiWave(
                 mood: mood,
                 height: 48,
                 level: 0,
