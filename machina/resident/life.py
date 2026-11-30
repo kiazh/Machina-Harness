@@ -1310,7 +1310,32 @@ async def cycle(
             if callable(limit) and limit(provider, OUTPUT_LIMIT, None) > OUTPUT_LIMIT:
                 raise ValueError("provider cannot bound personal activity output")
             response = await _think(provider, session.id, token, run, messages)
-            activity = parse_activity(response, displayed)
+            try:
+                activity = parse_activity(response, displayed)
+            except json.JSONDecodeError:
+                # A truncated or prose-only reply is a formatting failure, not
+                # a creative one. Ask once for the same activity as one complete
+                # JSON object; semantic rejections are never retried this way.
+                log_event(
+                    "resident.life.proposal_retry",
+                    level="warning",
+                    session_id=session.id,
+                    run_id=run,
+                )
+                repair = [
+                    *messages,
+                    {"role": "assistant", "content": response[:6000]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "That reply was not valid JSON. Return only one complete JSON "
+                            "object for the activity, with no prose, no markdown, and no "
+                            "trailing commentary."
+                        ),
+                    },
+                ]
+                response = await _think(provider, session.id, token, run, repair)
+                activity = parse_activity(response, displayed)
             # Preserve the storage reservation if the filesystem changed
             # just before an interrupted or uncertain database commit.
             could_have_written_artifact = activity.action != "rest"
@@ -1358,6 +1383,7 @@ async def cycle(
             session_id=session.id,
             run_id=run,
             error=type(error).__name__,
+            detail=str(error)[:200],
         )
         raise
     finally:

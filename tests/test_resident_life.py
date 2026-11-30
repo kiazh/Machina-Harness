@@ -1339,3 +1339,29 @@ async def test_personal_cycle_offers_one_grounded_initiative_and_rest_is_silent(
         await database.fetchval("SELECT count(*) FROM resident_events WHERE source='initiative'")
         == 1
     )
+
+
+@pytest.mark.asyncio
+async def test_truncated_proposal_is_repaired_once(living_resident, monkeypatch):
+    """A truncated JSON plan gets one JSON-only retry, not a failed day."""
+    database, session, _, _ = living_resident
+    calls: list[list[dict]] = []
+
+    async def fake_think(provider, session_id, owner, run, messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            return '{"action":"start","title":"Broken'
+        return json.dumps(
+            {
+                "action": "start",
+                "title": "Repaired project",
+                "interest": "Geometry",
+                "text": "A real note after the repair.",
+            }
+        )
+
+    monkeypatch.setattr(life, "_think", fake_think)
+    assert await life.cycle(session)
+    assert len(calls) == 2
+    assert "not valid JSON" in calls[1][-1]["content"]
+    assert (await life.status())["recent"][0]["status"] == "completed"
