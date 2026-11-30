@@ -5,18 +5,18 @@ This is an evidence index, not a claim that every capability is finished.
 
 | Spec acceptance criterion | Current evidence | State |
 |---|---|---|
-| Bounded personal activity without an assigned goal | `tests/test_resident_life.py` (78 focused acceptance tests with a scripted provider and disposable PostgreSQL); live calculator cycles on 2026-11-29 | Works; journal-write approval and truncated-proposal failures are fixed, pending a clean live day |
+| Bounded personal activity without an assigned goal | `tests/test_resident_life.py` (79 focused acceptance tests); live calculator cycles on 2026-11-29; journal-write carve-out, one JSON repair, and failure reasons landed | Works; a clean live 24-hour run is still pending |
 | Personal project over days, real artifacts, history | `~/.machina/resident-life/7996765c…js` → `d732fcad…txt`; revisions differ; project `8ddec996…` has engagements, question, observation, reflection | Pass |
 | Interests/self-model update from real experiences | `resident_self_updates` rows carry run IDs and revisions; interest strength 0.32, two evidence events | Works; reflection stale since 08:09 |
 | Quiet idle and reliable suspension | `presence` gap 3 s at 04:17; idle CPU 0.0–0.7%; profile pause/suspend tests | Pass for idle; a clean unattended day is not yet proven |
-| Natural conversation, context, initiative, quiet hours | `tests/test_resident_self.py`, `test_resident_acceptance.py`, QA Talk turns, initiative events | Works; quiet-hours policy needs a live check |
-| Multi-step useful work through APIs/browser/GUI | QA approvals and desktop runs; Chrome open/read succeeded with Screen Recording; Gmail compose/send | Works; the final Send click was operator-approved, and the panel-yield fix is in the QA build |
+| Natural conversation, context, initiative, quiet hours | `tests/test_resident_acceptance.py`, `test_resident_initiative.py::test_quiet_hours_defer_without_losing_the_item`, QA Talk turns | Pass (scripted quiet-hours tests + live conversation) |
+| Multi-step useful work through APIs/browser/GUI | QA approvals; Chrome open/read succeeded with real Screen Recording; Gmail compose/send; desktop schema preload fixed so workers act instead of looping on tool_load | Works; a click E2E is blocked only by the locked screen |
 | Authorized email verified, no duplicates after interruption | Gmail “Message sent” receipt; approval/duplicate tests (`test_approval_*`, `test_maki_mail_workflow`) | Sent once; duplicate-after-restart needs a scripted live test |
 | Hotel research and authorized booking | No live connector/booking test in this tree | **Gap** |
 | Pause/cancel an individual task without erasing continuity | `tests/test_workflow_live_approvals.py`, `test_gateway_operations.py`; QA Pause/Resume/Stop | Pass |
-| Restart recovery and uncertain-effect reporting | `test_turn_lifecycle.py`, restart reconciliation, live gateway restarts | Pass for turns; life failures need a stored reason |
+| Restart recovery and uncertain-effect reporting | `test_turn_lifecycle.py`, restart reconciliation, live gateway restarts; life failures now store `resident_life_runs.error` and the Journal shows "Why this cycle stopped" | Pass |
 | Authority cannot be expanded by prompt/page/agent/goal | `test_resident_delegation_authority.py`, permissions tests, approval-turn scope tests | Pass |
-| Notch reflects actual state, readable/accessibility | QA sweep `docs/qa/2026-11-30-ui-feature-sweep.md`; native tests | Six bugs fixed; five visual retests blocked by lock screen |
+| Notch reflects actual state, readable/accessibility | QA sweep + final build: rectangular top-edge panel (y=0, 520→680 per tab), Command–` hold-to-talk with live meter, buddy reactions, clean Talk, 50-toggle stress, all four TCC grants | Built and installed; final physical voice/visual pass blocked by the lock screen |
 | Model change preserves identity/history/workspace | `test_resident_self.py::test_model_change_keeps_identity_projects_and_workspace` switches the session model/provider and reloads the durable identity, project, and workspace | Pass (scripted DB test) |
 
 ## Eval commands

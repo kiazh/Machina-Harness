@@ -678,6 +678,17 @@ struct MakiJournalEntryView: View {
                     .foregroundStyle(Color(hex: 0xD7D7D7))
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
+                if let failure = activity.error, !failure.isEmpty {
+                    MakiDivider()
+                    Text("Why this cycle stopped")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(MakiPalette.amberSoft)
+                    Text(failure)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: 0xBEBEBE))
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let reflection = activity.reflection, !reflection.isEmpty {
                     MakiDivider()
                     Text("Reflection")

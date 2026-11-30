@@ -536,6 +536,7 @@ struct ResidentLife: Decodable {
         let reflection: String?
         let started_at: String?
         let finished_at: String?
+        let error: String?
     }
 
     let enabled: Bool

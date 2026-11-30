@@ -732,6 +732,9 @@ async def test_invalid_personal_proposal_does_not_consume_artifact_storage(
     with pytest.raises(ValueError, match="unknown personal activity"):
         await life.cycle(session)
     assert await database.fetchval("SELECT reserved_bytes FROM resident_life_runs") == 0
+    failed = (await life.status())["recent"][0]
+    assert failed["status"] == "failed"
+    assert "unknown personal activity" in failed["error"]
 
     monkeypatch.setattr(life, "_clock", lambda: start + timedelta(days=1))
     replies.append(

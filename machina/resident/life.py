@@ -393,7 +393,7 @@ async def status() -> dict[str, Any]:
         SELECT id::text, project_id::text,
                CASE WHEN status='running' AND expires_at <= $2 THEN 'interrupted' ELSE status END AS status,
                artifact, revision, observation, reflection, started_at, finished_at, expires_at,
-               drive, candidate_key
+               drive, candidate_key, error
         FROM resident_life_runs
         WHERE profile_key=$1 ORDER BY started_at DESC LIMIT 8
         """,
@@ -1155,7 +1155,9 @@ async def _think(
         await await_joined(asyncio.gather(task, return_exceptions=True))
 
 
-async def _finish_cycle(run_id: uuid.UUID, outcome: str, reserve_storage: bool) -> str | None:
+async def _finish_cycle(
+    run_id: uuid.UUID, outcome: str, reserve_storage: bool, error: str = ""
+) -> str | None:
     async with db.acquire() as conn, conn.transaction():
         if outcome == "failed":
             # Take the settings lock before the run, matching cycle admission.
@@ -1167,13 +1169,15 @@ async def _finish_cycle(run_id: uuid.UUID, outcome: str, reserve_storage: bool) 
             UPDATE resident_life_runs
             SET status=CASE WHEN status='running' THEN $2 ELSE status END,
                 finished_at=COALESCE(finished_at, now()),
-                reserved_bytes=CASE WHEN $3 THEN reserved_bytes ELSE 0 END
+                reserved_bytes=CASE WHEN $3 THEN reserved_bytes ELSE 0 END,
+                error=CASE WHEN $2='failed' THEN $4 ELSE error END
             WHERE id=$1 AND status IN ('running', 'interrupted')
             RETURNING status
             """,
             run_id,
             outcome,
             reserve_storage,
+            error[:200],
         )
         if status == "failed":
             recent = await conn.fetch(
@@ -1286,6 +1290,7 @@ async def cycle(
         return False
     run = None
     outcome = "failed"
+    failure_detail = ""
     could_have_written_artifact = False
     try:
         run = await _admit(session.id, now, *quote)
@@ -1377,6 +1382,9 @@ async def cycle(
         outcome = "interrupted"
         return True
     except Exception as error:
+        from machina.memory.redaction import redact_diagnostic
+
+        failure_detail = redact_diagnostic(error).strip()[:200]
         log_event(
             "resident.life.cycle_failed",
             level="warning",
@@ -1391,7 +1399,9 @@ async def cycle(
         async def release() -> None:
             try:
                 if run is not None:
-                    status = await _finish_cycle(run, outcome, could_have_written_artifact)
+                    status = await _finish_cycle(
+                        run, outcome, could_have_written_artifact, failure_detail
+                    )
                     log_event(
                         "resident.life.finished", session_id=session.id, run_id=run, outcome=status
                     )

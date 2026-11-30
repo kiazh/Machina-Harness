@@ -199,6 +199,7 @@ ALTER TABLE resident_life_projects ADD COLUMN IF NOT EXISTS next_question TEXT N
 ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS reflection TEXT NOT NULL DEFAULT '';
 ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS drive TEXT NOT NULL DEFAULT '';
 ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS candidate_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE resident_life_runs ADD COLUMN IF NOT EXISTS error TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS resident_project_guidance (
     session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
