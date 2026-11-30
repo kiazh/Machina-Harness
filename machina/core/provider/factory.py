@@ -164,7 +164,6 @@ def get_provider(
             model=model or AnthropicProvider.DEFAULT_MODEL, reasoning_effort=reasoning_effort
         )
     elif provider == "chatgpt":
-        # ChatGPT subscription tokens (Codex protocol); no API key involved.
         return ChatGPTProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "copilot":
         # GitHub Copilot seat (GitHub token); no API key.

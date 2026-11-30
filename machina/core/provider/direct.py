@@ -46,12 +46,6 @@ from machina.core.provider.usage_map import parse_openai_usage
 from machina.core.usage import usage_store
 
 
-# ---------------------------------------------------------------------------
-# Direct provider — one transport for every OpenAI-compatible family
-# (OpenAI, DeepSeek, xAI, Groq, Together, Mistral, Google). Driven by a
-# ProviderSpec so base URL, key, default model and effort mapping stay
-# accurate in one table instead of seven copy-pasted classes.
-# ---------------------------------------------------------------------------
 class DirectProvider(LLMProvider, RateLimitBinding):
     """OpenAI-compatible chat API for a single vendor (see PROVIDER_SPECS)."""
 
@@ -84,9 +78,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         self.client = httpx.AsyncClient(
             base_url=spec.base_url,
             headers=headers,
-            # Reasoning models can legitimately spend more than two minutes
-            # deciding after a tool result. A 120s client timeout aborted those
-            # turns before they could emit a first token.
+            # Reasoning models can take over two minutes after a tool result.
             timeout=httpx.Timeout(300.0, connect=15.0),
         )
 
@@ -127,7 +119,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
     ) -> LLMResponse:
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
-        thinking = self._default_thinking if thinking is None else thinking
+        thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
 
         model = model or self.model
         payload: dict[str, Any] = {
@@ -246,7 +238,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         """Stream completion via SSE — yields text deltas as they arrive."""
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
-        thinking = self._default_thinking if thinking is None else thinking
+        thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
         await self._rate_limiter.acquire()
 
         model = model or self.model

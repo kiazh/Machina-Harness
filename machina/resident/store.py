@@ -19,7 +19,9 @@ from typing import Any
 
 import asyncpg
 
+from machina.core.config import config
 from machina.db.connection import db
+from machina.permissions import store as permissions
 
 DEFAULT_PROFILE_KEY = "default"
 DEFAULT_PERSONA = (
@@ -787,8 +789,6 @@ async def log_action(
 
 
 async def pending_approvals(*, session_id: str | None = None) -> list[dict[str, Any]]:
-    from machina.permissions import store as permissions
-
     if session_id:
         return await permissions.list_pending(session_id)
     rows = await db.fetch(
@@ -957,8 +957,6 @@ async def resolve_approval(
     """Resolve an approval as the user or as the resident under a grant."""
     if verdict not in ("approved", "denied", "cancelled", "expired"):
         raise ResidentError("verdict must be approved|denied|cancelled|expired")
-    from machina.permissions import store as permissions
-
     record = await permissions.get_approval(request_id)
     if record is None:
         return None
@@ -1036,8 +1034,6 @@ async def resolve_connector_with_grant(
     request_id: str, *, session_id: str, expected_digest: str
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """Approve the reviewed action and grant two more uses of its exact connector scope."""
-    from machina.permissions import store as permissions
-
     grant: dict[str, Any] = {}
 
     async def authorize(conn: asyncpg.Connection, current: dict) -> None:
@@ -1092,8 +1088,6 @@ async def resolve_connector_with_grant(
 
 async def approve_worker_connector(req: Any) -> str | None:
     """Apply an explicit standing grant for an exact, owned connector action."""
-    from machina.permissions import store as permissions
-
     if (
         req.operation != "tool.mcp_call"
         or len(req.network) != 1
@@ -1155,8 +1149,6 @@ async def approve_worker_desktop(req: Any) -> str | None:
     Returns the approved-and-claimed request id, or None when this request is
     not an owned resident desktop action with qualifying authority.
     """
-    from machina.core.config import config
-    from machina.permissions import store as permissions
     from machina.permissions.policy import _has_full_grant
     from machina.resident.desktop import OPERATION, SEQUENCE_OPERATION
 

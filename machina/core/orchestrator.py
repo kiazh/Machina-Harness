@@ -27,6 +27,7 @@ from machina.core.config import config
 from machina.core.context import context_manager
 from machina.core.exceptions import DelegationAccountingError
 from machina.core.session import session_manager
+from machina.core.team_mesh import record_event, root_session, team_context
 from machina.db.connection import db, parse_command_count
 from machina.memory.redaction import redact_diagnostic
 from machina.observability.diagnostics import record_failure
@@ -47,8 +48,6 @@ async def _record_team_event(
 ) -> None:
     """Best-effort durable team-mesh event; never changes authority or fails work."""
     try:
-        from machina.core.team_mesh import record_event
-
         await record_event(session_id, agent, kind, body, root=root)
     except Exception as error:
         # The mesh is additive context; a board failure must not fail a worker.
@@ -752,8 +751,6 @@ class Orchestrator:
             if parent_session_id is not None:
                 # Every worker starts knowing its teammates and recent team activity.
                 try:
-                    from machina.core.team_mesh import root_session, team_context
-
                     team_root = await root_session(child.id)
                     child_task += "\n\n" + await team_context(team_root, child.id)
                 except Exception as team_error:

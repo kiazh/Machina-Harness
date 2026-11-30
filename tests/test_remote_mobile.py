@@ -614,12 +614,15 @@ async def test_loopback_notch_gets_a_separate_local_budget(monkeypatch) -> None:
     async def probe() -> dict[str, bool]:
         return {"ok": True}
 
-    app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(RateLimitMiddleware, notch_token="fixture-notch")
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
         base_url="http://test",
     ) as client:
+        headers = {"X-Machina-Notch": "fixture-notch"}
         for _ in range(3):
-            assert (await client.get("/probe")).status_code == 200
+            assert (await client.get("/probe", headers=headers)).status_code == 200
+        assert (await client.get("/probe", headers=headers)).status_code == 429
+        # A loopback caller without the notch token keeps the normal budget.
         assert (await client.get("/probe")).status_code == 429
