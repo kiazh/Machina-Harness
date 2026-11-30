@@ -29,9 +29,10 @@ Non-negotiables:
 
 ## Current state (2026-11-30 03:00 UTC)
 
-- Branch `main` at `6d9be8dd`; CI run `46343930181` is watching the revived
-  external suite. `c756ac78` fixed the last 41 DevTools failures locally; the
-  previous run failed only on one ruff `UP041` in `tool_batch.py`, now fixed.
+- Branch `main` at `d90b79ed`; CI run `46375795755` is **fully green**
+  (external suite, smoke, disposable PostgreSQL, UI, native notch, Docker,
+  cross-platform). The external pin is `3478a63`; the undecided repo
+  cancellation cleanup tests are explicitly quarantined in `QUARANTINE.md`.
 - Speed pass: hidden reasoning is off for agent turns by default
   (`agent_thinking: false`), so routine coordinator/worker steps stop paying
   for thinking tokens. Measured coordinator replies dropped from 30-60 s to
@@ -52,8 +53,17 @@ Non-negotiables:
 - Unbacked delegation guard: a tool-free answer that claims a queued worker
   without a `delegate` call gets one repair nudge (`agent_unbacked_delegation`)
   instead of being shown as real activity.
-- Full local suite: 1542 passed, 9 skipped. CI run `46356370451` covers the
-  speed/desktop/mesh commit plus the guard.
+- Full local suite: 1542 passed, 9 skipped.
+- QA sweep (2026-11-30): six UI defects found and fixed (composer focus, Talk
+  pinning, in-surface confirmations, clear-history count, save-copy layering,
+  worker-result labels). Evidence in `docs/qa/`. Installed app PID 18630,
+  idle 0.0-0.7%, but the Mac locked before five visual retests.
+- 24 h acceptance audit: artifact produced and advanced for real (calculator
+  v1 -> variables v2), memories/authority/budgets honest, but only 2 of 7
+  personal cycles completed. Three failed: one journal write was misclassified
+  `security_settings` and asked for approval unattended; two overnight
+  proposal calls returned no usable plan. Self-reflection is stale at 08:09.
+  The window was not a clean unattended day (development restarts/TCC churn).
 - Gateway: `python -m machina serve --host 127.0.0.1 --port 8000`, PID 39158.
 - Notch: the UI polish agent is rebuilding/reinstalling
   `~/Applications/MachinaNotch.app`, so no notch process is running at this
@@ -152,7 +162,9 @@ baseline or add compatibility exports to get green.
    clicks under the panel hit the notch window and return `changed`. The UI
    agent is implementing this.
 6. The 24 h acceptance run must be restarted and left untouched (no service or
-   Postgres restarts) to be meaningful.
+   Postgres restarts) after fixing the life-cycle journal-write policy false
+   positive and the truncated/invalid proposal retries. The current window is
+   audited but not a clean unattended day.
 7. `tests/test_questions.py::test_notch_question_resumes_only_its_delegated_worker`
    fails in combined runs because `resident.self_model.db` binds the first
    disposable database; passes in isolation. Needs a fixture that patches the
