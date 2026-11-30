@@ -47,7 +47,7 @@ MECHANISMS: dict[str, str] = {
     "skills": "catalog-first, stage-aware loading, revisions, learning review, marketplace",
     "rag": "document ingestion, embeddings, hybrid search, reranking",
     "workspace": "editor, explorer, language servers, quick open, diagnostics, git review",
-    "web": "search, extract, crawl, research, public browser render, loopback verify, OpenCLI on logged-in Chrome",
+    "web": "search, extract, crawl, research, public browser, OpenCLI",
     "artifacts": "store-before-publish, character paging, literal search, metadata inspection",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",

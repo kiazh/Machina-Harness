@@ -23,9 +23,9 @@ def test_web_research_indexes_up_to_eight_pages_and_defaults_to_five() -> None:
     assert "web_browse" in description
 
 
-def test_web_search_returns_up_to_twenty_leads() -> None:
+def test_web_search_returns_up_to_ten_leads() -> None:
     limit = _tool("web_search").parameters["properties"]["limit"]
-    assert limit["maximum"] == 20
+    assert limit["maximum"] == 10
     assert limit["default"] == 5
     description = _tool("web_search").description
     assert "leads, not evidence" in description
