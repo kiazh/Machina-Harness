@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import SwiftUI
 
 struct NotchView: View {
@@ -19,17 +19,24 @@ struct NotchView: View {
     @State private var selectedApprovalID: String?
     @State private var pageOffset: CGFloat = 0
     @State private var pageOpacity: Double = 1
-    @State private var placeholderWiggle = false
-    @State private var sendBounce = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var chatAtBottom = true
+    @Namespace private var navNamespace
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
-    private var reduced: Bool { reduceMotion || reducePreference }
+    private static var launchPage: MakiPage? {
+        let prefix = "--maki-page="
+        for argument in ProcessInfo.processInfo.arguments where argument.hasPrefix(prefix) {
+            return MakiPage(rawValue: String(argument.dropFirst(prefix.count)))
+        }
+        return nil
+    }
+
+    private var reduced: Bool { systemReduce || reducePreference }
     private var metrics: IslandMetrics { model.metrics }
     private var mood: MakiMood { model.makiMood }
-    private var shellWidth: CGFloat {
-        page.deep ? metrics.deepWidth : metrics.expandedWidth
-    }
+    private var suspended: Bool { model.status?.profile.paused == true }
+    private var shellWidth: CGFloat { page.deep ? metrics.deepWidth : metrics.expandedWidth }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -41,27 +48,27 @@ struct NotchView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // Hover stays in AppKit's stable tracking area. There is deliberately
-        // no SwiftUI .onHover here; that teardown crashed during the swap.
+        // AppKit owns hover; there is deliberately no SwiftUI .onHover here.
         .onExitCommand(perform: handleEscape)
         .onAppear {
             configureVoice()
             updateShellWidth()
+            // Test-only route selector. It opens a real page at launch; it does
+            // not create or fake any resident data.
+            if let initial = Self.launchPage {
+                controller.expand(activate: true)
+                go(initial)
+            }
         }
         .onChange(of: model.expanded) { _, expanded in
             guard expanded else { return }
             updateShellWidth()
-            focusComposer(after: 0.28)
         }
         .onChange(of: page) { _, _ in
             updateShellWidth()
         }
         .onChange(of: model.metrics) { _, _ in
             updateShellWidth()
-        }
-        .onChange(of: model.focusComposerTick) { _, _ in
-            guard model.expanded else { return }
-            focusComposer(after: 0.16)
         }
         .onChange(of: model.showTalkTick) { _, _ in
             guard model.expanded else { return }
@@ -70,127 +77,101 @@ struct NotchView: View {
         }
     }
 
-    // MARK: - Collapsed mini shell
+    // MARK: - Ambient and glance
+
+    private var collapsedWidth: CGFloat {
+        model.glanceVisible ? metrics.glanceWidth : metrics.compactWidth
+    }
 
     private var collapsed: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: metrics.compactTop)
-            HStack(spacing: 0) {
-                compactLeftWing
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: metrics.notchWidth)
-                compactRightWing
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+        let top: CGFloat = metrics.hasNotch ? 0 : 6
+        let bottom: CGFloat = model.glanceVisible ? 19 : 13
+        let shape = MakiShellShape(topRadius: top, bottomRadius: bottom)
+        return VStack(spacing: 0) {
+            ZStack {
+                MakiSplitEyes(
+                    mood: mood,
+                    compactWidth: metrics.compactWidth,
+                    wingWidth: metrics.wingWidth,
+                    height: metrics.compactHeight,
+                    suspended: suspended
+                )
             }
-            .padding(.horizontal, Self.compactWingPadding)
             .frame(width: metrics.compactWidth, height: metrics.compactHeight)
-            .background(
-                MakiCompactShape()
-                    .fill(MakiPalette.black)
-                    .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
-            )
-            .overlay(
-                MakiCompactShape().stroke(Color(hex: 0x424248), lineWidth: 1)
-            )
-            .contentShape(MakiCompactShape())
+            .contentShape(Rectangle())
             .onTapGesture { controller.expand(activate: true) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Maki, \(miniText)")
+            .accessibilityLabel(ambientLabel)
             .accessibilityAddTraits(.isButton)
             .help("Open Maki")
+
+            if model.glanceVisible {
+                MakiGlanceView(
+                    model: model,
+                    actions: actions,
+                    level: voice.isRecording ? voice.level : 0,
+                    suspended: suspended,
+                    close: { model.hideGlance() }
+                )
+                .frame(height: max(0, metrics.glanceHeight - metrics.compactHeight))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .frame(width: collapsedWidth, alignment: .top)
+        .background(shape.fill(Color.black))
+        .clipShape(shape)
+        .overlay(MakiShellBorder(topRadius: metrics.hasNotch ? 0 : 6, bottomRadius: model.glanceVisible ? 19 : 13).stroke(Color(hex: 0x252525), lineWidth: model.glanceVisible ? 0.5 : 0))
+        .shadow(
+            color: model.glanceVisible ? .black.opacity(0.28) : .clear,
+            radius: 14,
+            y: 7
+        )
+        .animation(reduced ? nil : IslandMotion.slow, value: model.glanceVisible)
+        .padding(.top, metrics.hasNotch ? 0 : 2)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
-    private static let compactWingPadding: CGFloat = 10
-
-    /// Space beside the physical camera housing. Content shrinks or drops the
-    /// label rather than sliding under the cutout.
-    private var compactWing: CGFloat {
-        max(0, (metrics.compactWidth - metrics.notchWidth - Self.compactWingPadding * 2) / 2)
-    }
-
-    private var compactLeftWing: some View {
-        HStack(spacing: 4) {
-            MakiFace(
-                mood: mood,
-                size: min(27, max(18, compactWing - 14)),
-                gazeAnchor: notchGazeAnchor,
-                lowPower: true
-            )
-            MakiDot(live: statusLive, size: 6)
-            if compactWing >= 92 {
-                Text(miniText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: 0xDDDDDD))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+    private var ambientLabel: String {
+        if suspended { return "Maki is suspended. Open controls." }
+        switch mood {
+        case .waiting: return "Maki is waiting for approval. Click to review."
+        case .listening: return "Maki is listening. Click to open."
+        case .working: return "Maki is working. Click to open."
+        case .sharing: return "Maki has something to share. Click to open."
+        case .resting: return "Maki is resting. Click to open."
+        case .offline: return "Maki is offline. Click to open."
+        case .idle: return "Open Maki"
         }
     }
 
-    private var compactRightWing: some View {
-        HStack(spacing: 3) {
-            MakiWaveform(
-                mood: mood,
-                height: 22,
-                level: voice.isRecording ? voice.level : 0,
-                lowPower: true
-            )
-            .frame(width: max(18, min(70, compactWing - 16)))
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color(hex: 0xDDDDDD))
-                .scaleEffect(mood == .waiting ? 1.16 : 1)
-                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: mood)
-        }
-    }
-
-    private var notchGazeAnchor: CGPoint? {
-        guard let screen = NSScreen.main else { return nil }
-        return CGPoint(x: screen.frame.midX, y: screen.frame.maxY - metrics.compactHeight / 2)
-    }
-
-    private var miniText: String {
-        if model.status?.profile.paused == true { return "Suspended" }
-        if mood == .waiting { return "Approval needed" }
-        if mood == .listening { return "Listening" }
-        if model.readyInitiative != nil { return "Something to share" }
-        if mood == .working { return "Working" }
-        if mood == .resting { return "Maki" }
-        if mood == .offline { return "Offline" }
-        return "Maki"
-    }
-
-    // MARK: - Expanded shell
+    // MARK: - Expanded surface
 
     private var expanded: some View {
-        let shape = MakiShellShape(topRadius: 0, bottomRadius: 26)
+        let bottom: CGFloat = 24
+        let shape = MakiShellShape(topRadius: metrics.hasNotch ? 0 : 8, bottomRadius: bottom)
         return VStack(spacing: 0) {
-            Color.clear.frame(height: metrics.expandedTop)
+            if metrics.hasNotch {
+                // Fill the physical notch area so the shell reads as one continuous
+                // black surface anchored to the camera housing.
+                Color.black.frame(height: metrics.expandedTop)
+            }
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     chrome
+                    if let banner = model.banner {
+                        bannerStrip(banner)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     viewport
                     composer
                 }
                 .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
-                .background(
-                    shape.fill(MakiPalette.black)
-                        .shadow(color: .black.opacity(0.55), radius: 45, y: 26)
-                )
+                .background(shape.fill(Color.black))
                 .clipShape(shape)
-                .overlay(shape.stroke(Color(hex: 0x424248), lineWidth: 1))
+                .overlay(MakiShellBorder(topRadius: metrics.hasNotch ? 0 : 8, bottomRadius: 24).stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.38), radius: 20, y: 9)
                 .simultaneousGesture(TapGesture().onEnded { controller.activate() })
-                .animation(reduced ? nil : MakiMotion.spring, value: page.deep)
-
-                if let banner = model.banner {
-                    bannerCard(banner)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .padding(.top, 54)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .allowsHitTesting(false)
-                }
+                .animation(reduced ? nil : IslandMotion.slow, value: page.deep)
 
                 if let toast = model.toast {
                     Text(toast)
@@ -203,65 +184,55 @@ struct NotchView: View {
                                 .fill(Color(hex: 0xE5E5E5))
                         )
                         .shadow(color: .black.opacity(0.3), radius: 15, y: 8)
-                        .padding(.bottom, 102)
+                        .padding(.bottom, 98)
                         .transition(
-                            .scale(scale: 0.92)
-                                .combined(with: .move(edge: .bottom))
-                                .combined(with: .opacity)
+                            .opacity.combined(with: .offset(y: 10))
                         )
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .animation(reduced ? nil : MakiMotion.spring, value: model.toast)
-        .animation(reduced ? nil : MakiMotion.spring, value: model.banner)
+        .animation(reduced ? nil : IslandMotion.medium, value: model.toast)
+        .animation(reduced ? nil : IslandMotion.medium, value: model.banner)
     }
 
-    private func bannerCard(_ banner: NotchBanner) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(banner.title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(MakiPalette.text)
-            if !banner.message.isEmpty {
-                Text(banner.message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(MakiPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func bannerStrip(_ banner: NotchBanner) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            MakiDot(live: banner.style == .done, size: 5, breathing: false)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(banner.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MakiPalette.text)
+                if !banner.message.isEmpty {
+                    Text(banner.message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            Spacer(minLength: 6)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: 380, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color(hex: 0x191919))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(
-                    banner.style == .attention ? Color(hex: 0x775C46) : Color(hex: 0x4A4A4A),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 7)
+        .background(Color(hex: 0x111111))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(MakiPalette.line).frame(height: 1)
+        }
     }
 
     private var chrome: some View {
         HStack(spacing: 7) {
-            MakiHover { hovering in
-                Button {
-                    go(.home)
-                } label: {
-                    Text("maki.")
-                        .font(.system(size: 20, weight: .bold))
-                        .tracking(-1)
-                        .foregroundStyle(hovering ? .white : MakiPalette.text)
-                        .scaleEffect(hovering ? 1.03 : 1, anchor: .leading)
-                }
-                .buttonStyle(MakiPressButtonStyle(scale: 0.96))
-                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
-                .accessibilityLabel("Maki home")
+            Button {
+                go(.home)
+            } label: {
+                Text("maki.")
+                    .font(.system(size: 20, weight: .bold))
+                    .tracking(-1)
+                    .foregroundStyle(MakiPalette.text)
             }
+            .buttonStyle(MakiPressButtonStyle(scale: 0.96))
+            .accessibilityLabel("Maki home")
 
             Text("resident")
                 .font(.system(size: 11, design: .monospaced))
@@ -272,14 +243,14 @@ struct NotchView: View {
 
             HStack(spacing: 6) {
                 MakiDot(
-                    live: statusLive,
-                    pulse: [.working, .listening, .waiting, .sharing, .happy].contains(mood)
+                    live: model.connection == "live" && !suspended,
+                    breathing: model.connection == "live" && !suspended && mood != .resting
                 )
                 Text(statusText)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(hex: 0xBCBCBC))
                     .contentTransition(.opacity)
-                    .animation(MakiMotion.reduced ? nil : MakiMotion.soft, value: statusText)
+                    .animation(reduced ? nil : IslandMotion.fast, value: statusText)
             }
 
             Button {
@@ -287,7 +258,7 @@ struct NotchView: View {
             } label: {
                 MakiIcon(name: "slider.horizontal.3", size: 16)
             }
-            .buttonStyle(MakiIconButtonStyle(active: settingsPages.contains(page)))
+            .buttonStyle(MakiIconButtonStyle(active: settingsPages.contains(page), rotateOnHover: true))
             .help("Settings")
             .accessibilityLabel("Settings")
 
@@ -301,157 +272,148 @@ struct NotchView: View {
             .accessibilityLabel("Collapse notch")
         }
         .padding(.horizontal, 22)
-        .padding(.top, 13)
+        .padding(.top, 7)
         .padding(.bottom, 8)
     }
 
     private var settingsPages: [MakiPage] { [.settings, .permissions, .inspector] }
 
-    private var statusLive: Bool {
-        model.connection == "live" && model.status?.profile.paused != true
-    }
-
     private var statusText: String {
-        if model.status?.profile.paused == true { return "Suspended" }
+        if suspended { return "Suspended" }
         if model.connection != "live" { return "Offline" }
         return model.status?.profile.autonomyMode == "full" ? "Online" : "Manual"
     }
 
-    // MARK: - Viewport and pages
+    // MARK: - Viewport
 
     private var viewport: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                Color.clear.frame(height: 0).id("maki-page-top")
-                Group {
-                    switch page {
-                    case .home:
-                        MakiHomeView(model: model, actions: actions)
-                    case .chat:
-                        MakiChatView(model: model, actions: actions)
-                    case .world:
-                        MakiWorldView(model: model, actions: actions)
-                    case .work:
-                        MakiWorkView(model: model, actions: actions)
-                    case .task:
-                        MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
-                    case .live:
-                        MakiLiveView(model: model, actions: actions, goalID: selectedGoalID)
-                    case .project:
-                        MakiProjectView(model: model, actions: actions, projectID: selectedProjectID)
-                    case .interests:
-                        MakiInterestsView(model: model, actions: actions)
-                    case .interestDetail:
-                        MakiInterestView(model: model, actions: actions, topic: selectedInterest)
-                    case .journal:
-                        MakiJournalView(model: model, actions: actions)
-                    case .journalDetail:
-                        MakiJournalEntryView(model: model, actions: actions, index: selectedJournal)
-                    case .selfDetail:
-                        MakiSelfView(model: model, actions: actions)
-                    case .memories:
-                        MakiMemoriesView(model: model, actions: actions)
-                    case .memoryDetail:
-                        MakiMemoryView(model: model, actions: actions, key: selectedMemory)
-                    case .settings:
-                        MakiSettingsView(model: model, actions: actions)
-                    case .approval:
-                        MakiApprovalView(model: model, actions: actions, requestID: selectedApprovalID)
-                    case .inspector:
-                        MakiInspectorView(model: model, actions: actions)
-                    case .projects:
-                        MakiProjectsView(model: model, actions: actions)
-                    case .collections:
-                        MakiCollectionsView(model: model, actions: actions)
-                    case .collectionDetail:
-                        MakiCollectionView(model: model, actions: actions, itemID: selectedCollection)
-                    case .workspace:
-                        MakiWorkspaceView(model: model, actions: actions)
-                    case .artifact:
-                        MakiArtifactView(model: model, actions: actions, ref: selectedArtifact)
-                    case .permissions:
-                        MakiPermissionsView(model: model, actions: actions)
+        GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Color.clear.frame(height: 0).id("maki-page-top")
+                    Group {
+                        switch page {
+                        case .home:
+                            MakiHomeView(model: model, actions: actions)
+                        case .chat:
+                            MakiChatView(model: model, actions: actions)
+                        case .world:
+                            MakiWorldView(model: model, actions: actions)
+                        case .work:
+                            MakiWorkView(model: model, actions: actions)
+                        case .task:
+                            MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
+                        case .live:
+                            MakiLiveView(model: model, actions: actions, goalID: selectedGoalID)
+                        case .project:
+                            MakiProjectView(model: model, actions: actions, projectID: selectedProjectID)
+                        case .interests:
+                            MakiInterestsView(model: model, actions: actions)
+                        case .interestDetail:
+                            MakiInterestView(model: model, actions: actions, topic: selectedInterest)
+                        case .journal:
+                            MakiJournalView(model: model, actions: actions)
+                        case .journalDetail:
+                            MakiJournalEntryView(model: model, actions: actions, index: selectedJournal)
+                        case .selfDetail:
+                            MakiSelfView(model: model, actions: actions)
+                        case .memories:
+                            MakiMemoriesView(model: model, actions: actions)
+                        case .memoryDetail:
+                            MakiMemoryView(model: model, actions: actions, key: selectedMemory)
+                        case .settings:
+                            MakiSettingsView(model: model, actions: actions)
+                        case .approval:
+                            MakiApprovalView(model: model, actions: actions, requestID: selectedApprovalID)
+                        case .inspector:
+                            MakiInspectorView(model: model, actions: actions)
+                        case .projects:
+                            MakiProjectsView(model: model, actions: actions)
+                        case .collections:
+                            MakiCollectionsView(model: model, actions: actions)
+                        case .collectionDetail:
+                            MakiCollectionView(model: model, actions: actions, itemID: selectedCollection)
+                        case .workspace:
+                            MakiWorkspaceView(model: model, actions: actions)
+                        case .artifact:
+                            MakiArtifactView(model: model, actions: actions, ref: selectedArtifact)
+                        case .permissions:
+                            MakiPermissionsView(model: model, actions: actions)
+                        }
                     }
+                    .id(page)
+                    .padding(.horizontal, 23)
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
+                    .offset(x: pageOffset)
+                    .opacity(pageOpacity)
                 }
-                .id(page)
-                .padding(.horizontal, 23)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
-                .offset(x: pageOffset)
-                .opacity(pageOpacity)
-            }
-            .scrollIndicators(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: page) { _, _ in
-                proxy.scrollTo("maki-page-top", anchor: .top)
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(name: "maki-viewport")
+                .onPreferenceChange(MakiChatBottomOffsetKey.self) { bottom in
+                    chatAtBottom = bottom <= viewport.size.height + 24
+                }
+                .onChange(of: page) { _, _ in
+                    proxy.scrollTo("maki-page-top", anchor: .top)
+                    chatAtBottom = true
+                }
+                .onChange(of: model.messages.count) { _, _ in
+                    pinChatIfNeeded(proxy)
+                }
+                .onChange(of: model.busy) { _, _ in
+                    pinChatIfNeeded(proxy)
+                }
+                .onChange(of: model.waitingToSend) { _, _ in
+                    pinChatIfNeeded(proxy)
+                }
             }
         }
     }
 
-    // MARK: - Composer
+    /// New messages only follow the viewport when the operator was already at
+    /// the bottom. Reading old history never gets yanked forward by a reply.
+    private func pinChatIfNeeded(_ proxy: ScrollViewProxy) {
+        guard page == .chat, chatAtBottom else { return }
+        withAnimation(reduced ? nil : IslandMotion.fast) {
+            proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+        }
+    }
+
+    // MARK: - Composer and navigation
 
     private var composer: some View {
         VStack(spacing: 9) {
             if voice.isStarting {
                 voiceLine("Starting microphone…")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if voice.isFinalizing {
                 voiceLine("Finishing that thought…")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if voice.isRecording || !voice.transcript.isEmpty {
                 voiceLine(voice.transcript.isEmpty ? "Listening…" : voice.transcript)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !voice.error.isEmpty {
                 HStack(spacing: 8) {
                     Text(voice.error)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color(hex: 0xD39A84))
+                        .foregroundStyle(MakiPalette.amberSoft)
                         .lineLimit(2)
                     if voice.hasDeniedPermission {
                         Button("Settings") { voice.openPermissionSettings() }
-                            .buttonStyle(MakiButtonStyle(kind: .secondary))
+                            .buttonStyle(MakiButtonStyle())
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             HStack(spacing: 7) {
-                ZStack(alignment: .leading) {
-                    if model.draft.isEmpty {
-                        Text("Hey, Maki…")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Color(hex: 0x777777))
-                            .offset(x: placeholderWiggle ? 2 : 0, y: composerFocused ? -1 : 0)
-                            .rotationEffect(.degrees(placeholderWiggle ? -1.4 : 0))
-                            .animation(
-                                reduced ? nil : .interpolatingSpring(stiffness: 220, damping: 7),
-                                value: placeholderWiggle
-                            )
-                            .allowsHitTesting(false)
-                    }
-                    TextField("", text: $model.draft)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: 0xEEEEEE))
-                        .focused($composerFocused)
-                        .onSubmit(sendFromComposer)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 7)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    model.sendScreenshot()
-                    go(.chat)
-                } label: {
-                    MakiIcon(name: "camera.viewfinder", size: 15)
-                }
-                .buttonStyle(MakiIconButtonStyle())
-                .disabled(model.busy)
-                .help("Look at my screen")
-                .accessibilityLabel("Look at my screen")
+                TextField("Hey, Maki…", text: $model.draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color(hex: 0xEEEEEE))
+                    .focused($composerFocused)
+                    .onSubmit(sendFromComposer)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 7)
 
                 Button {
                     if voice.isStarting || voice.isRecording || voice.isFinalizing {
@@ -467,27 +429,21 @@ struct NotchView: View {
                     )
                     .foregroundStyle(
                         voice.isRecording || voice.isStarting
-                            ? MakiPalette.sageBright
+                            ? MakiPalette.amber
                             : Color(hex: 0xBBBBBB)
-                    )
-                    .symbolEffect(
-                        .pulse,
-                        options: .repeating,
-                        isActive: voice.isRecording && !reduced
                     )
                 }
                 .buttonStyle(MakiIconButtonStyle())
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(voice.isRecording ? MakiPalette.amber.opacity(0.12) : .clear)
+                )
                 .help(voice.isStarting ? "Cancel microphone" : (voice.isRecording ? "Stop dictation" : "Dictate"))
                 .accessibilityLabel(
                     voice.isStarting ? "Cancel microphone" : (voice.isRecording ? "Stop dictation" : "Start dictation")
                 )
                 .onChange(of: voice.isRecording) { _, recording in
                     model.listening = recording
-                    if recording {
-                        model.mascot = .listening
-                    } else if model.approvals.isEmpty && !model.busy && model.connection == "live" {
-                        model.mascot = .idle
-                    }
                 }
 
                 if model.activeReplyTurnID != nil {
@@ -495,39 +451,29 @@ struct NotchView: View {
                         model.cancelTurn()
                     } label: {
                         MakiIcon(name: "stop.circle", size: 15)
-                            .foregroundStyle(MakiPalette.sageBright)
+                            .foregroundStyle(MakiPalette.text)
                     }
                     .buttonStyle(MakiIconButtonStyle())
                     .disabled(!model.canCancelReply)
                     .keyboardShortcut(.escape, modifiers: .command)
                     .help("Stop this reply")
                     .accessibilityLabel("Stop this reply")
-                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
 
-                MakiHover { hovering in
-                    Button(action: sendFromComposer) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(canSend ? Color(hex: 0x111111) : Color(hex: 0x666666))
-                            .frame(width: 33, height: 33)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(canSend ? MakiPalette.accent : Color(hex: 0x2B2B2B))
-                            )
-                            .scaleEffect(sendBounce ? 1.18 : hovering ? 1.06 : 1)
-                    }
-                    .buttonStyle(MakiPressButtonStyle(scale: 0.88))
-                    .disabled(!canSend)
-                    .shadow(
-                        color: canSend ? MakiPalette.accent.opacity(hovering ? 0.28 : 0.10) : .clear,
-                        radius: hovering ? 9 : 5
-                    )
-                    .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
-                    .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: sendBounce)
-                    .help("Send message")
-                    .accessibilityLabel("Send message")
+                Button(action: sendFromComposer) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(canSend ? Color(hex: 0x111111) : Color(hex: 0x666666))
+                        .frame(width: 33, height: 33)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(canSend ? Color(hex: 0xE5E5E3) : Color(hex: 0x2B2B2B))
+                        )
                 }
+                .buttonStyle(MakiPressButtonStyle(scale: 0.94))
+                .disabled(!canSend)
+                .help("Send message")
+                .accessibilityLabel("Send message")
             }
             .padding(7)
             .background(
@@ -537,43 +483,31 @@ struct NotchView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .stroke(
-                        composerFocused ? Color(hex: 0xBDBDBD) : Color(hex: 0x3B3B3B),
+                        composerFocused ? Color(hex: 0x9A9A9A) : Color(hex: 0x3B3B3B),
                         lineWidth: 1
                     )
             )
-            .shadow(
-                color: composerFocused ? MakiPalette.accent.opacity(0.10) : .clear,
-                radius: 12
-            )
-            .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: composerFocused)
+            .animation(reduced ? nil : IslandMotion.fast, value: composerFocused)
 
             nav
         }
         .padding(.horizontal, 23)
         .padding(.top, 10)
         .padding(.bottom, 15)
-        .background(MakiPalette.black)
+        .background(Color.black)
         .overlay(alignment: .top) {
             Rectangle().fill(Color(hex: 0x292929)).frame(height: 1)
         }
-        .animation(reduced ? nil : MakiMotion.quick, value: voice.isRecording)
-        .animation(reduced ? nil : MakiMotion.quick, value: voice.error)
+        .animation(reduced ? nil : IslandMotion.medium, value: voice.isRecording)
+        .animation(reduced ? nil : IslandMotion.medium, value: voice.error)
         .onChange(of: composerFocused) { _, focused in
             model.composerFocused = focused
-            guard focused, !reduced else {
-                placeholderWiggle = false
-                return
-            }
-            placeholderWiggle = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
-                placeholderWiggle = false
-            }
         }
     }
 
     private func voiceLine(_ text: String) -> some View {
         HStack(spacing: 6) {
-            MakiDot(live: voice.isRecording, size: 4, pulse: true)
+            MakiDot(live: voice.isRecording, size: 4, breathing: false)
             Text(text)
                 .font(.system(size: 11))
                 .foregroundStyle(MakiPalette.muted)
@@ -590,26 +524,20 @@ struct NotchView: View {
         guard canSend else { return }
         model.send()
         go(.chat)
-        guard !reduced else { return }
-        sendBounce = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-            sendBounce = false
-        }
     }
 
     private var nav: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: 4) {
             navButton(.home, title: "Now", icon: "house")
             navButton(.chat, title: "Talk", icon: "bubble.left")
             navButton(.world, title: "His world", icon: "globe")
             navButton(.work, title: workTitle, icon: "briefcase")
-            Spacer(minLength: 0)
         }
-        .padding(.top, 1)
+        .animation(reduced ? nil : IslandMotion.nav, value: page)
     }
 
     private var workTitle: String {
-        model.activeWorkCount > 0 ? "Work (\(model.activeWorkCount))" : "Work"
+        model.activeWorkCount > 0 ? "Work \(model.activeWorkCount)" : "Work"
     }
 
     private func navButton(_ target: MakiPage, title: String, icon: String) -> some View {
@@ -617,32 +545,39 @@ struct NotchView: View {
         return MakiHover { hovering in
             Button {
                 go(target)
+                if target == .chat { focusComposer(after: 0.12) }
             } label: {
                 HStack(spacing: 6) {
-                    MakiIcon(name: icon, size: 16)
-                        .rotationEffect(.degrees(active ? -4 : hovering ? 3 : 0))
+                    MakiIcon(name: icon, size: 15)
+                        .offset(y: hovering ? -2 : 0)
                     Text(title)
                         .font(.system(size: 12, weight: active ? .semibold : .regular))
-                        .scaleEffect(active ? 1.02 : 1, anchor: .leading)
+                        .lineLimit(1)
                 }
-                .foregroundStyle(
-                    active ? .white : hovering ? Color(hex: 0xE4E4E4) : Color(hex: 0xBDBDBD)
-                )
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule().fill(
-                        active
-                            ? Color.white.opacity(0.085)
-                            : hovering ? Color.white.opacity(0.045) : .clear
-                    )
-                )
-                .contentShape(Capsule())
+                .foregroundStyle(active || hovering ? .white : Color(hex: 0xBDBDBD))
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .padding(.horizontal, 3)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(hex: 0x202020))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(Color(hex: 0x303030), lineWidth: 1)
+                            )
+                            .matchedGeometryEffect(id: "maki-nav-marker", in: navNamespace)
+                    } else if hovering {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(0.045))
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            .buttonStyle(MakiPressButtonStyle(scale: 0.92))
-            .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: active)
-            .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
+            .buttonStyle(MakiPressButtonStyle(scale: 0.96))
+            .animation(reduced ? nil : IslandMotion.spring, value: hovering)
             .accessibilityLabel(title)
+            .accessibilityValue(active ? "Selected" : "")
+            .accessibilityAddTraits(active ? .isSelected : [])
         }
     }
 
@@ -659,7 +594,7 @@ struct NotchView: View {
         return false
     }
 
-    // MARK: - Navigation and actions
+    // MARK: - Actions
 
     private var actions: MakiActions {
         MakiActions(
@@ -667,34 +602,42 @@ struct NotchView: View {
             go: go,
             back: back,
             openGoal: { id in
+                controller.expand(activate: true)
                 selectedGoalID = id
                 go(.task)
             },
             openProject: { id in
+                controller.expand(activate: true)
                 selectedProjectID = id
                 go(.project)
             },
             openInterest: { topic in
+                controller.expand(activate: true)
                 selectedInterest = topic
                 go(.interestDetail)
             },
             openMemory: { key in
+                controller.expand(activate: true)
                 selectedMemory = key
                 go(.memoryDetail)
             },
             openJournal: { index in
+                controller.expand(activate: true)
                 selectedJournal = index
                 go(.journalDetail)
             },
             openArtifact: { ref in
+                controller.expand(activate: true)
                 selectedArtifact = ref
                 go(.artifact)
             },
             openCollection: { id in
+                controller.expand(activate: true)
                 selectedCollection = id
                 go(.collectionDetail)
             },
             reviewApproval: { id in
+                controller.expand(activate: true)
                 selectedApprovalID = id
                 go(.approval)
             },
@@ -708,7 +651,9 @@ struct NotchView: View {
 
     private func go(_ target: MakiPage) {
         guard target != page else {
-            if target == .home { focusComposer(after: 0.1) }
+            // Only an explicit Talk action takes focus. Home, glance, page
+            // changes and hover never steal the keyboard from the operator.
+            if target == .chat { focusComposer(after: 0.1) }
             return
         }
         trail.append(page)
@@ -723,8 +668,6 @@ struct NotchView: View {
         updateShellWidth()
     }
 
-    /// The new page starts a little to the travel direction, then springs home.
-    /// Back reverses it. Reduce Motion switches instantly.
     private func transition(to target: MakiPage, direction: CGFloat) {
         guard !reduced else {
             pageOffset = 0
@@ -735,11 +678,11 @@ struct NotchView: View {
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
-            pageOffset = 18 * direction
+            pageOffset = 8 * direction
             pageOpacity = 0
             page = target
         }
-        withAnimation(MakiMotion.page) {
+        withAnimation(IslandMotion.page) {
             pageOffset = 0
             pageOpacity = 1
         }
@@ -757,6 +700,10 @@ struct NotchView: View {
     }
 
     private func handleEscape() {
+        if model.glanceVisible {
+            model.hideGlance()
+            return
+        }
         if voice.isStarting || voice.isRecording || voice.isFinalizing {
             voice.cancel()
             model.listening = false
@@ -778,6 +725,227 @@ struct NotchView: View {
         }
         voice.onPartial = { text in
             model.draft = text
+        }
+    }
+}
+
+// MARK: - Glance
+
+private struct MakiGlanceView: View {
+    @ObservedObject var model: NotchModel
+    let actions: MakiActions
+    let level: Double
+    let suspended: Bool
+    let close: () -> Void
+
+    private enum Target {
+        case approval(String)
+        case collection(String)
+        case goal(String)
+        case project(String)
+        case page(MakiPage)
+    }
+
+    private var mood: MakiMood { model.makiMood }
+
+    var body: some View {
+        let copy = glanceCopy
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                MakiDot(
+                    live: model.connection == "live" && !suspended,
+                    size: 5,
+                    breathing: model.connection == "live" && !suspended && mood != .resting
+                )
+                Text(copy.kicker)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MakiPalette.muted)
+                Spacer(minLength: 6)
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(MakiPalette.muted)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(MakiPressButtonStyle(scale: 0.9))
+                .accessibilityLabel("Close glance")
+            }
+
+            Text(copy.title)
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.3)
+                .foregroundStyle(MakiPalette.text)
+                .padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(copy.desc)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: 0xBCBCBC))
+                .padding(.top, 5)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let progress = copy.progress {
+                MakiProgress(value: progress, height: 2)
+                    .padding(.top, 9)
+            }
+
+            MakiWaveform(
+                mood: mood,
+                height: 24,
+                level: level,
+                suspended: suspended,
+                lowPower: true
+            )
+            .padding(.vertical, 3)
+
+            HStack(spacing: 8) {
+                Button(copy.later) {
+                    close()
+                }
+                .buttonStyle(MakiButtonStyle(kind: .flat))
+                Spacer(minLength: 8)
+                Button(copy.primary) {
+                    perform(copy.target)
+                }
+                .buttonStyle(MakiButtonStyle(kind: .primary))
+            }
+        }
+        .padding(.horizontal, 17)
+        .padding(.top, 7)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var glanceCopy: (
+        kicker: String, title: String, desc: String, primary: String, later: String,
+        target: Target, progress: Double?
+    ) {
+        if suspended {
+            return (
+                "Autonomy suspended",
+                "Activity paused.",
+                "I won’t run autonomous work until you resume me.",
+                "Open controls",
+                "Close",
+                .page(.settings),
+                nil
+            )
+        }
+        if let approval = model.approvals.first {
+            return (
+                MakiApprovalText.title(approval),
+                "Can I take this action?",
+                MakiApprovalText.summary(approval),
+                "Review exact request",
+                "Later",
+                .approval(approval.id),
+                nil
+            )
+        }
+        if let initiative = model.readyInitiative {
+            return (
+                "Something to share",
+                "I found something.",
+                initiative.summary ?? "A discovery I think you’d like.",
+                "Tell me more",
+                "Later",
+                .collection(initiative.id),
+                nil
+            )
+        }
+        switch mood {
+        case .working:
+            if let goal = model.currentGoal {
+                let progress = model.activeBatch.flatMap { batch in
+                    batch.total > 0 ? Double(batch.done) / Double(batch.total) : nil
+                }
+                return (
+                    "Working for you",
+                    goal.title,
+                    goal.detail ?? goal.attemptLabel ?? "Making progress.",
+                    "View work",
+                    "Close",
+                    .goal(goal.id),
+                    progress
+                )
+            }
+            return (
+                "Working for you",
+                "Making progress.",
+                model.currentWorkTitle ?? "A task is running.",
+                "View work",
+                "Close",
+                .page(.work),
+                nil
+            )
+        case .resting:
+            return (
+                "At rest",
+                "Just here.",
+                "Nothing needs your attention. I’m taking a quiet moment.",
+                "Talk",
+                "Close",
+                .page(.chat),
+                nil
+            )
+        case .listening:
+            return (
+                "Listening",
+                "I’m listening.",
+                "Open the composer to send a message.",
+                "Talk",
+                "Close",
+                .page(.chat),
+                nil
+            )
+        case .offline:
+            return (
+                "Connection",
+                "Reconnecting.",
+                "I can’t reach the resident right now.",
+                "Talk",
+                "Close",
+                .page(.chat),
+                nil
+            )
+        default:
+            if let project = model.status?.life?.projects.first {
+                return (
+                    "On my own time",
+                    project.title,
+                    project.interest,
+                    "See what I made",
+                    "Close",
+                    .project(project.id),
+                    nil
+                )
+            }
+            return (
+                "On my own time",
+                "Making little landscapes.",
+                "I’m exploring with simple rules and a very small alphabet.",
+                "Open world",
+                "Close",
+                .page(.world),
+                nil
+            )
+        }
+    }
+
+    private func perform(_ target: Target) {
+        model.hideGlance()
+        switch target {
+        case .approval(let id):
+            actions.reviewApproval(id)
+        case .collection(let id):
+            actions.openCollection(id)
+        case .goal(let id):
+            actions.openGoal(id)
+        case .project(let id):
+            actions.openProject(id)
+        case .page(let page):
+            actions.controller.expand(activate: true)
+            actions.go(page)
         }
     }
 }

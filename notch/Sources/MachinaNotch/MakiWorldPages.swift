@@ -74,27 +74,32 @@ struct MakiWorldView: View {
                 MakiTile(
                     title: "Projects",
                     detail: "\(projects.count) personal experiment\(projects.count == 1 ? "" : "s")",
-                    icon: "folder"
+                    icon: "folder",
+                    index: 0
                 ) { actions.go(.projects) }
                 MakiTile(
                     title: "Interests",
                     detail: interests.isEmpty ? "Nothing recorded yet" : "What draws my attention",
-                    icon: "circle.dotted"
+                    icon: "circle.dotted",
+                    index: 1
                 ) { actions.go(.interests) }
                 MakiTile(
                     title: "Journal",
                     detail: "\(recent.count) recorded experience\(recent.count == 1 ? "" : "s")",
-                    icon: "book.closed"
+                    icon: "book.closed",
+                    index: 2
                 ) { actions.go(.journal) }
                 MakiTile(
                     title: "Collections",
                     detail: initiativeCount == 0 ? "Nothing kept yet" : "\(initiativeCount) saved discovery\(initiativeCount == 1 ? "" : "ies")",
-                    icon: "archivebox"
+                    icon: "archivebox",
+                    index: 3
                 ) { actions.go(.collections) }
                 MakiTile(
                     title: "Memories",
                     detail: "\(model.status?.coreMemoryCount ?? 0) core memories",
-                    icon: "clock.arrow.circlepath"
+                    icon: "clock.arrow.circlepath",
+                    index: 4
                 ) {
                     model.loadMemories()
                     actions.go(.memories)
@@ -102,7 +107,8 @@ struct MakiWorldView: View {
                 MakiTile(
                     title: "Workspace",
                     detail: artifacts.isEmpty ? "No saved creations" : "\(artifacts.count) saved creation\(artifacts.count == 1 ? "" : "s")",
-                    icon: "doc.text"
+                    icon: "doc.text",
+                    index: 5
                 ) { actions.go(.workspace) }
             }
 
@@ -160,11 +166,11 @@ struct MakiWorldView: View {
                             ForEach(Array(topTraits(selfModel).enumerated()), id: \.offset) { _, trait in
                                 Text(trait.0.capitalized)
                                     .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(MakiPalette.sage)
+                                    .foregroundStyle(MakiPalette.muted)
                                     .padding(.horizontal, 6)
                                     .frame(height: 19)
-                                    .background(Capsule().fill(MakiPalette.sage.opacity(0.08)))
-                                    .overlay(Capsule().stroke(MakiPalette.sageDim.opacity(0.4), lineWidth: 0.6))
+                                    .background(Capsule().fill(MakiPalette.muted.opacity(0.08)))
+                                    .overlay(Capsule().stroke(MakiPalette.line.opacity(0.4), lineWidth: 0.6))
                             }
                             if model.reflectionDue {
                                 Text("reflection due")
@@ -242,12 +248,13 @@ struct MakiProjectsView: View {
             if projects.isEmpty {
                 MakiEmpty.line("No projects yet. The good ones take a minute.")
             } else {
-                ForEach(projects) { project in
+                ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                     MakiEntry(
                         title: project.title,
                         description: project.interest,
                         badge: project.status.capitalized,
                         badgeWarn: project.status == "abandoned",
+                        index: index,
                         action: { actions.openProject(project.id) }
                     )
                 }
@@ -392,11 +399,12 @@ struct MakiInterestsView: View {
             if interests.isEmpty {
                 MakiEmpty.line("No interests recorded yet.")
             } else {
-                ForEach(interests, id: \.topic) { interest in
+                ForEach(Array(interests.enumerated()), id: \.element.topic) { index, interest in
                     MakiEntry(
                         title: interest.topic ?? "Untitled interest",
                         description: "\(interest.evidenceCount ?? 0) recorded experience\(interest.evidenceCount == 1 ? "" : "s")",
                         badge: String(format: "%.2f", interest.strength ?? 0),
+                        index: index,
                         action: { actions.openInterest(interest.topic ?? "") }
                     )
                 }
@@ -521,11 +529,12 @@ struct MakiInterestView: View {
                 if !relatedProjects.isEmpty {
                     MakiDivider()
                     MakiSectionLabel(text: "Related projects")
-                    ForEach(relatedProjects) { project in
+                    ForEach(Array(relatedProjects.enumerated()), id: \.element.id) { index, project in
                         MakiEntry(
                             title: project.title,
                             description: project.interest,
                             badge: project.status.capitalized,
+                            index: index,
                             action: { actions.openProject(project.id) }
                         )
                     }
@@ -620,10 +629,11 @@ struct MakiJournalView: View {
             if !reflections.isEmpty {
                 MakiDivider()
                 MakiSectionLabel(text: "Reflections")
-                ForEach(reflections) { project in
+                ForEach(Array(reflections.enumerated()), id: \.element.id) { index, project in
                     MakiEntry(
                         title: project.title,
                         description: project.reflection ?? "",
+                        index: index,
                         action: { actions.openProject(project.id) }
                     )
                 }
@@ -718,12 +728,13 @@ struct MakiCollectionsView: View {
             if items.isEmpty {
                 MakiEmpty.line("Nothing kept yet. I’ll bring things back when they’re worth it.")
             } else {
-                ForEach(items) { item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     MakiEntry(
                         title: item.summary ?? "Untitled discovery",
                         description: "\(item.kind?.capitalized ?? "Discovery") · \(item.state?.capitalized ?? "Queued")",
                         badge: item.state == "ready" ? "Ready" : item.state?.capitalized,
                         badgeWarn: item.state == "ready",
+                        index: index,
                         action: { actions.openCollection(item.id) }
                     )
                 }
@@ -840,13 +851,14 @@ struct MakiWorkspaceView: View {
             if projects.isEmpty {
                 MakiEmpty.line("No saved creations yet. Give me a minute.")
             } else {
-                ForEach(projects) { project in
+                ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
                     if let workspace = model.status?.life?.workspace,
                        let artifact = project.artifact,
                        let revision = project.revision {
                         MakiEntry(
                             title: artifact,
                             description: "\(project.title) · Personal",
+                            index: index,
                             action: {
                                 actions.openArtifact(MakiArtifactRef(
                                     workspace: workspace, artifact: artifact,
@@ -988,11 +1000,12 @@ struct MakiMemoriesView: View {
             } else if filtered.isEmpty {
                 MakiEmpty.line(model.memories.isEmpty ? "No core memories stored yet." : "No matching memories.")
             } else {
-                ForEach(filtered) { memory in
+                ForEach(Array(filtered.enumerated()), id: \.element.key) { index, memory in
                     MakiEntry(
                         title: memory.key,
                         description: memory.category?.capitalized ?? "Memory",
                         badge: memory.pinned == true ? "Pinned" : nil,
+                        index: index,
                         action: { actions.openMemory(memory.key) }
                     )
                 }

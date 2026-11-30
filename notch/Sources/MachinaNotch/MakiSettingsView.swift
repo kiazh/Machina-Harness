@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MakiSettingsView: View {
@@ -8,7 +9,10 @@ struct MakiSettingsView: View {
     @AppStorage("maki.screenPreview") private var screenPreview = false
     @AppStorage("maki.reduceMotion") private var reduceMotion = false
 
+    @StateObject private var access = MakiSystemAccess()
+
     @State private var budget: Double = 0
+    @State private var tokenBudget: Double = 0
     @State private var intervalMinutes: Int = 15
     @State private var confirmKill = false
     @State private var loaded = false
@@ -26,6 +30,15 @@ struct MakiSettingsView: View {
             )
 
             heading("Autonomy")
+
+            fieldRow(
+                title: "Reported authority",
+                detail: "Machina owns the resident’s autonomy mode. This notch can change budgets and cadence, not widen authority."
+            ) {
+                Text((model.status?.profile.autonomyMode ?? "unknown").capitalized)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(MakiPalette.muted)
+            }
 
             fieldRow(
                 title: "Independent activity",
@@ -67,6 +80,20 @@ struct MakiSettingsView: View {
             }
 
             fieldRow(
+                title: "Daily token budget",
+                detail: "Maximum daily autonomous tokens · currently \(formattedTokens(life?.dailyTokens))."
+            ) {
+                TextField("", value: $tokenBudget, format: .number)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 70)
+                    .onSubmit(saveTokenBudget)
+                Button("Set", action: saveTokenBudget)
+                    .buttonStyle(MakiButtonStyle())
+                    .disabled(!canEdit || model.savingLife)
+            }
+
+            fieldRow(
                 title: "Activity interval",
                 detail: "Minimum time between autonomous cycles."
             ) {
@@ -90,16 +117,71 @@ struct MakiSettingsView: View {
             heading("Access")
             MakiEntry(
                 title: "Permissions & approvals",
-                description: "macOS access, pending external sends and standing grants.",
+                description: "\(model.approvals.count) awaiting · \(model.status?.grants.count ?? 0) standing grant\(model.status?.grants.count == 1 ? "" : "s") · macOS access.",
                 badge: model.approvals.isEmpty ? nil : "\(model.approvals.count) waiting",
                 badgeWarn: !model.approvals.isEmpty,
+                index: 0,
                 action: { actions.go(.permissions) }
             )
             MakiEntry(
                 title: "Research inspector",
                 description: "Inspect the recorded self-model and recent transitions.",
+                index: 1,
                 action: { actions.go(.inspector) }
             )
+
+            fieldRow(
+                title: "Allowed network",
+                detail: "Managed by Machina’s permission broker. This notch cannot grant or widen network access."
+            ) {
+                Text("Managed")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(MakiPalette.muted)
+            }
+
+            MakiDivider()
+            heading("macOS access")
+            HStack(spacing: 8) {
+                Text("Live permission state reported by macOS.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(MakiPalette.muted)
+                Spacer(minLength: 6)
+                Button("Refresh") { access.refresh() }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .font(.system(size: 11))
+            }
+            ForEach(MakiSystemAccess.Kind.allCases) { kind in
+                let status = access.status(kind)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(kind.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(MakiPalette.text)
+                    Spacer(minLength: 6)
+                    Text(status.label)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(
+                            status == .granted ? MakiPalette.text : MakiPalette.muted
+                        )
+                    Button(status == .notRequested ? "Request" : "Settings") {
+                        if status == .notRequested {
+                            access.request(kind)
+                        } else {
+                            access.openSettings(kind)
+                        }
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .font(.system(size: 11))
+                }
+                .padding(.vertical, 8)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color(hex: 0x2D2D2D)).frame(height: 1)
+                }
+            }
+            Text("A rebuilt bundle is a new app identity to macOS. If a permission reads off, open Privacy & Security and add this copy.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.tertiary)
+                .padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
 
             MakiDivider()
             heading("Attention & privacy")
@@ -155,15 +237,39 @@ struct MakiSettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(MakiPalette.muted)
             }
+            if model.connection != "live" {
+                Text("Some controls are unavailable while Maki is reconnecting. macOS permissions and local display preferences remain available.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(MakiPalette.muted)
+                    .padding(.top, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("Authority changes go through Machina. Display preferences, quiet mode and screen preview are local to this notch.")
                 .font(.system(size: 12))
                 .foregroundStyle(MakiPalette.muted)
                 .padding(.top, 4)
                 .fixedSize(horizontal: false, vertical: true)
+
+            MakiDisclosure(title: "What stays local?") {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Quiet mode, screen preview, reduce motion and sound effects are stored by this notch.")
+                    Text("Autonomy, grants, approvals and memory stay with the resident gateway.")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(MakiPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 6)
         }
         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.approvals.count)
         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: life?.enabled)
-        .onAppear(perform: loadValues)
+        .onAppear {
+            loadValues()
+            access.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            access.refresh()
+        }
         .onChange(of: life?.dailyCostMicros) { _, _ in loadValues() }
         .onChange(of: life?.intervalSeconds) { _, _ in loadValues() }
         .alert("Suspend Maki and revoke grants?", isPresented: $confirmKill) {
@@ -183,6 +289,7 @@ struct MakiSettingsView: View {
     private func loadValues() {
         guard let life else { return }
         budget = Double(life.dailyCostMicros ?? 0) / 1_000_000
+        tokenBudget = Double(life.dailyTokens ?? 0)
         intervalMinutes = max(5, (life.intervalSeconds ?? 900) / 60)
         loaded = true
     }
@@ -194,8 +301,20 @@ struct MakiSettingsView: View {
         model.updateLifeConfig(dailyCostMicros: Int(clamped * 1_000_000))
     }
 
+    private func saveTokenBudget() {
+        guard canEdit else { return }
+        let clamped = max(0, min(2_000_000, tokenBudget))
+        tokenBudget = clamped
+        model.updateLifeConfig(dailyTokens: Int(clamped))
+    }
+
     private func dollars(_ micros: Int?) -> String {
         String(format: "$%.2f", Double(micros ?? 0) / 1_000_000)
+    }
+
+    private func formattedTokens(_ tokens: Int?) -> String {
+        guard let tokens else { return "unknown" }
+        return NumberFormatter.localizedString(from: NSNumber(value: tokens), number: .decimal)
     }
 
     private func heading(_ text: String) -> some View {
@@ -203,6 +322,7 @@ struct MakiSettingsView: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(MakiPalette.text)
             .padding(.bottom, 4)
+            .makiReveal(delay: 0.015)
     }
 
     private func fieldRow<Content: View>(
@@ -234,6 +354,7 @@ struct MakiSettingsView: View {
                 .toggleStyle(.switch)
                 .tint(MakiPalette.accent)
                 .controlSize(.small)
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: isOn.wrappedValue)
         }
     }
 }

@@ -76,7 +76,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private var metrics = IslandMetrics()
     private var monitors: [Any] = []
     private var cancellables = Set<AnyCancellable>()
-    private var expandWork: DispatchWorkItem?
+    private var glanceWork: DispatchWorkItem?
+    private var glanceHideWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
     private var menuOpen = false
     private var suppressHover = false
@@ -85,15 +86,15 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private var lastBlockedReason = ""
     private var hoverEvaluationScheduled = false
 
-    private let hoverExpandDelay: TimeInterval = 0.20
+    private let glanceDelay: TimeInterval = 0.52
+    private let glanceHideDelay: TimeInterval = 0.32
     private let hoverCollapseDelay: TimeInterval = 0.52
     private let debugEnabled = ProcessInfo.processInfo.environment["MACHINA_NOTCH_DEBUG"] == "1"
     private let measureMode = ProcessInfo.processInfo.environment["MACHINA_NOTCH_MEASURE"] == "1"
     private let signposter = OSSignposter(subsystem: "com.machina.notch", category: "island")
-    private lazy var floating = FloatingMascotController(model: model)
     private lazy var voiceShortcut = GlobalVoiceShortcut(
-        onPress: { [weak self] in self?.floating.beginGlobalDictation() },
-        onRelease: { [weak self] in self?.floating.endGlobalDictation() }
+        onPress: { [weak self] in self?.openConversation() },
+        onRelease: {}
     )
 
     func debugLog(_ message: String) {
@@ -132,11 +133,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         panel.orderFrontRegardless()
         model.start()
         voiceShortcut.start()
-        floating.startDesktop { [weak self] in
-            guard let self else { return }
-            self.expand(activate: true)
-            self.model.showTalkTick += 1
-        }
         DispatchQueue.main.async { [weak self] in
             self?.scheduleHoverEvaluation()
         }
@@ -145,12 +141,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     func hide() {
         collapse(restoreFocus: true)
         panel.orderOut(nil)
-        floating.stopDesktop()
     }
 
     func shutDown() {
         voiceShortcut.stop()
-        floating.stopDesktop()
         model.stop()
     }
 
@@ -162,21 +156,13 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         }
     }
 
+    private func openConversation() {
+        expand(activate: true)
+        model.showTalkTick += 1
+    }
+
     var isExpandedAndKey: Bool {
         model.expanded && panel.isKeyWindow
-    }
-
-    // MARK: - Floating mascot and annotations
-
-    /// Move the small companion to a screen point (AppKit screen coordinates).
-    func look(at point: CGPoint) {
-        floating.show(at: point)
-    }
-
-    /// Draw a transient, click-through annotation around a screen region.
-    /// Backend vision is not wired yet; this is ready for structured results.
-    func annotate(rect: CGRect, label: String, detail: String = "") {
-        floating.annotate(rect: rect, label: label, detail: detail)
     }
 
     // MARK: - Panel
@@ -246,8 +232,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     // MARK: - Expand / collapse
 
     func expand(activate: Bool = true) {
-        expandWork?.cancel()
-        expandWork = nil
+        glanceWork?.cancel()
+        glanceWork = nil
+        glanceHideWork?.cancel()
+        glanceHideWork = nil
         collapseWork?.cancel()
         collapseWork = nil
 
@@ -259,6 +247,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
 
         debugLog("expand activate=\(activate) key=\(panel.isKeyWindow) active=\(NSApp.isActive) ignores=\(panel.ignoresMouseEvents) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty)")
         signposter.emitEvent("island.expand.begin")
+        model.hideGlance()
         let animation = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandMotion.morph
         withAnimation(animation) {
             model.expanded = true
@@ -299,8 +288,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     }
 
     func collapse(restoreFocus: Bool = true) {
-        expandWork?.cancel()
-        expandWork = nil
+        glanceWork?.cancel()
+        glanceWork = nil
+        glanceHideWork?.cancel()
+        glanceHideWork = nil
         collapseWork?.cancel()
         collapseWork = nil
         suppressHover = true
@@ -312,6 +303,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
 
         debugLog("collapse restore=\(restoreFocus) key=\(panel.isKeyWindow) active=\(NSApp.isActive) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty) menu=\(menuOpen)")
         signposter.emitEvent("island.collapse.begin")
+        model.hideGlance()
         let animation = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandMotion.morph
         withAnimation(animation) {
             model.expanded = false
@@ -354,19 +346,41 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         return true
     }
 
-    private func scheduleExpand() {
-        guard !measureMode, !model.expanded, expandWork == nil, !suppressHover else { return }
+    private func scheduleGlance() {
+        guard !measureMode, !model.expanded, !model.glanceVisible,
+              glanceWork == nil, !suppressHover else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.expandWork = nil
-            guard self.panel.isVisible, let screen = self.screen else { return }
+            self.glanceWork = nil
+            guard self.panel.isVisible, !self.model.expanded, let screen = self.screen else { return }
             let point = NSEvent.mouseLocation
             let island = self.metrics.islandRect(in: screen, expanded: false).insetBy(dx: -2, dy: -3)
             guard island.contains(point) else { return }
-            self.expand(activate: false)
+            self.model.showGlance()
         }
-        expandWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + hoverExpandDelay, execute: work)
+        glanceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + glanceDelay, execute: work)
+    }
+
+    private func scheduleGlanceHide() {
+        guard model.glanceVisible, !model.glancePinned, glanceHideWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.glanceHideWork = nil
+            guard self.model.glanceVisible, !self.model.glancePinned, let screen = self.screen else { return }
+            let point = NSEvent.mouseLocation
+            let island = self.metrics.islandRect(in: screen, expanded: false, glance: true)
+                .insetBy(dx: -2, dy: -3)
+            guard !island.contains(point) else { return }
+            self.model.hideGlance()
+        }
+        glanceHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + glanceHideDelay, execute: work)
+    }
+
+    private func cancelGlanceHide() {
+        glanceHideWork?.cancel()
+        glanceHideWork = nil
     }
 
     private func scheduleCollapse() {
@@ -450,16 +464,18 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private func evaluatePointer() {
         guard panel.isVisible, !NSApp.isHidden else {
             cancelCollapse()
-            expandWork?.cancel()
-            expandWork = nil
+            glanceWork?.cancel()
+            glanceWork = nil
+            cancelGlanceHide()
             return
         }
         guard let screen else { return }
 
         let point = NSEvent.mouseLocation
         let expanded = model.expanded
+        let glance = !expanded && model.glanceVisible
         let island = metrics.islandRect(
-            in: screen, expanded: expanded,
+            in: screen, expanded: expanded, glance: glance,
             width: expanded ? model.shellWidth : nil
         ).insetBy(dx: -2, dy: -3)
         let banner = (!expanded && model.banner != nil)
@@ -471,7 +487,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
 
         if insideIsland != lastInsideIsland {
             lastInsideIsland = insideIsland
-            debugLog("pointer insideIsland=\(insideIsland) insideBanner=\(insideBanner) expanded=\(expanded) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+            debugLog("pointer insideIsland=\(insideIsland) insideBanner=\(insideBanner) expanded=\(expanded) glance=\(glance) visible=\(model.glanceVisible) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow)")
         }
 
         panel.ignoresMouseEvents = !inside
@@ -483,13 +499,19 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             } else if !insideBanner {
                 scheduleCollapse()
             }
+        } else if glance {
+            if insideIsland {
+                cancelGlanceHide()
+            } else {
+                scheduleGlanceHide()
+            }
         } else {
             if insideIsland && !suppressHover {
-                scheduleExpand()
-            } else {
-                expandWork?.cancel()
-                expandWork = nil
-                if !insideIsland { suppressHover = false }
+                scheduleGlance()
+            } else if !insideIsland {
+                glanceWork?.cancel()
+                glanceWork = nil
+                suppressHover = false
             }
         }
     }
@@ -512,6 +534,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             } else {
                 collapse(restoreFocus: false)
             }
+            return
+        }
+
+        if model.glanceVisible {
+            // Glance actions are real SwiftUI buttons. Let the click land.
             return
         }
 
@@ -681,15 +708,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         sound.state = model.muted ? .off : .on
         menu.addItem(sound)
 
-        let desktop = NSMenuItem(
-            title: "Desktop companion",
-            action: #selector(toggleDesktopCompanion),
-            keyEquivalent: ""
-        )
-        desktop.target = self
-        desktop.state = floating.prefersDesktop ? .on : .off
-        menu.addItem(desktop)
-
         let login = NSMenuItem(
             title: "Launch at Login",
             action: #selector(toggleLoginItem),
@@ -747,10 +765,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     @objc private func toggleSound() {
         model.toggleMute()
         updateStatusItem()
-    }
-
-    @objc private func toggleDesktopCompanion() {
-        floating.toggleDesktop()
     }
 
     @objc private func toggleLoginItem() {

@@ -1,11 +1,11 @@
 import Carbon.HIToolbox
 import OSLog
 
-/// Registers one key chord with macOS. It receives press/release events for
-/// that chord and leaves the frontmost application active.
+/// Registers one global conversation chord with macOS. It receives press and
+/// release events and leaves the frontmost application active.
 @MainActor
 final class GlobalVoiceShortcut {
-    private let logger = Logger(subsystem: "com.machina.notch", category: "dictation")
+    private let logger = Logger(subsystem: "com.machina.notch", category: "shortcut")
     private let onPress: () -> Void
     private let onRelease: () -> Void
     private var hotKey: EventHotKeyRef?
@@ -46,14 +46,14 @@ final class GlobalVoiceShortcut {
             return
         }
         let registered = RegisterEventHotKey(
-            UInt32(kVK_ANSI_Grave), UInt32(cmdKey), EventHotKeyID(signature: 0x4D414B49, id: 1),
+            UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x4D414B49, id: 1),
             target, 0, &hotKey
         )
         if registered == noErr {
-            logger.notice("Global Command–Backtick dictation shortcut is registered")
+            logger.notice("Global Option–Space conversation shortcut is registered")
         } else {
             stop()
-            logger.error("Could not register global Command–Backtick. OSStatus \(registered)")
+            logger.error("Could not register global Option–Space. OSStatus \(registered)")
         }
     }
 

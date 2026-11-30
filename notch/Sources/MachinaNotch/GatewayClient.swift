@@ -412,10 +412,13 @@ struct ResidentSelf: Decodable {
         let abandonedProjects: Int?
         let cyclesSinceRest: Int?
         let cyclesSinceReflection: Int?
+        let reflectionNotes: Int?
         let lastReflectedAt: String?
         let lastActivityAt: String?
         let lastRestAt: String?
         let nextReflectionAt: String?
+        let lastSummary: String?
+        let lastInsights: [String]?
     }
 
     let version: Int?

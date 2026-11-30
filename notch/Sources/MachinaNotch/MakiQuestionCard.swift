@@ -69,7 +69,7 @@ struct MakiQuestionCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(MakiPalette.sageDim.opacity(0.5), lineWidth: 1)
+                .stroke(MakiPalette.line.opacity(0.5), lineWidth: 1)
         )
         .disabled(submitting)
     }

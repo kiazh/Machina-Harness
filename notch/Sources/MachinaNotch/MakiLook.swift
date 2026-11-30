@@ -15,10 +15,10 @@ enum MakiPalette {
     static let raised = Color(hex: 0x101010)
     static let field = Color(hex: 0x181818)
 
-    // Maki's one living colour, used sparingly against the reference grays.
-    static let sage = Color(hex: 0xAEB9AB)
-    static let sageBright = Color(hex: 0xD4DDD0)
-    static let sageDim = Color(hex: 0x6F7A6E)
+    // Warm amber is reserved for permission and real listening states.
+    static let amber = Color(hex: 0xE0A46A)
+    static let amberSoft = Color(hex: 0xF0C9A4)
+    static let amberDim = Color(hex: 0x775C46)
 }
 
 extension Color {
@@ -89,33 +89,36 @@ enum MakiMood: String {
     case working
     case waiting
     case sharing
-    case happy
-
-    var mascot: MascotState {
-        switch self {
-        case .offline, .resting: return .sleeping
-        case .idle: return .idle
-        case .listening: return .listening
-        case .working: return .thinking
-        case .waiting: return .waiting
-        case .sharing, .happy: return .happy
-        }
-    }
 
     var eyeHeight: CGFloat {
         switch self {
         case .offline, .resting: return 0.035
-        case .working: return 0.14
-        case .sharing, .listening, .happy: return 0.23
-        case .waiting, .idle: return 0.19
+        case .working: return 0.135
+        case .sharing: return 0.235
+        case .listening: return 0.23
+        case .waiting: return 0.205
+        case .idle: return 0.19
         }
+    }
+
+    var compactEyeHeight: CGFloat {
+        switch self {
+        case .offline, .resting: return 2
+        case .working: return 8
+        case .listening, .sharing: return 15
+        case .waiting: return 13
+        case .idle: return 11
+        }
+    }
+
+    var compactEyeWidth: CGFloat {
+        self == .waiting || self == .sharing ? 7 : 6
     }
 }
 
 extension NotchModel {
     var makiMood: MakiMood {
         if connection != "live" { return .offline }
-        if petting { return .happy }
         if listening { return .listening }
         if !approvals.isEmpty || status?.questions?.isEmpty == false { return .waiting }
         if busy || commitmentRunning { return .working }
@@ -168,6 +171,34 @@ struct MakiShellShape: Shape {
     }
 }
 
+/// Strokes shell edges but omits the top edge when the shell is physically
+/// anchored to the notch/camera housing (topRadius == 0).
+struct MakiShellBorder: Shape {
+    var topRadius: CGFloat = 0
+    var bottomRadius: CGFloat = 26
+
+    func path(in rect: CGRect) -> Path {
+        let tl = min(topRadius, rect.width / 2, rect.height / 2)
+        let tr = min(topRadius, rect.width / 2, rect.height / 2)
+        let bl = min(bottomRadius, rect.width / 2, rect.height / 2)
+        let br = min(bottomRadius, rect.width / 2, rect.height / 2)
+        var p = Path()
+        if tl == 0 && tr == 0 {
+            p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
+            p.addArc(center: CGPoint(x: rect.maxX - br, y: rect.maxY - br), radius: br,
+                     startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+            p.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
+            p.addArc(center: CGPoint(x: rect.minX + bl, y: rect.maxY - bl), radius: bl,
+                     startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        } else {
+            p.addPath(MakiShellShape(topRadius: topRadius, bottomRadius: bottomRadius).path(in: rect))
+        }
+        return p
+    }
+}
+
 struct MakiCompactShape: Shape {
     func path(in rect: CGRect) -> Path {
         UnevenRoundedRectangle(
@@ -182,61 +213,96 @@ struct MakiCompactShape: Shape {
 
 // MARK: - Face canvas
 
-/// The same face the final HTML draws: a plain white disc and two black
-/// capsule eyes. The pointer, breath, blink, tilt and mood-specific squish are
-/// all real drawing state; nothing is a looping video or a fake status light.
-struct MakiFace: View {
-    var mood: MakiMood
-    var size: CGFloat = 80
-    var calm = false
-    var gazeAnchor: CGPoint? = nil
-    /// The collapsed shell uses a static face with an occasional blink so the
-    /// always-visible mini window does not redraw the whole panel every frame.
-    var lowPower = false
+/// One matte porcelain sphere: analytic radial lighting, a soft contact
+/// shadow, a reflected rim and exactly two capsule eyes. No ears, horns, mouth
+/// or body. Gaze and blink are damped from one clock.
+final class MakiAvatarDynamics {
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var height: CGFloat = 0.19
+    var width: CGFloat = 0.077
+    var tilt: CGFloat = 0
+    var blink: CGFloat = 0
 
-    @Environment(\.accessibilityReduceMotion) private var systemReduce
-    @AppStorage("maki.reduceMotion") private var reducePreference = false
-    @State private var blinked = false
+    private var lastTime: Double = 0
+    private var blinkAt: Double = 2.4
+    private var blinkStart: Double = -10
 
-    private var reduced: Bool { calm || systemReduce || reducePreference }
-
-    /// Low-power faces animate only for short, expressive moods. A pending
-    /// approval can sit for hours; its compact face should not redraw the panel
-    /// at 16 fps the whole time.
-    private var animateInLowPower: Bool {
-        mood == .happy || mood == .listening
+    func snap(to mood: MakiMood) {
+        x = 0
+        y = 0
+        height = mood.eyeHeight
+        width = mood == .sharing ? 0.082 : 0.077
+        tilt = 0
+        blink = 0
     }
 
-    private var frameRate: Double {
-        switch mood {
-        case .idle, .resting, .offline: return 6
-        default: return 16
+    func update(time: Double, mood: MakiMood, reduced: Bool, suspended: Bool) {
+        if lastTime == 0 {
+            lastTime = time
+            blinkAt = time + Double.random(in: 2.7...7.5)
+        }
+        let dt = min(0.1, max(0.001, time - lastTime))
+        lastTime = time
+
+        let still = reduced || suspended || mood == .resting || mood == .offline
+        let target = still ? (x: CGFloat(0), y: CGFloat(0)) : gazeTarget()
+        let k = 1 - exp(-dt * (still ? 30 : 11))
+        x += (target.x - x) * k
+        y += (target.y - y) * k
+        height += (mood.eyeHeight - height) * k
+        width += ((mood == .sharing ? 0.082 : 0.077) - width) * k
+        let targetTilt: CGFloat = mood == .working ? -0.09 : 0
+        tilt += (targetTilt - tilt) * k
+
+        if !still && time >= blinkAt {
+            blinkStart = time
+            blinkAt = time + Double.random(in: 2.7...7.5)
+        }
+        if still || mood == .resting || mood == .offline {
+            blink = 0
+        } else {
+            blink = max(0, min(1, 1 - abs((time - blinkStart - 0.085) / 0.085)))
         }
     }
 
+    private func gazeTarget() -> (x: CGFloat, y: CGFloat) {
+        guard let screen = NSScreen.main else { return (0, 0) }
+        let mouse = NSEvent.mouseLocation
+        let anchor = CGPoint(x: screen.frame.midX, y: screen.frame.maxY - 100)
+        return (
+            max(-0.065, min(0.065, (mouse.x - anchor.x) / 2300)),
+            max(-0.04, min(0.04, (anchor.y - mouse.y) / 2500))
+        )
+    }
+}
+
+struct MakiAvatar: View {
+    var mood: MakiMood
+    var size: CGFloat = 86
+    var calm = false
+    var suspended = false
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+    @State private var dynamics = MakiAvatarDynamics()
+
+    private var reduced: Bool { calm || suspended || systemReduce || reducePreference || mood == .offline }
+    private var unit: CGFloat { min(size, size) }
+
     var body: some View {
         Group {
-            if lowPower && !animateInLowPower {
+            if reduced {
                 Canvas { context, canvas in
-                    draw(context: context, size: canvas, time: 0, forcedBlink: blinked)
-                }
-                .task {
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(5.4))
-                        guard !reduced else { continue }
-                        blinked = true
-                        try? await Task.sleep(for: .milliseconds(160))
-                        blinked = false
-                    }
+                    dynamics.snap(to: mood)
+                    draw(context: context, size: canvas, time: 0)
                 }
             } else {
-                TimelineView(.animation(minimumInterval: 1 / frameRate, paused: reduced)) { timeline in
-                    Canvas { context, canvas in
-                        draw(
-                            context: context,
-                            size: canvas,
-                            time: reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                        )
+                TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+                    let time = timeline.date.timeIntervalSinceReferenceDate
+                    let _ = dynamics.update(time: time, mood: mood, reduced: false, suspended: false)
+                    return Canvas { context, canvas in
+                        draw(context: context, size: canvas, time: time)
                     }
                 }
             }
@@ -245,104 +311,95 @@ struct MakiFace: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
-    private func draw(context: GraphicsContext, size: CGSize, time: Double, forcedBlink: Bool = false) {
-        var context = context
-        let radius = min(size.width, size.height) * 0.48
-        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
-        let asleep = mood == .offline || mood == .resting
-        let breath = reduced ? 0 : sin(time * (asleep ? 0.9 : 1.7))
-        let bounce: CGFloat
-        switch mood {
-        case .sharing:
-            bounce = reduced ? 0 : abs(sin(time * 5.2)) * size.height * 0.055
-        case .happy:
-            bounce = reduced ? 0 : abs(sin(time * 4.4)) * size.height * 0.07
-        case .listening:
-            bounce = reduced ? 0 : max(0, sin(time * 3.2)) * size.height * 0.012
-        case .waiting:
-            bounce = reduced ? 0 : sin(time * 2.1) * size.height * 0.006
-        default:
-            bounce = 0
-        }
+    private func draw(context: GraphicsContext, size: CGSize, time: Double) {
+        let radius = unit * 0.452
+        let motion = !reduced
+        let breath = motion ? sin(time * 1.45) * unit * 0.014 : 0
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2 + breath)
+        let light = CGPoint(
+            x: centre.x - radius * 0.36 + dynamics.x * unit * 0.30,
+            y: centre.y - radius * 0.48 + dynamics.y * unit * 0.25
+        )
 
-        let pointer = pointerOffset(size: size)
-        let wanderX = reduced ? 0 : sin(time * 0.53) * 0.018
-        let wanderY = reduced ? 0 : cos(time * 0.41) * 0.012
-        let gazeX = CGFloat(max(-1, min(1, pointer.x + wanderX))) * size.width * 0.055
-        let gazeY = CGFloat(max(-1, min(1, pointer.y + wanderY))) * size.height * 0.030
-        let tilt = reduced ? 0 : Double(gazeX / max(1, size.width)) * 16 + sin(time * 0.7) * 0.7
-        let squish = mood == .happy ? bounce / max(1, size.height) * 0.8 : breath * 0.006
-
-        context.translateBy(x: centre.x, y: centre.y + bounce)
-        context.rotate(by: .degrees(tilt))
-        context.scaleBy(x: 1 + squish, y: 1 - squish)
-
-        // Small ear-like nubs behind the pebble. They perk for listening and
-        // flop with the happy bounce rather than looking like a fixed icon.
-        if mood == .listening || mood == .happy || mood == .idle || mood == .sharing {
-            let perk: CGFloat = mood == .listening ? 1.12 : mood == .happy ? 1.18 : 1
-            let earRadius = radius * 0.14
-            for side in [-1.0, 1.0] {
-                let ear = CGRect(
-                    x: CGFloat(side) * radius * 0.58 - earRadius,
-                    y: -radius * 0.83 - earRadius - (perk - 1) * radius,
-                    width: earRadius * 2,
-                    height: earRadius * 2
-                )
-                context.fill(
-                    Path(ellipseIn: ear),
-                    with: .color(MakiPalette.text.opacity(mood == .offline ? 0.5 : 1))
-                )
-            }
-        }
-
-        let body = CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)
+        let shadowRect = CGRect(
+            x: centre.x - radius * 1.18,
+            y: centre.y - radius * 0.92 + radius * 0.34,
+            width: radius * 2.36,
+            height: radius * 1.86
+        )
         context.fill(
-            Path(ellipseIn: body),
-            with: .color(MakiPalette.text.opacity(mood == .offline ? 0.55 : 1))
+            Path(ellipseIn: shadowRect),
+            with: .radialGradient(
+                Gradient(colors: [Color.black.opacity(0.55), .clear]),
+                center: CGPoint(x: shadowRect.midX, y: shadowRect.midY),
+                startRadius: 0,
+                endRadius: radius * 1.15
+            )
         )
 
-        let blink = forcedBlink || (!reduced && (time.truncatingRemainder(dividingBy: 6.71) > 6.42
-            || time.truncatingRemainder(dividingBy: 11.37) > 11.08))
-        var eyeHeight = (blink ? 0.025 : mood.eyeHeight) * size.height
-        switch mood {
-        case .waiting: eyeHeight *= 1.08
-        case .working: eyeHeight *= 0.94
-        case .listening: eyeHeight *= 1.05
-        case .happy: eyeHeight *= 0.82
-        default: break
-        }
-        let eyeWidth = size.width * 0.078
-        let gap = size.width * 0.133
-        let eyeY = size.height * 0.012 + gazeY
+        let body = Path(ellipseIn: CGRect(
+            x: centre.x - radius,
+            y: centre.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        ))
+        let sphere = Gradient(stops: [
+            .init(color: Color(hex: 0xFFFFFF), location: 0),
+            .init(color: Color(hex: 0xF7F7F5), location: 0.38),
+            .init(color: Color(hex: 0xE1E1DF), location: 0.68),
+            .init(color: Color(hex: 0xB9B9B7), location: 0.88),
+            .init(color: Color(hex: 0x929290), location: 1),
+        ])
+        context.fill(
+            body,
+            with: .radialGradient(
+                sphere,
+                center: light,
+                startRadius: radius * 0.03,
+                endRadius: radius * 1.16
+            )
+        )
 
+        var rim = context
+        rim.clip(to: body)
+        rim.fill(
+            Path(CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)),
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color.white.opacity(0.10),
+                    Color.white.opacity(0.0),
+                    Color.white.opacity(0.0),
+                    Color.white.opacity(0.18),
+                ]),
+                startPoint: CGPoint(x: centre.x, y: centre.y - radius),
+                endPoint: CGPoint(x: centre.x, y: centre.y + radius)
+            )
+        )
+
+        let eyeUnit = unit
+        let eyeHeight = max(eyeUnit * 0.025, eyeUnit * dynamics.height * (1 - dynamics.blink * 0.94))
+        let eyeWidth = eyeUnit * dynamics.width
+        let eyeY = centre.y + eyeUnit * 0.018 + dynamics.y * eyeUnit
         for side in [-1.0, 1.0] {
-            let x = CGFloat(side) * gap + gazeX
+            var eye = context
+            let x = centre.x + CGFloat(side) * eyeUnit * 0.126 + dynamics.x * eyeUnit
+            eye.translateBy(x: x, y: eyeY)
+            eye.rotate(by: .radians(Double(CGFloat(side) * dynamics.tilt)))
             let rect = CGRect(
-                x: x - eyeWidth / 2,
-                y: eyeY - eyeHeight / 2,
+                x: -eyeWidth / 2,
+                y: -eyeHeight / 2,
                 width: eyeWidth,
-                height: max(1, eyeHeight)
+                height: eyeHeight
             )
-            context.fill(
-                Path(roundedRect: rect, cornerRadius: eyeWidth / 2, style: .continuous),
-                with: .color(Color(hex: 0x101010).opacity(mood == .offline ? 0.45 : 1))
+            eye.fill(
+                Path(roundedRect: rect, cornerRadius: min(eyeWidth, eyeHeight) / 2, style: .continuous),
+                with: .linearGradient(
+                    Gradient(colors: [Color(hex: 0x080808), Color(hex: 0x252525)]),
+                    startPoint: CGPoint(x: 0, y: -eyeHeight / 2),
+                    endPoint: CGPoint(x: 0, y: eyeHeight / 2)
+                )
             )
         }
-    }
-
-    /// -1...1 in each axis. The anchor is configurable so the notch face looks
-    /// down at the pointer instead of treating the screen centre as its face.
-    private func pointerOffset(size: CGSize) -> (x: CGFloat, y: CGFloat) {
-        guard !reduced, !calm else { return (0, 0) }
-        let screen = NSScreen.main?.frame ?? .zero
-        guard screen.width > 0, screen.height > 0 else { return (0, 0) }
-        let mouse = NSEvent.mouseLocation
-        let anchor = gazeAnchor ?? CGPoint(x: screen.midX, y: screen.midY)
-        return (
-            max(-1, min(1, (mouse.x - anchor.x) / (screen.width * 0.5))),
-            max(-1, min(1, (mouse.y - anchor.y) / (screen.height * 0.5)))
-        )
     }
 
     private var accessibilityLabel: String {
@@ -354,8 +411,81 @@ struct MakiFace: View {
         case .working: return "Maki is working"
         case .waiting: return "Maki is waiting for you"
         case .sharing: return "Maki has something to share"
-        case .happy: return "Maki is delighted"
         }
+    }
+}
+
+/// The collapsed face: two eyes in the wings around the real camera cutout.
+/// Event-driven: no continuous TimelineView. Gaze updates only when the pointer
+/// actually moves; blink is a short animation every few seconds.
+struct MakiSplitEyes: View {
+    var mood: MakiMood
+    var compactWidth: CGFloat
+    var wingWidth: CGFloat
+    var height: CGFloat
+    var suspended = false
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("maki.reduceMotion") private var reducePreference = false
+    @State private var blinking = false
+    @State private var gaze: CGSize = .zero
+
+    private var reduced: Bool { suspended || systemReduce || reducePreference }
+    private var still: Bool { reduced || mood == .resting || mood == .offline }
+
+    var body: some View {
+        ZStack {
+            eye
+                .offset(x: -(compactWidth / 2 - wingWidth / 2) + gaze.width, y: gaze.height)
+            eye
+                .offset(x: compactWidth / 2 - wingWidth / 2 + gaze.width, y: gaze.height)
+        }
+        .frame(width: compactWidth, height: height)
+        .animation(reduced ? nil : IslandMotion.medium, value: mood)
+        .animation(reduced ? nil : IslandMotion.fast, value: blinking)
+        .accessibilityHidden(true)
+        .task(id: "\(mood.rawValue)-\(reduced)") {
+            guard !still else {
+                blinking = false
+                return
+            }
+            while !Task.isCancelled {
+                let delay = Double.random(in: 2.7...7.5)
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, !reduced, !still else { continue }
+                withAnimation(.easeIn(duration: 0.085)) { blinking = true }
+                try? await Task.sleep(for: .milliseconds(85))
+                withAnimation(.easeOut(duration: 0.085)) { blinking = false }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled, !reduced, !still else { continue }
+                let target = gazeTarget()
+                if abs(target.width - gaze.width) > 0.2 || abs(target.height - gaze.height) > 0.2 {
+                    gaze = target
+                }
+            }
+        }
+    }
+
+    private var eye: some View {
+        let eyeHeight = blinking ? 2 : mood.compactEyeHeight
+        let eyeWidth = mood.compactEyeWidth + (blinking ? 2 : 0)
+        return RoundedRectangle(cornerRadius: eyeWidth / 2, style: .continuous)
+            .fill(Color(hex: 0xF4F4F4))
+            .frame(width: eyeWidth, height: eyeHeight)
+    }
+
+    private func gazeTarget() -> CGSize {
+        guard let screen = NSScreen.main else { return .zero }
+        let mouse = NSEvent.mouseLocation
+        let anchor = CGPoint(x: screen.frame.midX, y: screen.frame.maxY - 19)
+        return CGSize(
+            width: max(-3, min(3, (mouse.x - anchor.x) / 2300 * 45)),
+            height: max(-1.5, min(1.5, (anchor.y - mouse.y) / 2500 * 27))
+        )
     }
 }
 
@@ -366,6 +496,7 @@ struct MakiWaveform: View {
     var height: CGFloat = 48
     var level: Double = 0
     var calm = false
+    var suspended = false
     var lowPower = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
@@ -374,7 +505,7 @@ struct MakiWaveform: View {
     private var reduced: Bool { calm || systemReduce || reducePreference }
 
     private var animateInLowPower: Bool {
-        mood == .happy || mood == .listening
+        mood == .listening
     }
 
     private var frameRate: Double {
@@ -406,24 +537,26 @@ struct MakiWaveform: View {
 
     private func draw(context: GraphicsContext, size: CGSize, time: Double) {
         let amp: CGFloat
-        switch mood {
-        case .offline: amp = 0
-        case .resting: amp = 0.025
-        case .idle: amp = 0.16
-        case .working: amp = 0.21
-        case .sharing: amp = 0.25
-        case .happy: amp = 0.29
-        case .listening: amp = 0.28 + CGFloat(min(1, max(0, level))) * 0.08
-        case .waiting: amp = 0.10
+        if suspended {
+            amp = 0
+        } else {
+            switch mood {
+            case .offline: amp = 0
+            case .resting: amp = 0.025
+            case .idle: amp = 0.16
+            case .working: amp = 0.21
+            case .sharing: amp = 0.25
+            case .listening: amp = 0.28 + CGFloat(min(1, max(0, level))) * 0.08
+            case .waiting: amp = 0.10
+            }
         }
         let speed: Double
         switch mood {
         case .resting: speed = 0.19
         case .working: speed = 1.5
-        case .happy: speed = 1.9
         default: speed = 0.8
         }
-        let phase = time * speed
+        let phase = suspended ? 0 : time * speed
         let step: CGFloat = size.width < 100 ? 2.7 : 3.3
 
         var path = Path()
@@ -448,7 +581,7 @@ struct MakiWaveform: View {
             x += step
         }
         let opacity = mood == .offline ? 0.24 : 0.82
-        context.fill(path, with: .color(MakiPalette.sageBright.opacity(opacity)))
+        context.fill(path, with: .color(MakiPalette.text.opacity(opacity)))
     }
 }
 
@@ -565,32 +698,34 @@ struct MakiIcon: View {
 struct MakiDot: View {
     var live: Bool = true
     var size: CGFloat = 7
-    /// Ambient dots stay still; only active states pay for the pulse.
-    var pulse = false
+    var breathing = false
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
+    @State private var dimmed = false
 
-    private var reduced: Bool { reduceMotion || reducePreference }
+    private var reduced: Bool { systemReduce || reducePreference }
 
     var body: some View {
-        ZStack {
-            if live && pulse && !reduced {
-                TimelineView(.animation(minimumInterval: 1 / 8)) { timeline in
-                    let phase = timeline.date.timeIntervalSinceReferenceDate
-                        .truncatingRemainder(dividingBy: 2.4) / 2.4
-                    Circle()
-                        .stroke(MakiPalette.accent.opacity(0.30 * (1 - phase)), lineWidth: 0.8)
-                        .frame(width: size, height: size)
-                        .scaleEffect(1 + phase * 1.35)
-                }
-            }
-            Circle()
-                .fill(live ? MakiPalette.accent : Color(hex: 0x777777))
-                .frame(width: size, height: size)
-                .shadow(color: live ? MakiPalette.accent.opacity(0.35) : .clear, radius: 4)
+        Circle()
+            .fill(live ? MakiPalette.accent : Color(hex: 0x777777))
+            .frame(width: size, height: size)
+            .opacity(dimmed ? 0.64 : 1)
+            .shadow(
+                color: live ? MakiPalette.accent.opacity(dimmed ? 0.18 : 0.35) : .clear,
+                radius: 4
+            )
+            .onAppear { startBreathing() }
+            .onChange(of: breathing) { _, _ in startBreathing() }
+            .onChange(of: reduced) { _, _ in startBreathing() }
+    }
+
+    private func startBreathing() {
+        dimmed = false
+        guard breathing, live, !reduced else { return }
+        withAnimation(.easeInOut(duration: 4.2).repeatForever(autoreverses: true)) {
+            dimmed = true
         }
-        .frame(width: size, height: size)
     }
 }
 
@@ -632,6 +767,7 @@ struct MakiSectionLabel: View {
                     .foregroundStyle(MakiPalette.muted)
             }
         }
+        .makiReveal(delay: 0.01)
     }
 }
 
@@ -939,11 +1075,13 @@ struct MakiButtonStyle: ButtonStyle {
 
 struct MakiIconButtonStyle: ButtonStyle {
     var active = false
+    var rotateOnHover = false
 
     func makeBody(configuration: Configuration) -> some View {
         MakiHover { hovering in
             configuration.label
                 .font(.system(size: 16, weight: .regular))
+                .rotationEffect(.degrees(rotateOnHover && hovering ? 24 : 0))
                 .foregroundStyle(
                     active ? MakiPalette.text : hovering ? .white : Color(hex: 0xBBBBBB)
                 )
@@ -1009,6 +1147,7 @@ struct MakiEntry: View {
     var badge: String? = nil
     var badgeWarn = false
     var trailing: AnyView? = nil
+    var index: Int = 0
     let action: () -> Void
 
     var body: some View {
@@ -1045,7 +1184,7 @@ struct MakiEntry: View {
             }
             .buttonStyle(MakiPressButtonStyle(scale: 0.985))
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
-            .makiReveal(delay: 0.01)
+            .makiReveal(delay: 0.01 + Double(index) * 0.022)
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color(hex: 0x292929)).frame(height: 1)
@@ -1053,10 +1192,61 @@ struct MakiEntry: View {
     }
 }
 
+struct MakiDisclosure<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MakiHover { hovering in
+                Button {
+                    withAnimation(MakiMotion.reduced ? nil : MakiMotion.spring) {
+                        expanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.system(size: 13))
+                            .foregroundStyle(hovering ? .white : Color(hex: 0xDDDDDD))
+                        Spacer(minLength: 6)
+                        MakiIcon(name: "chevron.right", size: 13)
+                            .foregroundStyle(hovering ? MakiPalette.text : MakiPalette.muted)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .offset(x: hovering ? 2 : 0)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(hovering ? Color.white.opacity(0.035) : .clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MakiPressButtonStyle(scale: 0.99))
+                .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
+            }
+            if expanded {
+                content
+                    .padding(.top, 6)
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: .top).combined(with: .opacity),
+                            removal: .opacity
+                        )
+                    )
+            }
+        }
+        .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: expanded)
+    }
+}
+
 struct MakiTile: View {
     let title: String
     let detail: String
     let icon: String
+    var index: Int = 0
     let action: () -> Void
 
     var body: some View {
@@ -1092,7 +1282,7 @@ struct MakiTile: View {
             }
             .buttonStyle(MakiPressButtonStyle(scale: 0.975))
             .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: hovering)
-            .makiReveal(delay: 0.015)
+            .makiReveal(delay: 0.015 + Double(index) * 0.022)
         }
     }
 }

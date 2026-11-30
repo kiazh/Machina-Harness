@@ -2,25 +2,32 @@ import AppKit
 import SwiftUI
 
 enum IslandMotion {
-    static let morph = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    static let page = Animation.easeOut(duration: 0.18)
+    static let fast: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.14)
+    static let medium: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.25)
+    static let slow: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.42)
+    static let spring: Animation = .timingCurve(0.18, 1.15, 0.38, 1, duration: 0.22)
+    static let morph: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.42)
+    static let page: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.24)
+    static let nav: Animation = .timingCurve(0.2, 0.78, 0.25, 1, duration: 0.28)
 }
 
-/// Hardware-notch measurements and the window/content rectangles used by the
-/// panel. The shell sits below the camera housing, matching the final Maki
-/// layout: a 320pt mini shell, a 520pt normal surface, and 650pt deep pages.
+/// The notch is one anchored surface with three levels. The camera region is
+/// measured from the real auxiliary top areas; the two eye wings flank it and
+/// never move when the shell widens into a glance or expanded page.
 struct IslandMetrics: Equatable {
     var hasNotch = false
-    var notchWidth: CGFloat = 0
+    var notchWidth: CGFloat = 184
     var notchHeight: CGFloat = 32
-    /// The mini shell hangs below the notch so its face and state stay visible.
-    var compactWidth: CGFloat = 320
-    var compactHeight: CGFloat = 46
+    var cameraWidth: CGFloat = 184
+    var wingWidth: CGFloat = 40
+    var compactWidth: CGFloat = 264
+    var compactHeight: CGFloat = 32
+    var glanceWidth: CGFloat = 354
+    var glanceHeight: CGFloat = 200
     var expandedWidth: CGFloat = 520
     var deepWidth: CGFloat = 650
     var expandedHeight: CGFloat = 760
 
-    /// Transparent breathing room in the window for the shell's shadow.
     static let panelPadding: CGFloat = 40
     static let bottomPadding: CGFloat = 40
     static let alertHeight: CGFloat = 58
@@ -34,15 +41,12 @@ struct IslandMetrics: Equatable {
         CGSize(width: max(Self.minAlertWidth, notchWidth + 260), height: notchHeight + Self.alertHeight)
     }
 
-    /// The mini shell sits flush with the top edge so the wings sit beside the
-    /// camera housing. The expanded shell starts below the housing instead.
     var compactTop: CGFloat { 0 }
     var expandedTop: CGFloat { hasNotch ? max(0, notchHeight) : 0 }
 
-    /// One fixed window canvas. Only the shell inside changes width or state.
     var panelSize: CGSize {
         CGSize(
-            width: max(deepWidth, alertSize.width) + Self.panelPadding * 2,
+            width: max(deepWidth, max(glanceWidth, alertSize.width)) + Self.panelPadding * 2,
             height: expandedTop + expandedHeight + Self.bottomPadding
         )
     }
@@ -68,36 +72,66 @@ struct IslandMetrics: Equatable {
             metrics.notchHeight = max(30, safeTop)
             if let left = screen.auxiliaryTopLeftArea,
                let right = screen.auxiliaryTopRightArea {
-                metrics.notchWidth = max(120, frame.width - left.width - right.width)
+                metrics.notchWidth = max(140, min(frame.width * 0.42, frame.width - left.width - right.width))
             } else {
                 metrics.notchWidth = min(220, max(150, frame.width * 0.13))
             }
+            metrics.cameraWidth = metrics.notchWidth
+            metrics.wingWidth = 40
+            metrics.compactWidth = metrics.cameraWidth + metrics.wingWidth * 2
+            metrics.compactHeight = metrics.notchHeight
         } else {
             metrics.hasNotch = false
-            metrics.notchWidth = 0
-            metrics.notchHeight = 32
+            metrics.notchWidth = 184
+            metrics.cameraWidth = 184
+            metrics.wingWidth = 40
+            metrics.compactWidth = 264
+            metrics.compactHeight = 32
         }
-        // Keep the whole shell on shorter displays while preserving the
-        // reference layout on a normal laptop screen.
+
+        metrics.glanceWidth = min(354, frame.width - 24)
+        metrics.glanceHeight = 200
         metrics.expandedHeight = min(760, max(560, frame.height - metrics.expandedTop - 70))
         return metrics
     }
 
-    func islandRect(in screen: NSScreen, expanded: Bool, width: CGFloat? = nil) -> NSRect {
-        let size = expanded
-            ? CGSize(width: width ?? expandedWidth, height: expandedHeight)
-            : compactSize
+    /// The click/hover rect for the level that is actually visible. The glance
+    /// rect includes the eye bar above it because the whole shape is one panel.
+    func islandRect(
+        in screen: NSScreen,
+        expanded: Bool,
+        glance: Bool = false,
+        width: CGFloat? = nil
+    ) -> NSRect {
+        if expanded {
+            let size = CGSize(width: width ?? expandedWidth, height: expandedHeight)
+            return NSRect(
+                x: screen.frame.midX - size.width / 2,
+                y: screen.frame.maxY - expandedTop - size.height,
+                width: size.width,
+                height: size.height
+            )
+        }
+        if glance {
+            let size = CGSize(
+                width: min(glanceWidth, screen.frame.width - 24),
+                height: expandedTop + glanceHeight
+            )
+            return NSRect(
+                x: screen.frame.midX - size.width / 2,
+                y: screen.frame.maxY - size.height,
+                width: size.width,
+                height: size.height
+            )
+        }
         return NSRect(
-            x: screen.frame.midX - size.width / 2,
-            y: screen.frame.maxY - (expanded ? expandedTop : compactTop) - size.height,
-            width: size.width,
-            height: size.height
+            x: screen.frame.midX - compactWidth / 2,
+            y: screen.frame.maxY - compactHeight,
+            width: compactWidth,
+            height: compactHeight
         )
     }
 
-    /// The alert banner is not part of the final surface. Kept as a null rect
-    /// so controller hit-testing never reserves invisible clickable space.
-    func bannerRect(in screen: NSScreen) -> NSRect {
-        .null
-    }
+    /// The legacy banner overlay is not part of this surface.
+    func bannerRect(in screen: NSScreen) -> NSRect { .null }
 }

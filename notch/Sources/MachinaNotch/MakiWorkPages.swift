@@ -1,6 +1,20 @@
 import AppKit
 import SwiftUI
 
+/// A quiet content group: spacing and a reveal, no raised card decoration.
+/// Used by every Work surface so the notch stays a single continuous black
+/// surface instead of a stack of panels.
+private struct MakiPlainSection<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .makiReveal(delay: 0.02)
+    }
+}
+
 // MARK: - Work
 
 struct MakiWorkView: View {
@@ -19,6 +33,8 @@ struct MakiWorkView: View {
         }
     }
 
+    private var approval: ResidentApproval? { model.approvals.first }
+
     private var filtered: [ResidentGoal] {
         switch filter {
         case .all:
@@ -33,24 +49,41 @@ struct MakiWorkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiPageTitle(title: "Work", detail: "Things you’ve asked me to take care of.")
+            if model.connection != "live" && model.goals.isEmpty {
+                MakiEmpty.line("Work is unavailable while Maki is reconnecting.")
+            }
 
-            if let approval = model.approvals.first {
-                MakiCard {
+            if let approval {
+                let state = MakiApprovalState(approval)
+                MakiPlainSection {
                     HStack(alignment: .top, spacing: 10) {
                         MakiIcon(name: "shield", size: 20)
+                            .foregroundStyle(state.isPending ? MakiPalette.amber : MakiPalette.muted)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(MakiApprovalText.title(approval))
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(MakiPalette.text)
+                            HStack(spacing: 8) {
+                                Text(MakiApprovalText.title(approval))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(MakiPalette.text)
+                                Spacer(minLength: 6)
+                                MakiBadge(text: state.label, warn: state.isPending)
+                            }
                             Text(MakiApprovalText.summary(approval))
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(MakiPalette.muted)
                                 .lineLimit(2)
-                            Button("Review approval") { actions.reviewApproval(approval.id) }
-                                .buttonStyle(MakiButtonStyle(kind: .primary))
-                                .padding(.top, 6)
+                                .truncationMode(.middle)
+                            if state.isPending {
+                                Button("Review approval") { actions.reviewApproval(approval.id) }
+                                    .buttonStyle(MakiButtonStyle(kind: .primary))
+                                    .padding(.top, 6)
+                            } else if let explanation = state.explanation {
+                                Text(explanation)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(MakiPalette.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.top, 4)
+                            }
                         }
-                        Spacer(minLength: 4)
                     }
                 }
                 .padding(.bottom, 12)
@@ -100,23 +133,51 @@ struct MakiWorkView: View {
                     filter == .active ? "No active commitments. Give me something to carry." : "Nothing in this part of the workbench yet."
                 )
             } else {
-                ForEach(filtered) { goal in
+                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, goal in
                     MakiEntry(
                         title: goal.title,
                         description: goal.detail ?? (goal.attemptLabel ?? goal.status.capitalized),
                         badge: statusLabel(goal),
                         badgeWarn: goal.status == "paused",
+                        index: index,
                         action: { actions.openGoal(goal.id) }
                     )
                 }
             }
 
             MakiDivider()
-            Text("Maki’s personal projects are separate. Pausing a commitment does not suspend his personal activity.")
+            HStack {
+                MakiSectionLabel(
+                    text: "Personal projects",
+                    trailing: "\(personalProjects.count)"
+                )
+                Button("His world") { actions.go(.world) }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .font(.system(size: 11))
+            }
+            if personalProjects.isEmpty {
+                MakiEmpty.line("No personal project has been recorded.")
+            } else {
+                ForEach(Array(personalProjects.prefix(4).enumerated()), id: \.element.id) { index, project in
+                    MakiEntry(
+                        title: project.title,
+                        description: project.interest,
+                        badge: project.status.capitalized,
+                        index: index,
+                        action: { actions.openProject(project.id) }
+                    )
+                }
+            }
+            Text("Personal projects are separate from delegated work. Pausing a commitment does not suspend Maki’s personal activity.")
                 .font(.system(size: 12))
                 .foregroundStyle(MakiPalette.muted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
         }
+    }
+
+    private var personalProjects: [ResidentLife.Project] {
+        model.status?.life?.projects ?? []
     }
 
     private func statusLabel(_ goal: ResidentGoal) -> String {
@@ -200,7 +261,7 @@ struct MakiTaskView: View {
                         .padding(.bottom, 8)
                 }
 
-                DisclosureGroup("See progress details") {
+                MakiDisclosure(title: "See progress details") {
                     VStack(spacing: 0) {
                         detailRow("Created", MakiDate.relative(goal.created_at) ?? "Unknown")
                         detailRow("Updated", MakiDate.relative(goal.updated_at) ?? "Unknown")
@@ -211,24 +272,35 @@ struct MakiTaskView: View {
                             batch.map { "\($0.done)/\($0.total) · \($0.status)" } ?? "No batch linked"
                         )
                     }
-                    .padding(.top, 8)
                 }
-                .font(.system(size: 13))
-                .foregroundStyle(Color(hex: 0xDDDDDD))
-                .tint(MakiPalette.muted)
 
-                if let response = goal.worker_response, !response.isEmpty {
+                if goal.worker_response != nil || goal.worker_session_id != nil {
                     MakiDivider()
-                    MakiCard {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Saved worker result")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(MakiPalette.text)
-                            Text(response)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color(hex: 0xBDBDBD))
-                                .lineLimit(6)
-                                .textSelection(.enabled)
+                    MakiPlainSection {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 8) {
+                                Text(resultLabel(goal))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(MakiPalette.text)
+                                Spacer(minLength: 6)
+                                if let session = goal.worker_session_id {
+                                    WorkerTranscriptButton(sessionID: session)
+                                }
+                            }
+                            if let response = goal.worker_response, !response.isEmpty {
+                                Text(verbatim: response)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color(hex: 0xBDBDBD))
+                                    .lineLimit(8)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                MakiEmpty.line("No worker result has been saved yet.")
+                            }
+                            Text("Machina records this work as a text result and a worker session. No separate file artifact is attached to this task.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(MakiPalette.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -252,6 +324,15 @@ struct MakiTaskView: View {
         if goal.status == "done" { return "This commitment is complete." }
         if goal.status == "cancelled" { return "Work stopped. Any saved result stays available." }
         return goal.attemptLabel ?? "In progress."
+    }
+
+    private func resultLabel(_ goal: ResidentGoal) -> String {
+        switch goal.worker_status {
+        case "complete": return "Final worker result"
+        case "running", "queued", "pending", "waiting_approval": return "Partial worker result"
+        case "interrupted", "cancelled", "error": return "Last saved worker result"
+        default: return "Saved worker result"
+        }
     }
 
     private func detailRow(_ title: String, _ value: String) -> some View {
@@ -320,7 +401,7 @@ struct MakiLiveView: View {
                     )
                     .padding(.vertical, 12)
             } else {
-                MakiCard {
+                MakiPlainSection {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(worker?.task.split(separator: "\n").first.map(String.init) ?? "No live worker is attached.")
                             .font(.system(size: 15, weight: .semibold))
@@ -414,6 +495,17 @@ struct MakiLiveView: View {
 
     private var recentActivity: [(time: String, text: String)] {
         var rows: [(String, String)] = []
+        if let response = worker?.response, !response.isEmpty {
+            rows.append(("worker", response))
+        }
+        for handoff in (model.status?.handoffs ?? []).prefix(3) {
+            let name = handoff.title ?? handoff.goal
+            rows.append(("handoff", "\(handoff.label) · \(name) — \(handoff.summary)"))
+        }
+        for item in (model.status?.workers ?? []).prefix(3) {
+            let task = item.task.split(separator: "\n").first.map(String.init) ?? "Worker"
+            rows.append(("worker", "\(task) · \(item.status.replacingOccurrences(of: "_", with: " "))"))
+        }
         for activity in model.status?.life?.recent ?? [] {
             let text = activity.observation.isEmpty
                 ? activity.status.capitalized
@@ -422,9 +514,6 @@ struct MakiLiveView: View {
         }
         for item in model.activity.prefix(4) {
             rows.append((MakiDate.relative(item.date), item.text))
-        }
-        if let response = worker?.response, !response.isEmpty {
-            rows.insert(("worker", response), at: 0)
         }
         return rows
     }
@@ -443,12 +532,16 @@ struct MakiApprovalView: View {
         return model.approvals.first
     }
 
+    private var state: MakiApprovalState {
+        approval.map(MakiApprovalState.init) ?? .unknown
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
             MakiPageTitle(
                 title: "Approval request",
-                detail: "Maki pauses only for an external send it cannot take back."
+                detail: "The exact action Machina is holding for your decision."
             )
             if model.approvals.count > 1 {
                 HStack(spacing: 8) {
@@ -472,44 +565,62 @@ struct MakiApprovalView: View {
                 .padding(.bottom, 8)
             }
             if let approval {
-                approvalCard(approval)
-                if let error = model.approvalActionError {
-                    Text(error)
+                approvalDetail(approval)
+                if state.isPending {
+                    if let error = model.approvalActionError {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: 0xD39A84))
+                            .padding(.top, 10)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.resolvingApprovalID == approval.id {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Sending your decision to Machina…")
+                                .font(.system(size: 12))
+                                .foregroundStyle(MakiPalette.muted)
+                        }
+                        .padding(.vertical, 14)
+                    } else {
+                        HStack(spacing: 8) {
+                            Button(allowLabel(approval)) {
+                                actions.controller.resolveApproval(approval, verdict: "approved")
+                            }
+                            .buttonStyle(MakiButtonStyle(kind: .primary))
+                            .disabled(!approval.canApprove || model.resolvingApprovalID != nil)
+                            Button("Decline") {
+                                actions.controller.resolveApproval(approval, verdict: "denied")
+                            }
+                            .buttonStyle(MakiButtonStyle(kind: .danger))
+                            .disabled(model.resolvingApprovalID != nil)
+                        }
+                        .padding(.vertical, 14)
+                    }
+                    Text("Approving covers this exact digest once. Machina revalidates the request before acting and consumes it. This notch cannot approve a new or widened request.")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: 0xD39A84))
-                        .padding(.top, 10)
+                        .foregroundStyle(MakiPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    if let explanation = state.explanation {
+                        Text(explanation)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(hex: 0xD0D0D0))
+                            .padding(.top, 12)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button("Back to work") { actions.go(.work) }
+                        .buttonStyle(MakiButtonStyle(kind: .primary))
+                        .padding(.top, 12)
+                    Text("No decision is sent from this state. If the work still needs an action, ask Machina for a new review.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MakiPalette.muted)
+                        .padding(.top, 6)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if model.resolvingApprovalID == approval.id {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Sending your decision to Machina…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(MakiPalette.muted)
-                    }
-                    .padding(.vertical, 14)
-                } else {
-                    HStack(spacing: 8) {
-                        Button(allowLabel(approval)) {
-                            actions.controller.resolveApproval(approval, verdict: "approved")
-                        }
-                        .buttonStyle(MakiButtonStyle(kind: .primary))
-                        .disabled(!approval.canApprove || model.resolvingApprovalID != nil)
-                        Button("Decline") {
-                            actions.controller.resolveApproval(approval, verdict: "denied")
-                        }
-                        .buttonStyle(MakiButtonStyle(kind: .danger))
-                        .disabled(model.resolvingApprovalID != nil)
-                    }
-                    .padding(.vertical, 14)
-                }
-                Text("Approving covers this exact preview once. Machina revalidates it and consumes the approval. Ordinary task work runs under full authority and does not ask.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(MakiPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
-                MakiEmpty.line("No approval is waiting.")
-                Text("Ordinary task work runs without asking. Only an email, message or form submission pauses here.")
+                MakiEmpty.line("No request is waiting for a decision.")
+                Text("Ordinary task work does not ask. An external send, command or app action stops here so you can review the exact request first.")
                     .font(.system(size: 12))
                     .foregroundStyle(MakiPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -528,14 +639,14 @@ struct MakiApprovalView: View {
         }
     }
 
-    private func approvalCard(_ approval: ResidentApproval) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func approvalDetail(_ approval: ResidentApproval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 Text(MakiApprovalText.line(approval))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(MakiPalette.text)
                 Spacer(minLength: 8)
-                MakiBadge(text: "Awaiting approval", warn: true)
+                MakiBadge(text: state.label, warn: state.isPending)
             }
             Text("Operation · \(approval.operation.replacingOccurrences(of: "_", with: " "))")
                 .font(.system(size: 12, design: .monospaced))
@@ -547,6 +658,12 @@ struct MakiApprovalView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let explanation = state.explanation {
+                Text(explanation)
+                    .font(.system(size: 12))
+                    .foregroundStyle(MakiPalette.amberSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Rectangle().fill(MakiPalette.line).frame(height: 1).padding(.vertical, 4)
             MakiApprovalReview(approval: approval)
             if let permission = approval.missingDesktopPermission {
@@ -556,21 +673,20 @@ struct MakiApprovalView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             }
-            Text("Digest \(approval.digest.prefix(20))…")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(MakiPalette.tertiary)
-                .padding(.top, 2)
+            HStack(spacing: 10) {
+                Text("Digest \(approval.digest.prefix(24))…")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(MakiPalette.tertiary)
+                Spacer(minLength: 6)
+                if let created = MakiDate.relative(approval.created_at) {
+                    Text(created)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(MakiPalette.tertiary)
+                }
+            }
+            .padding(.top, 2)
         }
-        .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(MakiPalette.raised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(hex: 0x303030), lineWidth: 1)
-        )
-        .makiReveal(delay: 0.02)
+        .padding(.vertical, 10)
     }
 
     private func allowLabel(_ approval: ResidentApproval) -> String {
@@ -704,7 +820,7 @@ struct MakiPermissionsView: View {
     }
 
     private var authorityCard: some View {
-        MakiCard {
+        MakiPlainSection {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     MakiIcon(name: "checkmark.shield", size: 18)
@@ -793,7 +909,7 @@ struct MakiPermissionsView: View {
 
     private func statusColor(_ status: MakiSystemAccess.Status) -> Color {
         switch status {
-        case .granted: return MakiPalette.sageBright
+        case .granted: return MakiPalette.text
         case .denied, .restricted: return Color(hex: 0xD39A84)
         case .notRequested: return MakiPalette.muted
         case .unknown: return MakiPalette.tertiary
@@ -824,7 +940,8 @@ struct MakiPermissionsView: View {
     }
 
     private func approvalRow(_ approval: ResidentApproval) -> some View {
-        MakiCard {
+        let state = MakiApprovalState(approval)
+        return MakiPlainSection {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -836,7 +953,13 @@ struct MakiPermissionsView: View {
                             .foregroundStyle(MakiPalette.muted)
                     }
                     Spacer(minLength: 6)
-                    MakiBadge(text: "Awaiting approval", warn: true)
+                    MakiBadge(text: state.label, warn: state.isPending)
+                }
+                if let explanation = state.explanation {
+                    Text(explanation)
+                        .font(.system(size: 11))
+                        .foregroundStyle(state.isPending ? MakiPalette.muted : MakiPalette.amberSoft)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !approval.target.isEmpty {
                     Text("Target · \(approval.target)")
@@ -858,12 +981,12 @@ struct MakiPermissionsView: View {
                         actions.controller.resolveApproval(approval, verdict: "approved")
                     }
                     .buttonStyle(MakiButtonStyle(kind: .primary))
-                    .disabled(!approval.canApprove || model.resolvingApprovalID != nil)
+                    .disabled(!state.isPending || !approval.canApprove || model.resolvingApprovalID != nil)
                     Button("Decline") {
                         actions.controller.resolveApproval(approval, verdict: "denied")
                     }
                     .buttonStyle(MakiButtonStyle(kind: .danger))
-                    .disabled(model.resolvingApprovalID != nil)
+                    .disabled(!state.isPending || model.resolvingApprovalID != nil)
                     Spacer(minLength: 4)
                     Text(MakiDate.relative(approval.created_at) ?? "Waiting")
                         .font(.system(size: 10, design: .monospaced))
@@ -883,7 +1006,7 @@ struct MakiPermissionsView: View {
     }
 
     private func grantRow(_ grant: ResidentGrant) -> some View {
-        MakiCard {
+        MakiPlainSection {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 8) {
                     Text(grant.reason.isEmpty ? "Resident grant" : grant.reason)
@@ -931,7 +1054,7 @@ struct MakiPermissionsView: View {
                 if let feedback = revokeFeedback[grant.id] {
                     Text(feedback)
                         .font(.system(size: 11))
-                        .foregroundStyle(feedback.hasPrefix("Revoked") ? MakiPalette.sage : Color(hex: 0xD39A84))
+                        .foregroundStyle(feedback.hasPrefix("Revoked") ? MakiPalette.text : Color(hex: 0xD39A84))
                 }
             }
         }
@@ -968,14 +1091,20 @@ struct MakiInspectorView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
 
+    private var life: ResidentLife? { model.status?.life }
+    private var daemon: ResidentDaemon? { model.status?.daemon }
+    private var selfModel: ResidentSelf? { model.residentSelf }
+    private var reflection: ResidentSelf.Reflection? { selfModel?.reflection }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
             MakiPageTitle(
                 title: "Research inspector",
-                detail: "A technical view of Maki’s recorded self-model and activity."
+                detail: "Recorded scheduler, budget and self-model signals from the resident gateway."
             )
-            MakiCard {
+
+            MakiPlainSection {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Resident state")
@@ -984,33 +1113,92 @@ struct MakiInspectorView: View {
                         Spacer()
                         MakiBadge(text: model.status?.profile.paused == true ? "Suspended" : model.makiMood.rawValue)
                     }
-                    if let selfModel = model.residentSelf {
-                        let motivation = selfModel.motivation ?? [:]
-                        if motivation.isEmpty {
+                    if let selfModel {
+                        inspectorLine("Authority", (model.status?.profile.autonomyMode ?? "unknown").capitalized)
+                        inspectorLine("Model version", selfModel.version.map(String.init) ?? "Unavailable")
+                        if let role = selfModel.identity?.role, !role.isEmpty {
+                            inspectorLine("Recorded role", role)
+                        }
+                        if let values = selfModel.identity?.values, !values.isEmpty {
+                            inspectorLine("Recorded values", values.joined(separator: ", "))
+                        }
+                        inspectorLine("Self-model updated", MakiDate.relative(selfModel.updatedAt) ?? "Unavailable")
+                        let motivations = (selfModel.motivation ?? [:]).keys.sorted()
+                        if motivations.isEmpty {
                             MakiEmpty.line("No motivation values recorded.")
                         } else {
-                            ForEach(["curiosity", "creativity", "continuity", "reflection"], id: \.self) { key in
-                                if let value = motivation[key] {
-                                    metric(key, value)
-                                }
+                            ForEach(motivations, id: \.self) { key in
+                                metric(key, selfModel.motivation?[key] ?? 0)
                             }
-                        }
-                        if selfModel.reflectionDue == true {
-                            Text("Reflection is due under the recorded cadence.")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(MakiPalette.sage)
-                                .padding(.top, 6)
                         }
                     } else {
                         MakiEmpty.line("The resident has not returned a self-model yet.")
                     }
                 }
             }
+
             MakiDivider()
-            Text("Recent transitions")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(MakiPalette.text)
-            let recent = model.activity.prefix(4)
+            sectionTitle("Scheduler")
+            MakiPlainSection {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let daemon {
+                        inspectorLine("Heartbeat", daemon.running ? "Running" : "Not running")
+                        inspectorLine("Cadence", daemon.intervalSeconds.map { "Every \($0)s" } ?? "Unavailable")
+                        inspectorLine("Last tick", MakiDate.relative(daemon.lastTick) ?? "Unavailable")
+                        inspectorLine(
+                            "Next heartbeat",
+                            model.nextHeartbeat.map(MakiDate.relative) ?? "Unavailable"
+                        )
+                        if let error = daemon.lastError, !error.isEmpty {
+                            inspectorLine("Last error", error)
+                        }
+                    } else {
+                        MakiEmpty.line("The heartbeat is not reported by this gateway.")
+                    }
+                    if let life {
+                        inspectorLine("Personal activity", life.state.capitalized)
+                        inspectorLine(
+                            "Personal cadence",
+                            life.intervalSeconds.map { "Every \($0)s" } ?? "Unavailable"
+                        )
+                        inspectorLine("Next personal cycle", MakiDate.relative(life.nextAt) ?? "Unavailable")
+                        if let reason = life.reason, !reason.isEmpty {
+                            inspectorLine("Reason", reason)
+                        }
+                    } else {
+                        MakiEmpty.line("Personal activity is unavailable.")
+                    }
+                    if let reflection {
+                        inspectorLine("Reflection due", selfModel?.reflectionDue == true ? "Yes" : "No")
+                        inspectorLine("Next reflection", MakiDate.relative(reflection.nextReflectionAt) ?? "Unavailable")
+                        if let summary = reflection.lastSummary, !summary.isEmpty {
+                            inspectorLine("Last reflection", summary)
+                        }
+                    } else {
+                        MakiEmpty.line("No reflection cadence has been recorded.")
+                    }
+                }
+            }
+
+            MakiDivider()
+            sectionTitle("Budget")
+            MakiPlainSection {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let life {
+                        inspectorLine("Daily tokens", formattedTokens(life.dailyTokens))
+                        inspectorLine("Daily spend limit", dollars(life.dailyCostMicros))
+                        inspectorLine("Personal storage", formattedBytes(life.storageBytes))
+                    } else {
+                        MakiEmpty.line("Budget data is unavailable while personal status is missing.")
+                    }
+                    inspectorLine("Standing grants", "\(model.status?.grants.count ?? 0)")
+                    inspectorLine("Core memories", "\(model.status?.coreMemoryCount ?? 0)")
+                }
+            }
+
+            MakiDivider()
+            sectionTitle("Recent transitions")
+            let recent = Array(model.activity.prefix(4))
             if recent.isEmpty {
                 MakiEmpty.line("No recent local transitions.")
             } else {
@@ -1029,7 +1217,7 @@ struct MakiInspectorView: View {
                 }
                 .padding(.top, 10)
             }
-            Text("These values are recorded signals, not measurements of consciousness or sentience.")
+            Text("These are recorded gateway values, not measurements of consciousness or sentience.")
                 .font(.system(size: 12))
                 .foregroundStyle(MakiPalette.muted)
                 .padding(.top, 14)
@@ -1037,10 +1225,30 @@ struct MakiInspectorView: View {
         }
     }
 
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(MakiPalette.text)
+    }
+
+    private func inspectorLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(MakiPalette.muted)
+                .frame(width: 116, alignment: .leading)
+            Text(value)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: 0xD7D7D7))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func metric(_ title: String, _ value: Double) -> some View {
         VStack(spacing: 5) {
             HStack {
-                Text(title.capitalized)
+                Text(title.replacingOccurrences(of: "_", with: " ").capitalized)
                     .font(.system(size: 13))
                     .foregroundStyle(Color(hex: 0xD7D7D7))
                 Spacer()
@@ -1050,5 +1258,20 @@ struct MakiInspectorView: View {
             }
             MakiProgress(value: value)
         }
+    }
+
+    private func formattedTokens(_ value: Int?) -> String {
+        guard let value else { return "Unavailable" }
+        return NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+    }
+
+    private func dollars(_ micros: Int?) -> String {
+        guard let micros else { return "Unavailable" }
+        return String(format: "$%.2f", Double(micros) / 1_000_000)
+    }
+
+    private func formattedBytes(_ value: Int?) -> String {
+        guard let value else { return "Unavailable" }
+        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
     }
 }

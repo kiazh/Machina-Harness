@@ -10,6 +10,17 @@ struct MakiArtifactRef: Hashable, Identifiable {
     var id: String { "\(workspace)/\(artifact)/\(revision)" }
 }
 
+/// Tracks the bottom of the live conversation inside the page viewport. Only
+/// this distance is read; no value is announced, so VoiceOver never receives a
+/// per-frame scroll stream.
+struct MakiChatBottomOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = .greatestFiniteMagnitude
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = min(value, nextValue())
+    }
+}
+
 @MainActor
 struct MakiActions {
     let controller: NotchPanelController
@@ -47,8 +58,6 @@ enum MakiHero {
             return ("Waiting for you", "A quick question.", "I need your approval before I continue.")
         case .sharing:
             return ("Something to share", "Hey, look.", model.readyInitiative?.summary ?? "I found something I think you’d like.")
-        case .happy:
-            return ("Delighted", "That tickles.", "I’m still here.")
         case .idle:
             return ("A little curious", "Exploring.", "On my own time")
         }

@@ -123,7 +123,7 @@ struct MakiSelfView: View {
                     if selfModel.reflectionDue == true {
                         Text("due")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(MakiPalette.sageBright)
+                            .foregroundStyle(MakiPalette.text)
                     }
                 }
                 if let reflection = selfModel.reflection {

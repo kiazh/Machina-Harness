@@ -19,6 +19,8 @@ struct NotchBanner: Identifiable, Equatable {
 @MainActor
 final class NotchModel: ObservableObject {
     @Published var expanded = false
+    @Published private(set) var glanceVisible = false
+    @Published private(set) var glancePinned = false
     @Published var metrics = IslandMetrics()
     @Published var status: ResidentStatus?
     private var questionRevision = 0
@@ -26,8 +28,6 @@ final class NotchModel: ObservableObject {
     @Published private(set) var resolvingApprovalID: String?
     @Published private(set) var approvalActionError: String?
     @Published var messages: [ChatLine] = []
-    @Published var mascot: MascotState = .idle
-    @Published private(set) var petting = false
     @Published var connection = "connecting"
     @Published private(set) var connectionDetail: String?
     @Published var draft = ""
@@ -91,7 +91,6 @@ final class NotchModel: ObservableObject {
     private let gateway: GatewayClient
     private let outbox: ResidentOutbox
     private let activityNotices = ActivityNotices()
-    var desktopConversationVisible = false
     private var timer: Timer?
     private var refreshing = false
     private var approvalRevision = 0
@@ -508,6 +507,17 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    func showGlance(pinned: Bool = false) {
+        guard !expanded else { return }
+        glanceVisible = true
+        glancePinned = pinned
+    }
+
+    func hideGlance() {
+        glanceVisible = false
+        glancePinned = false
+    }
+
     func showToast(_ message: String) {
         toastWork?.cancel()
         toast = message
@@ -681,24 +691,12 @@ final class NotchModel: ObservableObject {
                 }
                 self.activityNotices.observe(workerNotices + projectNotices, sessionID: status.sessionId) { [weak self] in
                     guard let self else { return false }
-                    return !self.expanded && !self.desktopConversationVisible
-                        && !self.listening && !self.busy
+                    return !self.expanded && !self.listening && !self.busy
                 }
                 self.approvals = approvals
                 if self.connectionDetail != nil { self.connectionDetail = nil }
                 self.connection = "live"
                 if gateway.baseURL == GatewayClient.installedURL { GatewayLauncher.shared.didConnect() }
-                if listening {
-                    self.mascot = .listening
-                } else if !approvals.isEmpty || status.questions?.isEmpty == false {
-                    self.mascot = .waiting
-                } else if busy {
-                    if mascot != .processing { self.mascot = .thinking }
-                } else if status.life?.state == "working" || status.workers?.contains(where: { $0.status == "running" }) == true {
-                    self.mascot = .thinking
-                } else {
-                    self.mascot = status.profile.paused ? .sleeping : .idle
-                }
                 self.knownApprovalIDs = Set(approvals.map(\.request_id))
                 self.hasLoadedApprovals = true
                 if wasFirstLoad {
@@ -712,6 +710,9 @@ final class NotchModel: ObservableObject {
                 }
                 if let fresh = approvals.first(where: { freshIDs.contains($0.request_id) }) {
                     self.recordActivity(.approval, "Approval requested · \(fresh.operation.replacingOccurrences(of: "_", with: " "))")
+                    if !self.expanded, !self.muted {
+                        self.showGlance(pinned: true)
+                    }
                 }
                 if !freshIDs.isEmpty && !wasFirstLoad && (mayInterrupt || self.expanded) {
                     self.showBanner(
@@ -732,7 +733,6 @@ final class NotchModel: ObservableObject {
                 if self.connectionDetail != detail { self.connectionDetail = detail }
                 if self.connection != "offline" { SoundPlayer.shared.play(.boop) }
                 self.connection = "offline"
-                self.mascot = .sleeping
                 if gateway.baseURL == GatewayClient.installedURL {
                     GatewayLauncher.shared.ensureRunning(recoveringManagedService: true)
                 }
@@ -843,7 +843,6 @@ final class NotchModel: ObservableObject {
                 )
             )
             onReply?(message)
-            mascot = .sleeping
             return
         }
 
@@ -858,7 +857,6 @@ final class NotchModel: ObservableObject {
         let started = Date()
         turnStartedAt = started
         busy = true
-        mascot = .thinking
         Task { @MainActor in
             var completed = false
             var submitted = false
@@ -894,7 +892,6 @@ final class NotchModel: ObservableObject {
                 let message = requestErrorText(error)
                 messages.append(ChatLine(text: message, fromUser: false))
                 onReply?(message)
-                mascot = .surprised
                 recordActivity(.system, "Turn failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
             }
@@ -918,7 +915,6 @@ final class NotchModel: ObservableObject {
             let message = "Start the gateway before capturing the screen."
             messages.append(ChatLine(text: message, fromUser: false))
             onReply?(message)
-            mascot = .sleeping
             return
         }
         let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -926,7 +922,6 @@ final class NotchModel: ObservableObject {
         let started = Date()
         turnStartedAt = started
         busy = true
-        mascot = .processing
         let snapshot = ContextSensor.snapshot()
         updateContext(snapshot)
         Task { @MainActor in
@@ -958,7 +953,6 @@ final class NotchModel: ObservableObject {
                 let message = requestErrorText(error, fallback: "Screen request failed")
                 messages.append(ChatLine(text: message, fromUser: false))
                 onReply?(message)
-                mascot = .surprised
                 recordActivity(.system, "Screen capture failed · \(error.localizedDescription)")
                 SoundPlayer.shared.play(.boop)
             }
@@ -1096,11 +1090,6 @@ final class NotchModel: ObservableObject {
         defer { sendNextQueuedMessage() }
         turnStartedAt = nil
         busy = false
-        if approvals.isEmpty {
-            mascot = completed ? .happy : .idle
-        } else {
-            mascot = .waiting
-        }
         guard completed else { return }
         let elapsed = max(0, Date().timeIntervalSince(startedAt))
         recordActivity(.message, "Turn completed · \(Self.durationLabel(elapsed))")
@@ -1163,18 +1152,6 @@ final class NotchModel: ObservableObject {
         )
     }
 
-    func pet(playSound: Bool = true) {
-        petting = true
-        mascot = .happy
-        if playSound { SoundPlayer.shared.play(.happy) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            guard let self else { return }
-            self.petting = false
-            guard !self.busy else { return }
-            self.mascot = self.listening ? .listening : (self.approvals.isEmpty ? .idle : .waiting)
-        }
-    }
-
     // MARK: - Questions and approvals
 
     func answerQuestion(_ question: ResidentQuestion, answer: String?) async throws {
@@ -1211,9 +1188,6 @@ final class NotchModel: ObservableObject {
                 approvalRevision += 1
                 approvals.removeAll { $0.id == approval.id }
                 knownApprovalIDs.remove(approval.request_id)
-                mascot = approvals.isEmpty
-                    ? (verdict == "approved" ? .happy : .idle)
-                    : .waiting
                 recordActivity(
                     .approval,
                     "\(verdict == "approved" ? "Approved" : "Denied") · \(approval.operation.replacingOccurrences(of: "_", with: " "))"
@@ -1295,9 +1269,6 @@ final class NotchModel: ObservableObject {
                 guard status?.sessionId == sessionID else { return }
                 heartbeatRevision &+= 1
                 status?.profile.paused = paused
-                if !listening && !busy && approvals.isEmpty {
-                    mascot = paused ? .sleeping : .idle
-                }
                 if paused { SoundPlayer.shared.play(.sleep) }
                 refresh()
             } catch {
@@ -1329,7 +1300,6 @@ final class NotchModel: ObservableObject {
         if !approvals.isEmpty { return approvals.count == 1 ? "Waiting for you" : "\(approvals.count) approvals waiting" }
         if busy { return "Working" }
         if listening { return "Listening" }
-        if mascot == .sleeping { return "Sleeping" }
         return "Idle"
     }
 
