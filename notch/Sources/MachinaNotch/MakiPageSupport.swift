@@ -48,8 +48,7 @@ enum MakiHero {
         case .offline:
             return ("Connection", "Reconnecting.", model.connectionDetail ?? "Machina is out of reach.")
         case .resting:
-            let reason = model.status?.life?.reason
-            return ("At rest", "Just here.", reason.map(NotchModel.sentence) ?? "Taking a little time to myself.")
+            return ("At rest", "Just here.", "A quiet moment. Talk when you like.")
         case .listening:
             return ("Attentive", "I’m listening.", "Say what’s on your mind.")
         case .working:

@@ -64,8 +64,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         model: str | None = None,
         reasoning_effort: str | None = None,
         extra_headers: dict[str, str] | None = None,
+        default_thinking: bool | None = None,
     ) -> None:
         self.spec = spec
+        self._default_thinking = default_thinking
         self.api_key = api_key or config.get(spec.config_key) or ""
         headers = {"Content-Type": "application/json"}
         if extra_headers:
@@ -125,6 +127,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
     ) -> LLMResponse:
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
+        thinking = self._default_thinking if thinking is None else thinking
 
         model = model or self.model
         payload: dict[str, Any] = {
@@ -238,10 +241,12 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         reasoning_effort: str | None = None,
         session_id: uuid.UUID | None = None,
         agent_id: str | None = None,
+        thinking: bool | None = None,
     ) -> AsyncGenerator[StreamEvent, None]:
         """Stream completion via SSE — yields text deltas as they arrive."""
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
+        thinking = self._default_thinking if thinking is None else thinking
         await self._rate_limiter.acquire()
 
         model = model or self.model
@@ -253,6 +258,8 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             "stream": True,
             **self._effort_payload(reasoning_effort),
         }
+        if thinking is not None:
+            payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
         # stream_options.include_usage is only sent for vendors whose docs
         # confirm it — others 400 on the param.
         if self.spec.stream_usage:

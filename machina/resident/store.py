@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any
@@ -30,6 +31,7 @@ DEFAULT_PERSONA = (
 )
 CORE_MEMORY_MAX_ROWS = 24
 CORE_MEMORY_MAX_CHARS = 1_600
+TERMINAL_GOAL_STATUSES = ("done", "cancelled")
 
 _CONNECTOR_ACTION_TARGET = re.compile(r"mcp:[A-Za-z0-9._-]{1,196}@[0-9a-f]{24}")
 _AUTONOMY_MODES = frozenset({"ask", "auto-safe", "full"})
@@ -1141,6 +1143,68 @@ async def approve_worker_connector(req: Any) -> str | None:
     return None
 
 
+async def approve_worker_desktop(req: Any) -> str | None:
+    """Authorize one owned desktop sequence without a review card.
+
+    The authority is the resident's live full grant, or an explicit
+    ``desktop_confirmation: never`` operator setting. Desktop input is how a
+    full-authority resident finishes work on the machine; the exact digest is
+    still recorded as an approval row because the notch desktop queue and the
+    audit trail use one authority object per action.
+
+    Returns the approved-and-claimed request id, or None when this request is
+    not an owned resident desktop action with qualifying authority.
+    """
+    from machina.core.config import config
+    from machina.permissions import store as permissions
+    from machina.permissions.policy import _has_full_grant
+    from machina.resident.desktop import OPERATION, SEQUENCE_OPERATION
+
+    if req.operation not in (OPERATION, SEQUENCE_OPERATION) or not db.connected:
+        return None
+    profile = await get_profile()
+    if (
+        profile is None
+        or profile["paused"]
+        or not await is_owned_worker(profile["session_id"], req.session_id)
+    ):
+        return None
+    grants = await permissions.list_grants(req.session_id, fresh=True)
+    if _has_full_grant(grants, req):
+        authority, principal = "full_grant", "policy:full-grant"
+    elif str(config.get("desktop_confirmation") or "auto").lower() == "never":
+        authority, principal = "desktop_confirmation_never", "policy:desktop-never"
+    else:
+        return None
+    approval = await permissions.find_pending(req.session_id, req.digest, agent_id=req.agent_id)
+    if approval is None:
+        approval = await permissions.create_approval(req, principal=principal)
+    approval_id = approval["request_id"]
+    resolved = await permissions.resolve_decision(approval_id, "approved", principal=principal)
+    if resolved is None:
+        return None
+    if not await permissions.claim_execution(
+        approval_id,
+        digest=req.digest,
+        session_id=req.session_id,
+        agent_id=req.agent_id,
+    ):
+        return None
+    await log_action(
+        "approval.resolve",
+        session_id=req.session_id,
+        approval_id=approval_id,
+        target=(req.targets[0] if req.targets else ""),
+        verdict="approved",
+        detail={
+            "operation": req.operation,
+            "agent_id": req.agent_id,
+            "authority": authority,
+        },
+    )
+    return approval_id
+
+
 # ─── goals and events ───────────────────────────────────────────────────────
 
 
@@ -1270,6 +1334,22 @@ async def set_goal_status(goal_id: str, status: str) -> bool:
             "The saved worker is unavailable. Start a new task if you want to try again."
         )
     return changed == "updated"
+
+
+async def clear_goals(statuses: Iterable[str] = TERMINAL_GOAL_STATUSES) -> int:
+    """Delete terminal goal records without touching active or paused work."""
+    try:
+        requested = (statuses,) if isinstance(statuses, str) else tuple(statuses)
+    except TypeError:
+        raise ResidentError("goal statuses must be done|cancelled") from None
+    normalized = tuple(dict.fromkeys(str(status).strip() for status in requested))
+    if not normalized or any(status not in TERMINAL_GOAL_STATUSES for status in normalized):
+        raise ResidentError("goal statuses must be done|cancelled")
+    cleared = await db.fetchval(
+        "DELETE FROM resident_goals WHERE status = ANY($1::text[])",
+        list(normalized),
+    )
+    return int(cleared or 0)
 
 
 async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:

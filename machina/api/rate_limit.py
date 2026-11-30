@@ -73,6 +73,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
         if self.limit < 0:
             self.limit = 0
+        # The notch is a local, token-authenticated client that polls status
+        # and history continuously. Sharing the remote-device budget made its
+        # own UI hit 429s and look frozen, so loopback gets a separate budget.
+        self.local_limit = max(0, int(os.environ.get("MACHINA_LOCAL_RATE_LIMIT", "1200")))
         self.ready_limit = max(0, int(ready_requests_per_minute))
         self._calls: dict[str, deque[float]] = defaultdict(deque)
         self._ready_calls: dict[str, deque[float]] = defaultdict(deque)
@@ -160,7 +164,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # device-shaped tokens therefore cannot escape the source-address
         # budget, while a real phone keeps one device budget across networks.
         clients = [device, f"peer:{peer}"] if device else [peer]
-        limited = await self._consume(self._calls, clients, time.monotonic(), self.limit)
+        limit = self.local_limit if peer in {"127.0.0.1", "::1"} else self.limit
+        limited = await self._consume(self._calls, clients, time.monotonic(), limit)
         if limited is not None:
             return limited
         return await call_next(request)

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+
 from machina.core.tool_projection import (
     CORE_TOOL_NAMES,
     currently_visible_tool_names,
     mark_tools_loaded,
 )
 from machina.tools.base import registry
+
+logger = logging.getLogger(__name__)
 
 
 def _available_catalog() -> str:
@@ -52,6 +56,16 @@ def tool_load(tools: list[str]) -> str:
     already = [name for name in requested if name in visible]
     pending = [name for name in requested if name not in visible]
     loaded, rejected = mark_tools_loaded(pending, available)
+    # The model retries tool_load indefinitely when a schema it wants is not on
+    # the surface. Record what it asked for so the loop is diagnosable after the
+    # fact without dumping arguments or prompts.
+    logger.info(
+        "tool_load requested=%s loaded=%s already=%s rejected=%s",
+        requested,
+        loaded,
+        already,
+        rejected,
+    )
     parts: list[str] = []
     if loaded:
         parts.append(

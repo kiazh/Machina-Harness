@@ -15,12 +15,79 @@ private struct MakiPlainSection<Content: View>: View {
     }
 }
 
+private struct MakiWorkRow: View {
+    let title: String
+    let description: String
+    var badge: String? = nil
+    var badgeWarn = false
+    var count: Int = 1
+    var index: Int = 0
+    let action: () -> Void
+
+    var body: some View {
+        MakiHover { hovering in
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(hovering ? .white : Color(hex: 0xE8E8E6))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if !description.isEmpty {
+                            Text(description)
+                                .font(.system(size: 12))
+                                .foregroundStyle(MakiPalette.muted)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if count > 1 {
+                        Text("\(count) records")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MakiPalette.dim)
+                            .fixedSize()
+                    }
+                    if let badge { MakiBadge(text: badge, warn: badgeWarn) }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(hovering ? MakiPalette.text : MakiPalette.tertiary)
+                        .frame(width: 13, alignment: .center)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(hovering ? Color(hex: 0x1B1B1B) : Color(hex: 0x0F0F0F))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(hovering ? Color(hex: 0x3C3C3C) : Color(hex: 0x262626), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MakiPressButtonStyle(scale: 0.99))
+            .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: hovering)
+            .makiReveal(delay: 0.01 + Double(index) * 0.02)
+        }
+    }
+}
+
+private struct MakiFinishedGroup: Identifiable {
+    let goal: ResidentGoal
+    let count: Int
+
+    var id: String { goal.id }
+}
+
 // MARK: - Work
 
 struct MakiWorkView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     @State private var filter: Filter = .all
+    @State private var confirmingClearHistory = false
 
     enum Filter: String, CaseIterable {
         case all, active, finished
@@ -35,6 +102,10 @@ struct MakiWorkView: View {
 
     private var approval: ResidentApproval? { model.approvals.first }
 
+    private var finishedGoals: [ResidentGoal] {
+        model.goals.filter { $0.status == "done" || $0.status == "cancelled" }
+    }
+
     private var filtered: [ResidentGoal] {
         switch filter {
         case .all:
@@ -43,6 +114,33 @@ struct MakiWorkView: View {
             return model.goals.filter { $0.status == "active" || $0.status == "paused" }
         case .finished:
             return model.goals.filter { $0.status == "done" || $0.status == "cancelled" }
+        }
+    }
+
+    /// Repeated finished records are one row with a count. The representative
+    /// is the newest record, so opening it still opens a real saved goal.
+    private var displayedGoals: [MakiFinishedGroup] {
+        guard filter == .finished else {
+            return filtered.map { MakiFinishedGroup(goal: $0, count: 1) }
+        }
+        var order: [String] = []
+        var groups: [String: (goal: ResidentGoal, count: Int, date: Date)] = [:]
+        for goal in filtered {
+            let key = "\(goal.status)|\(goal.title)|\(goal.detail ?? "")"
+            let date = MakiDate.parse(goal.updated_at ?? goal.created_at) ?? .distantPast
+            if let existing = groups[key] {
+                groups[key] = (
+                    goal: date >= existing.date ? goal : existing.goal,
+                    count: existing.count + 1,
+                    date: max(date, existing.date)
+                )
+            } else {
+                order.append(key)
+                groups[key] = (goal: goal, count: 1, date: date)
+            }
+        }
+        return order.compactMap { groups[$0] }.map {
+            MakiFinishedGroup(goal: $0.goal, count: $0.count)
         }
     }
 
@@ -68,7 +166,7 @@ struct MakiWorkView: View {
                                 MakiBadge(text: state.label, warn: state.isPending)
                             }
                             Text(MakiApprovalText.summary(approval))
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 11))
                                 .foregroundStyle(MakiPalette.muted)
                                 .lineLimit(2)
                                 .truncationMode(.middle)
@@ -125,22 +223,27 @@ struct MakiWorkView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if filter == .finished && !finishedGoals.isEmpty {
+                    clearHistoryButton
+                }
             }
             .padding(.bottom, 12)
 
-            if filtered.isEmpty {
+            if displayedGoals.isEmpty {
                 MakiEmpty.line(
                     filter == .active ? "No active commitments. Give me something to carry." : "Nothing in this part of the workbench yet."
                 )
             } else {
-                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, goal in
-                    MakiEntry(
-                        title: goal.title,
-                        description: goal.detail ?? (goal.attemptLabel ?? goal.status.capitalized),
-                        badge: statusLabel(goal),
-                        badgeWarn: goal.status == "paused",
+                ForEach(Array(displayedGoals.enumerated()), id: \.element.id) { index, row in
+                    MakiWorkRow(
+                        title: row.goal.title,
+                        description: row.goal.detail
+                            ?? (row.goal.attemptLabel ?? row.goal.status.capitalized),
+                        badge: statusLabel(row.goal),
+                        badgeWarn: row.goal.status == "paused",
+                        count: row.count,
                         index: index,
-                        action: { actions.openGoal(goal.id) }
+                        action: { actions.openGoal(row.goal.id) }
                     )
                 }
             }
@@ -159,7 +262,7 @@ struct MakiWorkView: View {
                 MakiEmpty.line("No personal project has been recorded.")
             } else {
                 ForEach(Array(personalProjects.prefix(4).enumerated()), id: \.element.id) { index, project in
-                    MakiEntry(
+                    MakiWorkRow(
                         title: project.title,
                         description: project.interest,
                         badge: project.status.capitalized,
@@ -168,11 +271,50 @@ struct MakiWorkView: View {
                     )
                 }
             }
-            Text("Personal projects are separate from delegated work. Pausing a commitment does not suspend Maki’s personal activity.")
-                .font(.system(size: 12))
-                .foregroundStyle(MakiPalette.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            Text("Personal projects stay separate from delegated work.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.dim)
                 .padding(.top, 8)
+        }
+        .alert("Clear finished work?", isPresented: $confirmingClearHistory) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear \(finishedGoals.count) finished", role: .destructive) {
+                guard !finishedGoals.isEmpty else { return }
+                model.clearFinishedGoals()
+            }
+        } message: {
+            Text("This removes finished task records from Work. Active tasks are kept.")
+        }
+    }
+
+    private var clearHistoryButton: some View {
+        MakiHover { hovering in
+            Button { confirmingClearHistory = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("Clear")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(hovering ? MakiPalette.text : Color(hex: 0xBDBDBD))
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(hovering ? Color(hex: 0x202020) : Color(hex: 0x141414))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(hovering ? Color(hex: 0x474747) : Color(hex: 0x353535), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MakiPressButtonStyle(scale: 0.96))
+            .disabled(model.changingGoal || finishedGoals.isEmpty)
+            .opacity(model.changingGoal || finishedGoals.isEmpty ? 0.5 : 1)
+            .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: hovering)
+            .help("Clear finished task history")
+            .accessibilityLabel("Clear finished task history")
         }
     }
 

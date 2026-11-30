@@ -712,31 +712,35 @@ class ToolBatchExecutor:
         publish_authority(self.agent, run)
 
     async def _authorize_and_execute(self, run: _ToolRun) -> bool:
-        """Bound preflight, then execute under the per-tool deadline.
+        """Build the request under its deadline, then guard, then execute.
 
-        Preflight stays in this task: the broker publishes execution context,
-        mode, and approval identity through context variables that the tool
-        execution must observe. Moving preflight into a child task silently
-        dropped those context changes.
+        The human approval wait happens in ``_guard_tool`` outside
+        ``_PREFLIGHT_TIMEOUT_SECONDS``: only the broker's own
+        ``approval_timeout`` (0 = wait for the human) may end that wait.
         """
-        try:
-            async with asyncio.timeout(_PREFLIGHT_TIMEOUT_SECONDS):
-                allowed = await self._preflight(run)
-        except TimeoutError as exc:
-            raise TimeoutError(
-                f"tool '{run.tool_name}' preflight timed out after {_PREFLIGHT_TIMEOUT_SECONDS:g}s"
-            ) from exc
-        if not allowed:
+        request = await self._bounded_request(run)
+        if not await self._guard_tool(run, request):
             return False
         await self._execute_tool(run)
         return True
 
-    async def _preflight(self, run: _ToolRun) -> bool:
-        """Resolve spec/context/request and guard; bounded by the caller.
+    async def _bounded_request(self, run: _ToolRun) -> Any:
+        """Run request construction under the preflight deadline."""
+        try:
+            async with asyncio.timeout(_PREFLIGHT_TIMEOUT_SECONDS):
+                return await self._preflight(run)
+        except TimeoutError as exc:
+            raise TimeoutError(
+                f"tool '{run.tool_name}' preflight timed out after {_PREFLIGHT_TIMEOUT_SECONDS:g}s"
+            ) from exc
 
-        Request building hashes files synchronously; running it in a thread
-        keeps the event loop responsive and makes the preflight deadline real
-        (``asyncio.wait_for`` alone cannot preempt sync hashing).
+    async def _preflight(self, run: _ToolRun) -> Any:
+        """Resolve spec/context and build the reviewable request.
+
+        Bounded by the caller. Request building hashes files synchronously;
+        running it in a thread keeps the event loop responsive and makes the
+        preflight deadline real (``asyncio.wait_for`` alone cannot preempt sync
+        hashing). The human guard runs outside this budget on purpose.
         """
         spec = await self._resolve_spec(run)
         from machina.core.execution_context import resolve_execution_context
@@ -755,8 +759,7 @@ class ToolBatchExecutor:
         if mode == "sandbox" or backend == "sandbox":
             run.merged["terminal_backend"] = "sandbox"
         _pav.set(run.merged)
-        request = await asyncio.to_thread(self._build_request, run, spec, mode, backend, context)
-        return await self._guard_tool(run, request)
+        return await asyncio.to_thread(self._build_request, run, spec, mode, backend, context)
 
     async def _resolve_spec(self, run: _ToolRun) -> dict[str, Any]:
         """Refresh connector state when needed and resolve broker kwargs."""

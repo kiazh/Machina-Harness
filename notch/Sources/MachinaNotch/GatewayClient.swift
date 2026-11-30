@@ -939,6 +939,15 @@ struct GatewayClient {
         guard result.changed else { throw GatewayError.rpc("This task is no longer available.") }
     }
 
+    func clearGoalHistory() async throws -> Int {
+        struct Payload: Decodable { let cleared: Int }
+        let payload: Payload = try await call(
+            "resident.goal.clear",
+            params: ["confirm": true]
+        )
+        return payload.cleared
+    }
+
     func setPersonalProject(id: String, status: String) async throws -> ResidentLife {
         struct Receipt: Decodable { let id: String; let status: String }
         struct Payload: Decodable { let life: ResidentLife; let project: Receipt }

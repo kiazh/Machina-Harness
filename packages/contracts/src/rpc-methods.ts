@@ -139,6 +139,7 @@ export const RPC_METHODS = [
   "resident.desktop.finish",
   "resident.desktop.pending",
   "resident.events",
+  "resident.goal.clear",
   "resident.goal.create",
   "resident.goal.list",
   "resident.goal.set",

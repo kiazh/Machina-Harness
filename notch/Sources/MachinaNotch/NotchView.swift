@@ -96,14 +96,9 @@ struct NotchView: View {
                     height: metrics.compactHeight,
                     suspended: suspended
                 )
+                cameraOpenButton
             }
             .frame(width: metrics.compactWidth, height: metrics.compactHeight)
-            .contentShape(Rectangle())
-            .onTapGesture { controller.expand(activate: true) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ambientLabel)
-            .accessibilityAddTraits(.isButton)
-            .help("Open Maki")
 
             if model.glanceVisible {
                 MakiGlanceView(
@@ -131,6 +126,21 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
+    /// The fixed camera-width, camera-height center is the only compact open
+    /// target. Mouse clicks belong to the AppKit monitors; this element keeps a
+    /// keyboard/VoiceOver action without consuming those clicks.
+    private var cameraOpenButton: some View {
+        Color.clear
+            .frame(width: metrics.cameraWidth, height: metrics.cameraHeight)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ambientLabel)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { controller.expand(activate: true) }
+            .help("Open Maki")
+            .allowsHitTesting(false)
+    }
+
     private var ambientLabel: String {
         if suspended { return "Maki is suspended. Open controls." }
         switch mood {
@@ -148,31 +158,48 @@ struct NotchView: View {
 
     private var expanded: some View {
         let bottom: CGFloat = 24
-        let shape = MakiShellShape(topRadius: metrics.hasNotch ? 0 : 8, bottomRadius: bottom)
-        return VStack(spacing: 0) {
-            if metrics.hasNotch {
-                // Fill the physical notch area so the shell reads as one continuous
-                // black surface anchored to the camera housing.
-                Color.black.frame(height: metrics.expandedTop)
-            }
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    chrome
-                    if let banner = model.banner {
-                        bannerStrip(banner)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    viewport
-                    composer
+        let shoulder: CGFloat = metrics.expandedShoulder
+        let topInset = metrics.expandedTop + shoulder
+        let topWidth = metrics.hasNotch
+            ? metrics.cameraWidth
+            : min(180, shellWidth * 0.44)
+        let shape = MakiExpandedShellShape(
+            topWidth: topWidth,
+            topHeight: metrics.expandedTop,
+            shoulderHeight: shoulder,
+            bottomRadius: bottom,
+            hasNotch: metrics.hasNotch
+        )
+        let edge = MakiExpandedShellEdge(
+            topWidth: topWidth,
+            topHeight: metrics.expandedTop,
+            shoulderHeight: shoulder,
+            bottomRadius: bottom,
+            hasNotch: metrics.hasNotch
+        )
+        let surface = VStack(spacing: 0) {
+            Color.clear.frame(height: topInset)
+            VStack(spacing: 0) {
+                chrome
+                if let banner = model.banner {
+                    bannerStrip(banner)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
-                .background(shape.fill(Color.black))
-                .clipShape(shape)
-                .overlay(MakiShellBorder(topRadius: metrics.hasNotch ? 0 : 8, bottomRadius: 24).stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.38), radius: 20, y: 9)
-                .simultaneousGesture(TapGesture().onEnded { controller.activate() })
-                .animation(reduced ? nil : IslandMotion.slow, value: page.deep)
+                viewport
+                composer
+            }
+            .frame(width: shellWidth, height: metrics.expandedHeight, alignment: .top)
+        }
+        .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
+        .background(shape.fill(Color.black))
+        .clipShape(shape)
+        .overlay(edge.stroke(Color(hex: 0x2A2A2A), lineWidth: 0.6))
+        .simultaneousGesture(TapGesture().onEnded { controller.activate() })
+        .animation(reduced ? nil : IslandMotion.slow, value: page.deep)
 
+        return ZStack(alignment: .top) {
+            ZStack(alignment: .bottom) {
+                surface
                 if let toast = model.toast {
                     Text(toast)
                         .font(.system(size: 13))
@@ -190,6 +217,20 @@ struct NotchView: View {
                         )
                 }
             }
+            .frame(width: shellWidth, height: topInset + metrics.expandedHeight)
+
+            Color.clear
+                .frame(
+                    width: metrics.cameraWidth,
+                    height: metrics.hasNotch ? metrics.cameraHeight : min(12, topInset)
+                )
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Collapse Maki")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { controller.collapse(restoreFocus: false) }
+                .help("Collapse notch")
+                .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .animation(reduced ? nil : IslandMotion.medium, value: model.toast)
@@ -204,6 +245,8 @@ struct NotchView: View {
                 Text(banner.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(MakiPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 if !banner.message.isEmpty {
                     Text(banner.message)
                         .font(.system(size: 11))
@@ -235,7 +278,7 @@ struct NotchView: View {
             .accessibilityLabel("Maki home")
 
             Text("resident")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11, weight: .medium))
                 .tracking(0.5)
                 .foregroundStyle(MakiPalette.muted)
 

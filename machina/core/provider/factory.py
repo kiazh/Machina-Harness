@@ -201,6 +201,7 @@ def get_provider(
             model=model or PROVIDER_SPECS["opencode-go"].default_model,
             reasoning_effort=reasoning_effort,
             extra_headers=headers,
+            default_thinking=bool(config.get("agent_thinking")),
         )
     elif provider == "hermes":
         return _hermes_provider(model, reasoning_effort)

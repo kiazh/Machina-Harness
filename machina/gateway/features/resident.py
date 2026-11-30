@@ -225,6 +225,14 @@ async def resident_goal_set(gw: Gateway, params: dict[str, Any]) -> dict[str, An
     return {"changed": changed}
 
 
+async def resident_goal_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "resident.goal.clear")
+    gw.require_db()
+    if params.get("confirm") is not True:
+        raise RpcError(INVALID_PARAMS, "confirm: true is required to clear finished work")
+    return {"cleared": await resident_store.clear_goals()}
+
+
 async def resident_prompt(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.prompt")
     gw.require_db()

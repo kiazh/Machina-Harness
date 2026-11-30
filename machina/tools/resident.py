@@ -557,7 +557,11 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
         "Steps have action open, navigate, key, type, click, move, scroll or read. Supply the "
         "complete HTTP(S) address for navigate, key for key, text for type, global screen "
         "coordinates x and y for click or move, or lines for scroll. "
-        "Read must come last and returns visible window text. Use it to verify the app's result."
+        "Read must come last and returns visible window text. Use it to verify the app's result. "
+        "This tool moves the app's UI; it does not authorize an external send. For an email, "
+        "message, form submission, payment, or anything irreversible, prepare the exact content, "
+        "then stop and call ask_user with the recipient and full content for a final decision; "
+        "only continue after explicit approval."
     ),
     parameters={
         "type": "object",

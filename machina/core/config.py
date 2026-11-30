@@ -502,6 +502,15 @@ DEFAULTS: dict[str, Any] = {
     "terminal_image": "machina-tool-sandbox:latest",
     "terminal_wasm_module": "",
     "approval_timeout": 0,
+    # Desktop review policy: "auto" asks only when the session lacks a live
+    # full grant, "always" reviews every desktop sequence, "never" lets the
+    # operator opt out of desktop cards entirely. Final external sends are
+    # always confirmed regardless of this setting.
+    "desktop_confirmation": "auto",
+    # Agent-loop reasoning budget. Disabled is the fast default for tool work:
+    # the model still plans, but does not spend hidden reasoning tokens before
+    # every small step. Set true when a task genuinely needs deeper thinking.
+    "agent_thinking": False,
     # Factory-built agents start with core schemas and load others via
     # ``tool_load``. Direct ReActAgent construction defaults to eager schemas
     # so embedders/tests keep the historical explicit surface.
@@ -696,6 +705,11 @@ def _validate_value(key: str, value: Any) -> Any:
         if len(value.encode("utf-8")) > UI_PREFERENCES_MAX_BYTES:
             raise ValueError(f"keybindings is too long (max {UI_PREFERENCES_MAX_BYTES} bytes)")
         return value
+    if key == "desktop_confirmation":
+        mode = str(value).strip().lower()
+        if mode not in ("auto", "always", "never"):
+            raise ValueError("desktop_confirmation must be auto, always, or never")
+        return mode
     if key not in DEFAULTS:
         return value
     default_value = DEFAULTS[key]
@@ -986,6 +1000,8 @@ class Config:
     terminal_image: str = "machina-tool-sandbox:latest"
     terminal_wasm_module: str = ""
     approval_timeout: int = 0
+    desktop_confirmation: str = "auto"
+    agent_thinking: bool = False
     dynamic_tool_loading: bool = True
     skill_query_expansion_enabled: bool = False
     memory_graph_enabled: bool = True

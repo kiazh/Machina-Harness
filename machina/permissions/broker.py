@@ -17,14 +17,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
 from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrument, instrumented, log_event
 from machina.permissions import store as _store
-from machina.permissions.policy import ActionRequest, Decision, decide
+from machina.permissions.policy import (
+    DESKTOP_OPERATIONS,
+    ActionRequest,
+    Decision,
+    decide,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +107,22 @@ def get_current_turn() -> str:
 def get_current_principal() -> str:
     """Return the transport principal for the current execution context."""
     return _principal.get()
+
+
+@contextmanager
+def approval_turn(turn_id: str) -> Iterator[None]:
+    """Bind approval cards raised inside this block to *turn_id*.
+
+    Delegated workers run inside the parent task's context. Without a distinct
+    id their cards inherit the parent turn id, so the parent's cleanup cancels
+    a worker's approval the moment the parent turn ends. The UI handler is
+    still inherited; only the turn ownership changes.
+    """
+    token = _turn.set(str(turn_id or ""))
+    try:
+        yield
+    finally:
+        _turn.reset(token)
 
 
 def set_approval_handler(
@@ -259,6 +281,19 @@ class PermissionBroker:
             session_id=req.session_id or None,
         )
         if decision.verdict == "allowed":
+            if req.operation in DESKTOP_OPERATIONS and not req.approval_id:
+                # The desktop queue keys one action to one approval row. Under
+                # a live full grant the standing grant IS the authorization,
+                # so record and claim that row without showing a card.
+                try:
+                    from machina.resident.store import approve_worker_desktop
+
+                    approval_id = await approve_worker_desktop(req)
+                except Exception:
+                    logger.exception("desktop full-grant authorization failed")
+                    approval_id = None
+                if approval_id:
+                    req.approval_id = approval_id
             # Stamp the immutable execution snapshot: backends execute
             # exactly what was authorized, even if globals change next.
             _stamp_execution(req)

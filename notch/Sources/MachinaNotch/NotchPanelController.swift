@@ -4,6 +4,11 @@ import os
 import ServiceManagement
 import SwiftUI
 
+extension Notification.Name {
+    /// Coalesced pointer updates replace a 70 ms polling loop in the eyes.
+    static let makiPointerDidMove = Notification.Name("com.machina.notch.pointerDidMove")
+}
+
 private final class NotchPanel: NSPanel {
     /// Key status is only granted once the island is expanded. Hovering must
     /// never steal focus from the frontmost app.
@@ -67,7 +72,7 @@ private final class HoverTrackingView: NSView {
 }
 
 @MainActor
-final class NotchPanelController: NSObject, NSMenuDelegate {
+final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding {
     private let panel: NotchPanel
     private let model = NotchModel()
     private var statusItem: NSStatusItem?
@@ -84,7 +89,16 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private var previousApp: NSRunningApplication?
     private var lastInsideIsland: Bool?
     private var lastBlockedReason = ""
+    private var cameraClickConsumed = false
+    private var lastCameraEventTimestamp: TimeInterval = 0
+    /// The only shell intent. SwiftUI reads `model.expanded`; every writer goes
+    /// through `setExpanded`, so a rapid toggle retargets one transition instead
+    /// of queuing another one on a later runloop turn.
+    private var desiredExpanded = false
+    private var pendingCameraPressEvent: Int?
+    private var suppressActivationCollapseUntil: TimeInterval = 0
     private var hoverEvaluationScheduled = false
+    private var shellSignpostWork: DispatchWorkItem?
 
     private let glanceDelay: TimeInterval = 0.52
     private let glanceHideDelay: TimeInterval = 0.32
@@ -114,6 +128,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         )
         super.init()
 
+        DesktopPressRequest.panelYielder = self
         configurePanel()
         model.metrics = metrics
         installStatusItem()
@@ -149,11 +164,26 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     }
 
     func toggle() {
-        if model.expanded {
-            collapse()
-        } else {
-            expand(activate: true)
+        setExpanded(!desiredExpanded, activate: true, restoreFocus: true)
+    }
+
+    /// One physical-camera action, shared by the AppKit click monitors and the
+    /// real SwiftUI buttons used by keyboard and VoiceOver. Global and local
+    /// monitors can deliver the same click twice; the timestamp identifies one
+    /// physical press, and the state change happens on this runloop turn.
+    func toggleCamera(event: NSEvent? = nil) {
+        if let event, event.timestamp > 0 {
+            guard abs(event.timestamp - lastCameraEventTimestamp) > 0.0001 else { return }
+            lastCameraEventTimestamp = event.timestamp
         }
+        guard !cameraClickConsumed else { return }
+        cameraClickConsumed = true
+        if !desiredExpanded {
+            // A camera click activates the panel. The activation observer must
+            // not treat the resulting app handoff as "user switched away".
+            suppressActivationCollapseUntil = Date().timeIntervalSinceReferenceDate + 0.6
+        }
+        setExpanded(!desiredExpanded, activate: !desiredExpanded, restoreFocus: false)
     }
 
     private func openConversation() {
@@ -220,9 +250,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         scheduleHoverEvaluation()
     }
 
-    private func updatePanelFrame() {
+    private func updatePanelFrame(compact: Bool = false) {
         guard let screen else { return }
-        let target = metrics.windowFrame(in: screen)
+        let target = compact ? metrics.deliveryFrame(in: screen) : metrics.windowFrame(in: screen)
         if panel.frame.equalTo(target) { return }
         // The panel is one fixed canvas for every island state. Only layout
         // changes (screen/scale) move it; expand/collapse never resizes it.
@@ -232,6 +262,17 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     // MARK: - Expand / collapse
 
     func expand(activate: Bool = true) {
+        setExpanded(true, activate: activate, restoreFocus: false)
+    }
+
+    func collapse(restoreFocus: Bool = true) {
+        setExpanded(false, activate: false, restoreFocus: restoreFocus)
+    }
+
+    /// The single writer for shell state. `desiredExpanded` is the owner; the
+    /// published model value is its mirror for SwiftUI. Callers never queue a
+    /// delayed state change, so back-to-back clicks retarget the same morph.
+    private func setExpanded(_ target: Bool, activate: Bool, restoreFocus: Bool) {
         glanceWork?.cancel()
         glanceWork = nil
         glanceHideWork?.cancel()
@@ -239,87 +280,79 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         collapseWork?.cancel()
         collapseWork = nil
 
-        guard !model.expanded else {
-            debugLog("expand ignored (already expanded) activate=\(activate) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
-            if activate { self.activate() }
+        // An interrupted transition must not leave a stale "end" signpost.
+        shellSignpostWork?.cancel()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if target {
+            signposter.emitEvent("island.expand.begin")
+        } else {
+            signposter.emitEvent("island.collapse.begin")
+        }
+        let work = DispatchWorkItem { [signposter] in
+            if target {
+                signposter.emitEvent("island.expand.end")
+            } else {
+                signposter.emitEvent("island.collapse.end")
+            }
+        }
+        shellSignpostWork = work
+
+        if desiredExpanded == target {
+            if target, activate { self.activate() }
+            if !target {
+                suppressHover = true
+                panel.ignoresMouseEvents = true
+            }
             return
         }
 
-        debugLog("expand activate=\(activate) key=\(panel.isKeyWindow) active=\(NSApp.isActive) ignores=\(panel.ignoresMouseEvents) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty)")
-        signposter.emitEvent("island.expand.begin")
+        desiredExpanded = target
         model.hideGlance()
-        let animation = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandMotion.morph
-        withAnimation(animation) {
-            model.expanded = true
-        }
-        suppressHover = false
-        scheduleHoverEvaluation()
-        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.02 : 0.60)) { [signposter] in
-            signposter.emitEvent("island.expand.end")
+        withAnimation(reduced ? nil : IslandMotion.morph) {
+            model.expanded = target
         }
 
-        if activate {
-            rememberFrontmost()
-            panel.acceptsKeyStatus = true
-            NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
-            model.focusComposerTick += 1
-            SoundPlayer.shared.play(.wake)
+        if target {
+            // A compact delivery frame must grow again before the shell draws.
+            updatePanelFrame(compact: false)
+            suppressHover = false
+            if activate {
+                rememberFrontmost()
+                panel.acceptsKeyStatus = true
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+                model.focusComposerTick += 1
+                SoundPlayer.shared.play(.wake)
+            } else {
+                // Hover expansion is deliberately non-key and non-activating.
+                // A click still grants key status before any control action.
+                panel.acceptsKeyStatus = false
+                panel.orderFrontRegardless()
+            }
         } else {
-            // Hover expansion is deliberately non-key and non-activating. The
-            // user can read the island, but approvals and shortcuts require a
-            // click that grants key status.
+            suppressHover = true
+            model.composerFocused = false
             panel.acceptsKeyStatus = false
-            panel.orderFrontRegardless()
+            if panel.isKeyWindow { panel.resignKey() }
+            panel.ignoresMouseEvents = true
+            if restoreFocus { restorePreviousApp() }
         }
-        DispatchQueue.main.async { [weak self] in
-            self?.scheduleHoverEvaluation()
-        }
+
+        scheduleHoverEvaluation()
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (reduced ? 0.02 : 0.60),
+            execute: work
+        )
     }
 
     func activate() {
-        guard model.expanded else { return }
+        guard desiredExpanded else { return }
         debugLog("activate active=\(NSApp.isActive) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
         rememberFrontmost()
         panel.acceptsKeyStatus = true
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         debugLog("activated active=\(NSApp.isActive) key=\(panel.isKeyWindow) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
-    }
-
-    func collapse(restoreFocus: Bool = true) {
-        glanceWork?.cancel()
-        glanceWork = nil
-        glanceHideWork?.cancel()
-        glanceHideWork = nil
-        collapseWork?.cancel()
-        collapseWork = nil
-        suppressHover = true
-
-        guard model.expanded else {
-            panel.ignoresMouseEvents = true
-            return
-        }
-
-        debugLog("collapse restore=\(restoreFocus) key=\(panel.isKeyWindow) active=\(NSApp.isActive) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty) menu=\(menuOpen)")
-        signposter.emitEvent("island.collapse.begin")
-        model.hideGlance()
-        let animation = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : IslandMotion.morph
-        withAnimation(animation) {
-            model.expanded = false
-        }
-        model.composerFocused = false
-        panel.acceptsKeyStatus = false
-        if panel.isKeyWindow { panel.resignKey() }
-        panel.ignoresMouseEvents = true
-        scheduleHoverEvaluation()
-        DispatchQueue.main.asyncAfter(deadline: .now() + (NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.02 : 0.60)) { [signposter] in
-            signposter.emitEvent("island.collapse.end")
-        }
-
-        if restoreFocus {
-            restorePreviousApp()
-        }
     }
 
     /// Only resolves after the panel is expanded and key. If a click on an
@@ -348,7 +381,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
 
     private func scheduleGlance() {
         guard !measureMode, !model.expanded, !model.glanceVisible,
-              glanceWork == nil, !suppressHover else { return }
+              glanceWork == nil, !suppressHover,
+              pendingCameraPressEvent == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.glanceWork = nil
@@ -400,10 +434,10 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             guard self.model.expanded, self.canAutoCollapse else { return }
             guard let screen = self.screen else { return }
             let point = NSEvent.mouseLocation
-            let island = self.metrics.islandRect(
-                in: screen, expanded: true, width: self.model.shellWidth
-            ).insetBy(dx: -2, dy: -3)
-            guard !island.contains(point) else { return }
+            guard !self.islandContains(
+                point, screen: screen, expanded: true,
+                width: self.model.shellWidth, inset: 2
+            ) else { return }
             self.collapse(restoreFocus: false)
         }
         collapseWork = work
@@ -413,6 +447,26 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     func cancelCollapse() {
         collapseWork?.cancel()
         collapseWork = nil
+    }
+
+    /// Hit-test the visible shell, not a bounding box. The expanded cap is only
+    /// camera-wide; the area beside it must stay click-through.
+    private func islandContains(
+        _ point: NSPoint,
+        screen: NSScreen,
+        expanded: Bool,
+        glance: Bool = false,
+        width: CGFloat? = nil,
+        inset: CGFloat = 0
+    ) -> Bool {
+        if expanded {
+            return metrics.expandedHitRects(in: screen, width: width).contains { rect in
+                rect.insetBy(dx: -inset, dy: -inset).contains(point)
+            }
+        }
+        return metrics.islandRect(in: screen, expanded: false, glance: glance)
+            .insetBy(dx: -inset, dy: -inset)
+            .contains(point)
     }
 
     // MARK: - Pointer tracking
@@ -436,16 +490,29 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             monitors.append(local)
         }
 
-        if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] _ in
-            DispatchQueue.main.async { self?.handleMouseDown() }
+        if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] event in
+            DispatchQueue.main.async { self?.handleMouseDown(event: event) }
         }) {
             monitors.append(globalClick)
         }
         if let localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] event in
-            DispatchQueue.main.async { self?.handleMouseDown() }
+            DispatchQueue.main.async { self?.handleMouseDown(event: event) }
             return event
         }) {
             monitors.append(localClick)
+        }
+
+        // Mouse-up ends the one-toggle latch for the same physical press only.
+        if let globalUp = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp], handler: { [weak self] event in
+            DispatchQueue.main.async { self?.handleMouseUp(event: event) }
+        }) {
+            monitors.append(globalUp)
+        }
+        if let localUp = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp], handler: { [weak self] event in
+            DispatchQueue.main.async { self?.handleMouseUp(event: event) }
+            return event
+        }) {
+            monitors.append(localUp)
         }
     }
 
@@ -472,16 +539,20 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         guard let screen else { return }
 
         let point = NSEvent.mouseLocation
-        let expanded = model.expanded
+        NotificationCenter.default.post(
+            name: .makiPointerDidMove,
+            object: nil,
+            userInfo: ["point": NSValue(point: point)]
+        )
+        let expanded = desiredExpanded
         let glance = !expanded && model.glanceVisible
-        let island = metrics.islandRect(
-            in: screen, expanded: expanded, glance: glance,
-            width: expanded ? model.shellWidth : nil
-        ).insetBy(dx: -2, dy: -3)
+        let insideIsland = islandContains(
+            point, screen: screen, expanded: expanded, glance: glance,
+            width: expanded ? model.shellWidth : nil, inset: 2
+        )
         let banner = (!expanded && model.banner != nil)
             ? metrics.bannerRect(in: screen)
             : .null
-        let insideIsland = island.contains(point)
         let insideBanner = banner.contains(point)
         let inside = insideIsland || insideBanner
 
@@ -516,20 +587,38 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func handleMouseDown() {
+    private func handleMouseUp(event: NSEvent? = nil) {
+        // Global/local monitors can assign different event numbers to the same
+        // physical click (especially synthesized events). Every mouse-up ends
+        // the press; duplicate-down coalescing still guarantees one toggle.
+        pendingCameraPressEvent = nil
+        cameraClickConsumed = false
+        scheduleHoverEvaluation()
+    }
+
+    private func handleMouseDown(event: NSEvent? = nil) {
         guard !measureMode else { return }
         guard let screen else { return }
         let point = NSEvent.mouseLocation
-        debugLog("mouseDown at \(point) expanded=\(model.expanded) key=\(panel.isKeyWindow) ignores=\(panel.ignoresMouseEvents) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+        debugLog("mouseDown #\(event?.eventNumber ?? 0) t=\(String(format: "%.6f", event?.timestamp ?? 0)) at \(point) expanded=\(desiredExpanded) key=\(panel.isKeyWindow) ignores=\(panel.ignoresMouseEvents) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
 
-        if model.expanded {
-            let island = metrics.islandRect(
-                in: screen, expanded: true, width: model.shellWidth
-            ).insetBy(dx: -2, dy: -3)
-            if island.contains(point) {
-                // A click inside grants key status before the SwiftUI button
-                // action runs, so approvals, typing and shortcuts work on the
-                // first click even after a non-activating hover expansion.
+        // Only the camera center toggles the shell. The glance wings and the
+        // ambient eyes remain hover surfaces, never click-to-expand targets.
+        if metrics.cameraRect(in: screen).contains(point) {
+            // The camera accessibility targets do not hit-test mouse events, so
+            // the AppKit monitors are the single owner of physical clicks.
+            pendingCameraPressEvent = event?.eventNumber
+            toggleCamera(event: event)
+            return
+        }
+
+        if desiredExpanded {
+            // The expanded camera cap is handled above; every other control or
+            // surface keeps its own first click and must not be swallowed here.
+            if islandContains(
+                point, screen: screen, expanded: true,
+                width: model.shellWidth, inset: 2
+            ) {
                 if !panel.isKeyWindow { activate() }
             } else {
                 collapse(restoreFocus: false)
@@ -540,16 +629,6 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         if model.glanceVisible {
             // Glance actions are real SwiftUI buttons. Let the click land.
             return
-        }
-
-        let island = metrics.islandRect(in: screen, expanded: false)
-            .insetBy(dx: -2, dy: -3)
-        if island.contains(point) {
-            // Mouse-down monitor, not a tracking-area callback. Still hop one
-            // runloop turn so the pressed island can finish its event dispatch.
-            DispatchQueue.main.async { [weak self] in
-                self?.expand(activate: true)
-            }
         }
     }
 
@@ -572,6 +651,61 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
         app.activate(options: [])
     }
 
+    /// Key loss, app switching and sleep are explicit collapse triggers. The
+    /// pointer-on-camera guard keeps a click that is still being aimed at the
+    /// notch from collapsing the shell it just opened.
+    private var shouldCollapseOnFocusLoss: Bool {
+        guard desiredExpanded, !menuOpen, pendingCameraPressEvent == nil else { return false }
+        guard Date().timeIntervalSinceReferenceDate > suppressActivationCollapseUntil else { return false }
+        if let screen, metrics.cameraRect(in: screen).contains(NSEvent.mouseLocation) { return false }
+        return true
+    }
+
+    /// A claimed desktop sequence needs the real target window under the
+    /// cursor and frontmost. The notch leaves the screen for the duration,
+    /// then reappears compact if the expanded shell would cover a step target.
+    func yieldForDesktop(targets: [CGPoint], body: @escaping @MainActor () async -> Void) async {
+        let wasExpanded = desiredExpanded
+        let restoreExpanded = wasExpanded && !expandedWouldCover(targets)
+
+        setExpanded(false, activate: false, restoreFocus: false)
+        updatePanelFrame(compact: true)
+        panel.orderOut(nil)
+        if panel.isKeyWindow { panel.resignKey() }
+        if #available(macOS 14.0, *) { NSApp.deactivate() }
+        cancelCollapse()
+        cancelGlanceHide()
+        glanceWork?.cancel()
+        glanceWork = nil
+
+        defer {
+            if restoreExpanded {
+                // Non-activating restore: the target app keeps focus.
+                updatePanelFrame(compact: false)
+                setExpanded(true, activate: false, restoreFocus: false)
+            } else {
+                // The normal fixed canvas would still cover the step target, so
+                // keep the smaller physical window and the compact shell.
+                updatePanelFrame(compact: true)
+            }
+            panel.orderFrontRegardless()
+            scheduleHoverEvaluation()
+        }
+
+        await body()
+    }
+
+    private func expandedWouldCover(_ targets: [CGPoint]) -> Bool {
+        guard let screen else { return false }
+        let mainHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let frame = DesktopYieldCoverage.desktopFrame(
+            fromAppKit: screen.frame, mainDisplayHeight: mainHeight
+        )
+        return targets.contains { point in
+            DesktopYieldCoverage.coversDesktop(point, metrics: metrics, in: frame)
+        }
+    }
+
     // MARK: - System observers
 
     private func observeSystem() {
@@ -592,8 +726,49 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
             Task { @MainActor in
                 guard let self else { return }
                 guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-                if self.model.expanded, !self.menuOpen {
+                guard Date().timeIntervalSinceReferenceDate > self.suppressActivationCollapseUntil else {
+                    self.debugLog("activation collapse suppressed for \(app?.localizedName ?? "?")")
+                    return
+                }
+                // Keep the panel open while the pointer is still on the camera.
+                // Shell/helper focus changes must not close a notch the user is
+                // still aiming at; moving away still allows normal auto-collapse.
+                if let screen = self.screen,
+                   self.metrics.cameraRect(in: screen).contains(NSEvent.mouseLocation) {
+                    self.debugLog("activation collapse suppressed (pointer on camera)")
+                    return
+                }
+                if self.shouldCollapseOnFocusLoss {
                     self.collapse(restoreFocus: false)
+                }
+            }
+        }
+
+        // A window can lose key status without another app activating (a sheet,
+        // a spaces switch, or a menu). Treat that as an explicit collapse too.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.shouldCollapseOnFocusLoss else { return }
+                self.collapse(restoreFocus: false)
+            }
+        }
+
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.pendingCameraPressEvent = nil
+                    self.cameraClickConsumed = false
+                    self.suppressActivationCollapseUntil = 0
+                    self.setExpanded(false, activate: false, restoreFocus: false)
                 }
             }
         }
@@ -654,7 +829,9 @@ final class NotchPanelController: NSObject, NSMenuDelegate {
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         let count = model.approvals.count
-        button.title = count > 0 ? "◉\(count)" : "◉"
+        // An unbounded count widens the menu bar item and can shove other
+        // status items off screen. The exact number stays in the menu and UI.
+        button.title = count == 0 ? "◉" : (count > 99 ? "◉99+" : "◉\(count)")
         button.toolTip = "Maki · \(model.agentStateLabel)"
         button.font = .systemFont(ofSize: 13, weight: .semibold)
     }

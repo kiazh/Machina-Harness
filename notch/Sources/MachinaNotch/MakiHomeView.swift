@@ -1,5 +1,32 @@
 import SwiftUI
 
+private struct MakiHomeSuggestion: Identifiable {
+    let label: String
+    let prompt: String
+
+    var id: String { label }
+}
+
+private struct MakiDiscovery: Identifiable {
+    let id: String
+    let title: String
+    let note: String
+    let time: String
+    let status: String
+    let projectID: String?
+
+    var dot: Color {
+        switch status.lowercased() {
+        case "done", "completed", "finished", "success":
+            return Color(hex: 0xD4D4D2)
+        case "failed", "error", "cancelled":
+            return Color(hex: 0x777777)
+        default:
+            return Color(hex: 0x9B9B9B)
+        }
+    }
+}
+
 struct MakiHomeView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
@@ -12,6 +39,120 @@ struct MakiHomeView: View {
     private var suspended: Bool { model.status?.profile.paused == true }
     private var approval: ResidentApproval? {
         model.approvals.first { $0.id != dismissedApprovalID }
+    }
+
+    private var lifeProjects: [ResidentLife.Project] {
+        model.status?.life?.projects ?? []
+    }
+
+    private var hasCurrentProject: Bool { !lifeProjects.isEmpty }
+
+    private var recentActivity: [ResidentLife.Activity] {
+        model.status?.life?.recent ?? []
+    }
+
+    private func noteText(_ activity: ResidentLife.Activity) -> String {
+        let observation = activity.observation.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !observation.isEmpty { return observation }
+        return (activity.reflection ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasMeaningfulDiscovery: Bool {
+        recentActivity.contains { !noteText($0).isEmpty }
+    }
+
+    /// One meaningful note per project, newest first. Repeat attempts and
+    /// status-only records never become separate cards.
+    private var curatedDiscoveries: [MakiDiscovery] {
+        struct Candidate {
+            let activity: ResidentLife.Activity
+            let date: Date
+            let key: String
+            let title: String
+        }
+
+        var best: [String: Candidate] = [:]
+        for activity in recentActivity {
+            guard !noteText(activity).isEmpty else { continue }
+            let title = projectTitle(activity.project_id)
+                ?? artifactTitle(activity)
+                ?? "A note from my world"
+            let key = "\(activity.project_id ?? "note")|\(title)"
+            let date = MakiDate.parse(activity.finished_at ?? activity.started_at) ?? .distantPast
+            if let existing = best[key], existing.date >= date { continue }
+            best[key] = Candidate(activity: activity, date: date, key: key, title: title)
+        }
+        return best.values
+            .sorted { $0.date > $1.date }
+            .prefix(3)
+            .map { candidate in
+                MakiDiscovery(
+                    id: "\(candidate.key)-\(candidate.date.timeIntervalSinceReferenceDate)",
+                    title: candidate.title,
+                    note: noteText(candidate.activity),
+                    time: MakiDate.relative(candidate.date),
+                    status: candidate.activity.status,
+                    projectID: candidate.activity.project_id
+                )
+            }
+    }
+
+    private var hasUnfinishedAttempt: Bool {
+        !recentActivity.isEmpty && curatedDiscoveries.isEmpty
+    }
+
+    private var hasActiveWork: Bool {
+        if model.currentGoal != nil || !model.approvals.isEmpty { return true }
+        return (model.status?.workers ?? []).contains { worker in
+            ["running", "queued", "pending", "waiting_approval"].contains(worker.status)
+        }
+    }
+
+    /// Discoveries belong in the quiet Now states only. A live project,
+    /// approval, worker or focused state already owns the surface.
+    private var showsDiscoverySurface: Bool {
+        guard !suspended, approval == nil else { return false }
+        switch mood {
+        case .resting, .offline:
+            return true
+        case .idle:
+            return !hasCurrentProject
+        case .working, .waiting, .sharing, .listening:
+            return false
+        }
+    }
+
+    private var showsSuggestions: Bool {
+        showsDiscoverySurface
+            && !hasCurrentProject
+            && !hasActiveWork
+            && !hasMeaningfulDiscovery
+    }
+
+    private var suggestions: [MakiHomeSuggestion] {
+        [
+            MakiHomeSuggestion(
+                label: "Find jobs that fit my skills",
+                prompt: "Find jobs that fit my skills. Use what you know about my experience and preferences, and ask before contacting anyone or sending an application."
+            ),
+            MakiHomeSuggestion(
+                label: "Organize my inbox",
+                prompt: "Help me organize my inbox. Show me what needs a reply and draft responses for my review; don’t send anything without asking."
+            ),
+            MakiHomeSuggestion(
+                label: "Plan a trip and book a hotel",
+                prompt: "Help me plan a trip and find a hotel. Ask about my dates and budget, and get my approval before booking or paying for anything."
+            ),
+            MakiHomeSuggestion(
+                label: "Review my open projects",
+                prompt: "Review my open projects and tell me what deserves attention next."
+            ),
+            MakiHomeSuggestion(
+                label: "Catch me up on what you’ve been doing",
+                prompt: "Catch me up on what you’ve been doing and why it mattered."
+            ),
+        ]
     }
 
     var body: some View {
@@ -31,10 +172,10 @@ struct MakiHomeView: View {
                 MakiAvatar(mood: mood, size: 86, suspended: suspended)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(hero.label.uppercased())
-                        .font(.system(size: 11, design: .monospaced))
-                        .tracking(1.1)
+                        .font(.system(size: 11, weight: .medium))
+                        .tracking(1.0)
                         .foregroundStyle(Color(hex: 0xB1B1B1))
-                        .padding(.bottom, 4)
+                        .padding(.bottom, 5)
                     Text(hero.heading)
                         .font(.system(size: 29, weight: .semibold))
                         .tracking(-1.2)
@@ -55,7 +196,7 @@ struct MakiHomeView: View {
                         MakiDotAge(days: days)
                     } else {
                         Text("—")
-                            .font(.system(size: 22, weight: .medium, design: .monospaced))
+                            .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(MakiPalette.dim)
                             .frame(width: 55, height: 32)
                     }
@@ -65,8 +206,8 @@ struct MakiHomeView: View {
                 }
                 .frame(width: 61, alignment: .trailing)
             }
-            .padding(.top, 7)
-            .padding(.bottom, 5)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
 
             MakiWaveform(
                 mood: mood,
@@ -74,8 +215,8 @@ struct MakiHomeView: View {
                 level: 0,
                 suspended: suspended
             )
-            .padding(.top, 6)
-            .padding(.bottom, 7)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
         }
     }
 
@@ -98,13 +239,7 @@ struct MakiHomeView: View {
                 action: actions.stopListening
             )
         } else if mood == .resting {
-            quietBlock(
-                title: "Nothing urgent right now.",
-                body: model.status?.life?.reason.map(NotchModel.sentence)
-                    ?? "Taking a little time to myself. You can still talk to me.",
-                button: nil,
-                action: {}
-            )
+            restingNotice
             if let approval { approvalNotice(approval) }
         } else if mood == .waiting, let approval {
             approvalNotice(approval)
@@ -122,6 +257,13 @@ struct MakiHomeView: View {
             workerRow(worker)
         } else {
             personalProjectRow
+        }
+
+        if showsDiscoverySurface {
+            discoveriesBlock
+        }
+        if showsSuggestions {
+            suggestionsBlock
         }
 
         // Idle is the one state with room for context. Approval and discovery
@@ -204,6 +346,168 @@ struct MakiHomeView: View {
             }
             .padding(.top, 12)
         }
+    }
+
+    private var discoveriesBlock: some View {
+        let entries = curatedDiscoveries
+        return VStack(alignment: .leading, spacing: 9) {
+            MakiDivider()
+            MakiSectionLabel(text: "Newest discoveries")
+            if entries.isEmpty {
+                discoveryEmptyState
+            } else {
+                ForEach(entries) { discovery in
+                    discoveryRow(discovery)
+                }
+            }
+        }
+        .padding(.top, 7)
+    }
+
+    private var discoveryEmptyState: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Color(hex: 0x6F6F6F))
+                    .frame(width: 5, height: 5)
+                Text(hasUnfinishedAttempt
+                     ? "A recent attempt didn’t finish."
+                     : "Nothing new to show.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xC4C4C4))
+            }
+            Text(hasUnfinishedAttempt
+                 ? "I’ll keep the note when there’s something worth keeping."
+                 : "I’ll add a note when something is worth keeping.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(hex: 0x111111))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color(hex: 0x2B2B2B), lineWidth: 1)
+        )
+    }
+
+    private func discoveryRow(_ discovery: MakiDiscovery) -> some View {
+        MakiHover { hovering in
+            Button {
+                openDiscovery(discovery)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle()
+                            .fill(discovery.dot)
+                            .frame(width: 5, height: 5)
+                        Text(discovery.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(MakiPalette.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(discovery.time)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                    Text(discovery.note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: 0xBDBDBD))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text("His world ↗")
+                            .font(.system(size: 11))
+                            .foregroundStyle(hovering ? MakiPalette.text : Color(hex: 0xC8C8C8))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(hovering ? Color(hex: 0x191919) : Color(hex: 0x121212))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(hovering ? Color(hex: 0x434343) : Color(hex: 0x2D2D2D), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MakiPressButtonStyle(scale: 0.99))
+            .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: hovering)
+            .accessibilityLabel("\(discovery.title), \(discovery.time). His world")
+            .makiReveal(delay: 0.02)
+        }
+    }
+
+    private func openDiscovery(_ discovery: MakiDiscovery) {
+        if let id = discovery.projectID,
+           let project = lifeProjects.first(where: { $0.id == id }) {
+            actions.openProject(project.id)
+        } else {
+            actions.go(.world)
+        }
+    }
+
+    private func artifactTitle(_ activity: ResidentLife.Activity) -> String? {
+        guard let artifact = activity.artifact, !artifact.isEmpty else { return nil }
+        return artifact.split(separator: "/").last.map(String.init)
+    }
+
+    private func projectTitle(_ id: String?) -> String? {
+        guard let id else { return nil }
+        return lifeProjects.first { $0.id == id }?.title
+    }
+
+    private var suggestionsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MakiSectionLabel(text: "What should I do?")
+            Text("I’ll ask before anything external.")
+                .font(.system(size: 11))
+                .foregroundStyle(MakiPalette.muted)
+            ForEach(suggestions) { suggestion in
+                Button {
+                    model.draft = suggestion.prompt
+                    model.showTalkTick += 1
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(suggestion.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: 0xE0E0E0))
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                        Text("↗")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 32, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(Color(hex: 0x333333), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MakiPressButtonStyle(scale: 0.97))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 12)
+    }
+
+    private var restingNotice: some View {
+        Text("Nothing urgent right now.")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(MakiPalette.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
     }
 
     private func quietBlock(
@@ -390,8 +694,8 @@ struct MakiHomeView: View {
                     MakiLandscapeArt(height: 96)
                     VStack(alignment: .leading, spacing: 5) {
                         Text("From my world".uppercased())
-                            .font(.system(size: 11, design: .monospaced))
-                            .tracking(1.1)
+                            .font(.system(size: 11, weight: .medium))
+                            .tracking(1.0)
                             .foregroundStyle(Color(hex: 0xB1B1B1))
                         Text(project.title)
                             .font(.system(size: 18, weight: .semibold))

@@ -799,3 +799,35 @@ async def test_autonomy_downgrade_to_auto_safe_maps_to_workspace(disposable_post
         "SELECT execution_mode FROM sessions WHERE id = $1", coordinator
     )
     assert str(mode_row["execution_mode"]) == "workspace"
+
+
+@pytest.mark.asyncio
+async def test_stale_delegation_rows_are_closed_after_a_lost_claim(
+    disposable_postgres, monkeypatch
+):
+    from machina.resident.runtime import reconcile_stale_delegations
+
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    parent = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
+    )
+    child = await disposable_postgres.fetchval(
+        "INSERT INTO sessions (agent_id, parent_session_id) VALUES ('harness', $1) RETURNING id",
+        parent,
+    )
+    message = await disposable_postgres.fetchval(
+        """INSERT INTO agent_messages
+               (session_id, from_agent, to_agent, task, status, child_session_id, created_at)
+           VALUES ($1, 'harness', 'harness', 'stale work', 'running', $2, now() - interval '2 hours')
+           RETURNING id""",
+        parent,
+        child,
+    )
+
+    assert await reconcile_stale_delegations(max_age_minutes=10) == 1
+    row = await disposable_postgres.fetchrow(
+        "SELECT status, response, completed_at FROM agent_messages WHERE id = $1", message
+    )
+    assert row["status"] == "interrupted"
+    assert "claim was lost" in row["response"]
+    assert row["completed_at"] is not None

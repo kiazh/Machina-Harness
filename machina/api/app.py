@@ -175,6 +175,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                         )
                 except Exception as reconcile_error:
                     logger.warning("turn restart reconciliation failed: %s", reconcile_error)
+                try:
+                    from machina.resident.runtime import reconcile_stale_delegations
+
+                    stale = await reconcile_stale_delegations()
+                    if stale:
+                        logger.warning("closed %d stale delegation row(s) after restart", stale)
+                except Exception as reconcile_error:
+                    logger.warning("delegation restart reconciliation failed: %s", reconcile_error)
                 from machina.resident.daemon import restore as restore_resident
 
                 await restore_resident(gateway)

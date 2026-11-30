@@ -3,6 +3,16 @@ import SwiftUI
 
 // MARK: - Final Maki surface tokens (from maki_complete.html)
 
+/// macOS has no public "Low Power Mode" flag; thermal pressure is the signal
+/// the system exposes. Serious/critical pressure drops continuous decoration
+/// without changing the approved motion under normal power.
+private enum MakiMotionBudget {
+    static var thermallyLimited: Bool {
+        let state = ProcessInfo.processInfo.thermalState
+        return state == .serious || state == .critical
+    }
+}
+
 enum MakiPalette {
     static let black = Color(hex: 0x080808)
     static let surface = Color(hex: 0x151515)
@@ -211,6 +221,122 @@ struct MakiCompactShape: Shape {
     }
 }
 
+/// The expanded surface grows out of the physical camera instead of sitting
+/// as a wide rectangle behind the menu bar. The top edge is camera-width, then
+/// two cubic shoulders flare to the full page width below the notch.
+struct MakiExpandedShellShape: Shape {
+    var topWidth: CGFloat
+    var topHeight: CGFloat
+    var shoulderHeight: CGFloat
+    var bottomRadius: CGFloat = 24
+    var hasNotch: Bool = true
+
+    private func geometry(in rect: CGRect) -> (
+        leftTop: CGFloat, rightTop: CGFloat, straightY: CGFloat,
+        fullY: CGFloat, radius: CGFloat
+    ) {
+        let narrow = min(max(1, topWidth), rect.width)
+        let inset = (rect.width - narrow) / 2
+        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
+        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
+        let availableShoulder = max(6, rect.height - straight - radius - 1)
+        let shoulder = min(max(6, shoulderHeight), availableShoulder)
+        return (
+            rect.minX + inset,
+            rect.maxX - inset,
+            rect.minY + straight,
+            rect.minY + straight + shoulder,
+            radius
+        )
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let g = geometry(in: rect)
+        var p = Path()
+        p.move(to: CGPoint(x: g.leftTop, y: rect.minY))
+        p.addLine(to: CGPoint(x: g.rightTop, y: rect.minY))
+        if g.straightY > rect.minY {
+            p.addLine(to: CGPoint(x: g.rightTop, y: g.straightY))
+        }
+        p.addCurve(
+            to: CGPoint(x: rect.maxX, y: g.fullY),
+            control1: CGPoint(
+                x: g.rightTop + (rect.maxX - g.rightTop) * 0.55,
+                y: g.straightY
+            ),
+            control2: CGPoint(
+                x: rect.maxX,
+                y: g.straightY + (g.fullY - g.straightY) * 0.55
+            )
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - g.radius))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - g.radius, y: rect.maxY - g.radius),
+            radius: g.radius,
+            startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.minX + g.radius, y: rect.maxY))
+        p.addArc(
+            center: CGPoint(x: rect.minX + g.radius, y: rect.maxY - g.radius),
+            radius: g.radius,
+            startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.minX, y: g.fullY))
+        p.addCurve(
+            to: CGPoint(x: g.leftTop, y: g.straightY),
+            control1: CGPoint(
+                x: rect.minX,
+                y: g.straightY + (g.fullY - g.straightY) * 0.55
+            ),
+            control2: CGPoint(
+                x: g.leftTop - (g.leftTop - rect.minX) * 0.55,
+                y: g.straightY
+            )
+        )
+        if g.straightY > rect.minY {
+            p.addLine(to: CGPoint(x: g.leftTop, y: rect.minY))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Only the lower sides and bottom are stroked. Nothing is drawn across the
+/// camera, the top edge, or the shoulders.
+struct MakiExpandedShellEdge: Shape {
+    var topWidth: CGFloat
+    var topHeight: CGFloat
+    var shoulderHeight: CGFloat
+    var bottomRadius: CGFloat = 24
+    var hasNotch: Bool = true
+
+    func path(in rect: CGRect) -> Path {
+        let straight = hasNotch ? min(max(0, topHeight), rect.height * 0.4) : 0
+        let radius = min(bottomRadius, rect.width / 2, rect.height / 2)
+        let shoulder = min(
+            max(6, shoulderHeight),
+            max(6, rect.height - straight - radius - 1)
+        )
+        let fullY = rect.minY + straight + shoulder
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: fullY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
+        p.addArc(
+            center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
+            radius: radius,
+            startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.maxY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
+            radius: radius,
+            startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: fullY))
+        return p
+    }
+}
+
 // MARK: - Face canvas
 
 /// One matte porcelain sphere: analytic radial lighting, a soft contact
@@ -287,7 +413,7 @@ struct MakiAvatar: View {
     @AppStorage("maki.reduceMotion") private var reducePreference = false
     @State private var dynamics = MakiAvatarDynamics()
 
-    private var reduced: Bool { calm || suspended || systemReduce || reducePreference || mood == .offline }
+    private var reduced: Bool { calm || suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited || mood == .offline }
     private var unit: CGFloat { min(size, size) }
 
     var body: some View {
@@ -430,7 +556,7 @@ struct MakiSplitEyes: View {
     @State private var blinking = false
     @State private var gaze: CGSize = .zero
 
-    private var reduced: Bool { suspended || systemReduce || reducePreference }
+    private var reduced: Bool { suspended || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited }
     private var still: Bool { reduced || mood == .resting || mood == .offline }
 
     var body: some View {
@@ -458,15 +584,16 @@ struct MakiSplitEyes: View {
                 withAnimation(.easeOut(duration: 0.085)) { blinking = false }
             }
         }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(70))
-                guard !Task.isCancelled, !reduced, !still else { continue }
-                let target = gazeTarget()
-                if abs(target.width - gaze.width) > 0.2 || abs(target.height - gaze.height) > 0.2 {
-                    gaze = target
-                }
-            }
+        // The notch controller already coalesces global/local pointer events.
+        // Reading that stream avoids waking a task every 70 ms just to copy a
+        // cursor position that usually has not moved.
+        .onReceive(NotificationCenter.default.publisher(for: .makiPointerDidMove)) { note in
+            guard !reduced, !still,
+                  let value = note.userInfo?["point"] as? NSValue else { return }
+            let target = gazeTarget(for: value.pointValue)
+            guard abs(target.width - gaze.width) > 0.2 ||
+                  abs(target.height - gaze.height) > 0.2 else { return }
+            withAnimation(reduced ? nil : IslandMotion.fast) { gaze = target }
         }
     }
 
@@ -478,13 +605,13 @@ struct MakiSplitEyes: View {
             .frame(width: eyeWidth, height: eyeHeight)
     }
 
-    private func gazeTarget() -> CGSize {
-        guard let screen = NSScreen.main else { return .zero }
-        let mouse = NSEvent.mouseLocation
+    private func gazeTarget(for point: NSPoint) -> CGSize {
+        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+        guard let screen else { return .zero }
         let anchor = CGPoint(x: screen.frame.midX, y: screen.frame.maxY - 19)
         return CGSize(
-            width: max(-3, min(3, (mouse.x - anchor.x) / 2300 * 45)),
-            height: max(-1.5, min(1.5, (anchor.y - mouse.y) / 2500 * 27))
+            width: max(-3, min(3, (point.x - anchor.x) / 2300 * 45)),
+            height: max(-1.5, min(1.5, (anchor.y - point.y) / 2500 * 27))
         )
     }
 }
@@ -502,7 +629,7 @@ struct MakiWaveform: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
-    private var reduced: Bool { calm || systemReduce || reducePreference }
+    private var reduced: Bool { calm || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited }
 
     private var animateInLowPower: Bool {
         mood == .listening
@@ -736,14 +863,14 @@ struct MakiBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(warn ? Color(hex: 0xF0C9A4) : Color(hex: 0xCCCCCC))
+            .foregroundStyle(warn ? Color(hex: 0xD9AE88) : Color(hex: 0xC6C6C6))
             .padding(.horizontal, 8)
-            .frame(height: 22)
+            .frame(height: 21)
             .background(
-                Capsule().fill(Color.clear)
+                Capsule().fill(warn ? Color(hex: 0x241C15) : Color(hex: 0x171717))
             )
             .overlay(
-                Capsule().stroke(warn ? Color(hex: 0x775C46) : Color(hex: 0x444444), lineWidth: 1)
+                Capsule().stroke(warn ? Color(hex: 0x6A513C) : Color(hex: 0x383838), lineWidth: 1)
             )
             .fixedSize()
             .transition(.scale(scale: 0.88).combined(with: .opacity))

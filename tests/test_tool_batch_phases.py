@@ -250,6 +250,29 @@ async def test_preflight_deadline_bounds_a_stuck_connector(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_approval_wait_is_not_bounded_by_the_preflight_deadline(monkeypatch):
+    """A human decision may outlive request construction by design."""
+
+    async def slow_guard(_self, _run, _request):
+        await asyncio.sleep(0.2)
+        return True
+
+    async def execute(_self, run):
+        run.result = "executed after the human replied"
+
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_guard_tool", slow_guard)
+    monkeypatch.setattr(batch_module.ToolBatchExecutor, "_execute_tool", execute)
+    monkeypatch.setattr(batch_module, "_PREFLIGHT_TIMEOUT_SECONDS", 0.05)
+
+    events, _messages, _made, _pending = await _run(
+        _Host(), _response(_call("read_file", '{"path":"README.md"}', "one"))
+    )
+
+    assert events[1].tool_result == "executed after the human replied"
+    assert events[1].tool_outcome == "completed"
+
+
+@pytest.mark.asyncio
 async def test_trace_context_exception_still_emits_a_tool_result(monkeypatch):
     class _BadTrace:
         def trace_tool_call(self, _item):

@@ -79,3 +79,26 @@ ALTER TABLE delegation_peer_messages ADD COLUMN IF NOT EXISTS parent_reply TEXT;
 CREATE INDEX IF NOT EXISTS idx_delegation_parent_questions
     ON delegation_peer_messages (recipient_session_id, id DESC)
     WHERE question_turn_owner IS NOT NULL AND parent_reply IS NULL;
+
+-- Durable worker-team mesh under one root delegation tree. Append-only; no FK
+-- to sessions so a worker's events remain readable after its chat is removed.
+-- kind values: status, message, help, artifact, decision, blocker.
+CREATE TABLE IF NOT EXISTS delegation_team_events (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    root_session_id UUID NOT NULL,
+    session_id UUID NOT NULL,
+    agent_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_team_events_root_id
+    ON delegation_team_events (root_session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_delegation_team_events_root_created
+    ON delegation_team_events (root_session_id, created_at DESC);
+-- Optional directed recipient: a team message addressed to one teammate also
+-- reaches that teammate's inbox; NULL means whole-team broadcast.
+ALTER TABLE delegation_team_events ADD COLUMN IF NOT EXISTS recipient_session_id UUID;
+CREATE INDEX IF NOT EXISTS idx_delegation_team_events_recipient
+    ON delegation_team_events (recipient_session_id, id DESC)
+    WHERE recipient_session_id IS NOT NULL;

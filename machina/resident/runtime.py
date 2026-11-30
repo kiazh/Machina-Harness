@@ -18,6 +18,7 @@ __all__ = [
     "ensure_session",
     "grant_full_authority",
     "profile_status",
+    "reconcile_stale_delegations",
     "revoke_full_authority",
     "resolve_approval",
 ]
@@ -37,6 +38,9 @@ COORDINATOR_TOOLS = (
     "resident_remember",
     "resident_reply_worker",
     "resident_contact_email",
+    # The root coordinator participates in the durable worker-team mesh:
+    # read the team board/roster and post team updates/help requests.
+    "peer_message",
     *PROJECT_TOOLS,
 )
 CONNECTOR_WORKER_TOOLS = (
@@ -59,6 +63,9 @@ COORDINATOR_POLICY = (
     "default. Set connector_only=true when the operator wants work confined to a connected account. "
     "For independent subtasks, send separate delegate calls in "
     "one tool batch. Return after the workers are queued and stay available for conversation. "
+    "For an email, message, form submission, payment, or any irreversible external action, "
+    "prepare the exact content first and stop for the operator's explicit yes before the final "
+    "Send/Submit; never take that last step on your own judgment. "
     "For an existing Harness project, use resident_project_inspect and "
     "resident_project_direct under the operator's project grant. Review exact pending "
     "actions before applying an approval grant. Relay decisions outside your grant. "
@@ -434,6 +441,37 @@ def _resident_session_mode(profile: dict[str, Any]) -> str:
     autonomy = str((profile or {}).get("autonomy_mode") or "auto-safe")
     mapped = {"ask": "ask", "auto-safe": "workspace", "full": "full"}.get(autonomy, "ask")
     return mapped if mapped in ("ask", "workspace", "sandbox", "full") else "ask"
+
+
+async def reconcile_stale_delegations(*, max_age_minutes: int = 10) -> int:
+    """Close delegation rows whose worker claim is gone or long expired.
+
+    A process restart (or a killed worker) can leave ``agent_messages`` in a
+    running state after its child session's claim expired. The Work surface
+    would then show a task that cannot make progress. The ledger row is marked
+    interrupted; the child session and its transcript are kept for inspection.
+    """
+    from machina.db.connection import db
+
+    rows = await db.fetch(
+        """
+        UPDATE agent_messages AS m
+        SET status = 'interrupted',
+            response = COALESCE(NULLIF(m.response, ''),
+                                'Interrupted after its worker claim was lost.'),
+            completed_at = now()
+        FROM sessions AS s
+        WHERE s.id = m.child_session_id
+          AND m.status IN ('running', 'queued', 'waiting_approval')
+          AND m.created_at < now() - ($1 * interval '1 minute')
+          AND (s.claim_kind IS NULL
+               OR s.claim_expires_at IS NULL
+               OR s.claim_expires_at < now())
+        RETURNING m.id
+        """,
+        max(1, int(max_age_minutes)),
+    )
+    return len(rows)
 
 
 async def ensure_session() -> tuple[dict[str, Any], Any]:

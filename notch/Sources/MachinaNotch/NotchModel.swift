@@ -135,7 +135,10 @@ final class NotchModel: ObservableObject {
         goalsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshGoals() }
         }
-        initiativeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        // A 2 s poll woke the app (and the network stack) twice as often as
+        // the status refresh that already carries approvals. Claims stay fresh
+        // within the same 5 s cadence without a separate hot timer.
+        initiativeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.watchInitiativeEvents() }
         }
         sendContext()
@@ -301,6 +304,33 @@ final class NotchModel: ObservableObject {
                 } ?? "Couldn’t update this task. Check the connection and try again."
                 failedGoalAction = (goal.id, message)
                 recordActivity(.system, "Couldn’t update the task")
+            }
+        }
+    }
+
+    func clearFinishedGoals() {
+        guard connection == "live" else {
+            showToast("Work is reconnecting. Nothing was cleared.")
+            return
+        }
+        guard !changingGoal else { return }
+        changingGoal = true
+        Task { @MainActor in
+            defer { changingGoal = false }
+            do {
+                let cleared = try await gateway.clearGoalHistory()
+                goals.removeAll { $0.status == "done" || $0.status == "cancelled" }
+                refreshGoals()
+                let message = cleared == 1 ? "Cleared 1 finished task." : "Cleared \(cleared) finished tasks."
+                recordActivity(.goal, "Work history cleared")
+                showToast(message)
+            } catch {
+                let message = (error as? GatewayError).flatMap { failure -> String? in
+                    if case .rpc(let detail) = failure { return detail }
+                    return nil
+                } ?? "Couldn’t clear finished work. Check the connection and try again."
+                recordActivity(.system, "Couldn’t clear finished work")
+                showToast(message)
             }
         }
     }

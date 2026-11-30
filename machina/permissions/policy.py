@@ -35,6 +35,19 @@ CONFIRM_OPERATIONS = frozenset(
     }
 )
 
+# Desktop input is how a full-authority resident actually finishes work on the
+# machine (open an app, navigate, click, type, read back). It is reversible
+# while drafting, so the default policy asks only when the session has no live
+# full grant. The final irreversible send still confirms through
+# CONFIRM_OPERATIONS. Operators can force or disable these cards with the
+# `desktop_confirmation` config value.
+DESKTOP_OPERATIONS = frozenset(
+    {
+        "tool.resident_desktop_run",
+        "tool.resident_desktop_press",
+    }
+)
+
 # Opaque execution: npm/pip/build/test scripts can run arbitrary code. Never
 # classify as harmless by name alone.
 OPAQUE_EXECUTABLES = frozenset(
@@ -1024,6 +1037,30 @@ def _has_full_grant(grants: list[dict], req: ActionRequest) -> bool:
     return False
 
 
+def _desktop_review_required(req: ActionRequest, grants: list[dict]) -> bool:
+    """Whether this desktop sequence needs an operator card.
+
+    ``auto`` (default) treats a live full grant as standing authority, so a
+    resident can open an app, navigate, and type without per-step cards.
+    ``always`` forces review; ``never`` disables desktop cards explicitly.
+    An unknown value fails closed to review, matching the old behavior.
+    """
+    from machina.core.config import config
+
+    try:
+        setting = str(config.get("desktop_confirmation") or "auto").strip().lower()
+    except Exception:
+        # A malformed config value must never silently remove the review.
+        return True
+    if setting == "never":
+        return False
+    if setting == "always":
+        return True
+    if setting == "auto":
+        return not (req.mode == "full" and _has_full_grant(grants, req))
+    return True
+
+
 def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     """Policy decision without side effects. Grants checked by digest/scope."""
     grants = grants or []
@@ -1038,10 +1075,13 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         # no further approval, so the final human confirmation must be forced
         # here rather than falling through to the full fast path below.
         return Decision("pending", "confirm the exact external send", req)
-    if req.operation == "tool.resident_desktop_run":
-        return Decision("pending", "review the exact desktop actions", req)
-    if req.operation == "tool.resident_desktop_press":
-        return Decision("pending", "review this exact desktop control", req)
+    if req.operation in DESKTOP_OPERATIONS and _desktop_review_required(req, grants):
+        reason = (
+            "review the exact desktop actions"
+            if req.operation == "tool.resident_desktop_run"
+            else "review this exact desktop control"
+        )
+        return Decision("pending", reason, req)
     # FM3-F7: containment is judged against the REQUEST-BOUND workspace root
     # (the same root normalize_request resolved targets against), never the
     # live global setting, which may have changed since the request was built.

@@ -221,6 +221,9 @@ async def test_reviewed_worker_tool_round_trips_through_local_rpc(worker_session
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        from machina.permissions.broker import set_approval_handler
+
+        set_approval_handler(None)
         desktop.worker_turn.reset(owner_token)
         agents.current_session_id.reset(session_token)
         agents.current_agent_id.reset(agent_token)

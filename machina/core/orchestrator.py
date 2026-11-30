@@ -37,6 +37,24 @@ __all__ = ["DelegationResult", "Orchestrator", "AgentNotFoundError"]
 logger = logging.getLogger(__name__)
 
 
+async def _record_team_event(
+    session_id: uuid.UUID,
+    agent: str,
+    kind: str,
+    body: str,
+    *,
+    root: uuid.UUID | None = None,
+) -> None:
+    """Best-effort durable team-mesh event; never changes authority or fails work."""
+    try:
+        from machina.core.team_mesh import record_event
+
+        await record_event(session_id, agent, kind, body, root=root)
+    except Exception as error:
+        # The mesh is additive context; a board failure must not fail a worker.
+        record_failure("orchestrator.team_mesh", error)
+
+
 def _redacted(text: str) -> str:
     """Redact secrets from diagnostic text before persistence or display.
 
@@ -667,6 +685,21 @@ class Orchestrator:
             message_id = await self._record_start(
                 parent_session_id, from_agent, agent_name, task, child_session_id=child.id
             )
+            # Durable worker-team mesh (additive context; never changes authority):
+            # record the parent directive and this worker's start on the team board.
+            if parent_session_id is not None:
+                await _record_team_event(
+                    parent_session_id,
+                    from_agent,
+                    "decision",
+                    f"directive -> {agent_name}: {_redacted(task)[:400]}",
+                )
+            await _record_team_event(
+                child.id,
+                agent_name,
+                "status",
+                f"delegate started: {_redacted(task)[:400]}",
+            )
             owner_task = asyncio.current_task()
             if owner_task is not None:
                 _live_delegations[child.id] = owner_task
@@ -716,6 +749,16 @@ class Orchestrator:
                 peer_messaging=parent_session_id is not None
                 and (tools is None or "peer_message" in tools),
             )
+            if parent_session_id is not None:
+                # Every worker starts knowing its teammates and recent team activity.
+                try:
+                    from machina.core.team_mesh import root_session, team_context
+
+                    team_root = await root_session(child.id)
+                    child_task += "\n\n" + await team_context(team_root, child.id)
+                except Exception as team_error:
+                    # Untrusted, additive context only; never block delegation.
+                    record_failure("orchestrator.team_context", team_error)
             if resident_route is not None:
                 child_task += (
                     "\n\nUse direct tools for the assignment. Discover connected accounts with "
@@ -741,51 +784,64 @@ class Orchestrator:
             if expected_artifact_path:
                 child_task += f"\n\n## Expected Artifact\n{expected_artifact_path}"
             attachments = {"images": images} if images else {}
-            if nested_delegation:
-                # Product child agents cannot delegate. Keep internal recursive
-                # orchestrator calls from deadlocking while the parent holds a slot.
-                await self._record_status(message_id, "running")
-                response = await agent.run(child.id, child_task, verbose=False, **attachments)
-            else:
-                async with _delegate_capacity.slot():
+            from machina.permissions.broker import approval_turn, get_current_turn
+
+            # Delegated cards belong to the worker, not the parent turn. Without
+            # a distinct id the parent's cleanup cancels a worker's approval the
+            # instant the parent reply finishes. Workflow operations already own
+            # a distinct operation turn id and validate cards against it, so
+            # preserve that binding.
+            current_turn = get_current_turn()
+            child_turn = (
+                current_turn if current_turn.startswith("operation-") else f"worker-{child.id}"
+            )
+            with approval_turn(child_turn):
+                if nested_delegation:
+                    # Product child agents cannot delegate. Keep internal recursive
+                    # orchestrator calls from deadlocking while the parent holds a slot.
                     await self._record_status(message_id, "running")
-                    if observer is None or not hasattr(agent, "run_stream"):
-                        response = await agent.run(
-                            child.id, child_task, verbose=False, **attachments
-                        )
-                    else:
-                        from contextlib import aclosing
+                    response = await agent.run(child.id, child_task, verbose=False, **attachments)
+                else:
+                    async with _delegate_capacity.slot():
+                        await self._record_status(message_id, "running")
+                        if observer is None or not hasattr(agent, "run_stream"):
+                            response = await agent.run(
+                                child.id, child_task, verbose=False, **attachments
+                            )
+                        else:
+                            from contextlib import aclosing
 
-                        from machina.memory.redaction import StreamingSecretRedactor
+                            from machina.memory.redaction import StreamingSecretRedactor
 
-                        def announce(kind: str, value: str = "") -> None:
-                            try:
-                                observer(child.id, kind, value)
-                            except Exception as error:
-                                record_failure("orchestrator.child_observer", error)
+                            def announce(kind: str, value: str = "") -> None:
+                                try:
+                                    observer(child.id, kind, value)
+                                except Exception as error:
+                                    record_failure("orchestrator.child_observer", error)
 
-                        announce("start", agent_name)
-                        observer_started = True
-                        redactor = StreamingSecretRedactor()
-                        response = None
-                        async with aclosing(
-                            agent.run_stream(child.id, child_task, verbose=False, **attachments)
-                        ) as events:
-                            async for event in events:
-                                if event.type == "text":
-                                    safe = redactor.feed(event.content or "")
-                                    if safe:
-                                        announce("text", safe)
-                                elif event.type == "tool_call":
-                                    announce("tool", event.tool_name)
-                                elif event.type == "done":
-                                    tail = redactor.flush()
-                                    if tail:
-                                        announce("text", tail)
-                                    response = event.response
-                        if response is None:
-                            raise RuntimeError("delegated stream ended without a result")
-                        announce("done", response.outcome)
+                            announce("start", agent_name)
+                            observer_started = True
+                            redactor = StreamingSecretRedactor()
+                            response = None
+                            async with aclosing(
+                                agent.run_stream(child.id, child_task, verbose=False, **attachments)
+                            ) as events:
+                                async for event in events:
+                                    if event.type == "text":
+                                        safe = redactor.feed(event.content or "")
+                                        if safe:
+                                            announce("text", safe)
+                                    elif event.type == "tool_call":
+                                        announce("tool", event.tool_name)
+                                    elif event.type == "done":
+                                        tail = redactor.flush()
+                                        if tail:
+                                            announce("text", tail)
+                                        response = event.response
+                            if response is None:
+                                raise RuntimeError("delegated stream ended without a result")
+                            announce("done", response.outcome)
+
             await cleanup_agent()
             agent_cleaned = True
             run_completed = True
@@ -819,6 +875,33 @@ class Orchestrator:
                 # returned result.
                 final_content = _redacted(final_content)
             await self._record_end(message_id, status=status, response=final_content, tokens=tokens)
+            if status == "waiting_approval":
+                # Paused: the worker cannot proceed without a decision. Blocker on the board.
+                pause_detail = "; ".join(
+                    _redacted(str(pause.get("reason") or pause.get("kind") or "approval"))[:120]
+                    for pause in pauses[:5]
+                )
+                await _record_team_event(
+                    child.id,
+                    agent_name,
+                    "blocker",
+                    "paused awaiting approval/decision"
+                    + (f": {pause_detail}" if pause_detail else ""),
+                )
+            else:
+                await _record_team_event(
+                    child.id,
+                    agent_name,
+                    "status",
+                    f"{status}: {_redacted(final_content)[:400]}",
+                )
+            if status == "complete" and expected_artifact_path is not None:
+                await _record_team_event(
+                    child.id,
+                    agent_name,
+                    "artifact",
+                    f"produced artifact: {_redacted(expected_artifact_path)[:400]}",
+                )
             if parent_session_id is not None:
                 await context_manager.add_chunk(
                     session_id=parent_session_id,
@@ -857,6 +940,9 @@ class Orchestrator:
                     await self._record_end(
                         message_id, status=status, response=detail, tokens=tokens
                     )
+                    await _record_team_event(
+                        child.id, agent_name, "status", f"{status}: {detail[:400]}"
+                    )
                 except DelegationAccountingError as accounting_error:
                     # R4-029: spend unknown — close the row with NULL tokens rather
                     # than strand it; the cancellation itself still propagates.
@@ -890,6 +976,12 @@ class Orchestrator:
             tokens = await self._settle_child_tokens(message_id, child.id, agent_name)
             await self._record_end(
                 message_id, status="error", response=f"{type(e).__name__}: {detail}", tokens=tokens
+            )
+            await _record_team_event(
+                child.id,
+                agent_name,
+                "status",
+                f"error: {type(e).__name__}: {detail[:400]}",
             )
             delete_child = True
             return DelegationResult(
@@ -1034,6 +1126,20 @@ class Orchestrator:
             await self._record_end(message_id, status=status, response=response, tokens=None)
         except Exception as record_error:
             record_failure("orchestrator.delegate.accounting_row", record_error)
+        try:
+            row = await db.fetchrow(
+                "SELECT child_session_id, to_agent FROM agent_messages WHERE id=$1", message_id
+            )
+        except Exception as read_error:
+            record_failure("orchestrator.team_mesh", read_error)
+            row = None
+        if row is not None and row["child_session_id"] is not None:
+            await _record_team_event(
+                row["child_session_id"],
+                row["to_agent"],
+                "status",
+                f"{status}: {response[:400]}",
+            )
 
     async def _parent_context(self, session_id: uuid.UUID) -> str:
         """Pass a bounded, readable summary of recent parent work to a child."""

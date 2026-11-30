@@ -529,26 +529,34 @@ async def test_f5_restart_reconciliation_appends_one_aborted(disposable_postgres
     from machina.core.session import session_manager
     from machina.db import connection as db_mod
 
+    # Borrow the disposable pool without orphaning the global handle: the
+    # fixture closes its pool at teardown, so restore the originals first.
+    global_pool = db_mod.db._pool
+    events_pool = turn_events_mod.db._pool
     db_mod.db._pool = disposable_postgres._pool
     turn_events_mod.db._pool = disposable_postgres._pool
-    session = await session_manager.create(title="Restart")
-    sid = str(session.id)
-    # a turn started but never terminated (as if process died mid-turn)
-    await turn_events.append(sid, "t", "turn.started", {"type": "turn.started"})
-    await turn_events.append(sid, "t", "text", {"type": "text", "content": "partial"})
+    try:
+        session = await session_manager.create(title="Restart")
+        sid = str(session.id)
+        # a turn started but never terminated (as if process died mid-turn)
+        await turn_events.append(sid, "t", "turn.started", {"type": "turn.started"})
+        await turn_events.append(sid, "t", "text", {"type": "text", "content": "partial"})
 
-    first = await turn_events.reconcile_interrupted_turns()
-    assert first == 1
-    events = await turn_events.read(sid)
-    done = [e for e in events if e["type"] == "done"]
-    assert len(done) == 1
-    assert done[0]["payload"]["status"] == "aborted"
+        first = await turn_events.reconcile_interrupted_turns()
+        assert first == 1
+        events = await turn_events.read(sid)
+        done = [e for e in events if e["type"] == "done"]
+        assert len(done) == 1
+        assert done[0]["payload"]["status"] == "aborted"
 
-    # idempotent: no second terminal
-    second = await turn_events.reconcile_interrupted_turns()
-    assert second == 0
-    events2 = await turn_events.read(sid)
-    assert len([e for e in events2 if e["type"] == "done"]) == 1
+        # idempotent: no second terminal
+        second = await turn_events.reconcile_interrupted_turns()
+        assert second == 0
+        events2 = await turn_events.read(sid)
+        assert len([e for e in events2 if e["type"] == "done"]) == 1
+    finally:
+        db_mod.db._pool = global_pool
+        turn_events_mod.db._pool = events_pool
 
 
 @pytest.mark.asyncio

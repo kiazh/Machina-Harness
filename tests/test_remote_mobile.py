@@ -602,3 +602,24 @@ async def test_f3_history_snapshot_cursor_atomic(api_env) -> None:
     _chunks2, cursor2 = await mobile_routes._history_snapshot(session.id, limit=50)
     assert cursor2 >= cursor
     assert cursor == 1
+
+
+async def test_loopback_notch_gets_a_separate_local_budget(monkeypatch) -> None:
+    monkeypatch.setenv("MACHINA_HTTP_RATE_LIMIT", "1")
+    monkeypatch.setenv("MACHINA_LOCAL_RATE_LIMIT", "3")
+
+    app = FastAPI()
+
+    @app.get("/probe")
+    async def probe() -> dict[str, bool]:
+        return {"ok": True}
+
+    app.add_middleware(RateLimitMiddleware)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+        base_url="http://test",
+    ) as client:
+        for _ in range(3):
+            assert (await client.get("/probe")).status_code == 200
+        assert (await client.get("/probe")).status_code == 429
