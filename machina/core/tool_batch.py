@@ -722,7 +722,7 @@ class ToolBatchExecutor:
         try:
             async with asyncio.timeout(_PREFLIGHT_TIMEOUT_SECONDS):
                 allowed = await self._preflight(run)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError(
                 f"tool '{run.tool_name}' preflight timed out after {_PREFLIGHT_TIMEOUT_SECONDS:g}s"
             ) from exc
