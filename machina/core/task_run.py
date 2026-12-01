@@ -26,6 +26,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from machina.core.delegation_gate import assignment_text
 from machina.core.repair_gate import has_verification_evidence, is_repair_task
 
 _REPAIR_NETWORK_BLOCKED: ContextVar[bool] = ContextVar(
@@ -450,10 +451,11 @@ class TaskRunPolicy:
         edit_nudge_turns: int = DEFAULT_EDIT_NUDGE_TURNS,
         force_edit_turns: int = DEFAULT_FORCE_EDIT_TURNS,
     ) -> None:
-        self.active = is_repair_task(user_message)
+        intent = assignment_text(user_message)
+        self.active = is_repair_task(intent)
         self.lean_tools = lean_tools_enabled()
-        self._prompt = user_message.casefold()
-        self.repo_wide_exploration = _wants_repo_wide_exploration(user_message)
+        self._prompt = intent.casefold()
+        self.repo_wide_exploration = _wants_repo_wide_exploration(intent)
         self.max_turns = configured_max_turns() if max_turns is None else max(0, max_turns)
         self.max_tool_calls = (
             configured_max_tool_calls() if max_tool_calls is None else max(0, max_tool_calls)
@@ -726,9 +728,8 @@ class ExplorationPolicy:
         *,
         max_listing_calls: int = DEFAULT_MAX_EXPLORATION_LISTINGS,
     ) -> None:
-        self.active = _wants_repo_wide_exploration(user_message) and not is_repair_task(
-            user_message
-        )
+        intent = assignment_text(user_message)
+        self.active = _wants_repo_wide_exploration(intent) and not is_repair_task(intent)
         self.max_listing_calls = max(1, max_listing_calls)
         self.listing_calls = 0
         self.delegated = False

@@ -20,6 +20,7 @@ __all__ = [
     "MAX_RESEARCH_CONTINUATIONS",
     "RESEARCH_STANDARD",
     "TOOL_CHOICE_RULE",
+    "assignment_text",
     "is_research_task",
     "research_contract",
     "research_continuation",
@@ -110,6 +111,14 @@ _WEB_CONTEXT = re.compile(
     r"\b(web|online|internet|website|websites|site|sites|page|pages|http|https|"
     r"booking|bookings)\b"
 )
+# An explicit desktop/browser action is not market research. The research
+# contract would otherwise tell a simple "open Chrome and read the page" worker
+# to use curl/web_search and keep collecting sources.
+_ACTION_TASK = re.compile(
+    r"\b(resident_desktop_run|resident_desktop_press|opencli|launch\s+chrome|"
+    r"open\s+chrome|click|type|keypress|key\s*combo|press)\b"
+)
+_ASSIGNMENT = re.compile(r"## Assignment\s*\n(.*?)(?=\n## |\Z)", re.DOTALL)
 
 _PARTIAL_MARKERS = (
     "first page",
@@ -187,14 +196,33 @@ def _normal(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
+def assignment_text(message: str) -> str:
+    """Return the worker assignment from a delegation prompt.
+
+    A delegated worker's prompt includes shared project context and the
+    research contract. Intent classification must use the assignment only:
+    context can contain "fix"/"bug" from an unrelated operator message, which
+    used to put a desktop worker into the lean repair loop.
+    """
+    text = message or ""
+    if not text.lstrip().startswith("# Delegation Prompt"):
+        return text
+    match = _ASSIGNMENT.search(text)
+    return match.group(1).strip() if match else text
+
+
 def is_research_task(task: str) -> bool:
     """True when the assignment is discovery, comparison, or market research.
 
     Local code work that happens to use "find" or "search" stays out: a file,
-    repository, test, or function is not a source list.
+    repository, test, or function is not a source list. Explicit desktop or
+    browser actions are also out; they are instructions to operate the UI, not
+    requests to collect a source-backed comparison.
     """
     text = _normal(task)
     if not text:
+        return False
+    if _ACTION_TASK.search(text) and not _RESEARCH_NOUNS.search(text):
         return False
     if _RESEARCH_NOUNS.search(text):
         return True
