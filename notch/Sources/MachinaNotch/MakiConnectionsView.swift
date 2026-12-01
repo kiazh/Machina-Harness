@@ -5,6 +5,8 @@ struct McpPreset: Identifiable {
     let name: String
     let endpoint: String
     let detail: String
+    let logo: String?
+    let symbol: String
 }
 
 enum McpPresets {
@@ -13,49 +15,65 @@ enum McpPresets {
             id: "github",
             name: "GitHub",
             endpoint: "https://api.githubcopilot.com/mcp/",
-            detail: "Repos, issues, pull requests, code search, and Actions."
+            detail: "Repos, issues, pull requests, code search.",
+            logo: "github",
+            symbol: "chevron.left.forwardslash.chevron.right"
         ),
         McpPreset(
             id: "notion",
             name: "Notion",
             endpoint: "https://mcp.notion.com/mcp",
-            detail: "Search, read, and edit pages and databases."
+            detail: "Search, read, and edit pages and databases.",
+            logo: "notion",
+            symbol: "doc.text"
         ),
         McpPreset(
             id: "linear",
             name: "Linear",
             endpoint: "https://mcp.linear.app/mcp",
-            detail: "Issues, projects, cycles, and team planning."
+            detail: "Issues, projects, cycles, and planning.",
+            logo: "linear",
+            symbol: "square.stack.3d.up"
         ),
         McpPreset(
             id: "sentry",
             name: "Sentry",
             endpoint: "https://mcp.sentry.dev/mcp",
-            detail: "Errors, issues, and release context."
+            detail: "Errors, issues, and release context.",
+            logo: "sentry",
+            symbol: "exclamationmark.triangle"
         ),
         McpPreset(
             id: "stripe",
             name: "Stripe",
             endpoint: "https://mcp.stripe.com",
-            detail: "Customers, payments, invoices, and subscriptions."
+            detail: "Customers, payments, invoices, billing.",
+            logo: "stripe",
+            symbol: "creditcard"
         ),
         McpPreset(
             id: "supabase",
             name: "Supabase",
             endpoint: "https://mcp.supabase.com/mcp",
-            detail: "Projects, tables, SQL, auth, and storage."
+            detail: "Projects, tables, SQL, auth, storage.",
+            logo: "supabase",
+            symbol: "cylinder.split.1x2"
         ),
         McpPreset(
             id: "context7",
             name: "Context7",
             endpoint: "https://mcp.context7.com/mcp",
-            detail: "Current library documentation for coding work."
+            detail: "Current library documentation for code.",
+            logo: nil,
+            symbol: "book.closed"
         ),
         McpPreset(
             id: "neon",
             name: "Neon",
             endpoint: "https://mcp.neon.tech/mcp",
-            detail: "Neon Postgres projects and databases."
+            detail: "Neon Postgres projects and databases.",
+            logo: "neon",
+            symbol: "cylinder"
         ),
     ]
 }
@@ -63,6 +81,11 @@ enum McpPresets {
 struct MakiConnectionsView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
 
     private var configuredIDs: Set<String> { Set(model.mcpServers.map(\.id)) }
     private var available: [McpPreset] { McpPresets.all.filter { !configuredIDs.contains($0.id) } }
@@ -72,25 +95,27 @@ struct MakiConnectionsView: View {
             MakiBackButton(action: actions.back)
             MakiPageTitle(
                 title: "Connections",
-                detail: "MCP servers available to Maki and the harness."
+                detail: "Apps and MCP servers available to Maki."
             )
 
-            if model.mcpServers.isEmpty {
-                MakiEmpty.line("No MCP server is configured yet.")
-            } else {
-                MakiSectionLabel(text: "Configured", trailing: "\(model.mcpServers.count)")
-                ForEach(Array(model.mcpServers.enumerated()), id: \.element.id) { index, server in
-                    serverRow(server, index: index)
+            if !model.mcpServers.isEmpty {
+                MakiSectionLabel(text: "Connected", trailing: "\(model.mcpServers.count)")
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(Array(model.mcpServers.enumerated()), id: \.element.id) { index, server in
+                        serverCard(server, index: index)
+                    }
                 }
             }
 
             MakiDivider()
-            MakiSectionLabel(text: "Add a server", trailing: "\(available.count)")
+            MakiSectionLabel(text: "Add", trailing: "\(available.count)")
             if available.isEmpty {
                 MakiEmpty.line("Every built-in connection is already configured.")
             } else {
-                ForEach(Array(available.enumerated()), id: \.element.id) { index, preset in
-                    presetRow(preset, index: index)
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(Array(available.enumerated()), id: \.element.id) { index, preset in
+                        presetCard(preset, index: index)
+                    }
                 }
             }
 
@@ -101,7 +126,7 @@ struct MakiConnectionsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }
-            Text("Connections use OAuth or the server's own credentials. Machina never stores a token in this menu; a server that needs authorization opens its sign-in flow.")
+            Text("Connect opens the server's own OAuth or credential flow. Machina never stores a token in this menu.")
                 .font(.system(size: 11))
                 .foregroundStyle(MakiPalette.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -110,87 +135,155 @@ struct MakiConnectionsView: View {
         .onAppear { model.loadMcpServers() }
     }
 
-    private func serverRow(_ server: McpServer, index: Int) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(server.label)
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(11)
+            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(MakiPalette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(MakiPalette.line, lineWidth: 1)
+            )
+    }
+
+    private func cardHeader(
+        name: String,
+        logo: String?,
+        symbol: String,
+        badge: String? = nil,
+        warn: Bool = false
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            MakiMcpLogo(slug: logo, symbol: symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(MakiPalette.text)
+                    .lineLimit(1)
+                if let badge {
+                    MakiBadge(text: badge, warn: warn)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func serverCard(_ server: McpServer, index: Int) -> some View {
+        card {
+            VStack(alignment: .leading, spacing: 7) {
+                cardHeader(
+                    name: server.label,
+                    logo: server.id,
+                    symbol: "plug",
+                    badge: server.isConnected ? "Connected" : server.state.replacingOccurrences(of: "_", with: " ")
+                )
                 Text(server.endpoint.isEmpty ? server.command : server.endpoint)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(MakiPalette.dim)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(.middle)
                 if let error = server.error, !error.isEmpty {
                     Text(error)
-                        .font(.system(size: 11))
+                        .font(.system(size: 10))
                         .foregroundStyle(MakiPalette.muted)
                         .lineLimit(2)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            MakiBadge(text: server.state.replacingOccurrences(of: "_", with: " "))
-            if server.isConnected {
-                Button("Disconnect") {
-                    model.askConfirmation(
-                        title: "Disconnect \(server.label)?",
-                        message: "The server stays configured; its tools become unavailable until you reconnect.",
-                        confirmLabel: "Disconnect"
-                    ) {
-                        model.disconnectMcp(server)
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    if server.isConnected {
+                        Button("Disconnect") {
+                            model.askConfirmation(
+                                title: "Disconnect \(server.label)?",
+                                message: "The server stays configured; its tools become unavailable until you reconnect.",
+                                confirmLabel: "Disconnect"
+                            ) { model.disconnectMcp(server) }
+                        }
+                        .buttonStyle(MakiButtonStyle(kind: .flat))
+                    } else {
+                        Button("Connect") {
+                            model.askConfirmation(
+                                title: "Connect \(server.label)?",
+                                message: "This opens the server's exact connection flow, including OAuth if it asks for an account.",
+                                confirmLabel: "Connect"
+                            ) { model.connectMcp(server) }
+                        }
+                        .buttonStyle(MakiButtonStyle(kind: .primary))
                     }
-                }
-                .buttonStyle(MakiButtonStyle(kind: .flat))
-            } else {
-                Button("Connect") {
-                    model.askConfirmation(
-                        title: "Connect \(server.label)?",
-                        message: "This opens the server's exact connection flow, including OAuth if it asks for an account.",
-                        confirmLabel: "Connect"
-                    ) {
-                        model.connectMcp(server)
+                    Spacer(minLength: 0)
+                    Menu {
+                        Button("Remove", role: .destructive) {
+                            model.askConfirmation(
+                                title: "Remove \(server.label)?",
+                                message: "This removes the server from this installation. It does not change the remote account.",
+                                confirmLabel: "Remove"
+                            ) { model.removeMcp(server) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MakiPalette.muted)
                     }
-                }
-                .buttonStyle(MakiButtonStyle(kind: .primary))
-            }
-            Button("Remove") {
-                model.askConfirmation(
-                    title: "Remove \(server.label)?",
-                    message: "This removes the server from this installation. It does not change the remote account.",
-                    confirmLabel: "Remove"
-                ) {
-                    model.removeMcp(server)
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
             }
-            .buttonStyle(MakiButtonStyle(kind: .danger))
         }
-        .padding(.vertical, 9)
         .disabled(model.mcpBusy)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
-    private func presetRow(_ preset: McpPreset, index: Int) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(preset.name)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(MakiPalette.text)
+    private func presetCard(_ preset: McpPreset, index: Int) -> some View {
+        card {
+            VStack(alignment: .leading, spacing: 7) {
+                cardHeader(name: preset.name, logo: preset.logo, symbol: preset.symbol)
                 Text(preset.detail)
                     .font(.system(size: 11))
                     .foregroundStyle(MakiPalette.muted)
-                    .lineLimit(2)
-                Text(preset.endpoint)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MakiPalette.dim)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Add") { model.addMcpPreset(preset) }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .disabled(model.mcpBusy)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Add") { model.addMcpPreset(preset) }
-                .buttonStyle(MakiButtonStyle(kind: .flat))
-                .disabled(model.mcpBusy)
         }
-        .padding(.vertical, 9)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
+    }
+}
+
+private struct MakiMcpLogo: View {
+    let slug: String?
+    let symbol: String
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(hex: 0x1A1A1A))
+            if let slug, let url = URL(string: "https://cdn.simpleicons.org/\(slug)/white") {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFit().padding(5)
+                    } else {
+                        fallback
+                    }
+                }
+            } else {
+                fallback
+            }
+        }
+        .frame(width: 30, height: 30)
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(MakiPalette.line, lineWidth: 1)
+        )
+    }
+
+    private var fallback: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(MakiPalette.muted)
     }
 }
