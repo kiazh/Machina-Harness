@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from machina.core.openspec import capabilities, compare_delta, validate_spec
+from machina.db.connection import db
 from machina.memory.redaction import redact_secrets
 from machina.plan import core, store
 from machina.tools import file as file_tools
+from machina.workspace.snapshots import record_before_write
 
 MAX_PROPOSAL = 20_000
 MAX_DESIGN = 20_000
@@ -50,8 +52,6 @@ def _write(path: Path, text: str) -> None:
     resolved = file_tools.resolve_path(_relative(path), probe=False)
     file_tools._secure_mkdir_parents(resolved, inside_base=True)
     try:
-        from machina.workspace.snapshots import record_before_write
-
         record_before_write(resolved)
     except Exception:
         pass
@@ -157,8 +157,6 @@ async def write_change(
         "indexed": False,
     }
     try:
-        from machina.db.connection import db
-
         if db.connected:
             await _index_change_async(change_id, created_by=created_by)
             result["indexed"] = True
@@ -186,8 +184,6 @@ async def _index_change_async(change_id: str, *, created_by: str = "") -> dict[s
 
 
 async def sync_workspace(*, created_by: str = "") -> list[dict[str, Any]]:
-    from machina.db.connection import db
-
     if not db.connected:
         return []
     root = workspace() / "openspec" / "changes"
@@ -262,8 +258,6 @@ async def start_task(task_id: str) -> dict[str, Any]:
 
 
 async def _task_change_id(task_id: str) -> str:
-    from machina.db.connection import db
-
     row = await db.fetchrow(
         "SELECT c.change_id FROM plan_tasks t JOIN plan_changes c ON c.id=t.change_id "
         "WHERE t.id=$1",

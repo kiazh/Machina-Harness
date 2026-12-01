@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-from machina.core.exceptions import ToolError
 from machina.plan import service
 from machina.tools.base import registry
 
@@ -89,6 +88,8 @@ async def plan_write(
     tasks: list[object] | None = None,
     skip_specs: bool = False,
 ) -> str:
+    from machina.core.exceptions import ToolError
+
     try:
         result = await service.write_change(
             change_id,
