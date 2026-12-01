@@ -54,9 +54,10 @@ npx hyperframes snapshot --at 2.5,7,11,15,19,23,26,30,34,40,45,50,55
 | 38–48 s | Durable state | Session → context projection → model/tools/approval → PostgreSQL; memory/RSI and delegation/ledger. “PostgreSQL owns the work. The model sees a bounded projection.” |
 | 48–60 s | End card | Machina, self-hosted, install command, repo URL. |
 
-The vertical is the same story at 42 s with the full TUI scaled to fit the
-phone frame, larger captions, and the same real evidence. It is not a cropped
-version of the landscape film.
+The vertical is the same story at 42 s with legible TUI close-ups (tabs/
+session, a few editor lines, status), a typographic card for the real key map,
+larger captions, and the same real evidence. It is not a cropped version of
+the landscape film.
 
 ## Real evidence
 
@@ -78,13 +79,15 @@ version of the landscape film.
 | File | Bytes | Probe |
 | --- | ---: | --- |
 | `docs/assets/readme/machina-trailer.mp4` | 4,803,803 | H.264/AAC, 1920×1080, 30 fps, 60.000 s, 1800 frames, yuv420p |
-| `docs/assets/readme/machina-vertical.mp4` | 3,845,232 | H.264/AAC, 1080×1920, 30 fps, 42.000 s, 1260 frames, yuv420p |
+| `docs/assets/readme/machina-vertical.mp4` | 3,536,262 | H.264/AAC, 1080×1920, 30 fps, 42.000 s, 1260 frames, yuv420p |
 | `docs/assets/readme/trailer-poster.png` | 362,734 | 1200×720 |
 | `docs/assets/readme/trailer.gif` | 3,457,871 | 1200×900, 30 fps, 7.000 s, 210 frames |
 
 ## Assets and fonts
 
-- `assets/tui-*.png` — cropped real TUI stills.
+- `assets/tui-*.png` — cropped real TUI stills. The vertical uses
+  `tui-vertical-tabs.png`, `tui-vertical-code.png`, and
+  `tui-vertical-status.png` for the legible close-ups.
 - `assets/awake-now.png`, `assets/awake-compact.png` — awake/live Maki.
 - `assets/maki-talk-conversation.png`, `maki-work-crop.png` — real notch
   captures used in the agent surface (conversation crop excludes the header

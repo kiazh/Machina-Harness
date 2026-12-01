@@ -28,32 +28,60 @@
         <div id="v-pre-rule" style="position:absolute;left:72px;top:1450px;width:936px;height:1px;background:#2a2a2a;transform-origin:0 50%;transform:scaleX(0)"></div>
       </section>
 
-      <!-- 4–15 s TUI -->
+      <!-- 4–15 s TUI close-ups + typographic key map -->
       <section class="clip scene" data-start="4" data-duration="11" data-track-index="0">
         <div id="v-tui-k" class="v-kicker" style="position:absolute;left:72px;top:100px;opacity:0">01 / terminal workbench</div>
 
         <div id="v-tui-c1" style="position:absolute;left:72px;top:220px;width:936px;opacity:0">
           <div class="v-caption">Terminal<br />workbench.</div>
-          <div class="v-sub">Editor, tabs, chat, session.</div>
+          <div class="v-sub">Tabs. Session. Chat.</div>
         </div>
-        <div id="v-tui-full" class="v-frame" style="position:absolute;left:72px;top:600px;width:936px;height:562px;opacity:0">
-          <img src="assets/tui-main.png" style="object-fit:contain" alt="Full real Machina TUI at 1600 by 960" />
+        <div id="v-tui-tabs" class="v-frame" style="position:absolute;left:72px;top:650px;width:936px;height:94px;opacity:0">
+          <img src="assets/tui-vertical-tabs.png" style="object-fit:contain" alt="Real Machina TUI tabs and session line" />
         </div>
-        <div id="v-tui-meta" class="v-kicker" style="position:absolute;left:72px;top:1200px;font-size:15px;color:#7a7a76;opacity:0">REAL TUI · FULL 1600 × 960 · 226 COLUMNS</div>
+        <div id="v-tui-task" class="v-frame" style="position:absolute;left:72px;top:770px;width:936px;height:220px;background:#0a0a0a;padding:24px 30px;opacity:0">
+          <div class="mono" style="font-size:14px;letter-spacing:.14em;color:#8a8a86">SESSION PROMPT</div>
+          <div style="margin-top:12px;font-size:30px;line-height:1.35;letter-spacing:-.01em;color:#f4f3ef">Describe a task. Machina can read, edit, and run commands in this workspace.</div>
+        </div>
+        <div id="v-tui-meta1" class="mono" style="position:absolute;left:72px;top:1030px;font-size:14px;letter-spacing:.12em;color:#7a7a76;opacity:0">REAL TUI · TABS + SESSION</div>
 
         <div id="v-tui-c2" style="position:absolute;left:72px;top:220px;width:936px;opacity:0">
           <div class="v-caption">Editor. LSP.<br />Problems. Sessions.</div>
-          <div class="v-sub">One terminal, one turn engine.</div>
+          <div class="v-sub">A few real lines from the editor.</div>
         </div>
+        <div id="v-tui-code" class="v-frame" style="position:absolute;left:72px;top:620px;width:936px;height:468px;opacity:0">
+          <img src="assets/tui-vertical-code.png" style="object-fit:contain" alt="Real Machina TUI editor code lines" />
+        </div>
+        <div id="v-tui-status" class="v-frame" style="position:absolute;left:72px;top:1110px;width:936px;height:91px;opacity:0">
+          <img src="assets/tui-vertical-status.png" style="object-fit:contain" alt="Real Machina TUI status strip" />
+        </div>
+        <div id="v-tui-meta2" class="mono" style="position:absolute;left:72px;top:1235px;font-size:14px;letter-spacing:.12em;color:#7a7a76;opacity:0">REAL TUI · EDITOR · STATUS</div>
 
         <div id="v-tui-c3" style="position:absolute;left:72px;top:220px;width:936px;opacity:0">
           <div class="v-caption">One engine.</div>
-          <div class="v-sub">Activity · Chat · Changes · Keys</div>
+          <div class="v-sub">The real key map.</div>
         </div>
-        <div id="v-tui-short-meta" class="v-kicker" style="position:absolute;left:72px;top:570px;font-size:16px;color:#8a8a86;opacity:0">29 SHORTCUTS · ALT+←/→ · CTRL+P</div>
-        <div id="v-tui-short" class="v-frame" style="position:absolute;left:72px;top:650px;width:936px;height:349px;opacity:0">
-          <img src="assets/tui-shortcuts-left.png" alt="Real Machina keyboard shortcut overlay" />
+        <div id="v-short-card" class="v-frame" style="position:absolute;left:72px;top:600px;width:936px;height:620px;background:#0a0a0a;padding:26px 32px;opacity:0">
+          <div class="mono" style="font-size:14px;letter-spacing:.16em;color:#8a8a86">KEYBOARD · REAL KEY MAP</div>
+          <div style="margin-top:18px">
+            <div style="display:grid;grid-template-columns:280px 1fr;padding:20px 0;border-bottom:1px solid #202020;align-items:baseline">
+              <span class="mono" style="font-size:32px;color:#f4f3ef">Alt+←/→</span><span style="font-size:28px;color:#dcdad4">Activity · Chat · Changes</span>
+            </div>
+            <div style="display:grid;grid-template-columns:280px 1fr;padding:20px 0;border-bottom:1px solid #202020;align-items:baseline">
+              <span class="mono" style="font-size:32px;color:#f4f3ef">Ctrl+P</span><span style="font-size:28px;color:#dcdad4">Quick open</span>
+            </div>
+            <div style="display:grid;grid-template-columns:280px 1fr;padding:20px 0;border-bottom:1px solid #202020;align-items:baseline">
+              <span class="mono" style="font-size:32px;color:#f4f3ef">Alt+E</span><span style="font-size:28px;color:#dcdad4">Files</span>
+            </div>
+            <div style="display:grid;grid-template-columns:280px 1fr;padding:20px 0;border-bottom:1px solid #202020;align-items:baseline">
+              <span class="mono" style="font-size:32px;color:#f4f3ef">Esc×2</span><span style="font-size:28px;color:#dcdad4">Stop reply</span>
+            </div>
+            <div style="display:grid;grid-template-columns:280px 1fr;padding:20px 0;border-bottom:1px solid #202020;align-items:baseline">
+              <span class="mono" style="font-size:32px;color:#f4f3ef">Ctrl+L</span><span style="font-size:28px;color:#dcdad4">Clear chat</span>
+            </div>
+          </div>
         </div>
+        <div id="v-tui-meta3" class="mono" style="position:absolute;left:72px;top:1250px;font-size:14px;letter-spacing:.12em;color:#7a7a76;opacity:0">29 SHORTCUTS · REAL KEYBINDINGS</div>
       </section>
 
       <!-- 15–22 s agent surface -->
@@ -176,17 +204,23 @@
       tl.fromTo("#v-pre-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.8, ease: "power2.out" }, 2.2);
 
       fade("#v-tui-k", 4.1, 0.4);
-      fade("#v-tui-full", 4.1, 0.5);
-      fade("#v-tui-meta", 4.2, 0.4);
+      fade("#v-tui-tabs", 4.1, 0.5);
       fade("#v-tui-c1", 4.2, 0.5);
-      tl.to("#v-tui-c1", { opacity: 0, duration: 0.25, ease: "power2.in" }, 8.95);
-      fade("#v-tui-c2", 9.2, 0.5);
-      tl.to("#v-tui-c2", { opacity: 0, duration: 0.25, ease: "power2.in" }, 11.05);
-      tl.to("#v-tui-full", { opacity: 0, duration: 0.3, ease: "power2.in" }, 11.3);
-      fade("#v-tui-c3", 11.35, 0.5);
-      fade("#v-tui-short-meta", 11.4, 0.4);
-      fade("#v-tui-short", 11.35, 0.5);
-      tl.to("#v-tui-c3", { opacity: 0, duration: 0.25, ease: "power2.in" }, 14.5);
+      fade("#v-tui-task", 4.25, 0.5);
+      fade("#v-tui-meta1", 4.3, 0.4);
+      tl.to("#v-tui-c1", { opacity: 0, duration: 0.2, ease: "power2.in" }, 7.1);
+      tl.to(["#v-tui-tabs", "#v-tui-task", "#v-tui-meta1"], { opacity: 0, duration: 0.2, ease: "power2.in" }, 7.1);
+      fade("#v-tui-c2", 7.45, 0.5);
+      fade("#v-tui-code", 7.35, 0.5);
+      fade("#v-tui-status", 7.45, 0.5);
+      fade("#v-tui-meta2", 7.45, 0.4);
+      tl.to("#v-tui-c2", { opacity: 0, duration: 0.2, ease: "power2.in" }, 11.05);
+      tl.to(["#v-tui-code", "#v-tui-status", "#v-tui-meta2"], { opacity: 0, duration: 0.2, ease: "power2.in" }, 11.1);
+      fade("#v-tui-c3", 11.4, 0.5);
+      fade("#v-short-card", 11.35, 0.5);
+      fade("#v-tui-meta3", 11.45, 0.4);
+      tl.to("#v-tui-c3", { opacity: 0, duration: 0.25, ease: "power2.in" }, 14.55);
+      tl.to(["#v-short-card", "#v-tui-meta3"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 14.7);
 
       fade("#v-agent-k", 15.1, 0.4);
       fade("#v-agent-panel", 15.1, 0.55);
