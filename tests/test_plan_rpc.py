@@ -89,3 +89,11 @@ def test_plan_write_binds_the_change_target_and_payload():
     assert request["operation"] == "file.write"
     assert request["targets"] == ["openspec/changes/plan-work-graph"]
     assert "Plan work graph" in request["content"]
+
+
+def test_spec_planner_can_load_its_planning_tools():
+    from machina.core.agent_def import BUILTIN_AGENTS
+
+    tools = set(BUILTIN_AGENTS["spec-planner"].tools)
+    assert {"plan_write", "openspec_inspect", "tool_load"} <= tools
+    assert "write_file" not in tools

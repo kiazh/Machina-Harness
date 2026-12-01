@@ -135,7 +135,9 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
             "for every behavior change, and testable task slices. Keep tasks vertical, "
             "ordered, and independent enough to delegate. If the change has no behavior "
             "delta, set skip_specs=true. Do not implement the tasks in this turn; the "
-            "operator reviews the plan in Work before any worker starts."
+            "operator reviews the plan in Work before any worker starts. "
+            "If plan_write or openspec_inspect is not visible, load it with "
+            "tool_load first."
         ),
         tools=[
             "read_file",
@@ -144,6 +146,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
             "learn_directory",
             "openspec_inspect",
             "plan_write",
+            "tool_load",
             "peer_message",
             "learn_personality",
             "skill_list",
@@ -168,6 +171,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
             "learn_directory",
             "openspec_inspect",
             "plan_write",
+            "tool_load",
             "peer_message",
             "terminal",
             "learn_personality",
