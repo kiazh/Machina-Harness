@@ -274,7 +274,7 @@ struct MakiConnectionsView: View {
                     badge: server.badge
                 )
                 if let error = server.error, !error.isEmpty {
-                    Text(error)
+                    Text(error.replacingOccurrences(of: "; authorize via /mcp", with: ""))
                         .font(.system(size: 10))
                         .foregroundStyle(MakiPalette.muted)
                         .lineLimit(2)
