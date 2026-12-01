@@ -75,6 +75,54 @@ enum McpPresets {
             logoURL: "https://www.google.com/s2/favicons?domain=neon.tech&sz=64",
             symbol: "cylinder"
         ),
+        McpPreset(
+            id: "atlassian",
+            name: "Atlassian",
+            endpoint: "https://mcp.atlassian.com/v2/mcp",
+            detail: "Jira, Confluence, Bitbucket, Loom.",
+            logoURL: "https://www.google.com/s2/favicons?domain=atlassian.com&sz=64",
+            symbol: "list.bullet.rectangle"
+        ),
+        McpPreset(
+            id: "asana",
+            name: "Asana",
+            endpoint: "https://mcp.asana.com/v2/mcp",
+            detail: "Projects, tasks, owners, and due dates.",
+            logoURL: "https://www.google.com/s2/favicons?domain=asana.com&sz=64",
+            symbol: "checkmark.circle"
+        ),
+        McpPreset(
+            id: "airtable",
+            name: "Airtable",
+            endpoint: "https://mcp.airtable.com/mcp",
+            detail: "Bases, records, views, and schemas.",
+            logoURL: "https://www.google.com/s2/favicons?domain=airtable.com&sz=64",
+            symbol: "tablecells"
+        ),
+        McpPreset(
+            id: "figma",
+            name: "Figma",
+            endpoint: "https://mcp.figma.com/mcp",
+            detail: "Design context, components, and canvas.",
+            logoURL: "https://www.google.com/s2/favicons?domain=figma.com&sz=64",
+            symbol: "paintbrush"
+        ),
+        McpPreset(
+            id: "canva",
+            name: "Canva",
+            endpoint: "https://mcp.canva.com/mcp",
+            detail: "Designs, assets, exports, and comments.",
+            logoURL: "https://www.google.com/s2/favicons?domain=canva.com&sz=64",
+            symbol: "paintpalette"
+        ),
+        McpPreset(
+            id: "railway",
+            name: "Railway",
+            endpoint: "https://mcp.railway.com",
+            detail: "Projects, deploys, environments, variables.",
+            logoURL: "https://www.google.com/s2/favicons?domain=railway.com&sz=64",
+            symbol: "train.side.front.car"
+        ),
     ]
 }
 
@@ -165,11 +213,6 @@ struct MakiConnectionsView: View {
                     symbol: "plug",
                     badge: server.isConnected ? "Connected" : server.state.replacingOccurrences(of: "_", with: " ")
                 )
-                Text(server.endpoint.isEmpty ? server.command : server.endpoint)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MakiPalette.dim)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
                 if let error = server.error, !error.isEmpty {
                     Text(error)
                         .font(.system(size: 10))
@@ -215,7 +258,7 @@ struct MakiConnectionsView: View {
                     .fixedSize()
                 }
         }
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
         .disabled(model.mcpBusy)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
@@ -233,7 +276,7 @@ struct MakiConnectionsView: View {
                     .buttonStyle(MakiButtonStyle(kind: .flat))
                     .disabled(model.mcpBusy)
         }
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
