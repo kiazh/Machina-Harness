@@ -30,7 +30,15 @@ def _jsonable(value: Any) -> Any:
 
 
 def _row(row: Any) -> dict[str, Any]:
-    return {key: _jsonable(row[key]) for key in row.keys()}
+    result = {key: _jsonable(row[key]) for key in row.keys()}
+    acceptance = result.get("acceptance")
+    if isinstance(acceptance, str):
+        try:
+            parsed = json.loads(acceptance)
+        except (TypeError, ValueError):
+            parsed = []
+        result["acceptance"] = parsed if isinstance(parsed, list) else []
+    return result
 
 
 async def ensure_change(
@@ -181,6 +189,19 @@ async def list_tasks(change_uuid: str | uuid.UUID) -> list[dict[str, Any]]:
     return [_row(row) for row in rows]
 
 
+async def reopen(change_uuid: str | uuid.UUID) -> dict[str, Any] | None:
+    row = await db.fetchrow(
+        """
+        UPDATE plan_changes
+        SET status = 'draft', approved_at = NULL, updated_at = now()
+        WHERE id = $1 AND status IN ('approved', 'active', 'done')
+        RETURNING *
+        """,
+        uuid.UUID(str(change_uuid)),
+    )
+    return _row(row) if row else None
+
+
 async def approve(change_uuid: str | uuid.UUID) -> dict[str, Any] | None:
     row = await db.fetchrow(
         """
@@ -213,6 +234,11 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
             raise ValueError("approve the plan before starting a task")
         if task["status"] in ("done", "cancelled"):
             raise ValueError("this task is already closed")
+        paused = await conn.fetchval(
+            "SELECT paused FROM resident_profile WHERE profile_key = 'default'"
+        )
+        if paused:
+            raise ValueError("resume Maki before starting a plan task")
         if task["goal_id"] is not None:
             goal = await conn.fetchrow(
                 "SELECT id::text AS id, status FROM resident_goals WHERE id = $1",
@@ -221,6 +247,13 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
             return _row(goal) if goal else {"id": str(task["goal_id"]), "status": "missing"}
 
         acceptance = task["acceptance"] or []
+        if isinstance(acceptance, str):
+            try:
+                acceptance = json.loads(acceptance)
+            except (TypeError, ValueError):
+                acceptance = []
+        if not isinstance(acceptance, list):
+            acceptance = []
         detail = (
             f"OpenSpec change: `{task['change_key']}`\n"
             f"Task: {task['title']}\n"

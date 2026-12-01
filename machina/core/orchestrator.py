@@ -976,6 +976,30 @@ class Orchestrator:
                 # returned result.
                 final_content = _redacted(final_content)
             await self._record_end(message_id, status=status, response=final_content, tokens=tokens)
+            # A planned task may have been executed by this child. Move it to
+            # review/blocked as soon as the durable child row exists; this is
+            # independent of the Talk reporter and works for both coordinator
+            # delegations and resident commitments.
+            try:
+                await db.execute(
+                    """
+                    WITH updated AS (
+                        UPDATE plan_tasks t
+                        SET status = CASE WHEN $2 = 'complete' THEN 'review' ELSE 'blocked' END,
+                            updated_at = now()
+                        FROM resident_goals g
+                        WHERE t.goal_id = g.id
+                          AND g.heartbeat_worker_id = $1
+                          AND t.status = 'running'
+                        RETURNING 1
+                    )
+                    SELECT count(*) FROM updated
+                    """,
+                    child.id,
+                    status,
+                )
+            except Exception as error:
+                record_failure("orchestrator.plan_task_completion", error)
             # A resident worker's result must reach Talk after the coordinator
             # already replied. Schedule (never await) a bounded report; the
             # durable row above is the fallback when no reporter is live.

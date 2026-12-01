@@ -21,6 +21,8 @@ from machina.workspace.snapshots import record_before_write
 MAX_PROPOSAL = 20_000
 MAX_DESIGN = 20_000
 MAX_SPEC = 20_000
+MAX_DETAIL_TEXT = 4_000
+MAX_DETAIL_SPECS = 6
 
 
 def workspace() -> Path:
@@ -125,6 +127,16 @@ async def write_change(
     change_dir = _change_dir(change_id)
     if (workspace() / "openspec" / "changes" / "archive" / change_id).exists():
         raise ValueError("an archived change already uses this id")
+    if store.db.connected:
+        existing = await store.get_change(str(workspace()), change_id)
+        if existing:
+            if existing["status"] == "archived":
+                raise ValueError("an archived change cannot be edited")
+            if existing["status"] in ("approved", "active", "done"):
+                tasks = await store.list_tasks(existing["id"])
+                if any(task["status"] == "running" for task in tasks):
+                    raise ValueError("stop the running plan task before editing this change")
+                await store.reopen(existing["id"])
     body = proposal
     if not any(line.startswith("# ") for line in body.splitlines()):
         body = f"# {title}\n\n{body}"
@@ -225,9 +237,24 @@ async def detail(change_id: str) -> dict[str, Any]:
         raise ValueError("plan change not found")
     change_dir = _change_dir(change_id)
     proposal = redact_secrets(_read_optional(change_dir / "proposal.md")).text
+    design = redact_secrets(_read_optional(change_dir / "design.md")).text
+    specs = []
+    specs_root = change_dir / "specs"
+    if specs_root.exists():
+        for capability in capabilities(specs_root)[0][:MAX_DETAIL_SPECS]:
+            text = _read_optional(specs_root / capability / "spec.md")
+            if text:
+                specs.append(
+                    {
+                        "capability": capability,
+                        "text": redact_secrets(text).text[:MAX_DETAIL_TEXT],
+                    }
+                )
     tasks = await store.list_tasks(row["id"])
     row = dict(row)
     row["proposal"] = proposal[:8_000]
+    row["design"] = design[:MAX_DETAIL_TEXT]
+    row["specs"] = specs
     row["tasks"] = tasks
     return row
 

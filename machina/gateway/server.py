@@ -61,7 +61,6 @@ from machina.gateway.serializers import history_from_chunks, session_to_dict
 from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrument, warm
 from machina.observability.tracing import span
-from machina.plan import store as plan_store
 
 __all__ = [
     "Gateway",
@@ -471,11 +470,6 @@ class Gateway:
         if not self.db_ready or not completions:
             return
         try:
-            for completion in completions:
-                try:
-                    await plan_store.worker_finished(completion.child_session_id, completion.status)
-                except Exception as error:
-                    logger.warning("plan task worker update failed: %s", error)
             if not await is_coordinator(parent_session_id):
                 return
             if await session_manager.get_fresh(parent_session_id) is None:

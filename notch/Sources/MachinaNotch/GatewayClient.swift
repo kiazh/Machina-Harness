@@ -397,10 +397,19 @@ struct PlanChange: Decodable, Identifiable {
     let updated_at: String?
     let approved_at: String?
     var proposal: String? = nil
+    var design: String? = nil
+    var specs: [PlanSpec]? = nil
     var tasks: [PlanTask]? = nil
 
     var progress: String { "\(done_count)/\(task_count)" }
     var isDraft: Bool { status == "draft" }
+}
+
+struct PlanSpec: Decodable, Identifiable {
+    let capability: String
+    let text: String
+
+    var id: String { capability }
 }
 
 struct PlanTask: Decodable, Identifiable {
@@ -410,6 +419,7 @@ struct PlanTask: Decodable, Identifiable {
     let status: String
     let position: Int?
     let goal_id: String?
+    let goal_status: String?
     let worker_status: String?
     let worker_response: String?
     let worker_session_id: String?

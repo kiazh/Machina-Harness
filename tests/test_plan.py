@@ -59,6 +59,8 @@ def test_task_keys_are_stable_and_titles_must_be_unique():
     assert "  - Acceptance: Restart" in rendered
     parsed = core.parse_tasks(rendered)
     assert [item["title"] for item in parsed] == ["Add restart coverage", "Run the focused tests"]
+    assert parsed[0]["detail"] == "Restore the draft."
+    assert parsed[0]["acceptance"] == ["Restart"]
     checked, changed = core.check_task(rendered, "Add restart coverage")
     assert changed and "- [x] Add restart coverage" in checked
     assert "- [ ] Run the focused tests" in checked
@@ -204,6 +206,15 @@ async def test_plan_store_links_a_goal_and_closes_the_change(
         await store.start_task(task["id"])
 
     await store.approve(change["id"])
+    await disposable_postgres.execute(
+        "INSERT INTO resident_profile (profile_key, paused) VALUES ('default', TRUE) "
+        "ON CONFLICT (profile_key) DO UPDATE SET paused = TRUE"
+    )
+    with pytest.raises(ValueError, match="resume Maki"):
+        await store.start_task(task["id"])
+    await disposable_postgres.execute(
+        "UPDATE resident_profile SET paused = FALSE WHERE profile_key = 'default'"
+    )
     goal = await store.start_task(task["id"])
     assert goal["id"]
     [task] = await store.list_tasks(change["id"])
@@ -247,14 +258,37 @@ async def test_service_approve_start_finish_and_archive(disposable_postgres, tmp
     assert changes[0]["change_id"] == "plan-work-graph"
     detail = await service.detail("plan-work-graph")
     assert detail["status"] == "draft"
+    assert detail["proposal"].startswith("# Plan work graph")
+    assert detail["specs"][0]["capability"] == "planning"
     [task] = detail["tasks"]
+    assert task["acceptance"] == ["Schema exists"]
     with pytest.raises(ValueError, match="approve"):
         await service.start_task(task["id"])
 
     approved = await service.approve("plan-work-graph")
     assert approved["status"] == "approved"
+    rewritten = await service.write_change(
+        "plan-work-graph",
+        "Plan work graph",
+        "## Why\nWork needs a durable plan, revised.",
+        specs={"planning": SPEC},
+        tasks=[{"title": "Add the plan tables", "acceptance": ["Schema exists"]}],
+    )
+    assert rewritten["indexed"] is True
+    assert (await service.detail("plan-work-graph"))["status"] == "draft"
+    await service.approve("plan-work-graph")
+    detail = await service.detail("plan-work-graph")
+    task = detail["tasks"][0]
     started = await service.start_task(task["id"])
     assert started["goal"]["id"]
+    with pytest.raises(ValueError, match="running"):
+        await service.write_change(
+            "plan-work-graph",
+            "Plan work graph",
+            "## Why\nDo not edit a running plan.",
+            specs={"planning": SPEC},
+            tasks=[{"title": "Add the plan tables"}],
+        )
     finished = await service.finish_task(task["id"], evidence="focused tests pass")
     assert finished["change"]["status"] == "done"
 

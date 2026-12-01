@@ -12,7 +12,15 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from machina.core.openspec import _DELTA, _FENCE, _RENAME, _REQUIREMENT, tasks, validate_spec
+from machina.core.openspec import (
+    _DELTA,
+    _FENCE,
+    _RENAME,
+    _REQUIREMENT,
+    _TASK,
+    markdown_lines,
+    validate_spec,
+)
 
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}\Z")
 _CAPABILITY_PART = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}\Z")
@@ -151,28 +159,61 @@ def check_task(text: str, title: str) -> tuple[str, bool]:
 
 
 def parse_tasks(text: str) -> list[dict]:
-    """Read the tasks.md checklist into syncable rows (file is authoritative for titles)."""
+    """Read tasks.md into syncable rows, preserving detail and acceptance lines.
+
+    Only local checklist tasks become plan tasks; plain issue-link bullets are
+    tracker-owned and stay out of the execution graph.
+    """
     result: list[dict] = []
     seen: set[str] = set()
-    for item in tasks(text):
-        title = " ".join(item.title.split())
-        if not title:
-            continue
-        key = task_key(title)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(
-            {
+    current: dict | None = None
+    for _, line in markdown_lines(text):
+        checkbox = _TASK.fullmatch(line)
+        if checkbox:
+            title = " ".join(checkbox[2].split())
+            if not title:
+                current = None
+                continue
+            key = task_key(title)
+            if key in seen:
+                current = None
+                continue
+            current = {
                 "title": title[:200],
-                "detail": "",
+                "detail_lines": [],
                 "acceptance": [],
                 "position": len(result),
                 "key": key,
-                "completed": bool(item.completed),
+                "completed": checkbox[1].lower() == "x",
             }
-        )
-    return result
+            seen.add(key)
+            result.append(current)
+            continue
+        if current is None:
+            continue
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if line[:1].isspace():
+            if stripped.lower().startswith("- acceptance:"):
+                value = stripped.split(":", 1)[1].strip()
+                if value:
+                    current["acceptance"].append(value)
+            else:
+                current["detail_lines"].append(stripped)
+        else:
+            current = None
+    return [
+        {
+            "title": item["title"],
+            "detail": "\n".join(item["detail_lines"]),
+            "acceptance": item["acceptance"],
+            "position": item["position"],
+            "key": item["key"],
+            "completed": item["completed"],
+        }
+        for item in result
+    ]
 
 
 @dataclass(frozen=True)

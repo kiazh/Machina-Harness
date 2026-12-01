@@ -423,6 +423,21 @@ struct MakiPlanView: View {
                     .textSelection(.enabled)
                     .padding(.top, 5)
 
+                if let proposal = plan.proposal, !proposal.isEmpty {
+                    MakiDisclosure(title: "Read the proposal and spec") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            planText("PROPOSAL", proposal)
+                            if let design = plan.design, !design.isEmpty {
+                                planText("DESIGN", design)
+                            }
+                            ForEach(plan.specs ?? []) { spec in
+                                planText("SPEC · \(spec.capability.uppercased())", spec.text)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+
                 if plan.isDraft {
                     Text("Review the proposal and spec, then approve the plan before any task starts.")
                         .font(.system(size: 12))
@@ -530,6 +545,19 @@ struct MakiPlanView: View {
         return task.status == "pending" || task.status == "blocked"
     }
 
+    private func planText(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(MakiType.caption)
+                .foregroundStyle(MakiPalette.dim)
+            Text(verbatim: text)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(MakiPalette.muted)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func taskStatus(_ task: PlanTask) -> String {
         if task.isDone { return "Done" }
         if task.workerComplete { return "Review" }
@@ -539,7 +567,9 @@ struct MakiPlanView: View {
         case "cancelled": return "Stopped"
         default: break
         }
-        if task.isRunning { return "Running" }
+        if task.isRunning {
+            return task.worker_session_id == nil ? "Queued" : "Running"
+        }
         return task.status.capitalized
     }
 
