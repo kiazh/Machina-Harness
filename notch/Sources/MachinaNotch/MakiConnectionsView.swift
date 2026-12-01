@@ -5,7 +5,7 @@ struct McpPreset: Identifiable {
     let name: String
     let endpoint: String
     let detail: String
-    let logo: String?
+    let logoURL: String?
     let symbol: String
 }
 
@@ -16,7 +16,7 @@ enum McpPresets {
             name: "GitHub",
             endpoint: "https://api.githubcopilot.com/mcp/",
             detail: "Repos, issues, pull requests, code search.",
-            logo: "github",
+            logoURL: "https://www.google.com/s2/favicons?domain=github.com&sz=64",
             symbol: "chevron.left.forwardslash.chevron.right"
         ),
         McpPreset(
@@ -24,7 +24,7 @@ enum McpPresets {
             name: "Notion",
             endpoint: "https://mcp.notion.com/mcp",
             detail: "Search, read, and edit pages and databases.",
-            logo: "notion",
+            logoURL: "https://www.google.com/s2/favicons?domain=notion.so&sz=64",
             symbol: "doc.text"
         ),
         McpPreset(
@@ -32,7 +32,7 @@ enum McpPresets {
             name: "Linear",
             endpoint: "https://mcp.linear.app/mcp",
             detail: "Issues, projects, cycles, and planning.",
-            logo: "linear",
+            logoURL: "https://www.google.com/s2/favicons?domain=linear.app&sz=64",
             symbol: "square.stack.3d.up"
         ),
         McpPreset(
@@ -40,7 +40,7 @@ enum McpPresets {
             name: "Sentry",
             endpoint: "https://mcp.sentry.dev/mcp",
             detail: "Errors, issues, and release context.",
-            logo: "sentry",
+            logoURL: "https://www.google.com/s2/favicons?domain=sentry.io&sz=64",
             symbol: "exclamationmark.triangle"
         ),
         McpPreset(
@@ -48,7 +48,7 @@ enum McpPresets {
             name: "Stripe",
             endpoint: "https://mcp.stripe.com",
             detail: "Customers, payments, invoices, billing.",
-            logo: "stripe",
+            logoURL: "https://www.google.com/s2/favicons?domain=stripe.com&sz=64",
             symbol: "creditcard"
         ),
         McpPreset(
@@ -56,7 +56,7 @@ enum McpPresets {
             name: "Supabase",
             endpoint: "https://mcp.supabase.com/mcp",
             detail: "Projects, tables, SQL, auth, storage.",
-            logo: "supabase",
+            logoURL: "https://www.google.com/s2/favicons?domain=supabase.com&sz=64",
             symbol: "cylinder.split.1x2"
         ),
         McpPreset(
@@ -64,7 +64,7 @@ enum McpPresets {
             name: "Context7",
             endpoint: "https://mcp.context7.com/mcp",
             detail: "Current library documentation for code.",
-            logo: nil,
+            logoURL: "https://www.google.com/s2/favicons?domain=context7.com&sz=64",
             symbol: "book.closed"
         ),
         McpPreset(
@@ -72,7 +72,7 @@ enum McpPresets {
             name: "Neon",
             endpoint: "https://mcp.neon.tech/mcp",
             detail: "Neon Postgres projects and databases.",
-            logo: "neon",
+            logoURL: "https://www.google.com/s2/favicons?domain=neon.tech&sz=64",
             symbol: "cylinder"
         ),
     ]
@@ -135,29 +135,15 @@ struct MakiConnectionsView: View {
         .onAppear { model.loadMcpServers() }
     }
 
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(MakiPalette.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(MakiPalette.line, lineWidth: 1)
-            )
-    }
-
     private func cardHeader(
         name: String,
-        logo: String?,
+        logoURL: String?,
         symbol: String,
         badge: String? = nil,
         warn: Bool = false
     ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            MakiMcpLogo(slug: logo, symbol: symbol)
+        HStack(alignment: .top, spacing: 9) {
+            MakiMcpLogo(url: logoURL.flatMap(URL.init(string:)), symbol: symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(.system(size: 14, weight: .medium))
@@ -172,11 +158,10 @@ struct MakiConnectionsView: View {
     }
 
     private func serverCard(_ server: McpServer, index: Int) -> some View {
-        card {
-            VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
                 cardHeader(
                     name: server.label,
-                    logo: server.id,
+                    logoURL: logoURL(for: server),
                     symbol: "plug",
                     badge: server.isConnected ? "Connected" : server.state.replacingOccurrences(of: "_", with: " ")
                 )
@@ -229,16 +214,15 @@ struct MakiConnectionsView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
-            }
         }
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
         .disabled(model.mcpBusy)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
     private func presetCard(_ preset: McpPreset, index: Int) -> some View {
-        card {
-            VStack(alignment: .leading, spacing: 7) {
-                cardHeader(name: preset.name, logo: preset.logo, symbol: preset.symbol)
+        VStack(alignment: .leading, spacing: 8) {
+                cardHeader(name: preset.name, logoURL: preset.logoURL, symbol: preset.symbol)
                 Text(preset.detail)
                     .font(.system(size: 11))
                     .foregroundStyle(MakiPalette.muted)
@@ -248,24 +232,35 @@ struct MakiConnectionsView: View {
                 Button("Add") { model.addMcpPreset(preset) }
                     .buttonStyle(MakiButtonStyle(kind: .flat))
                     .disabled(model.mcpBusy)
-            }
         }
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
+    }
+
+    private func logoURL(for server: McpServer) -> String? {
+        if let preset = McpPresets.all.first(where: { $0.id == server.id }) {
+            return preset.logoURL
+        }
+        if server.id == "firecrawl" {
+            return "https://www.google.com/s2/favicons?domain=firecrawl.dev&sz=64"
+        }
+        if let host = URL(string: server.endpoint)?.host {
+            return "https://www.google.com/s2/favicons?domain=\(host)&sz=64"
+        }
+        return nil
     }
 }
 
 private struct MakiMcpLogo: View {
-    let slug: String?
+    let url: URL?
     let symbol: String
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color(hex: 0x1A1A1A))
-            if let slug, let url = URL(string: "https://cdn.simpleicons.org/\(slug)/white") {
+        Group {
+            if let url {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image {
-                        image.resizable().scaledToFit().padding(5)
+                        image.resizable().scaledToFit()
                     } else {
                         fallback
                     }
@@ -274,16 +269,12 @@ private struct MakiMcpLogo: View {
                 fallback
             }
         }
-        .frame(width: 30, height: 30)
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(MakiPalette.line, lineWidth: 1)
-        )
+        .frame(width: 32, height: 32)
     }
 
     private var fallback: some View {
         Image(systemName: symbol)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 16, weight: .medium))
             .foregroundStyle(MakiPalette.muted)
     }
 }
