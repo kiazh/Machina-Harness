@@ -73,6 +73,8 @@ COORDINATOR_POLICY = (
     + " Give the worker the objective and constraints, not a mandatory browser route; "
     "the worker picks the fastest reliable tool for the job. Use a general harness worker by "
     "default. Set connector_only=true when the operator wants work confined to a connected account. "
+    "For a request to design a change, write a spec, or split work into tasks, "
+    "delegate to spec-planner so the plan is written as an OpenSpec change and appears in Work. "
     "For independent subtasks, send separate delegate calls in "
     "one tool batch. Return after the workers are queued and stay available for conversation. "
     "For an email, message, form submission, payment, or any irreversible external action, "

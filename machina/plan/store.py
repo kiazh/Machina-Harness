@@ -1,0 +1,327 @@
+"""Durable plan index and task execution links.
+
+The change folder owns the prose. These rows give the harness stable IDs,
+approval state, and the link from a planned task to the resident goal that
+executes it. No file content is duplicated here beyond the title/summary and
+the task text the planner explicitly supplied.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any
+
+from machina.db.connection import db
+
+
+def workspace_key(workspace: str | Any) -> str:
+    from pathlib import Path
+
+    return str(Path(workspace).expanduser().resolve())
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def _row(row: Any) -> dict[str, Any]:
+    return {key: _jsonable(row[key]) for key in row.keys()}
+
+
+async def ensure_change(
+    workspace: str,
+    change_id: str,
+    title: str,
+    summary: str,
+    *,
+    created_by: str = "",
+) -> dict[str, Any]:
+    row = await db.fetchrow(
+        """
+        INSERT INTO plan_changes (workspace_root, change_id, title, summary, created_by)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (workspace_root, change_id) DO UPDATE
+        SET title = EXCLUDED.title,
+            summary = EXCLUDED.summary,
+            updated_at = CASE
+                WHEN plan_changes.title IS DISTINCT FROM EXCLUDED.title
+                  OR plan_changes.summary IS DISTINCT FROM EXCLUDED.summary
+                THEN now()
+                ELSE plan_changes.updated_at
+            END
+        RETURNING *
+        """,
+        workspace_key(workspace),
+        change_id,
+        title,
+        summary,
+        created_by,
+    )
+    if row is None:  # pragma: no cover
+        raise ValueError("plan change write failed")
+    return _row(row)
+
+
+async def sync_tasks(change_uuid: str | uuid.UUID, items: list[dict[str, Any]]) -> None:
+    for item in items:
+        status = "done" if item.get("completed") else "pending"
+        await db.execute(
+            """
+            INSERT INTO plan_tasks
+                (change_id, task_key, title, detail, acceptance, status, position)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+            ON CONFLICT (change_id, task_key) DO UPDATE
+            SET title = EXCLUDED.title,
+                detail = EXCLUDED.detail,
+                acceptance = EXCLUDED.acceptance,
+                position = EXCLUDED.position,
+                updated_at = now(),
+                status = CASE
+                    WHEN plan_tasks.goal_id IS NOT NULL THEN plan_tasks.status
+                    WHEN EXCLUDED.status = 'done' AND plan_tasks.status <> 'done' THEN 'done'
+                    ELSE plan_tasks.status
+                END
+            """,
+            uuid.UUID(str(change_uuid)),
+            item["key"],
+            item["title"],
+            item.get("detail") or "",
+            json.dumps(item.get("acceptance") or []),
+            status,
+            int(item.get("position") or 0),
+        )
+    keys = [item["key"] for item in items]
+    await db.execute(
+        """
+        UPDATE plan_tasks SET status = 'cancelled', updated_at = now()
+        WHERE change_id = $1
+          AND goal_id IS NULL
+          AND status NOT IN ('done', 'cancelled')
+          AND NOT (task_key = ANY($2::text[]))
+        """,
+        uuid.UUID(str(change_uuid)),
+        keys,
+    )
+
+
+_CHANGE_COUNTS = """
+    LEFT JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE status <> 'cancelled')::int AS task_count,
+               count(*) FILTER (WHERE status = 'done')::int AS done_count,
+               count(*) FILTER (WHERE status = 'running')::int AS running_count
+        FROM plan_tasks WHERE change_id = c.id
+    ) counts ON TRUE
+"""
+
+
+async def list_changes(
+    workspace: str, *, include_archived: bool = False, limit: int = 50
+) -> list[dict[str, Any]]:
+    rows = await db.fetch(
+        f"""
+        SELECT c.*, coalesce(counts.task_count, 0) AS task_count,
+               coalesce(counts.done_count, 0) AS done_count,
+               coalesce(counts.running_count, 0) AS running_count
+        FROM plan_changes c
+        {_CHANGE_COUNTS}
+        WHERE c.workspace_root = $1 AND ($2 OR c.status <> 'archived')
+        ORDER BY c.updated_at DESC
+        LIMIT $3
+        """,
+        workspace_key(workspace),
+        include_archived,
+        max(1, min(int(limit), 200)),
+    )
+    return [_row(row) for row in rows]
+
+
+async def get_change(workspace: str, change_id: str) -> dict[str, Any] | None:
+    row = await db.fetchrow(
+        f"""
+        SELECT c.*, coalesce(counts.task_count, 0) AS task_count,
+               coalesce(counts.done_count, 0) AS done_count,
+               coalesce(counts.running_count, 0) AS running_count
+        FROM plan_changes c
+        {_CHANGE_COUNTS}
+        WHERE c.workspace_root = $1 AND c.change_id = $2
+        """,
+        workspace_key(workspace),
+        change_id,
+    )
+    return _row(row) if row else None
+
+
+async def list_tasks(change_uuid: str | uuid.UUID) -> list[dict[str, Any]]:
+    rows = await db.fetch(
+        """
+        SELECT t.*, g.status AS goal_status,
+               g.heartbeat_worker_id::text AS worker_session_id,
+               worker.status AS worker_status,
+               left(worker.response, 1500) AS worker_response
+        FROM plan_tasks t
+        LEFT JOIN resident_goals g ON g.id = t.goal_id
+        LEFT JOIN sessions s ON s.id = g.heartbeat_worker_id
+        LEFT JOIN LATERAL (
+            SELECT m.status, m.response
+            FROM agent_messages m
+            WHERE m.child_session_id = g.heartbeat_worker_id
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 1
+        ) worker ON TRUE
+        WHERE t.change_id = $1
+        ORDER BY t.position, t.created_at
+        """,
+        uuid.UUID(str(change_uuid)),
+    )
+    return [_row(row) for row in rows]
+
+
+async def approve(change_uuid: str | uuid.UUID) -> dict[str, Any] | None:
+    row = await db.fetchrow(
+        """
+        UPDATE plan_changes
+        SET status = 'approved', approved_at = coalesce(approved_at, now()), updated_at = now()
+        WHERE id = $1 AND status IN ('draft', 'approved')
+        RETURNING *
+        """,
+        uuid.UUID(str(change_uuid)),
+    )
+    return _row(row) if row else None
+
+
+async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
+    uid = uuid.UUID(str(task_uuid))
+    async with db.acquire() as conn, conn.transaction():
+        task = await conn.fetchrow(
+            """
+            SELECT t.*, c.status AS change_status, c.change_id AS change_key,
+                   c.title AS change_title
+            FROM plan_tasks t JOIN plan_changes c ON c.id = t.change_id
+            WHERE t.id = $1
+            FOR UPDATE OF t
+            """,
+            uid,
+        )
+        if task is None:
+            raise ValueError("plan task not found")
+        if task["change_status"] not in ("approved", "active", "done"):
+            raise ValueError("approve the plan before starting a task")
+        if task["status"] in ("done", "cancelled"):
+            raise ValueError("this task is already closed")
+        if task["goal_id"] is not None:
+            goal = await conn.fetchrow(
+                "SELECT id::text AS id, status FROM resident_goals WHERE id = $1",
+                task["goal_id"],
+            )
+            return _row(goal) if goal else {"id": str(task["goal_id"]), "status": "missing"}
+
+        acceptance = task["acceptance"] or []
+        detail = (
+            f"OpenSpec change: `{task['change_key']}`\n"
+            f"Task: {task['title']}\n"
+            + (
+                "Acceptance:\n" + "\n".join(f"- {item}" for item in acceptance) + "\n"
+                if acceptance
+                else ""
+            )
+            + (f"\n{task['detail']}\n" if task["detail"] else "")
+            + "Work only on this task in the current workspace. Return the change you made, "
+            "the verification you ran, and any remaining gap."
+        )
+        await conn.execute(
+            "UPDATE resident_profile SET heartbeat_enabled = TRUE, updated_at = now() "
+            "WHERE profile_key = 'default' AND NOT heartbeat_enabled"
+        )
+        goal = await conn.fetchrow(
+            """
+            INSERT INTO resident_goals
+                (title, detail, budget, heartbeat_requested, plan_task_id)
+            VALUES ($1, $2, '{}'::jsonb, TRUE, $3)
+            RETURNING id::text AS id, title, detail, status, created_at, updated_at
+            """,
+            task["title"],
+            detail,
+            uid,
+        )
+        if goal is None:  # pragma: no cover
+            raise ValueError("goal write failed")
+        await conn.execute(
+            "UPDATE plan_tasks SET status = 'running', goal_id = $2, updated_at = now() "
+            "WHERE id = $1",
+            uid,
+            goal["id"],
+        )
+        await conn.execute(
+            "UPDATE plan_changes SET status = 'active', updated_at = now() WHERE id = $1",
+            task["change_id"],
+        )
+        return _row(goal)
+
+
+async def finish_task(task_uuid: str | uuid.UUID, *, evidence: str = "") -> dict[str, Any]:
+    uid = uuid.UUID(str(task_uuid))
+    async with db.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """
+            UPDATE plan_tasks
+            SET status = 'done', evidence = $2, updated_at = now()
+            WHERE id = $1 AND status IN ('pending', 'running', 'review', 'blocked')
+            RETURNING change_id, title
+            """,
+            uid,
+            evidence.strip()[:2_000],
+        )
+        if row is None:
+            raise ValueError("plan task is not open")
+        change_id = row["change_id"]
+        remaining = await conn.fetchval(
+            "SELECT count(*) FROM plan_tasks WHERE change_id = $1 "
+            "AND status NOT IN ('done', 'cancelled')",
+            change_id,
+        )
+        if not remaining:
+            await conn.execute(
+                "UPDATE plan_changes SET status = 'done', updated_at = now() WHERE id = $1",
+                change_id,
+            )
+        return {
+            "changeId": str(change_id),
+            "title": row["title"],
+            "remaining": int(remaining or 0),
+        }
+
+
+async def mark_archived(change_uuid: str | uuid.UUID) -> None:
+    await db.execute(
+        "UPDATE plan_changes SET status = 'archived', archived_at = now(), updated_at = now() "
+        "WHERE id = $1",
+        uuid.UUID(str(change_uuid)),
+    )
+
+
+async def worker_finished(child_session_id: str | uuid.UUID, status: str) -> int:
+    """Move a running plan task to review/blocked when its worker settles."""
+    terminal = "review" if status == "complete" else "blocked"
+    changed = await db.fetchval(
+        """
+        WITH updated AS (
+            UPDATE plan_tasks t
+            SET status = $2, updated_at = now()
+            FROM resident_goals g
+            WHERE t.goal_id = g.id
+              AND g.heartbeat_worker_id = $1
+              AND t.status = 'running'
+            RETURNING 1
+        )
+        SELECT count(*) FROM updated
+        """,
+        uuid.UUID(str(child_session_id)),
+        terminal,
+    )
+    return int(changed or 0)

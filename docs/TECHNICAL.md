@@ -11,7 +11,7 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | Delegation and sibling peer messages | Implemented with parent-scoped access | [`machina/core/orchestrator.py`](../machina/core/orchestrator.py), [`machina/tools/peer_message.py`](../machina/tools/peer_message.py) |
 | Workbench editor, LSP, Problems, status | Implemented in the terminal UI | [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts), [`ui/src/app/workspace.ts`](../ui/src/app/workspace.ts) |
 | Changes, diff, review, Fix in Chat | Implemented | [`machina/workspace/reviews.py`](../machina/workspace/reviews.py), [`ui/src/app/changes.ts`](../ui/src/app/changes.ts) |
-| OpenSpec | Read-only workspace inspection, not a full workflow runner | [`machina/tools/openspec.py`](../machina/tools/openspec.py) |
+| OpenSpec | Reviewed plan graph, task execution links, and archive; not an external runner | [`machina/plan/`](../machina/plan), [`machina/tools/plan.py`](../machina/tools/plan.py) |
 | Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
 | Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
 | Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
@@ -31,7 +31,7 @@ If a claim is not tied to a file or document here, treat it as unverified.
 7. [Memory, RSI, and growth](#7-memory-rsi-and-growth)
 8. [Workbench: editor, LSP, Problems, and status](#8-workbench-editor-lsp-problems-and-status)
 9. [Changes, diff, and review](#9-changes-diff-and-review)
-10. [OpenSpec inspection](#10-openspec-inspection)
+10. [OpenSpec plan graph](#10-openspec-plan-graph)
 11. [Gateway, API, SSE, and mobile](#11-gateway-api-sse-and-mobile)
 12. [Notch, signing, TCC, and remote deployment](#12-notch-signing-tcc-and-remote-deployment)
 13. [Providers and deterministic routing](#13-providers-and-deterministic-routing)
@@ -64,7 +64,7 @@ flowchart TB
 | Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `memory_provenance`, `persona_memories`, `learning_reviews`, `agent_beliefs` | Provenance, review graph, corrections, persona facts, beliefs |
 | Adaptation | `agent_growth`, `growth_episodes`, `rsi_profiles`, `rsi_revisions`, `rsi_episodes`, `resident_preference_rules` | Outcome episodes, bounded strategy/skill weights, reversible revisions |
 | Authority | `permission_grants`, `permission_approvals`, `agent_messages` | Grants, one-shot approvals, delegation ledger |
-| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering |
+| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution |
 | Delegation | `delegation_peer_messages`, `delegation_team_events` | Peer mailbox and append-only worker-team mesh |
 | Identity and residents | `agents`, `user_profiles`, `resident_profile`, `resident_self_model`, `resident_core_memory`, `resident_goals`, `resident_life*` | Agent definitions, profiles, self-model, goals, personal projects |
 | Remote and protocol | `client_devices`, `turn_events`, `connector_action_receipts` | Paired devices, SSE replay, connector receipts |
@@ -405,18 +405,17 @@ flowchart LR
 - `review-readonly` is a deterministic task class recognized by [`intent.py`](../machina/core/intent.py) and [`task_descriptor.py`](../machina/core/task_descriptor.py). It sets read-only operation scope and pins the request accordingly. [`controller/complexity.py`](../machina/controller/complexity.py) scores that class for routing. The controller package is deterministic triage/scoring; parts are wired into routing and the meta-harness, but it is not a separate reviewer loop or a fully wired controller.
 - CodeRabbit is research input only: [`RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted integration. The built-in pipeline reproduces diff-scoped review runs, severity findings, handled state, and a conversation handoff; it does not reproduce CodeRabbit's hosted service, GitHub app, or external corpus.
 
-## 10. OpenSpec inspection
+## 10. OpenSpec plan graph
 
-[`machina/tools/openspec.py`](../machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect. It performs read-only workspace inspection:
+OpenSpec is a reviewed plan layer over the harness, not an external runner.
 
-- lists active changes and baseline capabilities;
-- checks Requirement/Scenario headings and delta/baseline conflicts;
-- identifies missing artifacts and invalid change metadata;
-- pages local tasks, linked GitHub issues, and issue drafts with explicit offsets (20 drafts and 64 linked issues per page);
-- reports linked issues separately because the tracker owns their state;
-- returns issue drafts with a deterministic marker; publication is a separate authorized action.
+- [`machina/tools/openspec.py`](../machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect: change/baseline inventory, Requirement/Scenario validation, delta conflicts, missing artifacts, task pages, linked issues, and issue drafts.
+- [`machina/tools/plan.py`](../machina/tools/plan.py) registers `plan_write` with the `fs.write` effect. It writes only inside `openspec/changes/<id>/`, validates delta specs, renders `tasks.md`, and indexes the change. The proposal is written as a draft.
+- [`machina/plan/`](../machina/plan) holds the durable index: change status, stable task keys, dependencies, evidence, and the goal/worker link. The markdown folder remains the source for prose.
+- `plan.list`, `plan.detail`, `plan.approve`, `plan.task.start`, `plan.task.done`, and `plan.archive` are local notch RPCs. Work shows plans and tasks; an approved plan can queue a task through the resident worker path. Archive requires every task closed, applies deltas to `openspec/specs/`, and moves the change under `openspec/changes/archive/`.
+- Direct fixes can stay in the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
-This is an inspection and drafting aid, not an autonomous OpenSpec change runner. It does not edit specs, create branches, or publish issues. The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md).
+The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication of issues remains a separate authorized action.
 
 ## 11. Gateway, API, SSE, and mobile
 
@@ -552,7 +551,7 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - The memory approval gate is opt-in; default behavior writes approved-by-policy memories directly.
 - The workbench is a TUI. LSP quality depends on configured servers; the Problems pane is diagnostic state, not a full static-analysis product.
 - Change review is per-prompt and diff-scoped. The model reviewer can miss issues, and the rules engine is pattern-based. "Fix in Chat" is a conversation handoff, not an automatic patch.
-- OpenSpec inspection does not publish issues or run a change. Publication is a separate authorized agent action.
+- OpenSpec planning does not publish issues; publication is a separate authorized agent action. A task starts only after the plan is approved, and archive applies the delta before moving the change.
 - Notarization remains open. Stable local signing preserves TCC grants, but a development rebuild can still require fresh macOS permissions.
 - Compose has no Docker socket, so terminal sandbox execution is unavailable there by design.
 

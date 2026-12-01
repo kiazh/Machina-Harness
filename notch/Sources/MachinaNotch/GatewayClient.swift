@@ -383,6 +383,54 @@ struct ResidentWorker: Decodable, Identifiable {
     var isActive: Bool { Self.activeStatuses.contains(status) }
 }
 
+/// A reviewed OpenSpec change, indexed by the harness. The markdown folder
+/// remains the source; this is the Work projection and execution state.
+struct PlanChange: Decodable, Identifiable {
+    let id: String
+    let change_id: String
+    let title: String
+    let summary: String
+    let status: String
+    let task_count: Int
+    let done_count: Int
+    let running_count: Int
+    let updated_at: String?
+    let approved_at: String?
+    var proposal: String? = nil
+    var tasks: [PlanTask]? = nil
+
+    var progress: String { "\(done_count)/\(task_count)" }
+    var isDraft: Bool { status == "draft" }
+}
+
+struct PlanTask: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let detail: String?
+    let status: String
+    let position: Int?
+    let goal_id: String?
+    let worker_status: String?
+    let worker_response: String?
+    let worker_session_id: String?
+    let acceptance: [String]?
+    let evidence: String?
+
+    var isDone: Bool { status == "done" }
+    var isRunning: Bool { status == "running" }
+    var workerComplete: Bool { worker_status == "complete" }
+    var workerFinished: Bool {
+        ["complete", "error", "interrupted", "cancelled"].contains(worker_status ?? "")
+    }
+}
+
+struct PlanArchiveResult: Decodable {
+    let archived: Bool
+    let change_id: String
+    let path: String?
+    let applied: [String]?
+}
+
 /// Durable self-model returned with `resident.status`. Every field is optional
 /// so an older resident remains readable; the UI shows an honest empty state
 /// instead of inventing a personality.
@@ -1064,6 +1112,46 @@ struct GatewayClient {
         struct Payload: Decodable { let batches: [ResidentBatch] }
         let payload: Payload = try await call("resident.batch.list", params: ["limit": limit])
         return payload.batches
+    }
+
+    func plans(includeArchived: Bool = false) async throws -> [PlanChange] {
+        struct Payload: Decodable { let changes: [PlanChange] }
+        let payload: Payload = try await call(
+            "plan.list",
+            params: ["includeArchived": includeArchived]
+        )
+        return payload.changes
+    }
+
+    func planDetail(_ changeID: String) async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call("plan.detail", params: ["changeId": changeID])
+        return payload.change
+    }
+
+    func approvePlan(_ changeID: String) async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call("plan.approve", params: ["changeId": changeID])
+        return payload.change
+    }
+
+    func startPlanTask(_ taskID: String) async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call("plan.task.start", params: ["taskId": taskID])
+        return payload.change
+    }
+
+    func finishPlanTask(_ taskID: String, evidence: String = "") async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call(
+            "plan.task.done",
+            params: ["taskId": taskID, "evidence": evidence]
+        )
+        return payload.change
+    }
+
+    func archivePlan(_ changeID: String) async throws -> PlanArchiveResult {
+        try await call("plan.archive", params: ["changeId": changeID, "confirm": true])
     }
 
     func approvals(sessionId: String? = nil) async throws -> [ResidentApproval] {

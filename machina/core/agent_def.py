@@ -125,6 +125,33 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
         ],
         source="builtin",
     ),
+    "spec-planner": AgentDef(
+        name="spec-planner",
+        description="Turns a request into an OpenSpec change with delta specs and ordered tasks.",
+        system_prompt=(
+            "You are a spec-driven planner. Read the relevant code and existing specs "
+            "before writing. Use plan_write to create one change under "
+            "openspec/changes/<id>/ with a proposal, optional design, a delta spec "
+            "for every behavior change, and testable task slices. Keep tasks vertical, "
+            "ordered, and independent enough to delegate. If the change has no behavior "
+            "delta, set skip_specs=true. Do not implement the tasks in this turn; the "
+            "operator reviews the plan in Work before any worker starts."
+        ),
+        tools=[
+            "read_file",
+            "list_files",
+            "search_files",
+            "learn_directory",
+            "openspec_inspect",
+            "plan_write",
+            "peer_message",
+            "learn_personality",
+            "skill_list",
+            "skill_read",
+            "skill_resource",
+        ],
+        source="builtin",
+    ),
     "coder": AgentDef(
         name="coder",
         description="Reads, edits and runs code and tests.",
@@ -140,6 +167,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
             "search_files",
             "learn_directory",
             "openspec_inspect",
+            "plan_write",
             "peer_message",
             "terminal",
             "learn_personality",

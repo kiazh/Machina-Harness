@@ -27,7 +27,8 @@ _WORKFLOW_QUERY = re.compile(
     r"|(?:write|draft|create|plan|implement|resume|archive)\s+(?:an?\s+|the\s+|this\s+)?"
     r"(?:spec(?:ification)?|change proposal|task breakdown|tasks|tickets)"
     r"|(?:implement|resume|archive)\s+(?:the|this|an approved)\s+change"
-    r"|(?:split|break)\b[^\n]{0,90}\binto\s+(?:tasks|tickets))\b",
+    r"|(?:split|break)\b[^\n]{0,90}\binto\s+(?:tasks|tickets)"
+    r"|plan\s+(?:a|an|the|this)?\s*(?:change|spec|feature|work|task)s?\b)\b",
     re.IGNORECASE,
 )
 MAX_ENTRIES = 64

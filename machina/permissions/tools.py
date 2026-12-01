@@ -77,6 +77,13 @@ def action_for_tool(name: str, args: dict) -> dict:
         return {"operation": "file.read", "targets": [str(args.get("path", ""))]}
     if name == "openspec_inspect":
         return {"operation": "file.read", "targets": ["openspec"]}
+    if name == "plan_write":
+        change_id = str(args.get("change_id", "")).strip()
+        return {
+            "operation": "file.write",
+            "targets": [f"openspec/changes/{change_id}"],
+            "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        }
     if name == "code_intelligence":
         # T10 least-risk mapping: a read-only query of the workspace's own
         # code intelligence is the same *kind* of action as read_file — a

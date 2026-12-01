@@ -161,6 +161,15 @@ from machina.gateway.features.mode import (
 )
 from machina.gateway.features.nowplaying import nowplaying_command, nowplaying_get
 from machina.gateway.features.operations import operations_cancel, operations_get, operations_start
+from machina.gateway.features.plan import (
+    plan_approve,
+    plan_archive,
+    plan_detail,
+    plan_list,
+    plan_sync,
+    plan_task_done,
+    plan_task_start,
+)
 from machina.gateway.features.providers_feature import (
     models_list,
     models_set_effort,
@@ -392,6 +401,13 @@ METHODS: dict[str, Handler] = {
     "learning.revert": learning_revert,
     "usage.report": usage_report,
     "resident.status": resident_status,
+    "plan.list": plan_list,
+    "plan.detail": plan_detail,
+    "plan.sync": plan_sync,
+    "plan.approve": plan_approve,
+    "plan.task.start": plan_task_start,
+    "plan.task.done": plan_task_done,
+    "plan.archive": plan_archive,
     "resident.desktop.active": resident_desktop_active,
     "resident.desktop.claim": resident_desktop_claim,
     "resident.desktop.finish": resident_desktop_finish,

@@ -49,6 +49,12 @@ struct GatewayFixture {
         precondition(profile.ageInDays(at: born.addingTimeInterval(146 * 86_400 + 10),
                                       calendar: calendar) == 146)
         precondition(profile.ageInDays(at: born, calendar: calendar) == 0)
+        let changeJSON = #"{"id":"00000000-0000-0000-0000-000000000001","change_id":"demo","title":"Demo","summary":"A change","status":"approved","task_count":2,"done_count":1,"running_count":0,"updated_at":null,"approved_at":null}"#
+        let plan = try JSONDecoder().decode(PlanChange.self, from: Data(changeJSON.utf8))
+        precondition(plan.progress == "1/2" && !plan.isDraft)
+        let taskJSON = #"{"id":"00000000-0000-0000-0000-000000000002","title":"Task","detail":"","status":"review","position":0,"goal_id":null,"worker_status":"complete","worker_response":"ok","worker_session_id":null,"acceptance":["It works"],"evidence":""}"#
+        let task = try JSONDecoder().decode(PlanTask.self, from: Data(taskJSON.utf8))
+        precondition(task.workerFinished && task.acceptance == ["It works"])
         precondition(!LocalGatewayHTTP.accepts(URL(string: "https://example.test")!))
         precondition(!LocalGatewayHTTP.accepts(URL(string: "http://localhost@127.0.0.1:8000")!))
         precondition(LocalGatewayHTTP.accepts(URL(string: "http://[::1]:8000")!))

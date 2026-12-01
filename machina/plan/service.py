@@ -1,0 +1,363 @@
+"""Filesystem and orchestration layer for OpenSpec changes.
+
+Markdown under ``openspec/changes/<id>/`` remains the reviewable source. The
+database index is refreshed from it, and the execution state is linked back
+from arbitrary task rows to the resident goal that runs a task.
+"""
+
+from __future__ import annotations
+
+import shutil
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from machina.core.openspec import capabilities, compare_delta, validate_spec
+from machina.memory.redaction import redact_secrets
+from machina.plan import core, store
+from machina.tools import file as file_tools
+
+MAX_PROPOSAL = 20_000
+MAX_DESIGN = 20_000
+MAX_SPEC = 20_000
+
+
+def workspace() -> Path:
+    return file_tools._base_dir()
+
+
+def _change_dir(change_id: str) -> Path:
+    if not core.is_change_id(change_id):
+        raise ValueError("change_id must be a lowercase slug and not 'archive'")
+    base = workspace() / "openspec" / "changes"
+    candidate = (base / change_id).resolve()
+    if not candidate.is_relative_to(base.resolve()):
+        raise ValueError("change path escapes the workspace")
+    return candidate
+
+
+def _relative(path: Path) -> str:
+    return path.relative_to(workspace()).as_posix()
+
+
+def _read(path: Path, limit: int = 32_768) -> str:
+    resolved = file_tools.resolve_path(_relative(path), probe=False)
+    with resolved.open("r", encoding="utf-8") as handle:
+        return handle.read(limit)
+
+
+def _write(path: Path, text: str) -> None:
+    resolved = file_tools.resolve_path(_relative(path), probe=False)
+    file_tools._secure_mkdir_parents(resolved, inside_base=True)
+    try:
+        from machina.workspace.snapshots import record_before_write
+
+        record_before_write(resolved)
+    except Exception:
+        pass
+    file_tools._atomic_write_file(resolved, text)
+
+
+def _write_change_file(change_dir: Path, relative: str, text: str) -> Path:
+    target = change_dir / relative
+    _write(target, text)
+    return target
+
+
+def _validate_specs(specs: dict[str, str], *, skip_specs: bool) -> dict[str, str]:
+    if not isinstance(specs, dict):
+        raise ValueError("specs must be an object keyed by capability")
+    if len(specs) > core._MAX_SPECS:
+        raise ValueError(f"at most {core._MAX_SPECS} capability specs are allowed")
+    cleaned: dict[str, str] = {}
+    for capability, text in specs.items():
+        capability = str(capability).strip()
+        if not core.is_capability(capability):
+            raise ValueError(f"invalid capability: {capability!r}")
+        value = str(text or "").strip()
+        if not value:
+            raise ValueError(f"spec {capability!r} is empty")
+        if len(value) > MAX_SPEC:
+            raise ValueError(f"spec {capability!r} is too long")
+        errors = validate_spec(value, delta=True)
+        if errors:
+            raise ValueError(f"spec {capability!r} is invalid: " + "; ".join(errors[:3]))
+        cleaned[capability] = value + "\n"
+    if not cleaned and not skip_specs:
+        raise ValueError("provide a delta spec or set skip_specs=true")
+    return cleaned
+
+
+async def write_change(
+    change_id: str,
+    title: str,
+    proposal: str,
+    *,
+    summary: str = "",
+    design: str = "",
+    specs: dict[str, str] | None = None,
+    tasks: list[object] | None = None,
+    skip_specs: bool = False,
+    created_by: str = "",
+) -> dict[str, Any]:
+    change_id = str(change_id or "").strip()
+    if not core.is_change_id(change_id):
+        raise ValueError("change_id must be a lowercase slug and not 'archive'")
+    title = " ".join(str(title or "").split())
+    if not title:
+        raise ValueError("title is required")
+    if len(title) > 200:
+        raise ValueError("title is too long")
+    proposal = str(proposal or "").strip()
+    if not proposal:
+        raise ValueError("proposal is required")
+    if len(proposal) > MAX_PROPOSAL:
+        raise ValueError("proposal is too long")
+    design = str(design or "").strip()
+    if len(design) > MAX_DESIGN:
+        raise ValueError("design is too long")
+    if summary:
+        summary = " ".join(str(summary).split())[:2_000]
+    else:
+        summary = core.proposal_summary(proposal)
+    normalized = core.normalize_tasks(tasks or [])
+    cleaned_specs = _validate_specs(specs or {}, skip_specs=skip_specs)
+
+    change_dir = _change_dir(change_id)
+    if (workspace() / "openspec" / "changes" / "archive" / change_id).exists():
+        raise ValueError("an archived change already uses this id")
+    body = proposal
+    if not any(line.startswith("# ") for line in body.splitlines()):
+        body = f"# {title}\n\n{body}"
+    _write_change_file(change_dir, "proposal.md", body.rstrip() + "\n")
+    if design:
+        _write_change_file(change_dir, "design.md", design.rstrip() + "\n")
+    for capability, text in cleaned_specs.items():
+        _write_change_file(change_dir, f"specs/{capability}/spec.md", text)
+    _write_change_file(change_dir, "tasks.md", core.render_tasks(normalized))
+    if not cleaned_specs:
+        _write_change_file(change_dir, ".openspec.yaml", "skip_specs: true\n")
+    elif (change_dir / ".openspec.yaml").exists():
+        try:
+            (change_dir / ".openspec.yaml").unlink()
+        except OSError:
+            pass
+
+    result: dict[str, Any] = {
+        "change_id": change_id,
+        "title": title,
+        "summary": summary,
+        "status": "draft",
+        "tasks": [
+            {"title": item["title"], "task_key": item["key"], "status": "pending"}
+            for item in normalized
+        ],
+        "specs": sorted(cleaned_specs),
+        "path": f"openspec/changes/{change_id}",
+        "indexed": False,
+    }
+    try:
+        from machina.db.connection import db
+
+        if db.connected:
+            await _index_change_async(change_id, created_by=created_by)
+            result["indexed"] = True
+    except Exception as error:
+        # The file change is still valid and reviewable; the Work index can be
+        # rebuilt later with plan.sync. Surface the reason instead of pretending
+        # the change reached Work.
+        result["index_error"] = f"{type(error).__name__}: {error}"[:300]
+    return result
+
+
+async def _index_change_async(change_id: str, *, created_by: str = "") -> dict[str, Any]:
+    change_dir = _change_dir(change_id)
+    proposal_path = change_dir / "proposal.md"
+    proposal = _read(proposal_path) if proposal_path.exists() else ""
+    title = core.proposal_title(proposal, change_id)
+    summary = core.proposal_summary(proposal)
+    row = await store.ensure_change(
+        str(workspace()), change_id, title, summary, created_by=created_by
+    )
+    tasks_path = change_dir / "tasks.md"
+    items = core.parse_tasks(_read(tasks_path)) if tasks_path.exists() else []
+    await store.sync_tasks(row["id"], items)
+    return row
+
+
+async def sync_workspace(*, created_by: str = "") -> list[dict[str, Any]]:
+    from machina.db.connection import db
+
+    if not db.connected:
+        return []
+    root = workspace() / "openspec" / "changes"
+    if not root.is_dir() or root.is_symlink():
+        return []
+    changes: list[dict[str, Any]] = []
+    for entry in sorted(root.iterdir()):
+        if entry.name == "archive" or entry.is_symlink() or not entry.is_dir():
+            continue
+        if not core.is_change_id(entry.name):
+            continue
+        try:
+            changes.append(await _index_change_async(entry.name, created_by=created_by))
+        except (OSError, ValueError):
+            continue
+    return changes
+
+
+async def list_changes(*, include_archived: bool = False) -> list[dict[str, Any]]:
+    await sync_workspace()
+    return await store.list_changes(str(workspace()), include_archived=include_archived)
+
+
+def _read_optional(path: Path, *, limit: int = 32_768) -> str:
+    try:
+        return _read(path, limit)
+    except (OSError, ValueError):
+        return ""
+
+
+async def detail(change_id: str) -> dict[str, Any]:
+    change_dir = _change_dir(change_id)
+    if change_dir.exists():
+        await _index_change_async(change_id)
+    row = await store.get_change(str(workspace()), change_id)
+    if row is None:
+        await _index_change_async(change_id)
+        row = await store.get_change(str(workspace()), change_id)
+    if row is None:
+        raise ValueError("plan change not found")
+    change_dir = _change_dir(change_id)
+    proposal = redact_secrets(_read_optional(change_dir / "proposal.md")).text
+    tasks = await store.list_tasks(row["id"])
+    row = dict(row)
+    row["proposal"] = proposal[:8_000]
+    row["tasks"] = tasks
+    return row
+
+
+async def approve(change_id: str) -> dict[str, Any]:
+    change_dir = _change_dir(change_id)
+    if change_dir.exists():
+        await _index_change_async(change_id)
+    row = await store.get_change(str(workspace()), change_id)
+    if row is None:
+        await _index_change_async(change_id)
+        row = await store.get_change(str(workspace()), change_id)
+    if row is None:
+        raise ValueError("plan change not found")
+    if row["status"] == "archived":
+        raise ValueError("an archived plan cannot be approved")
+    approved = await store.approve(row["id"])
+    if approved is None:
+        raise ValueError("plan cannot be approved in its current state")
+    return await detail(change_id)
+
+
+async def start_task(task_id: str) -> dict[str, Any]:
+    goal = await store.start_task(task_id)
+    task = await _task_change_id(task_id)
+    return {"goal": goal, "change": await detail(task)}
+
+
+async def _task_change_id(task_id: str) -> str:
+    from machina.db.connection import db
+
+    row = await db.fetchrow(
+        "SELECT c.change_id FROM plan_tasks t JOIN plan_changes c ON c.id=t.change_id "
+        "WHERE t.id=$1",
+        __import__("uuid").UUID(str(task_id)),
+    )
+    if row is None:
+        raise ValueError("plan task not found")
+    return row["change_id"]
+
+
+async def finish_task(task_id: str, *, evidence: str = "") -> dict[str, Any]:
+    result = await store.finish_task(task_id, evidence=evidence)
+    change_id = await _task_change_id(task_id)
+    _check_task(change_id, result.get("title") or "")
+    result["change"] = await detail(change_id)
+    return result
+
+
+def _check_task(change_id: str, title: str) -> None:
+    if not title:
+        return
+    path = _change_dir(change_id) / "tasks.md"
+    if not path.exists():
+        return
+    text = _read(path)
+    updated, changed = core.check_task(text, title)
+    if changed:
+        _write(path, updated)
+
+
+def _delta_files(change_dir: Path) -> list[tuple[str, Path]]:
+    specs_root = change_dir / "specs"
+    if not specs_root.exists():
+        return []
+    result = []
+    for capability in capabilities(specs_root)[0]:
+        path = specs_root / capability / "spec.md"
+        if path.exists():
+            result.append((capability, path))
+    return result
+
+
+async def archive(change_id: str, *, confirm: bool = False) -> dict[str, Any]:
+    if not confirm:
+        raise ValueError("archive requires explicit confirmation")
+    row = await store.get_change(str(workspace()), change_id)
+    if row is None:
+        raise ValueError("plan change not found")
+    if row["status"] == "archived":
+        return {"archived": True, "change_id": change_id, "applied": []}
+    if row["status"] not in ("approved", "active", "done"):
+        raise ValueError("approve the plan before archiving")
+    tasks = await store.list_tasks(row["id"])
+    open_tasks = [task["title"] for task in tasks if task["status"] != "done"]
+    if open_tasks:
+        raise ValueError(f"{len(open_tasks)} task(s) are still open")
+    change_dir = _change_dir(change_id)
+    for task in tasks:
+        _check_task(change_id, task["title"])
+    planned_writes: list[tuple[Path, str]] = []
+    applied: list[str] = []
+    for capability, delta_path in _delta_files(change_dir):
+        delta = _read(delta_path)
+        baseline_path = workspace() / "openspec" / "specs" / capability / "spec.md"
+        existing = _read_optional(baseline_path)
+        if existing:
+            baseline = existing
+            errors = compare_delta(delta, baseline)
+            if errors:
+                raise ValueError(f"{capability}: " + "; ".join(errors[:3]))
+        else:
+            baseline = f"# {capability}\n\n## Requirements\n"
+        try:
+            merged = core.apply_delta(baseline, delta)
+        except ValueError as error:
+            raise ValueError(f"{capability}: {error}") from error
+        planned_writes.append((baseline_path, merged))
+        applied.append(capability)
+    for path, text in planned_writes:
+        _write(path, text)
+    archive_root = workspace() / "openspec" / "changes" / "archive"
+    if archive_root.is_symlink():
+        raise ValueError("archive directory must not be a symlink")
+    archive_root.mkdir(parents=True, exist_ok=True)
+    destination = archive_root / f"{date.today().isoformat()}-{change_id}"
+    suffix = 2
+    while destination.exists():
+        destination = archive_root / f"{date.today().isoformat()}-{change_id}-{suffix}"
+        suffix += 1
+    shutil.move(str(change_dir), str(destination))
+    await store.mark_archived(row["id"])
+    return {
+        "archived": True,
+        "change_id": change_id,
+        "path": _relative(destination),
+        "applied": sorted(applied),
+    }

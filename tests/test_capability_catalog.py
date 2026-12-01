@@ -81,9 +81,9 @@ def test_catalog_sections_are_present_and_bounded() -> None:
         "surfaces",
         "all",
     }
-    # Resident tools add three names; keep the generated catalog bounded.
-    assert len(json.dumps(catalog_module.catalog("all"))) <= 20_000
-    assert len(catalog_module.capability_index()) <= 3_000
+    # Resident and plan tools add names; keep the generated catalog bounded.
+    assert len(json.dumps(catalog_module.catalog("all"))) <= 21_000
+    assert len(catalog_module.capability_index()) <= 3_100
 
 
 def test_catalog_rejects_unknown_sections() -> None:

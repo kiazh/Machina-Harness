@@ -1402,7 +1402,9 @@ async def list_goals(*, status: str | None = None, limit: int = 50) -> list[dict
             WHERE m.child_session_id=g.heartbeat_worker_id
             ORDER BY m.created_at DESC,m.id DESC LIMIT 1
         ) worker ON TRUE
-        WHERE ($1::text IS NULL OR g.status=$1) ORDER BY updated_at DESC LIMIT $2
+        WHERE ($1::text IS NULL OR g.status=$1)
+          AND g.plan_task_id IS NULL
+        ORDER BY updated_at DESC LIMIT $2
         """,
         status,
         max(1, limit),

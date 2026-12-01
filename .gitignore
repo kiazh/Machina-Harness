@@ -140,6 +140,9 @@ notch/build/
 docs/trailer-hf/out/
 docs/trailer-hf/.hyperframes/
 
+# Generated README close-up composition previews
+docs/assets/readme/source/*-closeup.html
+
 # Remotion harness tour build artifacts
 docs/remotion/node_modules/
 docs/remotion/out/

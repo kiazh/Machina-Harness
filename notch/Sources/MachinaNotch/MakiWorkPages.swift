@@ -187,6 +187,31 @@ struct MakiWorkView: View {
                 .padding(.bottom, 12)
             }
 
+            MakiDivider()
+            HStack {
+                MakiSectionLabel(text: "Plans", trailing: "\(model.plans.count)")
+                if model.plans.count > 4 {
+                    Button("See all") { actions.go(.plans) }
+                        .buttonStyle(MakiButtonStyle(kind: .flat))
+                        .font(.system(size: 11))
+                }
+            }
+            if model.plans.isEmpty {
+                MakiEmpty.line("No active plan. Ask Maki to plan a change.")
+            } else {
+                ForEach(Array(model.plans.prefix(4).enumerated()), id: \.element.id) { index, plan in
+                    MakiWorkRow(
+                        title: plan.title,
+                        description: "\(plan.progress) tasks · \(plan.summary)",
+                        badge: plan.status.capitalized,
+                        badgeWarn: false,
+                        index: index,
+                        action: { actions.openPlan(plan.change_id) }
+                    )
+                }
+            }
+
+            MakiDivider()
             HStack(spacing: 8) {
                 ForEach(Filter.allCases, id: \.self) { item in
                     MakiHover { hovering in
@@ -276,6 +301,7 @@ struct MakiWorkView: View {
                 .foregroundStyle(MakiPalette.dim)
                 .padding(.top, 8)
         }
+        .onAppear { model.loadPlans() }
     }
 
     private func confirmClearHistory() {
@@ -330,6 +356,202 @@ struct MakiWorkView: View {
         if goal.status == "done" { return "Completed" }
         if goal.status == "cancelled" { return "Stopped" }
         return goal.attemptLabel ?? "In progress"
+    }
+}
+
+// MARK: - Plans
+
+struct MakiPlansView: View {
+    @ObservedObject var model: NotchModel
+    let actions: MakiActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MakiBackButton(action: actions.back)
+            MakiPageTitle(title: "Plans", detail: "Reviewed specs and the tasks they break into.")
+            if model.plans.isEmpty {
+                MakiEmpty.line("No active plan. Ask Maki to plan a change.")
+            } else {
+                ForEach(Array(model.plans.enumerated()), id: \.element.id) { index, plan in
+                    MakiWorkRow(
+                        title: plan.title,
+                        description: "\(plan.progress) tasks · \(plan.summary)",
+                        badge: plan.status.capitalized,
+                        badgeWarn: false,
+                        index: index,
+                        action: { actions.openPlan(plan.change_id) }
+                    )
+                }
+            }
+        }
+        .onAppear { model.loadPlans() }
+    }
+}
+
+// MARK: - Plan detail
+
+struct MakiPlanView: View {
+    @ObservedObject var model: NotchModel
+    let actions: MakiActions
+    let changeID: String?
+
+    private var plan: PlanChange? {
+        guard let changeID else { return model.plans.first }
+        return model.planDetail?.change_id == changeID
+            ? model.planDetail
+            : model.plans.first { $0.change_id == changeID }
+    }
+
+    private var tasks: [PlanTask] { plan?.tasks ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MakiBackButton(action: actions.back)
+            if let plan {
+                MakiPageTitle(title: plan.title, detail: plan.summary)
+                HStack(spacing: 8) {
+                    MakiBadge(text: statusLabel(plan))
+                    Spacer(minLength: 6)
+                    Text("\(plan.progress) tasks")
+                        .font(MakiType.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(MakiPalette.muted)
+                }
+                Text("openspec/changes/\(plan.change_id)")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.tertiary)
+                    .textSelection(.enabled)
+                    .padding(.top, 5)
+
+                if plan.isDraft {
+                    Text("Review the proposal and spec, then approve the plan before any task starts.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MakiPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+                    Button("Approve plan") { model.approvePlan(plan) }
+                        .buttonStyle(MakiButtonStyle(kind: .primary))
+                        .padding(.top, 10)
+                        .disabled(model.planBusy)
+                }
+
+                MakiDivider()
+                MakiSectionLabel(text: "Tasks", trailing: "\(plan.done_count)/\(plan.task_count)")
+                if tasks.isEmpty {
+                    MakiEmpty.line("No task has been written for this change.")
+                } else {
+                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
+                        taskRow(task, plan: plan, index: index)
+                    }
+                }
+
+                if ["approved", "active", "done"].contains(plan.status)
+                    && (plan.task_count == 0 || plan.done_count == plan.task_count) {
+                    MakiDivider()
+                    Text("Every task is complete. Archiving applies the delta specs to the baseline and moves the change into the archive.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Archive plan") {
+                        model.askConfirmation(
+                            title: "Archive this plan?",
+                            message: "The delta specs will be applied to openspec/specs and the change moved into openspec/changes/archive.",
+                            confirmLabel: "Archive plan"
+                        ) {
+                            model.archivePlan(plan)
+                            actions.back()
+                        }
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .danger))
+                    .padding(.top, 10)
+                    .disabled(model.planBusy)
+                }
+                if let error = model.planError {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(MakiPalette.muted)
+                        .padding(.top, 10)
+                }
+            } else {
+                MakiPageTitle(title: "Plan", detail: "No plan is selected.")
+                MakiEmpty.line(model.planError ?? "Loading the plan…")
+            }
+        }
+        .onAppear {
+            if let changeID { model.loadPlanDetail(changeID) }
+        }
+    }
+
+    private func taskRow(_ task: PlanTask, plan: PlanChange, index: Int) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(MakiPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = task.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineLimit(3)
+                }
+                if let acceptance = task.acceptance, !acceptance.isEmpty {
+                    Text("Acceptance: " + acceptance.joined(separator: " · "))
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.dim)
+                        .lineLimit(2)
+                }
+                if let response = task.worker_response, !response.isEmpty {
+                    Text(response)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineLimit(3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            MakiBadge(text: taskStatus(task))
+            if canStart(task, plan: plan) {
+                Button("Start") { model.startPlanTask(task) }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .disabled(model.planBusy)
+            } else if task.workerFinished && !task.isDone {
+                Button("Done") { model.finishPlanTask(task) }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .disabled(model.planBusy)
+            }
+        }
+        .padding(.vertical, 10)
+        .makiReveal(delay: 0.01 + Double(index) * 0.02)
+    }
+
+    private func canStart(_ task: PlanTask, plan: PlanChange) -> Bool {
+        guard task.goal_id == nil else { return false }
+        guard plan.status == "approved" || plan.status == "active" else { return false }
+        return task.status == "pending" || task.status == "blocked"
+    }
+
+    private func taskStatus(_ task: PlanTask) -> String {
+        if task.isDone { return "Done" }
+        if task.workerComplete { return "Review" }
+        switch task.worker_status {
+        case "error": return "Failed"
+        case "interrupted": return "Interrupted"
+        case "cancelled": return "Stopped"
+        default: break
+        }
+        if task.isRunning { return "Running" }
+        return task.status.capitalized
+    }
+
+    private func statusLabel(_ plan: PlanChange) -> String {
+        switch plan.status {
+        case "draft": return "Draft"
+        case "approved": return "Approved"
+        case "active": return "Active"
+        case "done": return "Done"
+        case "archived": return "Archived"
+        default: return plan.status.capitalized
+        }
     }
 }
 

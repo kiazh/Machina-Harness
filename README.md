@@ -355,17 +355,17 @@ flowchart TB
 
 ## OpenSpec and change review
 
-### OpenSpec inspection
+### OpenSpec plan graph
 
-[`machina/tools/openspec.py`](machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect. It is workspace-scoped and read-only:
+OpenSpec is integrated as a reviewed plan layer, not an autonomous runner:
 
-- lists active changes and baseline capabilities;
-- checks Requirement/Scenario headings and delta/baseline conflicts;
-- identifies missing artifacts and invalid change metadata;
-- pages local tasks, linked GitHub issues, and issue drafts with explicit offsets;
-- returns issue drafts for review; publication is a separate authorized action.
+- [`machina/tools/openspec.py`](machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect. It lists active changes and baseline capabilities, checks Requirement/Scenario headings and delta/baseline conflicts, finds missing artifacts, and pages tasks, linked GitHub issues, and issue drafts.
+- [`machina/tools/plan.py`](machina/tools/plan.py) registers `plan_write` with the `fs.write` effect. It writes only under `openspec/changes/<id>/`, validates delta specs, renders `tasks.md`, and indexes the change for the Work view. The write is approval-bound like any other reviewed file write.
+- [`machina/plan/`](machina/plan) keeps the durable index: change status (`draft`, `approved`, `active`, `done`, `archived`), stable task IDs, task dependencies, and the link from a task to the resident goal that executes it. The markdown change folder remains the authoring source.
+- Work shows active plans and their tasks. A draft must be approved before a task can start. Starting a task queues it through the existing resident worker path; the result is attached to the task, and the operator marks it done. Archiving requires every task to be closed, applies the delta specs to `openspec/specs/`, and moves the change into `openspec/changes/archive/`.
+- Small fixes can still use the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
-It is **not** an autonomous OpenSpec runner. It does not edit specs, create branches, or publish issues by itself. The human/agent workflow lives in [`machina/core/openspec_workflow.md`](machina/core/openspec_workflow.md), [the shared workflow](docs/agents/domain.md), and [the issue tracker guide](docs/agents/issue-tracker.md).
+It is **not** an autonomous OpenSpec runner. It does not create branches or publish issues by itself, and `plan_write` cannot write outside the change folder. The human/agent workflow lives in [`machina/core/openspec_workflow.md`](machina/core/openspec_workflow.md), [the shared workflow](docs/agents/domain.md), and [the issue tracker guide](docs/agents/issue-tracker.md).
 
 ### Built-in change review
 
@@ -416,7 +416,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 | Skills and agents | Implemented | [`machina/skills/`](machina/skills), [`machina/bundled_agents/`](machina/bundled_agents), [`test_skill_catalog.py`](tests/test_skill_catalog.py) | Skill selection is metadata-ranked; bodies load on demand |
 | Workbench editor and Problems | Implemented | [`ui/src/features/workspace.ts`](ui/src/features/workspace.ts), [`editor-problems.test.ts`](ui/test/editor-problems.test.ts) | TUI workspace; not a general IDE extension host |
 | Change review and diff | Implemented | [`workspace/reviews.py`](machina/workspace/reviews.py), [`snapshots.py`](machina/workspace/snapshots.py), [`test_review_model.py`](tests/test_review_model.py) | Per-prompt snapshots; review does not auto-apply |
-| OpenSpec inspection | Implemented, read-only | [`tools/openspec.py`](machina/tools/openspec.py), [`core/openspec.py`](machina/core/openspec.py), [`test_openspec.py`](tests/test_openspec.py) | Inspection and drafting only; no autonomous runner |
+| OpenSpec plan graph | Implemented | [`plan/`](machina/plan), [`tools/plan.py`](machina/tools/plan.py), [`tools/openspec.py`](machina/tools/openspec.py), [`test_plan.py`](tests/test_plan.py) | Reviewed writes, Work tasks, worker links, archive; issue publication is separate |
 | Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md), [`docs/REMOTE_MOBILE.md`](docs/REMOTE_MOBILE.md), [`test_remote_mobile.py`](tests/test_remote_mobile.py) | No hosted service or SLA; TLS edge is yours |
 | Native notch | Implemented for macOS | [`notch/`](notch/README.md), [`test_notch_gateway_transport.py`](tests/test_notch_gateway_transport.py) | Developer ID signing and notarization remain open |
 | CodeRabbit | Research only | [`RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) | Not installed, not hosted, not a shipped integration |

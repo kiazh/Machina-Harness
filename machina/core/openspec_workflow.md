@@ -4,6 +4,8 @@
 
 Use this workflow for behavior changes that need a spec or several tasks. Direct fixes can stay in the normal edit-and-test flow. Reuse the relevant active change or start `openspec/changes/<id>/`. Put the motivation and scope in `proposal.md`, implementation decisions in `design.md`, and behavior changes in `specs/<capability>/spec.md`. Use ADDED, MODIFIED, REMOVED, or RENAMED Requirements sections and observable scenarios. Read existing baselines in `openspec/specs/` before drafting deltas.
 
+Use `plan_write` to create the change in one reviewed write when it is available; it writes only under `openspec/changes/<id>/`, validates the delta specs, renders `tasks.md`, and indexes the change for the Work view. Set `skip_specs: true` only when the change has no behavior delta. The plan is written as a draft; the operator approves it in Work before a task is started.
+
 ## Turn the plan into work
 
 Draft testable vertical slices in `tasks.md` as unchecked Markdown tasks with unique, descriptive titles. Sequence wide mechanical migrations as expand, migrate, then contract. Review true blockers before publishing. Run `openspec_inspect` (load it with `tool_load` if needed) and resolve its missing artifacts and errors before publishing. For a change without a behavior delta, set `skip_specs: true` in the change's `.openspec.yaml`.

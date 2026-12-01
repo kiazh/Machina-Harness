@@ -55,6 +55,10 @@ final class NotchModel: ObservableObject {
     @Published private(set) var activityNoticesEnabled = false
     @Published private(set) var activityNoticesDenied = false
     @Published var goals: [ResidentGoal] = []
+    @Published var plans: [PlanChange] = []
+    @Published private(set) var planDetail: PlanChange?
+    @Published private(set) var planBusy = false
+    @Published private(set) var planError: String?
     @Published private(set) var changingGoal = false
     @Published private(set) var clearingChat = false
     @Published private var failedGoalAction: (id: String, message: String)?
@@ -272,6 +276,79 @@ final class NotchModel: ObservableObject {
             async let batchList = try? gateway.batches()
             if let newGoals = await goalList { self.goals = newGoals }
             if let newBatches = await batchList { self.batches = newBatches }
+        }
+    }
+
+    // MARK: - Plans
+
+    func loadPlans() {
+        guard connection == "live" else { return }
+        Task { @MainActor in
+            if let changes = try? await gateway.plans() {
+                self.plans = changes
+            }
+        }
+    }
+
+    func loadPlanDetail(_ changeID: String) {
+        guard connection == "live" else { return }
+        Task { @MainActor in
+            do {
+                self.planDetail = try await gateway.planDetail(changeID)
+                self.planError = nil
+            } catch {
+                self.planError = error.localizedDescription
+            }
+        }
+    }
+
+    private func runPlanAction(_ operation: @escaping () async throws -> PlanChange, toast: String) {
+        guard !planBusy else { return }
+        planBusy = true
+        planError = nil
+        Task { @MainActor in
+            defer { self.planBusy = false }
+            do {
+                let change = try await operation()
+                self.planDetail = change
+                self.plans = (try? await self.gateway.plans()) ?? self.plans
+                self.showToast(toast)
+            } catch {
+                self.planError = error.localizedDescription
+            }
+        }
+    }
+
+    func approvePlan(_ change: PlanChange) {
+        runPlanAction({ try await self.gateway.approvePlan(change.change_id) }, toast: "Plan approved.")
+    }
+
+    func startPlanTask(_ task: PlanTask) {
+        runPlanAction({ try await self.gateway.startPlanTask(task.id) }, toast: "Task queued in Work.")
+    }
+
+    func finishPlanTask(_ task: PlanTask) {
+        let evidence = (task.worker_response ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        runPlanAction(
+            { try await self.gateway.finishPlanTask(task.id, evidence: evidence) },
+            toast: "Task marked done."
+        )
+    }
+
+    func archivePlan(_ change: PlanChange) {
+        guard !planBusy else { return }
+        planBusy = true
+        planError = nil
+        Task { @MainActor in
+            defer { self.planBusy = false }
+            do {
+                _ = try await self.gateway.archivePlan(change.change_id)
+                self.plans = (try? await self.gateway.plans()) ?? []
+                self.planDetail = nil
+                self.showToast("Plan archived.")
+            } catch {
+                self.planError = error.localizedDescription
+            }
         }
     }
 

@@ -9,9 +9,9 @@ One HyperFrames project, four deliverables:
 | `poster` (`compositions/poster.html`) | 1200×720 | still | `out/poster-frames/frame_000001.png` |
 | `gif` (`compositions/gif.html`) | 1200×900 | 7 s | `out/trailer-loop.mp4` → `out/trailer.gif` |
 
-The final copies live in `docs/assets/readme/`:
-`machina-trailer.mp4`, `machina-vertical.mp4`, `trailer-poster.png`,
-`trailer.gif`.
+The final social copies live in `docs/assets/readme/`:
+`machina-trailer.mp4` and `machina-vertical.mp4`. The poster and GIF remain
+reproducible from the compositions but are not kept as duplicate files.
 
 ## Render
 
@@ -80,8 +80,6 @@ the landscape film.
 | --- | ---: | --- |
 | `docs/assets/readme/machina-trailer.mp4` | 4,803,803 | H.264/AAC, 1920×1080, 30 fps, 60.000 s, 1800 frames, yuv420p |
 | `docs/assets/readme/machina-vertical.mp4` | 3,536,262 | H.264/AAC, 1080×1920, 30 fps, 42.000 s, 1260 frames, yuv420p |
-| `docs/assets/readme/trailer-poster.png` | 362,734 | 1200×720 |
-| `docs/assets/readme/trailer.gif` | 3,457,871 | 1200×900, 30 fps, 7.000 s, 210 frames |
 
 ## Assets and fonts
 

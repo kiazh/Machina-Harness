@@ -176,6 +176,7 @@ def test_spec_requests_load_the_shared_workflow_before_a_repo_has_specs(tmp_path
     hint = context_hint(tmp_path, "Draft a spec for the editor.")
     assert "openspec/changes/<id>/" in hint
     assert "GitHub is authoritative" in hint
+    assert "plan_write" in context_hint(tmp_path, "Plan this change.")
 
 
 def test_duplicate_requirements_are_detected_across_delta_sections():

@@ -10,6 +10,7 @@ struct NotchView: View {
     @State private var page: MakiPage = .home
     @State private var trail: [MakiPage] = []
     @State private var selectedGoalID: String?
+    @State private var selectedPlanID: String?
     @State private var selectedProjectID: String?
     @State private var selectedInterest: String?
     @State private var selectedMemory: String?
@@ -371,6 +372,10 @@ struct NotchView: View {
                                 MakiWorldView(model: model, actions: actions)
                             case .work:
                                 MakiWorkView(model: model, actions: actions)
+                            case .plans:
+                                MakiPlansView(model: model, actions: actions)
+                            case .plan:
+                                MakiPlanView(model: model, actions: actions, changeID: selectedPlanID)
                             case .task:
                                 MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
                             case .live:
@@ -692,7 +697,7 @@ struct NotchView: View {
     private func navActive(_ target: MakiPage) -> Bool {
         if target == page { return true }
         if target == .work {
-            return [.task, .live, .approval, .artifact].contains(page)
+            return [.plans, .plan, .task, .live, .approval, .artifact].contains(page)
         }
         if target == .world {
             return [.world, .project, .projects, .interests, .interestDetail, .journal,
@@ -713,6 +718,12 @@ struct NotchView: View {
                 controller.expand(activate: true)
                 selectedGoalID = id
                 go(.task)
+            },
+            openPlan: { id in
+                controller.expand(activate: true)
+                selectedPlanID = id
+                model.loadPlanDetail(id)
+                go(.plan)
             },
             openProject: { id in
                 controller.expand(activate: true)
