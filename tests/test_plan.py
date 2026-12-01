@@ -232,7 +232,6 @@ async def test_plan_store_links_a_goal_and_closes_the_change(
 @pytest.mark.asyncio
 async def test_service_approve_start_finish_and_archive(disposable_postgres, tmp_path, monkeypatch):
     monkeypatch.setattr(file_tools, "_BASE_DIR", tmp_path)
-    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     from machina.plan import store as plan_store
 
     monkeypatch.setattr(plan_store, "db", disposable_postgres)

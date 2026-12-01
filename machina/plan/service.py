@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from machina.core.openspec import capabilities, compare_delta, validate_spec
-from machina.db.connection import db
 from machina.memory.redaction import redact_secrets
 from machina.plan import core, store
 from machina.tools import file as file_tools
@@ -157,7 +156,7 @@ async def write_change(
         "indexed": False,
     }
     try:
-        if db.connected:
+        if store.db.connected:
             await _index_change_async(change_id, created_by=created_by)
             result["indexed"] = True
     except Exception as error:
@@ -184,7 +183,7 @@ async def _index_change_async(change_id: str, *, created_by: str = "") -> dict[s
 
 
 async def sync_workspace(*, created_by: str = "") -> list[dict[str, Any]]:
-    if not db.connected:
+    if not store.db.connected:
         return []
     root = workspace() / "openspec" / "changes"
     if not root.is_dir() or root.is_symlink():
@@ -258,14 +257,7 @@ async def start_task(task_id: str) -> dict[str, Any]:
 
 
 async def _task_change_id(task_id: str) -> str:
-    row = await db.fetchrow(
-        "SELECT c.change_id FROM plan_tasks t JOIN plan_changes c ON c.id=t.change_id "
-        "WHERE t.id=$1",
-        __import__("uuid").UUID(str(task_id)),
-    )
-    if row is None:
-        raise ValueError("plan task not found")
-    return row["change_id"]
+    return await store.change_id_for_task(task_id)
 
 
 async def finish_task(task_id: str, *, evidence: str = "") -> dict[str, Any]:

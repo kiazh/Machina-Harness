@@ -263,6 +263,17 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
         return _row(goal)
 
 
+async def change_id_for_task(task_uuid: str | uuid.UUID) -> str:
+    row = await db.fetchrow(
+        "SELECT c.change_id FROM plan_tasks t JOIN plan_changes c ON c.id=t.change_id "
+        "WHERE t.id=$1",
+        uuid.UUID(str(task_uuid)),
+    )
+    if row is None:
+        raise ValueError("plan task not found")
+    return row["change_id"]
+
+
 async def finish_task(task_uuid: str | uuid.UUID, *, evidence: str = "") -> dict[str, Any]:
     uid = uuid.UUID(str(task_uuid))
     async with db.acquire() as conn, conn.transaction():
