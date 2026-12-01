@@ -443,7 +443,7 @@ final class NotchModel: ObservableObject {
             await discardPreview()
             throw McpFlowError("\(server.label) did not publish sign-in details. Check the endpoint and try again.")
         }
-        if review.registrationMode == "preregistered-required" || review.registrationMode == "preregistered" {
+        if review.registrationMode == "preregistered-required" {
             await discardPreview()
             throw McpFlowError(
                 "\(server.label) needs a pre-registered OAuth client. Add it from /mcp in the terminal to enter its client ID and callback port."
