@@ -79,6 +79,8 @@ The `j9` gate journey proves the OpenCode → shim → Machina-session roundtrip
 
 Only the schema subset enforced by `machina/connectors/policy.py` is accepted: typed values, properties/required, arrays, enum/const, numeric/string/item bounds and supported combinators. Unsupported constraints or malformed schemas fail closed rather than being silently ignored.
 
+A tool whose name or input schema exceeds the connector catalog bound is omitted from discovery and logged; the rest of the server stays usable and the cached catalog is marked truncated. Airtable's `create_field` schema is larger than the bound, for example, while its 61 other tools connect normally.
+
 Supported: stdio and Streamable HTTP, tools, interactive configuration/authorization/removal, durable local configuration, broker-bound native tool calls, existing exact HTTP approval continuation machinery, and OAuth browser authorization (Authorization Code + S256 PKCE) for HTTP servers with encrypted persistent credentials and refresh. The backend retains disconnect/forget primitives for lower-level callers, but the human menu exposes only **Authorize** and **Remove server**. See [MCP OAuth](MCP_OAUTH.md).
 
 Not supported: HTTP credential-profile authentication, legacy SSE, remote resources/prompts, catalog subscriptions, server-initiated model/filesystem callbacks, automatic executable installation, shared-process connections or complete transport-level DNS-rebinding defenses. Stdio is host execution and is refused in sandbox mode. HTTP disables redirects and inherited proxies and rechecks destinations; normalized result caps do not bound every SDK receive allocation.

@@ -818,6 +818,10 @@ class MCPConnection:
         tools: list[DiscoveredTool] = []
         cursor: Any = None
         truncated = False
+        # One oversized schema must not make an otherwise usable server
+        # undiscoverable (Airtable's create_field is ~75 KB). Omit only that
+        # tool and keep the catalog honest through ``truncated``.
+        omitted = False
         deadline = asyncio.get_running_loop().time() + self.config.discovery_timeout
         seen_cursors: set[str] = set()
         try:
@@ -834,11 +838,24 @@ class MCPConnection:
                 for entry in page.tools or []:
                     name = str(getattr(entry, "name", "") or "")
                     if not name or len(name) > MAX_TOOL_NAME_CHARS:
-                        raise ConnectionFailed("tool name exceeds the supported bound")
+                        omitted = True
+                        logger.warning(
+                            "mcp tool omitted: %s name exceeds %d chars",
+                            self.config.id,
+                            MAX_TOOL_NAME_CHARS,
+                        )
+                        continue
                     schema = getattr(entry, "input_schema", None) or {}
                     schema_json = _bounded_json(schema, MAX_SCHEMA_BYTES)
                     if schema_json is None:
-                        raise ConnectionFailed("tool schema exceeds the supported bound")
+                        omitted = True
+                        logger.warning(
+                            "mcp tool omitted: %s schema for %s exceeds %d bytes",
+                            self.config.id,
+                            name,
+                            MAX_SCHEMA_BYTES,
+                        )
+                        continue
                     if self._redact(name) != name or self._redact(schema_json) != schema_json:
                         # Rewriting schema values could weaken argument validation
                         # or change an approved dispatch contract. Refuse discovery.
@@ -873,7 +890,7 @@ class MCPConnection:
         self._schemas = {
             tool.remote_name: tool.schema for tool in tools if isinstance(tool.schema, dict)
         }
-        return tools, truncated
+        return tools, truncated or omitted
 
     # ── calls ─────────────────────────────────────────────────────────
 
