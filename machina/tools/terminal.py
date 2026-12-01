@@ -121,7 +121,10 @@ _BLOCKED_ARGS = frozenset({"-exec", "-execdir", "-delete", "-c", "-C", "--config
 def _allowed_workdir_prefixes() -> tuple[str, ...]:
     from machina.core.execution_context import execution_context
 
-    return (str(execution_context("terminal").workspace),)
+    # The canonical execution-context workspace is authoritative; the public
+    # operator/test configuration stays additive for compatibility.
+    prefixes = [str(execution_context("terminal").workspace), *ALLOWED_WORKDIR_PREFIXES]
+    return tuple(dict.fromkeys(prefixes))
 
 
 def _validate_blocked_args(args: list[str]) -> None:
