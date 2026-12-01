@@ -84,6 +84,19 @@ export class ActivityStore {
 			[...jobs.values()].map((job) => ({ sessionId, job })),
 		);
 	}
+	/**
+	 * Live shell count across every retained session, without materializing
+	 * the full job list: the command strip asks for this on every frame.
+	 */
+	runningJobCount(): number {
+		let count = 0;
+		for (const jobs of this.jobs.values()) {
+			for (const job of jobs.values()) {
+				if (job.status === "running" || job.status === "stopping") count += 1;
+			}
+		}
+		return count;
+	}
 	queuedCount(): number {
 		return [...this.queues.values()].reduce((total, items) => total + items.length, 0);
 	}

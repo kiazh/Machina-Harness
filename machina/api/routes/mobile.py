@@ -508,6 +508,7 @@ async def mobile_approvals(
 ) -> dict[str, Any]:
     """Pending human approvals for one session or the recent mobile set."""
     from machina.permissions import store as approval_store
+    from machina.resident import store as resident_store
 
     if sessionId is not None:
         await _session_or_404(sessionId)
@@ -517,7 +518,6 @@ async def mobile_approvals(
     approvals: list[dict[str, Any]] = []
     try:
         from machina.resident import runtime as resident_runtime
-        from machina.resident import store as resident_store
 
         _profile, resident = await resident_runtime.ensure_session()
         resident_id = str(resident.id)
@@ -530,8 +530,8 @@ async def mobile_approvals(
     session_ids.extend(
         str(session.id) for session in sessions if str(session.id) not in session_ids
     )
-    for identifier in session_ids[:20]:
-        approvals.extend(await approval_store.list_pending(identifier))
+    # One grouped query for every recent session instead of one per session.
+    approvals.extend(await resident_store.pending_approvals_for_sessions(session_ids))
     unique: dict[str, dict[str, Any]] = {}
     for item in approvals:
         unique.setdefault(str(item.get("request_id") or ""), item)

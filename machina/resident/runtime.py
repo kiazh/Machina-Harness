@@ -564,14 +564,17 @@ async def ensure_session() -> tuple[dict[str, Any], Any]:
 
 async def profile_status(*, include_approvals: bool = False) -> dict[str, Any]:
     profile, session = await ensure_session()
-    list_approvals = (
-        store.family_pending_approvals if include_approvals else store.pending_approvals
+    approval_task = (
+        store.family_pending_approvals(str(session.id))
+        if include_approvals
+        else store.pending_approval_count(session_id=str(session.id))
     )
-    approvals, grants, memory = await asyncio.gather(
-        list_approvals(session_id=str(session.id)),
+    approvals, grants, memory_count = await asyncio.gather(
+        approval_task,
         store.list_grants(),
-        store.core_memory_rows(),
+        store.core_memory_count(),
     )
+    pending_count = len(approvals) if include_approvals else approvals
     return {
         "profile": {
             "key": profile.get("profile_key"),
@@ -586,10 +589,10 @@ async def profile_status(*, include_approvals: bool = False) -> dict[str, Any]:
         "model": session.model,
         "provider": session.provider,
         "executionMode": session.execution_mode,
-        "pendingApprovals": len(approvals),
+        "pendingApprovals": pending_count,
         **({"approvalCards": approvals} if include_approvals else {}),
         "grants": [store.grant_view(grant) for grant in grants],
-        "coreMemoryCount": len(memory),
+        "coreMemoryCount": memory_count,
     }
 
 

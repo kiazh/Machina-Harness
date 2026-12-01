@@ -142,6 +142,7 @@ struct MakiWorldView: View {
     @ViewBuilder
     private var selfCard: some View {
         if let selfModel = model.residentSelf {
+            let topTraits = topTraits(selfModel)
             MakiCard {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top) {
@@ -161,9 +162,9 @@ struct MakiWorldView: View {
                         Button("Correct") { actions.go(.selfDetail) }
                             .buttonStyle(MakiButtonStyle())
                     }
-                    if !topTraits(selfModel).isEmpty {
+                    if !topTraits.isEmpty {
                         HStack(spacing: 6) {
-                            ForEach(Array(topTraits(selfModel).enumerated()), id: \.offset) { _, trait in
+                            ForEach(Array(topTraits.enumerated()), id: \.offset) { _, trait in
                                 Text(trait.0.capitalized)
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(MakiPalette.muted)

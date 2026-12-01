@@ -34,9 +34,21 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard ProcessInfo.processInfo.environment["MACHINA_NOTCH_FRAME_LOG"] == "1",
-              window != nil, frameLink == nil else { return }
-        let link = displayLink(target: self, selector: #selector(frameTick(_:)))
+        installFrameLinkIfNeeded()
+        // Retry once the panel finishes assembling in case no screen was
+        // resolvable during the first callback.
+        guard frameLink == nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.installFrameLinkIfNeeded() }
+    }
+
+    private func installFrameLinkIfNeeded() {
+        guard ProcessInfo.processInfo.environment["MACHINA_NOTCH_FRAME_LOG"] == "1" else { return }
+        guard frameLink == nil else { return }
+        // An NSView display link pauses when the panel is occluded (for
+        // example by another always-on-top island). The screen link keeps
+        // sampling the real main-thread cadence for the debug run.
+        guard let screen = window?.screen ?? NSScreen.main else { return }
+        let link = screen.displayLink(target: self, selector: #selector(frameTick(_:)))
         link.add(to: .main, forMode: .common)
         frameLink = link
     }
@@ -140,6 +152,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private var screen: NSScreen?
     private var metrics = IslandMetrics()
     private var monitors: [Any] = []
+    private var systemObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     private var cancellables = Set<AnyCancellable>()
     private var glanceWork: DispatchWorkItem?
     private var glanceHideWork: DispatchWorkItem?
@@ -174,9 +187,11 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private let measureMode = ProcessInfo.processInfo.environment["MACHINA_NOTCH_MEASURE"] == "1"
     private let signposter = OSSignposter(subsystem: "com.machina.notch", category: "island")
 
-    func debugLog(_ message: String) {
+    func debugLog(_ message: @autoclosure () -> String) {
+        // Autoclosure: callers pass interpolated diagnostics, and building
+        // those strings is only acceptable when debugging is on.
         guard debugEnabled else { return }
-        FileHandle.standardError.write(Data("[notch] \(message)\n".utf8))
+        FileHandle.standardError.write(Data("[notch] \(message())\n".utf8))
     }
 
     override init() {
@@ -257,10 +272,22 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     func shutDown() {
         shortcut.stop()
         model.stop()
-    }
-
-    func toggle() {
-        setExpanded(!desiredExpanded, activate: true, restoreFocus: true)
+        cancelCollapse()
+        cancelVoiceReplyWatch()
+        glanceWork?.cancel()
+        glanceHideWork?.cancel()
+        shellSignpostWork?.cancel()
+        shellConvergenceWork?.cancel()
+        for monitor in monitors { NSEvent.removeMonitor(monitor) }
+        monitors.removeAll()
+        for observer in systemObservers { observer.center.removeObserver(observer.token) }
+        systemObservers.removeAll()
+        cancellables.removeAll()
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            self.statusItem = nil
+            statusMenu = nil
+        }
     }
 
     /// One physical-camera action, shared by the AppKit click monitors and the
@@ -453,6 +480,8 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         if desiredExpanded == target {
             // Even a redundant intent must repair a stale published value or a
             // frame left behind by an interrupted morph.
+            shellSignpostWork?.cancel()
+            shellSignpostWork = nil
             if model.expanded != target {
                 withAnimation(nil) { model.expanded = target }
             }
@@ -651,10 +680,12 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     private func scheduleCollapse() {
         guard model.expanded, collapseWork == nil else { return }
         guard canAutoCollapse else {
-            let reason = "key=\(panel.isKeyWindow) menu=\(menuOpen) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"
-            if reason != lastBlockedReason {
-                lastBlockedReason = reason
-                debugLog("collapse blocked \(reason)")
+            if debugEnabled {
+                let reason = "key=\(panel.isKeyWindow) menu=\(menuOpen) composer=\(model.composerFocused) draft=\(!model.draft.isEmpty) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"
+                if reason != lastBlockedReason {
+                    lastBlockedReason = reason
+                    debugLog("collapse blocked \(reason)")
+                }
             }
             return
         }
@@ -811,24 +842,25 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             point, screen: screen, expanded: expanded, glance: wideCompact,
             width: expanded ? model.shellWidth : nil, inset: 2
         )
-        let banner = (!expanded && model.banner != nil)
-            ? metrics.bannerRect(in: screen)
-            : .null
-        let insideBanner = banner.contains(point)
-        let inside = insideIsland || insideBanner
+        let inside = insideIsland
 
-        if insideIsland != lastInsideIsland {
+        let insideChanged = insideIsland != lastInsideIsland
+        if insideChanged {
             lastInsideIsland = insideIsland
-            debugLog("pointer insideIsland=\(insideIsland) insideBanner=\(insideBanner) expanded=\(expanded) glance=\(glance) voice=\(voiceSurface) visible=\(model.glanceVisible) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow)")
+            debugLog("pointer insideIsland=\(insideIsland) expanded=\(expanded) glance=\(glance) voice=\(voiceSurface) visible=\(model.glanceVisible) ignores=\(panel.ignoresMouseEvents) suppress=\(suppressHover) key=\(panel.isKeyWindow)")
         }
 
-        panel.ignoresMouseEvents = !inside
-        if inside { NSCursor.arrow.set() }
+        // Mouse tracking fires far more often than this state changes. Writing
+        // the window-server passthrough flag or the cursor on every event is
+        // redundant work on the main thread.
+        let ignores = !inside
+        if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
+        if insideChanged, inside { NSCursor.arrow.set() }
 
         if expanded {
             if insideIsland {
                 cancelCollapse()
-            } else if !insideBanner {
+            } else {
                 scheduleCollapse()
             }
         } else if voiceSurface {
@@ -930,6 +962,18 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         case later
     }
 
+    /// Mirrors MakiGlanceView's close button and footer row. Kept in one place
+    /// so the AppKit hit test and the SwiftUI card cannot drift apart.
+    private enum GlanceGeometry {
+        static let sidePadding: CGFloat = 17
+        static let cardTopPadding: CGFloat = 7
+        static let closeButton: CGFloat = 28
+        static let footerTop: CGFloat = 14
+        static let primaryWidth: CGFloat = 180
+        static let laterWidth: CGFloat = 130
+        static let footerHeight: CGFloat = 34
+    }
+
     private var glancePrimaryOpensTalk: Bool {
         model.status?.profile.paused != true
             && model.approvals.isEmpty
@@ -937,22 +981,31 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             && [.resting, .listening, .offline].contains(model.makiMood)
     }
 
-    /// Control frames mirror MakiGlanceView's 17pt side padding, 28pt X and
-    /// bottom button row. Everything else in the glance is the expand target.
+    /// Control frames mirror MakiGlanceView's padding, X and bottom button row.
+    /// Everything else in the glance is the expand target.
     private func glanceControl(at point: NSPoint, screen: NSScreen) -> GlanceControl? {
         let rect = metrics.islandRect(in: screen, expanded: false, glance: true)
+        let geometry = GlanceGeometry.self
         // The glance surface starts below the compact camera strip.
         let cardTop = rect.maxY - metrics.compactHeight
         let close = NSRect(
-            x: rect.maxX - 17 - 28, y: cardTop - 7 - 28,
-            width: 28, height: 28
+            x: rect.maxX - geometry.sidePadding - geometry.closeButton,
+            y: cardTop - geometry.cardTopPadding - geometry.closeButton,
+            width: geometry.closeButton,
+            height: geometry.closeButton
         )
         if close.contains(point) { return .close }
-        let rowY = rect.minY + 14
-        let primary = NSRect(x: rect.maxX - 17 - 180, y: rowY, width: 180, height: 34)
+        let rowY = rect.minY + geometry.footerTop
+        let primary = NSRect(
+            x: rect.maxX - geometry.sidePadding - geometry.primaryWidth,
+            y: rowY, width: geometry.primaryWidth, height: geometry.footerHeight
+        )
         if primary.contains(point) { return .primary }
         if model.approvals.first != nil || model.readyInitiative != nil {
-            let later = NSRect(x: rect.minX + 17, y: rowY, width: 130, height: 34)
+            let later = NSRect(
+                x: rect.minX + geometry.sidePadding, y: rowY,
+                width: geometry.laterWidth, height: geometry.footerHeight
+            )
             if later.contains(point) { return .later }
         }
         return nil
@@ -1045,19 +1098,22 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
     // MARK: - System observers
 
     private func observeSystem() {
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        func observe(
+            _ center: NotificationCenter, _ name: Notification.Name, object: Any? = nil,
+            _ handler: @escaping @Sendable (Notification) -> Void
+        ) {
+            let token = center.addObserver(
+                forName: name, object: object, queue: .main, using: handler
+            )
+            systemObservers.append((center, token))
+        }
+
+        observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { [weak self] _ in
             Task { @MainActor in self?.applyLayout() }
         }
 
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
+        observe(workspaceCenter, NSWorkspace.didActivateApplicationNotification) { [weak self] notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             Task { @MainActor in
                 guard let self else { return }
@@ -1082,11 +1138,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
 
         // A window can lose key status without another app activating (a sheet,
         // a spaces switch, or a menu). Treat that as an explicit collapse too.
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification,
-            object: panel,
-            queue: .main
-        ) { [weak self] _ in
+        observe(NotificationCenter.default, NSWindow.didResignKeyNotification, object: panel) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.shouldCollapseOnFocusLoss else { return }
                 self.collapse(restoreFocus: false)
@@ -1094,11 +1146,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
         }
 
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(
-                forName: name,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
+            observe(workspaceCenter, name) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
                     self.pendingCameraPressEvent = nil
@@ -1109,11 +1157,7 @@ final class NotchPanelController: NSObject, NSMenuDelegate, DesktopPanelYielding
             }
         }
 
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        observe(workspaceCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.updatePanelFrame()

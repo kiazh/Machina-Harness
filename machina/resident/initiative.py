@@ -105,6 +105,9 @@ class Situation:
     dismissed: bool = False
     resume_at: datetime | None = None
     pending_shared: bool = False
+    #: Last time an initiative was actually shared (populated by
+    #: ``load_situation`` so ``status`` does not need a second aggregate query).
+    last_shared: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,6 +349,7 @@ async def load_situation(
     cooldown_until: datetime | None = None
     dismissed = False
     pending_shared = False
+    last_shared: datetime | None = None
     if getattr(target, "connected", False):
         row = await target.fetchrow(
             """
@@ -395,6 +399,7 @@ async def load_situation(
         dismissed=dismissed,
         resume_at=resume_at,
         pending_shared=pending_shared,
+        last_shared=last_shared,
     )
 
 
@@ -550,14 +555,7 @@ def _attention(
     return items
 
 
-async def pending(
-    *, database: Any | None = None, now: datetime | None = None, limit: int = 8
-) -> list[dict[str, Any]]:
-    """Return durable initiative items, newest first, for status surfaces."""
-    target = _database(database)
-    now = now or datetime.now(UTC)
-    if not getattr(target, "connected", False):
-        return []
+async def _pending_items(target: Any, *, now: datetime, limit: int) -> list[dict[str, Any]]:
     rows = await target.fetch(
         """
         SELECT id::text AS id, kind, payload, status, created_at, claimed_at
@@ -568,7 +566,18 @@ async def pending(
         SOURCE,
         max(1, min(limit, 20)),
     )
-    items = [item for item in (_view(row, now=now) for row in rows) if item is not None]
+    return [item for item in (_view(row, now=now) for row in rows) if item is not None]
+
+
+async def pending(
+    *, database: Any | None = None, now: datetime | None = None, limit: int = 8
+) -> list[dict[str, Any]]:
+    """Return durable initiative items, newest first, for status surfaces."""
+    target = _database(database)
+    now = now or datetime.now(UTC)
+    if not getattr(target, "connected", False):
+        return []
+    items = await _pending_items(target, now=now, limit=limit)
     if not items:
         return items
     situation = await load_situation(target, now=now)
@@ -578,14 +587,22 @@ async def pending(
 async def status(*, database: Any | None = None, now: datetime | None = None) -> dict[str, Any]:
     target = _database(database)
     now = now or datetime.now(UTC)
-    items = await pending(database=target, now=now)
     last_shared = None
+    items: list[dict[str, Any]] = []
     if getattr(target, "connected", False):
-        last_shared = await target.fetchval(
-            "SELECT max(COALESCE(claimed_at, finished_at)) FROM resident_events "
-            "WHERE source=$1 AND status IN ('claimed', 'done')",
-            SOURCE,
-        )
+        items = await _pending_items(target, now=now, limit=8)
+        if items:
+            # One combined read supplies interruption state, cooldown, and
+            # ``last_shared``; the previous code issued a third aggregate query.
+            situation = await load_situation(target, now=now)
+            items = _attention(items, now=now, situation=situation)
+            last_shared = situation.last_shared
+        else:
+            last_shared = await target.fetchval(
+                "SELECT max(COALESCE(claimed_at, finished_at)) FROM resident_events "
+                "WHERE source=$1 AND status IN ('claimed', 'done')",
+                SOURCE,
+            )
     cooldown_until = last_shared + COOLDOWN if last_shared is not None else None
     boundaries = [_parse_time(item.get("notBefore")) for item in items]
     boundaries = [value for value in boundaries if value is not None and value > now]

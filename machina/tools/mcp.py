@@ -188,10 +188,11 @@ async def mcp_disconnect(name: str, remove: bool = True) -> str:
 async def mcp_list(connector: str = "", offset: int = 0) -> str:
     agent_id, _ = await active_agent_scope()
     service = _service()
-    await service.refresh()
     if type(offset) is not int or offset < 0:
         raise ToolError("offset must be a non-negative integer")
     if not connector:
+        # ``service.list()`` refreshes the inventory itself; an extra refresh
+        # here re-read and re-validated every stored config a second time.
         servers = [s for s in await service.list() if not s["owner"] or s["owner"] == agent_id]
         page = servers[offset : offset + 20]
         return json.dumps(
@@ -220,6 +221,9 @@ async def mcp_list(connector: str = "", offset: int = 0) -> str:
         )
     from machina.connectors.execution import _owner
 
+    # Only the single-connector page needs an explicit refresh: it reads the
+    # registry directly instead of going through ``service.list()``.
+    await service.refresh()
     _owner(service._config(connector), agent_id)
     service._live_connection(connector)
     tools = service.registry.tools_for(connector)
@@ -248,7 +252,10 @@ async def mcp_describe(name: str) -> str:
     from machina.connectors.execution import _owner
 
     _owner(service._config(tool.connector_id), agent_id)
-    return json.dumps({"untrusted_catalog": True, **await service.tools_describe(name)})
+    # The inventory was just refreshed above; refresh=False avoids reading and
+    # validating the same durable config a second time in one tool call.
+    described = await service.tools_describe(name, refresh=False)
+    return json.dumps({"untrusted_catalog": True, **described})
 
 
 @registry.register(

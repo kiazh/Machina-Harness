@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from typing import Any
 
 from rich.console import Console
@@ -97,14 +97,9 @@ logger = logging.getLogger(__name__)
 console = Console()
 
 
-# Growth-progress listeners: (session_id, stage, detail) callbacks for
-# background training moments (consolidation wins, staged learning
-# reviews). Transports with a UI register per turn; the agent never blocks
-# on them and one failing listener never affects the others or the turn.
-# Stages: "consolidation_done" (detail: "N new memories"),
-# "review_done" (detail: "staged a learning proposal").
-_GrowthListener = Callable[[str, str, str], None]
-_growth_listeners: list[_GrowthListener] = []
+# Growth-progress listeners live in machina.core.agent_support: the
+# ``add_growth_listener``/``remove_growth_listener`` re-exports above share
+# that one registry (a second local list here would receive no events).
 
 
 # Prompt-section assembly (stale previews, turn capacity, message shaping,

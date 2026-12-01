@@ -1,4 +1,19 @@
+import AppKit
 import SwiftUI
+
+/// System-settings destinations shared by the Now page and Settings. Keeping
+/// them here stops the two surfaces from drifting apart.
+enum MakiLinks {
+    @MainActor
+    static func openInternetAccounts() {
+        for raw in [
+            "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension",
+            "x-apple.systempreferences:com.apple.preferences.internetaccounts",
+        ] {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
+        }
+    }
+}
 
 struct MakiArtifactRef: Hashable, Identifiable {
     let workspace: String

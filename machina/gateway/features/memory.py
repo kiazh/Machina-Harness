@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from machina.core.config import config
@@ -26,12 +27,15 @@ async def memory_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     from machina.memory.store import memory_store
 
     agent_id = (await gw.get_session(params)).agent_id if params.get("sessionId") else None
-    memories = await memory_store.search(
-        agent_id=agent_id, category=_category(params), limit=_int(params, "limit", 20, 1, 500)
+    category = _category(params)
+    limit = _int(params, "limit", 20, 1, 500)
+    memories, total = await asyncio.gather(
+        memory_store.search(agent_id=agent_id, category=category, limit=limit),
+        memory_store.count(agent_id=agent_id),
     )
     return {
         "memories": [_memory(m) for m in memories],
-        "total": await memory_store.count(agent_id=agent_id),
+        "total": total,
     }
 
 
@@ -206,4 +210,5 @@ async def memory_stats(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     from machina.memory.approval import memory_approval_gate
     from machina.memory.store import memory_store
 
-    return {"approval": await memory_approval_gate.get_stats(), "total": await memory_store.count()}
+    approval, total = await asyncio.gather(memory_approval_gate.get_stats(), memory_store.count())
+    return {"approval": approval, "total": total}

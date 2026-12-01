@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StatusHost } from "../src/app/contracts.ts";
-import { StatusController, type HarnessJobView } from "../src/app/status.ts";
+import { MAX_RETAINED_HARNESS_JOBS, StatusController, type HarnessJobView } from "../src/app/status.ts";
 
 const run: HarnessJobView = {
 	id: "abcdef012345",
@@ -61,6 +61,27 @@ test("Activity stops the selected Harness run and keeps its conversation accessi
 	await controller.openHarnessJob(run.id);
 	assert.deepEqual(opened, [run.session_id]);
 	assert.equal(menus(), 1);
+});
+
+test("retained harness jobs are bounded and evict finished runs before working ones", async () => {
+	const { controller, opened, menus } = activity(undefined);
+	const finished = (index: number): HarnessJobView => ({
+		...run,
+		id: `job-${index}`,
+		status: "stopped",
+	});
+	const overflow = MAX_RETAINED_HARNESS_JOBS + 20;
+	for (let index = 0; index < overflow; index++) controller.setHarnessJob(finished(index));
+	// The oldest finished run is gone: opening it cannot reach a conversation.
+	await controller.openHarnessJob("job-0");
+	assert.deepEqual(opened, []);
+	// The newest finished run is still retained.
+	await controller.openHarnessJob(`job-${overflow - 1}`);
+	assert.deepEqual(opened, [run.session_id]);
+	// The original running job outlived the finished-run overflow.
+	await controller.openHarnessJob(run.id);
+	assert.deepEqual(opened, [run.session_id]);
+	assert.equal(menus(), 1, "a working run still offers its stop/open menu");
 });
 
 test("opening, dismissing, or leaving the run menu sends no stop request", async () => {

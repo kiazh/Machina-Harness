@@ -364,10 +364,18 @@ def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
+_TRUNCATION_MARKER = "\n[truncated]"
+
+
 def _bounded(text: str, limit: int) -> str:
+    """Truncate *text* to at most *limit* characters, marker included."""
+    if limit <= 0:
+        return ""
     if len(text) <= limit:
         return text
-    return text[: max(0, limit - len("\n[truncated]"))] + "\n[truncated]"
+    if limit <= len(_TRUNCATION_MARKER):
+        return _TRUNCATION_MARKER[:limit]
+    return text[: limit - len(_TRUNCATION_MARKER)] + _TRUNCATION_MARKER
 
 
 def _redact_output(text: str) -> str:
@@ -576,25 +584,47 @@ def _line_matches_binary(line: str, names: tuple[str, ...]) -> bool:
     return False
 
 
-def _is_running(spec: PlatformSpec) -> bool:
-    """Best-effort process-list scan for the platform binary. Never raises."""
-    pattern = "|".join(re.escape(name) for name in spec.binaries)
+def _scan_env() -> dict[str, str]:
+    """Minimal environment for a process-list probe (no platform config)."""
+    env = _child_process().sanitized_env(None)
+    env["NO_COLOR"] = "1"
+    return env
+
+
+def _process_lines() -> list[str]:
+    """One bounded process-list scan covering every supported harness.
+
+    Detection used to spawn ``pgrep``/``ps`` once per platform; a sweep now
+    shares a single scan. Never raises: an unavailable or failed probe yields
+    an empty list, which reads as "not running".
+    """
+    names = tuple(dict.fromkeys(name for spec in PLATFORMS.values() for name in spec.binaries))
+    pattern = "|".join(re.escape(name) for name in names)
     try:
         pgrep = shutil.which("pgrep")
         if os.name != "nt" and pgrep:
-            result = _run(
-                [pgrep, "-fl", pattern], env=_child_env(spec), timeout=RUNNING_TIMEOUT_SECONDS
-            )
-            lines = result.output.splitlines() if result.returncode in (0, 1) else []
-        else:
-            ps = shutil.which("ps")
-            if not ps:
-                return False
-            result = _run(
-                [ps, "-axo", "pid=,command="], env=_child_env(spec), timeout=RUNNING_TIMEOUT_SECONDS
-            )
-            lines = result.output.splitlines()
-        return any(_line_matches_binary(line, spec.binaries) for line in lines)
+            result = _run([pgrep, "-fl", pattern], env=_scan_env(), timeout=RUNNING_TIMEOUT_SECONDS)
+            return result.output.splitlines() if result.returncode in (0, 1) else []
+        ps = shutil.which("ps")
+        if not ps:
+            return []
+        result = _run(
+            [ps, "-axo", "pid=,command="], env=_scan_env(), timeout=RUNNING_TIMEOUT_SECONDS
+        )
+        return result.output.splitlines()
+    except Exception:
+        return []
+
+
+def _is_running(spec: PlatformSpec, lines: list[str] | None = None) -> bool:
+    """Best-effort process-list scan for the platform binary. Never raises.
+
+    ``lines`` lets a detection sweep reuse one shared process scan; when
+    omitted this performs its own bounded scan (single-platform callers).
+    """
+    try:
+        candidates = _process_lines() if lines is None else lines
+        return any(_line_matches_binary(line, spec.binaries) for line in candidates)
     except Exception:
         return False
 
@@ -828,8 +858,16 @@ class DetectResult:
         return "manual" if self.registered else "no"
 
 
-def detect_platform(spec: PlatformSpec, state: dict[str, Any] | None = None) -> DetectResult:
-    """Detect one platform: installed, version, running, registered, enabled."""
+def detect_platform(
+    spec: PlatformSpec,
+    state: dict[str, Any] | None = None,
+    process_lines: list[str] | None = None,
+) -> DetectResult:
+    """Detect one platform: installed, version, running, registered, enabled.
+
+    ``process_lines`` is an optional shared process scan from a multi-platform
+    sweep; omitting it keeps the standalone bounded scan.
+    """
     if state is None:
         state = load_state()
     binary = _which(spec)
@@ -841,10 +879,15 @@ def detect_platform(spec: PlatformSpec, state: dict[str, Any] | None = None) -> 
         with ThreadPoolExecutor(max_workers=3) as pool:
             version_future = pool.submit(_probe_version, spec, binary)
             list_future = pool.submit(_probe_list, spec, binary)
-            running_future = pool.submit(_is_running, spec)
-            version = version_future.result()
-            probe = list_future.result()
-            running = running_future.result()
+            if process_lines is None:
+                running_future = pool.submit(_is_running, spec)
+                version = version_future.result()
+                probe = list_future.result()
+                running = running_future.result()
+            else:
+                version = version_future.result()
+                probe = list_future.result()
+                running = _is_running(spec, process_lines)
     else:
         version = None
         probe = _ListProbe(False, False, "", "not installed")
@@ -884,10 +927,11 @@ def detect(platforms: list[str] | tuple[str, ...] | None = None) -> dict[str, De
     """Detect every supported platform (or the requested subset), in order."""
     keys = list(platforms) if platforms else list(PLATFORMS)
     state = load_state()
+    lines = _process_lines()
     results: dict[str, DetectResult] = {}
     for key in keys:
         spec = resolve_platform(key)
-        results[spec.key] = detect_platform(spec, state)
+        results[spec.key] = detect_platform(spec, state, lines)
     _remember_detection(results)
     return results
 
@@ -906,10 +950,14 @@ def detect_parallel(
     results: dict[str, DetectResult] = {}
     if not keys:
         return results
-    with ThreadPoolExecutor(max_workers=min(3, len(keys))) as pool:
-        futures = {key: pool.submit(detect_platform, resolve_platform(key), state) for key in keys}
+    specs = {key: resolve_platform(key) for key in keys}
+    lines = _process_lines()
+    with ThreadPoolExecutor(max_workers=min(3, len(specs))) as pool:
+        futures = {
+            key: pool.submit(detect_platform, spec, state, lines) for key, spec in specs.items()
+        }
         for key, future in futures.items():
-            results[resolve_platform(key).key] = future.result()
+            results[specs[key].key] = future.result()
     _remember_detection(results)
     return results
 

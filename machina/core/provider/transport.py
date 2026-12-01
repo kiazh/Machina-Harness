@@ -26,7 +26,6 @@ from machina.observability.instrumentation import instrumented_provider
 # Free-tier models (openrouter/free, *:free) get more retries + longer waits
 # because OpenRouter throttles them aggressively.
 _MAX_RETRIES = 2
-_FREE_MAX_RETRIES = 5
 _RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt
 _FREE_BASE_DELAY = 4.0  # free tier starts slower
 

@@ -28,14 +28,25 @@ async def _run_osascript(command: list[str], timeout: float) -> tuple[int, str, 
         return stdout, stderr
 
     async def stop() -> None:
+        if proc.returncode is not None:
+            return
         try:
             if os.name != "nt":
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
             else:
                 proc.kill()
         except (OSError, ProcessLookupError):
-            proc.kill()
-        await proc.wait()
+            # The group may already be gone (or the launcher exited while its
+            # children remain); fall back to the direct pid and never let a
+            # cleanup error mask the caller's timeout/cancellation.
+            try:
+                proc.kill()
+            except (OSError, ProcessLookupError):
+                pass
+        try:
+            await proc.wait()
+        except (OSError, ProcessLookupError):
+            pass
 
     try:
         stdout, stderr = await asyncio.wait_for(finish(), timeout=timeout)

@@ -477,7 +477,6 @@ class ToolBatchExecutor:
         runnable = [
             item for item in planned if item["name"] is not None and not item.get("_denied")
         ]
-        completion_order: list[dict[str, Any]] = []
         if runnable:
             semaphore = asyncio.Semaphore(_MAX_PARALLEL_TOOLS)
             try:
@@ -510,7 +509,6 @@ class ToolBatchExecutor:
                         logger.exception("tool completion escaped normalization")
                         record_failure("agent.tool_completion", error)
                         raise
-                    completion_order.append(finished)
                     # Yield completions as-ready; metrics and durable records
                     # stay in Phase D's provider-required order.
                     for event in completion_events(finished, s3trace):

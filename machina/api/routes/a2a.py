@@ -31,7 +31,9 @@ router = APIRouter()
 
 _A2A_STATE_KEY = "a2a"
 _A2A_TIMEOUT_SECONDS = 300.0
-_A2A_POLL_SECONDS = 0.25
+#: A blocking A2A request polls the durable turn claim. One second keeps
+#: completion visible promptly while issuing 4x fewer queries than 250 ms.
+_A2A_POLL_SECONDS = 1.0
 
 
 def _now() -> str:
@@ -246,7 +248,9 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
         state, marker = await _task_state(session_id)
         if finished and state == "working":
             await _update_marker(session_id, "completed", message_id)
-        state, marker = await _task_state(session_id)
+            # Only the just-updated marker needs a re-read; the common path
+            # above already has the current state.
+            state, marker = await _task_state(session_id)
     else:
         state, marker = "working", {"state": "working", "updatedAt": _now()}
     history = await _history(session_id)

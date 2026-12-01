@@ -236,29 +236,37 @@ export class Menu implements Component {
 	private visibleWindow(visible: SelectItem[], content: number): SelectItem[] {
 		if (visible.length === 0) return [];
 		// The budget counts physical rows, not items: a two-line entry
-		// consumes two rows of the viewport.
+		// consumes two rows of the viewport. Measure rows lazily: with a
+		// thousands-row menu, shaping every item's label/description just to
+		// count spans costs far more than the visible window itself.
 		const budget = this.rowBudget();
-		const selected = this.getSelectedItem()?.value;
-		const spans = visible.map((item) => this.itemRows(item, content, selected).rows.length);
-		const at = Math.max(0, visible.findIndex(item => item.value === this.selectedValue));
+		const selected = this.selectedValue;
+		const spanAt = (index: number): number => this.itemRows(visible[index]!, content, selected).rows.length;
+		const at = Math.max(0, visible.findIndex(item => item.value === selected));
 		// Center the selection by physical rows, then fill leftover budget.
-		const before = Math.floor(Math.max(0, budget - (spans[at] ?? 1)) / 2);
+		const before = Math.floor(Math.max(0, budget - spanAt(at)) / 2);
 		let start = at;
 		let rowsBefore = 0;
-		while (start > 0 && rowsBefore + (spans[start - 1] ?? 1) <= before) {
-			rowsBefore += spans[start - 1]!;
+		while (start > 0) {
+			const span = spanAt(start - 1);
+			if (rowsBefore + span > before) break;
+			rowsBefore += span;
 			start--;
 		}
 		let end = at;
 		let rows = 0;
-		for (let i = start; i <= end; i++) rows += spans[i]!;
-		while (end + 1 < visible.length && rows + (spans[end + 1] ?? 1) <= budget) {
+		for (let i = start; i <= end; i++) rows += spanAt(i);
+		while (end + 1 < visible.length) {
+			const span = spanAt(end + 1);
+			if (rows + span > budget) break;
 			end++;
-			rows += spans[end]!;
+			rows += span;
 		}
-		while (start > 0 && rows + (spans[start - 1] ?? 1) <= budget) {
+		while (start > 0) {
+			const span = spanAt(start - 1);
+			if (rows + span > budget) break;
 			start--;
-			rows += spans[start]!;
+			rows += span;
 		}
 		return visible.slice(start, end + 1);
 	}
@@ -272,7 +280,7 @@ export class Menu implements Component {
 		}
 		if (!this.multiSelect || event.button !== "left") return undefined;
 		const content = Math.max(1, event.width);
-		const selected = this.getSelectedItem()?.value;
+		const selected = this.selectedValue;
 		const window = this.visibleWindow(this.filtered(), content);
 		// Item rows start after the (possibly multi-line) title + filter row.
 		let row = event.y - this.titleLines().length - 1;
@@ -354,7 +362,10 @@ export class Menu implements Component {
 		const content = Math.max(1, width);
 		const total = Math.max(0, width);
 		const visible = this.filtered();
-		const selected = this.getSelectedItem()?.value;
+		// The selected value is already the canonical selection; resolving it
+		// through getSelectedItem() would re-filter the whole list on every
+		// render for a value we already hold.
+		const selected = this.selectedValue;
 		// Section headers are chrome, not items: counts and navigation only
 		// see selectable rows.
 		const rows = visible.filter((item) => !isSection(item)).length;

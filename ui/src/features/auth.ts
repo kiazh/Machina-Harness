@@ -26,7 +26,7 @@ import type {
 	SubscriptionStatusResult,
 } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
-import type { Command, FeatureHost } from "./types.ts";
+import { options, type Command, type FeatureHost } from "./types.ts";
 
 type Provider = "chatgpt" | "grok" | "copilot" | "opencode" | "kiro";
 
@@ -145,46 +145,33 @@ async function kiroStatus(host: FeatureHost): Promise<KiroGatewayStatus | null> 
 	}
 }
 
-async function statuses(host: FeatureHost): Promise<{
-	chatgpt: ChatGPTAuthStatus | null;
-	grok: SubscriptionStatus | null;
-	copilot: SubscriptionStatus | null;
-	opencode: SubscriptionStatus | null;
-	kiro: KiroGatewayStatus | null;
-}> {
-	const [chatgpt, grok, copilot, opencode, kiro] = await Promise.all([
-		host
-			.request<ChatGPTStatusResult>("auth.chatgpt.status")
-			.then((result) => result.status)
-			.catch(() => null),
-		host
-			.request<SubscriptionStatusResult>("auth.grok.status")
-			.then((result) => result.status)
-			.catch(() => null),
-		host
-			.request<SubscriptionStatusResult>("auth.copilot.status")
-			.then((result) => result.status)
-			.catch(() => null),
-		host
-			.request<SubscriptionStatusResult>("auth.opencode.status")
-			.then((result) => result.status)
-			.catch(() => null),
-		kiroStatus(host),
-	]);
-	return { chatgpt, grok, copilot, opencode, kiro };
-}
-
 async function showStatus(host: FeatureHost, only?: Provider | "hermes"): Promise<void> {
-	const [result, hermes] = await Promise.all([
-		statuses(host),
-		only && only !== "hermes" ? Promise.resolve(null) : hermesStatus(host),
+	const wanted = (provider: Provider | "hermes"): boolean => only === undefined || only === provider;
+	// A scoped status (`/login grok status`) reads that provider only. Fetching
+	// every provider would spend four irrelevant round-trips and let an
+	// unrelated slow status delay the one the user asked for.
+	const [chatgpt, grok, copilot, opencode, kiro, hermes] = await Promise.all([
+		wanted("chatgpt")
+			? host.request<ChatGPTStatusResult>("auth.chatgpt.status").then((result) => result.status).catch(() => null)
+			: null,
+		wanted("grok")
+			? host.request<SubscriptionStatusResult>("auth.grok.status").then((result) => result.status).catch(() => null)
+			: null,
+		wanted("copilot")
+			? host.request<SubscriptionStatusResult>("auth.copilot.status").then((result) => result.status).catch(() => null)
+			: null,
+		wanted("opencode")
+			? host.request<SubscriptionStatusResult>("auth.opencode.status").then((result) => result.status).catch(() => null)
+			: null,
+		wanted("kiro") ? kiroStatus(host) : null,
+		wanted("hermes") ? hermesStatus(host) : null,
 	]);
 	const lines: string[] = [];
-	if (!only || only === "chatgpt") lines.push(result.chatgpt ? renderAuthStatus(result.chatgpt) : "ChatGPT subscription: status unavailable.");
-	if (!only || only === "grok") lines.push(result.grok ? renderGrokStatus(result.grok) : "Grok subscription: status unavailable.");
-	if (!only || only === "copilot") lines.push(result.copilot ? renderCopilotStatus(result.copilot) : "GitHub Copilot: status unavailable.");
-	if (!only || only === "opencode") lines.push(result.opencode ? renderOpenCodeStatus(result.opencode) : "OpenCode Go: status unavailable.");
-	if (!only || only === "kiro") lines.push(result.kiro ? renderKiroStatus(result.kiro) : "Kiro account: status unavailable.");
+	if (!only || only === "chatgpt") lines.push(chatgpt ? renderAuthStatus(chatgpt) : "ChatGPT subscription: status unavailable.");
+	if (!only || only === "grok") lines.push(grok ? renderGrokStatus(grok) : "Grok subscription: status unavailable.");
+	if (!only || only === "copilot") lines.push(copilot ? renderCopilotStatus(copilot) : "GitHub Copilot: status unavailable.");
+	if (!only || only === "opencode") lines.push(opencode ? renderOpenCodeStatus(opencode) : "OpenCode Go: status unavailable.");
+	if (!only || only === "kiro") lines.push(kiro ? renderKiroStatus(kiro) : "Kiro account: status unavailable.");
 	if (!only || only === "hermes") lines.push(hermes ? renderHermesStatus(hermes) : "Hermes proxy: status unavailable.");
 	lines.push("");
 	lines.push("Actions: /login sign-in · /login import-codex · /login sign-out");
@@ -308,82 +295,76 @@ async function signInChatGPT(host: FeatureHost): Promise<void> {
 	await activateProvider(host, "chatgpt");
 }
 
-async function signInGrok(host: FeatureHost): Promise<void> {
-	const started = await host.request<SubscriptionLoginResult>("auth.grok.login", {});
+/** Copy and provider-specific device-flow wording for a subscription sign-in. */
+interface SubscriptionSignIn {
+	provider: "grok" | "copilot" | "opencode";
+	/** Provider name in success copy ("GitHub Copilot", "OpenCode Go"). */
+	label: string;
+	/** Short provider name in the timeout hint ("Copilot", "OpenCode Go"). */
+	timeoutLabel: string;
+	pending: string;
+	prompt(started: SubscriptionLoginResult): string;
+}
+
+/**
+ * Shared device-flow sign-in: start, show the code, wait for the gateway's
+ * completion event, then pin the provider. Provider-specific text stays in
+ * the descriptor so the flows cannot drift apart.
+ */
+async function signInSubscription(host: FeatureHost, config: SubscriptionSignIn): Promise<void> {
+	const started = await host.request<SubscriptionLoginResult>(`auth.${config.provider}.login`, {});
 	if (started.pending) {
-		host.print("A Grok sign-in is already waiting for approval.", "plain");
+		host.print(config.pending, "plain");
 		return;
 	}
-	host.print(
-		`Open this in your browser to approve Grok:\n${started.url ?? ""}\nCode: ${started.userCode ?? ""}\nWaiting for approval…`,
-		"plain",
-	);
-	const outcome = await waitForOutcome(host, "grok", async () => {
-		const result = await host.request<SubscriptionStatusResult>("auth.grok.status");
+	host.print(config.prompt(started), "plain");
+	const outcome = await waitForOutcome(host, config.provider, async () => {
+		const result = await host.request<SubscriptionStatusResult>(`auth.${config.provider}.status`);
 		return result.status;
 	});
 	if (outcome.kind === "timeout") {
-		host.print("Grok sign-in timed out. Run /login grok sign-in to try again.", "warning");
+		host.print(`${config.timeoutLabel} sign-in timed out. Run /login ${config.provider} sign-in to try again.`, "warning");
 		return;
 	}
 	if (outcome.kind === "failed") {
-		host.print(failureText("grok", outcome.reason), "error");
+		host.print(failureText(config.provider, outcome.reason), "error");
 		return;
 	}
-	host.print(`Signed in to Grok${outcome.accountId ? ` (${outcome.accountId})` : ""}.`, "success");
-	await activateProvider(host, "grok");
+	host.print(`Signed in to ${config.label}${outcome.accountId ? ` (${outcome.accountId})` : ""}.`, "success");
+	await activateProvider(host, config.provider);
+}
+
+async function signInGrok(host: FeatureHost): Promise<void> {
+	await signInSubscription(host, {
+		provider: "grok",
+		label: "Grok",
+		timeoutLabel: "Grok",
+		pending: "A Grok sign-in is already waiting for approval.",
+		prompt: (started) =>
+			`Open this in your browser to approve Grok:\n${started.url ?? ""}\nCode: ${started.userCode ?? ""}\nWaiting for approval…`,
+	});
 }
 
 async function signInCopilot(host: FeatureHost): Promise<void> {
-	const started = await host.request<SubscriptionLoginResult>("auth.copilot.login", {});
-	if (started.pending) {
-		host.print("A Copilot sign-in is already waiting for approval.", "plain");
-		return;
-	}
-	host.print(
-		`Open ${started.url ?? "https://github.com/login/device"} and enter code: ${started.userCode ?? ""}\nWaiting for approval…`,
-		"plain",
-	);
-	const outcome = await waitForOutcome(host, "copilot", async () => {
-		const result = await host.request<SubscriptionStatusResult>("auth.copilot.status");
-		return result.status;
+	await signInSubscription(host, {
+		provider: "copilot",
+		label: "GitHub Copilot",
+		timeoutLabel: "Copilot",
+		pending: "A Copilot sign-in is already waiting for approval.",
+		prompt: (started) =>
+			`Open ${started.url ?? "https://github.com/login/device"} and enter code: ${started.userCode ?? ""}\nWaiting for approval…`,
 	});
-	if (outcome.kind === "timeout") {
-		host.print("Copilot sign-in timed out. Run /login copilot sign-in to try again.", "warning");
-		return;
-	}
-	if (outcome.kind === "failed") {
-		host.print(failureText("copilot", outcome.reason), "error");
-		return;
-	}
-	host.print(`Signed in to GitHub Copilot${outcome.accountId ? ` (${outcome.accountId})` : ""}.`, "success");
-	await activateProvider(host, "copilot");
 }
 
 async function signInOpenCode(host: FeatureHost): Promise<void> {
-	const started = await host.request<SubscriptionLoginResult>("auth.opencode.login", {});
-	if (started.pending) {
-		host.print("An OpenCode Go sign-in is already waiting for approval.", "plain");
-		return;
-	}
-	host.print(
-		`Open this URL to sign in to OpenCode Go:\n${started.url ?? ""}\nDevice code: ${started.userCode ?? ""}\nWaiting for approval…`,
-		"plain",
-	);
-	const outcome = await waitForOutcome(host, "opencode", async () => {
-		const result = await host.request<SubscriptionStatusResult>("auth.opencode.status");
-		return result.status;
+	await signInSubscription(host, {
+		provider: "opencode",
+		label: "OpenCode Go",
+		timeoutLabel: "OpenCode Go",
+		pending: "An OpenCode Go sign-in is already waiting for approval.",
+		prompt: (started) =>
+			`Open this URL to sign in to OpenCode Go:\n${started.url ?? ""}\nDevice code: ${started.userCode ?? ""}\nWaiting for approval…`,
 	});
-	if (outcome.kind === "timeout") {
-		host.print("OpenCode Go sign-in timed out. Run /login opencode sign-in to try again.", "warning");
-		return;
-	}
-	if (outcome.kind === "failed") {
-		host.print(failureText("opencode", outcome.reason), "error");
-		return;
-	}
-	host.print(`Signed in to OpenCode Go${outcome.accountId ? ` (${outcome.accountId})` : ""}.`, "success");
-	await activateProvider(host, "opencode");
 }
 
 async function importCodex(host: FeatureHost): Promise<void> {
@@ -884,14 +865,7 @@ export const authCommand: Command = {
 	name: "login",
 	description: "Sign in to ChatGPT, Grok, Copilot, or OpenCode Go — or set up Kiro/Hermes",
 	argumentHint: "[chatgpt|grok|copilot|opencode|kiro|hermes] [status|sign-in|setup|start|stop]",
-	getArgumentCompletions: (prefix: string) => {
-		const typed = prefix.trimStart().toLowerCase();
-		if (/\s/.test(typed)) return null;
-		const items = SUBCOMMANDS.filter(([value]) => value.startsWith(typed)).map(
-			([value, description]) => ({ value, label: value, description }),
-		);
-		return items.length ? items : null;
-	},
+	getArgumentCompletions: options(SUBCOMMANDS),
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);
 		switch (sub) {

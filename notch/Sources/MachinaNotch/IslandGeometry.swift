@@ -48,18 +48,11 @@ struct IslandMetrics: Equatable {
     static let expandedCornerRadius: CGFloat = 30
     static let dropdownBottomRadius: CGFloat = 30
 
-    var compactSize: CGSize { CGSize(width: compactWidth, height: compactHeight) }
     var expandedCardHeight: CGFloat { max(200, expandedHeight - expandedTop) }
-    var expandedSize: CGSize { CGSize(width: expandedWidth, height: expandedCardHeight) }
-    var deepSize: CGSize { CGSize(width: deepWidth, height: expandedCardHeight) }
     var alertSize: CGSize {
         CGSize(width: max(Self.minAlertWidth, notchWidth + 260), height: notchHeight + Self.alertHeight)
     }
 
-    var compactTop: CGFloat { 0 }
-    /// The expanded rectangle is anchored at the physical screen edge. It
-    /// covers the menu-bar strip around the camera, so there is no floating
-    /// card top or desktop gap above the shell.
     /// The expanded shell is attached to the screen top; its rounded top
     /// corners curve inward from the physical edge.
     var expandedTop: CGFloat { 0 }
@@ -202,9 +195,22 @@ struct IslandMetrics: Equatable {
             height: cameraHeight
         )
     }
+}
 
-    /// The legacy banner overlay is not part of this surface.
-    func bannerRect(in screen: NSScreen) -> NSRect { .null }
+/// One owner for the island's background cadence. Compact idle deliberately
+/// does not pay for a full status decode every tick; an open surface always
+/// stays live. Extracted so the native check can pin the rule.
+enum IslandCadence {
+    static let statusPoll: TimeInterval = 5
+    static let compactIdleStatus: TimeInterval = 45
+    static let contextPoll: TimeInterval = 10
+    static let goalsPoll: TimeInterval = 15
+
+    static func statusDue(
+        expanded: Bool, glance: Bool, secondsSinceRefresh: TimeInterval
+    ) -> Bool {
+        expanded || glance || secondsSinceRefresh >= compactIdleStatus
+    }
 }
 
 /// Hit test for the final dropdown: square top corners, straight vertical
@@ -351,14 +357,5 @@ enum DesktopYieldCoverage {
                 bottomRadius: IslandMetrics.expandedCornerRadius
             )
         }
-    }
-
-    static func wouldRecover(
-        _ targets: [CGPoint],
-        metrics: IslandMetrics,
-        in frame: CGRect,
-        width: CGFloat? = nil
-    ) -> Bool {
-        targets.contains { covers($0, metrics: metrics, in: frame, width: width) }
     }
 }

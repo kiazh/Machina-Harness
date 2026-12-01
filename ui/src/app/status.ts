@@ -31,6 +31,13 @@ import {
 
 export type { HarnessJobView } from "./statusRows.ts";
 
+/**
+ * Retained harness-job rows. The gateway only reports jobs for the visible
+ * session, but a long-lived Activity tab sees a new run every few minutes;
+ * finished runs must not accumulate for the life of the process.
+ */
+export const MAX_RETAINED_HARNESS_JOBS = 64;
+
 export class StatusController {
 	private readonly host: StatusHost;
 	private refreshing = false;
@@ -81,9 +88,7 @@ export class StatusController {
 	}
 
 	private navActivityCount(): number {
-		const runningJobs = this.host.activity.allJobs().filter(({ job }) =>
-			job.status === "running" || job.status === "stopping",
-		).length;
+		const runningJobs = this.host.activity.runningJobCount();
 		const agents = this.host.familyRows().filter(row => !row.main && row.running).length;
 		return runningJobs + agents + this.host.activity.queuedCount();
 	}
@@ -168,7 +173,7 @@ export class StatusController {
 					this.host.activity.setQueue(sessionId, steering.value.items ?? []);
 				}
 				if (harnessJobs.status === "fulfilled") {
-					for (const job of harnessJobs.value.jobs ?? []) this.harnessJobs.set(job.id, job);
+					for (const job of harnessJobs.value.jobs ?? []) this.setHarnessJob(job);
 				}
 			}
 			if (sessionsResult.status === "fulfilled" && sessionsResult.value) {
@@ -398,6 +403,19 @@ export class StatusController {
 	/** Route a `harness.job` frame into the retained rows. */
 	setHarnessJob(job: HarnessJobView): void {
 		this.harnessJobs.set(job.id, job);
+		this.enforceHarnessJobCap();
+	}
+
+	private enforceHarnessJobCap(): void {
+		// Keep first-seen order (Map#set on an existing key preserves it), so
+		// eviction walks oldest-first. A bulk refresh must not reorder the map
+		// into response order and start dropping the newest finished runs.
+		if (this.harnessJobs.size <= MAX_RETAINED_HARNESS_JOBS) return;
+		for (const [id, candidate] of this.harnessJobs) {
+			if (this.harnessJobs.size <= MAX_RETAINED_HARNESS_JOBS) break;
+			if (candidate.status === "running") continue;
+			this.harnessJobs.delete(id);
+		}
 	}
 
 	/** Inspect a run from Activity or stop its process while it is still working. */

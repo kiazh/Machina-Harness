@@ -54,6 +54,9 @@ DEVICE_POLL_MAX_WAIT = 60.0
 DEFAULT_DEVICE_TIMEOUT = 300.0
 
 # Token families the Copilot API exchanges; classic PATs (ghp_*) are rejected.
+# Public module-level constant kept for operators/tests even though the
+# classifier below spells the prefixes out (see the guardrail: public surface
+# is API, not dead code).
 SUPPORTED_PREFIXES = ("gho_", "ghu_", "github_pat_")
 
 AUTH_FILE_ENV = "MACHINA_COPILOT_AUTH_FILE"

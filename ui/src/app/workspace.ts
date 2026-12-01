@@ -726,26 +726,31 @@ export class WorkspaceCoordinator {
 		if (target) await this.openLocation(target);
 	}
 
-	/** Open one jump target and place the caret (definition-style navigation). */
-	private async openLocation(target: LocationChoice): Promise<void> {
+	/** Open one jump target and place the caret at its LSP position. */
+	private async openAtPosition(uri: string, line: number, character: number): Promise<void> {
 		const integration = this.host.integration();
 		if (!integration) return;
 		const gen = this.host.captureFence();
-		const outcome = await integration.controller.openUri(target.uri);
+		const outcome = await integration.controller.openUri(uri);
 		if (!this.host.isCurrent(gen)) return;
 		if (outcome.status !== "opened" && outcome.status !== "focused") return;
 		const record = integration.store.getDocument(outcome.documentId);
 		if (record) {
-			const offset = positionToOffset(record.text, { line: target.line, character: target.character });
+			const offset = positionToOffset(record.text, { line, character });
 			integration.store.setSelection(outcome.documentId, { cursorOffset: offset });
 			integration.view.setView({
 				documentId: outcome.documentId,
 				cursorOffset: offset,
-				scrollLine: Math.max(0, target.line - 2),
+				scrollLine: Math.max(0, line - 2),
 				horizontalCellOffset: 0,
 			});
 		}
 		this.host.tui.requestRender();
+	}
+
+	/** Open one definition/reference jump target. */
+	private async openLocation(target: LocationChoice): Promise<void> {
+		await this.openAtPosition(target.uri, target.line, target.character);
 	}
 
 	/** Prepare a rename preview when available. */
@@ -952,24 +957,7 @@ export class WorkspaceCoordinator {
 
 	/** Problems Enter/click: open the file and place the caret at the row. */
 	async openProblem(row: ProblemRow): Promise<void> {
-		const integration = this.host.integration();
-		if (!integration) return;
-		const gen = this.host.captureFence();
-		const outcome = await integration.controller.openUri(row.uri);
-		if (!this.host.isCurrent(gen)) return;
-		if (outcome.status !== "opened" && outcome.status !== "focused") return;
-		const record = integration.store.getDocument(outcome.documentId);
-		if (record) {
-			const offset = positionToOffset(record.text, { line: row.line, character: row.character });
-			integration.store.setSelection(outcome.documentId, { cursorOffset: offset });
-			integration.view.setView({
-				documentId: outcome.documentId,
-				cursorOffset: offset,
-				scrollLine: Math.max(0, row.line - 2),
-				horizontalCellOffset: 0,
-			});
-		}
-		this.host.tui.requestRender();
+		await this.openAtPosition(row.uri, row.line, row.character);
 	}
 
 	/** Pull cursor/selection from the store after an external store mutation. */

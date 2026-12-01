@@ -6,6 +6,7 @@ core-memory edits must never be reachable through the shared HTTP surface.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
@@ -40,6 +41,10 @@ def _str_list(params: dict[str, Any], key: str) -> list[str] | None:
     if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
         return [item.strip() for item in raw if item.strip()]
     raise RpcError(INVALID_PARAMS, f"{key} must be a string or list of strings")
+
+
+async def _no_desktop_actions() -> None:
+    return None
 
 
 def _initiative_delivery(gw: Gateway, session_id: str):
@@ -98,17 +103,26 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
                 )
             except Exception as error:
                 record_failure("resident.initiative.delivery", error)
-        payload["life"] = await life.status()
-        payload["presence"] = payload["life"].get("presence")
-        payload["initiative"] = payload["life"].get("initiative")
+        # These reads are independent. Run them together instead of serially:
+        # an expanded notch polls resident.status on a short cadence.
+        life_payload, desktop_actions, turn_running, workers, handoffs = await asyncio.gather(
+            life.status(),
+            desktop.pending() if notch_local() else _no_desktop_actions(),
+            turn_active(uuid.UUID(payload["sessionId"])),
+            resident_store.worker_history(payload["sessionId"]),
+            project_handoffs.recent(uuid.UUID(payload["sessionId"])),
+        )
+        payload["life"] = life_payload
+        payload["presence"] = life_payload.get("presence")
+        payload["initiative"] = life_payload.get("initiative")
         if not isinstance(payload["initiative"], dict):
             payload["initiative"] = await initiative.status(database=db)
-        payload["self"] = payload["life"].get("self")
-        if notch_local():
-            payload["desktopActions"] = await desktop.pending()
-        payload["turnRunning"] = await turn_active(uuid.UUID(payload["sessionId"]))
-        payload["workers"] = await resident_store.worker_history(payload["sessionId"])
-        payload["handoffs"] = await project_handoffs.recent(uuid.UUID(payload["sessionId"]))
+        payload["self"] = life_payload.get("self")
+        if desktop_actions is not None:
+            payload["desktopActions"] = desktop_actions
+        payload["turnRunning"] = turn_running
+        payload["workers"] = workers
+        payload["handoffs"] = handoffs
     daemon = getattr(gw, "_maki_daemon", None)
     payload["daemon"] = (
         daemon.status()
@@ -745,29 +759,17 @@ def _wake_awaiting_turn(
     verdict: str,
     record: dict[str, Any],
 ) -> None:
-    try:
-        entry = gw._pending_approvals.pop(request_id, None)
-        fut = entry[0] if isinstance(entry, tuple) else entry
-        if fut is not None and not fut.done():
-            fut.set_result(verdict)
-    except Exception as error:  # optional fallback, never masks the decision
-        record_failure("resident.approval.wake", error)
-    try:
-        gw._write(
-            {
-                "jsonrpc": "2.0",
-                "method": "event",
-                "params": gw.event_payload(
-                    "approval.resolved",
-                    str(record.get("session_id") or ""),
-                    str(record.get("turn_id") or ""),
-                    requestId=request_id,
-                    status=verdict,
-                ),
-            }
-        )
-    except Exception as error:
-        record_failure("resident.approval.notify", error)
+    from machina.gateway.features._common import notify_approval_resolved
+
+    notify_approval_resolved(
+        gw,
+        request_id,
+        verdict,
+        session_id=str(record.get("session_id") or ""),
+        turn_id=str(record.get("turn_id") or ""),
+        wake_label="resident.approval.wake",
+        notify_label="resident.approval.notify",
+    )
 
 
 async def resident_rsi_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -893,10 +895,7 @@ async def resident_kill(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
         if session is not None:
             await activate_durable_mode(session_id, session.agent_id, "ask")
         await gw._prompt_cancel({"sessionId": session_id})
-    revoked = 0
-    for grant in await resident_store.list_grants(active_only=True):
-        if await resident_store.revoke_grant(str(grant.get("id") or "")):
-            revoked += 1
+    revoked = await resident_store.revoke_active_grants()
     await resident_store.log_action(
         "resident.kill", detail={"revoked_grants": revoked, "fenced_workers": len(workers)}
     )

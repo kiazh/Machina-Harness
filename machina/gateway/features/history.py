@@ -70,13 +70,16 @@ _PAGE_SQL = """
     ), candidates AS MATERIALIZED (
         SELECT d.id, d.chunk_type, d.created_at, d.event_seq, d.source_priority, d.source_id,
                (s.search_text IS NULL OR length(s.search_text) >= 20000) AS legacy_search,
-               left(s.search_text, 20000) AS search_preview
+               left(s.search_text, 20000) AS search_preview,
+               octet_length(s.payload_msgpack) > $7 AS oversized,
+               CASE WHEN octet_length(s.payload_msgpack) <= $7
+                    THEN s.payload_msgpack ELSE NULL END AS payload_msgpack
         FROM deduplicated d
         CROSS JOIN LATERAL (
-            SELECT search_text FROM context_chunks
+            SELECT search_text, payload_msgpack FROM context_chunks
             WHERE d.source_priority = 1 AND id = d.source_id AND session_id = $1
             UNION ALL
-            SELECT search_text FROM context_archive
+            SELECT search_text, payload_msgpack FROM context_archive
             WHERE d.source_priority = 0 AND id = d.source_id AND session_id = $1
         ) s
         WHERE ($5::uuid IS NULL OR
@@ -90,17 +93,8 @@ _PAGE_SQL = """
         LIMIT $6
     )
     SELECT c.id, c.chunk_type, c.created_at, c.event_seq, c.legacy_search, c.search_preview,
-           CASE WHEN octet_length(p.payload_msgpack) <= $7
-                THEN p.payload_msgpack ELSE NULL END AS payload_msgpack,
-           octet_length(p.payload_msgpack) > $7 AS oversized
+           c.payload_msgpack, c.oversized
     FROM candidates c
-    CROSS JOIN LATERAL (
-        SELECT payload_msgpack FROM context_chunks
-        WHERE c.source_priority = 1 AND id = c.source_id AND session_id = $1
-        UNION ALL
-        SELECT payload_msgpack FROM context_archive
-        WHERE c.source_priority = 0 AND id = c.source_id AND session_id = $1
-    ) p
     ORDER BY c.created_at DESC NULLS LAST, c.event_seq DESC NULLS LAST, c.id DESC
 """
 

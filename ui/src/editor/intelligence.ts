@@ -27,6 +27,7 @@ import type { DocumentRecord, EditorStore } from "./model.ts";
 import { positionToOffset } from "./positions.ts";
 import {
 	applyWorkspaceEdit,
+	isWorkspaceEditPayload,
 	previewWorkspaceEdit,
 	type WorkspaceEditApplication,
 	type WorkspaceEditPreview,
@@ -1100,19 +1101,6 @@ export type RenameStartResult =
 export type RenameApplyResult =
 	| { ok: true; applied: WorkspaceEditApplication[] }
 	| { ok: false; reason: "not-ready" | "not-confirmed" | "refused"; message: string; refusals?: WorkspaceEditRefusal[] };
-
-function isWorkspaceEditPayload(value: unknown): value is WorkspaceEditPayload {
-	if (!isRecord(value)) return false;
-	if (typeof value.label !== "string") return false;
-	if (!Array.isArray(value.changes) || !Array.isArray(value.refused)) return false;
-	return value.changes.every(
-		(change) =>
-			isRecord(change) &&
-			typeof change.uri === "string" &&
-			(change.version === null || typeof change.version === "number") &&
-			Array.isArray(change.edits),
-	);
-}
 
 /**
  * Prepare/confirm one rename. Until the service allow-lists rename, `start()`

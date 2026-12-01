@@ -157,14 +157,8 @@ def _normalize_connect(args: dict[str, Any]) -> tuple[dict[str, Any], ConnectorC
     return fields, config, executable
 
 
-def connect_spec(args: dict[str, Any]) -> dict[str, Any]:
-    """Canonical broker kwargs for one mcp_connect request.
-
-    Deterministic from the same arguments at guard and execution time, so the
-    approved digest binds the exact server name, transport destination or
-    executable, trust, allowlists and timeouts the model asked to define.
-    """
-    _, config, executable = _normalize_connect(args)
+def _connect_spec(config: ConnectorConfig, executable: str) -> dict[str, Any]:
+    """Canonical broker kwargs from an already-normalized connector config."""
     content = json.dumps(
         {
             "id": config.id,
@@ -192,6 +186,17 @@ def connect_spec(args: dict[str, Any]) -> dict[str, Any]:
         "capabilities": list(_REVIEW_CAPABILITIES),
         "timeout": int(math.ceil(config.connect_timeout + config.discovery_timeout)),
     }
+
+
+def connect_spec(args: dict[str, Any]) -> dict[str, Any]:
+    """Canonical broker kwargs for one mcp_connect request.
+
+    Deterministic from the same arguments at guard and execution time, so the
+    approved digest binds the exact server name, transport destination or
+    executable, trust, allowlists and timeouts the model asked to define.
+    """
+    _, config, executable = _normalize_connect(args)
+    return _connect_spec(config, executable)
 
 
 def _normalize_disconnect(args: dict[str, Any]) -> tuple[str, bool]:
@@ -306,7 +311,10 @@ async def add_and_connect(
     """
     fields, config, executable = _normalize_connect(args)
     snapshot = _approved_request(
-        connect_spec(args), tool="mcp_connect", agent_id=agent_id, session_id=session_id
+        _connect_spec(config, executable),
+        tool="mcp_connect",
+        agent_id=agent_id,
+        session_id=session_id,
     )
     mode = str(snapshot.get("mode") or "ask")
     # Same sandbox transport rule as existing connect/invoke, enforced before

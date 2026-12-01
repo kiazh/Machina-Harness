@@ -20,22 +20,27 @@ export class AgentTabBar {
 	get visible(): boolean { return this.rows().length > 1; }
 
 	render(width: number): string[] {
-		if (width <= 0 || !this.visible) return [];
+		if (width <= 0) return [];
+		// Each snapshot allocates a row per family member; take one per frame
+		// instead of re-reading it (and re-deriving the active id) per row.
+		const rows = this.rows();
+		if (rows.length <= 1) return [];
+		const current = this.current();
 		this.hitboxes = [];
 		let line = " ";
 		let column = 1;
-		for (const [index, row] of this.rows().entries()) {
+		for (const [index, row] of rows.entries()) {
 			const title = row.main ? "main" : row.session.title.split(":", 1)[0] || "agent";
 			const label = truncateToWidth(sanitizeLabelText(title), 18, "…");
 			const dot = row.running ? " •" : "";
 			const size = visibleWidth(label) + visibleWidth(dot);
 			if (column + size > width) break;
-			const style = row.session.id === this.current() ? theme.accentBold : theme.muted;
+			const style = row.session.id === current ? theme.accentBold : theme.muted;
 			this.hitboxes.push({ start: column, end: column + size, id: row.session.id });
 			line += style(label);
 			if (dot) line += theme.success(dot);
 			column += size;
-			if (index < this.rows().length - 1) {
+			if (index < rows.length - 1) {
 				const gap = "   ";
 				if (column + gap.length > width) break;
 				line += gap;

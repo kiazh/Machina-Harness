@@ -47,12 +47,10 @@ final class NotchModel: ObservableObject {
     @Published var draft = ""
     @Published var busy = false
     @Published var muted = SoundPlayer.shared.muted
-    @Published var listening = false
-    /// Keeps a spoken reply visible without granting key status or stealing
+    @Published var listening = false    /// Keeps a spoken reply visible without granting key status or stealing
     /// focus from the app the operator was using when they held the key.
     @Published var voiceReplyPinned = false
     @Published var composerFocused = false
-    @Published var turnStartedAt: Date?
     @Published var banner: NotchBanner?
     @Published private(set) var activityNoticesEnabled = false
     @Published private(set) var activityNoticesDenied = false
@@ -140,7 +138,6 @@ final class NotchModel: ObservableObject {
             ? ResidentOutbox.installedDirectory(setupHome: GatewayClient.setupPath("MachinaHome")) : nil
         self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
         queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
-        queuedMessageCount = queuedMessages.count
     }
 
     // MARK: - Polling
@@ -152,24 +149,28 @@ final class NotchModel: ObservableObject {
             return
         }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: IslandCadence.statusPoll, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, Date() > self.suppressRefreshUntil else { return }
                 // Compact idle does not need a full status decode every 5 s.
                 let due = Date().timeIntervalSince(self.lastRefreshAt)
-                if self.expanded || self.glanceVisible || due >= 45 {
+                if IslandCadence.statusDue(
+                    expanded: self.expanded,
+                    glance: self.glanceVisible,
+                    secondsSinceRefresh: due
+                ) {
                     self.refresh()
                 }
             }
         }
-        contextTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        contextTimer = Timer.scheduledTimer(withTimeInterval: IslandCadence.contextPoll, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.expanded || self.glanceVisible,
                       Date() > self.suppressRefreshUntil else { return }
                 self.sendContext()
             }
         }
-        goalsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+        goalsTimer = Timer.scheduledTimer(withTimeInterval: IslandCadence.goalsPoll, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.expanded || self.glanceVisible,
                       Date() > self.suppressRefreshUntil else { return }
@@ -179,7 +180,7 @@ final class NotchModel: ObservableObject {
         // A 2 s poll woke the app (and the network stack) twice as often as
         // the status refresh that already carries approvals. Claims stay fresh
         // within the same 5 s cadence without a separate hot timer.
-        initiativeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        initiativeTimer = Timer.scheduledTimer(withTimeInterval: IslandCadence.statusPoll, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.expanded || self.glanceVisible,
                       Date() > self.suppressRefreshUntil else { return }
@@ -300,10 +301,6 @@ final class NotchModel: ObservableObject {
     }
 
     var reflectionDue: Bool { residentSelf?.reflectionDue == true }
-
-    var activeGoalCount: Int {
-        goals.filter { $0.status == "active" || $0.status == "paused" }.count
-    }
 
     var currentGoal: ResidentGoal? {
         goals.first { $0.status == "active" || $0.status == "paused" }
@@ -551,7 +548,8 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func loadMemories() {        guard connection == "live", !memoriesLoading else { return }
+    func loadMemories() {
+        guard connection == "live", !memoriesLoading else { return }
         memoriesLoading = true
         memoriesError = nil
         Task { @MainActor in
@@ -722,22 +720,6 @@ final class NotchModel: ObservableObject {
     var independentPaused: Bool {
         connection != "live" || status?.profile.paused == true
             || status?.life?.enabled != true || status?.life?.authorized != true
-    }
-
-    var independentLabel: String {
-        if connection != "live" { return "Offline" }
-        if status?.profile.paused == true { return "Paused" }
-        guard let life = status?.life else { return "Unavailable" }
-        if !life.enabled { return "Off" }
-        if life.authorized != true { return "Access needs review" }
-        return life.state == "working" ? "Exploring" : "Resting"
-    }
-
-    var independentActionLabel: String {
-        if status?.life?.enabled == true && status?.life?.authorized == false {
-            return "Restore personal access"
-        }
-        return independentPaused ? "Enable independent activity" : "Pause independent activity"
     }
 
     @Published private(set) var changingIndependentActivity = false
@@ -979,7 +961,6 @@ final class NotchModel: ObservableObject {
     }
 
     @Published private(set) var waitingToSend = false
-    @Published private(set) var queuedMessageCount = 0
     private struct QueuedMessage {
         let entry: ResidentOutbox.Entry
         let durable: Bool
@@ -1016,7 +997,6 @@ final class NotchModel: ObservableObject {
                 catch { recordActivity(.system, "This follow-up is queued for the current run only.") }
             }
             queuedMessages.append(QueuedMessage(entry: entry, durable: durable, onReply: onReply))
-            queuedMessageCount = queuedMessages.count
             if dictation == nil { draft = "" }
             sendNextQueuedMessage()
             return
@@ -1049,7 +1029,6 @@ final class NotchModel: ObservableObject {
         queued: QueuedMessage? = nil, onReply: ((String) -> Void)?
     ) {
         let started = Date()
-        turnStartedAt = started
         busy = true
         Task { @MainActor in
             var completed = false
@@ -1116,7 +1095,6 @@ final class NotchModel: ObservableObject {
         let text = (dictation ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         if dictation == nil { draft = "" }
         let started = Date()
-        turnStartedAt = started
         busy = true
         let snapshot = ContextSensor.snapshot()
         updateContext(snapshot)
@@ -1288,7 +1266,6 @@ final class NotchModel: ObservableObject {
 
     private func finishTurn(startedAt: Date, completed: Bool) {
         defer { sendNextQueuedMessage() }
-        turnStartedAt = nil
         busy = false
         guard completed else { return }
         let elapsed = max(0, Date().timeIntervalSince(startedAt))
@@ -1304,8 +1281,8 @@ final class NotchModel: ObservableObject {
 
     private func restoreConversation(for sessionId: String) async {
         guard !busy, restoredConversationFor != sessionId,
-              let entries = try? await gateway.history(sessionId: sessionId, limit: 40),
-              !busy else { return }
+              let entries = try? await gateway.history(sessionId: sessionId, limit: 40)
+        else { return }
         restoredConversationFor = sessionId
         messages = entries.reversed().compactMap { entry in
             guard entry.isConversationTurn else { return nil }
@@ -1321,7 +1298,6 @@ final class NotchModel: ObservableObject {
 
     private func removeQueuedMessage(_ message: QueuedMessage) {
         queuedMessages.removeAll { $0.entry.id == message.entry.id }
-        queuedMessageCount = queuedMessages.count
         guard message.durable else { return }
         do { try outbox.remove(message.entry.id) }
         catch { recordActivity(.system, "Could not clean up a local queued message.") }
@@ -1457,7 +1433,6 @@ final class NotchModel: ObservableObject {
     private var heartbeatRevision = 0
     var canToggleHeartbeat: Bool { connection == "live" && status != nil && !changingHeartbeat }
     var heartbeatIsPaused: Bool { status?.profile.paused == true }
-    var heartbeatActionLabel: String { heartbeatIsPaused ? "Resume heartbeat" : "Pause heartbeat" }
 
     func toggleHeartbeat() {
         guard canToggleHeartbeat, let sessionID = status?.sessionId else { return }

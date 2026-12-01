@@ -66,16 +66,6 @@ MAX_LOG_BYTES = 10 * 1024 * 1024
 #: Metrics counter (the collector has no label dimension; one bounded family).
 METRICS_COUNTER = "instrumentation.events"
 
-_REQUESTED_FIELDS: tuple[str, ...] = (
-    "ts",
-    "event",
-    "level",
-    "pid",
-    "component",
-    "operation",
-    "status",
-)
-
 #: Keys whose values are user/document/agent bodies. They are never written
 #: raw: only a character count and a short digest are logged.
 _BODY_KEYS = frozenset(

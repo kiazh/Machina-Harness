@@ -29,7 +29,9 @@ from machina.resident import (
 DEFAULT_INTERVAL_SECONDS = 300
 MIN_INTERVAL_SECONDS = 5
 COMMITMENT_TIMEOUT_SECONDS = 300
-COMMITMENT_POLL_SECONDS = 1
+#: The commitment loop checks durable cancellation/state once per interval.
+#: Two seconds halves those status queries without delaying a stop visibly.
+COMMITMENT_POLL_SECONDS = 2.0
 #: Bound for one operator approval wait inside a commitment worker. The
 #: permission broker already supports an approval timeout; this bounds the
 #: resident-side handler so a single unanswered card cannot hold the

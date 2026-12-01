@@ -371,9 +371,15 @@ class ConnectorService:
                 results[config.id] = "unavailable"
         return results
 
-    async def tools_describe(self, name: str) -> dict[str, Any]:
-        """Full schema + policy verdict for one namespaced tool."""
-        await self.refresh()
+    async def tools_describe(self, name: str, *, refresh: bool = True) -> dict[str, Any]:
+        """Full schema + policy verdict for one namespaced tool.
+
+        ``refresh=False`` is for a caller that already refreshed the inventory
+        in the same step: a second refresh re-reads and re-validates the whole
+        durable inventory for no new information.
+        """
+        if refresh:
+            await self.refresh()
         tool = self.manager.registry.lookup(name)
         if tool is None:
             raise ConnectorToolError(f"unknown tool (discover first): {name}")

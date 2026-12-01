@@ -324,7 +324,10 @@ function selectionRange(view: EditorViewState): { startOffset: number; endOffset
  * [start, end) span conflicts, including exactly at its start (ambiguous),
  * while an insertion exactly at its end is allowed.
  */
-function editsConflict(a: NormalizedEdit, b: NormalizedEdit): boolean {
+export function editsConflict(
+	a: { startOffset: number; endOffset: number },
+	b: { startOffset: number; endOffset: number },
+): boolean {
 	const aEmpty = a.startOffset === a.endOffset;
 	const bEmpty = b.startOffset === b.endOffset;
 	if (aEmpty && bEmpty) return false;

@@ -28,7 +28,6 @@ enum MakiPalette {
     // Warm amber is reserved for permission and real listening states.
     static let amber = Color(hex: 0xE0A46A)
     static let amberSoft = Color(hex: 0xF0C9A4)
-    static let amberDim = Color(hex: 0x775C46)
 
     // Calm code palette: one soft blue-grey accent, quiet strings/comments,
     // low-contrast line numbers. No success/warning rainbow.
@@ -197,16 +196,6 @@ struct MakiCodeText: View {
     ]
 }
 
-enum MakiRadius {
-    static let card: CGFloat = 12
-    static let control: CGFloat = 9
-    static let pill: CGFloat = 999
-
-    static func inner(outer: CGFloat, padding: CGFloat) -> CGFloat {
-        max(4, outer - padding)
-    }
-}
-
 extension Color {
     init(hex: UInt32) {
         self.init(
@@ -220,14 +209,11 @@ extension Color {
 /// Warm annotation accent used only by the desktop companion's callout.
 let amber = Color(hex: 0xF5B53F)
 
-/// A tiny, consistent motion language. Springs for things that move, quick
-/// springs for direct manipulation, and a softer curve for content changes.
+/// A tiny, consistent motion language: springs for things that move and quick
+/// springs for direct manipulation.
 enum MakiMotion {
     static let spring = Animation.spring(response: 0.38, dampingFraction: 0.74)
     static let quick = Animation.spring(response: 0.22, dampingFraction: 0.66)
-    static let pop = Animation.spring(response: 0.30, dampingFraction: 0.52)
-    static let page = Animation.spring(response: 0.44, dampingFraction: 0.86)
-    static let soft = Animation.easeOut(duration: 0.18)
 
     /// Button styles cannot read the SwiftUI environment, so they use the same
     /// two settings the rest of the surface observes.
@@ -324,9 +310,7 @@ extension NotchModel {
     var currentWorkTitle: String? {
         if let goal = currentGoal?.title, !goal.isEmpty { return goal }
         if let batch = activeBatch?.goal, !batch.isEmpty { return batch }
-        if let worker = (status?.workers ?? []).first(where: {
-            ["running", "queued", "pending", "waiting_approval"].contains($0.status)
-        }) {
+        if let worker = (status?.workers ?? []).first(where: \.isActive) {
             return worker.task.split(separator: "\n").first.map(String.init)
         }
         return nil
@@ -387,29 +371,11 @@ struct MakiShellBorder: Shape {
     }
 }
 
-struct MakiCompactShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        UnevenRoundedRectangle(
-            topLeadingRadius: 0,
-            bottomLeadingRadius: min(19, rect.height / 2),
-            bottomTrailingRadius: min(19, rect.height / 2),
-            topTrailingRadius: 0,
-            style: .continuous
-        ).path(in: rect)
-    }
-}
-
 /// The accepted expanded surface is a plain partial-width dropdown: flat top,
-/// straight vertical sides, and only the two bottom corners rounded. The legacy
-/// parameters remain in the initializer so call sites and tests can name the
-/// intent, but they no longer draw shoulders or a camera dome.
+/// straight vertical sides, and only the two bottom corners rounded.
 struct MakiExpandedShellShape: Shape {
-    var topWidth: CGFloat = 0
-    var topHeight: CGFloat = 0
-    var shoulderHeight: CGFloat = 0
     var topRadius: CGFloat = IslandMetrics.expandedCornerRadius
     var bottomRadius: CGFloat = IslandMetrics.expandedCornerRadius
-    var hasNotch: Bool = true
 
     func path(in rect: CGRect) -> Path {
         let radius = min(max(0, bottomRadius), rect.width / 2, rect.height / 2)
@@ -424,14 +390,10 @@ struct MakiExpandedShellShape: Shape {
     }
 }
 
-/// Full hairline around the floating card, including the top edge.
+/// Stroke that follows the expanded shell's rounded rectangle.
 struct MakiExpandedShellEdge: Shape {
-    var topWidth: CGFloat = 0
-    var topHeight: CGFloat = 0
-    var shoulderHeight: CGFloat = 0
     var topRadius: CGFloat = IslandMetrics.expandedCornerRadius
     var bottomRadius: CGFloat = IslandMetrics.expandedCornerRadius
-    var hasNotch: Bool = true
 
     func path(in rect: CGRect) -> Path {
         MakiExpandedShellShape(
@@ -523,7 +485,7 @@ struct MakiAvatar: View {
             || MakiMotionBudget.thermallyLimited || mood == .offline
             || controlActiveState == .inactive
     }
-    private var unit: CGFloat { min(size, size) }
+    private var unit: CGFloat { size }
 
     var body: some View {
         Group {
@@ -906,9 +868,6 @@ struct MakiAsciiWave: View {
     var height: CGFloat = 48
     var level: Double = 0
     var suspended = false
-    /// 1 = full dither resolution. Larger surfaces use less so the same
-    /// travelling phase stays cheap while visible.
-    var detail: Double = 1
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @Environment(\.controlActiveState) private var controlActiveState
@@ -951,8 +910,7 @@ struct MakiAsciiWave: View {
         }
 
         let fontSize = min(8.5, max(6, height / 6))
-        let scale = max(0.5, min(1, detail))
-        let columnStep = fontSize * 0.62 / scale
+        let columnStep = fontSize * 0.62
         let rows = max(3, Int(height / fontSize))
         let columns = max(1, Int((size.width - 4) / columnStep))
         var grid = Array(
@@ -1017,20 +975,21 @@ struct MakiDotAge: View {
         .accessibilityLabel(days.map { "\($0) days old" } ?? "Age unavailable")
     }
 
+    private static let glyphs: [Character: [String]] = [
+        "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+        "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+        "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+        "3": ["11111", "00010", "00100", "00010", "00001", "10001", "01110"],
+        "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+        "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+        "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+        "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+        "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+        "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+    ]
+
     private static func glyph(_ character: Character) -> [[Bool]] {
-        let patterns: [Character: [String]] = [
-            "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
-            "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-            "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
-            "3": ["11111", "00010", "00100", "00010", "00001", "10001", "01110"],
-            "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-            "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-            "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
-            "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-            "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-            "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
-        ]
-        let rows = patterns[character] ?? patterns["0"]!
+        let rows = glyphs[character] ?? glyphs["0"]!
         return rows.map { $0.map { $0 == "1" } }
     }
 }
@@ -1060,6 +1019,8 @@ struct MakiLandscapeArt: View {
         }
         return hash
     }
+
+    private static let ramp = Array(" .,:;+=*#%@")
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 6, paused: reduced || !animated)) { timeline in
@@ -1093,7 +1054,7 @@ struct MakiLandscapeArt: View {
         let rowHeight = characterSize * 1.23
         let columns = max(1, Int(size.width / columnWidth))
         let rows = max(1, Int(size.height / rowHeight))
-        let chars = Array(" .,:;+=*#%@")
+        let chars = Self.ramp
         let driftSpeed = 0.006 + unit(4) * 0.008
         let drift = time * driftSpeed
         let horizon = 0.34 + unit(0) * 0.14
@@ -1210,6 +1171,7 @@ struct MakiDot: View {
                 radius: 4
             )
             .onAppear { startBreathing() }
+            .onChange(of: live) { _, _ in startBreathing() }
             .onChange(of: breathing) { _, _ in startBreathing() }
             .onChange(of: reduced) { _, _ in startBreathing() }
     }
@@ -1431,9 +1393,9 @@ final class MakiHoverCoordinator: ObservableObject {
         activeID = nil
     }
 
-    private func debugLog(_ message: String) {
+    private func debugLog(_ message: @autoclosure () -> String) {
         guard debugEnabled else { return }
-        FileHandle.standardError.write(Data("[hover] \(message)\n".utf8))
+        FileHandle.standardError.write(Data("[hover] \(message())\n".utf8))
     }
 }
 
@@ -1846,14 +1808,13 @@ struct MakiTile: View {
 // MARK: - Dates
 
 enum MakiDate {
+    private static let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let ordinaryStyle = Date.ISO8601FormatStyle()
+
     static func parse(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) { return date }
-        let ordinary = ISO8601DateFormatter()
-        ordinary.formatOptions = [.withInternetDateTime]
-        return ordinary.date(from: value)
+        if let date = try? fractionalStyle.parse(value) { return date }
+        return try? ordinaryStyle.parse(value)
     }
 
     static func relative(_ value: String?) -> String? {

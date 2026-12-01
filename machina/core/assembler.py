@@ -58,6 +58,11 @@ _MAX_SECTION_CHARS = 200_000
 # up to roughly 2x, so the fallback is a degraded mode, not a replacement.
 _MAX_ENCODE_CHARS = 32_768
 
+#: Bound on memoized truncation results per counter. Repeated per-step calls
+#: use the same stable system prompt/budget; distinct compression chunks stay
+#: bounded by clearing the cache at this size.
+_MAX_TRUNCATE_CACHE = 64
+
 _WEIGHTED_CHAR_RANGES: tuple[tuple[int, int, int], ...] = (
     (0x1F000, 0x1FAFF, 12),  # emoji, pictographs, skin-tone modifiers
     (0x2600, 0x27BF, 12),  # miscellaneous symbols and dingbats (❤, ✅, ...)
@@ -168,6 +173,7 @@ class TokenCounter:
         self._available = _TIKTOKEN_AVAILABLE
         self._init_lock = threading.Lock()
         self._count_cache: dict[str, int] = {}
+        self._truncate_cache: dict[tuple[str, int], str] = {}
 
     def _get_encoding(self) -> Any | None:
         """Lazily load the configured encoding, or None when unavailable."""
@@ -253,13 +259,15 @@ class TokenCounter:
         return total
 
     def truncate(self, text: str, max_tokens: int) -> str:
-        """Return the longest prefix of *text* that fits in *max_tokens* tokens.
+        """Return a maximal prefix of *text* that fits in *max_tokens* tokens.
 
-        Both the tiktoken and fallback paths binary-search character prefixes
-        using the same counting basis, so the result is always a true prefix
-        (never a decoded replacement character) and its count never exceeds
-        the budget. A leading count short-circuits the common "already fits"
-        case with a single encode.
+        The result is always a true character prefix and its count never
+        exceeds the budget. For bounded text a single encode locates the
+        token-boundary prefix (the same approach ``PromptAssembler.add`` uses)
+        instead of binary-searching character prefixes with an encode per
+        probe. Long text walks the exact fixed chunks ``count`` uses, so the
+        budget basis is unchanged; text tiktoken rejects falls back to a
+        count-based prefix search that matches ``count``'s mixed basis.
 
         Instrumentation is deliberately NOT wrapped around this method: the
         structured sink costs ~445µs per call against a ~3µs token-decision
@@ -268,11 +276,73 @@ class TokenCounter:
         """
         if max_tokens <= 0 or not text:
             return ""
-        if self.count(text) <= max_tokens:
-            return text
-        # Monotone (weights are positive), so the longest fitting prefix can
-        # be found by binary search under the SAME counting basis used by
-        # ``count`` — tiktoken when available, the documented heuristic else.
+        key = (text, max_tokens)
+        cached = self._truncate_cache.get(key)
+        if cached is not None:
+            return cached
+        result = self._truncate_uncached(text, max_tokens)
+        # Bound memory: only bounded inputs are memoized (a 200k chunk would
+        # pin its whole result), and the cache clears wholesale once full.
+        if len(text) <= _MAX_ENCODE_CHARS:
+            if len(self._truncate_cache) >= _MAX_TRUNCATE_CACHE:
+                self._truncate_cache.clear()
+            self._truncate_cache[key] = result
+        return result
+
+    def _truncate_uncached(self, text: str, max_tokens: int) -> str:
+        """Measure one truncation; the public method owns the result cache."""
+        encoding = self._get_encoding()
+        if encoding is None:
+            _notify_fallback("tiktoken_unavailable")
+            return _fallback_prefix(text, max_tokens)
+
+        if len(text) <= _MAX_ENCODE_CHARS:
+            # Reuse ``count``'s bounded cache for the common "already fits"
+            # case so a stable system prompt is measured once per process, not
+            # once per model step.
+            cached = self._count_cache.get(text)
+            if cached is not None and cached <= max_tokens:
+                return text
+            encoded = self._encode_or_none(text)
+            if encoded is None:
+                _notify_fallback("special_token_literal")
+                # A prefix may no longer contain the literal that made tiktoken
+                # reject the whole string, so it can switch to tiktoken counting;
+                # the count-based search only returns a measured fitting prefix.
+                return self._count_based_prefix(text, max_tokens)
+            if len(encoded) <= max_tokens:
+                if len(self._count_cache) < 256:
+                    self._count_cache[text] = len(encoded)
+                return text
+            return self._decoded_prefix(encoding, text, encoded, max_tokens)
+
+        total = 0
+        start = 0
+        while start < len(text):
+            end = min(start + _MAX_ENCODE_CHARS, len(text))
+            chunk = text[start:end]
+            encoded = self._encode_or_none(chunk)
+            if encoded is None:
+                _notify_fallback("special_token_literal")
+                return self._count_based_prefix(text, max_tokens)
+            if total + len(encoded) <= max_tokens:
+                total += len(encoded)
+                start = end
+                continue
+            remaining = max_tokens - total
+            if remaining <= 0:
+                return text[:start]
+            return text[:start] + self._decoded_prefix(encoding, chunk, encoded, remaining)
+        return text
+
+    def _count_based_prefix(self, text: str, max_tokens: int) -> str:
+        """Binary-search a fitting character prefix under ``count``'s basis.
+
+        Slow path for text tiktoken rejects (special-token literals). Each
+        probe is measured with the same mixed tiktoken/fallback basis ``count``
+        would use for that exact prefix, so a returned non-empty prefix is
+        always one that was measured within budget.
+        """
         low, high = 0, len(text)
         while low < high:
             middle = (low + high + 1) // 2
@@ -281,6 +351,17 @@ class TokenCounter:
             else:
                 high = middle - 1
         return text[:low]
+
+    @staticmethod
+    def _decoded_prefix(encoding: Any, value: str, encoded: list[int], tokens: int) -> str:
+        """Decode a token prefix, walking back off any split multi-byte char."""
+        candidate = encoding.decode(encoded[:tokens])
+        while candidate and not value.startswith(candidate):
+            tokens -= 1
+            if tokens <= 0:
+                return ""
+            candidate = encoding.decode(encoded[:tokens])
+        return candidate
 
 
 _token_counter = TokenCounter()

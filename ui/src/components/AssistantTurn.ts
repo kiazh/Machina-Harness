@@ -236,6 +236,8 @@ export class AssistantTurn implements Component {
 		const geometry = this.responseGeometry(width);
 		if (geometry.span <= 0) return [...BLOCK_GAP];
 		const pad = " ".repeat(geometry.indent);
+		// Degenerate widths can be narrower than gutter + marker + prose.
+		const bodyFits = geometry.indent + 2 + geometry.contentWidth <= width;
 		const marker = this.streaming
 			? theme.accent(this.activity?.frame(ICONS.workingFrames, ACTIVITY_INTERVAL_MS, this.startedAt) ?? ICONS.workingFrames[0])
 			: theme.secondary("·");
@@ -243,7 +245,10 @@ export class AssistantTurn implements Component {
 			if (cached.marker !== marker && cached.firstBody !== undefined) {
 				// An animation frame repaints one cell without rewrapping the prose.
 				cached.rows = cached.rows.slice();
-				cached.rows[cached.firstBodyIndex] = truncateToWidth(`${pad}${marker} ${cached.firstBody}`, width);
+				// The body column was measured to fit `width` (see responseGeometry),
+				// so only the caller-supplied label can need truncation.
+				const first = `${pad}${marker} ${cached.firstBody}`;
+				cached.rows[cached.firstBodyIndex] = bodyFits ? first : truncateToWidth(first, width);
 			}
 			cached.marker = marker;
 			cached.streaming = this.streaming;
@@ -255,7 +260,11 @@ export class AssistantTurn implements Component {
 		if (label) output.push(truncateToWidth(`${pad}${label}`, width));
 		const firstBodyIndex = output.length;
 		rows.forEach((line, index) => {
-			output.push(truncateToWidth(`${pad}${index === 0 ? marker : " "} ${line}`, width));
+			// `chatColumnWidth` and the two-cell gutter guarantee the assembled
+			// body is at most `width` cells wide; skipping a second ANSI-aware
+			// truncation per row roughly halves large-answer render time.
+			const body = `${pad}${index === 0 ? marker : " "} ${line}`;
+			output.push(bodyFits ? body : truncateToWidth(body, width));
 		});
 		if (this.cachedRows.size >= 4) this.cachedRows.clear();
 		this.cachedRows.set(width, { rows: output, marker, streaming: this.streaming, firstBody: rows[0], firstBodyIndex });

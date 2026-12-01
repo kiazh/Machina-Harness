@@ -95,6 +95,24 @@ test("a user-created fork starts a separate family", () => {
 	assert.equal(isFamilySession(fork, MAIN.id), false);
 });
 
+test("the agent tab bar snapshots the family once per render", () => {
+	let calls = 0;
+	const rows = [
+		{ session: MAIN, main: true, running: false },
+		{ session: CHILD, main: false, running: true },
+	];
+	const bar = new AgentTabBar(
+		() => {
+			calls += 1;
+			return rows;
+		},
+		() => MAIN.id,
+		() => {},
+	);
+	bar.render(80);
+	assert.equal(calls, 1);
+});
+
 test("agent tab clicks open the selected child", () => {
 	const opened: string[] = [];
 	const bar = new AgentTabBar(

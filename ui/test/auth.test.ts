@@ -416,6 +416,15 @@ test("/login copilot status is shown alongside the other providers", async () =>
 	assert.match(host.text(), /\/login grok/);
 });
 
+test("/login <provider> status reads only the requested provider", async () => {
+	const host = new AuthFakeHost();
+	host.responses["auth.grok.status"] = { status: { signedIn: false, source: null } };
+	await run("/login grok status", host);
+	assert.deepEqual(host.calls.map((call) => call.method), ["auth.grok.status"]);
+	assert.match(host.text(), /Grok subscription/);
+	assert.doesNotMatch(host.text(), /ChatGPT subscription|GitHub Copilot|OpenCode Go/);
+});
+
 test("/login opencode status shows organization, expiry, and sign-in hint", async () => {
 	const host = new AuthFakeHost();
 	host.responses["auth.opencode.status"] = {

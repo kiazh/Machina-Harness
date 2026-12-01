@@ -261,6 +261,17 @@ async def core_memory_rows(*, limit: int = CORE_MEMORY_MAX_ROWS) -> list[dict[st
     return [dict(row) for row in rows]
 
 
+async def core_memory_count(*, limit: int = CORE_MEMORY_MAX_ROWS) -> int:
+    """Count bounded core-memory rows without materializing their values."""
+    return int(
+        await db.fetchval(
+            "SELECT count(*) FROM (SELECT 1 FROM resident_core_memory LIMIT $1) AS bounded",
+            max(1, limit),
+        )
+        or 0
+    )
+
+
 async def saved_contact_email() -> str | None:
     value = await db.fetchval(
         "SELECT value FROM resident_core_memory WHERE key='contact_email' "
@@ -647,6 +658,18 @@ async def revoke_grant(grant_id: str) -> bool:
     return result.endswith(" 1")
 
 
+async def revoke_active_grants() -> int:
+    """Revoke every live grant in one statement; returns how many changed."""
+    result = await db.fetchval(
+        """WITH revoked AS (
+               UPDATE resident_grants SET revoked_at = now()
+               WHERE revoked_at IS NULL RETURNING 1
+           )
+           SELECT count(*) FROM revoked"""
+    )
+    return int(result or 0)
+
+
 # Full-mode session authority for the resident coordinator and every
 # descendant worker. Revoking the family rows is what makes an autonomy
 # downgrade actually stop an already-minted full worker: the coordinator's
@@ -834,6 +857,16 @@ async def log_action(
 # ─── approvals ──────────────────────────────────────────────────────────────
 
 
+#: One approval listing is bounded so a status poll cannot return an
+#: unbounded family. The mobile facade applies its own smaller display cap.
+APPROVAL_LIST_LIMIT = 200
+
+
+def _approval_listing(row: Any) -> dict[str, Any]:
+    """The same redacted/completeness view ``permissions.list_pending`` returns."""
+    return permissions.public_view(permissions._with_completeness(dict(row)))
+
+
 async def pending_approvals(*, session_id: str | None = None) -> list[dict[str, Any]]:
     if session_id:
         return await permissions.list_pending(session_id)
@@ -844,6 +877,54 @@ async def pending_approvals(*, session_id: str | None = None) -> list[dict[str, 
         "ORDER BY created_at DESC LIMIT 100"
     )
     return [permissions.public_view(dict(row)) for row in rows]
+
+
+async def pending_approval_count(*, session_id: str | None = None) -> int:
+    """Count pending approvals without materializing their review payloads."""
+    if not getattr(db, "connected", False):
+        return len(await pending_approvals(session_id=session_id))
+    if session_id:
+        try:
+            identifier = uuid.UUID(str(session_id))
+        except (TypeError, ValueError):
+            return 0
+        return int(
+            await db.fetchval(
+                "SELECT count(*) FROM permission_approvals "
+                "WHERE session_id = $1 AND status = 'pending'",
+                identifier,
+            )
+            or 0
+        )
+    return int(
+        await db.fetchval("SELECT count(*) FROM permission_approvals WHERE status = 'pending'") or 0
+    )
+
+
+async def pending_approvals_for_sessions(
+    session_ids: list[str], *, limit: int = APPROVAL_LIST_LIMIT
+) -> list[dict[str, Any]]:
+    """List pending approvals for many sessions in one query (no N+1)."""
+    unique: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw in session_ids:
+        try:
+            value = uuid.UUID(str(raw))
+        except (TypeError, ValueError):
+            continue
+        if value not in seen:
+            seen.add(value)
+            unique.append(value)
+    if not unique:
+        return []
+    rows = await db.fetch(
+        """SELECT * FROM permission_approvals
+           WHERE session_id = ANY($1::uuid[]) AND status = 'pending'
+           ORDER BY created_at DESC LIMIT $2""",
+        unique,
+        max(1, min(int(limit), APPROVAL_LIST_LIMIT)),
+    )
+    return [_approval_listing(row) for row in rows]
 
 
 async def worker_history(session_id: str) -> list[dict[str, Any]]:
@@ -939,28 +1020,46 @@ async def approval_grant_covers(
 
 
 async def family_pending_approvals(session_id: str) -> list[dict[str, Any]]:
-    workers = await db.fetch(
-        """SELECT DISTINCT s.id::text AS id, s.parent_session_id=$1 AS direct
-           FROM sessions s JOIN agent_messages m ON m.child_session_id = s.id
-           JOIN permission_approvals p ON p.session_id = s.id
-           WHERE (s.parent_session_id = $1 OR $1 = ANY(s.ancestor_session_ids))
-             AND m.session_id = s.parent_session_id AND NOT s.is_fork
-             AND p.status = 'pending' LIMIT 24""",
-        uuid.UUID(session_id),
-    )
-    listings = await asyncio.gather(
+    """Pending approvals for the resident coordinator and its worker family.
+
+    One query fetches the whole family instead of one query per worker (the old
+    N+1 path cost up to 25 queries on every ``resident.status`` poll).
+    """
+    try:
+        owner = uuid.UUID(str(session_id))
+    except (TypeError, ValueError):
+        return []
+    coordinator, rows = await asyncio.gather(
         pending_approvals(session_id=session_id),
-        *(pending_approvals(session_id=row["id"]) for row in workers),
+        db.fetch(
+            """
+            WITH family AS (
+                SELECT p.*, (s.parent_session_id = $1) AS direct
+                FROM permission_approvals p JOIN sessions s ON s.id = p.session_id
+                WHERE p.status = 'pending' AND NOT s.is_fork
+                  AND (s.parent_session_id = $1 OR $1 = ANY(s.ancestor_session_ids))
+                  AND EXISTS (
+                      SELECT 1 FROM agent_messages m
+                      WHERE m.child_session_id = s.id AND m.session_id = s.parent_session_id
+                  )
+            ), latest AS (
+                SELECT DISTINCT ON (request_id) * FROM family
+                ORDER BY request_id, created_at DESC
+            )
+            SELECT * FROM latest ORDER BY created_at DESC LIMIT $2
+            """,
+            owner,
+            APPROVAL_LIST_LIMIT,
+        ),
     )
-    return listings[0] + [
+    return coordinator + [
         {
-            **approval,
-            "can_remember_connector": worker["direct"]
-            and approval["operation"] == "tool.mcp_call"
-            and bool(_CONNECTOR_ACTION_TARGET.fullmatch(approval["target"] or "")),
+            **_approval_listing(row),
+            "can_remember_connector": bool(row["direct"])
+            and row["operation"] == "tool.mcp_call"
+            and bool(_CONNECTOR_ACTION_TARGET.fullmatch(row["target"] or "")),
         }
-        for worker, listing in zip(workers, listings[1:], strict=True)
-        for approval in listing
+        for row in rows
     ]
 
 

@@ -16,7 +16,7 @@ import type {
 } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
 import type { Command, FeatureHost } from "./types.ts";
-import { confirm } from "./types.ts";
+import { confirm, options } from "./types.ts";
 import { mcpCommand } from "./mcp.ts";
 
 const MODES = ["ask", "auto-safe", "full"] as const;
@@ -201,14 +201,7 @@ export const agentCommand: Command = {
 	name: "agent",
 	description: "Maki: resident companion, inbox, memory, grants, autonomy",
 	argumentHint: "[setup|status|open|inbox|memory|grants|autonomy|kill]",
-	getArgumentCompletions: (prefix: string) => {
-		const typed = prefix.trimStart().toLowerCase();
-		if (/\s/.test(typed)) return null;
-		const items = SUBCOMMANDS.filter(([value]) => value.startsWith(typed)).map(
-			([value, description]) => ({ value, label: value, description }),
-		);
-		return items.length ? items : null;
-	},
+	getArgumentCompletions: options(SUBCOMMANDS),
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);
 		switch (sub) {

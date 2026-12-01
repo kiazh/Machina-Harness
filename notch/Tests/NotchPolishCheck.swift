@@ -86,9 +86,14 @@ enum NotchPolishCheck {
             "maki.widget.nowPlaying",
             "maki.widget.calendar",
             "Google Calendar",
-            "Internet-Accounts-Settings.extension",
+            "MakiLinks.openInternetAccounts()",
         ] {
             precondition(settings.contains(marker), "Widget setting lost \(marker)")
+        }
+
+        let support = source("MakiPageSupport.swift")
+        for marker in ["enum MakiLinks", "Internet-Accounts-Settings.extension"] {
+            precondition(support.contains(marker), "Shared system link lost \(marker)")
         }
 
         // The desktop pointer must move in steps, not teleport.
@@ -165,6 +170,69 @@ enum NotchPolishCheck {
         ] {
             precondition(landscape.contains(marker), "Seeded project art lost \(marker)")
         }
+
+        // The frame hook must be installable after the hosting view has a
+        // window; the first callback arrives before the panel is assembled.
+        for marker in ["installFrameLinkIfNeeded", "MACHINA_NOTCH_FRAME_LOG"] {
+            precondition(panel.contains(marker), "Frame-log hook lost \(marker)")
+        }
+        // Background cadence lives in one pure helper, not inline thresholds.
+        for marker in ["IslandCadence.statusDue(", "IslandCadence.statusPoll"] {
+            precondition(model.contains(marker), "Poll cadence lost \(marker)")
+        }
+        precondition(!model.contains("due >= 45"), "Compact idle threshold drifted inline")
+
+        // The live indicator must restart breathing when it goes offline.
+        precondition(look.contains(".onChange(of: live)"), "Live dot did not observe live changes")
+        // Formatters are shared instead of rebuilt for every rendered date.
+        precondition(
+            look.contains("ISO8601FormatStyle(includingFractionalSeconds: true)"),
+            "Date parsing rebuilt an ISO8601 formatter per call"
+        )
+        // Dead pre-dropdown shell shapes must not come back.
+        for dead in ["MakiCompactShape", "enum MakiRadius", "MakiMotion.pop"] {
+            precondition(!look.contains(dead), "Dead shell/motion code returned: \(dead)")
+        }
+
+        // The calendar widget owns one event store across SwiftUI updates.
+        precondition(
+            home.contains("@StateObject private var calendarStore = MakiCalendarStore()"),
+            "Calendar widget rebuilt its EKEventStore on every update"
+        )
+        precondition(
+            !voice.contains("$transcript.map { _ in () }"),
+            "Transcript text must not re-evaluate the compact hit region"
+        )
+        precondition(
+            panel.contains("NSEvent.removeMonitor(monitor)"),
+            "Event monitors must be released at shutdown"
+        )
+
+        let geometry = source("IslandGeometry.swift")
+        for dead in ["bannerRect", "MakiCompactShape"] {
+            precondition(!geometry.contains(dead), "Dead banner geometry returned: \(dead)")
+        }
+        precondition(!panel.contains("bannerRect"), "Dead banner hit-test branch returned")
+        precondition(
+            !panel.contains("insideBanner"),
+            "Dead banner hit-test branch returned"
+        )
+
+        let workers = source("GatewayClient.swift")
+        for marker in ["static let activeStatuses", "var isActive: Bool", "var workerIsActive"] {
+            precondition(workers.contains(marker), "Worker activity helper lost \(marker)")
+        }
+
+        // Unread published state used to invalidate the whole notch on every
+        // turn start/finish and every queued-message change.
+        for dead in ["turnStartedAt", "queuedMessageCount"] {
+            precondition(!model.contains(dead), "Unread published state returned: \(dead)")
+        }
+        let access = source("MakiSystemAccess.swift")
+        precondition(
+            access.contains("if next != statuses { statuses = next }"),
+            "Permission refresh must not publish an unchanged status set"
+        )
 
         print("Dictation hit region, transcript-only clear, Talk control, smooth pointer, task strip, calm code and animated project wave passed.")
     }

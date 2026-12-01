@@ -109,8 +109,9 @@ ALLOWED_COMMANDS = frozenset(
 
 # A command may only see the configured workspace, never the whole home
 # directory or a system temporary directory that may contain credentials.
+# Kept as public module configuration (operators/tests read it); workdir
+# validation itself uses the canonical execution-context workspace below.
 ALLOWED_WORKDIR_PREFIXES = (str(Path(config.get("machina_home") or Path.cwd()).resolve()),)
-_IMPORT_WORKDIR_PREFIXES = ALLOWED_WORKDIR_PREFIXES
 
 # Argument blocklist: git aliases, find -exec, and test-runner overrides can
 # escape the command allowlist (e.g. `find . -exec`, `git -c`, `pytest -o`).
@@ -119,10 +120,7 @@ _BLOCKED_ARGS = frozenset({"-exec", "-execdir", "-delete", "-c", "-C", "--config
 
 def _allowed_workdir_prefixes() -> tuple[str, ...]:
     from machina.core.execution_context import execution_context
-    from machina.permissions.broker import get_execution_context
 
-    if not get_execution_context() and ALLOWED_WORKDIR_PREFIXES != _IMPORT_WORKDIR_PREFIXES:
-        return tuple(ALLOWED_WORKDIR_PREFIXES)
     return (str(execution_context("terminal").workspace),)
 
 
@@ -223,6 +221,7 @@ def _run_bounded(
     stop_event: threading.Event | None = None,
     container_name: str | None = None,
     process_holder: dict | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     """Read at most one character past the limit before stopping the child."""
     popen_kwargs: dict = {}
@@ -240,7 +239,7 @@ def _run_bounded(
         encoding="utf-8",
         errors="replace",
         cwd=cwd,
-        env=_sanitized_env(),
+        env=env if env is not None else _sanitized_env(),
         **popen_kwargs,
     ) as process:
         # R07: the process-group identity is retained independently of the
@@ -441,10 +440,12 @@ async def terminal(
         raise ValidationError("timeout differs from the broker-authorized command")
     if parsed.payload and not authorized:
         raise ValidationError("Shell syntax requires broker authorization")
+    child_env: dict[str, str] | None = None
     if _mode == "full" or authorized:
         import shutil as _shutil
 
-        child_path = _sanitized_env().get("PATH", "")
+        child_env = _sanitized_env()
+        child_path = child_env.get("PATH", "")
         if (
             _shutil.which(args[0], path=child_path) is None
             and _shutil.which(base_cmd, path=child_path) is None
@@ -494,19 +495,19 @@ async def terminal(
     # "disabled" previously hard-rejected everything. With the broker in place,
     # host execution proceeds once approved (mode ask/workspace/full); only
     # sandbox mode forces container isolation.
-    _mode3 = _call_mode()
+    # Reuse the mode and approval snapshot resolved above: re-resolving them
+    # here duplicated work and let a mid-call context change make the checks
+    # disagree about the same invocation.
     # AH-AUDIT-002: an approved sandbox backend is never silently downgraded
     # to host execution. Snapshot backend wins over re-resolved settings.
-    _snap = _approved_snapshot()
-    _snap_backend = str((_snap or {}).get("backend") or "").lower()
+    _snap_backend = str((snapshot or {}).get("backend") or "").lower()
     is_container = container_backend(sandbox)
     is_isolated = is_isolated_backend(sandbox)
-    if _mode3 == "sandbox" and not is_isolated:
+    if _mode == "sandbox" and not is_isolated:
         raise ValidationError(isolation_required_error(sandbox))
     if _snap_backend == "sandbox" and not is_isolated:
         raise ValidationError(isolation_required_error(sandbox))
     use_docker = is_container
-    effective_backend = sandbox if is_container else "docker"
     container_name: str | None = None
     if is_wasm_backend(sandbox):
         import shutil
@@ -562,12 +563,11 @@ async def terminal(
         image = config.get("terminal_image")
         # Broker-authorized project workflows may write in every mode. The
         # container root stays read-only; only /tmp and /workspace are writable.
-        _mm = _call_mode()
-        _mount_ro = "" if authorized or _mm in ("workspace", "full") else ",readonly"
+        _mount_ro = "" if authorized or _mode in ("workspace", "full") else ",readonly"
         args = [
             "docker",
             "run",
-            *runtime_args(effective_backend),
+            *runtime_args(sandbox),
             "--rm",
             "--name",
             container_name,
@@ -612,7 +612,7 @@ async def terminal(
             session_id,
             args,
             resolved_workdir,
-            _sanitized_env(),
+            child_env if child_env is not None else _sanitized_env(),
             command,
             cleanup=(lambda: _stop_container(container_name)) if container_name else None,
             foreground=not background,
@@ -661,6 +661,7 @@ async def terminal(
                     stop_event=stop,
                     container_name=container_name,
                     process_holder=holder,
+                    env=child_env,
                 )
             except BaseException as e:  # marshalled to caller
                 outcome["error"] = e

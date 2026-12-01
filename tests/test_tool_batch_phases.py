@@ -518,18 +518,29 @@ async def test_non_streaming_execute_uses_the_same_stream_path(monkeypatch):
 async def test_completions_are_as_ready_but_recording_is_provider_ordered(monkeypatch):
     inflight = 0
     max_inflight = 0
+    # Gate completion on explicit readiness rather than wall-clock sleeps. The
+    # bounded preflight runs request building in a thread; under CI load that
+    # hop jitter can exceed any sleep gap, flipping readiness order (the old
+    # 0.12/0.08/0.04 sleeps flaked as c,a,b). All three calls must be in flight
+    # together, then finish c -> b -> a deterministically.
+    all_started = asyncio.Barrier(3)
+    finished: dict[str, asyncio.Event] = {name: asyncio.Event() for name in ("a", "b", "c")}
 
     async def execute(_name, **args):
         nonlocal inflight, max_inflight
         inflight += 1
         max_inflight = max(max_inflight, inflight)
+        path = args["path"]
         try:
-            # Generous gaps keep readiness order deterministic even with the
-            # bounded preflight's thread scheduling jitter.
-            await asyncio.sleep({"a": 0.12, "b": 0.08, "c": 0.04}[args["path"]])
+            await all_started.wait()
+            if path == "b":
+                await finished["c"].wait()
+            elif path == "a":
+                await finished["b"].wait()
+            return f"read {path}"
         finally:
             inflight -= 1
-        return f"read {args['path']}"
+            finished[path].set()
 
     monkeypatch.setattr(batch_module.registry, "execute", AsyncMock(side_effect=execute))
     host = _Host()

@@ -437,7 +437,7 @@ struct MakiTaskView: View {
                                     .lineLimit(8)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                            } else if ["running", "queued", "pending", "waiting_approval"].contains(goal.worker_status ?? "") {
+                            } else if goal.workerIsActive {
                                 MakiEmpty.line("The worker is still running. No result has been reported yet.")
                             } else {
                                 MakiEmpty.line("This attempt ended without a written result.")
@@ -458,10 +458,7 @@ struct MakiTaskView: View {
 
     private func taskRunning(_ goal: ResidentGoal) -> Bool {
         guard goal.status == "active" else { return false }
-        if let status = goal.worker_status,
-           ["running", "queued", "pending", "waiting_approval"].contains(status) {
-            return true
-        }
+        if goal.workerIsActive { return true }
         return batch?.status == "running"
     }
 
@@ -516,7 +513,8 @@ struct MakiTaskView: View {
     private func resultLabel(_ goal: ResidentGoal) -> String {
         switch goal.worker_status {
         case "complete": return "Final worker result"
-        case "running", "queued", "pending", "waiting_approval": return "Worker in progress"
+        case let status? where ResidentWorker.activeStatuses.contains(status):
+            return "Worker in progress"
         case "interrupted", "cancelled", "error": return "Last saved worker result"
         default: return "Saved worker result"
         }
@@ -619,9 +617,7 @@ struct MakiLiveView: View {
             return (model.status?.workers ?? []).first { $0.sessionId == session }
                 ?? (model.status?.workers ?? []).first
         }
-        return (model.status?.workers ?? []).first(where: {
-            ["running", "queued", "pending", "waiting_approval"].contains($0.status)
-        }) ?? model.status?.workers?.first
+        return (model.status?.workers ?? []).first(where: \.isActive) ?? model.status?.workers?.first
     }
 
     var body: some View {

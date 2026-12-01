@@ -126,9 +126,22 @@ class ConnectorStore:
         )
 
     def load(self) -> tuple[int, list[ConnectorConfig]]:
+        generation, configs, _revisions = self._load_with_revisions()
+        return generation, configs
+
+    def _load_with_revisions(
+        self,
+    ) -> tuple[int, list[ConnectorConfig], dict[str, int]]:
+        """Parse the inventory once, returning its revision map too.
+
+        Writers need the persisted revision map (including entries for
+        connectors removed earlier, so a re-add keeps a monotonic revision).
+        Re-reading the same file inside `configure`/`remove` doubled the
+        stat + read + JSON parse on every mutation; this is the single parse.
+        """
         # Atomic replacement makes read-only loading safe without creating files.
         if not self.path.exists():
-            return 0, []
+            return 0, [], {}
         try:
             if self.path.stat().st_size > 1_048_576:
                 raise ConfigError("connector inventory exceeds size limit")
@@ -153,7 +166,7 @@ class ConnectorStore:
                 raise ConfigError("connector revision mismatch")
             if len({c.id for c in configs}) != len(configs):
                 raise ConfigError("duplicate connector identifiers")
-            return data["generation"], configs
+            return data["generation"], configs, dict(revisions)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise ConfigError("cannot read connector inventory") from exc
 
@@ -175,12 +188,11 @@ class ConnectorStore:
     ) -> ConnectorConfig:
         config = self.validate_input(fields)
         with self._locked():
-            generation, configs = self.load()
+            generation, configs, revisions = self._load_with_revisions()
             if expected_revision is not None and not any(
                 c.id == config.id and c.revision == expected_revision for c in configs
             ):
                 raise ConnectorRevisionChanged("connector revision changed")
-            revisions = self._revisions(configs)
             config.revision = revisions.get(config.id, 0) + 1
             revisions[config.id] = config.revision
             configs = [c for c in configs if c.id != config.id] + [config]
@@ -189,26 +201,15 @@ class ConnectorStore:
 
     def remove(self, connector_id: str, *, expected_revision: int | None = None) -> bool:
         with self._locked():
-            generation, configs = self.load()
+            generation, configs, revisions = self._load_with_revisions()
             if expected_revision is not None and not any(
                 c.id == connector_id and c.revision == expected_revision for c in configs
             ):
                 raise ConnectorRevisionChanged("connector revision changed")
             if not any(c.id == connector_id for c in configs):
                 return False
-            revisions = self._revisions(configs)
             self._write(generation + 1, [c for c in configs if c.id != connector_id], revisions)
             return True
-
-    def _revisions(self, configs):
-        if self.path.exists():
-            revisions = json.loads(self.path.read_text())["revisions"]
-            if any(
-                not isinstance(k, str) or type(v) is not int or v < 0 for k, v in revisions.items()
-            ):
-                raise ConfigError("invalid connector revisions")
-            return revisions
-        return {c.id: c.revision for c in configs}
 
     def _write(self, generation, configs, revisions):
         payload = json.dumps(

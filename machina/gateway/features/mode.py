@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 
 from machina.core.config import config
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
-from machina.observability.diagnostics import record_failure
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -269,31 +268,17 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
             }
         )
     # Wake the awaiting turn (same process) and notify the UI.
-    try:
-        entry = gw._pending_approvals.pop(request_id, None)
-        fut = entry[0] if isinstance(entry, tuple) else entry
-        if fut is not None and not fut.done():
-            fut.set_result(verdict)
-    except Exception as _boundary_error:
-        # Optional fallback preserves the primary outcome; report no payload.
-        record_failure("mode.approvals_resolve", _boundary_error)
-    try:
-        gw._write(
-            {
-                "jsonrpc": "2.0",
-                "method": "event",
-                "params": gw.event_payload(
-                    "approval.resolved",
-                    str(rec.get("session_id") or ""),
-                    str(rec.get("turn_id") or ""),
-                    requestId=request_id,
-                    status=verdict,
-                ),
-            }
-        )
-    except Exception as _boundary_error:
-        # Optional fallback preserves the primary outcome; report no payload.
-        record_failure("mode.approvals_resolve", _boundary_error)
+    from machina.gateway.features._common import notify_approval_resolved
+
+    notify_approval_resolved(
+        gw,
+        request_id,
+        verdict,
+        session_id=str(rec.get("session_id") or ""),
+        turn_id=str(rec.get("turn_id") or ""),
+        wake_label="mode.approvals_resolve",
+        notify_label="mode.approvals_resolve",
+    )
     return {"approval": {"requestId": request_id, "status": verdict}}
 
 

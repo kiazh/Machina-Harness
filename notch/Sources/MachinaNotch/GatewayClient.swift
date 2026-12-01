@@ -226,6 +226,11 @@ struct ResidentGoal: Decodable, Identifiable {
         }
     }
 
+    /// Whether the attached worker is still running, queued or waiting.
+    var workerIsActive: Bool {
+        worker_status.map(ResidentWorker.activeStatuses.contains) ?? false
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, title, detail, status
         case created_at
@@ -363,12 +368,19 @@ struct ResidentStatus: Decodable {
 }
 
 struct ResidentWorker: Decodable, Identifiable {
+    /// A worker is worth surfacing while the gateway still considers it live.
+    static let activeStatuses: Set<String> = [
+        "running", "queued", "pending", "waiting_approval",
+    ]
+
     let id: String
     let sessionId: String?
     let agent: String
     let task: String
     let status: String
     let response: String?
+
+    var isActive: Bool { Self.activeStatuses.contains(status) }
 }
 
 /// Durable self-model returned with `resident.status`. Every field is optional

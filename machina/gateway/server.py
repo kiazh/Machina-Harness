@@ -256,7 +256,7 @@ async def _await_approval_decision(
     fut: asyncio.Future[str],
     request_id: str,
     *,
-    poll_interval: float = 0.5,
+    poll_interval: float = 1.0,
 ) -> str:
     """Wait for a local resolve or a decision recorded by another process.
 

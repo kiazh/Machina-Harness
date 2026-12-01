@@ -99,6 +99,9 @@ jobs:
         # a change may never raise them.
         run: python tools/architecture_report.py --check
 
+      - name: Check generated instrumentation seams
+        run: python tools/generate_instrumentation_seams.py --check
+
       - name: Type-check hardened Python seams
         # Ratchet, not a repo-wide claim: these modules are fully annotated
         # and must stay that way. Imported modules are not type-checked here.
@@ -145,7 +148,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: kiazh/Machina-DevTools
-          ref: 7c05b3c9209c954d7a5c1855018ad411def2b7ef
+          ref: 6dd43552d30b8e353cf981456cef7094d0d09b8c
           path: .ci-devtools
           persist-credentials: false
 

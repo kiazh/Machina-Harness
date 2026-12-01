@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -137,21 +138,14 @@ async def get_memory(session_id: str, limit: int = Query(20, ge=1, le=100)) -> d
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")
+    from machina.gateway.features._common import _memory
     from machina.memory.store import memory_store
 
-    memories = await memory_store.search(session_id=sid, limit=limit)
+    memories, total = await asyncio.gather(
+        memory_store.search(session_id=sid, limit=limit),
+        memory_store.count(session_id=sid),
+    )
     return {
-        "memories": [
-            {
-                "id": str(m.id),
-                "content": m.content,
-                "category": m.category,
-                "importance": round(m.importance, 3),
-                "accessCount": m.access_count,
-                "createdAt": m.created_at.isoformat() if m.created_at else None,
-                "sessionId": str(m.session_id) if m.session_id else None,
-            }
-            for m in memories
-        ],
-        "total": await memory_store.count(session_id=sid),
+        "memories": [_memory(m) for m in memories],
+        "total": total,
     }

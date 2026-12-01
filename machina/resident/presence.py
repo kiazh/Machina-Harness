@@ -14,6 +14,7 @@ line for the resident prompt.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -553,9 +554,9 @@ async def status(
 ) -> dict[str, Any]:
     """Wire-safe presence view for ``resident.status`` and ``life.presence``."""
     when = _when(now)
-    current = await load(profile_key)
+    # The durable presence row and the latest personal cycle are independent.
+    current, resting = await asyncio.gather(load(profile_key), _resting(profile_key, when))
     gap = _gap(current, when)
-    resting = await _resting(profile_key, when)
     missed = gap.missed_cycles if gap is not None and gap.ongoing else current.missed_cycles
     reference = current.last_awake_at or current.last_tick_at
     elapsed = max(0, int((when - reference).total_seconds())) if reference is not None else None

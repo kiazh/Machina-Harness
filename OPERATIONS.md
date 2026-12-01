@@ -181,3 +181,7 @@ Record artifact hashes, supported platform test results, schema upgrade/rollback
 evidence, real gateway/UI checks, provider provisioning, sandbox availability,
 staging smoke results, alert delivery, log redaction/retention, and actual backup
 restore evidence. Release `v1.0.0` only when every required gate is verified.
+
+## End-to-end acceptance gate
+
+Run `.venv/bin/python tools/e2e_gate.py` against a test database to exercise the real journeys and write a proof under `internal/docs/verification/proofs/`. Use `--journeys j1,j5` for a subset and `--db-url` only when the target database name does not contain `test`.

@@ -227,16 +227,28 @@ async def _cycle_projects() -> tuple[list[dict[str, Any]], bool, list[dict[str, 
     return [*ranked[:2], alternatives[runs % len(alternatives)]], can_start, ranked
 
 
-async def recent_interests(now: datetime | None = None) -> list[dict[str, str | int]]:
-    """One ranked projection: durable self-model first, recorded work as fallback."""
+async def recent_interests(
+    now: datetime | None = None, *, model: self_model.SelfModel | None = None
+) -> list[dict[str, str | int]]:
+    """One ranked projection: durable self-model first, recorded work as fallback.
+
+    ``model`` may be passed by a caller that already loaded it (``cycle``), so
+    one personal cycle does not read the same self-model row twice.
+    """
     now = now or _clock()
-    model = None
-    try:
-        model = await self_model.load()
-        projected = self_model.ranked_interests(model, now=now)
-    except Exception:
-        # The durable projection is additive; recorded runs remain the
-        # fallback when the self-model connection is unavailable.
+    if model is None:
+        try:
+            model = await self_model.load()
+        except Exception:
+            model = None
+    if model is not None:
+        try:
+            projected = self_model.ranked_interests(model, now=now)
+        except Exception:
+            # The durable projection is additive; recorded runs remain the
+            # fallback when the self-model connection is unavailable.
+            projected = []
+    else:
         projected = []
     if model is not None and (model.interests or model.reflection.get("interestProjection")):
         # Once the model has learned (or explicitly corrected) interests, it
@@ -367,45 +379,54 @@ async def observed_schedule() -> dict[str, Any] | None:
 
 
 async def status() -> dict[str, Any]:
-    presence_state = await presence.status()
-    settings = await db.fetchrow(
-        """
-        SELECT l.enabled, l.next_at, l.interval_seconds, l.daily_tokens, l.daily_cost_micros,
-            l.storage_bytes, l.reason, p.paused, p.session_id,
-            g.scope, g.revoked_at, g.expires_at, g.actions_used, g.max_actions
-        FROM resident_life l LEFT JOIN resident_grants g ON g.id=l.grant_id
-        JOIN resident_profile p USING (profile_key) WHERE l.profile_key=$1
-        """,
-        PROFILE,
+    # Presence and the personal-life settings are independent reads; run them
+    # together so one status poll is not a chain of serial round trips.
+    presence_state, settings = await asyncio.gather(
+        presence.status(),
+        db.fetchrow(
+            """
+            SELECT l.enabled, l.next_at, l.interval_seconds, l.daily_tokens, l.daily_cost_micros,
+                l.storage_bytes, l.reason, p.paused, p.session_id,
+                g.scope, g.revoked_at, g.expires_at, g.actions_used, g.max_actions
+            FROM resident_life l LEFT JOIN resident_grants g ON g.id=l.grant_id
+            JOIN resident_profile p USING (profile_key) WHERE l.profile_key=$1
+            """,
+            PROFILE,
+        ),
     )
     if settings is None:
-        model = await self_model.load()
+        model, initiative_state = await asyncio.gather(
+            self_model.load(), initiative.status(database=db)
+        )
         return {
             "enabled": False,
             "state": "disabled",
             "projects": [],
             "recent": [],
             "self": self_model.snapshot(model),
-            "initiative": await initiative.status(database=db),
+            "initiative": initiative_state,
             "presence": presence_state,
         }
-    runs = await db.fetch(
-        """
-        SELECT id::text, project_id::text,
-               CASE WHEN status='running' AND expires_at <= $2 THEN 'interrupted' ELSE status END AS status,
-               artifact, revision, observation, reflection, started_at, finished_at, expires_at,
-               drive, candidate_key, error
-        FROM resident_life_runs
-        WHERE profile_key=$1 ORDER BY started_at DESC LIMIT 8
-        """,
-        PROFILE,
-        _clock(),
+    runs, personal_projects, model, initiative_state = await asyncio.gather(
+        db.fetch(
+            """
+            SELECT id::text, project_id::text,
+                   CASE WHEN status='running' AND expires_at <= $2 THEN 'interrupted' ELSE status END AS status,
+                   artifact, revision, observation, reflection, started_at, finished_at, expires_at,
+                   drive, candidate_key, error
+            FROM resident_life_runs
+            WHERE profile_key=$1 ORDER BY started_at DESC LIMIT 8
+            """,
+            PROFILE,
+            _clock(),
+        ),
+        projects(),
+        self_model.load(),
+        initiative.status(database=db),
     )
     active = bool(runs and runs[0]["status"] == "running" and runs[0]["expires_at"] > _clock())
     authorized, reason = _availability(settings)
     active = active and settings["enabled"] and authorized and not settings["paused"]
-    personal_projects = await projects()
-    model = await self_model.load()
     return {
         "enabled": settings["enabled"],
         "authorized": authorized,
@@ -422,7 +443,7 @@ async def status() -> dict[str, Any]:
         "self": self_model.snapshot(
             model, motivation=self_model.motivation(model, projects=personal_projects)
         ),
-        "initiative": await initiative.status(database=db),
+        "initiative": initiative_state,
         "presence": presence_state,
     }
 
@@ -1244,9 +1265,11 @@ async def cycle(
     provider_name, model = resolve_provider_model(
         session, default_provider=default_provider, default_model=default_model
     )
-    (displayed, can_start, active), self_state, interests = await asyncio.gather(
-        _cycle_projects(), self_model.load(), recent_interests(now)
+    (displayed, can_start, active), self_state = await asyncio.gather(
+        _cycle_projects(), self_model.load()
     )
+    # Reuse the model already loaded above instead of reading the row twice.
+    interests = await recent_interests(now, model=self_state)
     state = self_model.motivation(self_state, projects=active, now=now)
     ranked = self_model.score_candidates(self_state, state, projects=active, now=now)
     displayed = self_model.prioritize_projects(displayed, ranked)

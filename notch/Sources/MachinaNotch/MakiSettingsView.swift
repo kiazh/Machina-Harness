@@ -247,7 +247,7 @@ struct MakiSettingsView: View {
                 title: "Google Calendar",
                 detail: "Add Google → enable Calendars in Internet Accounts. Google events appear with your Mac calendars."
             ) {
-                Button("Open Internet Accounts") { openInternetAccounts() }
+                Button("Open Internet Accounts") { MakiLinks.openInternetAccounts() }
                     .buttonStyle(MakiButtonStyle())
             }
 
@@ -427,15 +427,6 @@ struct MakiSettingsView: View {
                 .tint(MakiPalette.accent)
                 .controlSize(.small)
                 .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: isOn.wrappedValue)
-        }
-    }
-
-    private func openInternetAccounts() {
-        for raw in [
-            "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension",
-            "x-apple.systempreferences:com.apple.preferences.internetaccounts",
-        ] {
-            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
         }
     }
 }

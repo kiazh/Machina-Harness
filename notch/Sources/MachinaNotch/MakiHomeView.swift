@@ -109,9 +109,7 @@ struct MakiHomeView: View {
 
     private var hasActiveWork: Bool {
         if model.currentGoal != nil || !model.approvals.isEmpty { return true }
-        return (model.status?.workers ?? []).contains { worker in
-            ["running", "queued", "pending", "waiting_approval"].contains(worker.status)
-        }
+        return (model.status?.workers ?? []).contains(where: \.isActive)
     }
 
     /// Discoveries belong in the quiet Now states only. A live project,
@@ -261,9 +259,7 @@ struct MakiHomeView: View {
         } else if mood == .sharing, let initiative = model.readyInitiative {
             initiativeRow(initiative)
         } else if mood == .working,
-                  let worker = (model.status?.workers ?? []).first(where: {
-                      ["running", "queued", "pending", "waiting_approval"].contains($0.status)
-                  }) {
+                  let worker = (model.status?.workers ?? []).first(where: \.isActive) {
             workerRow(worker)
         } else {
             personalProjectRow
@@ -1100,9 +1096,7 @@ struct MakiSuggestedTasksWidget: View {
                 prompt: "Tell me about \(initiative.summary ?? "what you found") and why it matters."
             ))
         }
-        if let worker = (model.status?.workers ?? []).first(where: {
-            ["running", "queued", "pending", "waiting_approval"].contains($0.status)
-        }) {
+        if let worker = (model.status?.workers ?? []).first(where: \.isActive) {
             items.append(Suggestion(
                 id: "worker-\(worker.id)",
                 label: "Check the running work",
@@ -1165,7 +1159,10 @@ struct MakiCalendarWidget: View {
     @State private var events: [EKEvent] = []
     @State private var status = EKEventStore.authorizationStatus(for: .event)
     @State private var loading = false
-    private let store = EKEventStore()
+    // `EKEventStore` is expensive to build. A `@StateObject` keeps exactly one
+    // store for the lifetime of the widget; a plain `let` rebuilt it on every
+    // SwiftUI update (the home page updates on each status poll).
+    @StateObject private var calendarStore = MakiCalendarStore()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1213,7 +1210,7 @@ struct MakiCalendarWidget: View {
                     .font(MakiType.caption)
                     .foregroundStyle(MakiPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Connect Google Calendar") { openInternetAccounts() }
+                Button("Connect Google Calendar") { MakiLinks.openInternetAccounts() }
                     .buttonStyle(MakiButtonStyle())
             }
         }
@@ -1236,7 +1233,7 @@ struct MakiCalendarWidget: View {
                     .font(MakiType.caption)
                     .foregroundStyle(MakiPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Connect Google Calendar") { openInternetAccounts() }
+                Button("Connect Google Calendar") { MakiLinks.openInternetAccounts() }
                     .buttonStyle(MakiButtonStyle())
             }
         }
@@ -1254,7 +1251,7 @@ struct MakiCalendarWidget: View {
                     Spacer(minLength: 0)
                 }
                 if showGoogle {
-                    Button("Connect Google Calendar") { openInternetAccounts() }
+                    Button("Connect Google Calendar") { MakiLinks.openInternetAccounts() }
                         .buttonStyle(MakiButtonStyle())
                 }
             }
@@ -1299,7 +1296,7 @@ struct MakiCalendarWidget: View {
         guard !loading else { return }
         loading = true
         Task { @MainActor in
-            _ = try? await store.requestFullAccessToEvents()
+            _ = try? await calendarStore.store.requestFullAccessToEvents()
             status = EKEventStore.authorizationStatus(for: .event)
             loading = false
             await load()
@@ -1324,8 +1321,8 @@ struct MakiCalendarWidget: View {
         }
         let start = Date()
         let end = start.addingTimeInterval(7 * 24 * 60 * 60)
-        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-        events = store.events(matching: predicate)
+        let predicate = calendarStore.store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        events = calendarStore.store.events(matching: predicate)
             .sorted { $0.startDate < $1.startDate }
             .prefix(2)
             .map { $0 }
@@ -1347,14 +1344,10 @@ struct MakiCalendarWidget: View {
             NSWorkspace.shared.open(url)
         }
     }
+}
 
-    private func openInternetAccounts() {
-        let candidates = [
-            "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension",
-            "x-apple.systempreferences:com.apple.preferences.internetaccounts",
-        ]
-        for raw in candidates {
-            if let url = URL(string: raw), NSWorkspace.shared.open(url) { return }
-        }
-    }
+/// Owns the one `EKEventStore` used by the Calendar widget.
+@MainActor
+private final class MakiCalendarStore: ObservableObject {
+    let store = EKEventStore()
 }

@@ -77,25 +77,19 @@ async def web_research(query: str, limit: int = 5) -> str:
             seen.add(stored_url)
             attempted += 1
             try:
-                already_indexed = await db.fetchval(
-                    """SELECT EXISTS (
-                           SELECT 1 FROM context_chunks
-                           WHERE session_id = $1 AND agent_id = $2
-                             AND chunk_type = 'document' AND document_source = $3
-                       )""",
+                # One query serves both the freshness check and the stored
+                # snapshot: the previous EXISTS + SELECT pair read the same
+                # rows twice on every repeat research run.
+                rows = await db.fetch(
+                    """SELECT payload_msgpack FROM context_chunks
+                       WHERE session_id = $1 AND agent_id = $2
+                         AND chunk_type = 'document' AND document_source = $3""",
                     session_id,
                     agent_id,
                     stored_url,
                 )
+                already_indexed = bool(rows)
                 if already_indexed:
-                    rows = await db.fetch(
-                        """SELECT payload_msgpack FROM context_chunks
-                           WHERE session_id = $1 AND agent_id = $2
-                             AND chunk_type = 'document' AND document_source = $3""",
-                        session_id,
-                        agent_id,
-                        stored_url,
-                    )
                     payloads = [msgpack.unpackb(row["payload_msgpack"], raw=False) for row in rows]
                     payloads.sort(key=lambda item: item.get("metadata", {}).get("chunk_index", 0))
                     content = "\n".join(item.get("text", "") for item in payloads)[:5000]

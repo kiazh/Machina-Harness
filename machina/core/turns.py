@@ -115,6 +115,7 @@ def _local_reset_for_tests() -> None:
 
     The registry is module state; a test that seeds or abandons a claim must
     not leak ownership into the next test. Production code never calls this.
+    External regression tests rely on this hook.
     """
     with _guard:
         _local_claims.clear()

@@ -73,15 +73,15 @@ final class VoiceInput: ObservableObject {
 
     var isStarting: Bool { startupID != nil }
     var hasDeniedPermission: Bool { deniedPermission != nil }
-    /// Visibility changes only. Microphone level is intentionally excluded so
-    /// the window's hit region does not re-evaluate on every audio frame.
+    /// Visibility changes only. Microphone level and transcript text are
+    /// intentionally excluded so the window's hit region is not re-evaluated
+    /// on every audio frame or partial word.
     var surfaceChanges: AnyPublisher<Void, Never> {
         let signals: [AnyPublisher<Void, Never>] = [
             $startupID.map { _ in () }.eraseToAnyPublisher(),
             $isRecording.map { _ in () }.eraseToAnyPublisher(),
             $isFinalizing.map { _ in () }.eraseToAnyPublisher(),
             $error.map { _ in () }.eraseToAnyPublisher(),
-            $transcript.map { _ in () }.eraseToAnyPublisher(),
         ]
         return Publishers.MergeMany(signals).eraseToAnyPublisher()
     }

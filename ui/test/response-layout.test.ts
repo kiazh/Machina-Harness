@@ -11,6 +11,7 @@ const SHORT = "hello **world**";
 const LONG = Array.from({ length: 24 }, (_, i) => `Paragraph ${i}: ${"detail ".repeat(6)}`).join("\n\n");
 const FENCE = "```ts\nconst a = 1;\nconst b = 2;\nconsole.log(a + b);\n```";
 const TABLE = "| name | value |\n| --- | --- |\n| alpha | 1 |";
+const UNBREAKABLE = `https://example.test/${"a".repeat(300)}`;
 
 function plainLines(component: Component, width: number): string[] {
 	return component.render(width).map((line) => stripTerminalSequences(line));
@@ -39,7 +40,7 @@ test("long replies keep natural height and every row fits", () => {
 
 test("every emitted row fits extreme widths without throwing", () => {
 	const widths = [0, 1, 2, 20, 40, 80, 120, 160, 240, 3, 8, 15, 16];
-	for (const text of ["", SHORT, LONG, FENCE, TABLE]) {
+	for (const text of ["", SHORT, LONG, FENCE, TABLE, UNBREAKABLE]) {
 		const turn = new AssistantTurn(text);
 		for (const width of widths) {
 			let lines: string[] = [];

@@ -77,7 +77,6 @@ final class MakiSystemAccess: ObservableObject {
     }
 
     @Published private(set) var statuses: [Kind: Status] = [:]
-    @Published private(set) var checkedAt = Date()
 
     init() {
         refresh()
@@ -92,8 +91,10 @@ final class MakiSystemAccess: ObservableObject {
     }
 
     func refresh() {
-        statuses = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, read($0)) })
-        checkedAt = Date()
+        let next = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, read($0)) })
+        // The permissions page refreshes every few seconds. Publishing an
+        // identical dictionary would rebuild its whole body for nothing.
+        if next != statuses { statuses = next }
     }
 
     /// Fire the real TCC prompt the first time, then fall back to the exact
@@ -177,8 +178,6 @@ final class MakiSystemAccess: ObservableObject {
     func showAppInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
-
-    var appLocation: String { Bundle.main.bundleURL.path }
 
     nonisolated static func markRequested(_ kind: Kind) {
         UserDefaults.standard.set(true, forKey: kind.requestedKey)

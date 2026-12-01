@@ -8,12 +8,9 @@ enum SoundCue: Hashable {
     case boop
     case sleep
     case wake
-    case greet
-    case dismiss
     case send
     case reply
     case dictationFinished
-    case approved
 }
 
 /// Tiny synthesized, non-verbal cues. No speech, no samples to ship, no
@@ -53,7 +50,7 @@ final class SoundPlayer {
     func play(_ cue: SoundCue) {
         guard !muted else { return }
         players.removeAll { !$0.isPlaying }
-        let varied = cue == .greet || cue == .reply || cue == .happy
+        let varied = cue == .reply || cue == .happy
         let alternate = varied && alternates.remove(cue) != nil
         if varied && !alternate { alternates.insert(cue) }
         let variant = Variant(cue: cue, alternate: alternate)
@@ -86,18 +83,12 @@ final class SoundPlayer {
             notes = [(392, 0.00, 0.22)]
         case .wake:
             notes = [(523, 0.00, 0.10)]
-        case .greet:
-            notes = variant.alternate ? [(523, 0, 0.08), (784, 0.065, 0.12)] : [(587, 0, 0.08), (880, 0.065, 0.12)]
-        case .dismiss:
-            notes = [(587, 0, 0.075), (440, 0.065, 0.09)]
         case .send:
             notes = [(760, 0, 0.045), (1_010, 0.038, 0.068)]
         case .reply:
             notes = variant.alternate ? [(698, 0, 0.13), (1_047, 0.052, 0.17)] : [(659, 0, 0.13), (988, 0.052, 0.17)]
         case .dictationFinished:
             notes = [(740, 0, 0.10)]
-        case .approved:
-            notes = [(523, 0, 0.10), (659, 0.03, 0.12), (784, 0.07, 0.13)]
         }
 
         let length = max(0.25, (notes.map { $0.start + $0.duration }.max() ?? 0.2) + 0.07)

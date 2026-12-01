@@ -341,11 +341,11 @@ export class AppBootstrap {
 
 	/**
 	 * Subscribe/detach the coordinator demand for the bar. Polling is a slow
-	 * 2 s heartbeat; the equalizer and interpolated progress need 250 ms
+	 * 5 s heartbeat; the equalizer and interpolated progress need 250 ms
 	 * frames, but only while audio is playing.
 	 */
 	private syncNowPlayingTicks(): void {
-		// Data polling is owned by the controller (its own 2 s interval,
+		// Data polling is owned by the controller (its own 5 s interval,
 		// stopped on exit/disable); the coordinator here only drives render
 		// demand: 250 ms frames for the equalizer and interpolated clock
 		// while audio is actually playing.

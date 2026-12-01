@@ -417,13 +417,16 @@ class OAuthNetworkClient:
             # RF6-F3: httpx raises httpx.TimeoutException (an httpx.HTTPError),
             # never the builtin TimeoutError, so it used to escape this bounded
             # boundary as an INTERNAL_ERROR. Map every httpx transport failure
-            # to the bounded OAuth error contract.
+            # to the bounded OAuth error contract, keeping the timeout label
+            # only for actual timeouts.
             try:
                 import httpx
             except Exception:
                 raise
-            if isinstance(exc, httpx.HTTPError):
+            if isinstance(exc, httpx.TimeoutException):
                 raise OAuthNetworkError("oauth request timed out") from exc
+            if isinstance(exc, httpx.HTTPError):
+                raise OAuthNetworkError(f"oauth request failed: {type(exc).__name__}") from exc
             raise
 
     async def _fetch_json(

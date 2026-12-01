@@ -30,7 +30,7 @@
 // to a visible "\n" escape so a hunk stays one row. No terminal-control
 // sanitization happens here — the display layer owns that.
 
-import type { DocumentRecord, EditorStore, TextEdit } from "./model.ts";
+import { editsConflict, type DocumentRecord, type EditorStore, type TextEdit } from "./model.ts";
 import { positionToOffset } from "./positions.ts";
 import type {
 	CodeActionPayload,
@@ -216,27 +216,18 @@ function decodeEdit(raw: unknown, snapshot: string, order: number): ValidatedWor
 }
 
 /**
- * Pairwise range rule, identical to the model's transaction rule (plan §18.3):
- * - two zero-width inserts never conflict (protocol array order is preserved);
- * - an insert inside another range's [start, end) span conflicts, including
- *   exactly at its start (ambiguous), while exactly at its end is allowed;
- * - two replaced spans conflict when their half-open intervals intersect.
+ * Pairwise range rule (plan §18.3), shared with the model's transaction rule:
+ * two zero-width inserts never conflict (protocol array order is preserved);
+ * an insert inside another range's [start, end) span conflicts, including
+ * exactly at its start (ambiguous), while exactly at its end is allowed; two
+ * replaced spans conflict when their half-open intervals intersect.
  */
-function editsOverlap(a: ValidatedWorkspaceEdit, b: ValidatedWorkspaceEdit): boolean {
-	const aInsert = a.startOffset === a.endOffset;
-	const bInsert = b.startOffset === b.endOffset;
-	if (aInsert && bInsert) return false;
-	if (aInsert) return b.startOffset <= a.startOffset && a.startOffset < b.endOffset;
-	if (bInsert) return a.startOffset <= b.startOffset && b.startOffset < a.endOffset;
-	return a.startOffset < b.endOffset && b.startOffset < a.endOffset;
-}
-
 function hasOverlappingEdits(edits: ValidatedWorkspaceEdit[]): boolean {
 	for (let a = 0; a < edits.length; a++) {
 		for (let b = a + 1; b < edits.length; b++) {
 			const first = edits[a];
 			const second = edits[b];
-			if (first && second && editsOverlap(first, second)) return true;
+			if (first && second && editsConflict(first, second)) return true;
 		}
 	}
 	return false;
@@ -494,7 +485,7 @@ export function formatEditsForDocument(store: EditorStore, uri: string, edits: L
 
 // ---------------------------------------------------------- code actions
 
-function isWorkspaceEditPayload(value: unknown): value is WorkspaceEditPayload {
+export function isWorkspaceEditPayload(value: unknown): value is WorkspaceEditPayload {
 	if (!isRecord(value)) return false;
 	if (typeof value.label !== "string") return false;
 	if (!Array.isArray(value.changes) || !Array.isArray(value.refused)) return false;

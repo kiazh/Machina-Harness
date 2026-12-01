@@ -1002,9 +1002,11 @@ class MCPConnection:
             marker = b"\n...[truncated]..."[: self.config.result_limit]
             if structured is not None:
                 structured_text = structured_text or b""
-                room = self.config.result_limit - len(encoded) - len(marker)
+                # The separator newline is part of the emitted prefix; count it
+                # in the byte budget or the result can exceed ``result_limit``.
+                prefix = text + ("\n" if text else "")
+                room = self.config.result_limit - len(prefix.encode("utf-8")) - len(marker)
                 if room > 0:
-                    prefix = text + ("\n" if text else "")
                     text = (
                         prefix + structured_text[:room].decode("utf-8", "ignore") + marker.decode()
                     )

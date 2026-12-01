@@ -27,6 +27,50 @@ def _require_local_transport(gw: Any, method: str) -> None:
         )
 
 
+def notify_approval_resolved(
+    gw: Any,
+    request_id: str,
+    verdict: str,
+    *,
+    session_id: str = "",
+    turn_id: str = "",
+    wake_label: str = "approval.wake",
+    notify_label: str = "approval.notify",
+) -> None:
+    """Wake this process's waiting turn and emit one ``approval.resolved`` event.
+
+    Approval decisions arrive through more than one transport (the generic
+    ``approvals.resolve`` and the resident/notch surface). Both must wake the
+    in-process future *and* notify the UI identically; this is the single
+    implementation they share.
+    """
+    from machina.observability.diagnostics import record_failure
+
+    try:
+        entry = gw._pending_approvals.pop(request_id, None)
+        future = entry[0] if isinstance(entry, tuple) else entry
+        if future is not None and not future.done():
+            future.set_result(verdict)
+    except Exception as error:  # optional fallback, never masks the decision
+        record_failure(wake_label, error)
+    try:
+        gw._write(
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": gw.event_payload(
+                    "approval.resolved",
+                    str(session_id),
+                    str(turn_id),
+                    requestId=request_id,
+                    status=verdict,
+                ),
+            }
+        )
+    except Exception as error:
+        record_failure(notify_label, error)
+
+
 def _str(params: dict[str, Any], key: str, *, required: bool = True, max_len: int = 10_000) -> str:
     value = params.get(key)
     if value is None or (isinstance(value, str) and not value.strip()):

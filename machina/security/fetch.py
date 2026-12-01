@@ -13,10 +13,12 @@ relax any of this; network policy is separate from filesystem authority.
 
 from __future__ import annotations
 
+import concurrent.futures
 import ipaddress
 import socket
 import ssl
-from urllib.parse import quote, urlparse
+import time
+from urllib.parse import quote, urljoin, urlparse
 
 MAX_BYTES = 200_000
 MAX_REDIRECTS = 3
@@ -44,8 +46,6 @@ def _safe_error_url(url: str) -> str:
 
 
 def _bounded_resolve(hostname: str, timeout: float = 5.0) -> list[str]:
-    import concurrent.futures
-
     from machina.tools.builtins import _DNS_EXECUTOR
 
     fut = _DNS_EXECUTOR.submit(socket.getaddrinfo, hostname, None)
@@ -80,9 +80,7 @@ def _read_response(
     sock: socket.socket, max_bytes: int, deadline: float
 ) -> tuple[int, dict[str, str], bytes]:
     def _remaining() -> float:
-        import time as _time
-
-        left = deadline - _time.monotonic()
+        left = deadline - time.monotonic()
         if left <= 0:
             raise FetchError("fetch exceeded overall deadline")
         return left
@@ -216,12 +214,10 @@ def pinned_fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: float = CONNE
     to each operation, so a slowly progressing peer cannot hold the fetch
     alive. Per-hop IP validation and TLS hostname verification are kept.
     """
-    import time as _time
-
-    deadline = _time.monotonic() + max(0.1, float(timeout))
+    deadline = time.monotonic() + max(0.1, float(timeout))
 
     def _remaining() -> float:
-        left = deadline - _time.monotonic()
+        left = deadline - time.monotonic()
         if left <= 0:
             raise FetchError("fetch exceeded overall deadline")
         return left
@@ -255,14 +251,36 @@ def pinned_fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: float = CONNE
         ips = _bounded_resolve(hostname, timeout=min(5.0, _remaining()))
         for ip in ips:
             _check_ip_public(ip)
-        target_ip = ips[0]
-        raw = socket.socket(
-            socket.AF_INET6 if ":" in target_ip else socket.AF_INET, socket.SOCK_STREAM
-        )
+        # Try each validated address: a dual-stack host whose first answer is
+        # unreachable (common when IPv6 is advertised but not routable) must
+        # still be fetchable over its other public address. TLS/request work
+        # runs once, on the first address whose TCP connect succeeds.
+        raw: socket.socket | None = None
+        connect_error: OSError | None = None
+        for target_ip in ips:
+            remaining = _remaining()
+            candidate: socket.socket | None = None
+            try:
+                candidate = socket.socket(
+                    socket.AF_INET6 if ":" in target_ip else socket.AF_INET,
+                    socket.SOCK_STREAM,
+                )
+                candidate.settimeout(remaining)
+                candidate.connect((target_ip, port))
+            except OSError as error:
+                connect_error = error
+                if candidate is not None:
+                    try:
+                        candidate.close()
+                    except OSError:
+                        pass
+                continue
+            raw = candidate
+            break
+        if raw is None:
+            raise FetchError(f"connection to {hostname} failed: {connect_error}")
         sock: socket.socket = raw
         try:
-            raw.settimeout(_remaining())
-            raw.connect((target_ip, port))
             if parsed.scheme == "https":
                 # Constructed per request: the default context is cheap
                 # relative to the pinned fetch itself, and call sites/tests
@@ -298,8 +316,6 @@ def pinned_fetch(url: str, *, max_bytes: int = MAX_BYTES, timeout: float = CONNE
                 raise FetchError("redirect without location")
             # Resolve relative redirects against the current URL, then loop
             # (next iteration re-validates scheme/host/IP).
-            from urllib.parse import urljoin
-
             current = urljoin(current, location)
             continue
         if status != 200:

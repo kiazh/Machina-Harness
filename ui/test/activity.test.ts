@@ -45,6 +45,15 @@ test("activity stores queued prompts and command status by session", () => {
 	assert.equal(store.listJobs("main")[0]?.status, "exited", "a stale list response cannot revive a finished job");
 });
 
+test("the live shell count covers every session without materializing the job list", () => {
+	const store = new ActivityStore();
+	store.setJob("main", { id: "a", command: "a", status: "running" });
+	store.setJob("main", { id: "b", command: "b", status: "exited", returncode: 0 });
+	store.setJob("main", { id: "c", command: "c", status: "stopping" });
+	store.setJob("child", { id: "d", command: "d", status: "running" });
+	assert.equal(store.runningJobCount(), 3);
+});
+
 test("activity retains recent tool and MCP call state for the status page", () => {
 	const store = new ActivityStore();
 	store.noteToolStart("main", "t1", "terminal", { command: "pytest" });

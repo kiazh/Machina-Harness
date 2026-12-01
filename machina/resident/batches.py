@@ -15,6 +15,12 @@ from typing import Any
 
 from machina.db.connection import db
 
+#: A batch is operator/tool-created local work. Bound both the count and the
+#: per-item payload so one call cannot turn into an unbounded insert series or
+#: a multi-megabyte row set.
+MAX_BATCH_ITEMS = 500
+MAX_BATCH_ITEM_BYTES = 64 * 1024
+
 
 def _uid(value: str) -> uuid.UUID | None:
     try:
@@ -66,9 +72,19 @@ async def create_batch(
         raise ValueError("batch goal is required")
     if not items:
         raise ValueError("batch needs at least one item")
+    if len(items) > MAX_BATCH_ITEMS:
+        raise ValueError(f"batch is limited to {MAX_BATCH_ITEMS} items")
     grant = _uid(grant_id) if grant_id else None
     if any(not isinstance(payload, dict) for payload in items):
         raise ValueError("batch items must be objects")
+    encoded_items: list[str] = []
+    keys: list[str] = []
+    for payload in items:
+        encoded = json.dumps(payload, default=str)
+        if len(encoded.encode("utf-8")) > MAX_BATCH_ITEM_BYTES:
+            raise ValueError(f"each batch item must be at most {MAX_BATCH_ITEM_BYTES} bytes")
+        encoded_items.append(encoded)
+        keys.append(idempotency_key(payload, prefix=key_prefix))
     async with db.acquire() as conn, conn.transaction():
         batch = await conn.fetchrow(
             "INSERT INTO resident_batches (goal, total, grant_id) VALUES ($1, $2, $3) "
@@ -81,18 +97,19 @@ async def create_batch(
         if batch is None:  # pragma: no cover
             raise RuntimeError("batch write failed")
         batch_id = uuid.UUID(batch["id"])
-        inserted = 0
-        for payload in items:
-            key = idempotency_key(payload, prefix=key_prefix)
-            result = await conn.execute(
+        # One round trip for every item; ON CONFLICT still reports which rows
+        # were inserted via RETURNING.
+        inserted = len(
+            await conn.fetch(
                 "INSERT INTO resident_batch_items (batch_id, payload, idempotency_key) "
-                "VALUES ($1, $2::jsonb, $3) ON CONFLICT (batch_id, idempotency_key) DO NOTHING",
+                "SELECT $1, item.payload::jsonb, item.key "
+                "FROM unnest($2::text[], $3::text[]) AS item(payload, key) "
+                "ON CONFLICT (batch_id, idempotency_key) DO NOTHING RETURNING 1",
                 batch_id,
-                json.dumps(payload, default=str),
-                key,
+                encoded_items,
+                keys,
             )
-            if result.endswith(" 1"):
-                inserted += 1
+        )
         await conn.execute(
             "UPDATE resident_batches SET total = $2, updated_at = now() WHERE id = $1",
             batch_id,
