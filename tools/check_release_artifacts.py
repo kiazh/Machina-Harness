@@ -128,7 +128,7 @@ import machina
 from machina.core.agent_def import BUILTIN_AGENTS
 assert Path(machina.__file__).is_relative_to(Path(sys.argv[1]))
 assert len([a for a in BUILTIN_AGENTS.values() if a.source == 'ecc']) == 71
-assert len(BUILTIN_AGENTS) == 74
+assert len(BUILTIN_AGENTS) == 75
 print('Isolated wheel imports, 71 ECC agents, resource hashes: OK')
 """
             environment = {
