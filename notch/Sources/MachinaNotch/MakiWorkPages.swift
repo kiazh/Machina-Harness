@@ -206,7 +206,7 @@ struct MakiWorkView: View {
                         badge: plan.status.capitalized,
                         badgeWarn: false,
                         index: index,
-                        action: { actions.openPlan(plan.change_id) }
+                        action: { actions.openPlan(plan.change_id, plan.workspace_root) }
                     )
                 }
             }
@@ -369,6 +369,20 @@ struct MakiPlansView: View {
         VStack(alignment: .leading, spacing: 0) {
             MakiBackButton(action: actions.back)
             MakiPageTitle(title: "Plans", detail: "Reviewed specs and the tasks they break into.")
+            if !model.plans.isEmpty {
+                Button("Clear all") {
+                    model.askConfirmation(
+                        title: "Clear all plans from Work?",
+                        message: "This removes the Work index only. OpenSpec files and archived changes stay on disk; plan.sync can rebuild the index.",
+                        confirmLabel: "Clear all"
+                    ) {
+                        model.clearPlans()
+                    }
+                }
+                .buttonStyle(MakiButtonStyle(kind: .danger))
+                .disabled(model.planBusy)
+                .padding(.bottom, 8)
+            }
             if model.plans.isEmpty {
                 MakiEmpty.line("No active plan. Ask Maki to plan a change.")
             } else {
@@ -379,7 +393,7 @@ struct MakiPlansView: View {
                         badge: plan.status.capitalized,
                         badgeWarn: false,
                         index: index,
-                        action: { actions.openPlan(plan.change_id) }
+                        action: { actions.openPlan(plan.change_id, plan.workspace_root) }
                     )
                 }
             }
@@ -394,12 +408,17 @@ struct MakiPlanView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
     let changeID: String?
+    let workspaceRoot: String?
 
     private var plan: PlanChange? {
         guard let changeID else { return model.plans.first }
-        return model.planDetail?.change_id == changeID
-            ? model.planDetail
-            : model.plans.first { $0.change_id == changeID }
+        if model.planDetail?.change_id == changeID
+            && (workspaceRoot == nil || model.planDetail?.workspace_root == workspaceRoot) {
+            return model.planDetail
+        }
+        return model.plans.first {
+            $0.change_id == changeID && (workspaceRoot == nil || $0.workspace_root == workspaceRoot)
+        }
     }
 
     private var tasks: [PlanTask] { plan?.tasks ?? [] }
@@ -460,6 +479,43 @@ struct MakiPlanView: View {
                     }
                 }
 
+                if ["approved", "active", "done"].contains(plan.status) {
+                    MakiDivider()
+                    MakiSectionLabel(text: "Publish")
+                    HStack(spacing: 8) {
+                        Button("Issues") {
+                            model.askConfirmation(
+                                title: "Publish task issues?",
+                                message: "This creates GitHub issues for open tasks in the current repository and attaches their links to the plan.",
+                                confirmLabel: "Publish issues"
+                            ) {
+                                model.publishPlan(plan, target: "issues")
+                            }
+                        }
+                        .buttonStyle(MakiButtonStyle(kind: .flat))
+                        .disabled(model.planBusy)
+                        if plan.done_count == plan.task_count {
+                            Button("Draft PR") {
+                                model.askConfirmation(
+                                    title: "Open a draft PR?",
+                                    message: "This runs gh pr create from the current feature branch. The working tree must be clean.",
+                                    confirmLabel: "Open draft PR"
+                                ) {
+                                    model.publishPlan(plan, target: "pr")
+                                }
+                            }
+                            .buttonStyle(MakiButtonStyle(kind: .flat))
+                            .disabled(model.planBusy)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    if let pr = plan.pr_url, let url = URL(string: pr) {
+                        Link("Open pull request", destination: url)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MakiPalette.muted)
+                    }
+                }
+
                 if ["approved", "active", "done"].contains(plan.status)
                     && (plan.task_count == 0 || plan.done_count == plan.task_count) {
                     MakiDivider()
@@ -493,7 +549,7 @@ struct MakiPlanView: View {
             }
         }
         .onAppear {
-            if let changeID { model.loadPlanDetail(changeID) }
+            if let changeID { model.loadPlanDetail(changeID, workspaceRoot: workspaceRoot) }
         }
     }
 
@@ -516,6 +572,28 @@ struct MakiPlanView: View {
                         .foregroundStyle(MakiPalette.dim)
                         .lineLimit(2)
                 }
+                if let blocked = task.blocked_by, !blocked.isEmpty {
+                    Text("Waiting on: " + blocked.joined(separator: " · "))
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineLimit(2)
+                }
+                if let agent = task.agent, agent != "harness" {
+                    Text("Agent: \(agent)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.dim)
+                }
+                if let verify = task.verify_command, !verify.isEmpty {
+                    Text("Verify: \(verify)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MakiPalette.dim)
+                        .lineLimit(2)
+                }
+                if let issue = task.issue_url, let url = URL(string: issue) {
+                    Link("Open issue", destination: url)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.muted)
+                }
                 if let response = task.worker_response, !response.isEmpty {
                     Text(response)
                         .font(.system(size: 11))
@@ -534,13 +612,31 @@ struct MakiPlanView: View {
                     .buttonStyle(MakiButtonStyle(kind: .flat))
                     .disabled(model.planBusy)
             }
+            if task.isRunning || task.status == "review" {
+                Button("Stop") {
+                    model.askConfirmation(
+                        title: "Stop this task?",
+                        message: "The worker is cancelled and the task stays saved for retry.",
+                        confirmLabel: "Stop task"
+                    ) {
+                        model.cancelPlanTask(task)
+                    }
+                }
+                .buttonStyle(MakiButtonStyle(kind: .danger))
+                .disabled(model.planBusy)
+            }
+            if task.status == "cancelled" || task.status == "blocked" {
+                Button("Retry") { model.retryPlanTask(task) }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .disabled(model.planBusy)
+            }
         }
         .padding(.vertical, 10)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
     private func canStart(_ task: PlanTask, plan: PlanChange) -> Bool {
-        guard task.goal_id == nil else { return false }
+        guard task.goal_id == nil, task.dependencies_done != false else { return false }
         guard plan.status == "approved" || plan.status == "active" else { return false }
         return task.status == "pending" || task.status == "blocked"
     }
@@ -560,6 +656,7 @@ struct MakiPlanView: View {
 
     private func taskStatus(_ task: PlanTask) -> String {
         if task.isDone { return "Done" }
+        if let blocked = task.blocked_by, !blocked.isEmpty { return "Blocked" }
         if task.workerComplete { return "Review" }
         switch task.worker_status {
         case "error": return "Failed"

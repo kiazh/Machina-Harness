@@ -322,3 +322,219 @@ async def test_plan_write_tool_returns_the_change_summary(workspace):
 
     with pytest.raises(ToolError, match="skip_specs"):
         await plan_write("no-spec", "No spec", "## Why\nNo delta.", tasks=["Do it"])
+
+
+def test_task_dependencies_render_and_parse():
+    items = core.normalize_tasks(
+        [
+            {"title": "Add the schema"},
+            {
+                "title": "Add the store",
+                "depends_on": ["Add the schema"],
+                "agent": "coder",
+                "verify": "pytest -q tests/test_plan.py",
+            },
+        ]
+    )
+    parsed = core.parse_tasks(core.render_tasks(items))
+    assert parsed[1]["depends_on"] == [items[0]["key"]]
+    assert parsed[1]["agent"] == "coder"
+    assert parsed[1]["verify"] == "pytest -q tests/test_plan.py"
+    with pytest.raises(ValueError, match="cycle"):
+        core.normalize_tasks(
+            [
+                {"title": "A", "depends_on": ["B"]},
+                {"title": "B", "depends_on": ["A"]},
+            ]
+        )
+
+
+@pytest.mark.asyncio
+async def test_plan_task_dependencies_block_start(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    change = await store.ensure_change(str(tmp_path), "dep-change", "Dependencies", "")
+    first_key = core.task_key("First")
+    second_key = core.task_key("Second")
+    await store.sync_tasks(
+        change["id"],
+        [
+            {
+                "key": first_key,
+                "title": "First",
+                "detail": "",
+                "acceptance": [],
+                "depends_on": [],
+                "agent": "harness",
+                "verify": "",
+                "position": 0,
+                "completed": False,
+            },
+            {
+                "key": second_key,
+                "title": "Second",
+                "detail": "",
+                "acceptance": [],
+                "depends_on": [first_key],
+                "agent": "harness",
+                "verify": "",
+                "position": 1,
+                "completed": False,
+            },
+        ],
+    )
+    await store.approve(change["id"])
+    tasks = await store.list_tasks(change["id"])
+    second = next(task for task in tasks if task["task_key"] == second_key)
+    assert second["blocked_by"] == ["First"]
+    with pytest.raises(ValueError, match="blocked by"):
+        await store.start_task(second["id"])
+    first = next(task for task in tasks if task["task_key"] == first_key)
+    await store.start_task(first["id"])
+    await store.finish_task(first["id"], evidence="first done")
+    second = next(
+        task for task in await store.list_tasks(change["id"]) if task["task_key"] == second_key
+    )
+    assert second["dependencies_done"] is True
+    goal = await store.start_task(second["id"])
+    assert goal["id"]
+
+
+@pytest.mark.asyncio
+async def test_plan_task_cancel_and_retry(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import store
+    from machina.resident import store as resident_store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr(resident_store, "db", disposable_postgres)
+    change = await store.ensure_change(str(tmp_path), "cancel-change", "Cancel", "")
+    key = core.task_key("Try it")
+    await store.sync_tasks(
+        change["id"],
+        [
+            {
+                "key": key,
+                "title": "Try it",
+                "detail": "",
+                "acceptance": [],
+                "depends_on": [],
+                "agent": "harness",
+                "verify": "",
+                "position": 0,
+                "completed": False,
+            }
+        ],
+    )
+    await store.approve(change["id"])
+    [task] = await store.list_tasks(change["id"])
+    goal = await store.start_task(task["id"])
+    cancelled = await store.cancel_task(task["id"])
+    assert cancelled["status"] == "cancelled"
+    [task] = await store.list_tasks(change["id"])
+    assert task["status"] == "cancelled"
+    goal_status = await disposable_postgres.fetchval(
+        "SELECT status FROM resident_goals WHERE id=$1", __import__("uuid").UUID(goal["id"])
+    )
+    assert goal_status == "cancelled"
+
+    await store.retry_task(task["id"])
+    [task] = await store.list_tasks(change["id"])
+    assert task["status"] == "pending" and task["goal_id"] is None
+    retried = await store.start_task(task["id"])
+    assert retried["id"] and retried["id"] != goal["id"]
+
+
+@pytest.mark.asyncio
+async def test_publish_issues_records_links(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import service as plan_service
+    from machina.plan import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    change = await store.ensure_change(str(tmp_path), "publish-change", "Publish", "")
+    key = core.task_key("Publish me")
+    await store.sync_tasks(
+        change["id"],
+        [
+            {
+                "key": key,
+                "title": "Publish me",
+                "detail": "",
+                "acceptance": [],
+                "depends_on": [],
+                "agent": "harness",
+                "verify": "",
+                "position": 0,
+                "completed": False,
+            }
+        ],
+    )
+    await store.approve(change["id"])
+    [task] = await store.list_tasks(change["id"])
+    monkeypatch.setattr(
+        plan_service.publish,
+        "publish_issues",
+        lambda *args, **kwargs: [{"taskId": task["id"], "url": "https://github.com/o/r/issues/1"}],
+    )
+    result = await plan_service.publish_change("publish-change", workspace_root=str(tmp_path))
+    assert result["published"][0]["url"].endswith("/issues/1")
+    [task] = await store.list_tasks(change["id"])
+    assert task["issue_url"].endswith("/issues/1")
+
+
+@pytest.mark.asyncio
+async def test_plans_are_scoped_by_workspace(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import service as plan_service
+    from machina.plan import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr(file_tools, "_BASE_DIR", tmp_path)
+    for index, name in enumerate(("one", "two"), start=1):
+        root = tmp_path / name
+        change = root / "openspec" / "changes" / "shared"
+        change.mkdir(parents=True)
+        (change / "proposal.md").write_text(f"# Workspace {index}\n\n## Why\nTest.\n")
+        (change / "tasks.md").write_text(f"## Tasks\n\n- [ ] Task {index}\n")
+        await plan_service.sync_workspace(workspace_root=root)
+    changes = await plan_service.list_changes()
+    assert len([change for change in changes if change["change_id"] == "shared"]) == 2
+    one = await plan_service.detail("shared", str(tmp_path / "one"))
+    two = await plan_service.detail("shared", str(tmp_path / "two"))
+    assert one["title"] == "Workspace 1"
+    assert two["title"] == "Workspace 2"
+    assert one["workspace_root"].endswith("/one")
+    assert two["workspace_root"].endswith("/two")
+
+
+@pytest.mark.asyncio
+async def test_clear_changes_scopes(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+
+    async def make(change_id, completed):
+        change = await store.ensure_change(str(tmp_path), change_id, change_id, "")
+        await store.sync_tasks(
+            change["id"],
+            [
+                {
+                    "key": core.task_key(f"{change_id}-task"),
+                    "title": f"{change_id}-task",
+                    "detail": "",
+                    "acceptance": [],
+                    "depends_on": [],
+                    "agent": "harness",
+                    "verify": "",
+                    "position": 0,
+                    "completed": completed,
+                }
+            ],
+        )
+
+    await make("finished", True)
+    await make("active", False)
+    assert await store.clear_changes(str(tmp_path), scope="finished") == 1
+    remaining = await store.list_changes(str(tmp_path))
+    assert [change["change_id"] for change in remaining] == ["active"]
+    assert await store.clear_changes(str(tmp_path), scope="all") == 1
+    assert await store.list_changes(str(tmp_path)) == []

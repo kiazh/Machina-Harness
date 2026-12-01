@@ -26,6 +26,8 @@ async def test_plan_methods_are_registered_and_return_shapes(monkeypatch):
         "plan.detail",
         "plan.sync",
         "plan.approve",
+        "plan.clear",
+        "plan.publish",
         "plan.task.start",
         "plan.task.done",
         "plan.archive",
@@ -47,6 +49,13 @@ async def test_plan_methods_are_registered_and_return_shapes(monkeypatch):
     assert await feature.plan_detail(_Gateway(), {"changeId": "demo"}) == {
         "change": {"change_id": "demo", "tasks": []}
     }
+
+    monkeypatch.setattr(
+        feature.service,
+        "clear_changes",
+        AsyncMock(return_value=3),
+    )
+    assert await feature.plan_clear(_Gateway(), {"confirm": True, "scope": "all"}) == {"cleared": 3}
 
     monkeypatch.setattr(
         feature.service,

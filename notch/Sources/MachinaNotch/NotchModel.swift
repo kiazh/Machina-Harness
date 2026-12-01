@@ -56,6 +56,9 @@ final class NotchModel: ObservableObject {
     @Published private(set) var activityNoticesDenied = false
     @Published var goals: [ResidentGoal] = []
     @Published var plans: [PlanChange] = []
+    @Published var mcpServers: [McpServer] = []
+    @Published private(set) var mcpBusy = false
+    @Published private(set) var mcpError: String?
     @Published private(set) var planDetail: PlanChange?
     @Published private(set) var planBusy = false
     @Published private(set) var planError: String?
@@ -279,6 +282,76 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    // MARK: - MCP connections
+
+    func loadMcpServers() {
+        guard connection == "live" else { return }
+        Task { @MainActor in
+            do {
+                self.mcpServers = try await self.gateway.mcpServers()
+                self.mcpError = nil
+            } catch {
+                self.mcpError = error.localizedDescription
+            }
+        }
+    }
+
+    private func runMcpAction(_ operation: @escaping () async throws -> Void, toast: String) {
+        guard !mcpBusy else { return }
+        mcpBusy = true
+        mcpError = nil
+        Task { @MainActor in
+            defer { self.mcpBusy = false }
+            do {
+                try await operation()
+                self.mcpServers = (try? await self.gateway.mcpServers()) ?? self.mcpServers
+                self.showToast(toast)
+            } catch {
+                self.mcpError = error.localizedDescription
+            }
+        }
+    }
+
+    func addMcpPreset(_ preset: McpPreset) {
+        runMcpAction(
+            {
+                try await self.gateway.configureMcp(
+                    id: preset.id,
+                    displayName: preset.name,
+                    endpoint: preset.endpoint
+                )
+            },
+            toast: "\(preset.name) added."
+        )
+    }
+
+    func connectMcp(_ server: McpServer) {
+        guard let sessionId = status?.sessionId else {
+            mcpError = "Maki is not connected yet."
+            return
+        }
+        runMcpAction({
+            let preview = try await self.gateway.previewMcp(server.id, sessionId: sessionId)
+            try await self.gateway.connectMcp(
+                server.id, sessionId: sessionId, digest: preview.digest
+            )
+        }, toast: "\(server.label) connected.")
+    }
+
+    func disconnectMcp(_ server: McpServer) {
+        runMcpAction(
+            { try await self.gateway.disconnectMcp(server.id) },
+            toast: "\(server.label) disconnected."
+        )
+    }
+
+    func removeMcp(_ server: McpServer) {
+        runMcpAction(
+            { try await self.gateway.removeMcp(server.id) },
+            toast: "\(server.label) removed."
+        )
+    }
+
     // MARK: - Plans
 
     func loadPlans() {
@@ -290,11 +363,11 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func loadPlanDetail(_ changeID: String) {
+    func loadPlanDetail(_ changeID: String, workspaceRoot: String? = nil) {
         guard connection == "live" else { return }
         Task { @MainActor in
             do {
-                self.planDetail = try await gateway.planDetail(changeID)
+                self.planDetail = try await gateway.planDetail(changeID, workspaceRoot: workspaceRoot)
                 self.planError = nil
             } catch {
                 self.planError = error.localizedDescription
@@ -320,11 +393,22 @@ final class NotchModel: ObservableObject {
     }
 
     func approvePlan(_ change: PlanChange) {
-        runPlanAction({ try await self.gateway.approvePlan(change.change_id) }, toast: "Plan approved.")
+        runPlanAction(
+            { try await self.gateway.approvePlan(change.change_id, workspaceRoot: change.workspace_root) },
+            toast: "Plan approved."
+        )
     }
 
     func startPlanTask(_ task: PlanTask) {
         runPlanAction({ try await self.gateway.startPlanTask(task.id) }, toast: "Task queued in Work.")
+    }
+
+    func cancelPlanTask(_ task: PlanTask) {
+        runPlanAction({ try await self.gateway.cancelPlanTask(task.id) }, toast: "Task cancelled.")
+    }
+
+    func retryPlanTask(_ task: PlanTask) {
+        runPlanAction({ try await self.gateway.retryPlanTask(task.id) }, toast: "Task queued to retry.")
     }
 
     func finishPlanTask(_ task: PlanTask) {
@@ -342,10 +426,54 @@ final class NotchModel: ObservableObject {
         Task { @MainActor in
             defer { self.planBusy = false }
             do {
-                _ = try await self.gateway.archivePlan(change.change_id)
+                _ = try await self.gateway.archivePlan(
+                    change.change_id, workspaceRoot: change.workspace_root
+                )
                 self.plans = (try? await self.gateway.plans()) ?? []
                 self.planDetail = nil
                 self.showToast("Plan archived.")
+            } catch {
+                self.planError = error.localizedDescription
+            }
+        }
+    }
+
+    func clearPlans() {
+        guard !planBusy else { return }
+        planBusy = true
+        planError = nil
+        Task { @MainActor in
+            defer { self.planBusy = false }
+            do {
+                let cleared = try await self.gateway.clearPlans(scope: "all")
+                self.plans = (try? await self.gateway.plans()) ?? []
+                self.planDetail = nil
+                self.showToast("\(cleared) plan(s) cleared from Work.")
+            } catch {
+                self.planError = error.localizedDescription
+            }
+        }
+    }
+
+    func publishPlan(_ change: PlanChange, target: String) {
+        guard !planBusy else { return }
+        planBusy = true
+        planError = nil
+        Task { @MainActor in
+            defer { self.planBusy = false }
+            do {
+                let result = try await self.gateway.publishPlan(
+                    change.change_id, workspaceRoot: change.workspace_root, target: target
+                )
+                if target == "pr", let url = result.url {
+                    self.showToast("Draft PR: \(url)")
+                } else {
+                    self.showToast("\(result.published?.count ?? 0) issue(s) published.")
+                }
+                self.planDetail = try? await self.gateway.planDetail(
+                    change.change_id, workspaceRoot: change.workspace_root
+                )
+                self.plans = (try? await self.gateway.plans()) ?? self.plans
             } catch {
                 self.planError = error.localizedDescription
             }

@@ -95,6 +95,7 @@ _SPECS: dict[str, LazySpec] = {
     "skills": LazySpec("machina.cli.skills", "skills_app", "Manage skills."),
     "session": LazySpec("machina.cli.parity", "session_app", "Manage sessions by subcommand."),
     "snapshots": LazySpec("machina.cli.snapshots", "app", "Inspect and undo workspace snapshots."),
+    "plan": LazySpec("machina.cli.plan", "app", "Inspect and maintain OpenSpec plans."),
     "mcp": LazySpec("machina.cli.mcp", "app", "Manage MCP servers."),
     "plugin": LazySpec("machina.cli.plugin", "app", "Inspect opt-in Machina plugins."),
     "plugins": LazySpec("machina.cli.plugin", "app", "Inspect opt-in Machina plugins."),

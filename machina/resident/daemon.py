@@ -356,7 +356,7 @@ class ResidentDaemon:
             wait_token = question_wait.set(waiting_for_operator)
             try:
                 return await orchestrator.delegate(
-                    "harness",
+                    str(goal.get("worker_agent") or "harness"),
                     task,
                     from_agent=session.agent_id,
                     parent_session_id=session.id,

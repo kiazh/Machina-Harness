@@ -391,6 +391,8 @@ struct PlanChange: Decodable, Identifiable {
     let title: String
     let summary: String
     let status: String
+    let workspace_root: String
+    let pr_url: String?
     let task_count: Int
     let done_count: Int
     let running_count: Int
@@ -425,6 +427,12 @@ struct PlanTask: Decodable, Identifiable {
     let worker_session_id: String?
     let acceptance: [String]?
     let evidence: String?
+    let depends_on: [String]?
+    let blocked_by: [String]?
+    let dependencies_done: Bool?
+    let agent: String?
+    let verify_command: String?
+    let issue_url: String?
 
     var isDone: Bool { status == "done" }
     var isRunning: Bool { status == "running" }
@@ -432,6 +440,39 @@ struct PlanTask: Decodable, Identifiable {
     var workerFinished: Bool {
         ["complete", "error", "interrupted", "cancelled"].contains(worker_status ?? "")
     }
+}
+
+struct McpServer: Decodable, Identifiable {
+    let id: String
+    let display_name: String
+    let transport: String
+    let endpoint: String
+    let command: String
+    let trust: String
+    let state: String
+    let error: String?
+
+    var isConnected: Bool { state == "connected" }
+    var label: String {
+        let value = display_name.trimmingCharacters(in: .whitespaces)
+        return value.isEmpty ? id : value
+    }
+}
+
+struct McpPreview: Decodable {
+    let digest: String
+    let display: String?
+}
+
+struct PlanPublishResult: Decodable {
+    struct Issue: Decodable {
+        let taskId: String
+        let url: String
+    }
+
+    let target: String
+    let url: String?
+    let published: [Issue]?
 }
 
 struct PlanArchiveResult: Decodable {
@@ -1124,6 +1165,50 @@ struct GatewayClient {
         return payload.batches
     }
 
+    func mcpServers() async throws -> [McpServer] {
+        struct Payload: Decodable { let servers: [McpServer] }
+        let payload: Payload = try await call("mcp.list")
+        return payload.servers
+    }
+
+    func configureMcp(id: String, displayName: String, endpoint: String) async throws {
+        struct Payload: Decodable { let server: McpServer }
+        let config: [String: Any] = [
+            "id": id,
+            "display_name": displayName,
+            "kind": "mcp",
+            "enabled": true,
+            "transport": "streamable_http",
+            "endpoint": endpoint,
+            "trust": "trusted_read",
+            "connect_timeout": 15.0,
+            "call_timeout": 60.0,
+        ]
+        let _: Payload = try await call("mcp.configure", params: ["config": config])
+    }
+
+    func previewMcp(_ id: String, sessionId: String) async throws -> McpPreview {
+        try await call("mcp.preview", params: ["id": id, "sessionId": sessionId])
+    }
+
+    func connectMcp(_ id: String, sessionId: String, digest: String) async throws {
+        struct Payload: Decodable { let server: McpServer }
+        let _: Payload = try await call(
+            "mcp.connect",
+            params: ["id": id, "sessionId": sessionId, "digest": digest]
+        )
+    }
+
+    func disconnectMcp(_ id: String) async throws {
+        struct Payload: Decodable { let server: McpServer }
+        let _: Payload = try await call("mcp.disconnect", params: ["id": id])
+    }
+
+    func removeMcp(_ id: String) async throws {
+        struct Payload: Decodable { let removed: Bool }
+        let _: Payload = try await call("mcp.remove", params: ["id": id])
+    }
+
     func plans(includeArchived: Bool = false) async throws -> [PlanChange] {
         struct Payload: Decodable { let changes: [PlanChange] }
         let payload: Payload = try await call(
@@ -1133,15 +1218,19 @@ struct GatewayClient {
         return payload.changes
     }
 
-    func planDetail(_ changeID: String) async throws -> PlanChange {
+    func planDetail(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanChange {
         struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call("plan.detail", params: ["changeId": changeID])
+        var params: [String: Any] = ["changeId": changeID]
+        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
+        let payload: Payload = try await call("plan.detail", params: params)
         return payload.change
     }
 
-    func approvePlan(_ changeID: String) async throws -> PlanChange {
+    func approvePlan(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanChange {
         struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call("plan.approve", params: ["changeId": changeID])
+        var params: [String: Any] = ["changeId": changeID]
+        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
+        let payload: Payload = try await call("plan.approve", params: params)
         return payload.change
     }
 
@@ -1160,8 +1249,40 @@ struct GatewayClient {
         return payload.change
     }
 
-    func archivePlan(_ changeID: String) async throws -> PlanArchiveResult {
-        try await call("plan.archive", params: ["changeId": changeID, "confirm": true])
+    func cancelPlanTask(_ taskID: String) async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call("plan.task.cancel", params: ["taskId": taskID])
+        return payload.change
+    }
+
+    func retryPlanTask(_ taskID: String) async throws -> PlanChange {
+        struct Payload: Decodable { let change: PlanChange }
+        let payload: Payload = try await call("plan.task.retry", params: ["taskId": taskID])
+        return payload.change
+    }
+
+    func clearPlans(scope: String = "all") async throws -> Int {
+        struct Payload: Decodable { let cleared: Int }
+        let payload: Payload = try await call(
+            "plan.clear", params: ["scope": scope, "confirm": true]
+        )
+        return payload.cleared
+    }
+
+    func archivePlan(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanArchiveResult {
+        var params: [String: Any] = ["changeId": changeID, "confirm": true]
+        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
+        return try await call("plan.archive", params: params)
+    }
+
+    func publishPlan(
+        _ changeID: String,
+        workspaceRoot: String?,
+        target: String
+    ) async throws -> PlanPublishResult {
+        var params: [String: Any] = ["changeId": changeID, "target": target, "confirm": true]
+        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
+        return try await call("plan.publish", params: params)
     }
 
     func approvals(sessionId: String? = nil) async throws -> [ResidentApproval] {

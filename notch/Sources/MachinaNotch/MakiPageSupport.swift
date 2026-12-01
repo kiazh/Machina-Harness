@@ -42,7 +42,7 @@ struct MakiActions {
     let go: (MakiPage) -> Void
     let back: () -> Void
     let openGoal: (String) -> Void
-    let openPlan: (String) -> Void
+    let openPlan: (String, String) -> Void
     let openProject: (String) -> Void
     let openInterest: (String) -> Void
     let openMemory: (String) -> Void

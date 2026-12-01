@@ -82,7 +82,7 @@ def proposal_summary(text: str) -> str:
 
 
 def normalize_tasks(items: Iterable[object]) -> list[dict]:
-    """Validate and normalize task input from a tool call."""
+    """Validate task titles, dependencies, agent, and verification requirements."""
     result: list[dict] = []
     seen: set[str] = set()
     for index, item in enumerate(items):
@@ -90,6 +90,8 @@ def normalize_tasks(items: Iterable[object]) -> list[dict]:
             raise ValueError(f"at most {_MAX_TASKS} tasks are allowed")
         if isinstance(item, str):
             title, detail, acceptance = item, "", []
+            raw_depends: list[object] = []
+            agent, verify = "harness", ""
         elif isinstance(item, dict):
             title = str(item.get("title") or "")
             detail = str(item.get("detail") or "")
@@ -97,10 +99,19 @@ def normalize_tasks(items: Iterable[object]) -> list[dict]:
             if not isinstance(raw_acceptance, list):
                 raise ValueError("task acceptance must be a list of strings")
             acceptance = [str(value).strip() for value in raw_acceptance if str(value).strip()]
+            raw_depends = item.get("depends_on") or []
+            if isinstance(raw_depends, str):
+                raw_depends = [raw_depends]
+            if not isinstance(raw_depends, list):
+                raise ValueError("task depends_on must be a list of titles")
+            agent = str(item.get("agent") or "harness").strip()
+            verify = str(item.get("verify") or item.get("verify_command") or "").strip()
         else:
             raise ValueError("each task must be a string or an object")
         title = " ".join(title.split())
         detail = detail.strip()
+        agent = " ".join(agent.split()) or "harness"
+        verify = " ".join(verify.split())
         if not title:
             raise ValueError(f"task {index + 1} needs a title")
         if len(title) > _TASK_TITLE_LIMIT:
@@ -109,6 +120,10 @@ def normalize_tasks(items: Iterable[object]) -> list[dict]:
             raise ValueError(f"task {index + 1} detail is too long")
         if len(acceptance) > _MAX_ACCEPTANCE:
             raise ValueError(f"task {index + 1} has too many acceptance entries")
+        if not _SLUG.fullmatch(agent):
+            raise ValueError(f"task {index + 1} agent must be a lowercase agent name")
+        if len(verify) > 500:
+            raise ValueError(f"task {index + 1} verification command is too long")
         key = task_key(title)
         if key in seen:
             raise ValueError(f"task titles must be unique: {title!r}")
@@ -120,13 +135,52 @@ def normalize_tasks(items: Iterable[object]) -> list[dict]:
                 "acceptance": acceptance,
                 "position": index,
                 "key": key,
+                "agent": agent,
+                "verify": verify,
+                "depends_on_titles": [" ".join(str(value).split()) for value in raw_depends],
+                "depends_on": [],
             }
         )
+    by_title = {item["title"].casefold(): item for item in result}
+    for item in result:
+        keys: list[str] = []
+        for title in item["depends_on_titles"]:
+            if not title:
+                continue
+            dependency = by_title.get(title.casefold())
+            if dependency is None:
+                raise ValueError(f"task {item['title']!r} depends on unknown task {title!r}")
+            if dependency["key"] == item["key"]:
+                raise ValueError(f"task {item['title']!r} cannot depend on itself")
+            keys.append(dependency["key"])
+        item["depends_on"] = list(dict.fromkeys(keys))
+    _reject_dependency_cycles(result)
     return result
+
+
+def _reject_dependency_cycles(items: list[dict]) -> None:
+    by_key = {item["key"]: item for item in items}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(key: str) -> None:
+        if key in visiting:
+            raise ValueError("task dependencies contain a cycle")
+        if key in visited:
+            return
+        visiting.add(key)
+        for dependency in by_key[key].get("depends_on") or []:
+            visit(dependency)
+        visiting.remove(key)
+        visited.add(key)
+
+    for item in items:
+        visit(item["key"])
 
 
 def render_tasks(items: list[dict]) -> str:
     lines = ["## Tasks", ""]
+    by_key = {item["key"]: item for item in items}
     for item in items:
         lines.append(f"- [ ] {item['title']}")
         if item.get("detail"):
@@ -134,6 +188,15 @@ def render_tasks(items: list[dict]) -> str:
                 lines.append(f"  {line}")
         for scenario in item.get("acceptance") or []:
             lines.append(f"  - Acceptance: {scenario}")
+        dependencies = [
+            by_key[key]["title"] for key in item.get("depends_on") or [] if key in by_key
+        ]
+        if dependencies:
+            lines.append(f"  - Depends on: {', '.join(dependencies)}")
+        if item.get("agent") and item["agent"] != "harness":
+            lines.append(f"  - Agent: {item['agent']}")
+        if item.get("verify"):
+            lines.append(f"  - Verify: {item['verify']}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -182,6 +245,9 @@ def parse_tasks(text: str) -> list[dict]:
                 "title": title[:200],
                 "detail_lines": [],
                 "acceptance": [],
+                "depends_on_titles": [],
+                "agent": "harness",
+                "verify": "",
                 "position": len(result),
                 "key": key,
                 "completed": checkbox[1].lower() == "x",
@@ -195,25 +261,46 @@ def parse_tasks(text: str) -> list[dict]:
         if not stripped:
             continue
         if line[:1].isspace():
-            if stripped.lower().startswith("- acceptance:"):
+            lowered = stripped.lower()
+            if lowered.startswith("- acceptance:"):
                 value = stripped.split(":", 1)[1].strip()
                 if value:
                     current["acceptance"].append(value)
+            elif lowered.startswith("- depends on:"):
+                value = stripped.split(":", 1)[1].strip()
+                current["depends_on_titles"] = [
+                    part.strip() for part in value.split(",") if part.strip()
+                ]
+            elif lowered.startswith("- agent:"):
+                current["agent"] = stripped.split(":", 1)[1].strip() or "harness"
+            elif lowered.startswith("- verify:"):
+                current["verify"] = stripped.split(":", 1)[1].strip()
             else:
                 current["detail_lines"].append(stripped)
         else:
             current = None
-    return [
-        {
-            "title": item["title"],
-            "detail": "\n".join(item["detail_lines"]),
-            "acceptance": item["acceptance"],
-            "position": item["position"],
-            "key": item["key"],
-            "completed": item["completed"],
-        }
-        for item in result
-    ]
+    by_title = {item["title"].casefold(): item for item in result}
+    parsed = []
+    for item in result:
+        dependencies = []
+        for title in item["depends_on_titles"]:
+            dependency = by_title.get(title.casefold())
+            if dependency is not None and dependency["key"] != item["key"]:
+                dependencies.append(dependency["key"])
+        parsed.append(
+            {
+                "title": item["title"],
+                "detail": "\n".join(item["detail_lines"]),
+                "acceptance": item["acceptance"],
+                "depends_on": list(dict.fromkeys(dependencies)),
+                "agent": item["agent"],
+                "verify": item["verify"],
+                "position": item["position"],
+                "key": item["key"],
+                "completed": item["completed"],
+            }
+        )
+    return parsed
 
 
 @dataclass(frozen=True)

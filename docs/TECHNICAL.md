@@ -411,11 +411,15 @@ OpenSpec is a reviewed plan layer over the harness, not an external runner.
 
 - [`machina/tools/openspec.py`](../machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect: change/baseline inventory, Requirement/Scenario validation, delta conflicts, missing artifacts, task pages, linked issues, and issue drafts.
 - [`machina/tools/plan.py`](../machina/tools/plan.py) registers `plan_write` with the `fs.write` effect. It writes only inside `openspec/changes/<id>/`, validates delta specs, renders `tasks.md`, and indexes the change. The proposal is written as a draft.
-- [`machina/plan/`](../machina/plan) holds the durable index: change status, stable task keys, dependencies, evidence, and the goal/worker link. The markdown folder remains the source for prose.
-- `plan.list`, `plan.detail`, `plan.approve`, `plan.task.start`, `plan.task.done`, and `plan.archive` are local notch RPCs. Work shows plans and tasks; an approved plan can queue a task through the resident worker path. Archive requires every task closed, applies deltas to `openspec/specs/`, and moves the change under `openspec/changes/archive/`.
+- [`machina/plan/`](../machina/plan) holds the durable index: change status, stable task keys, dependency edges, per-task agent/verification, evidence, issue/PR links, and the goal/worker link. The markdown folder remains the source for prose.
+- `plan.list`, `plan.detail`, `plan.approve`, `plan.clear`, `plan.task.start`, `plan.task.cancel`, `plan.task.retry`, `plan.task.done`, `plan.publish`, and `plan.archive` are local notch RPCs. Work shows plans across workspaces and their tasks; dependencies block starts until prerequisites are done; cancelled/blocked tasks can be retried; completion requires evidence.
+- `plan.publish` creates GitHub issues or a draft PR only after an explicit confirmation. It uses fixed `gh` argv in the plan workspace, never a shell, and stores the returned links. A PR requires a clean feature branch.
+- Archive requires every task done, applies deltas to `openspec/specs/`, and moves the change under `openspec/changes/archive/`. `machina plan archive-completed` backfills completed changes; the repository currently has 15 baseline specs.
+- The TUI exposes `/plan list|show|approve|start|done|cancel|retry|archive|publish|clear|sync`; the CLI exposes `machina plan list` and `machina plan archive-completed`.
+- Settings → Connections lists configured MCP servers and a curated remote catalog (GitHub, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon). Adds are non-secret `mcp.configure` writes; connect uses the server's OAuth/credential flow; remove is explicit.
 - Direct fixes can stay in the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
-The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication of issues remains a separate authorized action.
+The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py); issue/PR publication is [`machina/plan/publish.py`](../machina/plan/publish.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication is operator-confirmed, never automatic.
 
 ## 11. Gateway, API, SSE, and mobile
 

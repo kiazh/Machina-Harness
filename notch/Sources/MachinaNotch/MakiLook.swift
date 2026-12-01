@@ -237,6 +237,7 @@ enum MakiPage: String, Hashable {
     case journal
     case memories
     case settings
+    case connections
     case approval
     case inspector
     case projects
@@ -297,7 +298,8 @@ extension NotchModel {
         if connection != "live" { return .offline }
         if listening { return .listening }
         if !approvals.isEmpty || status?.questions?.isEmpty == false { return .waiting }
-        if busy || commitmentRunning { return .working }
+        if busy || commitmentRunning
+            || (status?.workers ?? []).contains(where: \.isActive) { return .working }
         if hasInitiativeToShare { return .sharing }
         if status?.life?.state == "working" { return .working }
         if status?.profile.paused == true { return .resting }

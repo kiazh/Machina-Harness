@@ -92,6 +92,7 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
             req.method.startswith("resident.")
             or req.method.startswith("nowplaying.")
             or req.method.startswith("plan.")
+            or req.method.startswith("mcp.")
         ):
             params = req.params
             if req.method in _NOTCH_RESIDENT_APPROVALS:

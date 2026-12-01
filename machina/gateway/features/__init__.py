@@ -164,10 +164,14 @@ from machina.gateway.features.operations import operations_cancel, operations_ge
 from machina.gateway.features.plan import (
     plan_approve,
     plan_archive,
+    plan_clear,
     plan_detail,
     plan_list,
+    plan_publish,
     plan_sync,
+    plan_task_cancel,
     plan_task_done,
+    plan_task_retry,
     plan_task_start,
 )
 from machina.gateway.features.providers_feature import (
@@ -405,7 +409,11 @@ METHODS: dict[str, Handler] = {
     "plan.detail": plan_detail,
     "plan.sync": plan_sync,
     "plan.approve": plan_approve,
+    "plan.clear": plan_clear,
+    "plan.publish": plan_publish,
     "plan.task.start": plan_task_start,
+    "plan.task.cancel": plan_task_cancel,
+    "plan.task.retry": plan_task_retry,
     "plan.task.done": plan_task_done,
     "plan.archive": plan_archive,
     "resident.desktop.active": resident_desktop_active,

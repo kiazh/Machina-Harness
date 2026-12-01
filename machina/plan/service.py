@@ -14,7 +14,7 @@ from typing import Any
 
 from machina.core.openspec import capabilities, compare_delta, validate_spec
 from machina.memory.redaction import redact_secrets
-from machina.plan import core, store
+from machina.plan import core, publish, store
 from machina.tools import file as file_tools
 from machina.workspace.snapshots import record_before_write
 
@@ -29,39 +29,52 @@ def workspace() -> Path:
     return file_tools._base_dir()
 
 
-def _change_dir(change_id: str) -> Path:
+def _root(workspace_root: str | Path | None = None) -> Path:
+    return Path(workspace_root).expanduser().resolve() if workspace_root else workspace()
+
+
+def _relative(path: Path, workspace_root: str | Path | None = None) -> str:
+    return path.relative_to(_root(workspace_root)).as_posix()
+
+
+def _change_dir(change_id: str, workspace_root: str | Path | None = None) -> Path:
     if not core.is_change_id(change_id):
         raise ValueError("change_id must be a lowercase slug and not 'archive'")
-    base = workspace() / "openspec" / "changes"
+    base = _root(workspace_root) / "openspec" / "changes"
     candidate = (base / change_id).resolve()
     if not candidate.is_relative_to(base.resolve()):
         raise ValueError("change path escapes the workspace")
     return candidate
 
 
-def _relative(path: Path) -> str:
-    return path.relative_to(workspace()).as_posix()
-
-
-def _read(path: Path, limit: int = 32_768) -> str:
-    resolved = file_tools.resolve_path(_relative(path), probe=False)
+def _read(path: Path, limit: int = 32_768, workspace_root: str | Path | None = None) -> str:
+    root = _root(workspace_root)
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError("path escapes the workspace")
     with resolved.open("r", encoding="utf-8") as handle:
         return handle.read(limit)
 
 
-def _write(path: Path, text: str) -> None:
-    resolved = file_tools.resolve_path(_relative(path), probe=False)
-    file_tools._secure_mkdir_parents(resolved, inside_base=True)
+def _write(path: Path, text: str, workspace_root: str | Path | None = None) -> None:
+    root = _root(workspace_root)
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError("path escapes the workspace")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
     try:
-        record_before_write(resolved)
+        if root == workspace():
+            record_before_write(resolved)
     except Exception:
         pass
     file_tools._atomic_write_file(resolved, text)
 
 
-def _write_change_file(change_dir: Path, relative: str, text: str) -> Path:
+def _write_change_file(
+    change_dir: Path, relative: str, text: str, workspace_root: str | Path | None = None
+) -> Path:
     target = change_dir / relative
-    _write(target, text)
+    _write(target, text, workspace_root)
     return target
 
 
@@ -179,25 +192,33 @@ async def write_change(
     return result
 
 
-async def _index_change_async(change_id: str, *, created_by: str = "") -> dict[str, Any]:
-    change_dir = _change_dir(change_id)
+async def _index_change_async(
+    change_id: str, *, created_by: str = "", workspace_root: str | Path | None = None
+) -> dict[str, Any]:
+    change_dir = _change_dir(change_id, workspace_root)
     proposal_path = change_dir / "proposal.md"
-    proposal = _read(proposal_path) if proposal_path.exists() else ""
+    proposal = _read(proposal_path, workspace_root=workspace_root) if proposal_path.exists() else ""
     title = core.proposal_title(proposal, change_id)
     summary = core.proposal_summary(proposal)
     row = await store.ensure_change(
-        str(workspace()), change_id, title, summary, created_by=created_by
+        str(_root(workspace_root)), change_id, title, summary, created_by=created_by
     )
     tasks_path = change_dir / "tasks.md"
-    items = core.parse_tasks(_read(tasks_path)) if tasks_path.exists() else []
+    items = (
+        core.parse_tasks(_read(tasks_path, workspace_root=workspace_root))
+        if tasks_path.exists()
+        else []
+    )
     await store.sync_tasks(row["id"], items)
     return row
 
 
-async def sync_workspace(*, created_by: str = "") -> list[dict[str, Any]]:
+async def sync_workspace(
+    *, created_by: str = "", workspace_root: str | Path | None = None
+) -> list[dict[str, Any]]:
     if not store.db.connected:
         return []
-    root = workspace() / "openspec" / "changes"
+    root = _root(workspace_root) / "openspec" / "changes"
     if not root.is_dir() or root.is_symlink():
         return []
     changes: list[dict[str, Any]] = []
@@ -207,42 +228,63 @@ async def sync_workspace(*, created_by: str = "") -> list[dict[str, Any]]:
         if not core.is_change_id(entry.name):
             continue
         try:
-            changes.append(await _index_change_async(entry.name, created_by=created_by))
+            changes.append(
+                await _index_change_async(
+                    entry.name, created_by=created_by, workspace_root=workspace_root
+                )
+            )
         except (OSError, ValueError):
             continue
     return changes
 
 
-async def list_changes(*, include_archived: bool = False) -> list[dict[str, Any]]:
-    await sync_workspace()
-    return await store.list_changes(str(workspace()), include_archived=include_archived)
+async def list_changes(
+    *, include_archived: bool = False, workspace_root: str | Path | None = None
+) -> list[dict[str, Any]]:
+    await sync_workspace(workspace_root=workspace_root)
+    return await store.list_changes(
+        str(_root(workspace_root)) if workspace_root else None,
+        include_archived=include_archived,
+    )
 
 
-def _read_optional(path: Path, *, limit: int = 32_768) -> str:
+def _read_optional(path: Path, *, limit: int = 32_768, workspace_root: Any = None) -> str:
     try:
-        return _read(path, limit)
+        return _read(path, limit, workspace_root=workspace_root)
     except (OSError, ValueError):
         return ""
 
 
-async def detail(change_id: str) -> dict[str, Any]:
-    change_dir = _change_dir(change_id)
+async def _locate(change_id: str, workspace_root: str | Path | None = None):
+    row = None
+    if workspace_root is not None:
+        row = await store.get_change(str(_root(workspace_root)), change_id)
+    else:
+        row = await store.find_change(change_id)
+        if row is not None:
+            workspace_root = row["workspace_root"]
+    root = _root(workspace_root)
+    change_dir = _change_dir(change_id, root)
     if change_dir.exists():
-        await _index_change_async(change_id)
-    row = await store.get_change(str(workspace()), change_id)
-    if row is None:
-        await _index_change_async(change_id)
-        row = await store.get_change(str(workspace()), change_id)
+        await _index_change_async(change_id, workspace_root=root)
+        row = await store.get_change(str(root), change_id)
+    elif row is None:
+        row = await store.get_change(str(root), change_id)
     if row is None:
         raise ValueError("plan change not found")
-    change_dir = _change_dir(change_id)
-    proposal = redact_secrets(_read_optional(change_dir / "proposal.md")).text
-    design = redact_secrets(_read_optional(change_dir / "design.md")).text
+    return row, root
+
+
+async def detail(change_id: str, workspace_root: str | Path | None = None) -> dict[str, Any]:
+    row, root = await _locate(change_id, workspace_root)
+    change_dir = _change_dir(change_id, root)
+    proposal = redact_secrets(_read_optional(change_dir / "proposal.md", workspace_root=root)).text
+    design = redact_secrets(_read_optional(change_dir / "design.md", workspace_root=root)).text
     specs = []
     specs_root = change_dir / "specs"
     if specs_root.exists():
         for capability in capabilities(specs_root)[0][:MAX_DETAIL_SPECS]:
-            text = _read_optional(specs_root / capability / "spec.md")
+            text = _read_optional(specs_root / capability / "spec.md", workspace_root=root)
             if text:
                 specs.append(
                     {
@@ -259,52 +301,98 @@ async def detail(change_id: str) -> dict[str, Any]:
     return row
 
 
-async def approve(change_id: str) -> dict[str, Any]:
-    change_dir = _change_dir(change_id)
-    if change_dir.exists():
-        await _index_change_async(change_id)
-    row = await store.get_change(str(workspace()), change_id)
-    if row is None:
-        await _index_change_async(change_id)
-        row = await store.get_change(str(workspace()), change_id)
-    if row is None:
-        raise ValueError("plan change not found")
+async def approve(change_id: str, workspace_root: str | Path | None = None) -> dict[str, Any]:
+    row, root = await _locate(change_id, workspace_root)
     if row["status"] == "archived":
         raise ValueError("an archived plan cannot be approved")
     approved = await store.approve(row["id"])
     if approved is None:
         raise ValueError("plan cannot be approved in its current state")
-    return await detail(change_id)
+    return await detail(change_id, root)
+
+
+async def clear_changes(
+    *, scope: str = "finished", workspace_root: str | Path | None = None
+) -> int:
+    return await store.clear_changes(
+        str(_root(workspace_root)) if workspace_root else None, scope=scope
+    )
+
+
+async def publish_change(
+    change_id: str,
+    *,
+    target: str = "issues",
+    repo: str | None = None,
+    workspace_root: str | Path | None = None,
+) -> dict[str, Any]:
+    row, root = await _locate(change_id, workspace_root)
+    if row["status"] not in ("approved", "active", "done"):
+        raise ValueError("approve the plan before publishing")
+    tasks = await store.list_tasks(row["id"])
+    if target == "issues":
+        published = publish.publish_issues(str(root), row, tasks, repo=repo)
+        for item in published:
+            await store.set_issue_url(item["taskId"], item["url"])
+        return {"target": "issues", "published": published}
+    if target == "pr":
+        url = publish.publish_pr(str(root), row, tasks)
+        await store.set_pr_url(row["id"], url)
+        return {"target": "pr", "url": url}
+    raise ValueError("publish target must be issues or pr")
+
+
+async def _task_change_info(task_id: str) -> dict[str, str]:
+    return await store.change_info_for_task(task_id)
 
 
 async def start_task(task_id: str) -> dict[str, Any]:
     goal = await store.start_task(task_id)
-    task = await _task_change_id(task_id)
-    return {"goal": goal, "change": await detail(task)}
+    info = await _task_change_info(task_id)
+    return {
+        "goal": goal,
+        "change": await detail(info["change_id"], info["workspace_root"]),
+    }
 
 
 async def _task_change_id(task_id: str) -> str:
-    return await store.change_id_for_task(task_id)
+    return (await _task_change_info(task_id))["change_id"]
 
 
-async def finish_task(task_id: str, *, evidence: str = "") -> dict[str, Any]:
-    result = await store.finish_task(task_id, evidence=evidence)
-    change_id = await _task_change_id(task_id)
-    _check_task(change_id, result.get("title") or "")
-    result["change"] = await detail(change_id)
+async def cancel_task(task_id: str) -> dict[str, Any]:
+    result = await store.cancel_task(task_id)
+    info = await _task_change_info(task_id)
+    result["change"] = await detail(info["change_id"], info["workspace_root"])
     return result
 
 
-def _check_task(change_id: str, title: str) -> None:
+async def retry_task(task_id: str) -> dict[str, Any]:
+    result = await store.retry_task(task_id)
+    info = await _task_change_info(task_id)
+    result["change"] = await detail(info["change_id"], info["workspace_root"])
+    return result
+
+
+async def finish_task(task_id: str, *, evidence: str = "") -> dict[str, Any]:
+    if not evidence.strip():
+        raise ValueError("add evidence before marking this task done")
+    result = await store.finish_task(task_id, evidence=evidence)
+    info = await _task_change_info(task_id)
+    _check_task(info["change_id"], result.get("title") or "", info["workspace_root"])
+    result["change"] = await detail(info["change_id"], info["workspace_root"])
+    return result
+
+
+def _check_task(change_id: str, title: str, workspace_root: str | Path | None = None) -> None:
     if not title:
         return
-    path = _change_dir(change_id) / "tasks.md"
+    path = _change_dir(change_id, workspace_root) / "tasks.md"
     if not path.exists():
         return
-    text = _read(path)
+    text = _read(path, workspace_root=workspace_root)
     updated, changed = core.check_task(text, title)
     if changed:
-        _write(path, updated)
+        _write(path, updated, workspace_root)
 
 
 def _delta_files(change_dir: Path) -> list[tuple[str, Path]]:
@@ -319,12 +407,12 @@ def _delta_files(change_dir: Path) -> list[tuple[str, Path]]:
     return result
 
 
-async def archive(change_id: str, *, confirm: bool = False) -> dict[str, Any]:
+async def archive(
+    change_id: str, *, confirm: bool = False, workspace_root: str | Path | None = None
+) -> dict[str, Any]:
     if not confirm:
         raise ValueError("archive requires explicit confirmation")
-    row = await store.get_change(str(workspace()), change_id)
-    if row is None:
-        raise ValueError("plan change not found")
+    row, root = await _locate(change_id, workspace_root)
     if row["status"] == "archived":
         return {"archived": True, "change_id": change_id, "applied": []}
     if row["status"] not in ("approved", "active", "done"):
@@ -333,15 +421,15 @@ async def archive(change_id: str, *, confirm: bool = False) -> dict[str, Any]:
     open_tasks = [task["title"] for task in tasks if task["status"] != "done"]
     if open_tasks:
         raise ValueError(f"{len(open_tasks)} task(s) are still open")
-    change_dir = _change_dir(change_id)
+    change_dir = _change_dir(change_id, root)
     for task in tasks:
-        _check_task(change_id, task["title"])
+        _check_task(change_id, task["title"], root)
     planned_writes: list[tuple[Path, str]] = []
     applied: list[str] = []
     for capability, delta_path in _delta_files(change_dir):
-        delta = _read(delta_path)
-        baseline_path = workspace() / "openspec" / "specs" / capability / "spec.md"
-        existing = _read_optional(baseline_path)
+        delta = _read(delta_path, workspace_root=root)
+        baseline_path = root / "openspec" / "specs" / capability / "spec.md"
+        existing = _read_optional(baseline_path, workspace_root=root)
         if existing:
             baseline = existing
             errors = compare_delta(delta, baseline)
@@ -356,8 +444,8 @@ async def archive(change_id: str, *, confirm: bool = False) -> dict[str, Any]:
         planned_writes.append((baseline_path, merged))
         applied.append(capability)
     for path, text in planned_writes:
-        _write(path, text)
-    archive_root = workspace() / "openspec" / "changes" / "archive"
+        _write(path, text, root)
+    archive_root = root / "openspec" / "changes" / "archive"
     if archive_root.is_symlink():
         raise ValueError("archive directory must not be a symlink")
     archive_root.mkdir(parents=True, exist_ok=True)
@@ -371,6 +459,6 @@ async def archive(change_id: str, *, confirm: bool = False) -> dict[str, Any]:
     return {
         "archived": True,
         "change_id": change_id,
-        "path": _relative(destination),
+        "path": _relative(destination, root),
         "applied": sorted(applied),
     }

@@ -75,6 +75,7 @@ GROUPS = (
     "skills",
     "session",
     "snapshots",
+    "plan",
     "mcp",
     "plugin",
     "plugins",

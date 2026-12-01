@@ -1573,7 +1573,8 @@ async def claim_heartbeat_goal(session_id: uuid.UUID) -> dict[str, Any] | None:
                 ORDER BY goal.created_at, goal.id LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             RETURNING id,title,detail,heartbeat_dispatched_at,
-                      heartbeat_resume_worker_id AS resume_worker_id
+                      heartbeat_resume_worker_id AS resume_worker_id,
+                      worker_agent
             """,
             session_id,
         )

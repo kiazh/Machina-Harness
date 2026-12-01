@@ -12,6 +12,7 @@ import { agentCommand } from "./agent.ts";
 import { agentsCommand, delegateCommand } from "./agents.ts";
 import { authCommand } from "./auth.ts";
 import { jobsCommand } from "./jobs.ts";
+import { planCommand } from "./plan.ts";
 import { keysCommand } from "./keys.ts";
 import { approvalsCommand, modeCommand } from "./mode.ts";
 import { modelsCommand } from "./models.ts";
@@ -94,6 +95,7 @@ const COMMANDS: Command[] = [
 	delegateCommand,
 	authCommand,
 	jobsCommand,
+	planCommand,
 	keysCommand,
 	modeCommand,
 	approvalsCommand,

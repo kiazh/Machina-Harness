@@ -11,6 +11,7 @@ struct NotchView: View {
     @State private var trail: [MakiPage] = []
     @State private var selectedGoalID: String?
     @State private var selectedPlanID: String?
+    @State private var selectedPlanWorkspace: String?
     @State private var selectedProjectID: String?
     @State private var selectedInterest: String?
     @State private var selectedMemory: String?
@@ -343,7 +344,7 @@ struct NotchView: View {
         .padding(.bottom, 8)
     }
 
-    private var settingsPages: [MakiPage] { [.settings, .permissions, .inspector] }
+    private var settingsPages: [MakiPage] { [.settings, .connections, .permissions, .inspector] }
 
     private var statusText: String {
         if suspended { return "Suspended" }
@@ -375,7 +376,12 @@ struct NotchView: View {
                             case .plans:
                                 MakiPlansView(model: model, actions: actions)
                             case .plan:
-                                MakiPlanView(model: model, actions: actions, changeID: selectedPlanID)
+                                MakiPlanView(
+                                    model: model,
+                                    actions: actions,
+                                    changeID: selectedPlanID,
+                                    workspaceRoot: selectedPlanWorkspace
+                                )
                             case .task:
                                 MakiTaskView(model: model, actions: actions, goalID: selectedGoalID)
                             case .live:
@@ -398,6 +404,8 @@ struct NotchView: View {
                                 MakiMemoryView(model: model, actions: actions, key: selectedMemory)
                             case .settings:
                                 MakiSettingsView(model: model, actions: actions)
+                            case .connections:
+                                MakiConnectionsView(model: model, actions: actions)
                             case .approval:
                                 MakiApprovalView(model: model, actions: actions, requestID: selectedApprovalID)
                             case .inspector:
@@ -719,10 +727,11 @@ struct NotchView: View {
                 selectedGoalID = id
                 go(.task)
             },
-            openPlan: { id in
+            openPlan: { id, workspaceRoot in
                 controller.expand(activate: true)
                 selectedPlanID = id
-                model.loadPlanDetail(id)
+                selectedPlanWorkspace = workspaceRoot
+                model.loadPlanDetail(id, workspaceRoot: workspaceRoot)
                 go(.plan)
             },
             openProject: { id in

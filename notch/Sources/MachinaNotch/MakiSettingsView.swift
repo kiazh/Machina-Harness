@@ -34,6 +34,16 @@ struct MakiSettingsView: View {
                 detail: "You control how Maki operates."
             )
 
+            heading("Connections")
+
+            fieldRow(
+                title: "MCP servers",
+                detail: "Add GitHub, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon, and any configured server."
+            ) {
+                Button("Manage") { actions.go(.connections) }
+                    .buttonStyle(MakiButtonStyle())
+            }
+
             heading("Autonomy")
 
             fieldRow(

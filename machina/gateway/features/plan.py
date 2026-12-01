@@ -18,8 +18,11 @@ async def plan_list(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "plan.list")
     gw.require_db()
     include_archived = _bool(params, "includeArchived", default=False)
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
-        changes = await service.list_changes(include_archived=include_archived)
+        changes = await service.list_changes(
+            include_archived=include_archived, workspace_root=workspace_root
+        )
     except ValueError as error:
         raise _error(error) from error
     return {"changes": changes}
@@ -29,8 +32,9 @@ async def plan_detail(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "plan.detail")
     gw.require_db()
     change_id = _str(params, "changeId", max_len=80)
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
-        return {"change": await service.detail(change_id)}
+        return {"change": await service.detail(change_id, workspace_root)}
     except ValueError as error:
         raise _error(error) from error
 
@@ -49,8 +53,9 @@ async def plan_approve(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "plan.approve")
     gw.require_db()
     change_id = _str(params, "changeId", max_len=80)
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
-        return {"change": await service.approve(change_id)}
+        return {"change": await service.approve(change_id, workspace_root)}
     except ValueError as error:
         raise _error(error) from error
 
@@ -65,6 +70,57 @@ async def plan_task_start(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
         raise _error(error) from error
     await restore(gw)
     return result
+
+
+async def plan_clear(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "plan.clear")
+    gw.require_db()
+    if not _bool(params, "confirm", default=False):
+        raise RpcError(INVALID_PARAMS, "confirm: true is required to clear plans")
+    scope = _str(params, "scope", required=False, max_len=10) or "finished"
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
+    try:
+        cleared = await service.clear_changes(scope=scope, workspace_root=workspace_root)
+    except ValueError as error:
+        raise _error(error) from error
+    return {"cleared": cleared}
+
+
+async def plan_publish(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "plan.publish")
+    gw.require_db()
+    if not _bool(params, "confirm", default=False):
+        raise RpcError(INVALID_PARAMS, "confirm: true is required to publish")
+    change_id = _str(params, "changeId", max_len=80)
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
+    target = _str(params, "target", required=False, max_len=10) or "issues"
+    repo = _str(params, "repo", required=False, max_len=200) or None
+    try:
+        return await service.publish_change(
+            change_id, target=target, repo=repo, workspace_root=workspace_root
+        )
+    except ValueError as error:
+        raise _error(error) from error
+
+
+async def plan_task_cancel(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "plan.task.cancel")
+    gw.require_db()
+    task_id = _str(params, "taskId", max_len=64)
+    try:
+        return await service.cancel_task(task_id)
+    except ValueError as error:
+        raise _error(error) from error
+
+
+async def plan_task_retry(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "plan.task.retry")
+    gw.require_db()
+    task_id = _str(params, "taskId", max_len=64)
+    try:
+        return await service.retry_task(task_id)
+    except ValueError as error:
+        raise _error(error) from error
 
 
 async def plan_task_done(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -82,8 +138,9 @@ async def plan_archive(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "plan.archive")
     gw.require_db()
     change_id = _str(params, "changeId", max_len=80)
+    workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     confirm = _bool(params, "confirm", default=False)
     try:
-        return await service.archive(change_id, confirm=confirm)
+        return await service.archive(change_id, confirm=confirm, workspace_root=workspace_root)
     except ValueError as error:
         raise _error(error) from error

@@ -63,6 +63,19 @@ from machina.tools.base import registry
                                     "type": "array",
                                     "items": {"type": "string"},
                                 },
+                                "depends_on": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": "Titles of tasks that must be done first",
+                                },
+                                "agent": {
+                                    "type": "string",
+                                    "description": "Agent role for this task, default harness",
+                                },
+                                "verify": {
+                                    "type": "string",
+                                    "description": "Command or check the worker should run",
+                                },
                             },
                             "required": ["title"],
                         },
