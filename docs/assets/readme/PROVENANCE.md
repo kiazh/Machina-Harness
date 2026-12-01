@@ -1,51 +1,60 @@
 # README asset provenance
 
-Every visual in `docs/assets/readme/` is either a real capture or a
-deterministic HyperFrames composition built from real captures and motion
-typography. No product state was painted.
-
-The **terminal TUI is the product**. The Maki notch is the agent surface over
-the same engine. There is no browser or desktop app; the old light browser-UI
-evidence was not the app and has been removed.
+The **terminal TUI is the product**. Maki is the agent surface over the same
+engine. There is no browser or desktop app; the old light browser-UI evidence
+has been removed.
 
 ## Captures
 
 | Capture | Kind | Source |
 | --- | --- | --- |
-| TUI editor / chat / tabs / status | Real local TUI, 2026-11-30 | `docs/assets/tui/tui-editor.png` |
-| TUI shortcut overlay | Real local TUI, 2026-11-30 | `docs/assets/tui/tui-shortcuts.png` |
-| TUI Changes empty state | Real local TUI, 2026-11-30 | `docs/assets/tui/tui-changes-empty.png` |
-| Awake Now with live widgets | Real final notch build, 2026-11-30 | `docs/qa/evidence-2026-11-30/awake-now.png` |
-| Awake compact notch | Real final notch build, 2026-11-30 | `docs/qa/evidence-2026-11-30/awake-compact.png` |
-| Talk / Work / His world / approvals / project | Real final notch build, 2026-11-30 | `docs/assets/captures-final/` |
+| Mono TUI, editor/chat/tabs/status | Real local TUI, 2026-11-30 | `docs/assets/tui/tui-editor.png`, captured with the mono skin; title bar and username cropped; desaturated to the house mono palette |
+| Maki awake Now + live widgets | Real final notch build, 2026-11-30 | `docs/qa/evidence-2026-11-30/awake-now.png` |
+| Maki Talk / Work / His world / approvals | Real final notch build, 2026-11-30 | `docs/assets/captures-final/` |
 
-The TUI captures were cropped only to remove the macOS terminal window chrome
-(title bar / traffic lights). The Maki captures are used at the panel or
-widget; the boards frame or crop them with CSS. No wallpaper, Dock, menu bar,
-or other macOS setting was changed for any capture.
+The TUI editor's syntax sub-theme still carried residual hue in the captured
+terminal, so the published TUI crops are desaturated to the mono tokens
+(`#e8e8e8 / #a0a0a0 / #808080 / #ffffff / #c0c0c0`). No glyphs, layout, labels,
+or values were changed. The tabs capture carried a now-playing line (a personal
+Spotify track); that line was removed before publication. Maki captures are
+grayscale; amber is reserved for permission and listening states. No wallpaper,
+Dock, menu bar, or other macOS setting was changed for any capture.
 
-## Hero
+## README visual layer
 
 | Asset | Content |
 | --- | --- |
-| `hero.png`, `hero@2x.png` | 1200×720 composition: full 1600×960 TUI as the main proof, awake-now inset as the agent surface, and typography over a 92%-opaque card. Layout source: `source/hero.html`. |
+| `readme-hero.gif` | 9 s, 1200×675, 771 KB loop. Title, promise, state line from session → turn → context → model/tools → approval → PostgreSQL, memory/RSI + delegation branches, and a small real TUI + notch inset. |
+| `readme-hero.mp4` | 9 s MP4 of the same loop. |
+| `readme-hero.png` | 1200×675 static poster fallback/social. |
+| `tui-closeup.png` | 1200×600: real mono TUI tabs, 6–8 editor lines, and the status strip. |
+| `maki-closeup.png` | 1200×600: awake Now with the Pinegrove Spotify cover, For you, and the Google Calendar card. |
 
-## Showcase boards
+`readme-hero.*` is a Remotion composition (`ReadmeLoop` / `ReadmePoster`). The
+close-ups are composed in `source/make_closeups.py` from the real captures; only
+thin frames and typographic labels are added.
 
-| Asset | Captures |
+## 90-second harness tour
+
+| Asset | Content |
 | --- | --- |
-| `showcase-tui-1.png` | Full uncropped 1600×960 TUI overview, tabs/session strip, status strip |
-| `showcase-tui-2.png` | Real TUI shortcut overlay and archived terminal review card (demo data `demo-7f2a`) |
-| `showcase-maki-1.png` | Awake compact, live widgets (Spotify + Google Calendar), awake Now, Talk |
-| `showcase-maki-2.png` | Work, His world, approvals (0 pending), project detail |
+| `machina-harness-tour.mp4` | 90 s, 1920×1080, 30 fps, H.264/AAC. Real mono TUI/Maki captures plus generated runtime diagrams. |
+| `harness-tour-poster.png` | 1200×675 poster from the Remotion `ReadmePoster` composition. |
 
-Boards are composed in `source/make_tui_boards.py` and
-`source/make_boards.py`. Only thin frames and labels are added.
+The film is **not** a screen recording. UI is real stills; the runtime,
+delegation, route, and layer diagrams are motion graphics. The five Tokyo hotel
+rows are from `docs/qa/evidence-2026-11-30/hotel-depth-live.md` (one worker turn,
+351 s, five live property pages, read 2026-11-30); no booking was submitted.
+The film ends on “One harness. Every surface.” with no install command, repo URL,
+or CTA.
+
+Source: `docs/remotion/` (`HarnessTour`, `ReadmeLoop`, `ReadmePoster`).
+`docs/trailer-hf/` is the earlier HyperFrames promo, kept for social/archive but
+no longer the primary video.
 
 ## Section headers
 
-Pure SVG, 1200×140, hand-authored. No remote fonts, images,
-`foreignObject`, or scripts.
+Pure SVG, 1200×140. No remote fonts, images, `foreignObject`, or scripts.
 
 | Asset | Heading |
 | --- | --- |
@@ -55,45 +64,13 @@ Pure SVG, 1200×140, hand-authored. No remote fonts, images,
 | `section-notch.svg` | The agent surface. |
 | `section-proof.svg` | Real captures. Real limits. |
 
-## Trailer, poster, GIF
-
-| Asset | Content |
-| --- | --- |
-| `machina-trailer.mp4` | 60 s, 1920×1080, 30 fps, H.264/AAC. Real TUI + Maki stills, motion captions, real hotel evidence, architecture motion. |
-| `machina-vertical.mp4` | 42 s, 1080×1920, H.264/AAC. Same story and composition system, vertical layout with close-up TUI crops and larger captions. |
-| `trailer-poster.png` | 1200×720 poster/thumbnail from the HyperFrames `poster` composition. |
-| `trailer.gif` | 7 s, 1200×900, 192-color-safe loop from the HyperFrames `gif` composition. |
-
-The film is **not** a screen recording. The TUI and Maki captures are real
-stills; pan/zoom, captions, the hotel evidence table, and the state diagram
-are motion graphics. The end card says “Real captures + motion graphics”.
-
-The capability proof in the film is from
-`docs/qa/evidence-2026-11-30/hotel-depth-live.md`: five named Tokyo hotels,
-live two-night totals, and five Booking.com property URLs, read by one worker
-turn in 351 seconds on 2026-11-30. The film shows the five hotel names, room
-types, totals, and source paths; it does not invent availability. The evidence
-footnote says prices are live and can change.
-
-The ambient bed is synthesized locally with ffmpeg (low sine partials plus
-filtered pink noise). No copyrighted music and no voiceover.
-
-## Source
-
-`docs/trailer-hf/` is the single HyperFrames project. It contains the 60 s
-`main` composition, the 42 s `vertical` composition, the `poster` still, and
-the 7 s `gif` loop. `docs/trailer-hf/README.md` has the render commands.
-
 ## Removed
 
-- The old light browser-UI harness boards and captures were removed; they were
-  not the app.
-- The old Remotion trailer project was removed; HyperFrames is the only
-  trailer pipeline.
-- The pre-widget Now and compact captures with the sleeping/closed-eye mascot
-  were removed. The published Now and compact captures are the awake versions.
+- The old light browser-UI harness boards and captures (not the app).
+- The dense 226-column TUI boards and four-panel Maki boards.
+- The pre-widget sleeping/closed-eye Maki captures.
+- The old Remotion trailer project; the new source is `docs/remotion/`.
 
-The published captures contain no credentials or personal names. The TUI
-window title (which contains the local account name) was cropped out. The
-hotel evidence includes public property URLs only; no booking or payment was
-submitted.
+The published captures contain no credentials, usernames, or personal names.
+The TUI title bar was cropped before publication. The hotel evidence includes
+public property URLs only.

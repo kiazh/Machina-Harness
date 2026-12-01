@@ -139,3 +139,8 @@ notch/build/
 # HyperFrames trailer build artifacts
 docs/trailer-hf/out/
 docs/trailer-hf/.hyperframes/
+
+# Remotion harness tour build artifacts
+docs/remotion/node_modules/
+docs/remotion/out/
+docs/remotion/.agents/
