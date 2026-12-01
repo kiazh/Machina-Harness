@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from machina.connectors.models import ConnectionFailed
-from machina.gateway.errors import NOT_FOUND, RpcError
+from machina.connectors.models import ConnectionFailed, ConnectorError
+from machina.gateway.errors import NOT_FOUND, OPERATION_FAILED, RpcError
 from machina.gateway.features._common import _str
 
 if TYPE_CHECKING:
@@ -85,9 +85,12 @@ async def mcp_preview(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     connector_id = _str(params, "id", max_len=64)
     _str(params, "sessionId", max_len=64)
     session = await gw.get_session(params)
-    return await prepare_connect(
-        gw.runtime.get_connector_service(), connector_id, str(session.id), session.agent_id
-    )
+    try:
+        return await prepare_connect(
+            gw.runtime.get_connector_service(), connector_id, str(session.id), session.agent_id
+        )
+    except ConnectorError as exc:
+        raise RpcError(OPERATION_FAILED, str(exc)) from None
 
 
 async def mcp_connect(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -98,15 +101,18 @@ async def mcp_connect(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _str(params, "sessionId", max_len=64)
     digest = _str(params, "digest", max_len=128)
     session = await gw.get_session(params)
-    return {
-        "server": await connect_authorized(
-            gw.runtime.get_connector_service(),
-            connector_id,
-            str(session.id),
-            session.agent_id,
-            digest,
-        )
-    }
+    try:
+        return {
+            "server": await connect_authorized(
+                gw.runtime.get_connector_service(),
+                connector_id,
+                str(session.id),
+                session.agent_id,
+                digest,
+            )
+        }
+    except ConnectorError as exc:
+        raise RpcError(OPERATION_FAILED, str(exc)) from None
 
 
 async def mcp_disconnect(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

@@ -2,6 +2,17 @@ import AppKit
 import Foundation
 import SwiftUI
 
+/// A human-readable failure from the Connect/OAuth path (never token material).
+struct McpFlowError: LocalizedError {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var errorDescription: String? { message }
+}
+
 /// A transient notification that drops below the notch. Completion and
 /// attention banners are silent data; the view decides whether to show them.
 struct NotchBanner: Identifiable, Equatable {
@@ -58,7 +69,10 @@ final class NotchModel: ObservableObject {
     @Published var plans: [PlanChange] = []
     @Published var mcpServers: [McpServer] = []
     @Published private(set) var mcpBusy = false
+    @Published private(set) var mcpStatus: String?
     @Published private(set) var mcpError: String?
+    @Published private(set) var mcpCanCancel = false
+    private var activeMcpOAuth: (serverID: String, sessionID: String, operationID: String)?
     @Published private(set) var planDetail: PlanChange?
     @Published private(set) var planBusy = false
     @Published private(set) var planError: String?
@@ -299,30 +313,52 @@ final class NotchModel: ObservableObject {
     private func runMcpAction(_ operation: @escaping () async throws -> Void, toast: String) {
         guard !mcpBusy else { return }
         mcpBusy = true
+        mcpStatus = nil
+        mcpCanCancel = false
         mcpError = nil
         Task { @MainActor in
-            defer { self.mcpBusy = false }
+            defer {
+                self.mcpBusy = false
+                self.mcpStatus = nil
+                self.mcpCanCancel = false
+                self.activeMcpOAuth = nil
+            }
             do {
                 try await operation()
                 self.mcpServers = (try? await self.gateway.mcpServers()) ?? self.mcpServers
+                self.mcpError = nil
                 self.showToast(toast)
             } catch {
-                self.mcpError = error.localizedDescription
+                self.mcpServers = (try? await self.gateway.mcpServers()) ?? self.mcpServers
+                self.mcpError = error is CancellationError
+                    ? "Connection cancelled."
+                    : error.localizedDescription
             }
         }
     }
 
     func addMcpPreset(_ preset: McpPreset) {
-        runMcpAction(
-            {
-                try await self.gateway.configureMcp(
-                    id: preset.id,
-                    displayName: preset.name,
-                    endpoint: preset.endpoint
-                )
-            },
-            toast: "\(preset.name) added."
-        )
+        if preset.auth == .token {
+            mcpError = "\(preset.name) needs a personal access token. Add it from /mcp in the terminal, where the token stays in .env."
+            return
+        }
+        guard let sessionId = status?.sessionId else {
+            mcpError = "Maki is not connected yet."
+            return
+        }
+        runMcpAction({
+            try await self.gateway.configureMcp(
+                id: preset.id,
+                displayName: preset.name,
+                endpoint: preset.endpoint,
+                oauth: preset.auth == .oauth
+            )
+            let servers = try await self.gateway.mcpServers()
+            guard let server = servers.first(where: { $0.id == preset.id }) else {
+                throw McpFlowError("\(preset.name) was saved but is missing from the server list.")
+            }
+            try await self.connectOrAuthorize(server, sessionId: sessionId)
+        }, toast: "\(preset.name) connected.")
     }
 
     func connectMcp(_ server: McpServer) {
@@ -330,12 +366,181 @@ final class NotchModel: ObservableObject {
             mcpError = "Maki is not connected yet."
             return
         }
-        runMcpAction({
-            let preview = try await self.gateway.previewMcp(server.id, sessionId: sessionId)
-            try await self.gateway.connectMcp(
-                server.id, sessionId: sessionId, digest: preview.digest
+        runMcpAction(
+            { try await self.connectOrAuthorize(server, sessionId: sessionId) },
+            toast: "\(server.label) connected."
+        )
+    }
+
+    private func connectOrAuthorize(_ server: McpServer, sessionId: String) async throws {
+        do {
+            try await connectSavedMcp(server, sessionId: sessionId)
+        } catch {
+            // A server saved by an earlier build may not carry OAuth settings.
+            // Repair the known preset once, then retry with the normal flow.
+            if server.oauth == nil,
+               let preset = McpPresets.all.first(where: { $0.id == server.id }),
+               preset.auth == .oauth,
+               server.endpoint == preset.endpoint {
+                try await gateway.configureMcp(
+                    id: server.id,
+                    displayName: preset.name,
+                    endpoint: preset.endpoint,
+                    oauth: true
+                )
+                guard let fresh = try await gateway.mcpServers().first(where: { $0.id == server.id })
+                else {
+                    throw McpFlowError("\(server.label) was saved but is missing from the server list.")
+                }
+                try await connectOrAuthorize(fresh, sessionId: sessionId)
+                return
+            }
+            guard mcpNeedsAuthorization(error) || server.state == "auth_required" else { throw error }
+            try await authorizeMcp(server, sessionId: sessionId)
+            try await connectSavedMcp(server, sessionId: sessionId)
+        }
+    }
+
+    /// Cancel an in-flight browser authorization without waiting for its deadline.
+    func cancelMcpOAuth() {
+        guard let active = activeMcpOAuth else { return }
+        mcpStatus = "Cancelling authorization…"
+        mcpCanCancel = false
+        Task { @MainActor in
+            try? await self.gateway.cancelMcpOAuth(
+                active.serverID, sessionId: active.sessionID, operationId: active.operationID
             )
-        }, toast: "\(server.label) connected.")
+        }
+    }
+
+    private func connectSavedMcp(_ server: McpServer, sessionId: String) async throws {
+        let preview = try await gateway.previewMcp(server.id, sessionId: sessionId)
+        try await gateway.connectMcp(server.id, sessionId: sessionId, digest: preview.digest)
+    }
+
+    private func mcpNeedsAuthorization(_ error: Error) -> Bool {
+        let text = error.localizedDescription.lowercased()
+        return text.contains("oauth") || text.contains("authoriz")
+            || text.contains("auth_required") || text.contains("401") || text.contains("403")
+    }
+
+    /// Human consent is the Connect button; this opens the provider's own page.
+    private func authorizeMcp(_ server: McpServer, sessionId: String) async throws {
+        mcpStatus = "Preparing \(server.label) sign-in…"
+        let preview = try await gateway.previewMcpOAuth(server.id, sessionId: sessionId)
+        func discardPreview() async {
+            try? await gateway.cancelMcpOAuth(
+                server.id, sessionId: sessionId, previewId: preview.previewId
+            )
+        }
+        if let issuers = preview.issuers, !issuers.isEmpty {
+            await discardPreview()
+            throw McpFlowError(
+                "\(server.label) offers several sign-in options. Add it from /mcp in the terminal to choose one."
+            )
+        }
+        guard let review = preview.review else {
+            await discardPreview()
+            throw McpFlowError("\(server.label) did not publish sign-in details. Check the endpoint and try again.")
+        }
+        if review.registrationMode == "preregistered-required" || review.registrationMode == "preregistered" {
+            await discardPreview()
+            throw McpFlowError(
+                "\(server.label) needs a pre-registered OAuth client. Add it from /mcp in the terminal to enter its client ID and callback port."
+            )
+        }
+        let operation: McpOAuthOperation
+        do {
+            operation = try await gateway.startMcpOAuth(
+                server.id, sessionId: sessionId,
+                previewId: preview.previewId, digest: preview.digest
+            )
+        } catch {
+            await discardPreview()
+            throw error
+        }
+        activeMcpOAuth = (server.id, sessionId, operation.operationId)
+        mcpCanCancel = true
+        var opened = false
+        let deadline = Date().addingTimeInterval(300)
+        do {
+            while Date() < deadline {
+                try Task.checkCancellation()
+                let status = try await gateway.mcpOAuthStatus(
+                    server.id, sessionId: sessionId, operationId: operation.operationId
+                )
+                switch status.operation?.state {
+                case "awaiting_browser":
+                    if !opened {
+                        opened = true
+                        mcpStatus = "Waiting for \(server.label) sign-in in your browser…"
+                        let didOpen = (try? await gateway.openMcpOAuth(
+                            server.id, sessionId: sessionId, operationId: operation.operationId
+                        )) ?? false
+                        if !didOpen {
+                            let url = try await gateway.mcpOAuthURL(
+                                server.id, sessionId: sessionId, operationId: operation.operationId
+                            )
+                            if let target = URL(string: url) {
+                                NSWorkspace.shared.open(target)
+                            }
+                        }
+                    }
+                case "preparing":
+                    mcpStatus = "Preparing \(server.label) sign-in…"
+                case "exchanging":
+                    mcpStatus = "Finishing \(server.label) sign-in…"
+                case "complete":
+                    mcpStatus = "Signed in. Connecting…"
+                    return
+                case "failed", "expired", "cancelled":
+                    let reason = status.operation?.reasonCode ?? status.auth.reasonCode
+                    throw McpFlowError(mcpOAuthMessage(reason, server: server))
+                default:
+                    break
+                }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            throw McpFlowError("Authorization timed out. Choose Connect to try again.")
+        } catch {
+            try? await gateway.cancelMcpOAuth(
+                server.id, sessionId: sessionId, operationId: operation.operationId
+            )
+            throw error
+        }
+    }
+
+    private func mcpOAuthMessage(_ reason: String?, server: McpServer) -> String {
+        switch reason {
+        case "oauth_unsafe_destination":
+            return "\(server.label) published a sign-in address the harness will not follow."
+        case "oauth_discovery_failed", "oauth_redirect_unsupported":
+            return "\(server.label) sign-in details could not be read. Check the endpoint and try again."
+        case "oauth_issuer_mismatch", "oauth_resource_mismatch", "oauth_config_changed":
+            return "\(server.label) changed its sign-in details. Choose Connect to review a fresh sign-in."
+        case "oauth_pkce_unsupported":
+            return "\(server.label) does not support the required secure sign-in."
+        case "oauth_client_configuration_required":
+            return "\(server.label) needs a client ID and registered callback before sign-in. Add it from /mcp in the terminal."
+        case "oauth_registration_failed":
+            return "\(server.label) could not register this app for sign-in. Try again, or add it from /mcp in the terminal."
+        case "oauth_exchange_failed":
+            return "\(server.label) approved sign-in but the token exchange failed. Choose Connect to try again."
+        case "oauth_storage_unavailable":
+            return "Secure credential storage is locked, so the sign-in cannot be saved."
+        case "oauth_cancelled":
+            return "Sign-in to \(server.label) was cancelled."
+        case "oauth_expired":
+            return "Sign-in to \(server.label) expired. Choose Connect to try again."
+        case "oauth_reauthorization_required":
+            return "\(server.label) needs you to sign in again."
+        case "oauth_operation_not_found":
+            return "The sign-in session ended. Choose Connect to try again."
+        case let reason? where !reason.isEmpty:
+            return "Could not sign in to \(server.label): \(reason.replacingOccurrences(of: "_", with: " "))."
+        default:
+            return "Could not sign in to \(server.label). Choose Connect to try again."
+        }
     }
 
     func disconnectMcp(_ server: McpServer) {

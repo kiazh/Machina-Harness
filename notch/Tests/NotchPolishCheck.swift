@@ -56,6 +56,32 @@ enum NotchPolishCheck {
         ] {
             precondition(model.contains(marker), "Clear chat model path lost \(marker)")
         }
+        for marker in [
+            "func connectOrAuthorize(",
+            "private func authorizeMcp(",
+            "mcp.oauth.preview",
+            "mcp.oauth.start",
+            "mcp.oauth.status",
+            "mcp.oauth.open",
+            "mcp.oauth.cancel",
+        ] {
+            precondition(
+                model.contains(marker) || client.contains(marker),
+                "MCP browser authorization lost \(marker)"
+            )
+        }
+
+        let connections = source("MakiConnectionsView.swift")
+        for marker in [
+            "Needs attention",
+            "Not connected",
+            "case oauth",
+            "auth: .none",
+            "model.mcpStatus",
+            "model.mcpCanCancel",
+        ] {
+            precondition(connections.contains(marker), "Connections state split lost \(marker)")
+        }
 
         let home = source("MakiHomeView.swift")
         for marker in [

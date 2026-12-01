@@ -89,6 +89,34 @@ def normalize_resource(url: str) -> str:
     return out
 
 
+def _origin_of(url: str) -> str:
+    """Normalized scheme, host, and non-default port for one URL."""
+    parts = _parse_url(url)
+    scheme = parts.scheme.lower()
+    host = _authority_host((parts.hostname or "").lower().rstrip("."))
+    port = parts.port
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        port = None
+    return f"{scheme}://{host}" + (f":{port}" if port else "")
+
+
+def resource_origin_compatible(endpoint: str, advertised: str) -> bool:
+    """Accept an origin-only advertised resource for a path endpoint.
+
+    RFC 9728 asks the advertised resource to equal the URL the client uses.
+    Some production servers (Airtable, Notion, Linear, Neon) advertise the
+    origin for an endpoint under that origin. That identifier is never broader
+    than the configured endpoint, so the endpoint stays the audience binding;
+    any other scheme, host, port, or path is still rejected.
+    """
+    if not advertised:
+        return False
+    parts = _parse_url(advertised)
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return False
+    return normalize_resource(advertised) == _origin_of(endpoint)
+
+
 def _is_literal_loopback(host: str) -> bool:
     lowered = (host or "").lower().rstrip(".").strip("[]")
     return lowered in _LOOPBACK_LITERALS
@@ -599,8 +627,13 @@ class OAuthNetworkClient:
             if not isinstance(prm, dict):
                 raise OAuthNetworkError("protected metadata is malformed")
             fetched_resource = str(prm.get("resource", ""))
-            if not fetched_resource or normalize_resource(fetched_resource) != resource:
-                # Strict policy: reject broader/different resources.
+            if not fetched_resource or (
+                normalize_resource(fetched_resource) != resource
+                and not resource_origin_compatible(config.endpoint, fetched_resource)
+            ):
+                # Reject any resource that is broader than the configured
+                # endpoint. The one compatibility case is an advertised
+                # origin for an endpoint under that same origin.
                 raise OAuthNetworkError(
                     "protected resource mismatch", reason="oauth_resource_mismatch"
                 )

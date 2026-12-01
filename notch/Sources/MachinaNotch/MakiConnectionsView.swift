@@ -1,5 +1,14 @@
 import SwiftUI
 
+enum McpPresetAuth {
+    /// OAuth with browser approval and dynamic client registration.
+    case oauth
+    /// A personal access token or API key the user supplies.
+    case token
+    /// No account or token is required.
+    case none
+}
+
 struct McpPreset: Identifiable {
     let id: String
     let name: String
@@ -7,6 +16,8 @@ struct McpPreset: Identifiable {
     let detail: String
     let logoURL: String?
     let symbol: String
+    var auth: McpPresetAuth = .oauth
+    var tokenHint: String?
 }
 
 enum McpPresets {
@@ -17,7 +28,9 @@ enum McpPresets {
             endpoint: "https://api.githubcopilot.com/mcp/",
             detail: "Repos, issues, pull requests, code search.",
             logoURL: "https://www.google.com/s2/favicons?domain=github.com&sz=64",
-            symbol: "chevron.left.forwardslash.chevron.right"
+            symbol: "chevron.left.forwardslash.chevron.right",
+            auth: .token,
+            tokenHint: "github_pat_… or ghp_…"
         ),
         McpPreset(
             id: "notion",
@@ -65,7 +78,8 @@ enum McpPresets {
             endpoint: "https://mcp.context7.com/mcp",
             detail: "Current library documentation for code.",
             logoURL: "https://www.google.com/s2/favicons?domain=context7.com&sz=64",
-            symbol: "book.closed"
+            symbol: "book.closed",
+            auth: .none
         ),
         McpPreset(
             id: "neon",
@@ -84,28 +98,12 @@ enum McpPresets {
             symbol: "list.bullet.rectangle"
         ),
         McpPreset(
-            id: "asana",
-            name: "Asana",
-            endpoint: "https://mcp.asana.com/v2/mcp",
-            detail: "Projects, tasks, owners, and due dates.",
-            logoURL: "https://www.google.com/s2/favicons?domain=asana.com&sz=64",
-            symbol: "checkmark.circle"
-        ),
-        McpPreset(
             id: "airtable",
             name: "Airtable",
             endpoint: "https://mcp.airtable.com/mcp",
             detail: "Bases, records, views, and schemas.",
             logoURL: "https://www.google.com/s2/favicons?domain=airtable.com&sz=64",
             symbol: "tablecells"
-        ),
-        McpPreset(
-            id: "figma",
-            name: "Figma",
-            endpoint: "https://mcp.figma.com/mcp",
-            detail: "Design context, components, and canvas.",
-            logoURL: "https://www.google.com/s2/favicons?domain=figma.com&sz=64",
-            symbol: "paintbrush"
         ),
         McpPreset(
             id: "canva",
@@ -136,7 +134,22 @@ struct MakiConnectionsView: View {
     ]
 
     private var configuredIDs: Set<String> { Set(model.mcpServers.map(\.id)) }
-    private var available: [McpPreset] { McpPresets.all.filter { !configuredIDs.contains($0.id) } }
+    private var available: [McpPreset] {
+        McpPresets.all.filter { !configuredIDs.contains($0.id) && $0.auth != .token }
+    }
+    private var terminalOnly: [McpPreset] {
+        McpPresets.all.filter { !configuredIDs.contains($0.id) && $0.auth == .token }
+    }
+    private var connected: [McpServer] { model.mcpServers.filter(\.isConnected) }
+    private var needsAttention: [McpServer] {
+        model.mcpServers.filter {
+            !$0.isConnected && ($0.state == "error" || $0.state == "auth_required")
+        }
+    }
+    private var notConnected: [McpServer] {
+        let attention = Set(needsAttention.map(\.id))
+        return model.mcpServers.filter { !$0.isConnected && !attention.contains($0.id) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -146,10 +159,28 @@ struct MakiConnectionsView: View {
                 detail: "Apps and MCP servers available to Maki."
             )
 
-            if !model.mcpServers.isEmpty {
-                MakiSectionLabel(text: "Connected", trailing: "\(model.mcpServers.count)")
+            if !connected.isEmpty {
+                MakiSectionLabel(text: "Connected", trailing: "\(connected.count)")
                 LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(Array(model.mcpServers.enumerated()), id: \.element.id) { index, server in
+                    ForEach(Array(connected.enumerated()), id: \.element.id) { index, server in
+                        serverCard(server, index: index)
+                    }
+                }
+            }
+
+            if !needsAttention.isEmpty {
+                MakiSectionLabel(text: "Needs attention", trailing: "\(needsAttention.count)")
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(Array(needsAttention.enumerated()), id: \.element.id) { index, server in
+                        serverCard(server, index: index)
+                    }
+                }
+            }
+
+            if !notConnected.isEmpty {
+                MakiSectionLabel(text: "Not connected", trailing: "\(notConnected.count)")
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(Array(notConnected.enumerated()), id: \.element.id) { index, server in
                         serverCard(server, index: index)
                     }
                 }
@@ -165,6 +196,35 @@ struct MakiConnectionsView: View {
                         presetCard(preset, index: index)
                     }
                 }
+            }
+            if !terminalOnly.isEmpty {
+                Text(
+                    terminalOnly
+                        .map { "\($0.name) needs a personal access token. Add it with /mcp in the terminal." }
+                        .joined(separator: "\n")
+                )
+                .font(.system(size: 10))
+                .foregroundStyle(MakiPalette.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            }
+
+            if let status = model.mcpStatus {
+                HStack(alignment: .top, spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(MakiPalette.text)
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MakiPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if model.mcpCanCancel {
+                        Button("Cancel") { model.cancelMcpOAuth() }
+                            .buttonStyle(MakiButtonStyle(kind: .flat))
+                    }
+                }
+                .padding(.top, 8)
             }
 
             if let error = model.mcpError {
@@ -211,7 +271,7 @@ struct MakiConnectionsView: View {
                     name: server.label,
                     logoURL: logoURL(for: server),
                     symbol: "plug",
-                    badge: server.isConnected ? "Connected" : server.state.replacingOccurrences(of: "_", with: " ")
+                    badge: server.badge
                 )
                 if let error = server.error, !error.isEmpty {
                     Text(error)

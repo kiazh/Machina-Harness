@@ -35,6 +35,33 @@ Human control-plane methods (authenticated, never model tools):
 state only and launches nothing. Unknown parameters are rejected; one
 session cannot operate another session's preview or operation.
 
+### Notch Connections
+
+Settings → Connections in the notch performs the same sequence with one
+**Connect** click (or **Add**, which configures the curated remote preset
+and connects immediately):
+
+1. `mcp.preview` + `mcp.connect` for the exact reviewed launch.
+2. If the server answers `auth_required`, `mcp.oauth.preview`, then
+   `mcp.oauth.start` after the human click is the consent.
+3. `mcp.oauth.open` opens the provider page in the browser. The notch polls
+   `mcp.oauth.status` and offers **Cancel** while the browser is pending.
+4. After `complete`, it takes a fresh preview digest and connects.
+
+The notch never prints or stores the authorization URL or any token. Servers
+that need a pre-registered client show a terminal `/mcp` pointer instead of a
+half-working browser flow, and personal-access-token starters stay in `/mcp`
+where the token can be written to `.env`.
+
+### Protected-resource compatibility
+
+Airtable, Notion, Linear, Neon and similar servers advertise the origin
+(`https://mcp.example.com`) in protected-resource metadata while the MCP
+endpoint has a path (`/mcp`). Discovery accepts that exact-origin form for an
+endpoint under the same origin and keeps the configured endpoint as the
+audience binding; a different scheme, host, port, path, query or fragment is
+still rejected with `oauth_resource_mismatch`.
+
 ## Credential storage and recovery
 
 - Encrypted at rest (AES-GCM) under `~/.machina/oauth/`; file mode

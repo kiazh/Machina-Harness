@@ -15,6 +15,7 @@ from machina.gateway.errors import (
     INVALID_PARAMS,
     METHOD_NOT_FOUND,
     NOT_FOUND,
+    OPERATION_FAILED,
     TURN_IN_PROGRESS,
     UNAUTHORIZED,
 )
@@ -33,6 +34,11 @@ def _rpc_http_status(code: int) -> int:
         return 503
     if code == UNAUTHORIZED:  # 1005
         return 401
+    if code == OPERATION_FAILED:  # 1004
+        # Handlers author these messages for the caller (for example
+        # "oauth authorization is required"). A 500 would replace the text
+        # with "RPC dispatch failed" and leave the client without a next step.
+        return 422
     return 500
 
 

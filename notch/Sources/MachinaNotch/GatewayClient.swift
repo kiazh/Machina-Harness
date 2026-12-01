@@ -451,17 +451,61 @@ struct McpServer: Decodable, Identifiable {
     let trust: String
     let state: String
     let error: String?
+    let oauth: McpOAuthConfig?
 
     var isConnected: Bool { state == "connected" }
     var label: String {
         let value = display_name.trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? id : value
     }
+    var badge: String {
+        switch state {
+        case "connected": return "Connected"
+        case "auth_required": return "Sign-in required"
+        case "connecting": return "Connecting"
+        default: return state.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}
+
+struct McpOAuthConfig: Decodable {
+    let client_mode: String?
 }
 
 struct McpPreview: Decodable {
     let digest: String
     let display: String?
+}
+
+struct McpOAuthPreview: Decodable {
+    let previewId: String
+    let digest: String
+    let issuers: [String]?
+    let review: McpOAuthReview?
+}
+
+struct McpOAuthReview: Decodable {
+    let issuer: String
+    let resource: String
+    let requestedScopes: [String]
+    let registrationMode: String
+    let redirectUri: String
+}
+
+struct McpOAuthOperation: Decodable {
+    let operationId: String
+    let state: String
+    let reasonCode: String?
+}
+
+struct McpOAuthStatus: Decodable {
+    let auth: McpOAuthState
+    let operation: McpOAuthOperation?
+}
+
+struct McpOAuthState: Decodable {
+    let state: String
+    let reasonCode: String?
 }
 
 struct PlanPublishResult: Decodable {
@@ -1171,9 +1215,14 @@ struct GatewayClient {
         return payload.servers
     }
 
-    func configureMcp(id: String, displayName: String, endpoint: String) async throws {
+    func configureMcp(
+        id: String,
+        displayName: String,
+        endpoint: String,
+        oauth: Bool = false
+    ) async throws {
         struct Payload: Decodable { let server: McpServer }
-        let config: [String: Any] = [
+        var config: [String: Any] = [
             "id": id,
             "display_name": displayName,
             "kind": "mcp",
@@ -1184,6 +1233,9 @@ struct GatewayClient {
             "connect_timeout": 15.0,
             "call_timeout": 60.0,
         ]
+        if oauth {
+            config["oauth"] = ["client_mode": "auto"]
+        }
         let _: Payload = try await call("mcp.configure", params: ["config": config])
     }
 
@@ -1197,6 +1249,76 @@ struct GatewayClient {
             "mcp.connect",
             params: ["id": id, "sessionId": sessionId, "digest": digest]
         )
+    }
+
+    func previewMcpOAuth(
+        _ id: String,
+        sessionId: String,
+        issuer: String? = nil
+    ) async throws -> McpOAuthPreview {
+        var params: [String: Any] = ["id": id, "sessionId": sessionId]
+        if let issuer { params["issuer"] = issuer }
+        return try await call("mcp.oauth.preview", params: params)
+    }
+
+    func startMcpOAuth(
+        _ id: String,
+        sessionId: String,
+        previewId: String,
+        digest: String
+    ) async throws -> McpOAuthOperation {
+        struct Payload: Decodable { let operation: McpOAuthOperation }
+        let payload: Payload = try await call("mcp.oauth.start", params: [
+            "id": id, "sessionId": sessionId, "previewId": previewId, "digest": digest,
+        ])
+        return payload.operation
+    }
+
+    func mcpOAuthStatus(
+        _ id: String,
+        sessionId: String,
+        operationId: String
+    ) async throws -> McpOAuthStatus {
+        try await call("mcp.oauth.status", params: [
+            "id": id, "sessionId": sessionId, "operationId": operationId,
+        ])
+    }
+
+    func openMcpOAuth(
+        _ id: String,
+        sessionId: String,
+        operationId: String
+    ) async throws -> Bool {
+        struct Payload: Decodable { let opened: Bool }
+        let payload: Payload = try await call("mcp.oauth.open", params: [
+            "id": id, "sessionId": sessionId, "operationId": operationId,
+        ])
+        return payload.opened
+    }
+
+    func mcpOAuthURL(
+        _ id: String,
+        sessionId: String,
+        operationId: String
+    ) async throws -> String {
+        struct Payload: Decodable { let authorizationUrl: String }
+        let payload: Payload = try await call("mcp.oauth.url", params: [
+            "id": id, "sessionId": sessionId, "operationId": operationId,
+        ])
+        return payload.authorizationUrl
+    }
+
+    func cancelMcpOAuth(
+        _ id: String,
+        sessionId: String,
+        previewId: String? = nil,
+        operationId: String? = nil
+    ) async throws {
+        var params: [String: Any] = ["id": id, "sessionId": sessionId]
+        if let previewId { params["previewId"] = previewId }
+        if let operationId { params["operationId"] = operationId }
+        struct Payload: Decodable { let cancelled: Bool }
+        let _: Payload = try await call("mcp.oauth.cancel", params: params)
     }
 
     func disconnectMcp(_ id: String) async throws {
