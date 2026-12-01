@@ -195,6 +195,20 @@ struct MakiWorkView: View {
                         .buttonStyle(MakiButtonStyle(kind: .flat))
                         .font(.system(size: 11))
                 }
+                if !model.plans.isEmpty {
+                    Button("Clear") {
+                        model.askConfirmation(
+                            title: "Clear all plans from Work?",
+                            message: "This removes the Work index only. OpenSpec files and archived changes stay on disk.",
+                            confirmLabel: "Clear all"
+                        ) {
+                            model.clearPlans()
+                        }
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .font(.system(size: 11))
+                    .disabled(model.planBusy)
+                }
             }
             if model.plans.isEmpty {
                 MakiEmpty.line("No active plan. Ask Maki to plan a change.")
