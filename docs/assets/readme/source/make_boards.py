@@ -24,13 +24,13 @@ BOARDS = [
         "height": 1190,
         "strip": {
             "label": "COMPACT / COLLAPSED",
-            "src": "captures-final/compact.png",
+            "src": "captures-final/awake-compact.png",
             "height": 64,
             "meta": "264 × 32 PT",
         },
         "halves": [
-            {"label": "GLANCE", "src": "captures-final/glance.png", "fit": "contain", "pos": "50% 50%"},
-            {"label": "NOW", "src": "captures-final/now.png", "fit": "cover", "pos": "50% 0%"},
+            {"label": "LIVE WIDGETS", "src": "readme/source/awake-widgets.png", "fit": "contain", "pos": "50% 50%"},
+            {"label": "NOW", "src": "captures-final/awake-now.png", "fit": "cover", "pos": "50% 0%"},
         ],
         "full": {"label": "TALK", "src": "readme/source/talk-board.png", "fit": "contain", "pos": "50% 50%"},
     },
@@ -51,28 +51,7 @@ BOARDS = [
         ],
         "full": {"label": "PROJECT", "src": "captures-final/project.png", "fit": "cover", "pos": "50% 0%", "height": 540},
     },
-    {
-        "file": "showcase-harness-1",
-        "index": "03 / HARNESS",
-        "title": "Editor and language intelligence",
-        "meta": "HISTORICAL BROWSER-UI CAPTURES",
-        "height": 592,
-        "halves": [
-            {"label": "EDITOR", "src": "harness-workspace.png", "fit": "contain", "pos": "50% 50%"},
-            {"label": "LSP · PROBLEMS", "src": "harness-lsp-problems.png", "fit": "contain", "pos": "50% 50%"},
-        ],
-    },
-    {
-        "file": "showcase-harness-2",
-        "index": "04 / HARNESS",
-        "title": "Review and activity",
-        "meta": "ARCHIVED TUI + SYNTHETIC MCP TRAFFIC",
-        "height": 592,
-        "halves": [
-            {"label": "REVIEW", "src": "harness-review.png", "fit": "contain", "pos": "50% 50%"},
-            {"label": "ACTIVITY", "src": "harness-activity.png", "fit": "contain", "pos": "50% 50%"},
-        ],
-    },
+
 ]
 
 

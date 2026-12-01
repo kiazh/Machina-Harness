@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1200, height=900" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <link rel="stylesheet" href="assets/film.css" />
+    <style>
+      .g-title { font-size: 92px; font-weight: 900; letter-spacing: -.05em; line-height: .94; }
+      .g-tui { position:absolute; left:0; top:180px; width:1200px; height:720px; background:#000; overflow:hidden; }
+      .g-tui img { width:100%; height:100%; object-fit:contain; display:block; }
+      .g-maki { position:absolute; left:50px; top:650px; width:170px; height:210px; border:1px solid #2a2a2a; border-radius:18px; overflow:hidden; background:#000; }
+      .g-maki img { width:100%; height:100%; object-fit:cover; object-position:50% 0%; display:block; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="gif" data-start="0" data-duration="7" data-width="1200" data-height="900" data-fps="30">
+      <div class="kicker" style="position:absolute;left:50px;top:18px;font-size:11px">self-hosted agent workbench</div>
+      <div class="g-title" style="position:absolute;left:46px;top:44px">Machina</div>
+      <div class="mono" style="position:absolute;left:50px;top:144px;font-size:18px;color:#8a8a86">Terminal workbench + native notch.</div>
+
+      <div id="g-tui" class="g-tui" style="opacity:0"><img src="assets/tui-main.png" alt="Real Machina TUI" /></div>
+      <div id="g-maki-label" class="kicker" style="position:absolute;left:50px;top:628px;font-size:10px;opacity:0">AGENT SURFACE</div>
+      <div id="g-maki" class="g-maki" style="opacity:0"><img src="assets/awake-now.png" alt="Real awake Maki Now" /></div>
+
+      <div style="position:absolute;left:0;top:180px;width:1200px;height:1px;background:#2a2a2a"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const ease = "power3.out";
+      tl.fromTo("#g-tui", { opacity: 0 }, { opacity: 1, duration: 0.6, ease }, 0.35);
+      tl.fromTo("#g-maki-label", { opacity: 0 }, { opacity: 1, duration: 0.4, ease }, 1.25);
+      tl.fromTo("#g-maki", { opacity: 0 }, { opacity: 1, duration: 0.5, ease }, 1.3);
+      tl.to(["#g-tui", "#g-maki", "#g-maki-label"], { opacity: 0, duration: 0.5, ease: "power2.in" }, 5.5);
+      window.__timelines["gif"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

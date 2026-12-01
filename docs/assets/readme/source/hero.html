@@ -6,114 +6,59 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: transparent; }
   body {
-    width: 1200px; height: 520px;
+    width: 1200px; height: 720px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   .hero {
-    position: relative; width: 1200px; height: 520px;
-    background: #0A0A0A;
-    border: 1px solid #2A2A2A;
-    border-radius: 24px;
-    overflow: hidden;
-    color: #F4F3EF;
+    position: relative; width: 1200px; height: 720px;
+    background: #0A0A0A; border: 1px solid #2A2A2A; border-radius: 24px;
+    overflow: hidden; color: #F4F3EF;
   }
-  .left { position: absolute; left: 64px; top: 66px; width: 560px; }
+  .tui { position: absolute; inset: 0; background: #000; }
+  .tui img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .card {
+    position: absolute; left: 44px; top: 44px; width: 420px;
+    background: rgba(8,8,8,0.92); border: 1px solid #2A2A2A; border-radius: 18px;
+    padding: 24px 26px 22px;
+  }
   .eyebrow {
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 17px; letter-spacing: 0.20em; color: #8A8A86;
-    text-transform: uppercase;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px; letter-spacing: 0.18em; color: #8A8A86; text-transform: uppercase;
   }
-  h1 {
-    margin: 18px 0 0 -5px;
-    font-size: 118px; line-height: 0.92; font-weight: 600;
-    letter-spacing: -0.048em; color: #F4F3EF;
-  }
-  .promise {
-    margin: 30px 0 0;
-    font-size: 27px; line-height: 1.30; font-weight: 400;
-    letter-spacing: -0.012em; color: #DCDAD4;
-  }
-  .meta {
-    margin-top: 28px;
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 16px; letter-spacing: 0.02em; color: #8A8A86;
-  }
-  .panel-wrap { position: absolute; right: 72px; top: 40px; width: 480px; }
+  h1 { margin: 14px 0 0 -3px; font-size: 82px; line-height: 0.94; font-weight: 600; letter-spacing: -0.05em; }
+  .promise { margin: 18px 0 0; font-size: 19px; line-height: 1.34; color: #DCDAD4; letter-spacing: -0.01em; }
+  .meta { margin-top: 18px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: #8A8A86; }
   .kicker {
-    position: absolute; right: 72px; top: 16px; width: 480px;
-    display: flex; justify-content: space-between;
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 13px; letter-spacing: 0.13em; color: #8A8A86;
+    position: absolute; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px; letter-spacing: 0.15em; color: #8A8A86;
   }
-  .kicker b { color: #C9C7C1; font-weight: 500; }
-  .kicker span { color: #4A4A47; letter-spacing: 0.10em; }
-  .panel {
-    position: relative; width: 480px; height: 400px;
-    background: #000000; border: 1px solid #2A2A2A; border-radius: 22px;
-    overflow: hidden;
+  .chip {
+    position: absolute; left: 706px; top: 18px;
+    background: rgba(8,8,8,0.92); border: 1px solid #2A2A2A;
+    border-radius: 8px; padding: 8px 12px;
   }
-  .shot {
-    position: absolute; top: 0; left: 0;
-    width: 480px; height: 400px; object-fit: cover; object-position: 50% 0%;
-    filter: saturate(0.92) contrast(1.02);
+  .maki {
+    position: absolute; left: 44px; top: 478px; width: 170px; height: 210px;
+    border: 1px solid #2A2A2A; border-radius: 20px; overflow: hidden; background: #000;
   }
-  .panel-label {
-    margin-top: 13px; display: flex; justify-content: space-between;
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 13px; letter-spacing: 0.13em; color: #8A8A86;
-  }
-  .panel-label b { color: #C9C7C1; font-weight: 500; }
-  .panel-label span { color: #4A4A47; letter-spacing: 0.10em; }
-  .strip {
-    position: absolute; left: 64px; right: 64px; bottom: 16px; height: 58px;
-  }
-  .strip svg { width: 100%; height: 100%; display: block; }
-  .strip text {
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-    font-size: 15px; letter-spacing: 0.11em; fill: #71716D;
-  }
-  .strip .dim { fill: #4A4A47; }
+  .maki img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0%; display: block; }
 </style>
 </head>
 <body>
 <div class="hero">
-  <div class="left">
-    <div class="eyebrow">Self-hosted agent harness</div>
+  <div class="tui"><img src="./tui-main.png" alt=""></div>
+
+  <div class="card">
+    <div class="eyebrow">Self-hosted agent workbench</div>
     <h1>Machina</h1>
     <p class="promise">PostgreSQL owns the work.<br>The model sees a bounded projection.</p>
-    <div class="meta">durable sessions · memory · delegation · native notch</div>
+    <div class="meta">terminal workbench · native notch · delegation</div>
   </div>
 
-  <div class="kicker"><span><b>MAKI</b> · NOW · REAL CAPTURE</span><span>.:-=+*#%*+=-:.</span></div>
-  <div class="panel-wrap">
-    <div class="panel">
-      <img class="shot" src="../../captures-final/now.png" alt="">
-    </div>
-  </div>
-
-  <div class="strip" aria-hidden="true">
-    <svg viewBox="0 0 1072 58" preserveAspectRatio="none">
-      <path d="M0 34 H 1044" stroke="#2A2A2A" stroke-width="1" fill="none"/>
-      <path d="M860 34 V 8" stroke="#2A2A2A" stroke-width="1" fill="none"/>
-      <g fill="#8A8A86">
-        <circle cx="1" cy="34" r="2.2"/>
-        <circle cx="220" cy="34" r="2.2"/>
-        <circle cx="432" cy="34" r="2.2"/>
-        <circle cx="644" cy="34" r="2.2"/>
-        <circle cx="860" cy="34" r="2.2"/>
-      </g>
-      <g transform="translate(1044 22)">
-        <path d="M0 0 v 20 a 9 4.5 0 0 0 18 0 V 0" fill="none" stroke="#8A8A86" stroke-width="1"/>
-        <ellipse cx="9" cy="0" rx="9" ry="4" fill="none" stroke="#8A8A86" stroke-width="1"/>
-        <path d="M0 10 a 9 4.5 0 0 0 18 0" fill="none" stroke="#2A2A2A" stroke-width="1"/>
-      </g>
-      <text x="0" y="20" class="dim">SESSION</text>
-      <text x="220" y="20">TURN</text>
-      <text x="432" y="20">CONTEXT</text>
-      <text x="644" y="20">MEMORY · APPROVALS</text>
-    </svg>
-  </div>
+  <div class="chip"><div class="kicker" style="position:static">TERMINAL WORKBENCH · FULL TUI · REAL CAPTURE</div></div>
+  <div class="kicker" style="left:44px;top:456px">AGENT SURFACE · AWAKE NOW</div>
+  <div class="maki"><img src="../../captures-final/awake-now.png" alt=""></div>
 </div>
 </body>
 </html>

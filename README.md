@@ -3,7 +3,7 @@
 **A self-hosted agent harness where PostgreSQL owns the work and the model sees a bounded projection of it.**
 
 <p align="center">
-  <img src="docs/assets/readme/hero.png" srcset="docs/assets/readme/hero.png 1x, docs/assets/readme/hero@2x.png 2x" width="100%" alt="Machina hero: the name and the line “PostgreSQL owns the work. The model sees a bounded projection.” beside a real Maki Now capture in a native notch frame, with a thin state line branching from session to turn, context, memory and approvals, and a PostgreSQL store.">
+  <img src="docs/assets/readme/hero.png" srcset="docs/assets/readme/hero.png 1x, docs/assets/readme/hero@2x.png 2x" width="100%" alt="Machina hero: the name and promise over a real full 1600×960 terminal TUI workbench capture, with a real awake Maki agent-surface inset showing Spotify and Google Calendar.">
 </p>
 
 Machina is not a chat window with tools bolted on. It is a durable state machine around a model turn: sessions, context, memory, goals, approvals, usage, and artifacts live in PostgreSQL, and every conversational surface drives the same turn engine. The model is the stateless part of the loop.
@@ -32,10 +32,10 @@ machina doctor
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
 
 <p align="center">
-  <a href="docs/assets/readme/machina-trailer.mp4"><img src="docs/assets/readme/trailer.gif" width="760" alt="Animated Machina trailer loop: the title and a real Maki Now capture reveal in a notch frame."></a>
+  <a href="docs/assets/readme/machina-trailer.mp4"><img src="docs/assets/readme/trailer.gif" width="760" alt="Animated Machina trailer loop: the title, a real terminal workbench, and a Maki notch surface reveal."></a>
 </p>
 
-**Watch the 45-second trailer** — real captures + motion graphics. [MP4](docs/assets/readme/machina-trailer.mp4) · [static poster](docs/assets/readme/trailer-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
+**Watch the 60-second trailer** — real TUI + Maki captures + motion graphics. [MP4](docs/assets/readme/machina-trailer.mp4) · [vertical cut](docs/assets/readme/machina-vertical.mp4) · [static poster](docs/assets/readme/trailer-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
 
 ## Contents
 
@@ -308,7 +308,7 @@ flowchart TB
 ```
 
 <p align="center">
-  <img src="docs/assets/readme/section-workbench.svg" width="100%" alt="Edit, diagnose, review. Editor, LSP, Problems, diffs, status.">
+  <img src="docs/assets/readme/section-workbench.svg" width="100%" alt="The terminal workbench. Editor, LSP, Problems, sessions.">
 </p>
 
 ## A real workbench, not just chat
@@ -352,10 +352,10 @@ flowchart TB
 | Hosting and remote | Loopback gateway, HTTP/SSE, optional TLS edge, paired mobile facade | [`machina/gateway/`](machina/gateway), [`docs/REMOTE_MOBILE.md`](docs/REMOTE_MOBILE.md) | You run the edge; no hosted SLA |
 
 <p>
-  <img src="docs/assets/readme/showcase-harness-1.png" width="100%" alt="Two framed harness captures: the editor and workspace with a terminal pane, and the language-server settings with Problems, definition, and references actions.">
+  <img src="docs/assets/readme/showcase-tui-1.png" width="100%" alt="Framed real terminal TUI captures: the full 1600×960 workbench, the tabs/session strip, and the live status strip.">
 </p>
 
-*Historical browser-UI evidence captures. The workspace is from `internal/docs/verification/20261102-editor-usability.png` (2026-11-02), using a synthetic fixture; it shows the editor, terminal pane, agent turn, and session shell, not a live customer session. The language-server view is from `20261102-lsp-navigation.png` using the same fixture; the Problems action opens the bounded diagnostics list described above.*
+*Real terminal workbench from the local build on 2026-11-30. The full 1600×960 TUI is shown uncropped, with the tabs/session strip and the live status strip. The TUI is the product; there is no browser or desktop app.*
 
 ## OpenSpec and change review
 
@@ -387,24 +387,24 @@ Findings are stored per snapshot. **Fix in Chat** queues a normal steering messa
 CodeRabbit is **research input only**: [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted Machina integration. The built-in review pipeline reproduces the local parts that matter here — diff-scoped review runs, severity findings, handled-finding state, and a handoff back to the conversation — but not CodeRabbit's hosted service, GitHub app, or external review corpus.
 
 <p>
-  <img src="docs/assets/readme/showcase-harness-2.png" width="100%" alt="Two framed harness captures: an archived terminal review card with a diff, and the activity and communications view.">
+  <img src="docs/assets/readme/showcase-tui-2.png" width="100%" alt="Framed real terminal TUI captures: the 29-entry shortcut overlay and an archived terminal review card with a diff.">
 </p>
 
-*The review card is an archived terminal-UI capture of a reviewed file write, cropped from `internal/docs/archive/artifacts/tui-motion.gif`. The request is demo data (`demo-7f2a`) and the card labels its diff as an illustrative preview; it is shown for the review-card layout, not as a live customer session. The activity capture is from `internal/docs/verification/20261103-harness-communications.png` (2026-11-03), using synthetic MCP traffic. It shows an interop exchange and the live “Agent working” state; the full Activity page also lists sessions, agents, shells, and tools.*
+*The same real TUI: the 29-entry shortcut overlay and an archived terminal review card. The review card is demo data (`demo-7f2a`) and labels its diff as an illustrative preview; it is shown for the review-card layout, not as a live customer session. The overlay lists `Alt+←/→`, `Ctrl+P`, `Alt+E`, and the rest of the live key map.*
 
 <p align="center">
-  <img src="docs/assets/readme/section-notch.svg" width="100%" alt="A native surface, not a browser tab. One engine behind a native macOS surface.">
+  <img src="docs/assets/readme/section-notch.svg" width="100%" alt="The agent surface. Same engine. Native notch.">
 </p>
 
 ## What it feels like
 
-Maki is the resident surface: a native macOS notch client over the same engine. The screenshots below are real captures from the local Machina notch app.
+Maki is the agent surface: a native macOS notch client over the same engine. The screenshots below are real captures from the local Machina notch app.
 
 <p>
-  <img src="docs/assets/readme/showcase-maki-1.png" width="100%" alt="Four framed real Maki captures: the collapsed notch bar, the at-rest glance widget, the Now page with the For you card, and a Talk conversation.">
+  <img src="docs/assets/readme/showcase-maki-1.png" width="100%" alt="Four framed real Maki captures: the awake collapsed notch bar, the live widgets with album art and Google Calendar, the awake Now page, and a Talk conversation.">
 </p>
 
-*Compact, glance, Now, and Talk. The collapsed shell is a thin top-attached bar; glance is the at-rest widget; Now carries the For you card and the newest discovery; Talk is the same conversation as the terminal. Real captures from the installed final notch build.*
+*Compact, live widgets, Now, and Talk. The compact shell is a thin top-attached bar; the live-widgets detail shows the Spotify cover and the Google Calendar connect card; Now is the awake surface; Talk is the same conversation as the terminal. Real captures from the installed final notch build.*
 
 <p>
   <img src="docs/assets/readme/showcase-maki-2.png" width="100%" alt="Four framed real Maki captures: Work, His world with the self-model, the pending-approvals strip, and a project detail page.">
@@ -412,7 +412,7 @@ Maki is the resident surface: a native macOS notch client over the same engine. 
 
 *Work, His world, approvals, and project detail. The approvals capture was taken with zero pending; it shows where the exact action waits when an external send needs review. His world shows the self-model and separate personal projects; project detail shows the saved artifact for one of Maki’s personal projects.*
 
-> Screenshot provenance: the Maki images are captures from the installed final Machina Notch build on 2026-11-30, stored in `docs/assets/captures-final/`, captured at the panel and framed for this page. The workspace/LSP/activity images are retained browser-UI evidence captures from `internal/docs/verification` (2026-11-02/03), and the review card is an archived terminal capture. The current terminal workbench implements the same layers, but no current live capture of its Changes/Status screens was available in the repository; the captions state where fixtures or demo data were used. See [asset provenance](docs/assets/readme/PROVENANCE.md).
+> Screenshot provenance: the TUI images are captures from the local terminal build on 2026-11-30; the Maki images are captures from the installed final notch build on the same date. Both are stored under `docs/assets/` and framed for this page. The old light browser-UI evidence is not the app and is no longer used. See [asset provenance](docs/assets/readme/PROVENANCE.md).
 
 <p align="center">
   <img src="docs/assets/readme/section-proof.svg" width="100%" alt="Real captures. Real limits. Captures, evidence, and the limits that apply.">

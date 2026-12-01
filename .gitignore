@@ -136,11 +136,6 @@ opencode.json
 notch/.build/
 notch/build/
 
-# Remotion trailer build artifacts
-docs/trailer/node_modules/
-docs/trailer/out/
-docs/trailer/.remotion/
-docs/trailer/.agents/
-
-# Unused capture intermediates (final talk.png is referenced)
-docs/assets/captures-final/talk-*.png
+# HyperFrames trailer build artifacts
+docs/trailer-hf/out/
+docs/trailer-hf/.hyperframes/
