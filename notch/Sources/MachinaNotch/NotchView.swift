@@ -932,23 +932,42 @@ private struct MakiGlanceView: View {
                 mood: mood,
                 height: 24,
                 level: level,
-                suspended: suspended,
-                lowPower: true
+                suspended: suspended
             )
             .padding(.vertical, 3)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if copy.later != "Close" {
                     Button(copy.later) {
                         close()
                     }
-                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .buttonStyle(MakiButtonStyle(kind: .flat, compact: true))
                 }
-                Spacer(minLength: 8)
+                if case .project(let id) = copy.target,
+                   let project = model.glanceProject, project.id == id {
+                    Button("Clear") {
+                        model.clearGlanceProject(project)
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .secondary, compact: true))
+                    Button("Delete project") {
+                        model.hideGlance()
+                        actions.controller.expand(activate: true)
+                        model.askConfirmation(
+                            title: "Delete \(project.title)?",
+                            message: "This removes the personal project from Maki. It cannot be undone.",
+                            confirmLabel: "Delete project"
+                        ) {
+                            model.deletePersonalProject(project)
+                        }
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .danger, compact: true))
+                    .disabled(!model.canUpdatePersonalProject)
+                }
+                Spacer(minLength: 6)
                 Button(copy.primary) {
                     perform(copy.target)
                 }
-                .buttonStyle(MakiButtonStyle(kind: .primary))
+                .buttonStyle(MakiButtonStyle(kind: .primary, compact: true))
             }
         }
         .padding(.horizontal, 17)
@@ -1057,7 +1076,7 @@ private struct MakiGlanceView: View {
                 nil
             )
         default:
-            if let project = model.status?.life?.projects.first {
+            if let project = model.glanceProject {
                 return (
                     "On my own time",
                     project.title,
@@ -1065,6 +1084,20 @@ private struct MakiGlanceView: View {
                     "See what I made",
                     "Close",
                     .project(project.id),
+                    nil
+                )
+            }
+            // A cleared project stays quiet until Maki actually updates it.
+            // With nothing left to show, rest instead of surfacing another
+            // personal card the operator already dismissed.
+            if !(model.status?.life?.projects ?? []).isEmpty {
+                return (
+                    "Ready",
+                    "Nothing needs you.",
+                    "I’ll keep watch and surface what matters.",
+                    "Talk",
+                    "Close",
+                    .page(.chat),
                     nil
                 )
             }

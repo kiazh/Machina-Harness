@@ -828,19 +828,12 @@ struct MakiWaveform: View {
     var level: Double = 0
     var calm = false
     var suspended = false
-    var lowPower = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
-    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage("maki.reduceMotion") private var reducePreference = false
 
     private var reduced: Bool {
         calm || systemReduce || reducePreference || MakiMotionBudget.thermallyLimited
-            || controlActiveState == .inactive
-    }
-
-    private var animateInLowPower: Bool {
-        mood == .listening
     }
 
     private var frameRate: Double {
@@ -851,19 +844,13 @@ struct MakiWaveform: View {
     }
 
     var body: some View {
-        Group {
-            if lowPower && !animateInLowPower {
-                Canvas { context, size in draw(context: context, size: size, time: 0) }
-            } else {
-                TimelineView(.animation(minimumInterval: 1 / frameRate, paused: reduced)) { timeline in
-                    Canvas { context, size in
-                        draw(
-                            context: context,
-                            size: size,
-                            time: reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                        )
-                    }
-                }
+        TimelineView(.animation(minimumInterval: 1 / frameRate, paused: reduced)) { timeline in
+            Canvas { context, size in
+                draw(
+                    context: context,
+                    size: size,
+                    time: reduced ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                )
             }
         }
         .frame(height: height)
@@ -1593,20 +1580,24 @@ struct MakiPressButtonStyle: ButtonStyle {
 struct MakiButtonStyle: ButtonStyle {
     enum Kind { case secondary, primary, danger, flat }
     var kind: Kind = .secondary
+    var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
         MakiHover { hovering in
             configuration.label
-                .font(.system(size: 13, weight: kind == .primary ? .semibold : .regular))
+                .font(.system(
+                    size: compact ? 11 : 13,
+                    weight: kind == .primary ? .semibold : .regular
+                ))
                 .foregroundStyle(foreground)
-                .padding(.horizontal, kind == .flat ? 0 : 12)
-                .padding(.vertical, kind == .flat ? 0 : 8)
+                .padding(.horizontal, kind == .flat ? 0 : (compact ? 8 : 12))
+                .padding(.vertical, kind == .flat ? 0 : (compact ? 4 : 8))
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: compact ? 7 : 9, style: .continuous)
                         .fill(background(configuration.isPressed, hovering: hovering))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: compact ? 7 : 9, style: .continuous)
                         .stroke(hovering ? border.opacity(1) : border, lineWidth: kind == .flat ? 0 : 1)
                 )
                 .shadow(

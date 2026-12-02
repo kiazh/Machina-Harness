@@ -149,12 +149,17 @@ final class NotchModel: ObservableObject {
     private var hasLoadedApprovals = false
     private var restoredConversationFor: String?
     private static let isoFormatter = ISO8601DateFormatter()
+    private static let clearedPersonalProjectsKey = "maki.clearedPersonalProjects"
+    private var clearedPersonalProjectTokens: Set<String>
 
     init(gateway: GatewayClient = GatewayClient(), outboxDirectory: URL? = nil) {
         self.gateway = gateway
         let installed = gateway.baseURL == GatewayClient.installedURL
             ? ResidentOutbox.installedDirectory(setupHome: GatewayClient.setupPath("MachinaHome")) : nil
         self.outbox = ResidentOutbox(directory: outboxDirectory ?? installed)
+        self.clearedPersonalProjectTokens = Set(
+            UserDefaults.standard.stringArray(forKey: Self.clearedPersonalProjectsKey) ?? []
+        )
         queuedMessages = outbox.load().map { QueuedMessage(entry: $0, durable: true, onReply: nil) }
     }
 
@@ -1054,6 +1059,25 @@ final class NotchModel: ObservableObject {
                 recordActivity(.system, "Couldn’t update the personal project")
             }
         }
+    }
+
+    var glanceProject: ResidentLife.Project? {
+        (status?.life?.projects ?? []).first {
+            !clearedPersonalProjectTokens.contains(Self.glanceToken(for: $0))
+        }
+    }
+
+    func clearGlanceProject(_ project: ResidentLife.Project) {
+        clearedPersonalProjectTokens.insert(Self.glanceToken(for: project))
+        UserDefaults.standard.set(
+            Array(clearedPersonalProjectTokens),
+            forKey: Self.clearedPersonalProjectsKey
+        )
+        hideGlance()
+    }
+
+    private static func glanceToken(for project: ResidentLife.Project) -> String {
+        "\(project.id)|\(project.revision ?? project.updated_at ?? "")"
     }
 
     func deletePersonalProject(_ project: ResidentLife.Project) {
