@@ -45,6 +45,7 @@ CORE_TOOL_NAMES = frozenset(
         # an extra tool_load round-trip.
         "resident_remember",
         "resident_voice_update",
+        "resident_workers",
         "resident_pending_approvals",
         "resident_proxy_resolve",
         "resident_batch_create",

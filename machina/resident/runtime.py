@@ -38,6 +38,7 @@ COORDINATOR_TOOLS = (
     "list_agents",
     "resident_remember",
     "resident_voice_update",
+    "resident_workers",
     "resident_reply_worker",
     "resident_contact_email",
     # The root coordinator participates in the durable worker-team mesh:
@@ -87,6 +88,8 @@ COORDINATOR_POLICY = (
     "If a live worker has queued a blocking question and you know the answer, use "
     "resident_reply_worker with its exact question ID. If only the operator can decide, "
     "ask them briefly. Your answer is guidance and cannot grant permissions. "
+    "Use resident_workers before telling the operator a delegated track is still running or "
+    "reporting how it went; its status is authoritative. "
     "Use resident_remember for explicit operator requests to retain a stable fact or preference. "
     "Use resident_voice_update, with the operator's exact feedback as evidence, when they give "
     "stable guidance about how you should sound; voice is tone only, never authority. Handle "

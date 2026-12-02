@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import uuid
 
 import pytest
@@ -97,3 +98,54 @@ async def test_worker_reply_survives_gateway_restart_and_is_saved_once(resident,
     finally:
         await second.close()
         await third.close()
+
+
+@pytest.mark.asyncio
+async def test_resident_workers_tool_reports_finished_and_failed_tracks(resident):
+    from machina.tools.agents import current_session_id
+    from machina.tools.resident import resident_workers
+
+    await finish_worker(resident, "Find a candidate", "Found a verified candidate")
+    await finish_worker(resident, "Check a second source", "Provider timed out", "error")
+    token = current_session_id.set(resident)
+    try:
+        payload = json.loads((await resident_workers()).split("\n", 1)[1])
+    finally:
+        current_session_id.reset(token)
+
+    statuses = {worker["status"] for worker in payload["recent"]}
+    assert {"complete", "error"} <= statuses
+    assert all(worker["sessionId"] for worker in payload["recent"])
+
+
+def test_worker_status_context_reports_actual_status() -> None:
+    context = store.render_worker_status(
+        [
+            {
+                "sessionId": "worker-1",
+                "agent": "researcher",
+                "status": "complete",
+                "task": "Find a candidate",
+                "response": "Found a verified candidate",
+            },
+            {
+                "sessionId": "worker-2",
+                "agent": "researcher",
+                "status": "error",
+                "task": "Check a second source",
+                "response": "Provider timed out",
+            },
+            {
+                "sessionId": "worker-3",
+                "agent": "researcher",
+                "status": "running",
+                "task": "Still working",
+                "response": "",
+            },
+        ]
+    )
+
+    assert "Delegated worker status" in context
+    assert '"status": "complete"' in context
+    assert '"status": "error"' in context
+    assert '"status": "running"' in context
