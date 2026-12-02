@@ -321,7 +321,7 @@ struct MakiConnectionsView: View {
     }
 
     private func grid(_ servers: [McpServer]) -> some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
             ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
                 serverRow(server, index: index)
             }
@@ -390,7 +390,7 @@ struct MakiConnectionsView: View {
                 .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
         .disabled(model.mcpBusy)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
@@ -416,8 +416,8 @@ struct MakiConnectionsView: View {
                 .buttonStyle(MakiButtonStyle(kind: .flat))
                 .disabled(model.mcpBusy)
         }
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
