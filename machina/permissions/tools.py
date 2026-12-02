@@ -35,9 +35,9 @@ def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
 
         return submit_spec(args)
     if name == "computer":
-        from machina.tools.computer import action_spec
+        from machina.tools.computer import action_spec as computer_action_spec
 
-        return action_spec(args, session_id=session_id)
+        return computer_action_spec(args, session_id=session_id)
     if name == "opencli":
         # Validation is shared with execution: unknown sites/commands, flags,
         # session names and URLs fail before authorization. Read-only calls
