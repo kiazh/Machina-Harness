@@ -420,6 +420,7 @@ struct NotchView: View {
                         .opacity(pageOpacity)
                     }
                     .scrollIndicators(.hidden)
+                    .defaultScrollAnchor(page == .chat ? .bottom : .top)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(name: "maki-viewport")
                     .onPreferenceChange(MakiChatBottomOffsetKey.self) { bottom in

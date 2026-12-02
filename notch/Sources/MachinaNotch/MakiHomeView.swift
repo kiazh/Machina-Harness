@@ -808,7 +808,7 @@ struct MakiChatView: View {
                     } else {
                         HStack(alignment: .top, spacing: 9) {
                             MakiAvatar(mood: .idle, size: 24, calm: true)
-                            Text(line.text)
+                            chatText(line.text)
                                 .font(.system(size: 14))
                                 .foregroundStyle(Color(hex: 0xE0E0E0))
                                 .lineSpacing(3)
@@ -1376,4 +1376,16 @@ struct MakiCalendarWidget: View {
 @MainActor
 private final class MakiCalendarStore: ObservableObject {
     let store = EKEventStore()
+}
+
+
+/// Render Maki's Markdown in the chat without treating operator text as markup.
+private func chatText(_ text: String) -> Text {
+    if let attributed = try? AttributedString(
+        markdown: text,
+        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    ) {
+        return Text(attributed)
+    }
+    return Text(verbatim: text)
 }
