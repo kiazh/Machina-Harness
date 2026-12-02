@@ -322,6 +322,25 @@ async def set_project_status(project_id: str, status: str) -> bool:
         return True
 
 
+async def delete_project(project_id: str) -> bool:
+    """Delete one personal project and detach its run history.
+
+    The run rows keep their evidence via ``ON DELETE SET NULL``; only the
+    project record and its scheduling slot are removed.
+    """
+    identifier = uuid.UUID(project_id)
+    async with db.acquire() as conn, conn.transaction():
+        await conn.fetchval(
+            "SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE
+        )
+        deleted = await conn.fetchval(
+            "DELETE FROM resident_life_projects WHERE profile_key=$1 AND id=$2 RETURNING id",
+            PROFILE,
+            identifier,
+        )
+        return deleted is not None
+
+
 def _availability(settings: Any) -> tuple[bool, str]:
     authorized = settings["session_id"] is not None and _grant_ok(settings, settings["session_id"])
     if settings["paused"]:
@@ -771,6 +790,8 @@ def _messages(
     start_rule = (
         'To start, return {"action":"start","title":"…","interest":"…","text":"…"}. '
         "Title and interest are short labels, each on one line, at most 80 characters. "
+        "Use plain, literal, human names: say what the project is ('Calculator', "
+        "'Design notes'), never a mood, metaphor, or abstract concept. "
         if can_start
         else "All active project slots are occupied. Continue, finish, abandon, or rest. "
     )

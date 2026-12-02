@@ -54,11 +54,10 @@ RESIDENT_BROWSER_FALLBACK = (
     + " If no MCP connector exists, a public page is still yours to use; do not stop. "
     "Start with terminal/curl (plus jq, pdftotext, yt-dlp, or a bounded headless "
     "browser) or web_extract for static pages, APIs, JSON/XML, PDFs, and pagination. "
-    "Escalate to web_browse for one public JavaScript-rendered page, opencli browser "
-    "open/state/get/extract when OpenCLI and its Browser Bridge are available, or "
-    "resident_desktop_run with the requested browser, a navigate step to the exact "
-    "public http(s) URL, and a final read step only when the static result is an app "
-    "shell or the task needs clicks/typing or a visible window. For a comparison, "
+    "Escalate to web_browse for one public JavaScript-rendered page, or use computer "
+    "with the browser/open_url actions when OpenCLI and its Browser Bridge are available. "
+    "Use computer's desktop/press_control fallback only when the static result is an app "
+    "shell or the task needs physical input or a visible window. For a comparison, "
     "start with one public search-results page that lists several candidates, then "
     "open only the specific pages needed to confirm a total and cancellation policy; "
     "use web_search to find exact URLs instead of guessing slugs. Never sign in, "
@@ -771,8 +770,7 @@ class Orchestrator:
             desktop_worker = resident_route is not None and any(name in task for name in TOOL_NAMES)
             if desktop_worker:
                 desktop_tools = (
-                    "resident_desktop_run",
-                    "resident_desktop_press",
+                    "computer",
                     "tool_load",
                     "ask_parent",
                     "ask_user",

@@ -50,7 +50,7 @@ def _available_catalog() -> str:
 )
 def tool_load(tools: list[str]) -> str:
     """Load schemas by name; execution permissions are still enforced later."""
-    available = set(registry._tools)
+    available = set(registry.visible_tools)
     requested = list(dict.fromkeys(tools))
     visible = currently_visible_tool_names(available)
     already = [name for name in requested if name in visible]

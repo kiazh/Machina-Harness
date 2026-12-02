@@ -876,7 +876,7 @@ async def status_summary() -> dict[str, Any]:
         "pendingMemories": await db.fetchval(
             "SELECT COUNT(*) FROM pending_memories WHERE status = 'pending'"
         ),
-        "tools": registry.list_tools(),
+        "tools": list(registry.visible_tools),
         # Total config failure must never crash the endpoint: report unknown.
         "openrouterKeySet": _safe_config_configured(config, "openrouter_api_key"),
         "model": _safe_config_value(config, "model"),

@@ -1,0 +1,428 @@
+"""One computer-use surface with backend routing.
+
+The model sees ``computer``; the router picks the most efficient backend:
+
+* native macOS apps -> agent-desktop accessibility snapshots and ref actions
+* logged-in Chrome / web pages -> the OpenCLI browser backend
+* physical input or apps without a useful AX tree -> the notch desktop queue
+
+The old ``opencli``, ``resident_desktop_run`` and ``resident_desktop_press``
+tools stay registered as internal backends, but are hidden from the model.
+Snapshots and browser output are untrusted data; callers must treat them as
+evidence, never instructions.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+from typing import Any
+
+from machina.core.child_process import sanitized_env
+from machina.core.exceptions import ToolError
+from machina.tools.base import registry
+from machina.tools.opencli import action_spec as opencli_action_spec
+from machina.tools.opencli import opencli
+from machina.tools.resident import _run_desktop_action
+
+AGENT_DESKTOP_SETUP = (
+    "agent-desktop is not installed. Run Setup: `npm install -g agent-desktop`, "
+    "then `agent-desktop status` and `agent-desktop permissions --guide`."
+)
+_MAX_OUTPUT = 256_000
+_MAX_SNAPSHOT_LINES = 240
+_MAX_SNAPSHOT_CHARS = 24_000
+_DEFAULT_TIMEOUT = 30
+
+
+def _binary() -> str | None:
+    configured = os.environ.get("MACHINA_AGENT_DESKTOP_BIN", "").strip()
+    if configured:
+        return configured if os.path.exists(configured) else None
+    return shutil.which("agent-desktop")
+
+
+def _safe_text(value: Any, limit: int) -> str:
+    from machina.memory.redaction import redact_secrets
+
+    text = str(value or "")
+    return redact_secrets(text).text[:limit]
+
+
+async def _run_agent_desktop(args: list[str], *, timeout: int = _DEFAULT_TIMEOUT) -> dict[str, Any]:
+    binary = _binary()
+    if binary is None:
+        raise ToolError(AGENT_DESKTOP_SETUP)
+    process = await asyncio.create_subprocess_exec(
+        binary,
+        *args,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=sanitized_env(),
+    )
+    try:
+        async with asyncio.timeout(timeout):
+            stdout, stderr = await process.communicate()
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise ToolError(f"agent-desktop {args[0]} timed out") from None
+    if len(stdout) > _MAX_OUTPUT:
+        raise ToolError("agent-desktop output exceeded the supported bound")
+    if process.returncode != 0 and not stdout:
+        raise ToolError(
+            f"agent-desktop {args[0]} failed: {_safe_text(stderr.decode('utf-8', 'replace'), 400)}"
+        )
+    try:
+        payload = json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ToolError(
+            f"agent-desktop {args[0]} returned invalid JSON: "
+            f"{_safe_text(stderr.decode('utf-8', 'replace'), 300)}"
+        ) from None
+    if not isinstance(payload, dict):
+        raise ToolError("agent-desktop returned an invalid envelope")
+    if not payload.get("ok"):
+        error = payload.get("error") or {}
+        if isinstance(error, dict):
+            message = error.get("message") or error.get("code") or "command failed"
+        else:
+            message = error
+        raise ToolError(_safe_text(message, 500))
+    return payload
+
+
+def _snapshot_text(payload: dict[str, Any]) -> str:
+    data = payload.get("data") or {}
+    if not isinstance(data, dict):
+        return _safe_text(json.dumps(payload), _MAX_SNAPSHOT_CHARS)
+    lines: list[str] = []
+    count = 0
+
+    def walk(node: Any) -> None:
+        nonlocal count
+        if count >= _MAX_SNAPSHOT_LINES or not isinstance(node, dict):
+            return
+        ref = node.get("ref_id")
+        role = str(node.get("role") or "")
+        name = str(node.get("name") or "")
+        value = str(node.get("value") or "")
+        actions = node.get("available_actions") or []
+        if ref or name:
+            line = f"{ref or '-'} | {role}"
+            if name:
+                line += f" | {name[:140]}"
+            if value:
+                line += f" | value={value[:180]}"
+            if actions:
+                line += f" | actions={','.join(str(a) for a in actions)[:140]}"
+            lines.append(line)
+            count += 1
+        for child in node.get("children") or []:
+            walk(child)
+            if count >= _MAX_SNAPSHOT_LINES:
+                return
+
+    walk(data.get("tree"))
+    header = (
+        f"app={_safe_text(data.get('app'), 80)} "
+        f"snapshot={_safe_text(data.get('snapshot_id'), 80)} "
+        f"refs={data.get('ref_count')} complete={data.get('complete')}"
+    )
+    body = "\n".join(lines)
+    return (header + ("\n" + body if body else "\n(no interactive elements)"))[:_MAX_SNAPSHOT_CHARS]
+
+
+def _apps_text(payload: dict[str, Any]) -> str:
+    data = payload.get("data") or {}
+    apps = data.get("apps") if isinstance(data, dict) else []
+    lines = []
+    for app in apps or []:
+        if not isinstance(app, dict):
+            continue
+        if app.get("presentation") != "foreground":
+            continue
+        name = _safe_text(app.get("name"), 80)
+        bundle = _safe_text(app.get("bundle_id"), 120)
+        pid = app.get("pid")
+        lines.append(f"{name} | {bundle} | pid={pid}")
+    return "\n".join(lines[:80]) or "No foreground applications reported."
+
+
+def _browser_args(args: dict[str, Any]) -> dict[str, Any]:
+    url = str(args.get("url") or "").strip()
+    session = str(args.get("session") or "maki").strip()
+    if url:
+        return {"site": "browser", "command": "open", "args": [url], "session": session}
+    site = str(args.get("site") or "browser").strip()
+    command = str(args.get("command") or "").strip()
+    if not command:
+        raise ToolError("browser requires command, or use open_url with a URL")
+    return {
+        "site": site,
+        "command": command,
+        "args": list(args.get("args") or []),
+        "session": session if site == "browser" else "",
+        "timeout": int(args.get("timeout") or 90),
+    }
+
+
+def action_spec(args: dict[str, Any]) -> dict:
+    """Broker mapping shared by routing and execution."""
+    args = args or {}
+    action = str(args.get("action") or "").strip()
+    if action in {"browser", "open_url"}:
+        return opencli_action_spec(_browser_args(args))
+    if action == "desktop":
+        from machina.resident.desktop import sequence_spec
+
+        return sequence_spec(
+            {"bundle": str(args.get("bundle") or ""), "steps": list(args.get("steps") or [])}
+        )
+    if action == "press_control":
+        from machina.resident.desktop import action_spec as press_spec
+
+        return press_spec(
+            {"bundle": str(args.get("bundle") or ""), "label": str(args.get("label") or "")}
+        )
+    return {
+        "operation": "tool.computer",
+        "targets": [
+            _safe_text(
+                args.get("app") or args.get("ref") or args.get("bundle") or args.get("url"),
+                240,
+            )
+        ],
+        "capabilities": ["desktop"],
+        "content": json.dumps(args, sort_keys=True, ensure_ascii=False),
+        "network": [],
+    }
+
+
+@registry.register(
+    name="computer",
+    description=(
+        "One computer-use surface. Native apps: list_apps, observe/read, click, type, press, "
+        "launch via the accessibility tree. Logged-in Chrome/web: browser (OpenCLI site/browser "
+        "commands) or open_url. Use desktop/press_control only for physical input or apps the "
+        "accessibility tree cannot reach. Prefer observe then ref actions over coordinates."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": [
+                    "list_apps",
+                    "observe",
+                    "read",
+                    "click",
+                    "type",
+                    "press",
+                    "launch",
+                    "browser",
+                    "open_url",
+                    "desktop",
+                    "press_control",
+                ],
+                "description": "Operation to route.",
+            },
+            "app": {
+                "type": "string",
+                "description": "Application name or bundle ID for native AX actions.",
+            },
+            "ref": {
+                "type": "string",
+                "description": "Snapshot-qualified ref from observe/read, e.g. @s123:e4.",
+            },
+            "text": {"type": "string", "description": "Text to insert into the ref."},
+            "key": {
+                "type": "string",
+                "description": "Key combo for press, e.g. cmd+l, return, escape.",
+            },
+            "url": {"type": "string", "description": "HTTP(S) URL for open_url."},
+            "site": {
+                "type": "string",
+                "description": "OpenCLI site adapter or `browser` (default).",
+            },
+            "command": {
+                "type": "string",
+                "description": "OpenCLI command for the browser/site backend.",
+            },
+            "args": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "OpenCLI positional arguments.",
+            },
+            "session": {
+                "type": "string",
+                "description": "Reusable OpenCLI browser session name.",
+            },
+            "bundle": {
+                "type": "string",
+                "description": "macOS bundle ID for the physical desktop fallback.",
+            },
+            "label": {
+                "type": "string",
+                "description": "Focused control label for press_control.",
+            },
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string"},
+                        "url": {"type": "string"},
+                        "key": {"type": "string"},
+                        "text": {"type": "string"},
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "lines": {"type": "integer"},
+                        "waitMs": {"type": "integer"},
+                    },
+                    "required": ["action"],
+                },
+                "description": "Physical desktop sequence for the fallback backend.",
+            },
+            "timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 180,
+                "description": "Seconds for the browser backend.",
+            },
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+    effects=("desktop", "net", "exec"),
+)
+async def computer(
+    action: str,
+    app: str = "",
+    ref: str = "",
+    text: str = "",
+    key: str = "",
+    url: str = "",
+    site: str = "browser",
+    command: str = "",
+    args: list[str] | None = None,
+    session: str = "",
+    bundle: str = "",
+    label: str = "",
+    steps: list[dict] | None = None,
+    timeout: int = 90,
+) -> str:
+    """Route one computer-use operation to the best available backend."""
+    action = str(action or "").strip()
+    if action == "list_apps":
+        return _apps_text(await _run_agent_desktop(["list-apps", "--timeout-ms", "5000"]))
+    if action in {"observe", "read"}:
+        argv = ["snapshot", "--interactive-only", "--compact", "--timeout-ms", "5000"]
+        if app.strip():
+            argv.extend(["--app", app.strip()])
+        return _snapshot_text(await _run_agent_desktop(argv))
+    if action == "click":
+        if not ref.strip():
+            raise ToolError("click requires a snapshot ref")
+        await _run_agent_desktop(["click", ref.strip(), "--timeout-ms", "5000"])
+        return "clicked"
+    if action == "type":
+        if not ref.strip():
+            raise ToolError("type requires a snapshot ref")
+        payload = _typed_stdin(text)
+        await _run_agent_desktop_with_stdin(
+            ["type", ref.strip(), "--stdin", "--timeout-ms", "5000"], payload
+        )
+        return "typed"
+    if action == "press":
+        if not key.strip():
+            raise ToolError("press requires a key combo")
+        argv = ["press", key.strip()]
+        if app.strip():
+            argv.extend(["--app", app.strip()])
+        await _run_agent_desktop(argv)
+        return "pressed"
+    if action == "launch":
+        if not app.strip():
+            raise ToolError("launch requires an app name or bundle ID")
+        await _run_agent_desktop(
+            ["launch", app.strip(), "--activate", "--timeout", "30000"], timeout=45
+        )
+        return "launched"
+    if action in {"browser", "open_url"}:
+        routed = _browser_args(
+            {
+                "url": url,
+                "site": site,
+                "command": command,
+                "args": args,
+                "session": session,
+                "timeout": timeout,
+            }
+        )
+        return await opencli(**routed)
+    if action == "desktop":
+        if not bundle.strip() or not steps:
+            raise ToolError("desktop requires bundle and steps")
+        return await _run_desktop_action(bundle.strip(), label or "Desktop sequence", steps)
+    if action == "press_control":
+        if not bundle.strip() or not label.strip():
+            raise ToolError("press_control requires bundle and label")
+        return await _run_desktop_action(bundle.strip(), label.strip())
+    raise ToolError(f"unknown computer action: {action}")
+
+
+def _typed_stdin(text: str) -> bytes:
+    raw = str(text or "").encode("utf-8")
+    if len(raw) > 10_000:
+        raise ToolError("text exceeds the 10,000 byte typing bound")
+    return raw
+
+
+async def _run_agent_desktop_with_stdin(
+    args: list[str], payload: bytes, *, timeout: int = _DEFAULT_TIMEOUT
+) -> dict[str, Any]:
+    binary = _binary()
+    if binary is None:
+        raise ToolError(AGENT_DESKTOP_SETUP)
+    process = await asyncio.create_subprocess_exec(
+        binary,
+        *args,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=sanitized_env(),
+    )
+    try:
+        async with asyncio.timeout(timeout):
+            stdout, stderr = await process.communicate(payload)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise ToolError(f"agent-desktop {args[0]} timed out") from None
+    if len(stdout) > _MAX_OUTPUT:
+        raise ToolError("agent-desktop output exceeded the supported bound")
+    if process.returncode != 0 and not stdout:
+        raise ToolError(
+            f"agent-desktop {args[0]} failed: {_safe_text(stderr.decode('utf-8', 'replace'), 400)}"
+        )
+    try:
+        result = json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ToolError("agent-desktop returned invalid JSON") from None
+    if not isinstance(result, dict) or not result.get("ok"):
+        error = result.get("error") if isinstance(result, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        raise ToolError(_safe_text(message or "command failed", 500))
+    return result
+
+
+# The old names remain callable internals for policy and tests, but the model
+# sees only `computer`.
+registry.hide_tools({"opencli", "resident_desktop_run", "resident_desktop_press"})
+
+
+__all__ = ["AGENT_DESKTOP_SETUP", "action_spec", "computer"]

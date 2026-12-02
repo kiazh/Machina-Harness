@@ -97,7 +97,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
             "page, or use mcp_list and mcp_describe to find a connected, "
             "host-authorized trusted-read browser tool such as Firecrawl, then mcp_call with "
             "its documented arguments. If neither can reach it, report the source as "
-            "incomplete and say that a general harness worker with opencli, desktop browser "
+            "incomplete and say that a general harness worker with computer, desktop browser "
             "control, or terminal HTTP can. Never sign in, enter credentials, or bypass a "
             "CAPTCHA or access control. " + RESEARCH_STANDARD
         ),

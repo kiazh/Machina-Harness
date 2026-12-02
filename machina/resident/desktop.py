@@ -12,7 +12,7 @@ from machina.core.exceptions import ToolError
 
 OPERATION = "tool.resident_desktop_press"
 SEQUENCE_OPERATION = "tool.resident_desktop_run"
-TOOL_NAMES = ("resident_desktop_run", "resident_desktop_press")
+TOOL_NAMES = ("computer", "resident_desktop_run", "resident_desktop_press")
 KEYS = frozenset(
     {
         "cmd+l",

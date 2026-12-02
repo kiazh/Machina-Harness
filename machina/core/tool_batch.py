@@ -73,7 +73,7 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     # OpenCLI owns its per-call timeout (1..180s); leave a little room for
     # process startup/teardown so the broker's longer browser operation is
     # not cancelled by the generic 30s tool wrapper first.
-    "opencli": 185.0,
+    "computer": 185.0,
     "search_files": 120.0,
     "delegate_status": 320.0,
     "peer_message": 85.0,

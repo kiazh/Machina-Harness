@@ -23,8 +23,7 @@ def test_static_fetch_notice_names_every_local_browser_path() -> None:
     notice = static_fetch_notice("Loading rates from 529")
 
     assert "web_browse" in notice
-    assert "opencli" in notice
-    assert "resident_desktop_run" in notice
+    assert "computer" in notice
     assert "terminal" in notice
     assert "MCP connectors are optional" in notice
     assert "CAPTCHA" in notice
@@ -40,8 +39,7 @@ def test_browser_verify_public_url_points_at_working_fallbacks() -> None:
     message = str(caught.value)
     assert "loopback-only" in message
     assert "web_browse" in message
-    assert "opencli" in message
-    assert "resident_desktop_run" in message
+    assert "computer" in message
     assert "terminal" in message
     assert "MCP is optional" in message
 
@@ -50,8 +48,7 @@ def test_resident_worker_fallback_is_actionable_and_fail_closed() -> None:
     text = RESIDENT_BROWSER_FALLBACK
 
     assert "web_browse" in text
-    assert "opencli browser open/state/get/extract" in text
-    assert "resident_desktop_run" in text
+    assert "computer" in text
     assert "terminal" in text
     assert "no MCP connector exists" in text
     assert "search-results page" in text

@@ -133,7 +133,7 @@ async def _extract(
     except ImportError:
         raise ToolError(
             "Playwright is unavailable. Run Machina Setup with the browser component, "
-            "or use web_extract/opencli/desktop."
+            "or use web_extract/computer."
         ) from None
 
     started = time.monotonic()

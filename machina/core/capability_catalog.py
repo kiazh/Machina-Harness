@@ -83,7 +83,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_verify",
         "web_form_inspect",
         "web_form_submit",
-        "opencli",
+        "computer",
     ),
     "docs and RAG": ("index_document", "search_documents"),
     "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda"),
@@ -111,8 +111,6 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "resident_remember",
         "resident_reply_worker",
         "resident_contact_email",
-        "resident_desktop_press",
-        "resident_desktop_run",
         "resident_pending_approvals",
         "resident_project_inspect",
         "resident_project_direct",
@@ -185,7 +183,7 @@ def _registry_tools() -> dict[str, Any]:
         import machina.tools  # noqa: F401 - registers every built-in tool
         from machina.tools.base import registry
 
-        return dict(registry._tools)
+        return dict(registry.visible_tools)
     except Exception:
         return {}
 

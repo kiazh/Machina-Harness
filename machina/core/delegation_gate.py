@@ -115,7 +115,7 @@ _WEB_CONTEXT = re.compile(
 # contract would otherwise tell a simple "open Chrome and read the page" worker
 # to use curl/web_search and keep collecting sources.
 _ACTION_TASK = re.compile(
-    r"\b(resident_desktop_run|resident_desktop_press|opencli|launch\s+chrome|"
+    r"\b(computer|resident_desktop_run|resident_desktop_press|opencli|launch\s+chrome|"
     r"open\s+chrome|click|type|keypress|key\s*combo|press)\b"
 )
 _ASSIGNMENT = re.compile(r"## Assignment\s*\n(.*?)(?=\n## |\Z)", re.DOTALL)

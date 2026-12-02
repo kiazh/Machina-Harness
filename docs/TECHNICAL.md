@@ -222,6 +222,8 @@ Inspect current schemas with `machina status`, `tool_load`, or `harness_catalog`
 
 `machina mode` sets the persistent default for new sessions. `--revoke` revokes grants and returns to `ask`. Grants are explicit rows with operation/session/target patterns, expiry, and optional action limits. The resident cannot create or extend its own grants; delegated workers inherit only narrow authority from a qualifying parent. See [`permissions/`](../machina/permissions) and [`policy.py`](../machina/permissions/policy.py).
 
+Computer use is one model-facing `computer` tool. It routes native apps to agent-desktop accessibility snapshots/refs, browser tasks to the OpenCLI backend, and physical input/apps without an AX tree to the notch desktop queue. `opencli` and `resident_desktop_*` remain internal backends for policy, tests, and direct execution but are hidden from the model.
+
 Desktop control follows the session grant. `desktop_confirmation` is `auto` (default: a live full grant opens apps, navigates, clicks, and types without a card), `always` (review every desktop sequence), or `never` (no desktop cards, even outside full). Irreversible external sends always confirm regardless. `agent_thinking` (default `false`) skips hidden reasoning tokens on routine agent steps; set it to `true` for tasks that need deeper planning. Both are ordinary config keys (`machina config set ...` or `~/.machina/config.yaml`).
 
 ### Digest-bound approvals

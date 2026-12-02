@@ -17,13 +17,13 @@ from machina.tools.base import registry
 
 def test_tool_groups_cover_every_registered_tool() -> None:
     grouped = {name for names in catalog_module.TOOL_GROUPS.values() for name in names}
-    assert grouped == set(registry._tools)
-    assert len(grouped) == len(registry._tools)
+    assert grouped == set(registry.visible_tools)
+    assert len(grouped) == len(registry.visible_tools)
 
 
 def test_catalog_matches_live_registries() -> None:
     payload = catalog_module.catalog("all")
-    assert {row["name"] for row in payload["tools"]} == set(registry._tools)
+    assert {row["name"] for row in payload["tools"]} == set(registry.visible_tools)
     assert payload["providers"] == list(PROVIDERS)
     vocab = payload["vocabularies"]
     assert vocab["modes"] == list(MODES)
@@ -35,7 +35,7 @@ def test_catalog_matches_live_registries() -> None:
 
 def test_capability_index_names_every_tool_and_provider() -> None:
     text = catalog_module.capability_index(offered={"read_file"})
-    for name in registry._tools:
+    for name in registry.visible_tools:
         assert name in text
     for provider in PROVIDERS:
         assert provider in text

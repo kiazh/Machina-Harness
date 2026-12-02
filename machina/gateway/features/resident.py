@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from machina.gateway.errors import INVALID_PARAMS, RpcError
+from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, RpcError
 from machina.gateway.features._common import (
     _bool,
     _int,
@@ -434,6 +434,20 @@ async def resident_profile_setup(gw: Gateway, params: dict[str, Any]) -> dict[st
     if email and not resident_store.valid_contact_email(email):
         raise RpcError(INVALID_PARAMS, "Enter a valid email address")
     return await resident_store.save_operator_profile(name, email or None)
+
+
+async def resident_project_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Delete one personal project from Maki's Tasks surface."""
+    _require_local_transport(gw, "resident.project.delete")
+    gw.require_db()
+    if not isinstance(params, dict) or set(params) - {"token", "id"}:
+        raise RpcError(INVALID_PARAMS, "resident.project.delete requires exactly id")
+    identifier = str(_uuid(params, "id"))
+    from machina.resident import life
+
+    if not await life.delete_project(identifier):
+        raise RpcError(NOT_FOUND, "unknown personal project")
+    return {"deleted": True, "id": identifier, "life": await life.status()}
 
 
 async def resident_profile_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

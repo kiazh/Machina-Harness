@@ -36,7 +36,7 @@ FEATURES = {
     "memory": "remember/recall retrieve durable facts; session_recall searches conversations (not docs); search_documents searches indexed RAG documents. memory_approval_enabled routes new facts to pending queues (/memory pending|approve|reject; `machina memory-pending|memory-approve|memory-reject`); /profile and /profiles manage profiles.",
     "sessions": "Sessions persist conversation, model and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename, /goal, /fork, /delete, /export manage the rest; CLI: `machina sessions`.",
     "context": "Turns select evidence, not replay; /context shows retained context, /compress and `machina compress` summarize older context, `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold.",
-    "web": "web_search finds links; web_research/crawl save public pages to session RAG (crawl honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh read-only browser. opencli drives logged-in Chrome via Browser Bridge; sends/clicks need review. TUI: firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
+    "web": "web_search finds links; web_research/crawl save public pages to session RAG (crawl honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh read-only browser. computer is the one desktop/browser surface: native AX snapshots and ref actions, logged-in Chrome via the OpenCLI backend, and the notch fallback for physical input. TUI: firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
     "skills": "First-party and ECC skills activate by request, trigger or task evidence with bounded context; skill tools read more when offered. /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.",
     "agents": "Delegated subagents inherit parent authority and tools; /agents /agent /delegate. max_delegate_concurrency bounds active workers (default 8, max 64); orchestration_mode single-model or multi-model; worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no new permissions.",
     "jobs": "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs pause, never self-grant.",
@@ -69,7 +69,7 @@ _FEATURE_BRIEFS: dict[str, str] = {
     "memory": "remember/recall/session_recall; /memory and optional approval queue.",
     "sessions": "Persistent sessions; /sessions /resume /new /search /fork.",
     "context": "Budgeted evidence projection; /context /compress.",
-    "web": "web_search/research/crawl with sources; web_browse renders public JS; opencli uses logged-in Chrome.",
+    "web": "web_search/research/crawl with sources; web_browse renders public JS; computer uses native AX or logged-in Chrome depending on the task.",
     "skills": "Catalog-first skills; /skills and skill tools.",
     "agents": "Delegation and specialists; /agents /agent /delegate.",
     "jobs": "Interval, cron, heartbeat and script jobs; /jobs.",
@@ -117,7 +117,7 @@ def compact_capability_context(session: Session, *, tool_names: set[str], growth
         "Mechanisms: sessions, steering, questions, terminal, context, memory, permissions, "
         "routing, orchestration, repair, jobs, skills, rag, workspace, web, artifacts, mcp, "
         "interop, media, observability, accounting.\n"
-        "Tool categories: files/repo, terminal, web/browser (opencli), docs/RAG, memory, skills, "
+        "Tool categories: files/repo, terminal, web/browser (computer), docs/RAG, memory, skills, "
         "agents/harnesses, routing, MCP, workspace. Use the offered function schemas for "
         "exact names.\n"
         "Feature briefs:\n"

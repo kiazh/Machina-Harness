@@ -76,6 +76,7 @@ class ToolRegistry:
         self._loader_lock = threading.RLock()
         self._loading = False
         self._tools_loaded = False
+        self._hidden_tools: set[str] = set()
 
     def _ensure_tools_loaded(self) -> None:
         """Run the lazy built-in loader once (recursion-safe)."""
@@ -149,6 +150,29 @@ class ToolRegistry:
             return func
 
         return decorator
+
+    def hide_tools(self, names: set[str] | frozenset[str] | tuple[str, ...]) -> None:
+        """Keep internal backends callable without offering them to the model.
+
+        A hidden tool stays registered for direct function calls and policy
+        lookup, but ``get_tool_definitions`` (the model wire surface) omits it.
+        """
+        self._ensure_tools_loaded()
+        self._hidden_tools.update(names)
+        self._definitions_cache = None
+
+    def is_hidden(self, name: str) -> bool:
+        return name in self._hidden_tools
+
+    @property
+    def visible_tools(self) -> dict[str, Tool]:
+        """Registered tools that may be offered to the model."""
+        self._ensure_tools_loaded()
+        return {
+            name: tool
+            for name, tool in self._registered_tools.items()
+            if name not in self._hidden_tools
+        }
 
     def declare_effects(self, effects: dict[str, tuple[str, ...] | list[str]]) -> None:
         """Attach broker effect metadata to already-registered tools.
@@ -246,6 +270,7 @@ class ToolRegistry:
                     parameters=self._declared_parameters(t.parameters),
                 )
                 for t in self._registered_tools.values()
+                if t.name not in self._hidden_tools
             ]
         return self._definitions_cache
 

@@ -50,6 +50,9 @@ CORE_TOOL_NAMES = frozenset(
         "resident_batch_claim",
         "resident_batch_finish",
         "resident_batch_status",
+        # One routed computer-use surface. The old opencli/desktop tools stay
+        # callable as internal backends but are hidden from the model.
+        "computer",
     }
 )
 

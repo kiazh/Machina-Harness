@@ -43,6 +43,7 @@ CONFIRM_OPERATIONS = frozenset(
 # `desktop_confirmation` config value.
 DESKTOP_OPERATIONS = frozenset(
     {
+        "tool.computer",
         "tool.resident_desktop_run",
         "tool.resident_desktop_press",
     }
@@ -1086,9 +1087,9 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         return Decision("pending", "confirm the exact external send", req)
     if req.operation in DESKTOP_OPERATIONS and _desktop_review_required(req, grants):
         reason = (
-            "review the exact desktop actions"
-            if req.operation == "tool.resident_desktop_run"
-            else "review this exact desktop control"
+            "review this exact desktop control"
+            if req.operation == "tool.resident_desktop_press"
+            else "review the exact desktop actions"
         )
         return Decision("pending", reason, req)
     # FM3-F7: containment is judged against the REQUEST-BOUND workspace root
