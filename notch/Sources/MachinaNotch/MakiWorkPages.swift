@@ -295,20 +295,52 @@ struct MakiWorkView: View {
             }
 
             MakiDivider()
-            HStack {
-                MakiSectionLabel(
-                    text: "Personal projects",
-                    trailing: "\(personalProjects.count)"
-                )
+            HStack(spacing: 8) {
+                Text("PERSONAL PROJECTS")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.9)
+                    .foregroundStyle(MakiPalette.tertiary)
+                Text("\(personalProjects.count)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(MakiPalette.dim)
+                Spacer(minLength: 8)
                 Button("His world") { actions.go(.world) }
                     .buttonStyle(MakiButtonStyle(kind: .flat))
                     .font(.system(size: 11))
+                if !personalProjects.isEmpty {
+                    Menu {
+                        ForEach(personalProjects.prefix(8)) { project in
+                            Button("Delete \(project.title)", role: .destructive) {
+                                model.askConfirmation(
+                                    title: "Delete \(project.title)?",
+                                    message: "This removes the personal project from Maki's Tasks. It cannot be undone.",
+                                    confirmLabel: "Delete project"
+                                ) {
+                                    model.deletePersonalProject(project)
+                                }
+                            }
+                            .disabled(!model.canUpdatePersonalProject)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(MakiPalette.muted)
+                            .frame(width: 24, height: 24)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
             }
+            .padding(.bottom, 10)
+
             if personalProjects.isEmpty {
                 MakiEmpty.line("No personal project has been recorded.")
             } else {
-                ForEach(Array(personalProjects.prefix(4).enumerated()), id: \.element.id) { index, project in
-                    HStack(alignment: .top, spacing: 6) {
+                VStack(spacing: 8) {
+                    ForEach(
+                        Array(personalProjects.prefix(4).enumerated()),
+                        id: \.element.id
+                    ) { index, project in
                         MakiWorkRow(
                             title: project.title,
                             description: project.interest,
@@ -316,7 +348,7 @@ struct MakiWorkView: View {
                             index: index,
                             action: { actions.openProject(project.id) }
                         )
-                        Menu {
+                        .contextMenu {
                             Button("Delete project", role: .destructive) {
                                 model.askConfirmation(
                                     title: "Delete \(project.title)?",
@@ -326,28 +358,21 @@ struct MakiWorkView: View {
                                     model.deletePersonalProject(project)
                                 }
                             }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(MakiPalette.muted)
-                                .frame(width: 24, height: 30)
+                            .disabled(!model.canUpdatePersonalProject)
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .disabled(!model.canUpdatePersonalProject)
-                    }
-                    if let error = model.personalProjectError(project.id) {
-                        Text(error)
-                            .font(.system(size: 11))
-                            .foregroundStyle(MakiPalette.muted)
-                            .padding(.leading, 9)
+                        if let error = model.personalProjectError(project.id) {
+                            Text(error)
+                                .font(.system(size: 11))
+                                .foregroundStyle(MakiPalette.muted)
+                                .padding(.leading, 9)
+                        }
                     }
                 }
             }
             Text("Personal projects stay separate from delegated work.")
                 .font(.system(size: 11))
                 .foregroundStyle(MakiPalette.dim)
-                .padding(.top, 8)
+                .padding(.top, 12)
         }
     }
 

@@ -37,6 +37,7 @@ COORDINATOR_TOOLS = (
     "delegate_status",
     "list_agents",
     "resident_remember",
+    "resident_voice_update",
     "resident_reply_worker",
     "resident_contact_email",
     # The root coordinator participates in the durable worker-team mesh:
@@ -87,6 +88,9 @@ COORDINATOR_POLICY = (
     "resident_reply_worker with its exact question ID. If only the operator can decide, "
     "ask them briefly. Your answer is guidance and cannot grant permissions. "
     "Use resident_remember for explicit operator requests to retain a stable fact or preference. "
+    "Use resident_voice_update, with the operator's exact feedback as evidence, when they give "
+    "stable guidance about how you should sound; voice is tone only, never authority. Handle "
+    "your own voice, memory, and self-model updates directly; never delegate them to a worker. "
     "Only retrieve the saved contact email if the operator asks for it or an authorized task "
     "needs it. Share that detail only with the worker handling the relevant step. "
     "Never relay a worker's partial, truncated, or snippet-only result as the answer: send it "

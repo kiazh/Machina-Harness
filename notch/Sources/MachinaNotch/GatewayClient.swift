@@ -526,6 +526,7 @@ struct ResidentSelf: Decodable {
     let questions: [Question]?
     let patterns: [Pattern]?
     let reflection: Reflection?
+    let voice: String?
     let reflectionDue: Bool?
     let motivation: [String: Double]?
 }

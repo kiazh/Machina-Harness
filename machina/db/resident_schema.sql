@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS resident_self_model (
     questions JSONB NOT NULL DEFAULT '[]'::jsonb,
     patterns JSONB NOT NULL DEFAULT '[]'::jsonb,
     reflection JSONB NOT NULL DEFAULT '{}'::jsonb,
+    voice TEXT NOT NULL DEFAULT '',
     version INT NOT NULL DEFAULT 1 CHECK (version > 0),
     provenance JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -286,6 +287,8 @@ CREATE TABLE IF NOT EXISTS resident_self_model (
 
 -- Append-only provenance for every self-model write. Kept separate so the
 -- current model stays small and the history remains auditable.
+ALTER TABLE resident_self_model ADD COLUMN IF NOT EXISTS voice TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS resident_self_updates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     profile_key TEXT NOT NULL REFERENCES resident_profile(profile_key) ON DELETE CASCADE,

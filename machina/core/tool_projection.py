@@ -44,6 +44,7 @@ CORE_TOOL_NAMES = frozenset(
         # session, but keeping the schemas warm lets the resident act without
         # an extra tool_load round-trip.
         "resident_remember",
+        "resident_voice_update",
         "resident_pending_approvals",
         "resident_proxy_resolve",
         "resident_batch_create",

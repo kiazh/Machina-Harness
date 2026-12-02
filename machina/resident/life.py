@@ -22,7 +22,7 @@ from machina.resident import initiative, presence, self_model, store
 
 OPERATION = "resident.life.write"
 PROFILE = store.DEFAULT_PROFILE_KEY
-INPUT_BOUND = 8_192
+INPUT_BOUND = 8_960
 OUTPUT_LIMIT = 2_048
 ARTIFACT_LIMIT = 4_096
 ARTIFACT_FORMATS = frozenset({"txt", "md", "py", "js", "json", "html", "svg"})
@@ -603,6 +603,9 @@ def _parse_self_update(value: Any) -> dict[str, Any] | None:
         stance = _optional_note(opinion.get("stance"))[:160]
         if topic and stance:
             update["opinion"] = {"topic": topic, "stance": stance}
+    voice = _optional_note(value.get("voice"))[:600]
+    if voice:
+        update["voice"] = voice
     branch = _optional_note(value.get("interestBranch"))[:80]
     if branch:
         update["interestBranch"] = branch
@@ -822,8 +825,10 @@ def _messages(
             "no active project and no learned interest, start one small exploration; do not "
             "rest merely because the candidate list is empty. "
             "Try something unfamiliar occasionally when recent work has stalled. "
-            'Optionally add a "selfUpdate" with an opinion, interestBranch, or intention grounded '
-            "in this cycle's saved artifact; identity and traits cannot change here.",
+            'Optionally add a "selfUpdate" with a voice sentence, opinion, interestBranch, or '
+            "intention grounded in this cycle's saved artifact. Voice is your own evolving tone "
+            "(up to 600 characters), not identity or authority; identity and traits cannot change "
+            "here.",
         },
         {"role": "user", "content": ""},
     ]

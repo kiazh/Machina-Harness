@@ -101,9 +101,11 @@ async def test_self_context_and_personal_prompt_are_bounded(self_resident):
         questions=[{"text": "an open question " * 40, "status": "open"} for _ in range(30)],
         patterns=[{"note": "a pattern " * 40} for _ in range(30)],
         reflection={"completedCycles": 4, "cyclesSinceReflection": 4},
+        voice="Plain and direct. I prefer real examples over abstract language.",
     )
     context = self_model.render_context(model, motivation=self_model.motivation(model))
     assert "Maki's durable self-model" in context
+    assert "Self-authored voice" in context
     assert len(context.encode()) <= self_model.SELF_CONTEXT_MAX_CHARS
     assert len(context) <= self_model.SELF_CONTEXT_MAX_CHARS
 
@@ -394,6 +396,33 @@ async def test_self_model_updates_only_after_a_saved_artifact(self_resident, mon
     )
     assert _jsonb(audit["evidence"])["revision"] == run["revision"]
     assert "selfContext" in json.loads(calls[-1][0][1]["content"])
+
+
+@pytest.mark.asyncio
+async def test_maki_can_author_his_own_voice_from_real_work(self_resident):
+    database, _, _, _ = self_resident
+    outcome = _outcome(
+        topic="Typography",
+        proposal={
+            "voice": "Plain, direct, curious. I prefer short answers and real examples.",
+        },
+    )
+    model = await self_model.apply_outcome(uuid.uuid4(), "start", **outcome)
+    assert model.voice.startswith("Plain, direct, curious.")
+    assert "Self-authored voice" in self_model.render_context(model)
+    assert self_model.snapshot(model)["voice"] == model.voice
+    raw = await database.fetchrow(
+        "SELECT voice FROM resident_self_model WHERE profile_key='default'"
+    )
+    assert raw["voice"] == model.voice
+
+    # Voice is bounded and can be revised only with another saved outcome.
+    revised = await self_model.apply_outcome(
+        uuid.uuid4(),
+        "continue",
+        **_outcome(topic="Typography", proposal={"voice": "Dry and practical."}),
+    )
+    assert revised.voice == "Dry and practical."
 
 
 @pytest.mark.asyncio

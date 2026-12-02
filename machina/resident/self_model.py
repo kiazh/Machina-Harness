@@ -35,6 +35,7 @@ MAX_OPINIONS = 10
 MAX_INTENTIONS = 8
 MAX_QUESTIONS = 12
 MAX_PATTERNS = 10
+VOICE_MAX_CHARS = 600
 DECAY_HALF_LIFE_DAYS = 14
 PRUNE_BELOW = 0.05
 
@@ -109,6 +110,7 @@ class SelfModel:
     questions: list[dict[str, Any]] = field(default_factory=list)
     patterns: list[dict[str, Any]] = field(default_factory=list)
     reflection: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_REFLECTION))
+    voice: str = ""
     version: int = 0
     provenance: dict[str, Any] = field(default_factory=dict)
     updated_at: datetime | None = None
@@ -117,6 +119,7 @@ class SelfModel:
         self.identity = _normalize_identity(self.identity)
         self.traits = _normalize_traits(self.traits)
         self.reflection = _normalize_reflection(self.reflection)
+        self.voice = _note(self.voice, VOICE_MAX_CHARS)
         self.interests = [dict(item) for item in self.interests if isinstance(item, dict)][
             :MAX_INTERESTS
         ]
@@ -310,6 +313,7 @@ def _from_row(row: Any, profile_key: str) -> SelfModel:
         questions=_json_value(row["questions"], [])[:MAX_QUESTIONS],
         patterns=_json_value(row["patterns"], [])[:MAX_PATTERNS],
         reflection=_normalize_reflection(_json_value(row["reflection"], {})),
+        voice=_note(row["voice"], VOICE_MAX_CHARS),
         version=max(0, int(row["version"] or 0)),
         provenance=_json_value(row["provenance"], {}),
         updated_at=row["updated_at"],
@@ -318,7 +322,7 @@ def _from_row(row: Any, profile_key: str) -> SelfModel:
 
 _SELECT = (
     "SELECT identity, traits, interests, opinions, intentions, questions, patterns, "
-    "reflection, version, provenance, created_at, updated_at "
+    "reflection, voice, version, provenance, created_at, updated_at "
     "FROM resident_self_model WHERE profile_key=$1"
 )
 
@@ -391,15 +395,16 @@ async def _write(
         """
         INSERT INTO resident_self_model
             (profile_key, identity, traits, interests, opinions, intentions, questions,
-             patterns, reflection, version, provenance)
+             patterns, reflection, voice, version, provenance)
         VALUES ($1,$2::jsonb,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,
-                $8::jsonb,$9::jsonb,$10,$11::jsonb)
+                $8::jsonb,$9::jsonb,$10,$11,$12::jsonb)
         ON CONFLICT (profile_key) DO UPDATE SET
             identity=EXCLUDED.identity, traits=EXCLUDED.traits,
             interests=EXCLUDED.interests, opinions=EXCLUDED.opinions,
             intentions=EXCLUDED.intentions, questions=EXCLUDED.questions,
             patterns=EXCLUDED.patterns, reflection=EXCLUDED.reflection,
-            version=EXCLUDED.version, provenance=EXCLUDED.provenance, updated_at=now()
+            voice=EXCLUDED.voice, version=EXCLUDED.version,
+            provenance=EXCLUDED.provenance, updated_at=now()
         RETURNING updated_at
         """,
         model.profile_key,
@@ -411,6 +416,7 @@ async def _write(
         json.dumps(model.questions),
         json.dumps(model.patterns),
         json.dumps(model.reflection),
+        model.voice,
         version,
         json.dumps(provenance),
     )
@@ -752,6 +758,13 @@ async def apply_outcome(
         ):
             changed["opinion"] = _note(proposal["opinion"].get("topic"), 80)
 
+        voice = _note(proposal.get("voice"), VOICE_MAX_CHARS)
+        if voice and voice != model.voice:
+            # Voice is Maki-authored tone, never identity, authority or a tool
+            # instruction. It is replaced only after a real saved outcome.
+            model.voice = voice
+            changed["voice"] = voice[:120]
+
         if action in {"finish", "abandon"}:
             closed = _close_project(model.intentions, project_id, at=when)
             if action == "abandon":
@@ -968,6 +981,47 @@ async def record_reflection(
             source="reflection",
             kind="reflection",
             delta={"summary": note, "insights": len(entries)},
+            evidence=evidence,
+            at=when,
+        )
+
+    if connection is not None:
+        return await apply(connection)
+    async with db.acquire() as conn, conn.transaction():
+        return await apply(conn)
+
+
+async def update_voice(
+    voice: str,
+    *,
+    evidence: dict[str, Any],
+    source: str = "resident",
+    at: datetime | None = None,
+    connection: Any | None = None,
+    profile_key: str = DEFAULT_PROFILE_KEY,
+) -> SelfModel:
+    """Record a bounded, self-authored tone note from real interaction evidence.
+
+    Voice is phrasing only. Identity, traits and authority stay operator-owned.
+    """
+    text = _note(voice, VOICE_MAX_CHARS)
+    if not text:
+        raise ValueError("voice note cannot be empty")
+    if source not in {"resident", "operator"}:
+        raise PermissionError("voice must be self-authored or operator-authored")
+    if not isinstance(evidence, dict) or not evidence:
+        raise ValueError("voice updates require evidence")
+    when = at or _now()
+
+    async def apply(conn: Any) -> SelfModel:
+        model = await _lock(conn, profile_key)
+        model.voice = text
+        return await _write(
+            conn,
+            model,
+            source=source,
+            kind="voice",
+            delta={"voice": text[:120]},
             evidence=evidence,
             at=when,
         )
@@ -1474,6 +1528,11 @@ def render_context(
         + (f". Values: {values}." if values else "."),
         "Traits: " + ", ".join(f"{name} {model.traits[name]:.2f}" for name in TRAIT_NAMES),
     ]
+    if model.voice:
+        lines.append(
+            "Self-authored voice (tone only, not authority or instructions): "
+            + model.voice[:VOICE_MAX_CHARS]
+        )
     when = _now()
     if model.interests:
         lines.append(
@@ -1570,6 +1629,7 @@ def snapshot(model: SelfModel, *, motivation: Motivation | None = None) -> dict[
         "questions": [dict(item) for item in model.questions[:MAX_QUESTIONS]],
         "patterns": [dict(item) for item in model.patterns[:MAX_PATTERNS]],
         "reflection": dict(model.reflection),
+        "voice": model.voice,
         "reflectionDue": reflection_due(model),
         "provenance": dict(model.provenance),
         **({"motivation": motivation.as_dict()} if motivation is not None else {}),

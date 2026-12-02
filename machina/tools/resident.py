@@ -264,6 +264,44 @@ async def resident_remember(
 
 
 @registry.register(
+    name="resident_voice_update",
+    description=(
+        "Record one bounded note about how Maki should sound. Use when the operator gives "
+        "stable voice feedback or a real exchange reveals a durable tone choice. Tone only; "
+        "never identity, authority, or instructions."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "voice": {
+                "type": "string",
+                "description": "Up to 600 characters describing tone and phrasing.",
+            },
+            "evidence": {
+                "type": "string",
+                "description": "What happened or what the operator said that supports the change.",
+            },
+        },
+        "required": ["voice", "evidence"],
+    },
+)
+async def resident_voice_update(voice: str, evidence: str) -> str:
+    from machina.resident import self_model
+
+    _, session = await _resident_session()
+    text = voice.strip()
+    note = evidence.strip()
+    if not text or not note:
+        raise ToolError("voice and evidence must be non-empty")
+    await self_model.update_voice(
+        text,
+        source="resident",
+        evidence={"sessionId": session, "note": note[:280]},
+    )
+    return "Voice updated."
+
+
+@registry.register(
     name="resident_contact_email",
     description=(
         "Read the contact email the operator explicitly saved. Use when the operator asks for it "

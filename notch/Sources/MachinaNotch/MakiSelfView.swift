@@ -24,6 +24,9 @@ struct MakiSelfView: View {
             )
             if let selfModel {
                 identityCard
+                if let voice = selfModel.voice, !voice.isEmpty {
+                    voiceCard(voice)
+                }
                 traitsCard(selfModel)
                 reflectionCard(selfModel)
                 MakiEntry(
@@ -37,7 +40,7 @@ struct MakiSelfView: View {
                         .foregroundStyle(Color(hex: 0xD39A84))
                         .padding(.top, 10)
                 }
-                Text("Identity and traits are operator-owned. Personal cycles can propose interests and opinions, but never change authority or identity.")
+                Text("Identity and traits are operator-owned. Maki writes his own voice, interests and opinions from real personal work; none of it changes authority or identity.")
                     .font(.system(size: 12))
                     .foregroundStyle(MakiPalette.muted)
                     .padding(.top, 14)
@@ -66,6 +69,26 @@ struct MakiSelfView: View {
                 }
             }
         }
+    }
+
+    private func voiceCard(_ voice: String) -> some View {
+        MakiCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Voice")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MakiPalette.text)
+                Text(voice)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color(hex: 0xD7D7D7))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Text("Written by Maki from personal work. It can change as he does.")
+                    .font(MakiType.caption)
+                    .foregroundStyle(MakiPalette.muted)
+            }
+        }
+        .padding(.top, 10)
     }
 
     private func traitsCard(_ selfModel: ResidentSelf) -> some View {

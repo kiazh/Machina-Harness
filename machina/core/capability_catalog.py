@@ -109,6 +109,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "resident": (
         "resident_remember",
+        "resident_voice_update",
         "resident_reply_worker",
         "resident_contact_email",
         "resident_pending_approvals",
