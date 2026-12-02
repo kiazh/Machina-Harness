@@ -49,6 +49,7 @@ class RuntimeServices:
     _shutting_down: bool = False
     capabilities: list[Capability] = field(default_factory=list)
     _connector_service: ConnectorService | None = field(default=None, repr=False)
+    _connector_autoconnect_task: asyncio.Task | None = field(default=None, repr=False)
 
     def get_connector_service(self) -> ConnectorService:
         """Return this worker's shared inventory without starting connections.
@@ -71,6 +72,18 @@ class RuntimeServices:
 
     async def shutdown_connectors(self, timeout: float = 10.0) -> None:
         """Retire owned connections without creating an unused service."""
+        autoconnect = self._connector_autoconnect_task
+        self._connector_autoconnect_task = None
+        if autoconnect is not None and not autoconnect.done():
+            autoconnect.cancel()
+            try:
+                await _bounded_join(
+                    [autoconnect],
+                    timeout=min(2.0, timeout),
+                    label="connector autoconnect",
+                )
+            except Exception:
+                pass
         if self._connector_service is not None:
             oauth = getattr(self._connector_service, "oauth", None)
             if oauth is not None:
@@ -153,6 +166,7 @@ class RuntimeServices:
                         name="runtime-connector-autoconnect",
                     )
                     self.track(connector_task)
+                    self._connector_autoconnect_task = connector_task
                     report["connectors"] = "connecting"
                 except Exception as error:
                     report["connectors"] = f"unavailable: {type(error).__name__}"
