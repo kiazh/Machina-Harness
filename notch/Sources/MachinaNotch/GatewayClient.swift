@@ -383,65 +383,6 @@ struct ResidentWorker: Decodable, Identifiable {
     var isActive: Bool { Self.activeStatuses.contains(status) }
 }
 
-/// A reviewed OpenSpec change, indexed by the harness. The markdown folder
-/// remains the source; this is the Work projection and execution state.
-struct PlanChange: Decodable, Identifiable {
-    let id: String
-    let change_id: String
-    let title: String
-    let summary: String
-    let status: String
-    let workspace_root: String
-    let pr_url: String?
-    let task_count: Int
-    let done_count: Int
-    let running_count: Int
-    let updated_at: String?
-    let approved_at: String?
-    var proposal: String? = nil
-    var design: String? = nil
-    var specs: [PlanSpec]? = nil
-    var tasks: [PlanTask]? = nil
-
-    var progress: String { "\(done_count)/\(task_count)" }
-    var isDraft: Bool { status == "draft" }
-}
-
-struct PlanSpec: Decodable, Identifiable {
-    let capability: String
-    let text: String
-
-    var id: String { capability }
-}
-
-struct PlanTask: Decodable, Identifiable {
-    let id: String
-    let title: String
-    let detail: String?
-    let status: String
-    let position: Int?
-    let goal_id: String?
-    let goal_status: String?
-    let worker_status: String?
-    let worker_response: String?
-    let worker_session_id: String?
-    let acceptance: [String]?
-    let evidence: String?
-    let depends_on: [String]?
-    let blocked_by: [String]?
-    let dependencies_done: Bool?
-    let agent: String?
-    let verify_command: String?
-    let issue_url: String?
-
-    var isDone: Bool { status == "done" }
-    var isRunning: Bool { status == "running" }
-    var workerComplete: Bool { worker_status == "complete" }
-    var workerFinished: Bool {
-        ["complete", "error", "interrupted", "cancelled"].contains(worker_status ?? "")
-    }
-}
-
 struct McpServer: Decodable, Identifiable {
     let id: String
     let display_name: String
@@ -508,24 +449,6 @@ struct McpOAuthStatus: Decodable {
 struct McpOAuthState: Decodable {
     let state: String
     let reasonCode: String?
-}
-
-struct PlanPublishResult: Decodable {
-    struct Issue: Decodable {
-        let taskId: String
-        let url: String
-    }
-
-    let target: String
-    let url: String?
-    let published: [Issue]?
-}
-
-struct PlanArchiveResult: Decodable {
-    let archived: Bool
-    let change_id: String
-    let path: String?
-    let applied: [String]?
 }
 
 /// Durable self-model returned with `resident.status`. Every field is optional
@@ -1342,82 +1265,6 @@ struct GatewayClient {
     func removeMcp(_ id: String) async throws {
         struct Payload: Decodable { let removed: Bool }
         let _: Payload = try await call("mcp.remove", params: ["id": id])
-    }
-
-    func plans(includeArchived: Bool = false) async throws -> [PlanChange] {
-        struct Payload: Decodable { let changes: [PlanChange] }
-        let payload: Payload = try await call(
-            "plan.list",
-            params: ["includeArchived": includeArchived]
-        )
-        return payload.changes
-    }
-
-    func planDetail(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        var params: [String: Any] = ["changeId": changeID]
-        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
-        let payload: Payload = try await call("plan.detail", params: params)
-        return payload.change
-    }
-
-    func approvePlan(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        var params: [String: Any] = ["changeId": changeID]
-        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
-        let payload: Payload = try await call("plan.approve", params: params)
-        return payload.change
-    }
-
-    func startPlanTask(_ taskID: String) async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call("plan.task.start", params: ["taskId": taskID])
-        return payload.change
-    }
-
-    func finishPlanTask(_ taskID: String, evidence: String = "") async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call(
-            "plan.task.done",
-            params: ["taskId": taskID, "evidence": evidence]
-        )
-        return payload.change
-    }
-
-    func cancelPlanTask(_ taskID: String) async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call("plan.task.cancel", params: ["taskId": taskID])
-        return payload.change
-    }
-
-    func retryPlanTask(_ taskID: String) async throws -> PlanChange {
-        struct Payload: Decodable { let change: PlanChange }
-        let payload: Payload = try await call("plan.task.retry", params: ["taskId": taskID])
-        return payload.change
-    }
-
-    func clearPlans(scope: String = "all") async throws -> Int {
-        struct Payload: Decodable { let cleared: Int }
-        let payload: Payload = try await call(
-            "plan.clear", params: ["scope": scope, "confirm": true]
-        )
-        return payload.cleared
-    }
-
-    func archivePlan(_ changeID: String, workspaceRoot: String? = nil) async throws -> PlanArchiveResult {
-        var params: [String: Any] = ["changeId": changeID, "confirm": true]
-        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
-        return try await call("plan.archive", params: params)
-    }
-
-    func publishPlan(
-        _ changeID: String,
-        workspaceRoot: String?,
-        target: String
-    ) async throws -> PlanPublishResult {
-        var params: [String: Any] = ["changeId": changeID, "target": target, "confirm": true]
-        if let workspaceRoot { params["workspaceRoot"] = workspaceRoot }
-        return try await call("plan.publish", params: params)
     }
 
     func approvals(sessionId: String? = nil) async throws -> [ResidentApproval] {

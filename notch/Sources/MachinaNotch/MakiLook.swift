@@ -228,8 +228,6 @@ enum MakiPage: String, Hashable {
     case chat
     case world
     case work
-    case plans
-    case plan
     case task
     case live
     case project
