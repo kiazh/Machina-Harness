@@ -20,7 +20,6 @@ with owner-only permissions.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import os
 import re
@@ -285,10 +284,6 @@ class _Manager:
 _manager = _Manager()
 
 
-def available() -> bool:
-    return importlib.util.find_spec("playwright") is not None
-
-
 async def close() -> None:
     await _manager.close()
 
@@ -478,4 +473,4 @@ async def run(
         raise PrivateBrowserError(f"Private browser {command} failed: {detail}") from None
 
 
-__all__ = ["PrivateBrowserError", "available", "close", "run"]
+__all__ = ["PrivateBrowserError", "close", "run"]

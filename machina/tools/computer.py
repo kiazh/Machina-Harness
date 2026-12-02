@@ -228,7 +228,7 @@ def _browser_backend(requested: str, site: str) -> str:
     configured = os.environ.get("MACHINA_BROWSER_BACKEND", "").strip().lower()
     if configured in {"private", "opencli"}:
         return configured
-    return "private" if private_browser.available() else "opencli"
+    return "private"
 
 
 def _private_browser_spec(routed: dict[str, Any]) -> dict:
