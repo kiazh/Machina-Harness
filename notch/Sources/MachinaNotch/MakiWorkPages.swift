@@ -153,7 +153,7 @@ private struct MakiWorkerRow: View {
 struct MakiWorkView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
-    @State private var filter: Filter = .active
+    @State private var filter: Filter = .all
 
     enum Filter: String, CaseIterable {
         case all, active, finished
