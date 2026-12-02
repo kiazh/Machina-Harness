@@ -456,7 +456,9 @@ struct McpServer: Decodable, Identifiable {
     var isConnected: Bool { state == "connected" }
     var label: String {
         let value = display_name.trimmingCharacters(in: .whitespaces)
-        return value.isEmpty ? id : value
+        if value.isEmpty { return id }
+        // Older configs stored all-lowercase ids as display names.
+        return value == value.lowercased() ? value.capitalized : value
     }
     var badge: String {
         switch state {

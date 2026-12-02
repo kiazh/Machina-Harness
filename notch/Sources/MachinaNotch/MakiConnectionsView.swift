@@ -279,7 +279,6 @@ struct MakiConnectionsView: View {
                         .foregroundStyle(MakiPalette.muted)
                         .lineLimit(2)
                 }
-                Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     if server.isConnected {
                         Button("Disconnect") {
@@ -318,25 +317,31 @@ struct MakiConnectionsView: View {
                     .fixedSize()
                 }
         }
-        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .disabled(model.mcpBusy)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
     private func presetCard(_ preset: McpPreset, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-                cardHeader(name: preset.name, logoURL: preset.logoURL, symbol: preset.symbol)
+        HStack(alignment: .top, spacing: 9) {
+            MakiMcpLogo(url: preset.logoURL.flatMap(URL.init(string:)), symbol: preset.symbol)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preset.name)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(MakiPalette.text)
+                    .lineLimit(1)
                 Text(preset.detail)
                     .font(.system(size: 11))
                     .foregroundStyle(MakiPalette.muted)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button("Add") { model.addMcpPreset(preset) }
-                    .buttonStyle(MakiButtonStyle(kind: .flat))
-                    .disabled(model.mcpBusy)
+            }
+            Spacer(minLength: 0)
+            Button("Add") { model.addMcpPreset(preset) }
+                .buttonStyle(MakiButtonStyle(kind: .flat))
+                .disabled(model.mcpBusy)
         }
-        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .makiReveal(delay: 0.01 + Double(index) * 0.02)
     }
 
