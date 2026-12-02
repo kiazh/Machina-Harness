@@ -914,6 +914,7 @@ REVIEW_CAPABILITIES = frozenset(
         "mcp_external_review",
         "web_form_submission",
         "opencli-send",
+        "private-browser-send",
     }
 )
 
@@ -1074,10 +1075,12 @@ def _desktop_review_required(req: ActionRequest, grants: list[dict]) -> bool:
 def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
     """Policy decision without side effects. Grants checked by digest/scope."""
     grants = grants or []
-    if req.operation in CONFIRM_OPERATIONS or "opencli-send" in (req.capabilities or []):
-        # OpenCLI posts/messages/comments/connection invitations and browser
-        # clicks can submit a form. Bind the exact site/command/args/session
-        # and require a final human decision even with full-mode authority.
+    if req.operation in CONFIRM_OPERATIONS or (
+        {"opencli-send", "private-browser-send"} & set(req.capabilities or [])
+    ):
+        # Posts, messages, connection invitations, and browser clicks can
+        # submit a form. Bind the exact site/command/args/session and require a
+        # final human decision even with full-mode authority.
         return Decision("pending", "confirm the exact external send", req)
     if req.operation == "tool.mcp_call" and "mcp_external_review" in (req.capabilities or []):
         # Irreversible external sends through MCP connectors carry the
@@ -1144,6 +1147,11 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         # Its creative text must not be mistaken for configuration just because
         # it happens to contain words like "security settings".
         return Decision("allowed", "resident personal artifact inside its workspace", req)
+    if "private-browser-read" in (req.capabilities or []):
+        # The private browser has its own cookie-free profile and validates
+        # every top-level URL as public. Treat it like the other built-in web
+        # readers: no approval for ordinary reads in ask/workspace/sandbox.
+        return Decision("allowed", "built-in private browser read (backend validates URLs)", req)
     if "opencli-read" in (req.capabilities or []):
         # Reading through the user's logged-in browser can expose account
         # mail/timeline/order data. Workspace (project trust) and an activated

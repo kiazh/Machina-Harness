@@ -303,6 +303,12 @@ flowchart TB
   MODULES --> WORLD
 ```
 
+Web work has two browser lanes behind the same `computer` tool. The default is
+Machina's private Chromium profile: no extension, no access to the operator's
+daily Chrome, and a public-URL boundary on every navigation. OpenCLI remains
+the optional adapter for the operator's already signed-in Chrome and the site
+adapters. See [Browser](docs/BROWSER.md).
+
 <p align="center">
   <img src="docs/assets/readme/section-workbench.svg" width="100%" alt="The terminal workbench. Editor, LSP, Problems, sessions.">
 </p>

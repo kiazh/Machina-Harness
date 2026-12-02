@@ -21,6 +21,7 @@ import shutil
 import threading
 from typing import Any
 
+from machina.tools import private_browser
 from machina.tools.base import registry
 from machina.tools.opencli import action_spec as opencli_action_spec
 from machina.tools.opencli import opencli
@@ -213,12 +214,57 @@ def _browser_args(args: dict[str, Any], *, session_id: str = "") -> dict[str, An
     }
 
 
+def _browser_backend(requested: str, site: str) -> str:
+    """Pick the private browser by default; OpenCLI only when it is needed."""
+    choice = str(requested or "auto").strip().lower()
+    if choice not in {"auto", "private", "opencli"}:
+        raise _error("browser backend must be auto, private, or opencli")
+    if choice == "private" and site != "browser":
+        raise _error("OpenCLI site adapters cannot use the private browser")
+    if choice in {"private", "opencli"}:
+        return choice
+    if site != "browser":
+        return "opencli"
+    configured = os.environ.get("MACHINA_BROWSER_BACKEND", "").strip().lower()
+    if configured in {"private", "opencli"}:
+        return configured
+    return "private" if private_browser.available() else "opencli"
+
+
+def _private_browser_spec(routed: dict[str, Any]) -> dict:
+    spec = opencli_action_spec(routed)
+    content = json.loads(str(spec.get("content") or "{}"))
+    content["description"] = str(content.get("description") or "").replace(
+        "OpenCLI", "Private browser", 1
+    )
+    content["backend"] = "private"
+    capabilities = []
+    for capability in spec.get("capabilities") or []:
+        capabilities.append(
+            {
+                "opencli-read": "private-browser-read",
+                "opencli-control": "private-browser-control",
+                "opencli-send": "private-browser-send",
+            }.get(capability, capability)
+        )
+    return {
+        **spec,
+        "operation": "tool.private_browser",
+        "capabilities": capabilities,
+        "content": json.dumps(content, sort_keys=True, ensure_ascii=False),
+    }
+
+
 def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
     """Broker mapping shared by routing and execution."""
     args = args or {}
     action = str(args.get("action") or "").strip()
     if action in {"browser", "open_url"}:
-        return opencli_action_spec(_browser_args(args, session_id=session_id))
+        routed = _browser_args(args, session_id=session_id)
+        backend = _browser_backend(str(args.get("backend") or "auto"), routed["site"])
+        return (
+            _private_browser_spec(routed) if backend == "private" else opencli_action_spec(routed)
+        )
     if action == "desktop":
         from machina.resident.desktop import sequence_spec
 
@@ -249,9 +295,10 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
     name="computer",
     description=(
         "One computer-use surface. Native apps: list_apps, observe/read, click, type, press, "
-        "launch via the accessibility tree. Logged-in Chrome/web: browser (OpenCLI site/browser "
-        "commands) or open_url. Use desktop/press_control only for physical input or apps the "
-        "accessibility tree cannot reach. Prefer observe then ref actions over coordinates."
+        "launch via the accessibility tree. Web: browser or open_url in Machina's private "
+        "browser by default; use backend=opencli for site adapters or the operator's signed-in "
+        "Chrome. Use desktop/press_control only for physical input or apps the accessibility "
+        "tree cannot reach. Prefer observe then ref actions over coordinates."
     ),
     parameters={
         "type": "object",
@@ -286,10 +333,19 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
                 "type": "string",
                 "description": "Key combo for press, e.g. cmd+l, return, escape.",
             },
-            "url": {"type": "string", "description": "HTTP(S) URL for open_url."},
+            "url": {"type": "string", "description": "HTTPS URL for open_url."},
             "site": {
                 "type": "string",
-                "description": "OpenCLI site adapter or `browser` (default).",
+                "description": "Browser site or OpenCLI site adapter (default: browser).",
+            },
+            "backend": {
+                "type": "string",
+                "enum": ["auto", "private", "opencli"],
+                "description": (
+                    "Browser backend. auto uses Machina's private browser for the public web "
+                    "and OpenCLI only for site adapters; opencli uses the operator's signed-in "
+                    "Chrome."
+                ),
             },
             "command": {
                 "type": "string",
@@ -353,6 +409,7 @@ async def computer(
     command: str = "",
     args: list[str] | None = None,
     session: str = "",
+    backend: str = "auto",
     bundle: str = "",
     label: str = "",
     steps: list[dict] | None = None,
@@ -408,6 +465,12 @@ async def computer(
             },
             session_id=str(current_session_id.get() or ""),
         )
+        chosen = _browser_backend(backend, routed["site"])
+        if chosen == "private":
+            try:
+                return await private_browser.run(**routed)
+            except private_browser.PrivateBrowserError as error:
+                raise _error(str(error)) from None
         return await opencli(**routed)
     if action == "desktop":
         if not bundle.strip() or not steps:

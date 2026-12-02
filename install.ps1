@@ -356,6 +356,18 @@ if (-not $node) {
     Write-Step "Node.js: $(& $node --version)"
 }
 
+# OpenCLI is optional (the private browser handles the public web), but install
+# the CLI when npm is available so signed-in Chrome is one explicit extension
+# step, not a package-management step.
+$npmCli = if ($node) { Join-Path (Split-Path $node) "npm.cmd" } else { $null }
+if ($npmCli -and (Test-Path $npmCli) -and -not (Get-Command opencli -ErrorAction SilentlyContinue)) {
+    Write-Step "Installing optional OpenCLI"
+    & $npmCli install -g @jackwener/opencli
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "OpenCLI install failed; Machina's private browser still works without it."
+    }
+}
+
 $cwdLooksLikeRepo = (Test-Path ".\pyproject.toml") -and (Test-Path ".\machina") -and (Test-Path ".\ui")
 if ($cwdLooksLikeRepo) {
     $AppDir = (Get-Location).Path
@@ -406,10 +418,9 @@ if (-not (Test-Path $venvPython)) {
 Write-Step "Installing Machina"
 & $venvPython -m pip install --quiet --upgrade pip
 if ($LASTEXITCODE -ne 0) { Fail "pip upgrade failed" }
-$extras = @()
+$extras = @("browser")
 if ($Dev) { $extras += "dev" }
-if (-not $NoUI) { $extras += "browser" }
-$pythonPackage = if ($extras.Count -gt 0) { ".[$($extras -join ',')]" } else { "." }
+$pythonPackage = ".[$($extras -join ',')]"
 & $venvPython -m pip install -e $pythonPackage
 if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed" }
 
@@ -431,10 +442,13 @@ if ($LASTEXITCODE -ne 0) {
 $machina = Join-Path $venv "Scripts\machina.exe"
 if (-not (Test-Path $machina)) { Fail "Installation completed but machina.exe was not created" }
 
+# The private browser is a core web backend, not a UI extra. Provision it even
+# for backend-only installs so `computer` can browse without an extension.
+Write-Step "Provisioning and checking the private browser"
+& $venvPython -m machina.browser_setup
+if ($LASTEXITCODE -ne 0) { Fail "The browser verifier failed its Setup check." }
+
 if (-not $NoUI) {
-    Write-Step "Provisioning and checking the local browser"
-    & $venvPython -m machina.browser_setup
-    if ($LASTEXITCODE -ne 0) { Fail "The browser verifier failed its Setup check." }
     Write-Step "Installing UI dependencies"
     $npm = Join-Path (Split-Path $node) "npm.cmd"
     if (-not (Test-Path $npm)) { $npm = "npm" }

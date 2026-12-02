@@ -80,3 +80,21 @@ def test_unknown_desktop_mode_fails_closed(monkeypatch) -> None:
     monkeypatch.setattr(config, "get", lambda key: "sometimes")
     request = _request("tool.resident_desktop_run")
     assert decide(request, _full_grant(request.session_id)).verdict == "pending"
+
+
+def test_private_browser_read_is_allowed_in_ask_mode() -> None:
+    request = _request("tool.private_browser", mode="ask")
+    request.capabilities = ["private-browser-read"]
+    assert decide(request, []).verdict == "allowed"
+
+
+def test_private_browser_control_asks_without_full_authority() -> None:
+    request = _request("tool.private_browser", mode="workspace")
+    request.capabilities = ["mutating-tool", "private-browser-control"]
+    assert decide(request, []).verdict == "pending"
+
+
+def test_private_browser_send_always_confirms() -> None:
+    request = _request("tool.private_browser", mode="full")
+    request.capabilities = ["mutating-tool", "private-browser-send"]
+    assert decide(request, _full_grant(request.session_id)).verdict == "pending"

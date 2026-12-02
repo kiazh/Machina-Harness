@@ -1,8 +1,11 @@
-# OpenCLI (logged-in Chrome)
+# OpenCLI (optional signed-in Chrome)
 
-Machina's `opencli` tool lets Maki do real web, social, GitHub and LinkedIn work
-through the user's already signed-in Chrome. It is a **controlled adapter**, not
-a second browser: Machina shells out to the official
+Machina's default web backend is its **private browser**: a dedicated Chromium
+profile that needs no extension and never touches the operator's daily Chrome.
+OpenCLI is the optional adapter for work that needs the operator's already
+signed-in Chrome, plus the site adapters (LinkedIn, X, Reddit, GitHub,
+Hacker News, Amazon, Upwork). It is a **controlled adapter**, not a second
+browser: Machina shells out to the official
 [OpenCLI](https://github.com/jackwener/opencli) executable and parses its JSON
 contract.
 
@@ -14,11 +17,14 @@ contract.
 
 ## Setup
 
-OpenCLI is an external dependency. Machina detects it but does not install it
-implicitly; install it once in a Setup step:
+The private browser is provisioned by the normal Machina installer and needs no
+extension. OpenCLI is only needed for the operator's signed-in Chrome and the
+site adapters:
 
-1. Install Node.js 20.18.1+ (OpenCLI's guide recommends Node 21+).
-2. Install the CLI:
+1. Install Node.js 20.18.1+ (OpenCLI's guide recommends Node 21+). Machina's
+   installer already requires Node for the UI.
+2. Install the CLI (the installer does this automatically when `npm` is
+   available, and it is safe to run again):
    ```bash
    npm install -g @jackwener/opencli
    ```
@@ -30,6 +36,10 @@ implicitly; install it once in a Setup step:
    opencli --version
    opencli doctor
    ```
+
+Use `computer` with `backend="opencli"` for the signed-in browser; the default
+`backend="auto"` uses the private browser for `browser`/`open_url` and OpenCLI
+only for site adapters.
 
 If the binary is not on `PATH`, point Machina at it explicitly:
 
@@ -70,6 +80,9 @@ put a profile name in Machina's tool arguments; use OpenCLI's own configuration.
   `opencli` browser calls require a name. Finish with `browser close`. Site
   adapters manage their own session and omit this field.
 - `timeout`: 1-180 seconds, default 90.
+- `backend`: `auto` (default), `private`, or `opencli`. `auto` sends
+  `browser`/`open_url` to the private browser and site adapters to OpenCLI.
+  `opencli` is the explicit opt-in for the operator's signed-in Chrome.
 
 Successful output is OpenCLI's JSON on stdout. OpenCLI failures that still emit
 JSON (for example `ok: false` with an auth error) are returned so Maki can react.

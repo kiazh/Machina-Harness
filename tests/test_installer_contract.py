@@ -72,6 +72,7 @@ def test_installer_passes_database_opt_out_to_cli(tmp_path, option, calls) -> No
             "HOME": str(home),
             "MACHINA_ENV_FILE": str(checkout / ".env"),
             "MACHINA_DB_MANAGE": "auto",
+            "MACHINA_NO_OPENCLI": "1",
             "CALLS": str(call_log),
         },
         capture_output=True,
@@ -82,6 +83,21 @@ def test_installer_passes_database_opt_out_to_cli(tmp_path, option, calls) -> No
 
     assert result.returncode == 0, result.stderr
     assert call_log.read_text().splitlines() == calls
+
+
+def test_installer_provisions_the_private_browser_and_optional_opencli() -> None:
+    shell = (ROOT / "install.sh").read_text(encoding="utf-8")
+    powershell = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert "machina.browser_setup" in shell
+    assert 'PYTHON_EXTRAS="browser"' in shell
+    assert "MACHINA_NO_OPENCLI" in shell
+    assert "npm install -g @jackwener/opencli" in shell
+
+    assert "machina.browser_setup" in powershell
+    assert '$extras = @("browser")' in powershell
+    assert "npm.cmd" in powershell
+    assert "install -g @jackwener/opencli" in powershell
 
 
 def test_release_workflow_checks_the_tag_and_runs_tests() -> None:

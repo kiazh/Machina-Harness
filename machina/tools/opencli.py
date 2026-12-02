@@ -34,8 +34,9 @@ from machina.tools.base import registry
 
 # Exact setup copy is reused by the tool, ``machina doctor`` and the docs.
 OPENCLI_SETUP = (
-    "OpenCLI is not installed. Run Setup: `npm install -g @jackwener/opencli`, "
-    "install the OpenCLI Browser Bridge extension in Chrome "
+    "OpenCLI is optional: Machina's private browser already handles the public web. "
+    "To use the operator's signed-in Chrome, install OpenCLI with "
+    "`npm install -g @jackwener/opencli`, add the Browser Bridge extension "
     "(https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk), "
     "then run `opencli doctor`. Set MACHINA_OPENCLI_BIN if the binary is not on PATH."
 )
@@ -586,7 +587,10 @@ def action_spec(args: dict) -> dict:
 
 def _exit_hint(code: int) -> str:
     return {
-        69: "Browser Bridge is not connected. Install/enable the OpenCLI Chrome extension and run `opencli doctor`.",
+        69: (
+            "The OpenCLI Browser Bridge is not connected. Use Machina's private browser for "
+            "public pages, or enable the extension and run `opencli doctor` for signed-in Chrome."
+        ),
         75: "OpenCLI timed out. Retry, or inspect the page state before repeating a write.",
         77: "Not signed in to the target site. Sign in in Chrome, then retry.",
         78: "OpenCLI configuration is missing or invalid. Run `opencli doctor`.",

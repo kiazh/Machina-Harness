@@ -66,10 +66,52 @@ def test_native_action_routes_to_desktop_review() -> None:
     assert spec["targets"] == ["Finder"]
 
 
-def test_browser_action_reuses_opencli_policy() -> None:
+def test_browser_action_defaults_to_private_browser_policy() -> None:
     spec = action_spec({"action": "browser", "command": "state", "session": "maki-test"})
+    assert spec["operation"] == "tool.private_browser"
+    assert "private-browser-read" in spec["capabilities"]
+    content = json.loads(spec["content"])
+    assert content["backend"] == "private"
+    assert "Private browser" in content["description"]
+
+
+def test_private_browser_click_is_a_send() -> None:
+    spec = action_spec(
+        {"action": "browser", "command": "click", "args": ["e1"], "session": "maki-test"}
+    )
+    assert spec["operation"] == "tool.private_browser"
+    assert "private-browser-send" in spec["capabilities"]
+
+
+def test_opencli_backend_keeps_signed_in_chrome_policy() -> None:
+    spec = action_spec(
+        {
+            "action": "browser",
+            "command": "state",
+            "session": "maki-test",
+            "backend": "opencli",
+        }
+    )
     assert spec["operation"] == "tool.opencli"
     assert "opencli-read" in spec["capabilities"]
+
+
+def test_site_adapter_forces_opencli_policy() -> None:
+    spec = action_spec({"action": "browser", "site": "linkedin", "command": "inbox"})
+    assert spec["operation"] == "tool.opencli"
+    assert "opencli-read" in spec["capabilities"]
+
+
+def test_private_backend_rejects_site_adapters() -> None:
+    with pytest.raises(ToolError, match="site adapters"):
+        action_spec(
+            {
+                "action": "browser",
+                "site": "linkedin",
+                "command": "inbox",
+                "backend": "private",
+            }
+        )
 
 
 @pytest.fixture

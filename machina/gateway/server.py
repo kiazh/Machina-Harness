@@ -599,6 +599,12 @@ class Gateway:
         if worker_reports is not None:
             worker_reports.cancel()
             await _bounded_join([worker_reports], timeout=timeout, label="resident worker reports")
+        try:
+            from machina.tools import private_browser
+
+            await private_browser.close()
+        except Exception:
+            pass
         daemon = getattr(self, "_maki_daemon", None)
         if daemon is not None:
             task = daemon.stop()

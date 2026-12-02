@@ -238,24 +238,26 @@ def doctor():
     )
     from machina.tools.opencli import OPENCLI_SETUP, opencli_status
 
+    private_browser_ready = importlib.util.find_spec("playwright") is not None
+    check(
+        "Private browser",
+        private_browser_ready,
+        "Playwright available" if private_browser_ready else "not available",
+        "Run Setup with the browser component, then retry.",
+    )
     opencli = opencli_status(doctor=True)
     if opencli.get("installed"):
         opencli_detail = str(opencli.get("version") or "installed (version unavailable)")
+        console.print(f"  OpenCLI (optional, signed-in Chrome): {escape(opencli_detail)}")
+        if opencli.get("bridge") != "connected":
+            console.print(
+                "      Browser Bridge unavailable. Use the private browser, or enable the "
+                "extension for signed-in Chrome.",
+                style="dim",
+            )
     else:
-        opencli_detail = "not installed"
-    check(
-        "OpenCLI (logged-in browser)",
-        bool(opencli.get("installed")),
-        opencli_detail,
-        OPENCLI_SETUP,
-    )
-    if opencli.get("installed"):
-        check(
-            "Browser Bridge",
-            opencli.get("bridge") == "connected",
-            str(opencli.get("bridge")),
-            "Open Chrome with the OpenCLI Browser Bridge extension enabled.",
-        )
+        console.print("  OpenCLI (optional, signed-in Chrome): not installed")
+        console.print(f"      {escape(OPENCLI_SETUP)}", style="dim")
     ui_deps = ui_dir() / "node_modules" / "@earendil-works" / "pi-tui"
     check(
         "UI dependencies",
@@ -399,19 +401,18 @@ def _interop_state_lines(report) -> list[str]:
 
 def _setup_opencli_line() -> str:
     """Report whether the installed Chrome bridge answered a live probe."""
-    from machina.tools.opencli import OPENCLI_SETUP, opencli_status
+    from machina.tools.opencli import opencli_status
 
     status = opencli_status(doctor=True)
     if status.get("installed"):
         version = status.get("version") or "installed"
         if status.get("bridge") == "connected":
-            return f"OpenCLI: {version}. Browser Bridge connected."
+            return f"OpenCLI (optional): {version}. Browser Bridge connected."
         return (
-            f"OpenCLI: {version}. Browser Bridge unavailable. "
-            "Open Chrome with the OpenCLI Browser Bridge extension enabled."
+            f"OpenCLI (optional): {version}. Browser Bridge unavailable; "
+            "the private browser still handles public pages."
         )
-    detail = OPENCLI_SETUP.removeprefix("OpenCLI is not installed. ")
-    return f"OpenCLI: not installed. {detail}"
+    return "OpenCLI (optional): not installed; the private browser handles public pages."
 
 
 def _setup_interop(mode: str, *, non_interactive: bool) -> list[str]:

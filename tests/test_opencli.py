@@ -100,7 +100,9 @@ async def test_computer_browser_defaults_are_scoped_to_each_worker(fake_opencli)
     async def browser_session(worker_id, name=""):
         token = current_session_id.set(worker_id)
         try:
-            result = json.loads(await computer("browser", command="state", session=name))
+            result = json.loads(
+                await computer("browser", command="state", session=name, backend="opencli")
+            )
             assert result["ok"], result
             return result["data"]["argv"][-1]
         finally:
@@ -192,7 +194,9 @@ async def test_cancel_computer_browser_stops_group_after_launcher_exits(
 ) -> None:
     monkeypatch.setenv("OPENCLI_TEST_MODE", "exited-launcher")
     log = fake_opencli["log"]
-    action = asyncio.create_task(computer("browser", command="state", session="fixture"))
+    action = asyncio.create_task(
+        computer("browser", command="state", session="fixture", backend="opencli")
+    )
     try:
         async with asyncio.timeout(3):
             while not log.exists() or log.read_text(encoding="utf-8") != "child ready":

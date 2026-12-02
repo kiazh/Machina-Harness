@@ -114,4 +114,4 @@ async def test_computer_resume_keeps_default_browser_session_in_review(monkeypat
 
     assert request.digest == explicit.digest
     assert request.digest != shared.digest
-    assert "opencli-send" in request.capabilities
+    assert "private-browser-send" in request.capabilities

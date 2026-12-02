@@ -28,8 +28,10 @@ Computer use goes through one tool: `computer`. Pick the action that matches the
 task:
 - Native apps: `list_apps`, then `observe`/`read`, then `click`, `type`, or
   `press` with the returned ref. Prefer refs over coordinates.
-- Logged-in Chrome or a web page: `browser` with an OpenCLI site/command, or
-  `open_url` with the exact HTTPS URL.
+- Web pages: `browser` or `open_url` in Machina's private browser. It has its
+  own profile, so it never touches the operator's Chrome and needs no extension.
+- The operator's signed-in Chrome: set `backend="opencli"` only when the task
+  needs their existing sessions or an OpenCLI site adapter.
 - Only when the accessibility tree cannot reach the target or physical input is
   required: `desktop` (reviewed step sequence) or `press_control` (one named
   focused control). Use the macOS bundle identifier.

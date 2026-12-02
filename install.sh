@@ -69,7 +69,7 @@ Options:
   --dir DIR        Install directory (default: ./machina when cloning,
                    otherwise current directory if already a checkout)
   --dev            Install Python dev extras (pip install -e ".[dev]")
-  --no-ui          Skip the terminal UI and local browser verification
+  --no-ui          Skip the terminal UI (the private browser is still provisioned)
   --interactive    Prompt (via /dev/tty) for OPENROUTER_API_KEY and harness
                    interop even when piped via curl
   -y, --yes, --non-interactive
@@ -353,6 +353,20 @@ if [ "$DO_UI" = "1" ]; then
   fi
 fi
 
+# OpenCLI is optional (the private browser handles the public web), but the
+# installer should not leave a known dependency as a manual follow-up. Install
+# the CLI when npm is available; the Browser Bridge extension remains an
+# explicit operator choice because it attaches their signed-in Chrome.
+if [ "${MACHINA_NO_OPENCLI:-0}" != "1" ] \
+  && command -v npm >/dev/null 2>&1 \
+  && ! command -v opencli >/dev/null 2>&1; then
+  if run_animated "Installing optional OpenCLI" npm install -g @jackwener/opencli; then
+    log "OpenCLI installed (signed-in Chrome remains opt-in)"
+  else
+    warn "OpenCLI install failed; Machina's private browser still works without it."
+  fi
+fi
+
 # --- Python venv ---------------------------------------------------------------
 # Never trust an existing .venv blindly: a stale/broken one (no interpreter
 # inside) is the most common install failure. Verify, rebuild if needed, and
@@ -436,9 +450,8 @@ fi
 
 run_animated "Upgrading pip" "$VENV_PY" -m pip install --quiet --upgrade pip
 
-PYTHON_EXTRAS=""
-if [ "$DO_DEV" = "1" ]; then PYTHON_EXTRAS="dev"; fi
-if [ "$DO_UI" = "1" ]; then PYTHON_EXTRAS="${PYTHON_EXTRAS:+$PYTHON_EXTRAS,}browser"; fi
+PYTHON_EXTRAS="browser"
+if [ "$DO_DEV" = "1" ]; then PYTHON_EXTRAS="dev,browser"; fi
 PYTHON_PACKAGE="."
 if [ -n "$PYTHON_EXTRAS" ]; then PYTHON_PACKAGE=".[$PYTHON_EXTRAS]"; fi
 run_animated "Installing Machina" "$VENV_PY" -m pip install -e "$PYTHON_PACKAGE"
@@ -451,9 +464,11 @@ MACHINA_BIN="$VENV_BIN/machina"
 [ -f "$MACHINA_BIN" ] || MACHINA_BIN="$VENV_BIN/machina.exe"
 [ -f "$MACHINA_BIN" ] || die "Install succeeded but no 'machina' binary appeared in $VENV_BIN"
 
-# --- UI deps -------------------------------------------------------------------
+# --- Browser + UI deps ---------------------------------------------------------
+# The private browser is a core web backend, not a UI extra. Provision it even
+# with --no-ui so `computer` can browse without an extension.
+run_animated "Provisioning and checking the private browser" "$VENV_PY" -m machina.browser_setup
 if [ "$DO_UI" = "1" ]; then
-  run_animated "Provisioning and checking the local browser" "$VENV_PY" -m machina.browser_setup
   run_animated "Installing UI dependencies" npm ci --ignore-scripts --prefix ui
 else
   log "Skipping UI dependencies"
