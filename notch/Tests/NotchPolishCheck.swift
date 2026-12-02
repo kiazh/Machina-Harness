@@ -52,7 +52,7 @@ enum NotchPolishCheck {
             "func clearChat()",
             "messages.removeAll()",
             "restoredConversationFor = sessionId",
-            "Memories, projects, Work and Maki’s self-model stay.",
+            "Memories, projects, Tasks and Maki’s self-model stay.",
             "let optimistic = ChatLine(text: text, fromUser: true)",
             "messages.append(optimistic)",
             "startDesktopPolling()",
@@ -161,14 +161,22 @@ enum NotchPolishCheck {
 
         let work = source("MakiWorkPages.swift")
         for marker in [
+            "MakiPageTitle(title: \"Tasks\"",
+            "currentTaskTitle",
+            "MakiSectionLabel(text: sectionTitle",
+            "case .active: return \"In progress\"",
             "MakiTaskStateStrip(",
             "func taskRunning(",
             "func taskProgress(",
             "if let progress {",
             "Color.clear.frame(height: 4)",
         ] {
-            precondition(work.contains(marker), "Honest task state strip lost \(marker)")
+            precondition(work.contains(marker), "Tasks surface lost \(marker)")
         }
+        precondition(
+            !work.contains("MakiSectionLabel(text: \"Plans\""),
+            "OpenSpec plans must not appear on Maki's Tasks page"
+        )
         precondition(
             !work.contains("MakiProgress(value: batch.flatMap"),
             "Interrupted tasks must not draw an invented progress bar"
@@ -176,13 +184,25 @@ enum NotchPolishCheck {
 
         let look = source("MakiLook.swift")
         for marker in [
+            "var happy: CGFloat",
+            "var surprised: CGFloat",
+            "var thinking: CGFloat",
+            "var processing: CGFloat",
+            "ring.rotate(by:",
+            "dash: [",
+            "path.addQuadCurve(",
+            "processing: processing",
+        ] {
+            precondition(look.contains(marker), "Maki face expression lost \(marker)")
+        }
+        for marker in [
             "struct MakiCodeText",
             "MakiPalette.codeAccent",
             "MakiPalette.codeQuiet",
             "struct MakiLandscapeArt",
             "let snowCount = animated",
             "static func seed(for text: String)",
-            "case .resting: return 0.19",
+            "case .resting: return 0.26",
             "private var still: Bool { reduced || mood == .offline }",
             "case .resting: amp = 0.13",
             "case .resting: return \"Maki is ready\"",

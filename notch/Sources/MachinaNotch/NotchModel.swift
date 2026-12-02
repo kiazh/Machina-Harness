@@ -813,7 +813,7 @@ final class NotchModel: ObservableObject {
         }
         askConfirmation(
             title: "Clear this conversation?",
-            message: "The transcript on this Mac is removed. Memories, projects, Work and Maki’s self-model stay.",
+            message: "The transcript on this Mac is removed. Memories, projects, Tasks and Maki’s self-model stay.",
             confirmLabel: "Clear chat"
         ) { [weak self] in
             self?.clearChat()

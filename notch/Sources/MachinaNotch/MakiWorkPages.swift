@@ -87,20 +87,49 @@ private struct MakiFinishedGroup: Identifiable {
 struct MakiWorkView: View {
     @ObservedObject var model: NotchModel
     let actions: MakiActions
-    @State private var filter: Filter = .all
+    @State private var filter: Filter = .active
 
     enum Filter: String, CaseIterable {
         case all, active, finished
         var label: String {
             switch self {
-            case .all: return "All work"
-            case .active: return "Active"
-            case .finished: return "Finished"
+            case .all: return "All"
+            case .active: return "In progress"
+            case .finished: return "Done"
             }
         }
     }
 
     private var approval: ResidentApproval? { model.approvals.first }
+
+    private var currentTaskTitle: String? {
+        guard filter != .finished, model.busy || model.commitmentRunning else { return nil }
+        // An active goal already has its own row below.
+        guard model.currentGoal == nil else { return nil }
+        if let title = model.currentWorkTitle, !title.isEmpty { return title }
+        return model.messages.last(where: { $0.fromUser })?.text
+    }
+
+    private var activeTaskCount: Int {
+        let goals = model.goals.filter { $0.status == "active" || $0.status == "paused" }.count
+        return goals + (currentTaskTitle == nil ? 0 : 1)
+    }
+
+    private var sectionTitle: String {
+        switch filter {
+        case .all: return "All tasks"
+        case .active: return "In progress"
+        case .finished: return "Done"
+        }
+    }
+
+    private var sectionCount: Int {
+        switch filter {
+        case .all: return model.goals.count + (currentTaskTitle == nil ? 0 : 1)
+        case .active: return activeTaskCount
+        case .finished: return finishedGoals.count
+        }
+    }
 
     private var finishedGoals: [ResidentGoal] {
         model.goals.filter { $0.status == "done" || $0.status == "cancelled" }
@@ -146,9 +175,9 @@ struct MakiWorkView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MakiPageTitle(title: "Work", detail: "Things you’ve asked me to take care of.")
+            MakiPageTitle(title: "Tasks", detail: "What you’ve asked me to take care of.")
             if model.connection != "live" && model.goals.isEmpty {
-                MakiEmpty.line("Work is unavailable while Maki is reconnecting.")
+                MakiEmpty.line("Tasks are unavailable while Maki is reconnecting.")
             }
 
             if let approval {
@@ -188,44 +217,7 @@ struct MakiWorkView: View {
             }
 
             MakiDivider()
-            HStack {
-                MakiSectionLabel(text: "Plans", trailing: "\(model.plans.count)")
-                if model.plans.count > 4 {
-                    Button("See all") { actions.go(.plans) }
-                        .buttonStyle(MakiButtonStyle(kind: .flat))
-                        .font(.system(size: 11))
-                }
-                if !model.plans.isEmpty {
-                    Button("Clear") {
-                        model.askConfirmation(
-                            title: "Clear all plans from Work?",
-                            message: "This removes the Work index only. OpenSpec files and archived changes stay on disk.",
-                            confirmLabel: "Clear all"
-                        ) {
-                            model.clearPlans()
-                        }
-                    }
-                    .buttonStyle(MakiButtonStyle(kind: .flat))
-                    .font(.system(size: 11))
-                    .disabled(model.planBusy)
-                }
-            }
-            if model.plans.isEmpty {
-                MakiEmpty.line("No active plan. Ask Maki to plan a change.")
-            } else {
-                ForEach(Array(model.plans.prefix(4).enumerated()), id: \.element.id) { index, plan in
-                    MakiWorkRow(
-                        title: plan.title,
-                        description: "\(plan.progress) tasks · \(plan.summary)",
-                        badge: plan.status.capitalized,
-                        badgeWarn: false,
-                        index: index,
-                        action: { actions.openPlan(plan.change_id, plan.workspace_root) }
-                    )
-                }
-            }
-
-            MakiDivider()
+            MakiSectionLabel(text: sectionTitle, trailing: "\(sectionCount)")
             HStack(spacing: 8) {
                 ForEach(Filter.allCases, id: \.self) { item in
                     MakiHover { hovering in
@@ -266,11 +258,26 @@ struct MakiWorkView: View {
                     clearHistoryButton
                 }
             }
-            .padding(.bottom, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
 
-            if displayedGoals.isEmpty {
+            if let currentTaskTitle {
+                MakiWorkRow(
+                    title: currentTaskTitle,
+                    description: "Maki is working on this now.",
+                    badge: "In progress",
+                    badgeWarn: false,
+                    index: 0,
+                    action: { actions.go(.chat) }
+                )
+                .padding(.bottom, 6)
+            }
+
+            if displayedGoals.isEmpty && currentTaskTitle == nil {
                 MakiEmpty.line(
-                    filter == .active ? "No active commitments. Give me something to carry." : "Nothing in this part of the workbench yet."
+                    filter == .active
+                        ? "No tasks in progress. Ask me to open something, search, or make a change."
+                        : "Nothing in this part of the workbench yet."
                 )
             } else {
                 ForEach(Array(displayedGoals.enumerated()), id: \.element.id) { index, row in
@@ -315,7 +322,6 @@ struct MakiWorkView: View {
                 .foregroundStyle(MakiPalette.dim)
                 .padding(.top, 8)
         }
-        .onAppear { model.loadPlans() }
     }
 
     private func confirmClearHistory() {

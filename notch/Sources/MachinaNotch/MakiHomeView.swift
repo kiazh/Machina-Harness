@@ -180,7 +180,12 @@ struct MakiHomeView: View {
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 17) {
-                MakiMascotButton(mood: mood, size: 92, suspended: suspended)
+                MakiMascotButton(
+                    mood: mood,
+                    size: 92,
+                    suspended: suspended,
+                    processing: model.busy || model.commitmentRunning
+                )
                 VStack(alignment: .leading, spacing: 0) {
                     Text(hero.heading)
                         .font(MakiType.display)

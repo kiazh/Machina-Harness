@@ -11,7 +11,7 @@ chatbot. She keeps an identity, self-model, projects, memories, opinions,
 initiative, and independent activity across restarts. She can use the computer,
 the browser, and the phone/cloud facade. The final surface is the ported
 `maki_complete.html` design: white circular mascot, black eyes/panel, sage
-accents, dot age, dither waveform, Now / Talk / His world / Work pages.
+accents, dot age, dither waveform, Now / Talk / His world / Tasks pages.
 
 Non-negotiables:
 
@@ -130,7 +130,7 @@ Non-negotiables:
   Owns `machina/core/team_mesh.py`, `delegation_schema.sql`,
   `peer_message.py`, orchestrator/runtime hooks, focused tests. Security
   boundary: same root only; no cross-root, cross-fork, or unrelated sessions.
-- **UI polish** — Now discoveries dedupe/hierarchy, Work clear-history pill and
+- **UI polish** — Now discoveries dedupe/hierarchy, Tasks clear-history pill and
   grouped finished rows, expanded notch emerging from the camera width with a
   curved shoulder, and camera-only click-to-expand. Owns `notch/`.
 - **Uncommitted approval fix** — `machina/permissions/broker.py` adds
@@ -171,10 +171,10 @@ baseline or add compatibility exports to get green.
    the merged tree.
 2. Fresh app launch must log both TCC grants true. If Screen Recording still
    reads false, relaunch once more; macOS applies that grant only on relaunch.
-3. Live desktop acceptance test (every UI surface, Talk send/reply, Work
+3. Live desktop acceptance test (every UI surface, Talk send/reply, Tasks
    filters/clear history, Settings, Escape/back) and the Chrome/Gmail draft has
    not run yet. Final Send still requires explicit confirmation.
-4. Team mesh backend is landed (`machina/core/team_mesh.py`, 16 tests); Work/
+4. Team mesh backend is landed (`machina/core/team_mesh.py`, 16 tests); Tasks/
    task detail still needs the roster + board panel.
 5. Desktop delivery must collapse the panel before a sequence runs, otherwise
    clicks under the panel hit the notch window and return `changed`. The UI
@@ -192,7 +192,7 @@ baseline or add compatibility exports to get green.
 
 1. Land UI polish; relaunch exactly one canonical app; read the fresh
    permissions log and capture screenshots.
-2. Land the mesh backend; wire team roster/board into Work and task detail;
+2. Land the mesh backend; wire team roster/board into Tasks and task detail;
    verify three siblings see each other and cannot reach another root.
 3. Run the full desktop acceptance pass through Maki and the Chrome/Gmail
    draft. Report receipts, not claims.

@@ -493,6 +493,7 @@ struct NotchView: View {
     private func pinChatIfNeeded(_ proxy: ScrollViewProxy) {
         guard page == .chat else { return }
         let sentByOperator = model.messages.last?.fromUser == true
+        if sentByOperator { chatAtBottom = true }
         guard sentByOperator || chatAtBottom else { return }
         let scroll = {
             if sentByOperator {
@@ -671,7 +672,7 @@ struct NotchView: View {
     }
 
     private var workTitle: String {
-        model.activeWorkCount > 0 ? "Work \(model.activeWorkCount)" : "Work"
+        model.activeWorkCount > 0 ? "Tasks \(model.activeWorkCount)" : "Tasks"
     }
 
     private func navButton(_ target: MakiPage, title: String, icon: String) -> some View {

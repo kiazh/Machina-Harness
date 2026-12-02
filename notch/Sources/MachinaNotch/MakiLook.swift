@@ -267,13 +267,13 @@ enum MakiMood: String {
 
     var eyeHeight: CGFloat {
         switch self {
-        case .offline: return 0.035
-        case .resting: return 0.19
-        case .working: return 0.135
-        case .sharing: return 0.235
-        case .listening: return 0.23
-        case .waiting: return 0.205
-        case .idle: return 0.19
+        case .offline: return 0.08
+        case .resting: return 0.26
+        case .working: return 0.21
+        case .sharing: return 0.27
+        case .listening: return 0.28
+        case .waiting: return 0.30
+        case .idle: return 0.27
         }
     }
 
@@ -308,7 +308,8 @@ extension NotchModel {
     }
 
     var activeWorkCount: Int {
-        goals.filter { $0.status == "active" || $0.status == "paused" }.count
+        let active = goals.filter { $0.status == "active" || $0.status == "paused" }.count
+        return active + ((busy || commitmentRunning) && currentGoal == nil ? 1 : 0)
     }
 
     var currentWorkTitle: String? {
@@ -415,25 +416,36 @@ struct MakiExpandedShellEdge: Shape {
 final class MakiAvatarDynamics {
     var x: CGFloat = 0
     var y: CGFloat = 0
-    var height: CGFloat = 0.19
-    var width: CGFloat = 0.077
+    var height: CGFloat = 0.27
+    var width: CGFloat = 0.11
     var tilt: CGFloat = 0
     var blink: CGFloat = 0
+    var happy: CGFloat = 0
+    var surprised: CGFloat = 0
+    var thinking: CGFloat = 0
+    var processing: CGFloat = 0
 
     private var lastTime: Double = 0
     private var blinkAt: Double = 2.4
     private var blinkStart: Double = -10
 
-    func snap(to mood: MakiMood) {
+    func snap(to mood: MakiMood, processing isProcessing: Bool) {
         x = 0
         y = 0
         height = mood.eyeHeight
-        width = mood == .sharing ? 0.082 : 0.077
+        width = mood == .sharing ? 0.115 : 0.11
         tilt = 0
         blink = 0
+        happy = mood == .sharing ? 1 : 0
+        surprised = mood == .waiting ? 1 : 0
+        thinking = mood == .working ? 1 : 0
+        processing = isProcessing ? 1 : 0
     }
 
-    func update(time: Double, mood: MakiMood, reduced: Bool, suspended: Bool) {
+    func update(
+        time: Double, mood: MakiMood, reduced: Bool, suspended: Bool,
+        processing isProcessing: Bool
+    ) {
         if lastTime == 0 {
             lastTime = time
             blinkAt = time + Double.random(in: 2.7...7.5)
@@ -447,15 +459,24 @@ final class MakiAvatarDynamics {
         x += (target.x - x) * k
         y += (target.y - y) * k
         height += (mood.eyeHeight - height) * k
-        width += ((mood == .sharing ? 0.082 : 0.077) - width) * k
+        width += ((mood == .sharing ? 0.115 : 0.11) - width) * k
         let targetTilt: CGFloat = mood == .working ? -0.09 : 0
         tilt += (targetTilt - tilt) * k
+
+        let happyTarget: CGFloat = mood == .sharing ? 1 : 0
+        let surprisedTarget: CGFloat = mood == .waiting ? 1 : 0
+        let thinkingTarget: CGFloat = mood == .working ? 1 : 0
+        let processingTarget: CGFloat = isProcessing ? 1 : 0
+        happy += (happyTarget - happy) * k
+        surprised += (surprisedTarget - surprised) * k
+        thinking += (thinkingTarget - thinking) * k
+        processing += (processingTarget - processing) * k
 
         if !still && time >= blinkAt {
             blinkStart = time
             blinkAt = time + Double.random(in: 2.7...7.5)
         }
-        if still {
+        if still || happy > 0.5 || surprised > 0.5 {
             blink = 0
         } else {
             blink = max(0, min(1, 1 - abs((time - blinkStart - 0.085) / 0.085)))
@@ -478,6 +499,7 @@ struct MakiAvatar: View {
     var size: CGFloat = 86
     var calm = false
     var suspended = false
+    var processing = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @Environment(\.controlActiveState) private var controlActiveState
@@ -495,13 +517,16 @@ struct MakiAvatar: View {
         Group {
             if reduced {
                 Canvas { context, canvas in
-                    dynamics.snap(to: mood)
+                    dynamics.snap(to: mood, processing: processing)
                     draw(context: context, size: canvas, time: 0)
                 }
             } else {
-                TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+                TimelineView(.animation(minimumInterval: 1 / 60)) { timeline in
                     let time = timeline.date.timeIntervalSinceReferenceDate
-                    let _ = dynamics.update(time: time, mood: mood, reduced: false, suspended: false)
+                    let _ = dynamics.update(
+                        time: time, mood: mood, reduced: false, suspended: false,
+                        processing: processing
+                    )
                     return Canvas { context, canvas in
                         draw(context: context, size: canvas, time: time)
                     }
@@ -516,90 +541,140 @@ struct MakiAvatar: View {
         let radius = unit * 0.452
         let motion = !reduced
         let breath = motion ? sin(time * 1.45) * unit * 0.014 : 0
-        let centre = CGPoint(x: size.width / 2, y: size.height / 2 + breath)
-        let light = CGPoint(
-            x: centre.x - radius * 0.36 + dynamics.x * unit * 0.30,
-            y: centre.y - radius * 0.48 + dynamics.y * unit * 0.25
+        let happy = dynamics.happy
+        let surprised = dynamics.surprised
+        let thinking = dynamics.thinking
+        let processing = dynamics.processing
+        let happyBounce = motion ? sin(time * 3.1) * unit * 0.012 * happy : 0
+        let centre = CGPoint(
+            x: size.width / 2,
+            y: size.height / 2 + breath + happyBounce
         )
-
-        let shadowRect = CGRect(
-            x: centre.x - radius * 1.18,
-            y: centre.y - radius * 0.92 + radius * 0.34,
-            width: radius * 2.36,
-            height: radius * 1.86
-        )
-        context.fill(
-            Path(ellipseIn: shadowRect),
-            with: .radialGradient(
-                Gradient(colors: [Color.black.opacity(0.55), .clear]),
-                center: CGPoint(x: shadowRect.midX, y: shadowRect.midY),
-                startRadius: 0,
-                endRadius: radius * 1.15
-            )
-        )
-
+        // Flat 2D face: a solid disc with no sphere shading. It stays legible
+        // at 24 pt in the transcript and animates cheaply at 60 fps.
         let body = Path(ellipseIn: CGRect(
             x: centre.x - radius,
             y: centre.y - radius,
             width: radius * 2,
             height: radius * 2
         ))
-        let sphere = Gradient(stops: [
-            .init(color: Color(hex: 0xFFFFFF), location: 0),
-            .init(color: Color(hex: 0xF7F7F5), location: 0.38),
-            .init(color: Color(hex: 0xE1E1DF), location: 0.68),
-            .init(color: Color(hex: 0xB9B9B7), location: 0.88),
-            .init(color: Color(hex: 0x929290), location: 1),
-        ])
-        context.fill(
-            body,
-            with: .radialGradient(
-                sphere,
-                center: light,
-                startRadius: radius * 0.03,
-                endRadius: radius * 1.16
+        context.fill(body, with: .color(Color(hex: 0xF3F3F1)))
+        if processing > 0.001 {
+            // Processing flips the disc to the dark "working" face from the
+            // expression sheet: a thin white edge and a heavy broken halo.
+            context.fill(body, with: .color(.black.opacity(processing)))
+            context.stroke(
+                body,
+                with: .color(.white.opacity(processing)),
+                style: StrokeStyle(lineWidth: max(1.2, unit * 0.022), lineCap: .round)
             )
-        )
+        }
 
-        var rim = context
-        rim.clip(to: body)
-        rim.fill(
-            Path(CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)),
-            with: .linearGradient(
-                Gradient(colors: [
-                    Color.white.opacity(0.10),
-                    Color.white.opacity(0.0),
-                    Color.white.opacity(0.0),
-                    Color.white.opacity(0.18),
-                ]),
-                startPoint: CGPoint(x: centre.x, y: centre.y - radius),
-                endPoint: CGPoint(x: centre.x, y: centre.y + radius)
-            )
-        )
-
-        let eyeUnit = unit
-        let eyeHeight = max(eyeUnit * 0.025, eyeUnit * dynamics.height * (1 - dynamics.blink * 0.94))
-        let eyeWidth = eyeUnit * dynamics.width
-        let eyeY = centre.y + eyeUnit * 0.018 + dynamics.y * eyeUnit
-        for side in [-1.0, 1.0] {
-            var eye = context
-            let x = centre.x + CGFloat(side) * eyeUnit * 0.126 + dynamics.x * eyeUnit
-            eye.translateBy(x: x, y: eyeY)
-            eye.rotate(by: .radians(Double(CGFloat(side) * dynamics.tilt)))
-            let rect = CGRect(
-                x: -eyeWidth / 2,
-                y: -eyeHeight / 2,
-                width: eyeWidth,
-                height: eyeHeight
-            )
-            eye.fill(
-                Path(roundedRect: rect, cornerRadius: min(eyeWidth, eyeHeight) / 2, style: .continuous),
-                with: .linearGradient(
-                    Gradient(colors: [Color(hex: 0x080808), Color(hex: 0x252525)]),
-                    startPoint: CGPoint(x: 0, y: -eyeHeight / 2),
-                    endPoint: CGPoint(x: 0, y: eyeHeight / 2)
+        if processing > 0.01 {
+            var ring = context
+            ring.opacity = processing
+            let ringRadius = radius * 1.10
+            ring.translateBy(x: centre.x, y: centre.y)
+            ring.rotate(by: .radians(motion ? time * 1.3 : 0))
+            ring.stroke(
+                Path(ellipseIn: CGRect(
+                    x: -ringRadius,
+                    y: -ringRadius,
+                    width: ringRadius * 2,
+                    height: ringRadius * 2
+                )),
+                with: .color(.white.opacity(0.95)),
+                style: StrokeStyle(
+                    lineWidth: max(2.4, unit * 0.045),
+                    lineCap: .round,
+                    dash: [max(5, unit * 0.095), max(4, unit * 0.070)]
                 )
             )
+        }
+
+        let eyeUnit = unit
+        let thinkX = motion ? thinking * sin(time * 1.7) * unit * 0.018 : 0
+        let thinkY = motion ? thinking * sin(time * 1.1 + 1.2) * unit * 0.010 : 0
+        let eyeHeight = max(
+            eyeUnit * 0.025,
+            eyeUnit * dynamics.height * (1 - dynamics.blink * 0.94)
+        ) * (1 + surprised * 0.38)
+        let eyeWidth = eyeUnit * dynamics.width * (1 + surprised * 0.10)
+        let eyeY = centre.y + eyeUnit * 0.008 + dynamics.y * eyeUnit + thinkY
+        for side in [-1.0, 1.0] {
+            let x = centre.x + CGFloat(side) * eyeUnit * 0.115
+                + dynamics.x * eyeUnit + thinkX
+            let eyePath = Path(
+                roundedRect: CGRect(
+                    x: -eyeWidth / 2,
+                    y: -eyeHeight / 2,
+                    width: eyeWidth,
+                    height: eyeHeight
+                ),
+                cornerRadius: min(eyeWidth, eyeHeight) / 2,
+                style: .continuous
+            )
+            func drawEye(_ color: Color, opacity: CGFloat) {
+                guard opacity > 0.001 else { return }
+                var eye = context
+                eye.opacity = opacity
+                eye.translateBy(x: x, y: eyeY)
+                eye.rotate(by: .radians(Double(CGFloat(side) * dynamics.tilt)))
+                eye.fill(eyePath, with: .color(color))
+            }
+            drawEye(Color(hex: 0x111111), opacity: (1 - happy) * (1 - processing))
+            drawEye(.white, opacity: (1 - happy) * processing)
+
+            if happy > 0.001 {
+                let width = eyeWidth * 1.32
+                let height = max(eyeHeight * 0.52, eyeUnit * 0.028)
+                let base = eyeY + height * 0.24
+                var path = Path()
+                path.move(to: CGPoint(x: x - width / 2, y: base))
+                path.addQuadCurve(
+                    to: CGPoint(x: x + width / 2, y: base),
+                    control: CGPoint(x: x, y: base - height)
+                )
+                func drawArc(_ color: Color, opacity: CGFloat) {
+                    guard opacity > 0.001 else { return }
+                    var arc = context
+                    arc.opacity = opacity
+                    arc.stroke(
+                        path,
+                        with: .color(color),
+                        style: StrokeStyle(
+                            lineWidth: max(1.2, eyeWidth * 0.52),
+                            lineCap: .round
+                        )
+                    )
+                }
+                drawArc(Color(hex: 0x111111), opacity: happy * (1 - processing))
+                drawArc(.white, opacity: happy * processing)
+            }
+        }
+
+        if surprised > 0.01 {
+            var lines = context
+            lines.opacity = surprised
+            let top = centre.y - radius * 0.94
+            for offset in [-0.17, 0.0, 0.17] {
+                let start = CGPoint(x: centre.x + radius * CGFloat(offset), y: top)
+                let end = CGPoint(
+                    x: start.x + radius * CGFloat(offset) * 0.45,
+                    y: top - radius * 0.16
+                )
+                var path = Path()
+                path.move(to: start)
+                path.addLine(to: end)
+                lines.stroke(
+                    path,
+                    with: .color(.white.opacity(0.72)),
+                    style: StrokeStyle(
+                        lineWidth: max(1, unit * 0.014),
+                        lineCap: .round
+                    )
+                )
+            }
         }
     }
 
@@ -625,6 +700,7 @@ struct MakiMascotButton: View {
     var size: CGFloat = 86
     var calm = false
     var suspended = false
+    var processing = false
     var action: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var systemReduce
@@ -649,7 +725,8 @@ struct MakiMascotButton: View {
             mood: shownMood,
             size: size,
             calm: calm,
-            suspended: suspended
+            suspended: suspended,
+            processing: processing
         )
         .scaleEffect(
             x: waking && !reduced ? 1.05 : 1,
