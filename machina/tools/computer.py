@@ -238,15 +238,25 @@ def _private_browser_spec(routed: dict[str, Any]) -> dict:
         "OpenCLI", "Private browser", 1
     )
     content["backend"] = "private"
-    capabilities = []
-    for capability in spec.get("capabilities") or []:
-        capabilities.append(
-            {
-                "opencli-read": "private-browser-read",
-                "opencli-control": "private-browser-control",
-                "opencli-send": "private-browser-send",
-            }.get(capability, capability)
-        )
+    command = str(routed.get("command") or "").lower()
+    values = list(routed.get("args") or [])
+    # OpenCLI classifies every wait as control because `wait download` writes a
+    # file, and `close` because it can close the operator's tab. The private
+    # browser only waits on its own page and only closes its own tab, so those
+    # two are ordinary reads here.
+    private_read_only = command == "close" or (
+        command == "wait" and (not values or values[0] in {"selector", "text", "time"})
+    )
+    capabilities = ["private-browser-read"] if private_read_only else []
+    if not private_read_only:
+        for capability in spec.get("capabilities") or []:
+            capabilities.append(
+                {
+                    "opencli-read": "private-browser-read",
+                    "opencli-control": "private-browser-control",
+                    "opencli-send": "private-browser-send",
+                }.get(capability, capability)
+            )
     return {
         **spec,
         "operation": "tool.private_browser",

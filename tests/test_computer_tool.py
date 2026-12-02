@@ -83,6 +83,20 @@ def test_private_browser_click_is_a_send() -> None:
     assert "private-browser-send" in spec["capabilities"]
 
 
+def test_private_browser_wait_and_close_are_reads() -> None:
+    wait = action_spec(
+        {
+            "action": "browser",
+            "command": "wait",
+            "args": ["selector", "#ready"],
+            "session": "maki-test",
+        }
+    )
+    close = action_spec({"action": "browser", "command": "close", "session": "maki-test"})
+    assert wait["capabilities"] == ["private-browser-read"]
+    assert close["capabilities"] == ["private-browser-read"]
+
+
 def test_opencli_backend_keeps_signed_in_chrome_policy() -> None:
     spec = action_spec(
         {
