@@ -25,6 +25,7 @@ struct WorkerTranscriptButton: View {
                     }
                 }
             }
+            .buttonStyle(MakiButtonStyle(kind: .secondary, compact: true))
             .disabled(loading)
             if loading {
                 Text("Loading work…").font(.system(size: 12))

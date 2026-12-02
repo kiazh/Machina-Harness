@@ -82,6 +82,72 @@ private struct MakiFinishedGroup: Identifiable {
     var id: String { goal.id }
 }
 
+/// A delegated worker is a real task even when it is not attached to a
+/// resident goal. Keep it visible in Tasks with the same status language as
+/// the rest of Work, and let the operator open its transcript inline.
+private struct MakiWorkerRow: View {
+    let worker: ResidentWorker
+    let index: Int
+
+    private var label: String {
+        switch worker.status {
+        case "running": return "Working"
+        case "queued", "pending": return "Queued"
+        case "waiting_approval": return "Waiting for approval"
+        case "complete": return "Complete"
+        case "error", "failed": return "Failed"
+        case "interrupted": return "Interrupted"
+        case "cancelled": return "Stopped"
+        default: return worker.status.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    private var failed: Bool {
+        worker.status == "error" || worker.status == "failed"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(worker.task.isEmpty ? "Delegated task" : worker.task)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(MakiPalette.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(worker.agent.isEmpty ? "Delegated worker" : "\(worker.agent) worker")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MakiPalette.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                MakiBadge(text: label, warn: failed)
+            }
+            if let response = worker.response, !response.isEmpty, !worker.isActive {
+                Text(verbatim: response)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xBDBDBD))
+                    .lineLimit(4)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let session = worker.sessionId, !session.isEmpty {
+                WorkerTranscriptButton(sessionID: session)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color(hex: 0x0F0F0F))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Color(hex: 0x262626), lineWidth: 1)
+        )
+        .makiReveal(delay: 0.01 + Double(index) * 0.02)
+    }
+}
+
 // MARK: - Work
 
 struct MakiWorkView: View {
@@ -110,9 +176,31 @@ struct MakiWorkView: View {
         return model.messages.last(where: { $0.fromUser })?.text
     }
 
+    private var goalWorkerSessions: Set<String> {
+        Set(model.goals.compactMap { $0.worker_session_id }.filter { !$0.isEmpty })
+    }
+
+    private var activeWorkers: [ResidentWorker] {
+        let ownSession = model.status?.sessionId
+        let workers = (model.status?.workers ?? []).filter { worker in
+            guard let session = worker.sessionId, !session.isEmpty else { return false }
+            return worker.isActive && session != ownSession && !goalWorkerSessions.contains(session)
+        }
+        return Array(workers.prefix(8))
+    }
+
+    private var finishedWorkers: [ResidentWorker] {
+        let ownSession = model.status?.sessionId
+        let workers = (model.status?.workers ?? []).filter { worker in
+            guard let session = worker.sessionId, !session.isEmpty else { return false }
+            return !worker.isActive && session != ownSession && !goalWorkerSessions.contains(session)
+        }
+        return Array(workers.prefix(12))
+    }
+
     private var activeTaskCount: Int {
         let goals = model.goals.filter { $0.status == "active" || $0.status == "paused" }.count
-        return goals + (currentTaskTitle == nil ? 0 : 1)
+        return goals + activeWorkers.count + (currentTaskTitle == nil ? 0 : 1)
     }
 
     private var sectionTitle: String {
@@ -125,14 +213,28 @@ struct MakiWorkView: View {
 
     private var sectionCount: Int {
         switch filter {
-        case .all: return model.goals.count + (currentTaskTitle == nil ? 0 : 1)
+        case .all:
+            return model.goals.count + activeWorkers.count + finishedWorkers.count
+                + (currentTaskTitle == nil ? 0 : 1)
         case .active: return activeTaskCount
-        case .finished: return finishedGoals.count
+        case .finished: return finishedGoals.count + finishedWorkers.count
         }
     }
 
     private var finishedGoals: [ResidentGoal] {
         model.goals.filter { $0.status == "done" || $0.status == "cancelled" }
+    }
+
+    private var hasVisibleRows: Bool {
+        switch filter {
+        case .active:
+            return !displayedGoals.isEmpty || currentTaskTitle != nil || !activeWorkers.isEmpty
+        case .all:
+            return !displayedGoals.isEmpty || currentTaskTitle != nil
+                || !activeWorkers.isEmpty || !finishedWorkers.isEmpty
+        case .finished:
+            return !displayedGoals.isEmpty || !finishedWorkers.isEmpty
+        }
     }
 
     private var filtered: [ResidentGoal] {
@@ -273,13 +375,19 @@ struct MakiWorkView: View {
                 .padding(.bottom, 6)
             }
 
-            if displayedGoals.isEmpty && currentTaskTitle == nil {
+            if !hasVisibleRows {
                 MakiEmpty.line(
                     filter == .active
                         ? "No tasks in progress. Ask me to open something, search, or make a change."
                         : "Nothing in this part of the workbench yet."
                 )
             } else {
+                if filter != .finished {
+                    ForEach(Array(activeWorkers.enumerated()), id: \.element.id) { index, worker in
+                        MakiWorkerRow(worker: worker, index: index)
+                            .padding(.bottom, 6)
+                    }
+                }
                 ForEach(Array(displayedGoals.enumerated()), id: \.element.id) { index, row in
                     MakiWorkRow(
                         title: row.goal.title,
@@ -291,6 +399,12 @@ struct MakiWorkView: View {
                         index: index,
                         action: { actions.openGoal(row.goal.id) }
                     )
+                }
+                if filter != .active {
+                    ForEach(Array(finishedWorkers.enumerated()), id: \.element.id) { index, worker in
+                        MakiWorkerRow(worker: worker, index: displayedGoals.count + index)
+                            .padding(.top, 6)
+                    }
                 }
             }
 
