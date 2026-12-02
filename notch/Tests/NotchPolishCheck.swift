@@ -202,7 +202,7 @@ enum NotchPolishCheck {
             "struct MakiLandscapeArt",
             "let snowCount = animated",
             "static func seed(for text: String)",
-            "case .resting: return 0.26",
+            "case .resting: return 0.18",
             "private var still: Bool { reduced || mood == .offline }",
             "case .resting: amp = 0.13",
             "case .resting: return \"Maki is ready\"",

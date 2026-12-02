@@ -267,13 +267,13 @@ enum MakiMood: String {
 
     var eyeHeight: CGFloat {
         switch self {
-        case .offline: return 0.08
-        case .resting: return 0.26
-        case .working: return 0.21
-        case .sharing: return 0.27
-        case .listening: return 0.28
-        case .waiting: return 0.30
-        case .idle: return 0.27
+        case .offline: return 0.06
+        case .resting: return 0.18
+        case .working: return 0.15
+        case .sharing: return 0.19
+        case .listening: return 0.20
+        case .waiting: return 0.21
+        case .idle: return 0.19
         }
     }
 
@@ -416,8 +416,8 @@ struct MakiExpandedShellEdge: Shape {
 final class MakiAvatarDynamics {
     var x: CGFloat = 0
     var y: CGFloat = 0
-    var height: CGFloat = 0.27
-    var width: CGFloat = 0.11
+    var height: CGFloat = 0.19
+    var width: CGFloat = 0.078
     var tilt: CGFloat = 0
     var blink: CGFloat = 0
     var happy: CGFloat = 0
@@ -433,7 +433,7 @@ final class MakiAvatarDynamics {
         x = 0
         y = 0
         height = mood.eyeHeight
-        width = mood == .sharing ? 0.115 : 0.11
+        width = mood == .sharing ? 0.082 : 0.078
         tilt = 0
         blink = 0
         happy = mood == .sharing ? 1 : 0
@@ -459,7 +459,7 @@ final class MakiAvatarDynamics {
         x += (target.x - x) * k
         y += (target.y - y) * k
         height += (mood.eyeHeight - height) * k
-        width += ((mood == .sharing ? 0.115 : 0.11) - width) * k
+        width += ((mood == .sharing ? 0.082 : 0.078) - width) * k
         let targetTilt: CGFloat = mood == .working ? -0.09 : 0
         tilt += (targetTilt - tilt) * k
 
@@ -602,7 +602,7 @@ struct MakiAvatar: View {
         let eyeWidth = eyeUnit * dynamics.width * (1 + surprised * 0.10)
         let eyeY = centre.y + eyeUnit * 0.008 + dynamics.y * eyeUnit + thinkY
         for side in [-1.0, 1.0] {
-            let x = centre.x + CGFloat(side) * eyeUnit * 0.115
+            let x = centre.x + CGFloat(side) * eyeUnit * 0.10
                 + dynamics.x * eyeUnit + thinkX
             let eyePath = Path(
                 roundedRect: CGRect(
