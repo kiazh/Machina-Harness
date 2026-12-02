@@ -227,9 +227,9 @@ async def test_handoff_grants_project_and_steers_the_gateway_queue(
         assert params["sessionId"] == str(target)
         return project
 
-    async def submit(params, *, admit_project=None):
+    async def submit(params, *, admit_turn=None):
         if params["sessionId"] == str(target):
-            assert admit_project is not None
+            assert admit_turn is not None
             assert project_handoffs.active_handoff.get() is None
             assert runtime.turn_screen_text.get() is None
             assert agents.current_session_id.get() is None

@@ -1,6 +1,14 @@
 -- Maki: profile, core memory, autonomy grants, audit, goals.
 -- Additive only; applied by initialize_runtime_schema on existing databases.
 
+-- A worker grant and its Talk delivery use the existing delegation row.
+-- A NULL due time means the outcome has no outstanding Talk report.
+ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS resident_report_due TIMESTAMPTZ;
+ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS resident_report_turn_id TEXT;
+ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS resident_report_attempts SMALLINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_agent_messages_resident_report
+    ON agent_messages(session_id, resident_report_due, id) WHERE resident_report_due IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS resident_profile (
     profile_key TEXT PRIMARY KEY DEFAULT 'default',
     session_id UUID REFERENCES sessions(id) ON DELETE SET NULL,

@@ -17,7 +17,7 @@ import os
 import secrets
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from logging.handlers import RotatingFileHandler
 from typing import Any, Protocol
@@ -72,11 +72,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 CLAIM_RENEW_INTERVAL_SECONDS = 30.0
 CANCEL_JOIN_TIMEOUT_SECONDS = 0.1
-# A worker completion report waits for the coordinator's current turn, then
-# makes a few attempts if another turn claims the session first.
-WORKER_REPORT_WAIT_SECONDS = 60.0
-WORKER_REPORT_RETRIES = 3
-WORKER_REPORT_RETRY_SECONDS = 2.0
 # W5: bound session.resume history like the REST session endpoint
 # (machina/api/routes/sessions.py reads context chunks with limit=200).
 # RF4-W5: session.resume must not serialize an unbounded transcript, but the
@@ -447,67 +442,6 @@ class Gateway:
         task = self._turns.get(str(session_id))
         return (task is not None and not task.done()) or self.operations.session_running(session_id)
 
-    async def _report_worker_complete(
-        self,
-        parent_session_id: uuid.UUID,
-        completions: Sequence[Any],
-    ) -> None:
-        """Report a coalesced batch of finished resident workers into Talk.
-
-        The coordinator may still be replying to the original request, so the
-        report waits (bounded) for that turn to end. A busy session that never
-        frees, or a submission rejected again, is logged and dropped; the
-        durable results remain in Work.
-        """
-        from machina.resident.runtime import is_coordinator
-        from machina.resident.worker_updates import worker_completion_prompt
-
-        completions = [
-            completion
-            for completion in completions
-            if getattr(completion, "child_session_id", None) != parent_session_id
-        ]
-        if not self.db_ready or not completions:
-            return
-        try:
-            if not await is_coordinator(parent_session_id):
-                return
-            if await session_manager.get_fresh(parent_session_id) is None:
-                return
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + WORKER_REPORT_WAIT_SECONDS
-            while self.turn_running(parent_session_id):
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    logger.info(
-                        "worker completion report skipped: resident session %s stayed busy",
-                        parent_session_id,
-                    )
-                    return
-                await asyncio.sleep(min(1.0, remaining))
-            text = worker_completion_prompt(completions)
-            for attempt in range(WORKER_REPORT_RETRIES):
-                try:
-                    await self._prompt_submit(
-                        {"sessionId": str(parent_session_id), "text": text},
-                        resident_receipt=True,
-                    )
-                    return
-                except RpcError as error:
-                    if error.code == TURN_IN_PROGRESS and attempt + 1 < WORKER_REPORT_RETRIES:
-                        await asyncio.sleep(WORKER_REPORT_RETRY_SECONDS)
-                        continue
-                    logger.warning(
-                        "worker completion report dropped for %s (%s): %s",
-                        parent_session_id,
-                        error.code,
-                        error.message,
-                    )
-                    return
-        except Exception as error:
-            # Reporting must never surface into the worker's cleanup path.
-            logger.warning("worker completion report failed for %s: %s", parent_session_id, error)
-
     def _cancel_starting_turn(self, session_id: str) -> bool:
         turn_id = self._starting_turns.get(session_id)
         if turn_id is None:
@@ -661,6 +595,10 @@ class Gateway:
         """
         from machina.core.runtime import _bounded_join
 
+        worker_reports = getattr(self, "_maki_worker_reports", None)
+        if worker_reports is not None:
+            worker_reports.cancel()
+            await _bounded_join([worker_reports], timeout=timeout, label="resident worker reports")
         daemon = getattr(self, "_maki_daemon", None)
         if daemon is not None:
             task = daemon.stop()
@@ -1194,7 +1132,7 @@ class Gateway:
         *,
         resident_receipt: bool = False,
         client_request_id: uuid.UUID | None = None,
-        admit_project: Callable[[uuid.UUID, str, str], Awaitable[None]] | None = None,
+        admit_turn: Callable[[uuid.UUID, str, str], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         self.require_db()
         session = await self.get_session(params)
@@ -1241,8 +1179,8 @@ class Gateway:
         if isinstance(getattr(session, "state", None), dict):
             harness_platform = str(session.state.get("harness_platform") or "").strip()
         if harness_platform:
-            if admit_project is not None:
-                raise RpcError(INVALID_PARAMS, "This project needs a native Harness session.")
+            if admit_turn is not None:
+                raise RpcError(INVALID_PARAMS, "This action needs a native Harness session.")
             if client_request_id is not None:
                 raise RpcError(INVALID_PARAMS, "This request needs a native resident session.")
             key = str(session.id)
@@ -1283,7 +1221,7 @@ class Gateway:
         # acquired - removed). Fails closed on claim errors.
         turn_id = uuid.uuid4().hex[:12]
         token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
-        if not token and admit_project is None and db.connected:
+        if not token and admit_turn is None and db.connected:
             from machina.resident.life import interrupt
 
             if await interrupt(session.id):
@@ -1302,12 +1240,12 @@ class Gateway:
 
             await _end(session.id, token)
             raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
-        if admit_project is not None:
+        if admit_turn is not None:
             from machina.core.background_tasks import await_joined
             from machina.core.turns import end_turn
 
             try:
-                await admit_project(session.id, token, turn_id)
+                await admit_turn(session.id, token, turn_id)
             except BaseException:
                 await await_joined(end_turn(session.id, token))
                 raise
@@ -2073,6 +2011,10 @@ class Gateway:
                         )
 
                     agent = await lifecycle.prepare(session, builder=_build_injected)
+                from machina.resident.worker_updates import report_only
+
+                if report_only.get():
+                    agent.allowed_tools = []
                 self._record_stage(turn_id, "waiting_for_provider", session_id=sid)
                 # R4-010: driver-owned turn scope — the context must be set
                 # before per-step tasks are created (see TurnEngine.stream).

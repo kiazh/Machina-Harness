@@ -22,7 +22,7 @@ from machina.resident import initiative, presence, self_model, store
 
 OPERATION = "resident.life.write"
 PROFILE = store.DEFAULT_PROFILE_KEY
-INPUT_BOUND = 8_960
+INPUT_BOUND = 9_600
 OUTPUT_LIMIT = 2_048
 ARTIFACT_LIMIT = 4_096
 ARTIFACT_FORMATS = frozenset({"txt", "md", "py", "js", "json", "html", "svg"})

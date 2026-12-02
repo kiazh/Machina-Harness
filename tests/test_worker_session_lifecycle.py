@@ -195,16 +195,6 @@ async def _async_value(value):
     return value
 
 
-def _capture_notifications(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
-    notifications: list[tuple] = []
-
-    def notify(*args):
-        notifications.append(args)
-
-    monkeypatch.setattr("machina.resident.worker_updates.notify_worker_complete", notify)
-    return notifications
-
-
 @pytest.mark.asyncio
 async def test_completed_worker_session_is_deleted_not_archived(monkeypatch):
     parent = Session(id=uuid.uuid4(), title="User chat")
@@ -245,103 +235,9 @@ async def test_completed_resident_worker_is_deleted_not_archived(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_resident_completion_notifies_talk(monkeypatch):
+async def test_cancelled_resident_worker_settles_as_cancelled(monkeypatch):
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
-    fakes = _install_fakes(
-        monkeypatch, store, _completed("Resident result"), resident_route=("kiro", "claude")
-    )
-
-    await fakes["orchestrator"].delegate(
-        "researcher", "Summarize findings", parent_session_id=resident.id
-    )
-
-    child_id = store.created[0].id
-    assert notified == [
-        (resident.id, child_id, "Summarize findings", "complete", "Resident result")
-    ]
-
-
-@pytest.mark.asyncio
-async def test_resident_error_notifies_talk(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
-    failure = SimpleNamespace(
-        content="provider failed",
-        tokens_used=1,
-        iterations=1,
-        needs_approval=[],
-        outcome="failed",
-    )
-    fakes = _install_fakes(monkeypatch, store, failure, resident_route=("kiro", "claude"))
-
-    result = await fakes["orchestrator"].delegate(
-        "researcher", "Summarize findings", parent_session_id=resident.id
-    )
-
-    assert result.status == "error"
-    assert notified == [
-        (resident.id, store.created[0].id, "Summarize findings", "error", "provider failed")
-    ]
-
-
-@pytest.mark.asyncio
-async def test_resident_waiting_approval_does_not_notify(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
-    paused = SimpleNamespace(
-        content="Need approval",
-        tokens_used=2,
-        iterations=1,
-        needs_approval=[{"kind": "approval", "reason": "send email"}],
-        outcome="completed",
-    )
-    fakes = _install_fakes(monkeypatch, store, paused, resident_route=("kiro", "claude"))
-
-    result = await fakes["orchestrator"].delegate(
-        "researcher", "Draft the message", parent_session_id=resident.id
-    )
-
-    assert result.status == "waiting_approval"
-    assert notified == []
-
-
-@pytest.mark.asyncio
-async def test_non_resident_completion_does_not_notify(monkeypatch):
-    parent = Session(id=uuid.uuid4(), title="User chat")
-    store = FakeSessions(parent)
-    notified = _capture_notifications(monkeypatch)
-    fakes = _install_fakes(monkeypatch, store, _completed())
-
-    await fakes["orchestrator"].delegate(
-        "researcher", "Check one source", parent_session_id=parent.id
-    )
-
-    assert notified == []
-
-
-@pytest.mark.asyncio
-async def test_commitment_completion_does_not_notify(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
-    fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
-
-    await fakes["orchestrator"].delegate(
-        "harness", "Commitment: check the queue", parent_session_id=resident.id
-    )
-
-    assert notified == []
-
-
-@pytest.mark.asyncio
-async def test_cancelled_resident_worker_does_not_notify(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
     fakes = _install_fakes(
         monkeypatch,
         store,
@@ -353,14 +249,13 @@ async def test_cancelled_resident_worker_does_not_notify(monkeypatch):
         await fakes["orchestrator"].delegate(
             "researcher", "Summarize findings", parent_session_id=resident.id
         )
-    assert notified == []
+    assert fakes["calls"]["ends"][-1]["status"] == "cancelled"
 
 
 @pytest.mark.asyncio
-async def test_interrupted_resident_worker_does_not_notify(monkeypatch):
+async def test_interrupted_resident_worker_settles_as_interrupted(monkeypatch):
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
-    notified = _capture_notifications(monkeypatch)
     fakes = _install_fakes(
         monkeypatch,
         store,
@@ -374,11 +269,11 @@ async def test_interrupted_resident_worker_does_not_notify(monkeypatch):
     )
 
     assert result.status == "interrupted"
-    assert notified == []
+    assert fakes["calls"]["ends"][-1]["status"] == "interrupted"
 
 
 @pytest.mark.asyncio
-async def test_three_parallel_research_tracks_coalesce_into_one_report(monkeypatch):
+async def test_three_parallel_research_tracks_keep_distinct_worker_outcomes(monkeypatch):
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
     fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
@@ -397,32 +292,14 @@ async def test_three_parallel_research_tracks_coalesce_into_one_report(monkeypat
             raise AssertionError("unexpected assignment")
 
     fakes["orchestrator"]._agent_factory = lambda _definition: TaskAgent()
-    reports: list[tuple] = []
-
-    async def reporter(parent, completions):
-        reports.append(
-            (parent, list(completions), worker_updates.worker_completion_prompt(completions))
-        )
-
-    from machina.resident import worker_updates
-
-    monkeypatch.setattr(worker_updates, "WORKER_REPORT_COALESCE_SECONDS", 0.02)
-    worker_updates.register_worker_reporter(reporter)
-    try:
-        results = await fakes["orchestrator"].run_parallel(
-            [
-                ("researcher", "booking track 1"),
-                ("researcher", "agoda track 2"),
-                ("researcher", "direct track 3"),
-            ],
-            parent_session_id=resident.id,
-        )
-        for _ in range(100):
-            if reports:
-                break
-            await asyncio.sleep(0.01)
-    finally:
-        worker_updates.register_worker_reporter(None)
+    results = await fakes["orchestrator"].run_parallel(
+        [
+            ("researcher", "booking track 1"),
+            ("researcher", "agoda track 2"),
+            ("researcher", "direct track 3"),
+        ],
+        parent_session_id=resident.id,
+    )
 
     assert len(results) == 3
     assert all(result.status == "complete" for result in results)
@@ -431,15 +308,11 @@ async def test_three_parallel_research_tracks_coalesce_into_one_report(monkeypat
     assert len(store.created) == 3
     assert store.deleted == [session.id for session in store.created]
 
-    assert len(reports) == 1
-    parent, completions, prompt = reports[0]
-    assert parent == resident.id
-    assert len(completions) == 3
-    assert prompt.startswith(worker_updates.INTERNAL_WORKER_REPORT_MARKER)
-    assert "3 workers finished for this assignment" in prompt
-    assert "Report one combined result" in prompt
-    for label in ("booking", "agoda", "direct"):
-        assert f"result {label}" in prompt
+    assert {end["response"] for end in fakes["calls"]["ends"]} == {
+        "result booking",
+        "result agoda",
+        "result direct",
+    }
 
 
 @pytest.mark.asyncio

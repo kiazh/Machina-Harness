@@ -998,24 +998,6 @@ class Orchestrator:
                 )
             except Exception as error:
                 record_failure("orchestrator.plan_task_completion", error)
-            # A resident worker's result must reach Talk after the coordinator
-            # already replied. Schedule (never await) a bounded report; the
-            # durable row above is the fallback when no reporter is live.
-            if (
-                resident_route is not None
-                and parent_session_id is not None
-                and status in {"complete", "error"}
-                and not task.lstrip().startswith("Commitment:")
-            ):
-                from machina.resident.worker_updates import notify_worker_complete
-
-                notify_worker_complete(
-                    parent_session_id,
-                    child.id,
-                    task,
-                    status,
-                    _redacted(final_content),
-                )
             if status == "waiting_approval":
                 # Paused: the worker cannot proceed without a decision. Blocker on the board.
                 pause_detail = "; ".join(
@@ -1429,9 +1411,17 @@ class Orchestrator:
         """Persist delegation completion with a redacted response and usage count."""
         await db.execute(
             """
-            UPDATE agent_messages
-            SET status = $2, response = $3, tokens_used = $4, completed_at = now()
-            WHERE id = $1
+            UPDATE agent_messages AS message
+            SET status = $2, response = $3, tokens_used = $4, completed_at = now(),
+                resident_report_due = CASE
+                    WHEN message.status IN ('queued','pending','running','waiting_approval')
+                         AND $2 IN ('complete','error')
+                         AND message.child_session_id <> message.session_id
+                         AND ltrim(message.task) NOT LIKE 'Commitment:%'
+                         AND EXISTS (SELECT 1 FROM resident_profile
+                                     WHERE profile_key = 'default' AND session_id = message.session_id)
+                    THEN now() ELSE message.resident_report_due END
+            WHERE message.id = $1
             """,
             message_id,
             status,

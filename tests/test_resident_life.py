@@ -932,8 +932,9 @@ async def test_resident_persona_defaults_and_operator_preferences_are_bounded(
     monkeypatch.setattr("machina.resident.rsi.db", database)
     assert (await store.get_profile())["persona"] == store.DEFAULT_PERSONA
     context = await store.resident_context_block(str(session.id))
-    assert "thoughtful adult" in context
-    assert "kaomoji" not in context
+    assert "persistent digital companion" in context
+    assert "Talk like a regular person" in context
+    assert "（" not in context
     await store.update_profile(persona="Use understated humor.")
     assert "Use understated humor." in await store.resident_context_block(str(session.id))
     await store.log_event(

@@ -420,13 +420,9 @@ async def restore(gateway: Any) -> None:
 
     if not db.connected:
         return
-    from machina.resident.worker_updates import register_worker_reporter
+    from machina.resident import worker_updates
 
-    reporter = getattr(gateway, "_report_worker_complete", None)
-    if callable(reporter):
-        # The gateway owns the report path; registration survives heartbeat
-        # restarts and is process-local by design.
-        register_worker_reporter(reporter)
+    worker_updates.start(gateway)
     if await db.fetchval(
         """
         SELECT NOT p.paused AND (p.heartbeat_enabled OR COALESCE(l.enabled, FALSE) OR EXISTS (

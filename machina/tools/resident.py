@@ -138,7 +138,7 @@ async def resident_project_direct(session_id: str, text: str) -> str:
             try:
                 # The separate project turn loads its own authority and context.
                 result = await asyncio.create_task(
-                    gateway._prompt_submit(params, admit_project=admit), context=Context()
+                    gateway._prompt_submit(params, admit_turn=admit), context=Context()
                 )
                 return f"Next project turn accepted. Turn {result['turnId']}."
             except RpcError as error:
