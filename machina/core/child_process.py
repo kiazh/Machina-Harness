@@ -262,6 +262,8 @@ def run_bounded(
     thread started after the deadline/output-draining supervision is live
     (F14), so a large input can never block the timer.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return BoundedResult(None, "", "", timed_out=False, truncated=False)
     target_cwd = Path(cwd) if cwd is not None else Path(os.getcwd())
     if env is None:
         env = sanitized_env(extra_env_var)
@@ -318,15 +320,20 @@ def run_bounded(
             # line at a time shows up live instead of at process exit.
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             while True:
-                chunk = decoder.decode(stream.read1(8192))
+                raw = stream.read1(8192)
+                chunk = decoder.decode(raw, final=not raw)
                 if not chunk:
-                    return
+                    if not raw:
+                        return
+                    continue
                 room = cap - total
                 if room <= 0:
                     if is_stdout:
                         exceeded.set()
                         return
                     stderr_truncated.set()
+                    if not raw:
+                        return
                     continue  # stderr past the cap: keep draining, discard
                 kept = chunk[:room]
                 parts.append(kept)
@@ -342,6 +349,8 @@ def run_bounded(
                         exceeded.set()
                         return
                     stderr_truncated.set()
+                if not raw:
+                    return
 
         timer = threading.Timer(timeout, stop_on_timeout)
         timer.daemon = True

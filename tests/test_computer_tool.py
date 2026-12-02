@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import sys
+import uuid
+
+import pytest
+
+from machina.core.exceptions import ToolError
+from machina.tools.agents import current_session_id
 from machina.tools.base import registry
-from machina.tools.computer import _snapshot_text, action_spec
+from machina.tools.computer import _snapshot_text, action_spec, computer
 
 
 def test_model_sees_one_computer_surface() -> None:
@@ -60,3 +70,144 @@ def test_browser_action_reuses_opencli_policy() -> None:
     spec = action_spec({"action": "browser", "command": "state", "session": "maki-test"})
     assert spec["operation"] == "tool.opencli"
     assert "opencli-read" in spec["capabilities"]
+
+
+@pytest.fixture
+def native_driver(tmp_path, monkeypatch):
+    executable = tmp_path / "agent-desktop"
+
+    def install(source: str) -> None:
+        executable.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
+        executable.chmod(0o755)
+
+    monkeypatch.setenv("MACHINA_AGENT_DESKTOP_BIN", str(executable))
+    return install
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="fixtures exercise POSIX process-group ownership")
+async def test_cancelled_native_action_stops_child_after_launcher_exits(
+    native_driver, tmp_path
+) -> None:
+    ready = tmp_path / "child-ready"
+    late_effect = tmp_path / "late-effect"
+    native_driver(
+        f"""import os, time
+from pathlib import Path
+if os.fork():
+    os._exit(0)
+Path({str(ready)!r}).touch()
+time.sleep(0.5)
+Path({str(late_effect)!r}).touch()
+"""
+    )
+    action = asyncio.create_task(computer("click", ref="@s1:e1"))
+    try:
+        async with asyncio.timeout(3):
+            while not ready.exists():
+                await asyncio.sleep(0.01)
+        action.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await action
+        await asyncio.sleep(0.55)
+        assert not late_effect.exists()
+    finally:
+        if not action.done():
+            action.cancel()
+            await asyncio.gather(action, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_native_output_limit_stops_unfinished_helper(native_driver, tmp_path) -> None:
+    late_effect = tmp_path / "late-effect"
+    native_driver(
+        f"""import sys, time
+from pathlib import Path
+sys.stdout.write('x' * 500_000)
+sys.stdout.flush()
+time.sleep(0.5)
+Path({str(late_effect)!r}).touch()
+"""
+    )
+    with pytest.raises(ToolError, match="output exceeded"):
+        await computer("observe", app="Finder")
+    await asyncio.sleep(0.55)
+    assert not late_effect.exists()
+
+
+@pytest.mark.asyncio
+async def test_native_snapshot_decodes_a_title_written_in_separate_utf8_chunks(native_driver):
+    native_driver(
+        r"""import os, time
+os.write(1, b'{"ok": true, "data": {"tree": {"role": "button", "name": "')
+time.sleep(0.1)
+os.write(1, b'\xe2')
+time.sleep(0.1)
+os.write(1, b'\x86\x92 Save"}}}')
+"""
+    )
+
+    assert "Save" in await computer("observe", app="Finder")
+
+
+@pytest.mark.asyncio
+async def test_native_input_timeout_returns_unknown_outcome(native_driver, monkeypatch):
+    from machina.core import child_process
+
+    native_driver('raise SystemExit("test should use the timeout fixture")')
+    invocations = []
+
+    def timed_out(argv, **_kwargs):
+        invocations.append(argv[1])
+        return child_process.BoundedResult(-9, "", "", timed_out=True, truncated=False)
+
+    monkeypatch.setattr(child_process, "run_bounded", timed_out)
+    with pytest.raises(ToolError, match="outcome is unverified.*Observe"):
+        await computer("click", ref="@s1:e1")
+
+    assert invocations == ["click"]
+
+
+@pytest.mark.asyncio
+async def test_native_refs_belong_to_the_worker_that_observed_them(native_driver, tmp_path) -> None:
+    log = tmp_path / "input.json"
+    native_driver(
+        f"""import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+session = args[args.index('--session') + 1] if '--session' in args else 'global'
+ref = '@s' + session + ':e1'
+if args[0] == 'snapshot':
+    print(json.dumps({{'ok': True, 'data': {{'tree': {{'role': 'textfield', 'ref_id': ref}}}}}}))
+elif ref not in args:
+    print(json.dumps({{'ok': False, 'error': {{'code': 'SNAPSHOT_NOT_FOUND',
+        'recovery': {{'requires_fresh_snapshot': True}},
+        'disposition': {{'delivery': 'not_delivered', 'retry': 'safe'}}}}}}))
+else:
+    Path({str(log)!r}).write_text(json.dumps({{'argv': args, 'text': sys.stdin.read()}}))
+    print('{{"ok": true}}')
+"""
+    )
+
+    async def worker_call(session, **kwargs):
+        token = current_session_id.set(session)
+        try:
+            return await computer(**kwargs)
+        finally:
+            current_session_id.reset(token)
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    observed = await asyncio.gather(
+        worker_call(first, action="observe", app="Finder"),
+        worker_call(second, action="observe", app="Calculator"),
+    )
+    assert observed[0] != observed[1]
+    ref = f"@s{first}:e1"
+    assert ref in observed[0]
+    with pytest.raises(ToolError, match="observe.*fresh"):
+        await worker_call(second, action="type", ref=ref, text="wrong worker")
+    assert not log.exists()
+    assert await worker_call(first, action="type", ref=ref, text="hello π") == "typed"
+    typed = json.loads(log.read_text(encoding="utf-8"))
+    assert typed["text"] == "hello π"
+    assert "hello π" not in typed["argv"]

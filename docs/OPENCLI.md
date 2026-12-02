@@ -37,10 +37,10 @@ If the binary is not on `PATH`, point Machina at it explicitly:
 export MACHINA_OPENCLI_BIN=/absolute/path/to/opencli
 ```
 
-`machina doctor` reports the installed version and reminds you to run
-`opencli doctor` for Browser Bridge connectivity. When the tool is called and
-the binary is missing, it returns the same one-screen setup block instead of a
-generic execution error. `machina doctor` does not install anything.
+Setup and `machina doctor` report the installed version and run a live
+Browser Bridge diagnostic. A successful diagnostic command can still report
+that Chrome did not connect. When OpenCLI is missing, Machina reports the
+setup state without attempting a browser action.
 
 Multiple Chrome profiles are selected by OpenCLI itself (`opencli profile list`,
 `opencli profile rename`, `opencli profile use`, or `OPENCLI_PROFILE`). Do not
@@ -65,9 +65,10 @@ put a profile name in Machina's tool arguments; use OpenCLI's own configuration.
   `--session`, `--profile`, `--format`, `--output`, `--include-sensitive` and
   shell syntax are rejected. This keeps session routing, output format and file
   writes under Machina's control.
-- `session`: required for every `browser` command. Use one reusable,
-  task-scoped name and finish with `browser close`. Site adapters manage their
-  own OpenCLI site session and must omit `session`.
+- `session`: the unified `computer` tool defaults to the calling worker’s
+  browser session. A caller can name an existing session explicitly. Direct
+  `opencli` browser calls require a name. Finish with `browser close`. Site
+  adapters manage their own session and omit this field.
 - `timeout`: 1-180 seconds, default 90.
 
 Successful output is OpenCLI's JSON on stdout. OpenCLI failures that still emit

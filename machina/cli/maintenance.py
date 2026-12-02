@@ -238,7 +238,7 @@ def doctor():
     )
     from machina.tools.opencli import OPENCLI_SETUP, opencli_status
 
-    opencli = opencli_status()
+    opencli = opencli_status(doctor=True)
     if opencli.get("installed"):
         opencli_detail = str(opencli.get("version") or "installed (version unavailable)")
     else:
@@ -250,10 +250,11 @@ def doctor():
         OPENCLI_SETUP,
     )
     if opencli.get("installed"):
-        console.print(
-            "      Browser Bridge: verify with `opencli doctor` "
-            "(install the OpenCLI Chrome extension first).",
-            style="dim",
+        check(
+            "Browser Bridge",
+            opencli.get("bridge") == "connected",
+            str(opencli.get("bridge")),
+            "Open Chrome with the OpenCLI Browser Bridge extension enabled.",
         )
     ui_deps = ui_dir() / "node_modules" / "@earendil-works" / "pi-tui"
     check(
@@ -397,15 +398,17 @@ def _interop_state_lines(report) -> list[str]:
 
 
 def _setup_opencli_line() -> str:
-    """Setup-time OpenCLI status: never installs, only reports the next action."""
+    """Report whether the installed Chrome bridge answered a live probe."""
     from machina.tools.opencli import OPENCLI_SETUP, opencli_status
 
-    status = opencli_status()
+    status = opencli_status(doctor=True)
     if status.get("installed"):
         version = status.get("version") or "installed"
+        if status.get("bridge") == "connected":
+            return f"OpenCLI: {version}. Browser Bridge connected."
         return (
-            f"OpenCLI: {version}; verify the Browser Bridge with `opencli doctor` "
-            "(see docs/OPENCLI.md)."
+            f"OpenCLI: {version}. Browser Bridge unavailable. "
+            "Open Chrome with the OpenCLI Browser Bridge extension enabled."
         )
     detail = OPENCLI_SETUP.removeprefix("OpenCLI is not installed. ")
     return f"OpenCLI: not installed. {detail}"

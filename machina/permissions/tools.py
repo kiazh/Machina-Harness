@@ -15,7 +15,7 @@ from machina.connectors.execution import call_spec
 from machina.connectors.management import connect_spec, disconnect_spec
 
 
-def action_for_tool(name: str, args: dict) -> dict:
+def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
     """Return broker kwargs for tool *name* with *args* (operation/targets/...)."""
     args = args or {}
     if name == "mcp_call":
@@ -37,7 +37,7 @@ def action_for_tool(name: str, args: dict) -> dict:
     if name == "computer":
         from machina.tools.computer import action_spec
 
-        return action_spec(args)
+        return action_spec(args, session_id=session_id)
     if name == "opencli":
         # Validation is shared with execution: unknown sites/commands, flags,
         # session names and URLs fail before authorization. Read-only calls

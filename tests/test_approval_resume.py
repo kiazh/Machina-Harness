@@ -92,3 +92,26 @@ async def test_resume_digest_changes_when_arguments_change(monkeypatch):
     second = await approval_resume.resumed_request(record, {"path": "notes.txt", "content": "two"})
 
     assert first.digest != second.digest
+
+
+@pytest.mark.asyncio
+async def test_computer_resume_keeps_default_browser_session_in_review(monkeypatch):
+    monkeypatch.setattr(approval_resume, "resolve_execution_context", _context)
+    session = "00000000-0000-0000-0000-000000000004"
+    record = {
+        "session_id": session,
+        "agent_id": "coder",
+        "turn_id": "turn-4",
+        "proposal": {"tool": "computer"},
+    }
+    arguments = {"action": "browser", "command": "click", "args": ["@e1"]}
+    request = await approval_resume.resumed_request(record, arguments)
+
+    explicit = await approval_resume.resumed_request(
+        record, {**arguments, "session": f"maki-{session}"}
+    )
+    shared = await approval_resume.resumed_request(record, {**arguments, "session": "maki"})
+
+    assert request.digest == explicit.digest
+    assert request.digest != shared.digest
+    assert "opencli-send" in request.capabilities

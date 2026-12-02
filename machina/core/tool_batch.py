@@ -768,9 +768,9 @@ class ToolBatchExecutor:
             from machina.core.runtime import runtime_services
 
             await runtime_services.get_connector_service().refresh()
-        from machina.permissions import tools as _perm_tools
+        from machina.permissions.tools import action_for_tool
 
-        spec = _perm_tools.action_for_tool(run.tool_name, run.tool_args)
+        spec = action_for_tool(run.tool_name, run.tool_args, session_id=str(run.session_id))
         if run.tool_name in {"mcp_call", "mcp_connect", "mcp_disconnect"}:
             run.timeout = int(spec.get("timeout", 60)) + 1
         elif run.tool_name == "terminal":

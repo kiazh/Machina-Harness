@@ -19,7 +19,7 @@ async def resumed_request(record: dict, arguments: dict[str, Any]):
         from machina.core.runtime import runtime_services
 
         await runtime_services.get_connector_service().refresh()
-    spec = action_for_tool(tool, arguments)
+    spec = action_for_tool(tool, arguments, session_id=str(record["session_id"]))
     # ``action_for_tool`` may return review-only fields (edit_file's
     # ``old_text``/``count`` already fold into ``content`` and therefore into
     # the digest). ``build_request`` owns the canonical field set; passing

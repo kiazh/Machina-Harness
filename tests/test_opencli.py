@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,8 @@ from machina.core.exceptions import ToolError
 from machina.permissions.policy import build_request, decide
 from machina.permissions.tools import action_for_tool
 from machina.tools import opencli as opencli_module
+from machina.tools.agents import current_session_id
+from machina.tools.computer import computer
 from machina.tools.opencli import opencli, opencli_status
 
 _FAKE = """\
@@ -33,12 +37,26 @@ if args == ["--version"]:
     print("opencli 1.2.3")
     raise SystemExit(0)
 if args and args[0] == "doctor":
-    print(json.dumps({"ok": True, "data": {"bridge": "connected"}}))
+    connected = mode != "disconnected"
+    print(json.dumps({"ok": True, "data": {
+        "daemonRunning": True,
+        "extensionConnected": connected,
+        "connectivity": {"ok": connected},
+    }}))
     raise SystemExit(0)
 if mode == "sleep":
     with open(os.environ["OPENCLI_TEST_PID"], "w", encoding="utf-8") as handle:
         handle.write(str(os.getpid()))
     time.sleep(30)
+if mode == "exited-launcher":
+    if os.fork():
+        os._exit(0)
+    with open(log, "w", encoding="utf-8") as handle:
+        handle.write("child ready")
+    time.sleep(0.7)
+    with open(log, "w", encoding="utf-8") as handle:
+        handle.write("late effect")
+    raise SystemExit(0)
 if mode == "huge":
     print(json.dumps({"ok": True, "data": "x" * 300000}))
     raise SystemExit(0)
@@ -75,6 +93,25 @@ async def test_allowlisted_browser_command_returns_json_and_session(fake_opencli
         "--session",
         "research",
     ]
+
+
+@pytest.mark.asyncio
+async def test_computer_browser_defaults_are_scoped_to_each_worker(fake_opencli) -> None:
+    async def browser_session(worker_id, name=""):
+        token = current_session_id.set(worker_id)
+        try:
+            result = json.loads(await computer("browser", command="state", session=name))
+            assert result["ok"], result
+            return result["data"]["argv"][-1]
+        finally:
+            current_session_id.reset(token)
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    assert await asyncio.gather(browser_session(first), browser_session(second)) == [
+        f"maki-{first}",
+        f"maki-{second}",
+    ]
+    assert await browser_session(first, "named-existing-session") == "named-existing-session"
 
 
 @pytest.mark.asyncio
@@ -149,6 +186,30 @@ async def test_timeout_terminates_the_process_and_session(fake_opencli, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="fixtures exercise POSIX process-group ownership")
+async def test_cancel_computer_browser_stops_group_after_launcher_exits(
+    fake_opencli, monkeypatch
+) -> None:
+    monkeypatch.setenv("OPENCLI_TEST_MODE", "exited-launcher")
+    log = fake_opencli["log"]
+    action = asyncio.create_task(computer("browser", command="state", session="fixture"))
+    try:
+        async with asyncio.timeout(3):
+            while not log.exists() or log.read_text(encoding="utf-8") != "child ready":
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        action.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await action
+        await asyncio.sleep(0.75)
+        assert log.read_text(encoding="utf-8") == "child ready"
+    finally:
+        if not action.done():
+            action.cancel()
+            await asyncio.gather(action, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_output_cap_rejects_oversized_stdout(fake_opencli, monkeypatch) -> None:
     monkeypatch.setenv("OPENCLI_TEST_MODE", "huge")
 
@@ -189,14 +250,21 @@ def test_status_reports_version_and_bridge(fake_opencli) -> None:
     assert status["bridge"] == "connected"
 
 
-def test_setup_reports_opencli_without_installing(fake_opencli) -> None:
+def test_setup_reports_a_verified_browser_connection(fake_opencli) -> None:
     from machina.cli.maintenance import _setup_opencli_line
 
     line = _setup_opencli_line()
 
     assert "opencli 1.2.3" in line
-    assert "opencli doctor" in line
-    assert "npm install" not in line
+    assert "Browser Bridge connected" in line
+
+
+def test_successful_doctor_command_can_report_an_unavailable_bridge(fake_opencli, monkeypatch):
+    from machina.cli.maintenance import _setup_opencli_line
+
+    monkeypatch.setenv("OPENCLI_TEST_MODE", "disconnected")
+    assert opencli_status(doctor=True)["bridge"] == "unavailable"
+    assert "Browser Bridge unavailable" in _setup_opencli_line()
 
 
 def test_status_missing_binary_is_actionable(tmp_path, monkeypatch) -> None:

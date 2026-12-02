@@ -626,16 +626,17 @@ async def _read_bounded(stream: asyncio.StreamReader, limit: int) -> bytes:
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
     """Stop the whole OpenCLI process group; never leave a timed-out child."""
-    if proc.returncode is not None:
-        return
     try:
         if os.name != "nt":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:
+            # The launcher created this group. Its pid still identifies the
+            # group if the launcher is reaped ahead of its children.
+            os.killpg(proc.pid, signal.SIGKILL)
+        elif proc.returncode is None:
             proc.kill()
-    except (ProcessLookupError, PermissionError, OSError):
+    except OSError:
         try:
-            proc.kill()
+            if proc.returncode is None:
+                proc.kill()
         except ProcessLookupError:
             pass
     try:
@@ -744,6 +745,20 @@ async def _run_plan(binary: str, plan: Plan) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+def _bridge_connected(output: str) -> bool:
+    try:
+        report = json.loads(output)
+    except ValueError:
+        return False
+    if not isinstance(report, dict) or report.get("ok") is not True:
+        return False
+    status = report.get("data")
+    if not isinstance(status, dict) or status.get("extensionConnected") is not True:
+        return False
+    connectivity = status.get("connectivity")
+    return isinstance(connectivity, dict) and connectivity.get("ok") is True
+
+
 def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
     """Read-only install/version/doctor report for setup and ``machina doctor``.
 
@@ -776,7 +791,7 @@ def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
             check=False,
         )
         output = (result.stdout or result.stderr or "").strip()[:4000]
-        if result.returncode == 0:
+        if result.returncode == 0 and output:
             status["version"] = " ".join(output.splitlines()[0].split())[:120] or "installed"
         else:
             status["detail"] = _short_detail(output) or f"exit code {result.returncode}"
@@ -793,7 +808,8 @@ def opencli_status(*, doctor: bool = False) -> dict[str, Any]:
                 env=_child_env(),
                 check=False,
             )
-            status["bridge"] = "connected" if result.returncode == 0 else "unavailable"
+            connected = result.returncode == 0 and _bridge_connected(result.stdout)
+            status["bridge"] = "connected" if connected else "unavailable"
             status["detail"] = _short_detail(result.stderr or result.stdout)
         except (OSError, subprocess.TimeoutExpired) as error:
             status["bridge"] = "unavailable"

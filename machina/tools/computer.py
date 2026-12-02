@@ -18,10 +18,9 @@ import asyncio
 import json
 import os
 import shutil
+import threading
 from typing import Any
 
-from machina.core.child_process import sanitized_env
-from machina.core.exceptions import ToolError
 from machina.tools.base import registry
 from machina.tools.opencli import action_spec as opencli_action_spec
 from machina.tools.opencli import opencli
@@ -32,9 +31,18 @@ AGENT_DESKTOP_SETUP = (
     "then `agent-desktop status` and `agent-desktop permissions --guide`."
 )
 _MAX_OUTPUT = 256_000
+_MAX_ERROR_OUTPUT = 16_000
 _MAX_SNAPSHOT_LINES = 240
 _MAX_SNAPSHOT_CHARS = 24_000
 _DEFAULT_TIMEOUT = 30
+_NATIVE_INPUT_COMMANDS = {"click", "type", "press", "launch"}
+
+
+def _error(message: str) -> Exception:
+    """Deferred core import keeps the tool-module architecture ratchet flat."""
+    from machina.core.exceptions import ToolError
+
+    return ToolError(message)
 
 
 def _binary() -> str | None:
@@ -51,47 +59,73 @@ def _safe_text(value: Any, limit: int) -> str:
     return redact_secrets(text).text[:limit]
 
 
-async def _run_agent_desktop(args: list[str], *, timeout: int = _DEFAULT_TIMEOUT) -> dict[str, Any]:
+async def _run_agent_desktop(
+    args: list[str], *, timeout: int = _DEFAULT_TIMEOUT, stdin_text: str | None = None
+) -> dict[str, Any]:
+    from machina.core.background_tasks import TURN_JOIN_TIMEOUT_SECONDS, await_joined
+    from machina.core.child_process import run_bounded
+    from machina.tools.agents import current_session_id
+
     binary = _binary()
     if binary is None:
-        raise ToolError(AGENT_DESKTOP_SETUP)
-    process = await asyncio.create_subprocess_exec(
-        binary,
-        *args,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=sanitized_env(),
+        raise _error(AGENT_DESKTOP_SETUP)
+    session_id = current_session_id.get()
+    argv = [binary, *args]
+    if session_id is not None:
+        argv.extend(["--session", str(session_id)])
+    cancelled = threading.Event()
+    worker = asyncio.create_task(
+        asyncio.to_thread(
+            run_bounded,
+            argv,
+            timeout=timeout,
+            stdin_text=stdin_text,
+            max_stdout=_MAX_OUTPUT,
+            max_stderr=_MAX_ERROR_OUTPUT,
+            cancel_event=cancelled,
+        )
     )
     try:
-        async with asyncio.timeout(timeout):
-            stdout, stderr = await process.communicate()
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise ToolError(f"agent-desktop {args[0]} timed out") from None
-    if len(stdout) > _MAX_OUTPUT:
-        raise ToolError("agent-desktop output exceeded the supported bound")
-    if process.returncode != 0 and not stdout:
-        raise ToolError(
-            f"agent-desktop {args[0]} failed: {_safe_text(stderr.decode('utf-8', 'replace'), 400)}"
+        result = await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        cancelled.set()
+        await await_joined(
+            asyncio.gather(worker, return_exceptions=True),
+            timeout=TURN_JOIN_TIMEOUT_SECONDS,
+            label="agent_desktop_interrupt",
         )
+        raise
+    command = args[0]
+    if result.spawn_error:
+        raise _error(f"Could not start agent-desktop: {_safe_text(result.spawn_error, 400)}")
+    if result.timed_out:
+        message = f"agent-desktop {command} timed out."
+        if command in _NATIVE_INPUT_COMMANDS:
+            message += " The outcome is unverified. Observe the target before sending more input."
+        raise _error(message)
+    if result.truncated:
+        raise _error("agent-desktop output exceeded the supported bound")
+    if result.returncode != 0 and not result.stdout:
+        raise _error(f"agent-desktop {command} failed: {_safe_text(result.stderr, 400)}")
     try:
-        payload = json.loads(stdout.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise ToolError(
-            f"agent-desktop {args[0]} returned invalid JSON: "
-            f"{_safe_text(stderr.decode('utf-8', 'replace'), 300)}"
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise _error(
+            f"agent-desktop {command} returned invalid JSON: {_safe_text(result.stderr, 300)}"
         ) from None
     if not isinstance(payload, dict):
-        raise ToolError("agent-desktop returned an invalid envelope")
+        raise _error("agent-desktop returned an invalid envelope")
     if not payload.get("ok"):
         error = payload.get("error") or {}
         if isinstance(error, dict):
             message = error.get("message") or error.get("code") or "command failed"
+            recovery = error.get("recovery")
+            if isinstance(recovery, dict) and recovery.get("requires_fresh_snapshot") is True:
+                # The original input is never retried inside this tool call.
+                message = f"{_safe_text(message, 250)}. Use observe for a fresh reference."
         else:
             message = error
-        raise ToolError(_safe_text(message, 500))
+        raise _error(_safe_text(message, 500))
     return payload
 
 
@@ -152,30 +186,39 @@ def _apps_text(payload: dict[str, Any]) -> str:
     return "\n".join(lines[:80]) or "No foreground applications reported."
 
 
-def _browser_args(args: dict[str, Any]) -> dict[str, Any]:
+def _browser_args(args: dict[str, Any], *, session_id: str = "") -> dict[str, Any]:
     url = str(args.get("url") or "").strip()
-    session = str(args.get("session") or "maki").strip()
+    session = str(args.get("session") or "").strip() or (
+        f"maki-{session_id}" if session_id else "maki"
+    )
+    timeout = int(args.get("timeout") or 90)
     if url:
-        return {"site": "browser", "command": "open", "args": [url], "session": session}
+        return {
+            "site": "browser",
+            "command": "open",
+            "args": [url],
+            "session": session,
+            "timeout": timeout,
+        }
     site = str(args.get("site") or "browser").strip()
     command = str(args.get("command") or "").strip()
     if not command:
-        raise ToolError("browser requires command, or use open_url with a URL")
+        raise _error("browser requires command, or use open_url with a URL")
     return {
         "site": site,
         "command": command,
         "args": list(args.get("args") or []),
         "session": session if site == "browser" else "",
-        "timeout": int(args.get("timeout") or 90),
+        "timeout": timeout,
     }
 
 
-def action_spec(args: dict[str, Any]) -> dict:
+def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
     """Broker mapping shared by routing and execution."""
     args = args or {}
     action = str(args.get("action") or "").strip()
     if action in {"browser", "open_url"}:
-        return opencli_action_spec(_browser_args(args))
+        return opencli_action_spec(_browser_args(args, session_id=session_id))
     if action == "desktop":
         from machina.resident.desktop import sequence_spec
 
@@ -259,7 +302,7 @@ def action_spec(args: dict[str, Any]) -> dict:
             },
             "session": {
                 "type": "string",
-                "description": "Reusable OpenCLI browser session name.",
+                "description": "Optional OpenCLI session name. Defaults to this worker's session.",
             },
             "bundle": {
                 "type": "string",
@@ -326,20 +369,19 @@ async def computer(
         return _snapshot_text(await _run_agent_desktop(argv))
     if action == "click":
         if not ref.strip():
-            raise ToolError("click requires a snapshot ref")
+            raise _error("click requires a snapshot ref")
         await _run_agent_desktop(["click", ref.strip(), "--timeout-ms", "5000"])
         return "clicked"
     if action == "type":
         if not ref.strip():
-            raise ToolError("type requires a snapshot ref")
-        payload = _typed_stdin(text)
-        await _run_agent_desktop_with_stdin(
-            ["type", ref.strip(), "--stdin", "--timeout-ms", "5000"], payload
+            raise _error("type requires a snapshot ref")
+        await _run_agent_desktop(
+            ["type", ref.strip(), "--stdin", "--timeout-ms", "5000"], stdin_text=_typed_stdin(text)
         )
         return "typed"
     if action == "press":
         if not key.strip():
-            raise ToolError("press requires a key combo")
+            raise _error("press requires a key combo")
         argv = ["press", key.strip()]
         if app.strip():
             argv.extend(["--app", app.strip()])
@@ -347,12 +389,14 @@ async def computer(
         return "pressed"
     if action == "launch":
         if not app.strip():
-            raise ToolError("launch requires an app name or bundle ID")
+            raise _error("launch requires an app name or bundle ID")
         await _run_agent_desktop(
             ["launch", app.strip(), "--activate", "--timeout", "30000"], timeout=45
         )
         return "launched"
     if action in {"browser", "open_url"}:
+        from machina.tools.agents import current_session_id
+
         routed = _browser_args(
             {
                 "url": url,
@@ -361,63 +405,26 @@ async def computer(
                 "args": args,
                 "session": session,
                 "timeout": timeout,
-            }
+            },
+            session_id=str(current_session_id.get() or ""),
         )
         return await opencli(**routed)
     if action == "desktop":
         if not bundle.strip() or not steps:
-            raise ToolError("desktop requires bundle and steps")
+            raise _error("desktop requires bundle and steps")
         return await _run_desktop_action(bundle.strip(), label or "Desktop sequence", steps)
     if action == "press_control":
         if not bundle.strip() or not label.strip():
-            raise ToolError("press_control requires bundle and label")
+            raise _error("press_control requires bundle and label")
         return await _run_desktop_action(bundle.strip(), label.strip())
-    raise ToolError(f"unknown computer action: {action}")
+    raise _error(f"unknown computer action: {action}")
 
 
-def _typed_stdin(text: str) -> bytes:
-    raw = str(text or "").encode("utf-8")
-    if len(raw) > 10_000:
-        raise ToolError("text exceeds the 10,000 byte typing bound")
-    return raw
-
-
-async def _run_agent_desktop_with_stdin(
-    args: list[str], payload: bytes, *, timeout: int = _DEFAULT_TIMEOUT
-) -> dict[str, Any]:
-    binary = _binary()
-    if binary is None:
-        raise ToolError(AGENT_DESKTOP_SETUP)
-    process = await asyncio.create_subprocess_exec(
-        binary,
-        *args,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=sanitized_env(),
-    )
-    try:
-        async with asyncio.timeout(timeout):
-            stdout, stderr = await process.communicate(payload)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise ToolError(f"agent-desktop {args[0]} timed out") from None
-    if len(stdout) > _MAX_OUTPUT:
-        raise ToolError("agent-desktop output exceeded the supported bound")
-    if process.returncode != 0 and not stdout:
-        raise ToolError(
-            f"agent-desktop {args[0]} failed: {_safe_text(stderr.decode('utf-8', 'replace'), 400)}"
-        )
-    try:
-        result = json.loads(stdout.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise ToolError("agent-desktop returned invalid JSON") from None
-    if not isinstance(result, dict) or not result.get("ok"):
-        error = result.get("error") if isinstance(result, dict) else None
-        message = error.get("message") if isinstance(error, dict) else error
-        raise ToolError(_safe_text(message or "command failed", 500))
-    return result
+def _typed_stdin(text: str) -> str:
+    value = str(text or "")
+    if len(value.encode("utf-8")) > 10_000:
+        raise _error("text exceeds the 10,000 byte typing bound")
+    return value
 
 
 # The old names remain callable internals for policy and tests, but the model
