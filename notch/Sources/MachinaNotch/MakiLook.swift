@@ -538,7 +538,7 @@ struct MakiAvatar: View {
     }
 
     private func draw(context: GraphicsContext, size: CGSize, time: Double) {
-        let radius = unit * 0.452
+        let radius = unit * 0.44
         let motion = !reduced
         let breath = motion ? sin(time * 1.45) * unit * 0.014 : 0
         let happy = dynamics.happy
@@ -559,21 +559,11 @@ struct MakiAvatar: View {
             height: radius * 2
         ))
         context.fill(body, with: .color(Color(hex: 0xF3F3F1)))
-        if processing > 0.001 {
-            // Processing flips the disc to the dark "working" face from the
-            // expression sheet: a thin white edge and a heavy broken halo.
-            context.fill(body, with: .color(.black.opacity(processing)))
-            context.stroke(
-                body,
-                with: .color(.white.opacity(processing)),
-                style: StrokeStyle(lineWidth: max(1.2, unit * 0.022), lineCap: .round)
-            )
-        }
 
         if processing > 0.01 {
             var ring = context
             ring.opacity = processing
-            let ringRadius = radius * 1.10
+            let ringRadius = radius * 1.08
             ring.translateBy(x: centre.x, y: centre.y)
             ring.rotate(by: .radians(motion ? time * 1.3 : 0))
             ring.stroke(
@@ -585,7 +575,7 @@ struct MakiAvatar: View {
                 )),
                 with: .color(.white.opacity(0.95)),
                 style: StrokeStyle(
-                    lineWidth: max(2.4, unit * 0.045),
+                    lineWidth: max(2.2, unit * 0.040),
                     lineCap: .round,
                     dash: [max(5, unit * 0.095), max(4, unit * 0.070)]
                 )
@@ -614,16 +604,13 @@ struct MakiAvatar: View {
                 cornerRadius: min(eyeWidth, eyeHeight) / 2,
                 style: .continuous
             )
-            func drawEye(_ color: Color, opacity: CGFloat) {
-                guard opacity > 0.001 else { return }
+            if happy < 0.999 {
                 var eye = context
-                eye.opacity = opacity
+                eye.opacity = 1 - happy
                 eye.translateBy(x: x, y: eyeY)
                 eye.rotate(by: .radians(Double(CGFloat(side) * dynamics.tilt)))
-                eye.fill(eyePath, with: .color(color))
+                eye.fill(eyePath, with: .color(Color(hex: 0x111111)))
             }
-            drawEye(Color(hex: 0x111111), opacity: (1 - happy) * (1 - processing))
-            drawEye(.white, opacity: (1 - happy) * processing)
 
             if happy > 0.001 {
                 let width = eyeWidth * 1.32
@@ -635,21 +622,16 @@ struct MakiAvatar: View {
                     to: CGPoint(x: x + width / 2, y: base),
                     control: CGPoint(x: x, y: base - height)
                 )
-                func drawArc(_ color: Color, opacity: CGFloat) {
-                    guard opacity > 0.001 else { return }
-                    var arc = context
-                    arc.opacity = opacity
-                    arc.stroke(
-                        path,
-                        with: .color(color),
-                        style: StrokeStyle(
-                            lineWidth: max(1.2, eyeWidth * 0.52),
-                            lineCap: .round
-                        )
+                var arc = context
+                arc.opacity = happy
+                arc.stroke(
+                    path,
+                    with: .color(Color(hex: 0x111111)),
+                    style: StrokeStyle(
+                        lineWidth: max(1.2, eyeWidth * 0.52),
+                        lineCap: .round
                     )
-                }
-                drawArc(Color(hex: 0x111111), opacity: happy * (1 - processing))
-                drawArc(.white, opacity: happy * processing)
+                )
             }
         }
 
