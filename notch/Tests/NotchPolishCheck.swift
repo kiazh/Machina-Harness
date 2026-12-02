@@ -55,6 +55,8 @@ enum NotchPolishCheck {
             "Memories, projects, Work and Maki’s self-model stay.",
             "let optimistic = ChatLine(text: text, fromUser: true)",
             "messages.append(optimistic)",
+            "startDesktopPolling()",
+            "DesktopPressRequest.deliver",
         ] {
             precondition(model.contains(marker), "Chat send path lost \(marker)")
         }

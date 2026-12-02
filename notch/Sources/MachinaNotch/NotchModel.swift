@@ -140,6 +140,7 @@ final class NotchModel: ObservableObject {
     private var refreshing = false
     private var approvalRevision = 0
     private var contextTimer: Timer?
+    private var desktopPollTask: Task<Void, Never>?
     private var lastReportedContext: [String: String] = [:]
     private var reportingContext = false
     private var goalsTimer: Timer?
@@ -1455,6 +1456,7 @@ final class NotchModel: ObservableObject {
         messages.append(optimistic)
         recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
         SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
+        startDesktopPolling()
         Task { @MainActor in
             var completed = false
             var submitted = false
@@ -1688,7 +1690,28 @@ final class NotchModel: ObservableObject {
         throw GatewayError.replyTimeout
     }
 
+    /// Desktop actions arrive through the 5 s status cadence, which made an
+    /// "open this app" request feel stuck. While a turn is live, look for a
+    /// claimed action twice a second for the first 20 s.
+    private func startDesktopPolling() {
+        desktopPollTask?.cancel()
+        desktopPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(20)
+            while !Task.isCancelled, self.busy, Date() < deadline {
+                if let status = try? await self.gateway.status(
+                    includeApprovals: false, includeQuestions: false
+                ), let requests = status.desktopActions, !requests.isEmpty {
+                    await DesktopPressRequest.deliver(requests, using: self.gateway)
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
     private func finishTurn(startedAt: Date, completed: Bool) {
+        desktopPollTask?.cancel()
+        desktopPollTask = nil
         defer { sendNextQueuedMessage() }
         busy = false
         guard completed else { return }
