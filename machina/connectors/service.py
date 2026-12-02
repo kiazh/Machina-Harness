@@ -57,6 +57,7 @@ class ConnectorService:
         self.store = store
         self._store_generation = -1
         self._configuration_lock = asyncio.Lock()
+        self._auto_connect_lock = asyncio.Lock()
         self.oauth = oauth_coordinator
         if self.oauth is not None and getattr(self.oauth, "_service", None) is None:
             self.oauth._service = self
@@ -336,40 +337,43 @@ class ConnectorService:
         }
 
     async def auto_connect_authorized(self) -> dict[str, str]:
-        """Reconnect configured HTTP servers with usable local credentials.
+        """Reconnect every enabled configured server with usable credentials.
 
-        Best-effort startup work: no browser flow, no new approval, no stdio
-        process launch, and no secret values in the result. OAuth connectors
-        without cached authorization, and servers whose credentials fail,
-        stay disconnected for the normal /mcp authorization path.
+        Best-effort startup work. HTTP OAuth servers need cached authorization;
+        stdio servers launch from their persisted command. Disabled servers stay
+        disconnected. No browser flow, approval, or secret value is involved.
+        The lock makes the gateway and harness startup hooks idempotent.
         """
-        await self.refresh()
-        results: dict[str, str] = {}
-        for config in self.registry.list():
-            if not getattr(config, "enabled", True) or config.transport != "streamable_http":
-                continue
-            current = self.manager.connection(config.id)
-            if current is not None and current.state == ConnectionState.CONNECTED:
-                results[config.id] = "connected"
-                continue
-            if config.oauth:
-                try:
-                    authorized = self.auth_identity(config.id) is not None
-                except Exception:
-                    authorized = False
-                if not authorized:
-                    results[config.id] = "authorization_required"
+        async with self._auto_connect_lock:
+            await self.refresh()
+            results: dict[str, str] = {}
+            for config in self.registry.list():
+                if not getattr(config, "enabled", True):
                     continue
-            try:
-                await self.connect_and_discover(config.id)
-                results[config.id] = "connected"
-            except AuthRequired:
-                results[config.id] = "authorization_required"
-            except (ConfigError, ConnectionFailed):
-                results[config.id] = "unavailable"
-            except Exception:
-                results[config.id] = "unavailable"
-        return results
+                if config.transport not in {"streamable_http", "stdio"}:
+                    continue
+                current = self.manager.connection(config.id)
+                if current is not None and current.state == ConnectionState.CONNECTED:
+                    results[config.id] = "connected"
+                    continue
+                if config.oauth:
+                    try:
+                        authorized = self.auth_identity(config.id) is not None
+                    except Exception:
+                        authorized = False
+                    if not authorized:
+                        results[config.id] = "authorization_required"
+                        continue
+                try:
+                    await self.connect_and_discover(config.id)
+                    results[config.id] = "connected"
+                except AuthRequired:
+                    results[config.id] = "authorization_required"
+                except (ConfigError, ConnectionFailed):
+                    results[config.id] = "unavailable"
+                except Exception:
+                    results[config.id] = "unavailable"
+            return results
 
     async def tools_describe(self, name: str, *, refresh: bool = True) -> dict[str, Any]:
         """Full schema + policy verdict for one namespaced tool.

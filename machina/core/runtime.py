@@ -140,6 +140,22 @@ class RuntimeServices:
             report.update(await asyncio.to_thread(_detect_providers))
             report.update(await asyncio.to_thread(_detect_sandbox))
             report.update(await asyncio.to_thread(_detect_toggles))
+            # Reconnect enabled MCP servers for every entry point (TUI, HTTP,
+            # headless chat), not only the gateway path. This is a tracked
+            # background task: startup never waits for a stdio launch or an
+            # HTTP discovery round-trip. A degraded database skips it because
+            # turns cannot run yet; the next successful startup retries.
+            if report.get("db") == "ready":
+                try:
+                    connector_service = self.get_connector_service()
+                    connector_task = asyncio.create_task(
+                        connector_service.auto_connect_authorized(),
+                        name="runtime-connector-autoconnect",
+                    )
+                    self.track(connector_task)
+                    report["connectors"] = "connecting"
+                except Exception as error:
+                    report["connectors"] = f"unavailable: {type(error).__name__}"
             self.capabilities = _capabilities_from_report(report)
             self._started = True
             self._last_report = report

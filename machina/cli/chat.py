@@ -155,6 +155,7 @@ def chat(
     async def _chat():
         await db.connect()
         agent = None
+        runtime = None
         # P0-18: headless chat is a first-class transport but never owned the
         # audit writer, so every event it emitted (including this run's start
         # record) hit the "dropped before the writer started" path. Own the
@@ -169,6 +170,20 @@ def chat(
             except Exception as error:
                 output.error("Runtime schema upgrade failed. Run machina init and retry.")
                 raise typer.Exit(1) from error
+            # One-shot chat is a first-class harness path. Reconnect enabled
+            # MCP servers before building the agent so connector tools work on
+            # the first turn, not only after the TUI/gateway has run.
+            if os.environ.get("MACHINA_DISABLE_CONNECTOR_AUTOCONNECT") != "1":
+                try:
+                    from machina.core.runtime import runtime_services
+
+                    runtime = runtime_services
+                    await asyncio.wait_for(
+                        runtime.get_connector_service().auto_connect_authorized(),
+                        timeout=10.0,
+                    )
+                except Exception as error:
+                    record_failure("cli.chat.connectors", error)
             if continue_:
                 session = await session_manager.get_last_active()
                 if not session:
@@ -463,6 +478,11 @@ def chat(
                 await audit_persistence.stop()
             except Exception as audit_error:
                 record_failure("cli.chat.audit_stop", audit_error)
+            if runtime is not None:
+                try:
+                    await runtime.shutdown_connectors(timeout=5.0)
+                except Exception as connector_error:
+                    record_failure("cli.chat.connectors_shutdown", connector_error)
             await db.close()
 
     try:
