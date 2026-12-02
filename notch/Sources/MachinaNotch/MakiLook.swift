@@ -1216,14 +1216,15 @@ struct MakiSectionLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(text)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(hex: 0xB0B0B0))
+            Text(text.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.9)
+                .foregroundStyle(MakiPalette.tertiary)
             Spacer(minLength: 4)
             if let trailing {
                 Text(trailing)
-                    .font(.system(size: 12))
-                    .foregroundStyle(MakiPalette.muted)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(MakiPalette.dim)
             }
         }
         .makiReveal(delay: 0.01)

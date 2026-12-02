@@ -1276,6 +1276,17 @@ struct GatewayClient {
         return payload.operation
     }
 
+    func mcpOAuthAuth(
+        _ id: String,
+        sessionId: String
+    ) async throws -> McpOAuthState {
+        struct Payload: Decodable { let auth: McpOAuthState }
+        let payload: Payload = try await call("mcp.oauth.status", params: [
+            "id": id, "sessionId": sessionId,
+        ])
+        return payload.auth
+    }
+
     func mcpOAuthStatus(
         _ id: String,
         sessionId: String,

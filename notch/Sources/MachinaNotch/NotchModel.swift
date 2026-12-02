@@ -373,6 +373,15 @@ final class NotchModel: ObservableObject {
     }
 
     private func connectOrAuthorize(_ server: McpServer, sessionId: String) async throws {
+        // A saved OAuth server with no usable grant should go straight to the
+        // browser instead of paying for a doomed connect round-trip first.
+        if server.oauth != nil,
+           let auth = try? await gateway.mcpOAuthAuth(server.id, sessionId: sessionId),
+           auth.state == "signed_out" || auth.state == "reauthorization_required" {
+            try await authorizeMcp(server, sessionId: sessionId)
+            try await connectSavedMcp(server, sessionId: sessionId)
+            return
+        }
         do {
             try await connectSavedMcp(server, sessionId: sessionId)
         } catch {
@@ -499,7 +508,7 @@ final class NotchModel: ObservableObject {
                 default:
                     break
                 }
-                try await Task.sleep(nanoseconds: 500_000_000)
+                try await Task.sleep(nanoseconds: 200_000_000)
             }
             throw McpFlowError("Authorization timed out. Choose Connect to try again.")
         } catch {

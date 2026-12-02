@@ -79,6 +79,10 @@ enum NotchPolishCheck {
             "auth: .none",
             "model.mcpStatus",
             "model.mcpCanCancel",
+            "Composio",
+            "Hugging Face",
+            "Postman",
+            "Cloudflare",
         ] {
             precondition(connections.contains(marker), "Connections state split lost \(marker)")
         }

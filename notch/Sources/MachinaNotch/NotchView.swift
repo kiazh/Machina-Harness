@@ -262,7 +262,6 @@ struct NotchView: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .animation(reduced ? nil : IslandMotion.page, value: shellWidth)
         .animation(reduced ? nil : IslandMotion.medium, value: model.toast)
         .animation(reduced ? nil : IslandMotion.medium, value: model.banner)
     }
@@ -787,8 +786,8 @@ struct NotchView: View {
             return
         }
         trail.append(page)
-        transition(to: target, direction: 1)
-        updateShellWidth()
+        updateShellWidth(for: target, animated: false)
+        transition(to: target)
         if target == .memories { model.loadMemories() }
     }
 
@@ -796,11 +795,11 @@ struct NotchView: View {
         model.dismissConfirmation()
         MakiHoverCoordinator.shared.reset()
         let previous = trail.popLast() ?? .home
-        transition(to: previous, direction: -1)
-        updateShellWidth()
+        updateShellWidth(for: previous, animated: false)
+        transition(to: previous)
     }
 
-    private func transition(to target: MakiPage, direction: CGFloat) {
+    private func transition(to target: MakiPage) {
         guard !reduced else {
             pageOffset = 0
             pageOpacity = 1
@@ -810,25 +809,28 @@ struct NotchView: View {
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
-            pageOffset = 8 * direction
+            // Snap the width before the new page lays out. Animating the
+            // shell width reflows every line of text on the way; a clean
+            // fade is faster and reads like a normal page change.
+            pageOffset = 0
             pageOpacity = 0
             page = target
         }
-        withAnimation(IslandMotion.page) {
-            pageOffset = 0
+        withAnimation(IslandMotion.fast) {
             pageOpacity = 1
         }
     }
 
-    private func updateShellWidth() {
-        let target = page.deep ? metrics.deepWidth : metrics.expandedWidth
-        guard model.shellWidth != target else { return }
-        if reduced {
-            model.shellWidth = target
+    private func updateShellWidth(for target: MakiPage? = nil, animated: Bool = true) {
+        let resolved = target ?? page
+        let width = resolved.deep ? metrics.deepWidth : metrics.expandedWidth
+        guard model.shellWidth != width else { return }
+        if reduced || !animated {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { model.shellWidth = width }
         } else {
-            // The page change itself uses a no-animation transaction so the
-            // content swaps cleanly. Width gets its own explicit animation.
-            withAnimation(IslandMotion.page) { model.shellWidth = target }
+            withAnimation(IslandMotion.fast) { model.shellWidth = width }
         }
     }
 
