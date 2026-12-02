@@ -65,6 +65,8 @@ enum DesktopInput {
             return ("permission", done, nil)
         } catch Failure.changed {
             return ("changed", done, nil)
+        } catch Failure.unavailable {
+            return ("unavailable", done, nil)
         } catch {
             return ("unknown", done, nil)
         }
@@ -95,7 +97,9 @@ enum DesktopInput {
         } else {
             try await workspace.openApplication(at: appURL, configuration: config)
         }
-        for _ in 0..<24 {
+        // A cold browser launch can take more than a second on a busy Mac.
+        // Wait up to three seconds before calling the activation a failure.
+        for _ in 0..<60 {
             if workspace.frontmostApplication?.processIdentifier == app.processIdentifier { return }
             try await Task.sleep(for: .milliseconds(50))
         }

@@ -539,6 +539,16 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
             )
         if result == "cancelled":
             return "No native client claimed this desktop sequence before it expired."
+        if result == "unavailable":
+            return (
+                "The target app or one of its steps is unavailable. "
+                "Check the macOS bundle identifier and that the app is installed."
+            )
+        if result == "changed":
+            return (
+                f"The target app did not become frontmost after {count or 0} of "
+                f"{len(steps)} steps. Bring the app to the front and try again."
+            )
         if count is not None:
             return f"Desktop sequence stopped after {count} of {len(steps)} steps. Check the app before retrying."
         return "The desktop result is unknown. Check the app before retrying."
