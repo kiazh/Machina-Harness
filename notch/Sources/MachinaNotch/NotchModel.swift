@@ -1056,6 +1056,33 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    func deletePersonalProject(_ project: ResidentLife.Project) {
+        guard canUpdatePersonalProject, let sessionID = status?.sessionId else { return }
+        changingPersonalProjectID = project.id
+        failedProjectUpdate = nil
+        Task { @MainActor in
+            defer { changingPersonalProjectID = nil }
+            do {
+                let life = try await gateway.deletePersonalProject(id: project.id)
+                guard status?.sessionId == sessionID else { return }
+                lifeRevision += 1
+                status?.life = life
+                recordActivity(.system, "Deleted personal project · \(project.title)")
+                refresh()
+            } catch {
+                guard status?.sessionId == sessionID else { return }
+                let detail: String
+                if let failure = error as? GatewayError, case .rpc(let message) = failure {
+                    detail = message
+                } else {
+                    detail = "Couldn’t delete this project. Check the connection and try again."
+                }
+                failedProjectUpdate = (project.id, detail)
+                recordActivity(.system, "Couldn’t delete the personal project")
+            }
+        }
+    }
+
     func toggleIndependentActivity() {
         guard canToggleIndependentActivity, let sessionID = status?.sessionId else { return }
         let enable = independentPaused

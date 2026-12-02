@@ -339,6 +339,17 @@ struct MakiProjectView: View {
                         }
                         .buttonStyle(MakiButtonStyle())
                     }
+                    Button("Delete project") {
+                        model.askConfirmation(
+                            title: "Delete \(project.title)?",
+                            message: "This removes the personal project from Maki. It cannot be undone.",
+                            confirmLabel: "Delete project"
+                        ) {
+                            model.deletePersonalProject(project)
+                            actions.back()
+                        }
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .danger))
                     Spacer()
                 }
                 .padding(.vertical, 14)

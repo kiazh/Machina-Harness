@@ -308,13 +308,40 @@ struct MakiWorkView: View {
                 MakiEmpty.line("No personal project has been recorded.")
             } else {
                 ForEach(Array(personalProjects.prefix(4).enumerated()), id: \.element.id) { index, project in
-                    MakiWorkRow(
-                        title: project.title,
-                        description: project.interest,
-                        badge: project.status.capitalized,
-                        index: index,
-                        action: { actions.openProject(project.id) }
-                    )
+                    HStack(alignment: .top, spacing: 6) {
+                        MakiWorkRow(
+                            title: project.title,
+                            description: project.interest,
+                            badge: project.status.capitalized,
+                            index: index,
+                            action: { actions.openProject(project.id) }
+                        )
+                        Menu {
+                            Button("Delete project", role: .destructive) {
+                                model.askConfirmation(
+                                    title: "Delete \(project.title)?",
+                                    message: "This removes the personal project from Maki's Tasks. It cannot be undone.",
+                                    confirmLabel: "Delete project"
+                                ) {
+                                    model.deletePersonalProject(project)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(MakiPalette.muted)
+                                .frame(width: 24, height: 30)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(!model.canUpdatePersonalProject)
+                    }
+                    if let error = model.personalProjectError(project.id) {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(MakiPalette.muted)
+                            .padding(.leading, 9)
+                    }
                 }
             }
             Text("Personal projects stay separate from delegated work.")

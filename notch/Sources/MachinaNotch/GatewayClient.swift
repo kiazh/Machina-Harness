@@ -1111,6 +1111,15 @@ struct GatewayClient {
         return result.life
     }
 
+    func deletePersonalProject(id: String) async throws -> ResidentLife {
+        struct Payload: Decodable { let deleted: Bool; let id: String; let life: ResidentLife }
+        let result: Payload = try await call("resident.project.delete", params: ["id": id])
+        guard result.deleted, result.id == id else {
+            throw GatewayError.rpc("The delete couldn’t be confirmed. Check the project before retrying.")
+        }
+        return result.life
+    }
+
     func goals(status: String? = nil) async throws -> [ResidentGoal] {
         struct Payload: Decodable { let goals: [ResidentGoal] }
         var params: [String: Any] = [:]
