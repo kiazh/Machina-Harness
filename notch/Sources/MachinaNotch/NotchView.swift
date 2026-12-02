@@ -445,6 +445,9 @@ struct NotchView: View {
                             DispatchQueue.main.async {
                                 proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
                             }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                            }
                         } else {
                             proxy.scrollTo("maki-page-top", anchor: .top)
                             chatAtBottom = true
@@ -491,10 +494,21 @@ struct NotchView: View {
         guard page == .chat else { return }
         let sentByOperator = model.messages.last?.fromUser == true
         guard sentByOperator || chatAtBottom else { return }
-        DispatchQueue.main.async {
-            withAnimation(reduced ? nil : IslandMotion.fast) {
+        let scroll = {
+            if sentByOperator {
+                // A send should land at the bottom immediately, not animate
+                // through the old transcript while the composer is focused.
                 proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+            } else {
+                withAnimation(reduced ? nil : IslandMotion.fast) {
+                    proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                }
             }
+        }
+        DispatchQueue.main.async { scroll() }
+        if sentByOperator {
+            // The bubble and busy row may lay out a frame after the change.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { scroll() }
         }
     }
 

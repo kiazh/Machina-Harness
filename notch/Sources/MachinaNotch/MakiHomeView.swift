@@ -813,9 +813,30 @@ struct MakiChatView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 }
+                if model.busy {
+                    HStack(alignment: .top, spacing: 9) {
+                        MakiAvatar(mood: model.makiMood, size: 24, calm: true)
+                        HStack(spacing: 7) {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(MakiPalette.muted)
+                            Text(model.waitingToSend ? "Sending…" : "Working on it…")
+                                .font(.system(size: 14))
+                                .foregroundStyle(MakiPalette.muted)
+                        }
+                        .padding(.top, 2)
+                    }
+                    .transition(.opacity)
+                    .accessibilityLabel("Maki is working")
+                }
                 Color.clear
                     .frame(height: 1)
                     .id("maki-chat-bottom")
+                    .accessibilityHidden(true)
+                // Keep the newest line above the composer instead of tucked
+                // against the bottom edge.
+                Color.clear
+                    .frame(height: 30)
                     .accessibilityHidden(true)
                 if measureBottom {
                     GeometryReader { geometry in

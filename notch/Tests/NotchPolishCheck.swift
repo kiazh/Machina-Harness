@@ -53,8 +53,10 @@ enum NotchPolishCheck {
             "messages.removeAll()",
             "restoredConversationFor = sessionId",
             "Memories, projects, Work and Maki’s self-model stay.",
+            "let optimistic = ChatLine(text: text, fromUser: true)",
+            "messages.append(optimistic)",
         ] {
-            precondition(model.contains(marker), "Clear chat model path lost \(marker)")
+            precondition(model.contains(marker), "Chat send path lost \(marker)")
         }
         for marker in [
             "func connectOrAuthorize(",
@@ -106,6 +108,9 @@ enum NotchPolishCheck {
             "openInternetAccounts()",
             "didBecomeActiveNotification",
             "No events this week",
+            "Working on it…",
+            "maki-chat-bottom",
+            "frame(height: 30)",
         ] {
             precondition(home.contains(marker), "Now page widget lost \(marker)")
         }
@@ -140,6 +145,9 @@ enum NotchPolishCheck {
 
         let view = source("NotchView.swift")
         for marker in [
+            "pinChatIfNeeded",
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 0.12)",
+            "proxy.scrollTo(\"maki-chat-bottom\", anchor: .bottom)",
             "openExpanded()",
             "onTapGesture { openExpanded() }",
             "glanceControl(at:",

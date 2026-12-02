@@ -1449,6 +1449,12 @@ final class NotchModel: ObservableObject {
     ) {
         let started = Date()
         busy = true
+        // Show the operator's line immediately. Waiting for the gateway to
+        // accept a long desktop turn made the chat look frozen.
+        let optimistic = ChatLine(text: text, fromUser: true)
+        messages.append(optimistic)
+        recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
+        SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
         Task { @MainActor in
             var completed = false
             var submitted = false
@@ -1461,16 +1467,15 @@ final class NotchModel: ObservableObject {
                 submitted = true
                 if let queued { removeQueuedMessage(queued) }
                 guard status?.sessionId == sessionId else { return }
-                if !messages.contains(where: { $0.turnID == receipt.turnId }) {
-                    messages.append(ChatLine(text: text, fromUser: true))
+                if let index = messages.firstIndex(where: { $0.id == optimistic.id }) {
+                    messages[index].turnID = receipt.turnId
                 }
-                recordActivity(.message, "Asked Maki · \(String(text.prefix(80)))")
-                SoundPlayer.shared.play(spoken ? .dictationFinished : .send)
                 let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
                 onReply?(reply.content)
                 completed = reply.failed != true
             } catch {
                 if !submitted {
+                    messages.removeAll { $0.id == optimistic.id }
                     if let queued {
                         if queued.durable && isTemporaryGatewayFailure(error) {
                             nextQueueAttempt = Date().addingTimeInterval(5)
