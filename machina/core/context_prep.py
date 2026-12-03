@@ -88,16 +88,19 @@ class ContextPreparer:
 
             if worker_turn.get() is not None:
                 # ``allowed_tools is None`` means every registry tool. The
-                # dynamic surface still starts at the core set, so the desktop
-                # schemas must be preloaded explicitly or the worker loops on
-                # tool_load instead of acting.
+                # dynamic surface still starts at the core set. Preload the
+                # resident's desktop, scheduling and form tools so it can
+                # take those routes directly.
                 defs = getattr(self.host, "_tool_defs", None)
                 available = (
                     set(allowed)
                     if allowed
                     else ({definition.name for definition in defs()} if callable(defs) else set())
                 )
-                mark_tools_loaded(list(TOOL_NAMES), available)
+                mark_tools_loaded(
+                    [*TOOL_NAMES, "calendar_find_slot", "web_form_inspect", "web_form_submit"],
+                    available,
+                )
         return True
 
     async def prepare(

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import signal
+from datetime import datetime, timedelta
 
 from machina.core.exceptions import ToolError
 from machina.tools.base import registry
@@ -247,3 +249,63 @@ async def apple_calendar_agenda(start: str, end: str) -> str:
             f"Apple Calendar agenda failed: {detail[-1] if detail else 'osascript error'}"
         )
     return stdout.strip() or "No events in range."
+
+
+@registry.register(
+    name="calendar_find_slot",
+    description=(
+        "Find the earliest complete free slot inside a time window using known busy "
+        "intervals. Use this before drafting or creating an event. All timestamps need "
+        "a UTC offset or Z. This calculation does not read or change a calendar."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "start": {"type": "string"},
+            "end": {"type": "string"},
+            "minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
+            "busy": {
+                "type": "array",
+                "maxItems": 500,
+                "items": {
+                    "type": "object",
+                    "properties": {"start": {"type": "string"}, "end": {"type": "string"}},
+                    "required": ["start", "end"],
+                },
+            },
+        },
+        "required": ["start", "end", "minutes", "busy"],
+    },
+)
+async def calendar_find_slot(
+    start: str, end: str, minutes: int, busy: list[dict[str, str]]
+) -> str:
+    def timestamp(value: str) -> datetime:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            raise ValueError("missing offset")
+        return parsed
+
+    if type(minutes) is not int or not 1 <= minutes <= 10080 or len(busy) > 500:
+        raise ToolError("Provide a duration of 1–10080 minutes and at most 500 busy intervals")
+    try:
+        start_at, end_at = timestamp(start), timestamp(end)
+        intervals = sorted((timestamp(item["start"]), timestamp(item["end"])) for item in busy)
+    except (KeyError, TypeError, ValueError):
+        raise ToolError("Provide ISO timestamps with UTC offsets for the window and busy intervals") from None
+    if start_at >= end_at or any(begin >= finish for begin, finish in intervals):
+        raise ToolError("Each interval must end after it starts")
+    duration = timedelta(minutes=minutes)
+    candidate = start_at
+    for begin, finish in intervals:
+        if min(begin, end_at) - candidate >= duration:
+            break
+        candidate = max(candidate, finish)
+    if end_at - candidate < duration:
+        return json.dumps({"available": False})
+    candidate = candidate.astimezone(start_at.tzinfo)
+    return json.dumps({
+        "available": True,
+        "start": candidate.isoformat(),
+        "end": (candidate + duration).isoformat(),
+    })

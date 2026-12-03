@@ -119,6 +119,10 @@ _ACTION_TASK = re.compile(
     r"open\s+chrome|click|type|keypress|key\s*combo|press)\b"
 )
 _ASSIGNMENT = re.compile(r"## Assignment\s*\n(.*?)(?=\n## |\Z)", re.DOTALL)
+_SUPPLIED_FILE = re.compile(
+    r"\b(?:in|from|read|using|use)\s+[`'\" ]*[\w./-]+\.(?:txt|csv|md|json|tsv)\b",
+    re.IGNORECASE,
+)
 
 _PARTIAL_MARKERS = (
     "first page",
@@ -221,6 +225,8 @@ def is_research_task(task: str) -> bool:
     """
     text = _normal(task)
     if not text:
+        return False
+    if _SUPPLIED_FILE.search(task) and not _WEB_CONTEXT.search(text):
         return False
     if _ACTION_TASK.search(text) and not _RESEARCH_NOUNS.search(text):
         return False

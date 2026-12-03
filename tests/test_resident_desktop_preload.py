@@ -38,6 +38,8 @@ def test_desktop_tools_preload_when_the_worker_has_every_tool():
             _tool_defs=lambda: [
                 SimpleNamespace(name="resident_desktop_run"),
                 SimpleNamespace(name="resident_desktop_press"),
+                SimpleNamespace(name="calendar_find_slot"),
+                SimpleNamespace(name="web_form_submit"),
             ],
         )
     )
@@ -47,6 +49,8 @@ def test_desktop_tools_preload_when_the_worker_has_every_tool():
         visible = currently_visible_tool_names()
         assert "resident_desktop_run" in visible
         assert "resident_desktop_press" in visible
+        assert "calendar_find_slot" in visible
+        assert "web_form_submit" in visible
     finally:
         desktop.worker_turn.reset(token)
         prep._reset_dynamic_tool_state_if_needed()

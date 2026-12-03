@@ -271,6 +271,11 @@ class PermissionBroker:
             logger.exception("grant lookup failed; denying by default")
             raise ApprovalDenied("grant store unavailable") from None
         decision: Decision = decide(req, grants)
+        if decision.verdict == "pending" and req.tool == req.operation == "delegate":
+            from machina.resident.runtime import allows_auto_safe_dispatch
+
+            if await allows_auto_safe_dispatch(req.session_id, req.turn_id, req.mode):
+                decision = Decision("allowed", "Maki auto-safe worker dispatch", req)
         log_event(
             "permissions.guard",
             operation=req.operation,

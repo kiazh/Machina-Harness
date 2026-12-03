@@ -74,7 +74,9 @@ def _channel_candidates() -> tuple[str | None, ...]:
     return ("chrome", "msedge", None)
 
 
-async def _launch_browser(playwright, blocked_proxy_port: int):
+async def _launch_browser(
+    playwright, blocked_proxy_port: int, channels: tuple[str | None, ...] | None = None
+):
     # Browser-level policy also applies to redirected requests, popups,
     # worker requests and WebSockets. Subtract Chromium's implicit bypass
     # before adding the same exact hosts accepted by _validate_url.
@@ -85,7 +87,7 @@ async def _launch_browser(playwright, blocked_proxy_port: int):
         "--dns-prefetch-disable",
     ]
     last_error: Exception | None = None
-    for channel in _channel_candidates():
+    for channel in channels if channels is not None else _channel_candidates():
         try:
             if channel:
                 return await playwright.chromium.launch(headless=True, channel=channel, args=args)
@@ -256,6 +258,7 @@ async def _verify(
     *,
     timeout_ms: int,
     viewport: dict[str, Any] | None,
+    channels: tuple[str | None, ...] | None = None,
 ) -> dict[str, Any]:
     try:
         from playwright.async_api import async_playwright
@@ -280,7 +283,7 @@ async def _verify(
         blocked_proxy.bind(("127.0.0.1", 0))
         playwright = await async_playwright().start()
         try:
-            browser = await _launch_browser(playwright, blocked_proxy.getsockname()[1])
+            browser = await _launch_browser(playwright, blocked_proxy.getsockname()[1], channels)
         except ToolError as error:
             return {"ok": False, "status": "unavailable", "url": url, "error": str(error)}
         page = await browser.new_page(viewport=viewport or {"width": 1280, "height": 800})
@@ -435,7 +438,8 @@ class _QuietStaticHandler(SimpleHTTPRequestHandler):
 
 
 async def _verify_artifact(
-    root: Path, checks: list[dict[str, Any]], *, timeout_ms: int
+    root: Path, checks: list[dict[str, Any]], *, timeout_ms: int,
+    channels: tuple[str | None, ...] | None = None,
 ) -> dict[str, Any]:
     handler = functools.partial(_QuietStaticHandler, directory=str(root))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -443,7 +447,7 @@ async def _verify_artifact(
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/"
-            report = await _verify(url, checks, timeout_ms=timeout_ms, viewport=None)
+            report = await _verify(url, checks, timeout_ms=timeout_ms, viewport=None, channels=channels)
             report["root"] = str(root)
             return report
         finally:

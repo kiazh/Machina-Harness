@@ -14,6 +14,7 @@ from machina.tools.browser import _verify_artifact
 
 
 async def _smoke_check() -> dict[str, Any]:
+    channel = os.environ.get("MACHINA_BROWSER_CHANNEL", "").strip()
     with tempfile.TemporaryDirectory(prefix="machina-browser-setup-") as directory:
         root = Path(directory)
         (root / "index.html").write_text("<h1>Machina browser ready</h1>", encoding="utf-8")
@@ -21,6 +22,7 @@ async def _smoke_check() -> dict[str, Any]:
             root,
             [{"action": "assert_text", "selector": "h1", "text": "Machina browser ready"}],
             timeout_ms=8_000,
+            channels=(channel or None,),
         )
 
 

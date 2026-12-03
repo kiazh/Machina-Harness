@@ -10,7 +10,11 @@ from typing import Any
 
 from rich.console import Console
 
-from machina.core.agent_prompts import SUBAGENT_SYSTEM_PROMPT, SYSTEM_PROMPT
+from machina.core.agent_prompts import (
+    RESIDENT_WORKER_SYSTEM_PROMPT,
+    SUBAGENT_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+)
 from machina.core.agent_support import (
     LoopTerminal as _LoopTerminal,
 )
@@ -140,6 +144,7 @@ class BaseReActAgent:
         allowed_tools: list[str] | None = None,
         soul_spec: dict | None = None,
         delegated: bool = False,
+        resident_worker: bool = False,
         dynamic_tools: bool = False,
     ) -> None:
         self.provider = provider or get_provider()
@@ -152,10 +157,11 @@ class BaseReActAgent:
         self.turn_phases = TurnPhases(self)
         self.delegated = delegated
         self.dynamic_tools = dynamic_tools
+        delegated_prompt = RESIDENT_WORKER_SYSTEM_PROMPT if resident_worker else SUBAGENT_SYSTEM_PROMPT
         self.system_prompt = (
-            f"{SUBAGENT_SYSTEM_PROMPT}\n\n{system_prompt}"
+            f"{delegated_prompt}\n\n{system_prompt}"
             if delegated and system_prompt
-            else SUBAGENT_SYSTEM_PROMPT
+            else delegated_prompt
             if delegated
             else system_prompt or SYSTEM_PROMPT
         )

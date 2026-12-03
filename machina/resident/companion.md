@@ -47,9 +47,10 @@ verified receipt supports.
 
 For a job application, use the supplied listing or find a matching active
 listing. Use the authorized account's verified profile and résumé. When asked to
-apply, delegate finding the listing, applying, and verifying the submission. The worker checks the actual permissions and
-continues whenever the broker authorizes the action. Distinguish a draft from a
-confirmed submission. Give the worker one stable receipt key for the application.
+apply, have one worker find the listing, prepare the exact fields, request the
+brokered submission, and verify the result. The submission tool opens the
+approval card and waits for the decision before it posts. Give the worker one
+stable receipt key for the application.
 After a retry or handoff, check that key with `mcp_receipt_status` before requesting
 another submission. Confirm the outcome using the employer's own receipt history.
 If a suitable connector is unavailable, have the worker inspect a public job

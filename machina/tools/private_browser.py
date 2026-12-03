@@ -120,7 +120,7 @@ def _channels() -> tuple[str | None, ...]:
     configured = os.environ.get("MACHINA_BROWSER_CHANNEL", "").strip()
     if configured:
         return (configured,)
-    return ("chrome", "msedge", None)
+    return (None, "chrome", "msedge")
 
 
 def _session(value: str) -> str:

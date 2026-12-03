@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from machina.core.agent import SUBAGENT_SYSTEM_PROMPT, SYSTEM_PROMPT
 from machina.core.agent_def import BUILTIN_AGENTS
+from machina.core.agent_prompts import RESIDENT_WORKER_SYSTEM_PROMPT
 from machina.core.delegation_gate import (
     RESEARCH_STANDARD,
     TOOL_CHOICE_RULE,
@@ -68,7 +69,8 @@ def test_tool_choice_rule_is_in_every_research_surface() -> None:
 
     assert TOOL_CHOICE_RULE in SYSTEM_PROMPT
     assert TOOL_CHOICE_RULE in SUBAGENT_SYSTEM_PROMPT
-    assert TOOL_CHOICE_RULE in COORDINATOR_POLICY
+    assert TOOL_CHOICE_RULE not in COORDINATOR_POLICY
+    assert TOOL_CHOICE_RULE not in RESIDENT_WORKER_SYSTEM_PROMPT
     assert TOOL_CHOICE_RULE in BUILTIN_AGENTS["researcher"].system_prompt
     assert TOOL_CHOICE_RULE in RESEARCH_STANDARD
     assert TOOL_CHOICE_RULE in Orchestrator._with_research_contract(RESEARCH_TASK)
@@ -80,12 +82,11 @@ def test_research_contract_starts_static_then_escalates() -> None:
     assert "Record which route (tool and URL) produced each number" in RESEARCH_STANDARD
 
 
-def test_resident_fallback_lists_terminal_before_browser() -> None:
+def test_resident_fallback_prefers_direct_tools_and_honors_requested_chrome() -> None:
     text = RESIDENT_BROWSER_FALLBACK
-    assert "terminal/curl" in text
-    assert text.index("Prefer terminal/shell") < text.index("Use web_browse/OpenCLI")
-    assert text.index("Start with terminal/curl") < text.index("Escalate to web_browse")
-    assert "Escalate to web_browse" in text
+    assert "prefer built-in tools before shell commands" in text
+    assert "web_form_inspect for public forms" in text
+    assert "backend=opencli" in text
     assert "record which route produced each number" in text
 
 
@@ -98,9 +99,10 @@ def test_coordinator_fans_out_broad_research_and_synthesizes_one_result() -> Non
     assert "one parallel track" in Orchestrator._with_research_contract("Find hotels in Tokyo")
 
 
-def test_coordinator_gives_objective_not_a_browser_route() -> None:
-    assert "not a mandatory browser route" in COORDINATOR_POLICY
-    assert "the worker picks the fastest reliable tool" in COORDINATOR_POLICY
+def test_coordinator_passes_explicit_routes_and_hands_off_the_full_outcome() -> None:
+    assert "Keep dependent steps in one worker assignment" in COORDINATOR_POLICY
+    assert "Preserve any browser, account, or app the operator explicitly requests" in COORDINATOR_POLICY
+    assert "call the corresponding brokered send or submit tool" in COORDINATOR_POLICY
     assert "explicit approval card" in COORDINATOR_POLICY
     assert "your first sentence is one short question" in COORDINATOR_POLICY
     assert "whether to lift it" in COORDINATOR_POLICY

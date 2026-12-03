@@ -56,6 +56,8 @@ def test_research_task_detection_matches_the_brief() -> None:
     assert is_research_task("Check availability and rates for a rental car")
     assert not is_research_task("Fix the failing parser test")
     assert not is_research_task("find the file that defines the retry helper")
+    assert not is_research_task("Compare laptops in offers.txt and save the recommendation")
+    assert is_research_task("Read offers.txt and look up the current prices on their websites")
     assert not is_research_task("")
 
 

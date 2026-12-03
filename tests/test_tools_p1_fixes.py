@@ -145,6 +145,19 @@ def test_delegate_and_browser_tools_require_review():
         assert approved.verdict == "allowed", tool
 
 
+def test_non_overwriting_workspace_move_is_routine(tmp_path):
+    from machina.permissions.commands import routine_project_command
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "source.txt").write_text("sample", encoding="utf-8")
+    (root / "directory").mkdir()
+    assert routine_project_command(["mv", "-n", "source.txt", "target.txt"], str(root), root)
+    assert not routine_project_command(["mv", "source.txt", "target.txt"], str(root), root)
+    assert not routine_project_command(["mv", "-n", "source.txt", "../target.txt"], str(root), root)
+    assert not routine_project_command(["mv", "-n", "directory", "target"], str(root), root)
+
+
 def test_delegate_wait_is_bounded_by_the_tool_contract():
     assert agents._delegate_wait_limit(3600) == agents._INLINE_WAIT_MAX
     assert agents._delegate_wait_limit(None) == agents._INLINE_WAIT_DEFAULT

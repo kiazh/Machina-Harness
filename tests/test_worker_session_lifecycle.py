@@ -274,14 +274,17 @@ async def test_interrupted_resident_worker_settles_as_interrupted(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_three_parallel_research_tracks_keep_distinct_worker_outcomes(monkeypatch):
+    from machina.core.delegation_gate import assignment_text
+
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
     fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
 
     class TaskAgent:
         async def run(self, _session_id, task, **_kwargs):
+            assignment = assignment_text(task)
             for label in ("booking", "agoda", "direct"):
-                if label in task:
+                if label in assignment:
                     return SimpleNamespace(
                         content=f"result {label}",
                         tokens_used=1,

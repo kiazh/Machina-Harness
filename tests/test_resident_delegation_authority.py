@@ -12,6 +12,32 @@ from machina.core.tool_batch import ToolBatchExecutor, _ToolRun
 from machina.resident.runtime import COORDINATOR_TOOLS
 
 
+@pytest.mark.asyncio
+async def test_auto_safe_dispatch_is_bound_to_makis_active_profile_and_turn(monkeypatch):
+    from machina.resident import runtime, store
+
+    session = uuid.uuid4()
+    profile = {"session_id": str(session), "autonomy_mode": "auto-safe", "paused": False}
+
+    async def get_profile():
+        return profile
+
+    monkeypatch.setattr(store, "get_profile", get_profile)
+    args = (str(session), "resident-turn", "workspace")
+    assert not await runtime.allows_auto_safe_dispatch(*args)
+    token = runtime.turn_reply.set(runtime.ReplyReceipt(session, "resident-turn"))
+    try:
+        assert await runtime.allows_auto_safe_dispatch(*args)
+        assert not await runtime.allows_auto_safe_dispatch(str(uuid.uuid4()), *args[1:])
+        assert not await runtime.allows_auto_safe_dispatch(args[0], "other-turn", args[2])
+        profile["paused"] = True
+        assert not await runtime.allows_auto_safe_dispatch(*args)
+        profile.update(paused=False, autonomy_mode="ask")
+        assert not await runtime.allows_auto_safe_dispatch(*args)
+    finally:
+        runtime.turn_reply.reset(token)
+
+
 @pytest.mark.parametrize(
     ("coordinator", "tool", "ambient", "expected"),
     [

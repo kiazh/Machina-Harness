@@ -86,7 +86,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "computer",
     ),
     "docs and RAG": ("index_document", "search_documents"),
-    "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda"),
+    "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda", "calendar_find_slot"),
     "memory and recall": (
         "remember",
         "recall",

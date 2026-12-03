@@ -119,6 +119,7 @@ async def build_agent_for_session(
     default_model: str | None = None,
     authority: dict | None = None,
     delegated: bool | None = None,
+    resident_worker: bool = False,
 ):
     """Build a ReActAgent honoring definition + shared services + authority.
 
@@ -261,6 +262,7 @@ async def build_agent_for_session(
             allowed_tools=allowed_tools,
             soul_spec=soul_spec,
             delegated=delegated,
+            resident_worker=resident_worker,
             dynamic_tools=not resident_coordinator and bool(config.get("dynamic_tool_loading")),
         )
         agent.resident_coordinator = resident_coordinator

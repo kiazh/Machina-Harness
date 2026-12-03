@@ -1,9 +1,28 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from machina.core.exceptions import ToolError
 from machina.tools import apple
+
+
+@pytest.mark.asyncio
+async def test_calendar_find_slot_checks_the_entire_duration() -> None:
+    day = "2027-01-13T"
+    busy = [
+        {"start": day + "14:30:00Z", "end": day + "15:15:00Z"},
+        {"start": day + "16:00:00Z", "end": day + "17:00:00Z"},
+        {"start": day + "13:00:00Z", "end": day + "14:00:00Z"},
+    ]
+    args = (day + "13:00:00Z", day + "17:00:00Z")
+    assert json.loads(await apple.calendar_find_slot(*args, 45, busy)) == {
+        "available": True,
+        "start": day + "15:15:00+00:00",
+        "end": day + "16:00:00+00:00",
+    }
+    assert json.loads(await apple.calendar_find_slot(*args, 46, busy)) == {"available": False}
 
 
 @pytest.mark.asyncio

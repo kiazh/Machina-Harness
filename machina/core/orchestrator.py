@@ -26,7 +26,6 @@ from machina.core.background_tasks import join_agent_background_tasks
 from machina.core.config import config
 from machina.core.context import context_manager
 from machina.core.delegation_gate import (
-    TOOL_CHOICE_RULE,
     is_research_task,
     research_continuation,
     research_contract,
@@ -45,17 +44,14 @@ __all__ = ["DelegationResult", "Orchestrator", "AgentNotFoundError"]
 logger = logging.getLogger(__name__)
 
 # Resident workers get a route ladder that does not depend on an MCP connector.
-# Terminal/HTTP comes first because it is fastest for static pages, APIs, PDFs,
-# and pagination; a browser is an escalation for JavaScript or interaction, not
-# a default. Sign-in/access-control bypass and credential entry stay out of scope.
 RESIDENT_BROWSER_FALLBACK = (
-    "\n\n"
-    + TOOL_CHOICE_RULE
-    + " If no MCP connector exists, a public page is still yours to use; do not stop. "
-    "Start with terminal/curl (plus jq, pdftotext, yt-dlp, or a bounded headless "
-    "browser) or web_extract for static pages, APIs, JSON/XML, PDFs, and pagination. "
-    "Escalate to web_browse for one public JavaScript-rendered page, or use computer "
-    "with the browser/open_url actions when OpenCLI and its Browser Bridge are available. "
+    "\n\nFor Maki assignments, prefer built-in tools before shell commands. "
+    "Use web_extract for static public content, web_form_inspect for public forms, and "
+    "web_browse or computer browser/open_url for interactive pages. If no MCP connector exists, "
+    "use these tools directly. Use backend=opencli for an explicitly requested regular or "
+    "signed-in Chrome session. After opening a tab, use state or get to check the title and "
+    "page content, then close only the task tab if requested. Keep the same backend and session "
+    "for every operation. Use terminal only for steps that need a command. "
     "Use computer's desktop/press_control fallback only when the static result is an app "
     "shell or the task needs physical input or a visible window. For a comparison, "
     "start with one public search-results page that lists several candidates, then "
@@ -274,7 +270,8 @@ class Orchestrator:
         self._agent_factory = agent_factory
 
     async def _default_agent(
-        self, definition: AgentDef, authority: dict | None = None, session=None
+        self, definition: AgentDef, authority: dict | None = None, session=None,
+        *, resident_worker: bool = False,
     ):
         from machina.core.agent_factory import (
             build_agent_for_session,
@@ -291,7 +288,9 @@ class Orchestrator:
             model=definition.model,
             provider=definition.provider,
         )
-        agent = await build_agent_for_session(view, authority=authority, delegated=True)
+        agent = await build_agent_for_session(
+            view, authority=authority, delegated=True, resident_worker=resident_worker
+        )
         # Enforce the capped tool list (definition ∩ parent caps).
         if tools is not None:
             agent.allowed_tools = [name for name in agent.allowed_tools or [] if name in tools]
@@ -717,7 +716,8 @@ class Orchestrator:
                 agent = self._agent_factory(definition)
             else:
                 agent = await self._default_agent(
-                    definition, authority=child_authority, session=child
+                    definition, authority=child_authority, session=child,
+                    resident_worker=resident_worker is not None,
                 )
             message_id = await self._record_start(
                 parent_session_id, from_agent, agent_name, task, child_session_id=child.id
@@ -805,10 +805,15 @@ class Orchestrator:
             if resident_route is not None:
                 child_task += (
                     "\n\nUse direct tools for the assignment. Discover connected accounts with "
-                    "mcp_list and their actions with mcp_describe. Use file tools for ordinary "
-                    "edits. For an account-only assignment, use the chosen connector for discovery, "
+                    "mcp_list and their actions with mcp_describe. Use read_file, list_files, "
+                    "edit_file, and write_file for workspace reads, edits and verification. "
+                    "For a workspace file move, use mkdir -p and mv -n with explicit paths. "
+                    "For an account-only assignment, use the chosen connector for discovery, "
                     "profile details and verification. Keep work in that account. "
-                    "Use the shell only for steps that need it. If an external submission "
+                    "Use the shell only for steps that need it. If a check needs a separate "
+                    "approval, try a built-in check and report exactly what you verified. "
+                    "For scheduling, use calendar_find_slot with the known busy intervals "
+                    "before drafting or creating an event. If an external submission "
                     "has an uncertain result, inspect its receipt and the service history before "
                     "attempting a new submission." + RESIDENT_BROWSER_FALLBACK
                 )

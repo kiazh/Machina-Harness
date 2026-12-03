@@ -24,6 +24,13 @@ _PAGE = """<!doctype html>
 """
 
 
+def test_private_browser_prefers_the_bundled_engine_and_honors_an_override(monkeypatch):
+    monkeypatch.delenv("MACHINA_BROWSER_CHANNEL", raising=False)
+    assert private_browser._channels()[0] is None
+    monkeypatch.setenv("MACHINA_BROWSER_CHANNEL", "chrome")
+    assert private_browser._channels() == ("chrome",)
+
+
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler name
         body = _PAGE.encode()

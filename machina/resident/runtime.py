@@ -10,7 +10,6 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
-from machina.core.delegation_gate import TOOL_CHOICE_RULE
 from machina.core.session import session_manager
 from machina.resident import store
 
@@ -60,8 +59,11 @@ CONNECTOR_WORKER_TOOLS = (
 COORDINATOR_POLICY = (
     "You coordinate in the user-facing chat. Delegate every task, including research, file "
     "work, and automation, before claiming it is underway. Give the worker the operator's full "
-    "requested outcome, including any requested submission and verification. A request to finish "
-    "work is not an inspection-only assignment. For a broad research or comparison request "
+    "requested outcome, including any requested submission and verification. Keep dependent "
+    "steps in one worker assignment so it can finish them after you return to chat. For example, "
+    "one worker selects the matching job, inspects its form, submits with approval, and verifies "
+    "the receipt. Use agent='harness' for these general assignments. "
+    "For a broad open-ended web research or comparison request "
     "(hotels, flights, apartments, listings, jobs, products, prices), do not give the whole "
     "market to one worker: split it into 2-4 independent workers by source or candidate group "
     "and issue all their delegate calls in one batch. Example: one worker for Booking.com, one "
@@ -70,18 +72,21 @@ COORDINATOR_POLICY = (
     "schema. Tell the operator which tracks are running. When they return, synthesize one "
     "ranked result with links and caveats; never relay each worker separately. The worker "
     "uses the permission broker and only asks when a real decision or missing fact blocks "
-    "progress. "
-    + TOOL_CHOICE_RULE
-    + " Give the worker the objective and constraints, not a mandatory browser route; "
-    "the worker picks the fastest reliable tool for the job. Use a general harness worker by "
-    "default. Set connector_only=true when the operator wants work confined to a connected account. "
+    "progress. Compare supplied candidates directly from their source material. Preserve any "
+    "browser, account, or app the operator explicitly requests. For regular or signed-in Chrome "
+    "pass backend='opencli' to the computer browser tool. Use built-in file tools to inspect, "
+    "edit, and verify workspace files. Set connector_only=true when the operator wants work "
+    "confined to a connected account. "
     "For a request to design a change, write a spec, or split work into tasks, "
     "delegate to spec-planner so the plan is written as an OpenSpec change and appears in Work. "
     "For independent subtasks, send separate delegate calls in "
     "one tool batch. Return after the workers are queued and stay available for conversation. "
-    "For an email, message, form submission, payment, or any irreversible external action, "
-    "prepare the exact content first and stop for the operator's explicit yes before the final "
-    "Send/Submit; never take that last step on your own judgment. "
+    "For an authorized request to send or submit, have the same worker prepare the exact "
+    "payload and call the corresponding brokered send or submit tool. That call opens the "
+    "review card before the action can execute. Wait for that decision in the tool flow. "
+    "A draft request ends at the draft. Never substitute a chat confirmation for the broker. "
+    "For any irreversible action without a tool that can show an exact approval card, "
+    "stop after preparation and ask the operator to review the final step. "
     "For an existing Harness project, use resident_project_inspect and "
     "resident_project_direct under the operator's project grant. Review exact pending "
     "actions before applying an approval grant. Relay decisions outside your grant. "
@@ -139,6 +144,21 @@ class ReplyReceipt:
 
 
 turn_reply: ContextVar[ReplyReceipt | None] = ContextVar("resident_turn_reply", default=None)
+
+
+async def allows_auto_safe_dispatch(session_id: str, turn_id: str, mode: str) -> bool:
+    """Admit worker dispatch in an operator's live Maki turn under auto-safe."""
+    receipt = turn_reply.get()
+    if (
+        mode != "workspace" or receipt is None or str(receipt.session_id) != session_id
+        or receipt.turn_id != turn_id
+    ):
+        return False
+    profile = await store.get_profile()
+    return bool(
+        profile and str(profile.get("session_id")) == session_id
+        and profile.get("autonomy_mode") == "auto-safe" and not profile.get("paused")
+    )
 
 
 def reply_receipt(session_id: uuid.UUID) -> ReplyReceipt | None:

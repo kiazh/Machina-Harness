@@ -176,6 +176,11 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
             if not path.resolve().is_relative_to(root):
                 return False
     command, args = executable_name(argv[0]), argv[1:]
+    if command == "mv":
+        if len(args) != 3 or args[0] != "-n" or any(arg.startswith("-") for arg in args[1:]):
+            return False
+        source, target = (Path(cwd) / arg for arg in args[1:])
+        return source.is_file() and not source.is_symlink() and not target.is_dir()
     if command == "git":
         args = _strip_git_pager_flags(args)
         if not args:
