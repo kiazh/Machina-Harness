@@ -974,7 +974,7 @@ async def pending_approvals_for_sessions(
     return [_approval_listing(row) for row in rows]
 
 
-async def worker_history(session_id: str) -> list[dict[str, Any]]:
+async def worker_history(session_id: str, *, visible_only: bool = False) -> list[dict[str, Any]]:
     from machina.memory.redaction import redact_secrets
 
     rows = await db.fetch(
@@ -995,8 +995,13 @@ async def worker_history(session_id: str) -> list[dict[str, Any]]:
                $1 = ANY(s.ancestor_session_ids) AND m.session_id = s.parent_session_id
                AND NOT s.is_fork
            ))
+           AND (NOT $2 OR m.resident_work_hidden_at IS NULL
+                OR m.completed_at > m.resident_work_hidden_at
+                OR m.status = 'waiting_approval'
+                OR (m.status IN ('queued', 'pending', 'running') AND s.claim_expires_at > now()))
            ORDER BY m.created_at DESC, m.id DESC LIMIT 24""",
         uuid.UUID(session_id),
+        visible_only,
     )
     return [
         {
@@ -1572,8 +1577,10 @@ async def clear_chat(session_id: uuid.UUID) -> int:
     return int(cleared or 0)
 
 
-async def clear_goals(statuses: Iterable[str] = TERMINAL_GOAL_STATUSES) -> int:
-    """Delete terminal goal records without touching active or paused work."""
+async def clear_goals(
+    statuses: Iterable[str] = TERMINAL_GOAL_STATUSES, *, include_workers: bool = False
+) -> int:
+    """Clear terminal goals and optionally hide completed workers from Work."""
     try:
         requested = (statuses,) if isinstance(statuses, str) else tuple(statuses)
     except TypeError:
@@ -1585,10 +1592,26 @@ async def clear_goals(statuses: Iterable[str] = TERMINAL_GOAL_STATUSES) -> int:
         """
         WITH removed AS (
             DELETE FROM resident_goals WHERE status = ANY($1::text[]) RETURNING 1
+        ), hidden AS (
+            UPDATE agent_messages m SET resident_work_hidden_at = statement_timestamp()
+            FROM resident_profile p, sessions s
+            WHERE $2 AND p.profile_key = $3 AND s.id = m.child_session_id
+              AND (m.session_id = p.session_id OR (
+                   p.session_id = ANY(s.ancestor_session_ids)
+                   AND m.session_id = s.parent_session_id AND NOT s.is_fork
+              ))
+              AND (m.resident_work_hidden_at IS NULL
+                   OR m.completed_at > m.resident_work_hidden_at)
+              AND m.status <> 'waiting_approval'
+              AND (m.status NOT IN ('queued', 'pending', 'running')
+                   OR s.claim_expires_at IS NULL OR s.claim_expires_at <= statement_timestamp())
+            RETURNING 1
         )
-        SELECT count(*) FROM removed
+        SELECT (SELECT count(*) FROM removed) + (SELECT count(*) FROM hidden)
         """,
         list(normalized),
+        include_workers,
+        DEFAULT_PROFILE_KEY,
     )
     return int(cleared or 0)
 

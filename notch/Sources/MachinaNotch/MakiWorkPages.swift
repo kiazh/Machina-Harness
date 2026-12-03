@@ -126,7 +126,7 @@ private struct MakiWorkerRow: View {
                 Text(verbatim: response)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(hex: 0xBDBDBD))
-                    .lineLimit(4)
+                    .lineLimit(2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -161,7 +161,7 @@ struct MakiWorkView: View {
             switch self {
             case .all: return "All"
             case .active: return "In progress"
-            case .finished: return "Done"
+            case .finished: return "Completed"
             }
         }
     }
@@ -207,7 +207,7 @@ struct MakiWorkView: View {
         switch filter {
         case .all: return "All tasks"
         case .active: return "In progress"
-        case .finished: return "Done"
+        case .finished: return "Completed"
         }
     }
 
@@ -277,8 +277,8 @@ struct MakiWorkView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MakiPageTitle(title: "Tasks", detail: "What you’ve asked me to take care of.")
-            if model.connection != "live" && model.goals.isEmpty {
+            MakiPageTitle(title: "Tasks")
+            if model.connection != "live" && sectionCount == 0 {
                 MakiEmpty.line("Tasks are unavailable while Maki is reconnecting.")
             }
 
@@ -318,8 +318,6 @@ struct MakiWorkView: View {
                 .padding(.bottom, 12)
             }
 
-            MakiDivider()
-            MakiSectionLabel(text: sectionTitle, trailing: "\(sectionCount)")
             HStack(spacing: 8) {
                 ForEach(Filter.allCases, id: \.self) { item in
                     MakiHover { hovering in
@@ -329,7 +327,7 @@ struct MakiWorkView: View {
                             }
                         } label: {
                             Text(item.label)
-                                .font(.system(size: 12))
+                                .font(.system(size: 12, weight: filter == item ? .semibold : .medium))
                                 .foregroundStyle(
                                     filter == item ? Color(hex: 0x111111) : Color(hex: 0xBBBBBB)
                                 )
@@ -348,7 +346,6 @@ struct MakiWorkView: View {
                                         lineWidth: 1
                                     )
                                 )
-                                .scaleEffect(hovering && !MakiMotion.reduced ? 1.04 : 1)
                         }
                         .buttonStyle(MakiPressButtonStyle(scale: 0.92))
                         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: filter)
@@ -356,12 +353,13 @@ struct MakiWorkView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if filter == .finished && !finishedGoals.isEmpty {
+                if filter == .finished && sectionCount > 0 {
                     clearHistoryButton
                 }
             }
-            .padding(.top, 10)
-            .padding(.bottom, 10)
+            .padding(.vertical, 12)
+            MakiSectionLabel(text: sectionTitle, trailing: sectionCount > 0 ? "\(sectionCount)" : nil)
+                .padding(.bottom, 8)
 
             if let currentTaskTitle {
                 MakiWorkRow(
@@ -376,11 +374,7 @@ struct MakiWorkView: View {
             }
 
             if !hasVisibleRows {
-                MakiEmpty.line(
-                    filter == .active
-                        ? "No tasks in progress. Ask me to open something, search, or make a change."
-                        : "Nothing in this part of the workbench yet."
-                )
+                MakiEmpty.line(emptyMessage)
             } else {
                 if filter != .finished {
                     ForEach(Array(activeWorkers.enumerated()), id: \.element.id) { index, worker in
@@ -408,6 +402,22 @@ struct MakiWorkView: View {
                 }
             }
 
+            if filter == .all {
+                personalProjectSection
+            }
+        }
+    }
+
+    private var emptyMessage: String {
+        switch filter {
+        case .all: return "No tasks yet."
+        case .active: return "No tasks in progress."
+        case .finished: return "No completed tasks."
+        }
+    }
+
+    private var personalProjectSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
             MakiDivider()
             HStack(spacing: 8) {
                 Text("PERSONAL PROJECTS")
@@ -418,7 +428,7 @@ struct MakiWorkView: View {
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(MakiPalette.dim)
                 Spacer(minLength: 8)
-                Button("His world") { actions.go(.world) }
+                Button("View projects") { actions.go(.world) }
                     .buttonStyle(MakiButtonStyle(kind: .flat))
                     .font(.system(size: 11))
                 if !personalProjects.isEmpty {
@@ -483,20 +493,15 @@ struct MakiWorkView: View {
                     }
                 }
             }
-            Text("Personal projects stay separate from delegated work.")
-                .font(.system(size: 11))
-                .foregroundStyle(MakiPalette.dim)
-                .padding(.top, 12)
         }
     }
 
     private func confirmClearHistory() {
-        guard !finishedGoals.isEmpty else { return }
-        let count = finishedGoals.count
+        guard filter == .finished, sectionCount > 0 else { return }
         model.askConfirmation(
-            title: "Clear finished work?",
-            message: "This removes \(count) finished task record\(count == 1 ? "" : "s") from Work. Active tasks are kept.",
-            confirmLabel: "Clear \(count) finished"
+            title: "Clear all completed tasks?",
+            message: "This clears completed tasks from Work. Worker conversations and files are kept.",
+            confirmLabel: "Clear all"
         ) {
             model.clearFinishedGoals()
         }
@@ -508,7 +513,7 @@ struct MakiWorkView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "trash")
                         .font(.system(size: 11, weight: .medium))
-                    Text("Clear")
+                    Text("Clear all")
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(hovering ? MakiPalette.text : Color(hex: 0xBDBDBD))
@@ -525,11 +530,11 @@ struct MakiWorkView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(MakiPressButtonStyle(scale: 0.96))
-            .disabled(model.changingGoal || finishedGoals.isEmpty)
-            .opacity(model.changingGoal || finishedGoals.isEmpty ? 0.5 : 1)
+            .disabled(model.changingGoal || model.connection != "live")
+            .opacity(model.changingGoal || model.connection != "live" ? 0.5 : 1)
             .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: hovering)
-            .help("Clear finished task history")
-            .accessibilityLabel("Clear finished task history")
+            .help("Clear all completed tasks")
+            .accessibilityLabel("Clear all completed tasks")
         }
     }
 

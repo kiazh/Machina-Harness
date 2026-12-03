@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from machina.gateway import features
@@ -99,3 +101,46 @@ async def test_clear_goals_counts_rows_in_disposable_database(
     )
     counts = {row["status"]: row["count"] for row in statuses}
     assert counts == {"active": 1}
+
+
+@pytest.mark.asyncio
+async def test_clear_all_hides_finished_workers_but_keeps_their_history(
+    disposable_postgres, monkeypatch
+):
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    session, other = uuid.uuid4(), uuid.uuid4()
+    await disposable_postgres.executemany(
+        "INSERT INTO sessions (id, agent_id) VALUES ($1, 'harness')",
+        [(session,), (other,)],
+    )
+    await store.update_profile(session_id=str(session))
+    worker_ids = [uuid.uuid4() for _ in range(4)]
+    async with disposable_postgres.acquire() as conn:
+        await conn.executemany("INSERT INTO sessions (id, agent_id) VALUES ($1, 'harness')",
+                               [(worker,) for worker in worker_ids])
+        await conn.executemany(
+            """
+            INSERT INTO agent_messages
+                (session_id, child_session_id, from_agent, to_agent, task, status)
+            VALUES ($1, $2, 'harness', 'harness', $3, $4)
+            """,
+            [
+                (session, worker_ids[0], "finished", "complete"),
+                (session, worker_ids[1], "pending consent", "waiting_approval"),
+                (other, worker_ids[2], "other session", "complete"),
+                (session, worker_ids[3], "active", "running"),
+            ],
+        )
+        await conn.execute(
+            "UPDATE sessions SET claim_expires_at = now() + interval '1 hour' WHERE id = $1",
+            worker_ids[3],
+        )
+    assert await feature.resident_goal_clear(
+        _Gateway(), {"confirm": True, "includeWorkers": True}
+    ) == {"cleared": 1}
+    assert await store.clear_goals(include_workers=True) == 0
+    assert {w["task"] for w in await store.worker_history(str(session), visible_only=True)} == {
+        "pending consent", "active",
+    }
+    assert len(await store.worker_history(str(session))) == 3
+    assert len(await store.worker_history(str(other), visible_only=True)) == 1

@@ -109,7 +109,7 @@ async def resident_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]
             life.status(),
             desktop.pending() if notch_local() else _no_desktop_actions(),
             turn_active(uuid.UUID(payload["sessionId"])),
-            resident_store.worker_history(payload["sessionId"]),
+            resident_store.worker_history(payload["sessionId"], visible_only=True),
             project_handoffs.recent(uuid.UUID(payload["sessionId"])),
         )
         payload["life"] = life_payload
@@ -244,6 +244,8 @@ async def resident_goal_clear(gw: Gateway, params: dict[str, Any]) -> dict[str, 
     gw.require_db()
     if params.get("confirm") is not True:
         raise RpcError(INVALID_PARAMS, "confirm: true is required to clear finished work")
+    if _bool(params, "includeWorkers"):
+        return {"cleared": await resident_store.clear_goals(include_workers=True)}
     return {"cleared": await resident_store.clear_goals()}
 
 

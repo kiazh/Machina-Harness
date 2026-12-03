@@ -1084,7 +1084,7 @@ struct GatewayClient {
         struct Payload: Decodable { let cleared: Int }
         let payload: Payload = try await call(
             "resident.goal.clear",
-            params: ["confirm": true]
+            params: ["confirm": true, "includeWorkers": true]
         )
         return payload.cleared
     }

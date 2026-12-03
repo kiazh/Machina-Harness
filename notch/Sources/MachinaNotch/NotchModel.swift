@@ -135,6 +135,7 @@ final class NotchModel: ObservableObject {
     var suppressRefreshUntil = Date.distantPast
     private var refreshing = false
     private var approvalRevision = 0
+    private var workHistoryRevision = 0
     private var contextTimer: Timer?
     private var desktopPollTask: Task<Void, Never>?
     private var lastReportedContext: [String: String] = [:]
@@ -290,10 +291,11 @@ final class NotchModel: ObservableObject {
 
     func refreshGoals() {
         guard connection == "live" else { return }
+        let revision = workHistoryRevision
         Task { @MainActor in
             async let goalList = try? gateway.goals()
             async let batchList = try? gateway.batches()
-            if let newGoals = await goalList { self.goals = newGoals }
+            if let newGoals = await goalList, revision == workHistoryRevision { self.goals = newGoals }
             if let newBatches = await batchList { self.batches = newBatches }
         }
     }
@@ -654,8 +656,11 @@ final class NotchModel: ObservableObject {
             defer { changingGoal = false }
             do {
                 let cleared = try await gateway.clearGoalHistory()
+                workHistoryRevision += 1
                 goals.removeAll { $0.status == "done" || $0.status == "cancelled" }
+                status?.workers?.removeAll { !$0.isActive }
                 refreshGoals()
+                refresh()
                 let message = cleared == 1 ? "Cleared 1 finished task." : "Cleared \(cleared) finished tasks."
                 recordActivity(.goal, "Work history cleared")
                 showToast(message)
@@ -1145,6 +1150,7 @@ final class NotchModel: ObservableObject {
         refreshing = true
         lastRefreshAt = Date()
         let revision = approvalRevision
+        let workRevision = workHistoryRevision
         let lifeRevision = self.lifeRevision
         let heartbeatRevision = self.heartbeatRevision
         let questionRevision = self.questionRevision
@@ -1181,6 +1187,9 @@ final class NotchModel: ObservableObject {
                     status.profile.paused = paused
                 }
                 if sameSession && questionRevision != self.questionRevision { status.questions = self.status?.questions }
+                if sameSession && workRevision != self.workHistoryRevision {
+                    status.workers = self.status?.workers
+                }
                 let previousQuestions = Set((self.status?.questions ?? []).map(\.id))
                 self.status = status
                 if let initiative = status.initiative ?? status.life?.initiative {
