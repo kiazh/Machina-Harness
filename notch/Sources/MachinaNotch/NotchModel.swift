@@ -130,6 +130,7 @@ final class NotchModel: ObservableObject {
     private let activityNotices = ActivityNotices()
     private var timer: Timer?
     private var lastRefreshAt = Date.distantPast
+    private var lastNowPlaying: (state: NowPlayingState, readAt: ContinuousClock.Instant)?
     /// Rapid morphs suppress background polls so a status decode cannot land
     /// in the middle of the animation.
     var suppressRefreshUntil = Date.distantPast
@@ -814,15 +815,22 @@ final class NotchModel: ObservableObject {
 
     // MARK: - Memories and life config
 
-    func fetchNowPlaying() async -> NowPlayingState? {
-        try? await gateway.nowPlaying()
+    var recentNowPlaying: NowPlayingState? {
+        guard let last = lastNowPlaying, last.readAt.duration(to: .now) < .seconds(8) else {
+            return nil
+        }
+        return last.state
     }
 
     /// Like `fetchNowPlaying`, but keeps the honest transport error so the UI
     /// can show a permission card instead of silently hiding.
     func fetchNowPlayingReport() async -> (state: NowPlayingState?, error: String?) {
         do {
-            return (try await gateway.nowPlaying(), nil)
+            let state = try await gateway.nowPlaying()
+            if !Task.isCancelled {
+                lastNowPlaying = state.available && state.hasTrack ? (state, .now) : nil
+            }
+            return (state, nil)
         } catch {
             let detail = (error as? GatewayError).flatMap { failure -> String? in
                 if case .rpc(let message) = failure { return message }

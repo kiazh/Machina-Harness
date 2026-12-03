@@ -116,6 +116,15 @@ enum NotchPolishCheck {
         ] {
             precondition(home.contains(marker), "Now page widget lost \(marker)")
         }
+        if let poll = home.range(of: "private func poll() async") {
+            let startup = home[poll.upperBound...].prefix { $0 != "}" }
+            precondition(
+                !startup.contains("milliseconds(700)"),
+                "Now Playing must request the first reading without waiting for the shell animation"
+            )
+        } else {
+            preconditionFailure("Now Playing polling is missing")
+        }
 
         let settings = source("MakiSettingsView.swift")
         for marker in [
@@ -146,6 +155,10 @@ enum NotchPolishCheck {
         }
 
         let view = source("NotchView.swift")
+        precondition(
+            view.contains(".frame(minHeight: page == .chat ? viewport.size.height : nil, alignment: .top)"),
+            "Talk must fill the viewport from the top when its transcript is short"
+        )
         for marker in [
             "pinChatIfNeeded",
             "DispatchQueue.main.asyncAfter(deadline: .now() + 0.12)",

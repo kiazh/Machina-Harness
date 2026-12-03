@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - His world
+// MARK: - Maki’s world
 
 struct MakiWorldView: View {
     @ObservedObject var model: NotchModel
@@ -18,8 +18,8 @@ struct MakiWorldView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MakiPageTitle(
-                title: "His world",
-                detail: "A growing collection of things Maki has made, learned and kept."
+                title: "Maki’s world",
+                detail: "Projects, interests and discoveries."
             )
 
             if let project = projects.first(where: { $0.status == "active" }) ?? projects.first {

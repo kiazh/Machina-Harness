@@ -346,7 +346,7 @@ struct NotchView: View {
     private var statusText: String {
         if suspended { return "Suspended" }
         if model.connection != "live" { return "Offline" }
-        return model.status?.profile.autonomyMode == "full" ? "Online" : "Manual"
+        return model.status?.profile.autonomyMode == "ask" ? "Manual" : "Online"
     }
 
     // MARK: - Viewport
@@ -416,6 +416,9 @@ struct NotchView: View {
                         .padding(.horizontal, 23)
                         .padding(.top, 8)
                         .padding(.bottom, 16)
+                        // A short transcript fills the viewport from the top.
+                        // Longer conversations can still open at their latest reply.
+                        .frame(minHeight: page == .chat ? viewport.size.height : nil, alignment: .top)
                         .offset(x: pageOffset)
                         .opacity(pageOpacity)
                     }
@@ -433,18 +436,23 @@ struct NotchView: View {
                         if newPage == .chat {
                             chatAtBottom = true
                             DispatchQueue.main.async {
-                                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                                scrollTalk(proxy)
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                                scrollTalk(proxy)
                             }
                         } else {
                             proxy.scrollTo("maki-page-top", anchor: .top)
                             chatAtBottom = true
                         }
                     }
-                    .onChange(of: model.messages.count) { _, _ in
-                        pinChatIfNeeded(proxy)
+                    .onChange(of: model.messages.count) { _, count in
+                        if page == .chat && count == 0 {
+                            chatAtBottom = true
+                            scrollTalk(proxy)
+                        } else {
+                            pinChatIfNeeded(proxy)
+                        }
                     }
                     .onChange(of: model.busy) { _, _ in
                         pinChatIfNeeded(proxy)
@@ -476,6 +484,15 @@ struct NotchView: View {
         }
     }
 
+    private func scrollTalk(_ proxy: ScrollViewProxy) {
+        guard page == .chat else { return }
+        if model.messages.isEmpty {
+            proxy.scrollTo("maki-page-top", anchor: .top)
+        } else {
+            proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+        }
+    }
+
     /// New messages only follow the viewport when the operator was already at
     /// the bottom. Reading old history never gets yanked forward by a reply.
     /// A send always follows: the operator just chose to send, and layout may
@@ -489,10 +506,10 @@ struct NotchView: View {
             if sentByOperator {
                 // A send should land at the bottom immediately, not animate
                 // through the old transcript while the composer is focused.
-                proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                scrollTalk(proxy)
             } else {
                 withAnimation(reduced ? nil : IslandMotion.fast) {
-                    proxy.scrollTo("maki-chat-bottom", anchor: .bottom)
+                    scrollTalk(proxy)
                 }
             }
         }
@@ -655,7 +672,7 @@ struct NotchView: View {
         HStack(spacing: 4) {
             navButton(.home, title: "Now", icon: "house")
             navButton(.chat, title: "Talk", icon: "bubble.left")
-            navButton(.world, title: "His world", icon: "globe")
+            navButton(.world, title: "World", icon: "globe")
             navButton(.work, title: workTitle, icon: "briefcase")
         }
         .animation(reduced ? nil : IslandMotion.nav, value: page)
@@ -674,13 +691,12 @@ struct NotchView: View {
             } label: {
                 HStack(spacing: 6) {
                     MakiIcon(name: icon, size: 15)
-                        .offset(y: hovering ? -2 : 0)
                     Text(title)
                         .font(.system(size: 12, weight: active ? .semibold : .regular))
                         .lineLimit(1)
                 }
                 .foregroundStyle(active || hovering ? .white : Color(hex: 0xBDBDBD))
-                .frame(maxWidth: .infinity, minHeight: 32)
+                .frame(maxWidth: .infinity, minHeight: 36)
                 .padding(.horizontal, 3)
                 .background {
                     if active {

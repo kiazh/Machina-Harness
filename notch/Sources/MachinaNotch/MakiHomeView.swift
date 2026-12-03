@@ -159,19 +159,21 @@ struct MakiHomeView: View {
     }
 
     var body: some View {
+        let attentionFirst = suspended || mood == .listening || mood == .working
+            || mood == .waiting || model.status?.questions?.isEmpty == false || approval != nil
         VStack(alignment: .leading, spacing: 0) {
             heroBlock
+            if attentionFirst { content }
             if showNowPlaying {
                 MakiNowPlayingWidget(model: model)
+            }
+            if !attentionFirst { content }
+            if showCalendar {
+                MakiCalendarWidget()
             }
             if showSuggestedTasks {
                 MakiSuggestedTasksWidget(model: model, actions: actions)
             }
-            if showCalendar {
-                MakiCalendarWidget()
-            }
-            content
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: mood)
         .animation(MakiMotion.reduced ? nil : MakiMotion.spring, value: model.approvals.map(\.request_id))
@@ -225,12 +227,12 @@ struct MakiHomeView: View {
 
             MakiAsciiWave(
                 mood: mood,
-                height: 58,
+                height: 38,
                 level: 0,
                 suspended: suspended
             )
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
         }
     }
 
@@ -446,7 +448,7 @@ struct MakiHomeView: View {
             }
             .buttonStyle(MakiPressButtonStyle(scale: 0.99))
             .animation(MakiMotion.reduced ? nil : MakiMotion.quick, value: hovering)
-            .accessibilityLabel("\(discovery.title), \(discovery.time). His world")
+            .accessibilityLabel("\(discovery.title), \(discovery.time). Maki’s world")
             .makiReveal(delay: 0.02)
         }
     }
@@ -759,25 +761,23 @@ struct MakiChatView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
-                MakiPageTitle(
-                    title: "Talk",
-                    detail: "What you and Maki said, kept on this Mac."
-                )
+                MakiPageTitle(title: "Talk")
                 Spacer(minLength: 8)
-                Button {
-                    model.requestClearChat()
-                } label: {
-                    Text(model.clearingChat ? "Clearing…" : "Clear chat")
-                        .font(MakiType.label)
-                        .frame(minWidth: 68, minHeight: 30, alignment: .trailing)
-                        .contentShape(Rectangle())
+                if !model.messages.isEmpty {
+                    Button {
+                        model.requestClearChat()
+                    } label: {
+                        Text(model.clearingChat ? "Clearing…" : "Clear chat")
+                            .font(MakiType.label)
+                            .frame(minWidth: 68, minHeight: 30, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(MakiButtonStyle(kind: .flat))
+                    .disabled(!model.canClearChat)
+                    .padding(.top, 2)
+                    .help("Clear the Talk transcript only")
+                    .accessibilityLabel("Clear chat transcript")
                 }
-                .buttonStyle(MakiButtonStyle(kind: .flat))
-                .disabled(!model.canClearChat)
-                .opacity(model.canClearChat ? 1 : 0.45)
-                .padding(.top, 2)
-                .help("Clear the Talk transcript only")
-                .accessibilityLabel("Clear chat transcript")
             }
             VStack(alignment: .leading, spacing: 15) {
                 if let question = model.status?.questions?.first {
@@ -785,8 +785,8 @@ struct MakiChatView: View {
                         .padding(.bottom, 4)
                 }
                 if model.messages.isEmpty {
-                    MakiEmpty.line("Nothing here yet. Say something and I’ll pick it up.")
-                        .padding(.vertical, 24)
+                    MakiEmpty.line("Send a message to start a conversation.")
+                        .padding(.top, 8)
                 }
                 ForEach(model.messages.filter { !$0.isSystemNotice }) { line in
                     if line.fromUser {
@@ -871,6 +871,11 @@ struct MakiNowPlayingWidget: View {
     @State private var commandError: String?
     @State private var busy = false
 
+    init(model: NotchModel) {
+        self.model = model
+        _state = State(initialValue: model.recentNowPlaying)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Group {
@@ -949,7 +954,7 @@ struct MakiNowPlayingWidget: View {
                 }
                 HStack(spacing: 8) {
                     transport("backward.fill", "Previous") { send("previous") }
-                    transport(state.isPlaying ? "pause.fill" : "play.fill", "Play or pause") { send("toggle") }
+                    transport(state.isPlaying ? "pause.fill" : "play.fill", state.isPlaying ? "Pause" : "Play") { send("toggle") }
                     transport("forward.fill", "Next") { send("next") }
                     Spacer(minLength: 8)
                     if let commandError {
@@ -994,7 +999,7 @@ struct MakiNowPlayingWidget: View {
                 commandError = failure
                 return
             }
-            if let next = await model.fetchNowPlaying() {
+            if let next = await model.fetchNowPlayingReport().state {
                 state = next.available && next.hasTrack ? next : nil
                 if state != nil { lastError = nil }
             }
@@ -1002,10 +1007,9 @@ struct MakiNowPlayingWidget: View {
     }
 
     private func poll() async {
-        // Let the shell finish its morph before the first network read.
-        try? await Task.sleep(for: .milliseconds(700))
         while !Task.isCancelled, model.expanded {
             let report = await model.fetchNowPlayingReport()
+            guard !Task.isCancelled else { return }
             if let next = report.state {
                 if next.available && next.hasTrack {
                     state = next
