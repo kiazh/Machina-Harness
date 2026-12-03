@@ -40,6 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from machina.core.delegation_gate import assignment_text
 from machina.core.repair_gate import (
     repair_deadline_exceeded,
     repair_deadline_seconds,
@@ -87,7 +88,7 @@ class TurnBudget:
     def for_turn(cls, user_message: str, *, now: float | None = None) -> TurnBudget:
         """Read the turn's settings once, at turn start."""
         return cls(
-            user_message=user_message,
+            user_message=assignment_text(user_message),
             started=time.monotonic() if now is None else now,
             deadline_seconds=repair_deadline_seconds(),
             token_budget=repair_token_budget(),
