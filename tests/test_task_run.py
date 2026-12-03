@@ -32,6 +32,7 @@ from machina.core.task_run import (
     TASK_RUN_WRAP_UP_NUDGE,
     ExplorationPolicy,
     TaskRunPolicy,
+    looks_like_tool_call_text,
     repair_network_blocked,
     set_repair_network_blocked,
 )
@@ -415,6 +416,13 @@ def test_loop_guards_keep_precedence_over_the_final_answer_step() -> None:
     assert policy.final_answer_taken is False
 
 
+def test_tool_call_syntax_is_not_a_written_answer() -> None:
+    assert looks_like_tool_call_text('<|DSML| calls><|DSML| invoke name="terminal">')
+    assert looks_like_tool_call_text("<tool_call>read_file</tool_call>")
+    assert looks_like_tool_call_text("<function=read_file>")
+    assert not looks_like_tool_call_text("Ranked shortlist with links and caveats.")
+
+
 def test_no_edit_nudge_is_emitted_once() -> None:
     policy = TaskRunPolicy(REPAIR, edit_nudge_turns=2)
     read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
@@ -736,6 +744,73 @@ async def test_agent_gets_one_tool_free_report_at_the_turn_limit(monkeypatch) ->
     call = agent._finish_turn_completion.await_args
     assert call.kwargs["outcome"] == "completed"
     assert "Verified report with sources." in call.args[2]
+    assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
+
+
+@pytest.mark.asyncio
+async def test_tool_syntax_at_the_limit_is_recovered_as_prose(monkeypatch) -> None:
+    from machina.core import agent as agent_module
+    from machina.core import react_loop as loop_module
+    from machina.core.models import AgentResponse, LLMResponse, Session
+
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "1")
+    session = Session(id=uuid4(), agent_id="harness")
+    messages = [{"role": "user", "content": "Find the current prices and sources."}]
+
+    async def gate(msgs, **kwargs):
+        return SimpleNamespace(messages=msgs, failure=None)
+
+    async def model(**kwargs):
+        return LLMResponse(
+            model="test",
+            content=(
+                '<|DSML| calls><|DSML| invoke name="terminal">'
+                "<|DSML| parameter>ls<|DSML| parameter></|DSML| invoke>"
+            ),
+            tool_calls=[],
+        )
+
+    async def first_model(**kwargs):
+        if not getattr(first_model, "called", False):
+            first_model.called = True
+            return LLMResponse(
+                model="test",
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-1",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            )
+        return await model(**kwargs)
+
+    finished = AgentResponse(content="done")
+    monkeypatch.setattr(loop_module, "evaluate_request", gate)
+    agent = SimpleNamespace(
+        agent_id="harness",
+        provider=object(),
+        _prepare_context=AsyncMock(return_value=(session, messages)),
+        _flush_pending_chunks=AsyncMock(),
+        _append_assistant_content=AsyncMock(),
+        _condense_history=lambda _: None,
+        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
+        _call_llm_with_retry=first_model,
+        _execute_tool_calls=AsyncMock(),
+        _recover_empty_final=AsyncMock(return_value=("Plain checkpoint report", 12)),
+        _finish_turn_completion=AsyncMock(return_value=finished),
+        _schedule_memory_consolidation=lambda *args: None,
+    )
+
+    response = await agent_module.ReActAgent.run.__wrapped__(
+        agent, session.id, messages[0]["content"], False
+    )
+
+    assert response is finished
+    agent._recover_empty_final.assert_awaited_once()
+    call = agent._finish_turn_completion.await_args
+    assert "Plain checkpoint report" in call.args[2]
+    assert "<|DSML|" not in call.args[2]
     assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
 
 

@@ -142,7 +142,8 @@ TASK_RUN_WRAP_UP_NUDGE = (
     "not check. A partial but honest report is better than a failed turn."
 )
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
-    "This turn's task-run budget is exhausted. Do not call any tools. Write the best "
+    "This turn's task-run budget is exhausted. Do not call any tools, and do not "
+    "output XML, DSML, or any other tool-call syntax. Write plain prose: the best "
     "final answer from the evidence already gathered, naming what you verified, "
     "what remains unchecked, and the source links or file paths you actually saw. "
     "Do not invent results, do not ask whether to continue, and do not restate the "
@@ -152,6 +153,19 @@ TASK_RUN_FINAL_ANSWER_MARKER = (
     "[Budget checkpoint: this report was finalized at the per-turn limit. "
     "Unverified details may be missing.]"
 )
+# Some chat templates emit tool calls as text when the tool schema is hidden.
+# A checkpoint must never persist that syntax as if it were a report.
+_TOOL_CALL_TEXT_RE = re.compile(
+    r"<\|?DSML\|?|<tool_call\b|</?invoke\b|<function=|<\|\s*tool",
+    re.IGNORECASE,
+)
+
+
+def looks_like_tool_call_text(text: str) -> bool:
+    """Whether a completion is tool-call syntax rather than a written answer."""
+    return bool(text) and bool(_TOOL_CALL_TEXT_RE.search(text))
+
+
 EXPLORATION_DELEGATION_DIRECTIVE = (
     "Repository-wide exploration is requested. Do not walk the tree with repeated "
     "directory listings: delegate and delegate_status are already in this step's "

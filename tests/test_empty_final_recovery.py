@@ -58,6 +58,30 @@ async def test_empty_final_recovery_uses_deterministic_fallback(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_empty_final_recovery_rejects_tool_call_syntax(monkeypatch):
+    agent = ReActAgent(provider=object(), agent_id="harness")
+
+    async def complete(_messages, tools, session_id=None):
+        return LLMResponse(
+            content='<|DSML| calls><|DSML| invoke name="terminal">ls</|DSML| invoke>',
+            model="fake",
+            usage={"total_tokens": 3},
+        )
+
+    monkeypatch.setattr(agent, "_call_llm_with_retry", complete)
+    content, tokens = await agent._recover_empty_final(
+        uuid.uuid4(),
+        "Find the housing shortlist",
+        [{"tool": "terminal", "result_preview": "https://example.com/listing"}],
+    )
+
+    assert tokens == 3
+    assert "<|DSML|" not in content
+    assert "Completed 1 tool call(s)" in content
+    assert "https://example.com/listing" in content
+
+
+@pytest.mark.asyncio
 async def test_empty_tool_turn_restarts_with_tools_and_current_results(monkeypatch):
     agent = ReActAgent(provider=object(), agent_id="harness")
     seen: dict = {}

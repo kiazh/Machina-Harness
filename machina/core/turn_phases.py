@@ -26,6 +26,7 @@ from machina.core.repair_gate import (
     should_nudge_verification,
 )
 from machina.core.session import session_manager
+from machina.core.task_run import looks_like_tool_call_text
 from machina.core.tool_views import mark_turn_accepted
 from machina.core.usage import usage_store
 from machina.observability.diagnostics import record_failure
@@ -160,10 +161,19 @@ class TurnPhases:
             if name and name not in names:
                 names.append(name)
         label = ", ".join(names[:6]) or "tool"
-        return (
+        evidence = []
+        for entry in tool_calls_made[-6:]:
+            tool = str(entry.get("tool") or "tool")
+            preview = " ".join(str(entry.get("result_preview") or "").split())[:240]
+            if preview:
+                evidence.append(f"- {tool}: {preview}")
+        summary = (
             f"Completed {len(tool_calls_made)} tool call(s) using {label}. "
-            "Review the tool results above for the exact output."
+            "The response ended before a written report was produced."
         )
+        if evidence:
+            summary += "\n\nLast observed results:\n" + "\n".join(evidence)
+        return summary
 
     async def continue_after_empty_tool_turn(
         self,
@@ -244,7 +254,9 @@ class TurnPhases:
                     "role": "system",
                     "content": (
                         "Write the final response after completed tool work. "
-                        "Do not call tools. Be concise and factual."
+                        "Do not call tools. Be concise and factual. "
+                        "Return plain prose only; never emit a tool call, XML/DSML "
+                        "tag, or <|...|> control token."
                     ),
                 },
                 {
@@ -265,7 +277,8 @@ class TurnPhases:
                     "role": "system",
                     "content": (
                         "The previous model completion was empty. Answer the user's "
-                        "task directly. Do not call tools."
+                        "task directly. Do not call tools. Return plain prose only; "
+                        "never emit a tool call, XML/DSML tag, or <|...|> control token."
                     ),
                 },
                 {
@@ -280,6 +293,9 @@ class TurnPhases:
                 recovery_messages, tools=[], session_id=session_id
             )
             recovered = (response.content or "").strip()
+            if looks_like_tool_call_text(recovered):
+                logger.warning("Empty-final recovery returned tool-call syntax; using fallback")
+                recovered = ""
             tokens = int((response.usage or {}).get("total_tokens", 0) or 0)
         except Exception as exc:
             logger.warning("Empty-final summary recovery failed: %s", exc)

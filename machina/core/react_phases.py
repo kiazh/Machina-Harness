@@ -54,7 +54,7 @@ from machina.core.react_terminals import (
     terminal_for_provider_failure,
 )
 from machina.core.request_gate import RequestGate
-from machina.core.task_run import TASK_RUN_FINAL_ANSWER_MARKER
+from machina.core.task_run import TASK_RUN_FINAL_ANSWER_MARKER, looks_like_tool_call_text
 from machina.core.turn_flow import finish_tool_batch
 from machina.core.turn_state import TurnState
 from machina.observability.diagnostics import record_failure
@@ -454,6 +454,29 @@ def _claims_unbacked_delegation(content: str, tool_calls_made: list[dict[str, An
     return not any(str(entry.get("tool") or "") == "delegate" for entry in tool_calls_made)
 
 
+async def _recover_tool_syntax_final(
+    agent: Any,
+    state: Any,
+    content: str,
+    user_message: str,
+    *,
+    audit: Audit,
+) -> str:
+    """Replace tool-call-shaped final content with a plain checkpoint report."""
+    if not state.task_run.final_answer_taken or not looks_like_tool_call_text(content):
+        return content
+    content, recovery_tokens = await agent._recover_empty_final(
+        state.session_id, user_message, state.tool_calls_made
+    )
+    state.record_tokens(recovery_tokens)
+    audit(
+        "agent_tool_syntax_final_recovery",
+        session_id=str(state.session_id),
+        recovered=bool(content),
+    )
+    return content
+
+
 async def finish_answer(
     agent: BaseReActAgent,
     state: TurnState,
@@ -471,6 +494,7 @@ async def finish_answer(
     response, content = await _recover_empty_tool_answer(
         agent, state, response, content, tool_defs, user_message, audit
     )
+    content = await _recover_tool_syntax_final(agent, state, content, user_message, audit=audit)
     if not response.tool_calls:
         if repair_guard is not None and await repair_guard(
             session_id=state.session_id,
