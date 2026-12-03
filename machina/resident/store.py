@@ -1591,20 +1591,25 @@ async def clear_goals(
     cleared = await db.fetchval(
         """
         WITH removed AS (
-            DELETE FROM resident_goals WHERE status = ANY($1::text[]) RETURNING 1
+            DELETE FROM resident_goals
+            WHERE status = ANY($1::text[]) AND plan_task_id IS NULL RETURNING 1
         ), hidden AS (
             UPDATE agent_messages m SET resident_work_hidden_at = statement_timestamp()
-            FROM resident_profile p, sessions s
-            WHERE $2 AND p.profile_key = $3 AND s.id = m.child_session_id
-              AND (m.session_id = p.session_id OR (
-                   p.session_id = ANY(s.ancestor_session_ids)
-                   AND m.session_id = s.parent_session_id AND NOT s.is_fork
+            FROM resident_profile p
+            WHERE $2 AND p.profile_key = $3 AND m.child_session_id IS NOT NULL
+              AND (m.session_id = p.session_id OR EXISTS (
+                   SELECT 1 FROM sessions s
+                   WHERE s.id = m.child_session_id AND p.session_id = ANY(s.ancestor_session_ids)
+                     AND m.session_id = s.parent_session_id AND NOT s.is_fork
               ))
               AND (m.resident_work_hidden_at IS NULL
                    OR m.completed_at > m.resident_work_hidden_at)
               AND m.status <> 'waiting_approval'
               AND (m.status NOT IN ('queued', 'pending', 'running')
-                   OR s.claim_expires_at IS NULL OR s.claim_expires_at <= statement_timestamp())
+                   OR NOT EXISTS (
+                       SELECT 1 FROM sessions s
+                       WHERE s.id = m.child_session_id AND s.claim_expires_at > statement_timestamp()
+                   ))
             RETURNING 1
         )
         SELECT (SELECT count(*) FROM removed) + (SELECT count(*) FROM hidden)

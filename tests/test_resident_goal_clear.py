@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import uuid
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
+from machina.api.routes.rpc import router
 from machina.gateway import features
 from machina.gateway.errors import RpcError
 from machina.gateway.features import resident as feature
+from machina.gateway.server import Gateway
 from machina.resident import store
 
 
@@ -115,6 +119,7 @@ async def test_clear_all_hides_finished_workers_but_keeps_their_history(
     )
     await store.update_profile(session_id=str(session))
     worker_ids = [uuid.uuid4() for _ in range(4)]
+    archived_worker_id = uuid.uuid4()
     async with disposable_postgres.acquire() as conn:
         await conn.executemany("INSERT INTO sessions (id, agent_id) VALUES ($1, 'harness')",
                                [(worker,) for worker in worker_ids])
@@ -129,20 +134,34 @@ async def test_clear_all_hides_finished_workers_but_keeps_their_history(
                 (session, worker_ids[1], "pending consent", "waiting_approval"),
                 (other, worker_ids[2], "other session", "complete"),
                 (session, worker_ids[3], "active", "running"),
+                (session, archived_worker_id, "finished without a live session", "complete"),
             ],
         )
         await conn.execute(
             "UPDATE sessions SET claim_expires_at = now() + interval '1 hour' WHERE id = $1",
             worker_ids[3],
         )
-    assert await feature.resident_goal_clear(
-        _Gateway(), {"confirm": True, "includeWorkers": True}
-    ) == {"cleared": 1}
+    token = "isolated-clear-tasks-token"
+    monkeypatch.setenv("MACHINA_NOTCH_TOKEN", token)
+    app = FastAPI()
+    app.include_router(router)
+    gateway = Gateway(lambda _: None, owns_db=False, local_only=False, inherit_env_token=False)
+    app.state.gateway = gateway
+    gateway.db_ready = True
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://127.0.0.1",
+        headers={"X-Machina-Notch": token},
+    ) as client:
+        reply = await client.post("/rpc", json={
+            "method": "resident.goal.clear", "params": {"confirm": True, "includeWorkers": True},
+        })
+    assert reply.raise_for_status().json() == {"result": {"cleared": 2}}
     assert await store.clear_goals(include_workers=True) == 0
     assert {w["task"] for w in await store.worker_history(str(session), visible_only=True)} == {
         "pending consent", "active",
     }
-    assert len(await store.worker_history(str(session))) == 3
+    assert len(await store.worker_history(str(session))) == 4
     assert len(await store.worker_history(str(other), visible_only=True)) == 1
 
 
