@@ -112,10 +112,15 @@ def test_opencli_backend_keeps_signed_in_chrome_policy() -> None:
 
 def test_opencli_get_title_rejects_a_selector() -> None:
     with pytest.raises(ToolError, match="get title takes no target"):
-        action_spec({
-            "action": "browser", "backend": "opencli", "command": "get",
-            "args": ["title", "h1"], "session": "fixture-tab",
-        })
+        action_spec(
+            {
+                "action": "browser",
+                "backend": "opencli",
+                "command": "get",
+                "args": ["title", "h1"],
+                "session": "fixture-tab",
+            }
+        )
 
 
 def test_opencli_get_html_converts_positional_selector_to_the_supported_option() -> None:
@@ -123,7 +128,15 @@ def test_opencli_get_html_converts_positional_selector_to_the_supported_option()
 
     plan = plan_opencli(site="browser", command="get", session="fixture-tab", args=["html", "h1"])
     assert plan.argv == (
-        "browser", "get", "html", "--selector", "h1", "--max", "20000", "--session", "fixture-tab",
+        "browser",
+        "get",
+        "html",
+        "--selector",
+        "h1",
+        "--max",
+        "20000",
+        "--session",
+        "fixture-tab",
     )
 
 
@@ -135,12 +148,17 @@ async def test_opencli_open_points_to_the_same_tabs_state(monkeypatch) -> None:
         return '{"ok":true}'
 
     monkeypatch.setattr("machina.tools.computer.opencli", opencli)
-    result = json.loads(await computer(
-        "open_url", url="https://example.com/", backend="opencli", session="fixture-tab"
-    ))
+    result = json.loads(
+        await computer(
+            "open_url", url="https://example.com/", backend="opencli", session="fixture-tab"
+        )
+    )
     next_action = result["page_state_action"]
     assert next_action == {
-        "action": "browser", "command": "state", "backend": "opencli", "session": "fixture-tab",
+        "action": "browser",
+        "command": "state",
+        "backend": "opencli",
+        "session": "fixture-tab",
     }
     assert action_spec(next_action)["capabilities"] == ["opencli-read"]
 

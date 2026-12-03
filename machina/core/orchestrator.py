@@ -270,8 +270,12 @@ class Orchestrator:
         self._agent_factory = agent_factory
 
     async def _default_agent(
-        self, definition: AgentDef, authority: dict | None = None, session=None,
-        *, resident_worker: bool = False,
+        self,
+        definition: AgentDef,
+        authority: dict | None = None,
+        session=None,
+        *,
+        resident_worker: bool = False,
     ):
         from machina.core.agent_factory import (
             build_agent_for_session,
@@ -716,7 +720,9 @@ class Orchestrator:
                 agent = self._agent_factory(definition)
             else:
                 agent = await self._default_agent(
-                    definition, authority=child_authority, session=child,
+                    definition,
+                    authority=child_authority,
+                    session=child,
                     resident_worker=resident_worker is not None,
                 )
             message_id = await self._record_start(

@@ -121,8 +121,10 @@ async def test_clear_all_hides_finished_workers_but_keeps_their_history(
     worker_ids = [uuid.uuid4() for _ in range(4)]
     archived_worker_id = uuid.uuid4()
     async with disposable_postgres.acquire() as conn:
-        await conn.executemany("INSERT INTO sessions (id, agent_id) VALUES ($1, 'harness')",
-                               [(worker,) for worker in worker_ids])
+        await conn.executemany(
+            "INSERT INTO sessions (id, agent_id) VALUES ($1, 'harness')",
+            [(worker,) for worker in worker_ids],
+        )
         await conn.executemany(
             """
             INSERT INTO agent_messages
@@ -153,13 +155,18 @@ async def test_clear_all_hides_finished_workers_but_keeps_their_history(
         base_url="http://127.0.0.1",
         headers={"X-Machina-Notch": token},
     ) as client:
-        reply = await client.post("/rpc", json={
-            "method": "resident.goal.clear", "params": {"confirm": True, "includeWorkers": True},
-        })
+        reply = await client.post(
+            "/rpc",
+            json={
+                "method": "resident.goal.clear",
+                "params": {"confirm": True, "includeWorkers": True},
+            },
+        )
     assert reply.raise_for_status().json() == {"result": {"cleared": 2}}
     assert await store.clear_goals(include_workers=True) == 0
     assert {w["task"] for w in await store.worker_history(str(session), visible_only=True)} == {
-        "pending consent", "active",
+        "pending consent",
+        "active",
     }
     assert len(await store.worker_history(str(session))) == 4
     assert len(await store.worker_history(str(other), visible_only=True)) == 1

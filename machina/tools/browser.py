@@ -438,7 +438,10 @@ class _QuietStaticHandler(SimpleHTTPRequestHandler):
 
 
 async def _verify_artifact(
-    root: Path, checks: list[dict[str, Any]], *, timeout_ms: int,
+    root: Path,
+    checks: list[dict[str, Any]],
+    *,
+    timeout_ms: int,
     channels: tuple[str | None, ...] | None = None,
 ) -> dict[str, Any]:
     handler = functools.partial(_QuietStaticHandler, directory=str(root))
@@ -447,7 +450,9 @@ async def _verify_artifact(
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/"
-            report = await _verify(url, checks, timeout_ms=timeout_ms, viewport=None, channels=channels)
+            report = await _verify(
+                url, checks, timeout_ms=timeout_ms, viewport=None, channels=channels
+            )
             report["root"] = str(root)
             return report
         finally:

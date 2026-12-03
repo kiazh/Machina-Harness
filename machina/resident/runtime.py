@@ -150,14 +150,18 @@ async def allows_auto_safe_dispatch(session_id: str, turn_id: str, mode: str) ->
     """Admit worker dispatch in an operator's live Maki turn under auto-safe."""
     receipt = turn_reply.get()
     if (
-        mode != "workspace" or receipt is None or str(receipt.session_id) != session_id
+        mode != "workspace"
+        or receipt is None
+        or str(receipt.session_id) != session_id
         or receipt.turn_id != turn_id
     ):
         return False
     profile = await store.get_profile()
     return bool(
-        profile and str(profile.get("session_id")) == session_id
-        and profile.get("autonomy_mode") == "auto-safe" and not profile.get("paused")
+        profile
+        and str(profile.get("session_id")) == session_id
+        and profile.get("autonomy_mode") == "auto-safe"
+        and not profile.get("paused")
     )
 
 

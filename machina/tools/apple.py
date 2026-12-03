@@ -277,9 +277,7 @@ async def apple_calendar_agenda(start: str, end: str) -> str:
         "required": ["start", "end", "minutes", "busy"],
     },
 )
-async def calendar_find_slot(
-    start: str, end: str, minutes: int, busy: list[dict[str, str]]
-) -> str:
+async def calendar_find_slot(start: str, end: str, minutes: int, busy: list[dict[str, str]]) -> str:
     def timestamp(value: str) -> datetime:
         parsed = datetime.fromisoformat(value)
         if parsed.utcoffset() is None:
@@ -292,7 +290,9 @@ async def calendar_find_slot(
         start_at, end_at = timestamp(start), timestamp(end)
         intervals = sorted((timestamp(item["start"]), timestamp(item["end"])) for item in busy)
     except (KeyError, TypeError, ValueError):
-        raise ToolError("Provide ISO timestamps with UTC offsets for the window and busy intervals") from None
+        raise ToolError(
+            "Provide ISO timestamps with UTC offsets for the window and busy intervals"
+        ) from None
     if start_at >= end_at or any(begin >= finish for begin, finish in intervals):
         raise ToolError("Each interval must end after it starts")
     duration = timedelta(minutes=minutes)
@@ -304,8 +304,10 @@ async def calendar_find_slot(
     if end_at - candidate < duration:
         return json.dumps({"available": False})
     candidate = candidate.astimezone(start_at.tzinfo)
-    return json.dumps({
-        "available": True,
-        "start": candidate.isoformat(),
-        "end": (candidate + duration).isoformat(),
-    })
+    return json.dumps(
+        {
+            "available": True,
+            "start": candidate.isoformat(),
+            "end": (candidate + duration).isoformat(),
+        }
+    )

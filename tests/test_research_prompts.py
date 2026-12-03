@@ -101,7 +101,10 @@ def test_coordinator_fans_out_broad_research_and_synthesizes_one_result() -> Non
 
 def test_coordinator_passes_explicit_routes_and_hands_off_the_full_outcome() -> None:
     assert "Keep dependent steps in one worker assignment" in COORDINATOR_POLICY
-    assert "Preserve any browser, account, or app the operator explicitly requests" in COORDINATOR_POLICY
+    assert (
+        "Preserve any browser, account, or app the operator explicitly requests"
+        in COORDINATOR_POLICY
+    )
     assert "call the corresponding brokered send or submit tool" in COORDINATOR_POLICY
     assert "explicit approval card" in COORDINATOR_POLICY
     assert "your first sentence is one short question" in COORDINATOR_POLICY
