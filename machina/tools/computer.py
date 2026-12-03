@@ -360,12 +360,15 @@ def action_spec(args: dict[str, Any], *, session_id: str = "") -> dict:
             },
             "command": {
                 "type": "string",
-                "description": "OpenCLI command for the browser/site backend.",
+                "description": "Browser command, e.g. state, get, or close for an open tab.",
             },
             "args": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "OpenCLI positional arguments.",
+                "description": (
+                    "Browser or site command arguments. Browser get takes ['title'], ['url'], "
+                    "or ['text', 'h1'] to read the text of a heading."
+                ),
             },
             "session": {
                 "type": "string",
@@ -482,7 +485,21 @@ async def computer(
                 return await private_browser.run(**routed)
             except private_browser.PrivateBrowserError as error:
                 raise _error(str(error)) from None
-        return await opencli(**routed)
+        result = await opencli(**routed)
+        if routed["site"] == "browser" and routed["command"] == "open":
+            opened = json.loads(result)
+            if isinstance(opened, dict) and opened.get("ok") is True:
+                # Keep the next observation in the tab this call opened. A
+                # native snapshot sees the whole browser app, including tabs
+                # that were never part of the assignment.
+                opened["page_state_action"] = {
+                    "action": "browser",
+                    "command": "state",
+                    "backend": chosen,
+                    "session": routed["session"],
+                }
+                return json.dumps(opened, ensure_ascii=False)
+        return result
     if action == "desktop":
         if not bundle.strip() or not steps:
             raise _error("desktop requires bundle and steps")

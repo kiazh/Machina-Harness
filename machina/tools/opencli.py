@@ -460,7 +460,12 @@ def _browser_argv(
         field = args[0]
         if field not in _GET_FIELDS:
             raise ToolError(f"OpenCLI browser get supports: {', '.join(sorted(_GET_FIELDS))}")
-        if field in {"text", "value", "attributes", "html"} and len(args) < 2:
+        if field in {"title", "url"} and len(args) != 1:
+            raise ToolError(f"OpenCLI browser get {field} takes no target; pass args=['{field}']")
+        if field == "html":
+            scope = ("--selector", args[1]) if len(args) == 2 else ()
+            return ("browser", "get", "html", *scope, "--max", "20000", "--session", session), ()
+        if field in {"text", "value", "attributes"} and len(args) < 2:
             raise ToolError(f"OpenCLI browser get {field} requires a target ref or CSS selector")
         return ("browser", "get", *args, "--session", session), ()
     if command == "wait":
