@@ -54,6 +54,7 @@ from machina.core.react_terminals import (
     terminal_for_provider_failure,
 )
 from machina.core.request_gate import RequestGate
+from machina.core.task_run import TASK_RUN_FINAL_ANSWER_MARKER
 from machina.core.turn_flow import finish_tool_batch
 from machina.core.turn_state import TurnState
 from machina.observability.diagnostics import record_failure
@@ -516,6 +517,13 @@ async def finish_answer(
                 "no work was performed. Retry the turn."
             )
             outcome = "failed"
+        if (
+            outcome == "completed"
+            and state.task_run.final_answer_taken
+            and not state.task_run.active
+            and TASK_RUN_FINAL_ANSWER_MARKER not in content
+        ):
+            content = f"{content.rstrip()}\n\n{TASK_RUN_FINAL_ANSWER_MARKER}"
         completed = await agent._finish_turn_completion(
             state.session_id,
             user_message,

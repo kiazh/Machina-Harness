@@ -125,6 +125,14 @@ MAX_PENDING_LEARNING_REVIEWS = 16
 # Each hook below imports them in a guarded try/except so any import failure skips silently and turns proceed.
 
 
+def _system_prompt_for(system_prompt: str | None, *, delegated: bool, resident_worker: bool) -> str:
+    """Choose the delegated or top-level system prompt for this agent."""
+    if not delegated:
+        return system_prompt or SYSTEM_PROMPT
+    base = RESIDENT_WORKER_SYSTEM_PROMPT if resident_worker else SUBAGENT_SYSTEM_PROMPT
+    return f"{base}\n\n{system_prompt}" if system_prompt else base
+
+
 class BaseReActAgent:
     """Base class for ReAct agents — Template Method pattern.
 
@@ -157,13 +165,8 @@ class BaseReActAgent:
         self.turn_phases = TurnPhases(self)
         self.delegated = delegated
         self.dynamic_tools = dynamic_tools
-        delegated_prompt = RESIDENT_WORKER_SYSTEM_PROMPT if resident_worker else SUBAGENT_SYSTEM_PROMPT
-        self.system_prompt = (
-            f"{delegated_prompt}\n\n{system_prompt}"
-            if delegated and system_prompt
-            else delegated_prompt
-            if delegated
-            else system_prompt or SYSTEM_PROMPT
+        self.system_prompt = _system_prompt_for(
+            system_prompt, delegated=delegated, resident_worker=resident_worker
         )
         from machina.soulspec.schema import SoulSpec
 

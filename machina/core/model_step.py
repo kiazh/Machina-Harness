@@ -21,7 +21,8 @@ from machina.core.react_terminals import (
     terminal_for_gate_failure,
     terminal_for_stop,
 )
-from machina.core.turn_state import TurnState
+from machina.core.task_run import TASK_RUN_TOOL_LIMIT_TEXT, TASK_RUN_TURN_LIMIT_TEXT
+from machina.core.turn_state import STOP_TASK_RUN, TurnState
 
 __all__ = ["prepare_model_request"]
 
@@ -93,18 +94,26 @@ def _select_tool_defs(
     *,
     queued_workers: int,
     force_exploration_answer: bool,
+    force_task_run_answer: bool,
 ) -> list[Any]:
     return (
         []
         if queued_workers
         or force_exploration_answer
+        or force_task_run_answer
         or (state.task_run.active and state.task_run.edited and state.task_run.verified)
         else state.task_run.filter_tool_defs(agent._tool_defs())
     )
 
 
-def _inject_exploration_directive(state: TurnState, tool_defs: list[Any]) -> None:
-    if state.exploration.active and not state.exploration.directive_injected:
+def _inject_exploration_directive(
+    state: TurnState, tool_defs: list[Any], *, force_task_run_answer: bool
+) -> None:
+    if (
+        not force_task_run_answer
+        and state.exploration.active
+        and not state.exploration.directive_injected
+    ):
         delegate_visible = any(getattr(tool, "name", None) == "delegate" for tool in tool_defs)
         state.exploration.inject_directive(state.messages, delegate_visible=delegate_visible)
 
@@ -139,8 +148,23 @@ async def prepare_model_request(
 
     apply_job_updates(state.session_id, state.messages)
     await apply_steering(state.session_id, agent.agent_id, state.messages)
+    # At the hard turn/tool budget edge, grant one tool-free checkpoint step
+    # instead of failing the turn. Every other stop (deadline, token budget,
+    # repeated action, exploration or recall loop) keeps full precedence.
     stop = state.check_stop()
-    if stop is not None:
+    force_task_run_answer = False
+    if (
+        stop is not None
+        and stop.kind == STOP_TASK_RUN
+        and stop.text in (TASK_RUN_TURN_LIMIT_TEXT, TASK_RUN_TOOL_LIMIT_TEXT)
+    ):
+        force_task_run_answer = state.task_run.begin_final_answer(
+            turns=state.iteration,
+            tool_calls=len(state.tool_calls_made),
+        )
+        if force_task_run_answer:
+            state.task_run.inject_final_answer_directive(state.messages)
+    if stop is not None and not force_task_run_answer:
         yield LoopTerminal(await terminal_for_stop(agent, state, stop, audit=audit))
         result.terminal = True
         return
@@ -148,15 +172,16 @@ async def prepare_model_request(
         console.print(f"[dim]Iteration {state.iteration + 1}[/dim]")
 
     _condense_for_budget(agent, state)
-    force_exploration_answer = _prime_exploration(agent, state)
+    force_exploration_answer = False if force_task_run_answer else _prime_exploration(agent, state)
     queued_workers = _acknowledge_queued_workers(agent, state, result)
     tool_defs = _select_tool_defs(
         agent,
         state,
         queued_workers=queued_workers,
         force_exploration_answer=force_exploration_answer,
+        force_task_run_answer=force_task_run_answer,
     )
-    _inject_exploration_directive(state, tool_defs)
+    _inject_exploration_directive(state, tool_defs, force_task_run_answer=force_task_run_answer)
     _set_dynamic_surface(state)
     gate = await gate_fn(
         state.messages,

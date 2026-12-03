@@ -50,6 +50,11 @@ DEFAULT_MAX_REPEATS = 3
 DEFAULT_MAX_ACTION_REPEATS = 3
 DEFAULT_MAX_RECALL_CALLS = 12
 DEFAULT_MAX_EXPLORATION_CALLS = 10
+# Leave enough room at the end of a bounded turn to converge and write a
+# report. The model gets one warning nudge before the hard cap and one
+# tool-free answer step at the cap.
+DEFAULT_WRAP_UP_TURNS = 4
+DEFAULT_WRAP_UP_TOOL_CALLS = 10
 # An explicit "learn the whole repository" request is not an orientation loop;
 # give it enough room to survey the tree while the turn/tool caps still bound it.
 DEFAULT_REPO_WIDE_EXPLORATION_CALLS = 200
@@ -129,6 +134,23 @@ TASK_RUN_EXPLORATION_LIMIT_TEXT = (
     "listing directories without reading or changing a file; it stopped to prevent "
     "an orientation loop. Read the specific files the task names, or ask for the "
     "missing path, before retrying."
+)
+TASK_RUN_WRAP_UP_NUDGE = (
+    "You are close to this turn's budget. Converge now instead of opening new work: "
+    "finish the current line of investigation, then write a final answer with the "
+    "findings and links you actually verified, plus a short list of what you could "
+    "not check. A partial but honest report is better than a failed turn."
+)
+TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
+    "This turn's task-run budget is exhausted. Do not call any tools. Write the best "
+    "final answer from the evidence already gathered, naming what you verified, "
+    "what remains unchecked, and the source links or file paths you actually saw. "
+    "Do not invent results, do not ask whether to continue, and do not restate the "
+    "request. The report will be treated as a bounded checkpoint."
+)
+TASK_RUN_FINAL_ANSWER_MARKER = (
+    "[Budget checkpoint: this report was finalized at the per-turn limit. "
+    "Unverified details may be missing.]"
 )
 EXPLORATION_DELEGATION_DIRECTIVE = (
     "Repository-wide exploration is requested. Do not walk the tree with repeated "
@@ -435,6 +457,18 @@ _ACTION_REPEAT_EXEMPT = frozenset(
 _RECALL_TOOLS = frozenset({"session_recall", "session_recall_window"})
 
 
+def _append_system_context(messages: list[dict[str, Any]], text: str) -> None:
+    """Append bounded policy text to the system prompt, or insert one."""
+    if (
+        messages
+        and messages[0].get("role") == "system"
+        and isinstance(messages[0].get("content"), str)
+    ):
+        messages[0]["content"] = f"{messages[0]['content'].rstrip()}\n\n{text}"
+    else:
+        messages.insert(0, {"role": "system", "content": text})
+
+
 class TaskRunPolicy:
     """Phase and budget state for one repair turn."""
 
@@ -450,6 +484,8 @@ class TaskRunPolicy:
         max_exploration_calls: int = DEFAULT_MAX_EXPLORATION_CALLS,
         edit_nudge_turns: int = DEFAULT_EDIT_NUDGE_TURNS,
         force_edit_turns: int = DEFAULT_FORCE_EDIT_TURNS,
+        wrap_up_turns: int = DEFAULT_WRAP_UP_TURNS,
+        wrap_up_tool_calls: int = DEFAULT_WRAP_UP_TOOL_CALLS,
     ) -> None:
         intent = assignment_text(user_message)
         self.active = is_repair_task(intent)
@@ -472,6 +508,8 @@ class TaskRunPolicy:
             )
         self.edit_nudge_turns = max(1, edit_nudge_turns)
         self.force_edit_turns = max(0, force_edit_turns)
+        self.wrap_up_turns = max(1, wrap_up_turns)
+        self.wrap_up_tool_calls = max(1, wrap_up_tool_calls)
         self.turns = 0
         self.tool_calls = 0
         self.edited = False
@@ -498,6 +536,46 @@ class TaskRunPolicy:
         self._network_nudged = False
         self._force_edit_nudged = False
         self._finalize_nudged = False
+        self._wrap_up_nudged = False
+        self.final_answer_taken = False
+
+    @property
+    def near_limit(self) -> bool:
+        """Whether the turn is close enough to its budget to start converging."""
+        turn_margin = 0 < self.max_turns - self.turns <= self.wrap_up_turns
+        tool_margin = 0 < self.max_tool_calls - self.tool_calls <= self.wrap_up_tool_calls
+        return turn_margin or tool_margin
+
+    def begin_final_answer(self, *, turns: int, tool_calls: int) -> bool:
+        """Admit one tool-free final answer step at the hard budget edge.
+
+        The step is granted once, and never when a loop guard already selected
+        a terminal stop. It gives a broad turn a bounded checkpoint instead of
+        a failed turn while keeping the hard caps real: if the model calls a
+        tool on this step, the next stop check ends the turn as before.
+        """
+        if self.final_answer_taken:
+            return False
+        if (
+            self.repeated_failure
+            or self.repeated_action
+            or self.recall_loop
+            or self.exploration_loop
+        ):
+            return False
+        over_turns = self.max_turns > 0 and turns >= self.max_turns
+        over_tools = self.max_tool_calls > 0 and tool_calls >= self.max_tool_calls
+        if not (over_turns or over_tools):
+            return False
+        self.final_answer_taken = True
+        return True
+
+    def inject_final_answer_directive(self, messages: list[dict[str, Any]]) -> bool:
+        """Append the one tool-free checkpoint directive to the system context."""
+        if not self.final_answer_taken:
+            return False
+        _append_system_context(messages, TASK_RUN_FINAL_ANSWER_DIRECTIVE)
+        return True
 
     @property
     def force_edit(self) -> bool:
@@ -661,6 +739,9 @@ class TaskRunPolicy:
             self._artifact_nudged = True
             return TASK_RUN_ARTIFACT_NUDGE
         if not self.active:
+            if not self._wrap_up_nudged and self.near_limit:
+                self._wrap_up_nudged = True
+                return TASK_RUN_WRAP_UP_NUDGE
             return None
         if not self._job_nudged and self.job_polls >= DEFAULT_JOB_NUDGE_POLLS:
             self._job_nudged = True
@@ -674,6 +755,9 @@ class TaskRunPolicy:
         if not self._finalize_nudged and self.edited and self.verified:
             self._finalize_nudged = True
             return TASK_RUN_FINALIZE_NUDGE
+        if not self._wrap_up_nudged and self.near_limit:
+            self._wrap_up_nudged = True
+            return TASK_RUN_WRAP_UP_NUDGE
         if self._edit_nudged:
             return None
         if self.edited or self.turns_without_edit < self.edit_nudge_turns:
@@ -704,6 +788,9 @@ class TaskRunPolicy:
             "artifact_reads": self.artifact_reads,
             "job_polls": self.job_polls,
             "network_attempts": self.network_attempts,
+            "near_limit": self.near_limit,
+            "wrap_up_nudged": self._wrap_up_nudged,
+            "final_answer_taken": self.final_answer_taken,
         }
 
 
@@ -771,7 +858,7 @@ class ExplorationPolicy:
         text = (
             EXPLORATION_DELEGATION_DIRECTIVE if delegate_visible else EXPLORATION_FALLBACK_DIRECTIVE
         )
-        self._append_system_context(messages, text)
+        _append_system_context(messages, text)
         self.directive_injected = True
         return True
 
@@ -779,20 +866,9 @@ class ExplorationPolicy:
         """Append the one tool-free report directive after the listing cap."""
         if not self.active or self.final_directive_injected:
             return False
-        self._append_system_context(messages, EXPLORATION_FINAL_DIRECTIVE)
+        _append_system_context(messages, EXPLORATION_FINAL_DIRECTIVE)
         self.final_directive_injected = True
         return True
-
-    @staticmethod
-    def _append_system_context(messages: list[dict[str, Any]], text: str) -> None:
-        if (
-            messages
-            and messages[0].get("role") == "system"
-            and isinstance(messages[0].get("content"), str)
-        ):
-            messages[0]["content"] = f"{messages[0]['content'].rstrip()}\n\n{text}"
-        else:
-            messages.insert(0, {"role": "system", "content": text})
 
     def note_answer_step(self) -> int:
         """Count one forced tool-free report step."""

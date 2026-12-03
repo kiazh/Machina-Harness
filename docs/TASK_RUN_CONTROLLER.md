@@ -35,8 +35,8 @@ Phase is derived from evidence, not from model prose:
 
 | Control | Default | Applies to | Effect |
 |---|---:|---|---|
-| `MACHINA_TASK_RUN_MAX_TURNS` | `60` | repair turns | Stop before another model request |
-| `MACHINA_TASK_RUN_MAX_TOOL_CALLS` | `150` | repair turns | Stop before another model request |
+| `MACHINA_TASK_RUN_MAX_TURNS` | `60` | every turn | Warn at 4 remaining; one tool-free final answer at the cap |
+| `MACHINA_TASK_RUN_MAX_TOOL_CALLS` | `150` | every turn | Warn at 10 remaining; one tool-free final answer at the cap |
 | Repeated failed action | 3 times | repair turns | Stop and require a changed approach |
 | Repeated successful action | 3 times | every turn | Stop when the same tool + exact args repeat without an edit |
 | Directory exploration | 10 calls | every turn | Stop repeated terminal listing / `list_files` without reading or editing |
@@ -52,6 +52,22 @@ budget. Identical `search_files` calls are guarded.
 
 An observed edit resets the exact-action counter, so edit/verify retries remain
 allowed. A loop stop returns a typed failure response and never claims success.
+
+## Budget wrap-up
+
+A broad research turn should not die at the budget with nothing to show. With
+four turns or ten tool calls left, the model gets one nudge to converge. At the
+hard cap it gets one tool-free final-answer step carrying a deterministic
+directive: report what was verified, name what remains unchecked, and keep the
+links or paths it actually saw. A non-repair turn receives a short budget
+checkpoint marker on that answer.
+
+The caps stay real. If the model calls a tool on the forced answer step, the
+next stop check ends the turn as failed, exactly as before. Deadline, token,
+repeat, exploration and recall stops keep precedence, so the wrap-up cannot
+mask a loop. Delegated research workers that return a checkpoint are eligible
+for the existing bounded research-continuation rounds, which lets them fill
+gaps with a fresh turn budget instead of losing the work.
 
 The controller stops with a typed response and preserves the working tree for
 the verifier. It never edits tests or fabricates success.
@@ -105,6 +121,7 @@ grading an incomplete repair.
 `tests/test_task_run.py` covers inactive chat turns, phase transitions, repeated
 failures, repeated successful terminal actions, cycling directory listings,
 the recall budget, unbounded read-only file exploration, edit resets,
-independent caps, the no-edit/artifact/job/finalize nudges, the lean repair
+independent caps, the no-edit/artifact/job/finalize nudges, the wrap-up nudge,
+the one-shot tool-free checkpoint at the turn and tool caps, the lean repair
 tool schema, environment configuration, and the integrated agent stop path. `tests/test_repair_gate.py` covers direct behavior-check evidence, and
 `tests/test_swe_repair_protocol.py` covers the Git Bash child path.

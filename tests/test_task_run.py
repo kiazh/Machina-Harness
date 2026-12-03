@@ -18,6 +18,8 @@ from machina.core.task_run import (
     TASK_RUN_ARTIFACT_NUDGE,
     TASK_RUN_EDIT_NUDGE,
     TASK_RUN_EXPLORATION_LIMIT_TEXT,
+    TASK_RUN_FINAL_ANSWER_DIRECTIVE,
+    TASK_RUN_FINAL_ANSWER_MARKER,
     TASK_RUN_FINALIZE_NUDGE,
     TASK_RUN_FORCE_EDIT_NUDGE,
     TASK_RUN_JOB_NUDGE,
@@ -27,6 +29,7 @@ from machina.core.task_run import (
     TASK_RUN_REPEAT_TEXT,
     TASK_RUN_TOOL_LIMIT_TEXT,
     TASK_RUN_TURN_LIMIT_TEXT,
+    TASK_RUN_WRAP_UP_NUDGE,
     ExplorationPolicy,
     TaskRunPolicy,
     repair_network_blocked,
@@ -355,6 +358,63 @@ def test_turn_and_tool_caps_are_independent() -> None:
     assert tools.stop_reason(turns=0, tool_calls=2) == TASK_RUN_TOOL_LIMIT_TEXT
 
 
+def test_wrap_up_nudge_is_one_shot_near_the_turn_limit() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=10, max_tool_calls=100, wrap_up_turns=2)
+    read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
+
+    for _ in range(7):
+        policy.observe([read])
+    assert policy.near_limit is False
+    assert policy.take_nudge() is None
+
+    policy.observe([read])  # 8 of 10 turns used: two remain.
+    assert policy.near_limit is True
+    assert policy.take_nudge() == TASK_RUN_WRAP_UP_NUDGE
+    assert policy.take_nudge() is None
+
+
+def test_repair_force_edit_precedes_wrap_up_near_the_limit() -> None:
+    policy = TaskRunPolicy(REPAIR, max_turns=5, force_edit_turns=1)
+    read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
+
+    policy.observe([read])
+    assert policy.near_limit is True
+    nudge = policy.take_nudge()
+    assert nudge is not None and nudge.startswith(TASK_RUN_FORCE_EDIT_NUDGE)
+    assert policy.take_nudge() == TASK_RUN_WRAP_UP_NUDGE
+    assert policy.take_nudge() is None
+
+
+def test_final_answer_is_granted_once_at_the_turn_cap() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=3, max_tool_calls=100)
+
+    assert policy.begin_final_answer(turns=2, tool_calls=0) is False
+    assert policy.final_answer_taken is False
+    assert policy.begin_final_answer(turns=3, tool_calls=0) is True
+    assert policy.final_answer_taken is True
+    assert policy.begin_final_answer(turns=3, tool_calls=0) is False
+
+    messages = [{"role": "system", "content": "Base prompt."}]
+    assert policy.inject_final_answer_directive(messages) is True
+    assert TASK_RUN_FINAL_ANSWER_DIRECTIVE in messages[0]["content"]
+    assert messages[0]["content"].startswith("Base prompt.")
+
+
+def test_final_answer_is_granted_at_the_tool_cap_too() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=100, max_tool_calls=5)
+
+    assert policy.begin_final_answer(turns=2, tool_calls=4) is False
+    assert policy.begin_final_answer(turns=2, tool_calls=5) is True
+
+
+def test_loop_guards_keep_precedence_over_the_final_answer_step() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=3)
+    policy.repeated_action = True
+
+    assert policy.begin_final_answer(turns=3, tool_calls=0) is False
+    assert policy.final_answer_taken is False
+
+
 def test_no_edit_nudge_is_emitted_once() -> None:
     policy = TaskRunPolicy(REPAIR, edit_nudge_turns=2)
     read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
@@ -617,6 +677,66 @@ async def test_agent_stops_at_the_task_run_turn_limit(monkeypatch) -> None:
     assert response.outcome == "failed"
     assert "turn limit" in response.content.lower()
     agent._finish_turn_completion.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_agent_gets_one_tool_free_report_at_the_turn_limit(monkeypatch) -> None:
+    from machina.core import agent as agent_module
+    from machina.core import react_loop as loop_module
+    from machina.core.models import AgentResponse, LLMResponse, Session
+
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "1")
+    session = Session(id=uuid4(), agent_id="harness")
+    messages = [{"role": "user", "content": "Find the current prices and sources."}]
+    requests: list[dict] = []
+
+    async def gate(msgs, **kwargs):
+        requests.append({"messages": msgs, **kwargs})
+        return SimpleNamespace(messages=msgs, failure=None)
+
+    async def model(**kwargs):
+        if len(requests) == 1:
+            return LLMResponse(
+                model="test",
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-1",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            )
+        return LLMResponse(model="test", content="Verified report with sources.", tool_calls=[])
+
+    finished = AgentResponse(content="done")
+    monkeypatch.setattr(loop_module, "evaluate_request", gate)
+    agent = SimpleNamespace(
+        agent_id="harness",
+        provider=object(),
+        _prepare_context=AsyncMock(return_value=(session, messages)),
+        _flush_pending_chunks=AsyncMock(),
+        _append_assistant_content=AsyncMock(),
+        _condense_history=lambda _: None,
+        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
+        _call_llm_with_retry=model,
+        _execute_tool_calls=AsyncMock(),
+        _finish_turn_completion=AsyncMock(return_value=finished),
+        _schedule_memory_consolidation=lambda *args: None,
+    )
+
+    response = await agent_module.ReActAgent.run.__wrapped__(
+        agent, session.id, messages[0]["content"], False
+    )
+
+    assert response is finished
+    assert len(requests) == 2
+    # The checkpoint step is tool-free and carries the final-answer directive.
+    assert requests[1]["tool_defs"] == []
+    assert TASK_RUN_FINAL_ANSWER_DIRECTIVE in requests[1]["messages"][0]["content"]
+    call = agent._finish_turn_completion.await_args
+    assert call.kwargs["outcome"] == "completed"
+    assert "Verified report with sources." in call.args[2]
+    assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
 
 
 @pytest.mark.asyncio

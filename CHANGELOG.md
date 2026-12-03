@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A broad turn that reaches its task-run turn or tool-call budget now gets one tool-free checkpoint answer instead of failing with no result. The report names what was verified and what was not; delegated research workers can then use the existing bounded continuation rounds to fill the gaps.
 - HTTP approval resume for `edit_file` no longer raises `TypeError`; the rebuild passes only the canonical `build_request` fields, so an approved edit can actually resume.
 - Approved edits and overwrites bind the target's base revision: the digest includes a hash of the bytes the human reviewed, and execution re-hashes before writing. A file changed during the approval wait is refused instead of edited. This is digest v3; pending v2 approvals require a fresh review after upgrade.
 - `python -m <writer>` (for example `python -m ruff --fix .machina/...`) is reviewed like the writer itself; the sensitive-path classifier now unwraps `python`/`python3 -m` as well as `uv run`.
