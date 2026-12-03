@@ -144,3 +144,19 @@ async def test_clear_all_hides_finished_workers_but_keeps_their_history(
     }
     assert len(await store.worker_history(str(session))) == 3
     assert len(await store.worker_history(str(other), visible_only=True)) == 1
+
+
+@pytest.mark.asyncio
+async def test_clear_all_schema_upgrades_the_previous_runtime(disposable_postgres):
+    await disposable_postgres.execute(
+        "ALTER TABLE agent_messages DROP COLUMN resident_work_hidden_at; "
+        "UPDATE schema_meta SET value='2026-12-02.2' WHERE key='runtime_schema_version'"
+    )
+
+    await disposable_postgres.initialize_runtime_schema()
+
+    assert await disposable_postgres.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'agent_messages' "
+        "AND column_name = 'resident_work_hidden_at')"
+    )
