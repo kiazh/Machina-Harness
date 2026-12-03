@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 
@@ -136,7 +137,8 @@ enum DesktopInput {
                 move.post(tap: .cghidEventTap)
                 try await Task.sleep(for: .milliseconds(stepDelay))
             }
-            guard owner(at: target) == pid else { throw Failure.changed }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  owner(at: target) == pid else { throw Failure.changed }
             if step.action == "click" {
                 for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                     guard let click = CGEvent(
@@ -210,13 +212,15 @@ enum DesktopInput {
     }
 
     private static func owner(at point: CGPoint) -> pid_t? {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        return windows?.first { window in
-            guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
-                  (window[kCGWindowAlpha as String] as? Double ?? 0) > 0 else { return false }
-            return rect.contains(point)
-        }?[kCGWindowOwnerPID as String] as? pid_t
+        // Composited window bounds include transparent Dock and notch surfaces.
+        // Ask macOS which accessibility element actually owns the point.
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(
+            AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element
+        ) == .success, let element else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else { return nil }
+        return pid
     }
 
     private static func windowRect(for pid: pid_t, containing point: CGPoint) -> CGRect? {
