@@ -133,9 +133,10 @@ test("inline bold renders in a theme color, not the default white text", () => {
 	const turn = new AssistantTurn("Normal text with **bold words** after it.");
 	const raw = turn.render(120).join("\n");
 	const esc = "\u001b"; // build regexes without control chars in the source
-	const boldColor = raw.match(new RegExp(`${esc}\\[38;2;(\\d+;\\d+;\\d+)m${esc}\\[1mbold words`));
+	const foreground = `${esc}\\[38;((?:2;\\d+;\\d+;\\d+)|(?:5;\\d+))m`;
+	const boldColor = raw.match(new RegExp(`${foreground}${esc}\\[1mbold words`));
 	assert.ok(boldColor, "bold text must be wrapped in a foreground color + bold");
-	const bodyColor = raw.match(new RegExp(`${esc}\\[38;2;(\\d+;\\d+;\\d+)mNormal text`));
+	const bodyColor = raw.match(new RegExp(`${foreground}Normal text`));
 	assert.ok(bodyColor, "body text carries the default color");
 	assert.notEqual(boldColor[1], bodyColor[1], "bold is a distinct theme color, not white body text");
 });
