@@ -136,6 +136,12 @@ TASK_RUN_REPEAT_ACTION_TEXT = (
     "or new coverage. Pause and ask whether it is moving you toward the goal; if not, "
     "change approach. This is a prompt to rethink, not a stop."
 )
+TASK_RUN_REPEATED_EDIT_NUDGE = (
+    "The same terminal edit has run several times without a passing verification. "
+    "Stop applying that command. Read the affected file as it exists now, reproduce the "
+    "smallest failing case, and use the evidence to make a different, targeted edit. "
+    "Run the check again before editing further."
+)
 TASK_RUN_RECALL_LIMIT_TEXT = (
     "Reflection: you have made many past-conversation lookups without acting on the "
     "evidence. Ask what you are still missing — then act on what you already have "
@@ -409,6 +415,7 @@ _SOURCE_SUFFIXES = frozenset(
         ".php",
         ".swift",
         ".scala",
+        ".scm",
         ".sh",
         ".sql",
     }
@@ -577,6 +584,8 @@ class TaskRunPolicy:
         self._artifact_counts: dict[str, int] = {}
         self._failure_counts: dict[str, int] = {}
         self._action_counts: dict[str, int] = {}
+        self._terminal_edit_counts: dict[str, int] = {}
+        self._repeated_edit_pending = False
         self._edit_nudged = False
         self._artifact_nudged = False
         self._job_nudged = False
@@ -704,8 +713,15 @@ class TaskRunPolicy:
 
             is_edit = _is_edit(entry) and not _failed(entry)
             if is_edit:
-                # A real change is progress; retries after it are a new phase.
+                # Reads and tests may need retries after a mutation. Preserve
+                # edit counts across mutations so cycling edits still surface.
                 self._action_counts.clear()
+                if tool == "terminal":
+                    key = _action_fingerprint(entry)
+                    count = self._terminal_edit_counts.get(key, 0) + 1
+                    self._terminal_edit_counts[key] = count
+                    if count == self.max_action_repeats:
+                        self._repeated_edit_pending = True
             # A listing budget bounds *consecutive* orientation, not the total
             # for a long task. Reading, searching, or changing something between
             # listings proves the agent is no longer orienting. Clear the stop
@@ -749,6 +765,8 @@ class TaskRunPolicy:
             if _is_verification(entry) and has_verification_evidence([entry]):
                 self.churn = False
                 self._write_counts.clear()
+                self._terminal_edit_counts.clear()
+                self._repeated_edit_pending = False
 
             if not self.active:
                 continue
@@ -825,6 +843,9 @@ class TaskRunPolicy:
         ):
             self._artifact_nudged = True
             return TASK_RUN_ARTIFACT_NUDGE
+        if self._repeated_edit_pending:
+            self._repeated_edit_pending = False
+            return TASK_RUN_REPEATED_EDIT_NUDGE
         # Reflection nudges for unproductive patterns. None of these stop the
         # turn; each fires once and asks the agent what is going on so it can
         # change approach while it keeps working.

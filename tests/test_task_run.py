@@ -174,6 +174,29 @@ def test_cycling_terminal_listings_still_hit_the_repeat_guard() -> None:
     assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
+def test_repeated_terminal_source_edits_prompt_replanning_despite_success() -> None:
+    policy = TaskRunPolicy("Implement a small evaluator in evaluator.scm")
+    edits = [
+        _successful_terminal(
+            "python3 - <<'PY'\n"
+            "from pathlib import Path\n"
+            "path = Path('evaluator.scm')\n"
+            f"path.write_text(path.read_text() + {suffix!r})\n"
+            "PY"
+        )
+        for suffix in ("(", ")")
+    ]
+
+    for _ in range(policy.max_action_repeats - 1):
+        for edit in edits:
+            policy.observe([edit])
+    assert not any("same terminal edit" in nudge for nudge in _collect_nudges(policy))
+
+    policy.observe([edits[0]])
+    assert any("same terminal edit" in nudge for nudge in _collect_nudges(policy))
+    assert policy.stop_reason() is None
+
+
 def test_directory_exploration_budget_nudges_on_a_listing_loop() -> None:
     policy = TaskRunPolicy(CHAT)
     for index in range(10):
