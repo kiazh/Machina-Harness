@@ -56,7 +56,7 @@ usage import, the report uses the original Machina usage artifact. Cache reads
 are part of input token usage. Missing measurements appear as `null`.
 
 To measure a bounded provider working set, pass
-`--ae MACHINA_REQUEST_WORKING_SET_TOKENS=48000`. The target keeps instructions
+`--ae MACHINA_REQUEST_WORKING_SET_TOKENS=100000`. The target keeps instructions
 and recent tool results while trimming older execution rounds from the provider
 request. If required context exceeds the target, the request
 can use the model's full window. Compare verifier reward, total input, cache
@@ -72,7 +72,7 @@ The adapter pins model selection for planner and worker calls. The calibration
 also checks observed model routes and cost accounting from each trial.
 
 ```bash
-python -m integrations.harbor.calibrate --target 48000 \
+python -m integrations.harbor.calibrate --target 100000 \
   --training-baseline jobs/<train-baseline> --training-candidate jobs/<train-candidate> \
   --heldout-baseline jobs/<holdout-baseline> --heldout-candidate jobs/<holdout-candidate>
 ```
