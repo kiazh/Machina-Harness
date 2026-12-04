@@ -28,6 +28,7 @@ from typing import Any
 
 from machina.core.delegation_gate import assignment_text
 from machina.core.repair_gate import has_verification_evidence, is_repair_task
+from machina.core.token_budget import bounded_env_int
 
 _REPAIR_NETWORK_BLOCKED: ContextVar[bool] = ContextVar(
     "machina_repair_network_blocked", default=False
@@ -351,28 +352,17 @@ def _wants_repo_wide_exploration(message: str) -> bool:
     )
 
 
-def _bounded_env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = int(float(str(raw).strip()))
-    except (TypeError, ValueError):
-        return default
-    return max(0, min(value, 100_000))
-
-
 def configured_max_turns() -> int:
-    return _bounded_env_int(MAX_TURNS_ENV, DEFAULT_MAX_TURNS)
+    return bounded_env_int(MAX_TURNS_ENV, DEFAULT_MAX_TURNS, 100_000)
 
 
 def configured_max_tool_calls() -> int:
-    return _bounded_env_int(MAX_TOOL_CALLS_ENV, DEFAULT_MAX_TOOL_CALLS)
+    return bounded_env_int(MAX_TOOL_CALLS_ENV, DEFAULT_MAX_TOOL_CALLS, 100_000)
 
 
 def configured_checkpoint_turns() -> int:
     """Soft reflection checkpoint (0 disables the nudge)."""
-    return _bounded_env_int(CHECKPOINT_TURNS_ENV, DEFAULT_CHECKPOINT_TURNS)
+    return bounded_env_int(CHECKPOINT_TURNS_ENV, DEFAULT_CHECKPOINT_TURNS, 100_000)
 
 
 def lean_tools_enabled() -> bool:
@@ -586,6 +576,8 @@ class TaskRunPolicy:
         self._action_counts: dict[str, int] = {}
         self._terminal_edit_counts: dict[str, int] = {}
         self._repeated_edit_pending = False
+        self._repeated_terminal_edit = False
+        self._learned_loop_nudged = False
         self._edit_nudged = False
         self._artifact_nudged = False
         self._job_nudged = False
@@ -722,6 +714,7 @@ class TaskRunPolicy:
                     self._terminal_edit_counts[key] = count
                     if count == self.max_action_repeats:
                         self._repeated_edit_pending = True
+                        self._repeated_terminal_edit = True
             # A listing budget bounds *consecutive* orientation, not the total
             # for a long task. Reading, searching, or changing something between
             # listings proves the agent is no longer orienting. Clear the stop
@@ -767,6 +760,7 @@ class TaskRunPolicy:
                 self._write_counts.clear()
                 self._terminal_edit_counts.clear()
                 self._repeated_edit_pending = False
+                self._repeated_terminal_edit = False
 
             if not self.active:
                 continue
@@ -828,6 +822,22 @@ class TaskRunPolicy:
 
     def take_nudge(self) -> str | None:
         """Return one bounded process nudge, if a loop is becoming wasteful."""
+        from machina.core.rsi_context import rsi_choice
+
+        loop_after = (rsi_choice.get() or {}).get("economy", {}).get("loop_after")
+        if (
+            loop_after is not None
+            and self.turns >= loop_after
+            and not self._learned_loop_nudged
+            and (self.churn or self._repeated_terminal_edit)
+        ):
+            self._learned_loop_nudged = True
+            self._repeated_edit_pending = False
+            return (
+                "This edit loop has exceeded the usual length of verified work in this "
+                "workspace. Check the last known good result, isolate one failing case, "
+                "and try a different approach before making further edits."
+            )
         # One-time reflection checkpoint: at the soft turn threshold, prompt the
         # agent to judge progress-vs-looping. Not a stop — work continues.
         if (

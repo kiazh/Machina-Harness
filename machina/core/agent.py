@@ -530,7 +530,16 @@ class BaseReActAgent:
                 growth_store.complete(
                     self.agent_id,
                     episode_id,
-                    outcome=summarize_outcome(response) if response is not None else None,
+                    outcome=(
+                        summarize_outcome(
+                            response,
+                            computer_offered=bool(
+                                (_rsi_choice.get() or {}).get("computer_offered")
+                            ),
+                        )
+                        if response is not None
+                        else None
+                    ),
                     skills=_rsi_skills.get(),
                 ),
                 2,

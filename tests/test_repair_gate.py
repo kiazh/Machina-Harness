@@ -109,6 +109,27 @@ def test_direct_behavior_check_counts_as_verification() -> None:
     assert has_verification_evidence([failed]) is False
 
 
+def test_terminal_exit_status_only_counts_when_it_belongs_to_verification():
+    def evidence(command, preview):
+        return has_verification_evidence(
+            [
+                {
+                    "tool": "terminal",
+                    "args": {"command": command},
+                    "outcome": "completed",
+                    "returncode": 0,
+                    "result_preview": preview,
+                }
+            ]
+        )
+
+    assert not evidence("pytest -q | tail -20", "1 failed")
+    assert not evidence("pytest -q; echo OK", "OK")
+    assert not evidence("echo pytest", "pytest")
+    assert not evidence("pytest --version", "pytest 9.0")
+    assert evidence("pytest -q | tail -20", "3 passed in 0.2s")
+
+
 def test_browser_verification_counts_as_evidence() -> None:
     passed = {
         "tool": "web_verify",

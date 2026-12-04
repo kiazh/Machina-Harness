@@ -36,6 +36,9 @@ def test_default_budget_is_bounded_and_disableable(monkeypatch) -> None:
     monkeypatch.setenv("MACHINA_REPAIR_TOKEN_BUDGET", "not-a-number")
     assert repair_token_budget() == DEFAULT_REPAIR_TOKEN_BUDGET
 
+    monkeypatch.setenv("MACHINA_REPAIR_TOKEN_BUDGET", "1e999")
+    assert repair_token_budget() == DEFAULT_REPAIR_TOKEN_BUDGET
+
     monkeypatch.setenv("MACHINA_REPAIR_TOKEN_BUDGET", str(MAX_REPAIR_TOKEN_BUDGET * 2))
     assert repair_token_budget() == MAX_REPAIR_TOKEN_BUDGET
 

@@ -10,6 +10,7 @@ digest was produced.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -124,10 +125,29 @@ async def _growth_evidence(
 ) -> None:
     growth_state = "unavailable"
     try:
+        from machina.core.execution_context import workspace_from_state
         from machina.memory.growth import growth_store
+        from machina.memory.rsi import enabled, task_domain
+
+        workspace_key = None
+        if enabled() and task_domain(user_message) == "coding":
+            try:
+                workspace = workspace_from_state(session.state)
+                sandbox = config.get("terminal_sandbox")
+                workspace_key = hashlib.sha256(
+                    f"{session.execution_mode}\0{sandbox}\0{workspace}".encode()
+                ).hexdigest()
+            except (OSError, ValueError, RuntimeError) as exc:
+                record_failure("agent.rsi.workspace", exc)
 
         decision = await asyncio.wait_for(
-            growth_store.begin(host.agent_id, session_id, user_message, session.context_budget),
+            growth_store.begin(
+                host.agent_id,
+                session_id,
+                user_message,
+                session.context_budget,
+                workspace_key=workspace_key,
+            ),
             2,
         )
         growth_notes = decision.get("notes")

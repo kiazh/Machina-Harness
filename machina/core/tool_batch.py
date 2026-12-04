@@ -320,6 +320,9 @@ class ToolBatchExecutor:
         and are mutated by later phases.
         """
         planned: list[dict[str, Any]] = []
+        can_recover_output = allowed_tool_names is None or bool(
+            {"artifact_read", "tool_load"} & allowed_tool_names
+        )
         for tc in response.tool_calls:
             function_data = tc.get("function", {})
             tool_name = function_data.get("name")
@@ -393,7 +396,14 @@ class ToolBatchExecutor:
                 continue
 
             planned.append(
-                {"tc": tc, "name": tool_name, "args": tool_args, "result": None, "call_id": call_id}
+                {
+                    "tc": tc,
+                    "name": tool_name,
+                    "args": tool_args,
+                    "result": None,
+                    "call_id": call_id,
+                    "_can_recover_output": can_recover_output,
+                }
             )
         return planned
 

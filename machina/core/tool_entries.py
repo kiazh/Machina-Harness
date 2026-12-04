@@ -3,7 +3,8 @@
 The entry is the public accounting shape carried by ``AgentResponse`` and the
 transcript: it keeps the tool name, arguments, a bounded preview, the typed
 outcome, and every typed side-channel (return code, approvals, delegation or
-parent-question spend, queued worker status). Prose is never parsed.
+parent-question spend, queued worker status). Terminal evidence is classified
+separately and never substitutes for the typed outcome.
 """
 
 from __future__ import annotations
@@ -24,9 +25,15 @@ def build_tool_entry(item: dict[str, Any]) -> dict[str, Any]:
         "result_preview": result_str[:200],
         "outcome": tool_outcome(item),
     }
-    returncode = getattr(result_str, "returncode", None)
+    returncode = item.get("returncode", getattr(result_str, "returncode", None))
     if isinstance(returncode, int):
         entry["returncode"] = returncode
+    if item["name"] == "terminal" and entry["outcome"] in {"completed", "failed"}:
+        from machina.core.terminal_evidence import pytest_evidence
+
+        evidence = pytest_evidence(item["args"], result_str, returncode)
+        if evidence is not None:
+            entry["pytest_evidence"] = evidence
     # AH-AUDIT-022: typed pause marker travels with the entry so
     # schedulers/transports never parse prose to detect pauses.
     if item.get("_needs_approval"):

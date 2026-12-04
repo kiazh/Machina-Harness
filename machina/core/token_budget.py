@@ -28,16 +28,21 @@ REPAIR_TOKEN_BUDGET_TEXT = (
 )
 
 
+def bounded_env_int(name: str, default: int, maximum: int) -> int:
+    """Read a numeric override, falling back for invalid or nonfinite values."""
+    raw = os.environ.get(name, "")
+    try:
+        value = int(float(raw))
+    except (ValueError, OverflowError):
+        return default
+    return max(0, min(value, maximum))
+
+
 def repair_token_budget() -> int:
     """Cumulative token ceiling for one repair turn; 0 disables it."""
-    raw = os.environ.get("MACHINA_REPAIR_TOKEN_BUDGET")
-    if raw is None or not str(raw).strip():
-        return DEFAULT_REPAIR_TOKEN_BUDGET
-    try:
-        value = int(float(str(raw).strip()))
-    except (TypeError, ValueError):
-        return DEFAULT_REPAIR_TOKEN_BUDGET
-    return max(0, min(value, MAX_REPAIR_TOKEN_BUDGET))
+    return bounded_env_int(
+        "MACHINA_REPAIR_TOKEN_BUDGET", DEFAULT_REPAIR_TOKEN_BUDGET, MAX_REPAIR_TOKEN_BUDGET
+    )
 
 
 def repair_token_pressure(

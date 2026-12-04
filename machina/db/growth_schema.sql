@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS rsi_episodes (
 ALTER TABLE rsi_revisions ADD COLUMN IF NOT EXISTS policy_episodes JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE rsi_episodes ADD COLUMN IF NOT EXISTS policy_delta JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE rsi_episodes ADD COLUMN IF NOT EXISTS policy_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE rsi_episodes ADD COLUMN IF NOT EXISTS workspace_key TEXT;
+ALTER TABLE rsi_episodes ADD COLUMN IF NOT EXISTS economy JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- Human-gated self-improvement proposals. The agent writes candidates here;
 -- nothing runs until a human accepts from the Activity > RSI panel. On accept a

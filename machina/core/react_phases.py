@@ -355,6 +355,11 @@ async def run_tool_step(
     advertised_tool_names = {
         name for tool in tool_defs if (name := getattr(tool, "name", None)) is not None
     }
+    from machina.core.rsi_context import rsi_choice
+
+    choice = rsi_choice.get()
+    if choice and "computer" in advertised_tool_names:
+        choice["computer_offered"] = True
     # AH-015: flush incrementally and, on cancellation, persist what
     # completed with an explicit interruption marker. (run_stream
     # previously held all history in pending until the final done

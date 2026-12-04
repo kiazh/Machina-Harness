@@ -33,7 +33,7 @@ from machina.core.artifacts import artifact_disclosure, artifact_store
 from machina.core.config import config
 from machina.core.metrics import metrics
 from machina.core.prompt import tool_message_limit
-from machina.core.reducers import reduce_tool_result
+from machina.core.reducers import reduce_tool_result, terminal_noise_view
 from machina.observability.diagnostics import record_failure
 
 __all__ = [
@@ -187,6 +187,9 @@ async def bounded_tool_view(
     agent_id: str,
     status: str | None = None,
     source_version: str | None = None,
+    command: str = "",
+    returncode: int | None = None,
+    can_recover_output: bool = True,
 ) -> tuple[str, str | None]:
     """Return ``(model_visible_view, artifact_id_or_None)`` for one result.
 
@@ -202,9 +205,30 @@ async def bounded_tool_view(
     """
     if not isinstance(result_str, str):
         result_str = f"Error: tool '{tool_name}' returned no textual result"
+    limit: int | None = None
     try:
         limit = _append_limit(tool_name)
-        if len(result_str) <= limit:
+        check_terminal = (
+            tool_name == "terminal"
+            and returncode == 0
+            and status not in {"failed", "denied"}
+            and can_recover_output
+            and 256 <= len(result_str) <= limit
+            and "\x00" not in result_str
+        )
+        if len(result_str) <= limit and not check_terminal:
+            return result_str, None
+        noise_view = None
+        reducers_enabled, artifacts_enabled = _flags()
+        placeholder = "00000000-0000-0000-0000-000000000000"
+        if check_terminal and reducers_enabled and artifacts_enabled:
+            noise_view = terminal_noise_view(result_str, command, placeholder)
+            if noise_view is not None:
+                from machina.memory.redaction import redact_secrets
+
+                if redact_secrets(result_str).text != result_str:
+                    noise_view = None
+        if len(result_str) <= limit and noise_view is None:
             return result_str, None
         if tool_name in REDUCER_EXEMPT_TOOLS:
             # Already bounded/paging-addressed: never a reducer view, but the
@@ -212,8 +236,6 @@ async def bounded_tool_view(
             # through verbatim. The page header leads the result, so
             # continuation offsets remain resolvable after the bound, and no
             # unrecoverable marker is added — smaller pages can be re-read.
-            if len(result_str) <= limit:
-                return result_str, None
             if tool_name in _PAGE_REFUSAL_TOOLS:
                 # C5: a page envelope carries its own header/cursor contract;
                 # blind-slicing it emits a partial cursor line (or cuts the
@@ -221,7 +243,6 @@ async def bounded_tool_view(
                 metrics.increment_counter("reducers.page_refused")
                 return _page_refusal(tool_name, limit, len(result_str)), None
             return result_str[:limit], None
-        reducers_enabled, artifacts_enabled = _flags()
         upstream = _upstream_truncated(tool_name, result_str)
         # Tri-state: True only when the producer is audited complete; unknown
         # provenance stays None so nothing is ever silently complete (C07).
@@ -241,6 +262,8 @@ async def bounded_tool_view(
             if stored is not None:
                 artifact_id = stored["artifact_id"]
         if artifact_id is None:
+            if len(result_str) <= limit:
+                return result_str, None
             # No durable original: publish nothing recoverable. The legacy
             # cap stays bounded and carries an explicit unrecoverable marker;
             # a failed/refused/disabled store must never look like a normal
@@ -252,6 +275,19 @@ async def bounded_tool_view(
                 else "the artifact store refused or was unavailable"
             )
             return _blind_cap(result_str, limit, reason=reason), None
+        if noise_view is not None:
+            from machina.core.assembler import get_token_count
+
+            # Substitute only in the disclosure, even if command output
+            # itself contains the placeholder value.
+            body, marker, tail = noise_view.rpartition("\n[machina view:")
+            view = body + marker + tail.replace(placeholder, artifact_id, 1)
+            saved = get_token_count(result_str) - get_token_count(view)
+            if saved >= 16 and len(view) <= limit:
+                metrics.increment_counter("reducers.terminal_noise_tokens_saved", saved)
+                return view, artifact_id
+            if len(result_str) <= limit:
+                return result_str, artifact_id
         if reducers_enabled and upstream is False:
             # Reducer disclosures claim the exact original; only a positively
             # complete producer may take a reducer view (C07). Unknown or
@@ -278,6 +314,8 @@ async def bounded_tool_view(
         # already stored, it is only surfaced if the disclosure can be built;
         # a broken path never fabricates recovery and marks the loss (C06).
         record_failure("tool_views.bounded_tool_view", error)
+        if limit is not None and len(result_str) <= limit:
+            return result_str, None
         return (
             _blind_cap(
                 result_str,
@@ -294,6 +332,7 @@ async def ensure_item_artifact_view(
     agent_id: str,
     *,
     status: str | None = None,
+    can_recover_output: bool = True,
 ) -> str:
     """Retain an action's original once and cache its model-visible view (MCH-010).
 
@@ -319,6 +358,9 @@ async def ensure_item_artifact_view(
         agent_id=agent_id,
         status=status,
         source_version=artifact_source_version(),
+        command=str(item.get("args", {}).get("command") or ""),
+        returncode=item.get("returncode", getattr(result, "returncode", None)),
+        can_recover_output=can_recover_output,
     )
     item["_artifact_view"] = view
     if artifact_id:

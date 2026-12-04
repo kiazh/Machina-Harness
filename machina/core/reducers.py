@@ -30,7 +30,7 @@ from typing import Any
 
 from machina.core.assembler import get_token_count
 
-__all__ = ["ReductionResult", "VIEW_MARKER", "reduce_tool_result"]
+__all__ = ["ReductionResult", "VIEW_MARKER", "reduce_tool_result", "terminal_noise_view"]
 
 # Detection prefix for already-reduced views. ``prompt.condense_history``
 # skips messages carrying it (re-condensing a curated view mutilates it) and
@@ -362,6 +362,45 @@ _DETECTORS = (
     ("code", _reduce_code),
     ("head_tail", _reduce_head_tail),
 )
+
+
+_PYTEST_PROGRESS = re.compile(r"^\s*\.{8,}\s+\[\s*\d{1,3}%\]\s*$")
+_GIT_STATUS_HINT = re.compile(
+    r'^\s*\(use "git (?:add|restore|rm)(?: --staged)? <file>\.\.\." '
+    r"to (?:include in what will be committed|update what will be committed|"
+    r"discard changes in working directory|unstage)\)\s*$"
+)
+
+
+def terminal_noise_view(text: str, command: str, artifact_id: str) -> str | None:
+    """Return a cheaper view with progress or routine Git advice removed."""
+    from machina.core.terminal_evidence import pytest_form, terminal_argv
+
+    if len(text) < 256 or "\n[output truncated]" in text:
+        return None
+    if pytest_form(command):
+        lines = text.splitlines()
+        if not any(_SUMMARY_COUNT_RE.search(line) for line in lines):
+            return None
+        method, removable = "pytest progress filter", _PYTEST_PROGRESS
+    elif text.startswith(("On branch ", "HEAD detached ")) and terminal_argv(command) == (
+        "git",
+        "status",
+    ):
+        lines = text.splitlines()
+        method, removable = "git status filter", _GIT_STATUS_HINT
+    else:
+        return None
+    kept = [line for line in lines if not removable.fullmatch(line)]
+    removed = len(lines) - len(kept)
+    if not removed:
+        return None
+    view = "\n".join(kept).rstrip() + _disclosure(
+        method, len(text), artifact_id, {"lines": removed}
+    )
+    if len(view) >= len(text) or get_token_count(text) - get_token_count(view) < 16:
+        return None
+    return view
 
 
 def reduce_tool_result(

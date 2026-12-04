@@ -158,6 +158,9 @@ async def join_finish_batch(
 def save_tool_result(run: Any, completed: Any) -> None:
     """Save one raw tool result onto its mutable run state."""
     run.item["result"] = str(completed)
+    returncode = getattr(completed, "returncode", None)
+    if type(returncode) is int:
+        run.item["returncode"] = returncode
     run.item["_failed"] = bool(getattr(completed, "is_error", False)) or str(completed).startswith(
         "Error:"
     )

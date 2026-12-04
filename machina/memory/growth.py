@@ -172,7 +172,13 @@ class GrowthStore:
             return True
 
     async def begin(
-        self, agent_id: str, session_id: uuid.UUID | None, query: str, budget: int
+        self,
+        agent_id: str,
+        session_id: uuid.UUID | None,
+        query: str,
+        budget: int,
+        *,
+        workspace_key: str | None = None,
     ) -> dict:
         state = MemoryState([], [], query, budget)
         episode_id = uuid.uuid4()
@@ -203,7 +209,11 @@ class GrowthStore:
             )
             from machina.memory import rsi
 
-            choice = await rsi.decision(conn, agent_id, query, episode_id) if rsi.enabled() else {}
+            choice = (
+                await rsi.decision(conn, agent_id, query, episode_id, workspace_key=workspace_key)
+                if rsi.enabled()
+                else {}
+            )
         return {
             "id": episode_id,
             "action": action.value,

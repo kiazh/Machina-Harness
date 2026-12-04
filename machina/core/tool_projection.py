@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from machina.core.models import ToolDefinition
+from machina.core.rsi_context import rsi_choice
 
 __all__ = [
     "CORE_TOOL_NAMES",
@@ -108,22 +109,32 @@ def currently_visible_tool_names(available: set[str] | None = None) -> set[str]:
         visible &= set(available)
     if allowed is not None:
         visible &= set(allowed)
+    if "tool_load" in visible:
+        visible -= _deferred_core_tools()
     return visible
 
 
 def active_tool_definitions(definitions: list[ToolDefinition]) -> list[ToolDefinition]:
     """Project a registry definition list to the current turn's tool surface."""
     loaded = _loaded_tool_names.get() or frozenset()
+    core = CORE_TOOL_NAMES
+    if any(definition.name == "tool_load" for definition in definitions):
+        core = core - _deferred_core_tools()
     selected = [
         definition
         for definition in definitions
-        if definition.name in CORE_TOOL_NAMES
-        or definition.name in loaded
-        or definition.name == "tool_load"
+        if definition.name in core or definition.name in loaded or definition.name == "tool_load"
     ]
     # Fail open for tiny/custom registries (tests and embedders) so a registry
     # that has no core names is not silently emptied.
     return selected or definitions
+
+
+def _deferred_core_tools() -> frozenset[str]:
+    economy = (rsi_choice.get() or {}).get("economy", {})
+    if economy.get("defer_computer") and "computer" not in (_loaded_tool_names.get() or ()):
+        return frozenset({"computer"})
+    return frozenset()
 
 
 _DEFAULT_TOOL_CHARS = 160

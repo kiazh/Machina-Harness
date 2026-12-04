@@ -58,8 +58,16 @@ class ToolResultRecorder:
 
     async def ensure_artifact_view(self, item: dict[str, Any], session_id: uuid.UUID) -> str:
         """Retain the original once; cache view + handle before recording (MCH-010)."""
+        allowed = self.agent.allowed_tools
         return await ensure_item_artifact_view(
-            item, session_id, self.agent.agent_id, status=_tool_outcome(item)
+            item,
+            session_id,
+            self.agent.agent_id,
+            status=_tool_outcome(item),
+            can_recover_output=(
+                item.get("_can_recover_output", True)
+                and (allowed is None or "artifact_read" in allowed)
+            ),
         )
 
     async def record_action_joined(self, item, session_id, pending_chunks, tool_calls_made) -> None:

@@ -98,6 +98,37 @@ async def _run(host, response, *, allowed=None, pending=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [{"terminal", "artifact_read"}, {"terminal"}])
+async def test_terminal_batch_preserves_exit_status_and_recovery(monkeypatch, allowed):
+    from machina.core import tool_views
+    from machina.tools.terminal import CommandOutput
+
+    original = ("." * 72 + " [ 30%]\n") * 11 + "792 passed in 2.31s"
+    artifact = "00000000-0000-0000-0000-000000000001"
+    store = AsyncMock(return_value={"artifact_id": artifact})
+    monkeypatch.setattr(tool_views.artifact_store, "store", store)
+    monkeypatch.setattr(tool_views, "_flags", lambda: (True, True))
+    monkeypatch.setattr(
+        batch_module.registry,
+        "execute",
+        AsyncMock(return_value=CommandOutput(original, returncode=0)),
+    )
+
+    host = _Host(allowed_tools=list(allowed))
+    _, messages, made, _ = await _run(
+        host, _response(_call("terminal", '{"command":"pytest -q"}', "pytest")), allowed=allowed
+    )
+    assert made[0]["returncode"] == 0
+    assert made[0]["pytest_evidence"] == {"form": "pytest", "outcome": "passed"}
+    if "artifact_read" in allowed:
+        assert artifact in messages[-1]["content"]
+        assert store.await_args.args[1] == original
+    else:
+        assert messages[-1]["content"] == original
+        store.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_manual_delegation_records_parent_reply_usage(monkeypatch):
     host = _Host()
     host._call_llm_with_retry = AsyncMock(

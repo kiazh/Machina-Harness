@@ -50,6 +50,10 @@ _DIRECT_CHECK_RE = re.compile(
     r"\bpython(?:3)?\b[\s\S]*(?:\bassert\b|\bcallequal\b|\bcheck\w*\b)",
     re.IGNORECASE,
 )
+_DIRECT_HEREDOC = re.compile(
+    r"^\s*python(?:3)?\s+-\s*<<\s*['\"]?(?P<end>[A-Za-z_]\w*)['\"]?\s*\n"
+    r"[\s\S]*\n(?P=end)[ \t]*\n?\Z"
+)
 
 REPAIR_NUDGE = (
     "The repository is still unchanged. This is a repair task, so an explanation "
@@ -159,7 +163,30 @@ def has_verification_evidence(tool_calls: list[dict] | None) -> bool:
         if isinstance(returncode, int):
             if returncode != 0:
                 continue
-            return True
+            from machina.core.terminal_evidence import terminal_argv
+
+            # A compound command's status can belong to a later stage, such
+            # as the `tail` after a failing test. Require output evidence.
+            argv = terminal_argv(command)
+            if argv[:2] == ("uv", "run"):
+                argv = argv[2:]
+            if argv:
+                executable = Path(argv[0]).name
+                if executable in {"python", "python3"}:
+                    if is_direct_check:
+                        return True
+                    if argv[1:2] == ("-m",):
+                        argv = argv[2:]
+                runner = (Path(argv[0]).name, *argv[1:3]) if argv else ()
+                if any(_VERIFICATION_COMMAND_RE.fullmatch(" ".join(runner[:n])) for n in (1, 2, 3)):
+                    if not {"--help", "--version", "--collect-only"}.intersection(argv):
+                        return True
+            if is_direct_check and _DIRECT_HEREDOC.fullmatch(command):
+                return True
+            # The final shell stage can print "OK" or "success" regardless
+            # of what the verifier did. A test count is stronger evidence.
+            if not re.search(r"\b[1-9]\d*\s+passed\b", str(entry.get("result_preview") or "")):
+                continue
         result = str(entry.get("result_preview") or "")
         if re.search(r"\b(?:failed|failure|error|errors|no tests ran)\b", result, re.I):
             continue

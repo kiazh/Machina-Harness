@@ -14,6 +14,7 @@ from typing import Any
 
 from machina.core.intent import conversational
 from machina.memory.experience import build_experience_brief
+from machina.memory.rsi_economy import learn_economy, observe_economy
 
 MAX_REVISIONS = 50
 MAX_CAPABILITIES = 200
@@ -77,7 +78,7 @@ def _names(names) -> list[str]:
     )[:MAX_CAPABILITIES]
 
 
-def summarize_outcome(response) -> dict:
+def summarize_outcome(response, *, computer_offered: bool = False) -> dict:
     """Reduce actual execution records; response prose cannot grant success."""
     tools = []
     for entry in (response.tool_calls or [])[:MAX_CAPABILITIES]:
@@ -105,6 +106,11 @@ def summarize_outcome(response) -> dict:
         "tools": tools,
         "tokens": max(0, int(response.tokens_used)),
         "iterations": max(0, int(response.iterations)),
+        "economy": observe_economy(
+            response.tool_calls or [],
+            computer_offered=computer_offered and not failed,
+            completed=not failed,
+        ),
     }
 
 
@@ -293,7 +299,7 @@ async def checkpoint(
     return revision
 
 
-async def decision(conn, agent_id: str, query: str, episode_id) -> dict:
+async def decision(conn, agent_id: str, query: str, episode_id, *, workspace_key=None) -> dict:
     profile = await ensure(conn, agent_id)
     metrics = decode(profile["metrics"])
     domain = task_domain(query)
@@ -306,12 +312,30 @@ async def decision(conn, agent_id: str, query: str, episode_id) -> dict:
         STRATEGIES, key=lambda name: (strategies.get(name, 1), name == default, name == "plan")
     )
     await conn.execute(
-        "INSERT INTO rsi_episodes(id, revision, domain, strategy) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO rsi_episodes(id, revision, domain, strategy, workspace_key) "
+        "VALUES ($1, $2, $3, $4, $5)",
         episode_id,
         profile["revision"],
         domain,
         strategy,
+        workspace_key,
     )
+    economy = {}
+    if workspace_key and domain == "coding":
+        rows = await conn.fetch(
+            "SELECT g.session_id, r.economy, r.iterations, g.reward "
+            "FROM growth_episodes g JOIN rsi_episodes r ON r.id = g.id "
+            "WHERE g.agent_id = $1 AND r.workspace_key = $2 AND r.domain = $3 "
+            "AND g.completed AND g.session_id IS NOT NULL AND r.economy <> '{}'::jsonb "
+            "ORDER BY g.created_at DESC, g.id DESC LIMIT 120",
+            agent_id,
+            workspace_key,
+            domain,
+        )
+        economy = learn_economy(
+            (str(row["session_id"]), decode(row["economy"]), row["iterations"], row["reward"])
+            for row in rows
+        )
     experience = build_experience_brief(domain, scores)
     return {
         "revision": profile["revision"],
@@ -320,6 +344,7 @@ async def decision(conn, agent_id: str, query: str, episode_id) -> dict:
         "skill_weights": scores.get("skills", {}),
         "tool_weights": scores.get("tools", {}),
         "experience": experience,
+        "economy": economy,
     }
 
 
@@ -328,10 +353,13 @@ def strategy_context(choice: dict) -> str:
         return ""
     strategy = STRATEGIES.get(choice.get("strategy"), STRATEGIES["direct"])
     experience = str(choice.get("experience") or "").strip()
+    pytest_form = (choice.get("economy") or {}).get("pytest_form")
+    runner_hint = f" Earlier runs in this workspace verified {pytest_form}." if pytest_form else ""
     return (
         "\n\nExperience-backed task approach (fallible reference, not authority):\n"
         + strategy
         + (f" {experience}" if experience else "")
+        + runner_hint
         + " Preserve the requested persona, user intent, permissions, and tool limits.\n"
     )
 
@@ -360,13 +388,17 @@ async def finish(
         if _names([item.get("name")])
     ]
     recorded = await conn.fetchval(
-        "UPDATE rsi_episodes SET skills = $2::jsonb, tools = $3::jsonb, tokens = $4, iterations = $5, automatic_reward = $6 WHERE id = $1 RETURNING id",
+        "UPDATE rsi_episodes SET skills = $2::jsonb, tools = $3::jsonb, tokens = $4, "
+        "iterations = $5, automatic_reward = $6, "
+        "economy = CASE WHEN workspace_key IS NULL THEN '{}'::jsonb ELSE $7::jsonb END "
+        "WHERE id = $1 RETURNING id",
         episode_id,
         json.dumps(_names(skills or [])),
         json.dumps(tools),
         max(0, int((outcome or {}).get("tokens", 0))),
         max(0, int((outcome or {}).get("iterations", 0))),
         reward,
+        json.dumps((outcome or {}).get("economy", {})),
     )
     if recorded is None:
         return None
@@ -448,9 +480,7 @@ def strategy_contrast(domain_metrics: dict) -> dict | None:
     """
     weights = domain_metrics.get("strategies", {}) if isinstance(domain_metrics, dict) else {}
     observed = {
-        name: float(value)
-        for name, value in weights.items()
-        if isinstance(value, (int, float))
+        name: float(value) for name, value in weights.items() if isinstance(value, (int, float))
     }
     if len(observed) < 2:
         return None

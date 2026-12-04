@@ -23,7 +23,7 @@ def _available_catalog() -> str:
     names = set(registry._registered_tools)
     names |= {name for group in TOOL_GROUPS.values() for name in group}
     names.discard("tool_load")
-    return ", ".join(sorted(names - CORE_TOOL_NAMES))
+    return ", ".join(sorted((names - CORE_TOOL_NAMES) | (names & {"computer"})))
 
 
 @registry.register(
