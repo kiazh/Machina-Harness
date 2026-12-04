@@ -1,0 +1,122 @@
+import asyncio
+import os
+import shlex
+import signal
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from harbor.environments.base import ExecResult
+from harbor.models.agent.context import AgentContext
+
+from integrations.harbor import custom_agent
+
+
+class RemoteExec:
+    """Model a remote exec that keeps running after its client disconnects."""
+
+    def __init__(self, env):
+        self.env = env
+        self.commands = []
+
+    async def exec(self, command, env, timeout_sec=None):
+        process = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            command,
+            env={**os.environ, **env, **self.env},
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        result = asyncio.create_task(process.communicate())
+        self.commands.append((process, result))
+        stdout, stderr = await asyncio.shield(result)
+        return ExecResult(
+            stdout=stdout.decode(),
+            stderr=stderr.decode(),
+            return_code=process.returncode,
+        )
+
+
+class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancellation_before_launch_prevents_late_execution(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            state = str(Path(workspace) / "state")
+            started = str(Path(workspace) / "started")
+            environment = RemoteExec({"PYTHONPATH": str(Path(__file__).resolve().parents[3])})
+            driver = [sys.executable, "-c", custom_agent._AGENT_PROCESS]
+            stopped = await environment.exec(shlex.join([*driver, "stop", state]), env={})
+            self.assertEqual(stopped.return_code, 0)
+            result = await environment.exec(
+                shlex.join([*driver, "start", state, "touch", started]),
+                env={},
+            )
+            self.assertEqual(result.return_code, 130)
+            self.assertFalse(Path(started).exists())
+
+    async def test_cancellation_stops_remote_chat_and_exports_before_returning(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            root = Path(workspace)
+            home = root / "home"
+            home.mkdir()
+            logs = root / "logs"
+            started = root / "pid"
+            (home / "export_atif.py").write_text(
+                "from pathlib import Path\nimport sys\nPath(sys.argv[1]).write_text('{}')\n"
+            )
+            python_shim = root / "python3"
+            python_shim.write_text(
+                "#!/bin/bash\n"
+                'if [[ "$1 $2 $3" == "-m machina chat" ]]; then\n'
+                '  echo "$$" > "$MACHINA_TEST_PID"\n'
+                "  exec sleep 120\n"
+                "fi\n"
+                'if [[ "$1 $2 $3" == "-m machina usage" ]]; then\n'
+                '  echo "{}"\n'
+                "  exit 0\n"
+                "fi\n"
+                f'exec {shlex.quote(sys.executable)} "$@"\n'
+            )
+            python_shim.chmod(0o755)
+            environment = RemoteExec(
+                {
+                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                    "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
+                    "MACHINA_TEST_PID": str(started),
+                }
+            )
+            with (
+                patch.object(custom_agent, "MACHINA_HOME", str(home)),
+                patch.object(custom_agent, "LOGS_DIR", str(logs)),
+                patch.object(custom_agent, "WORKDIR", workspace),
+                patch.object(custom_agent.CustomAgent, "_opencode_auth_path", return_value=None),
+            ):
+                agent = custom_agent.CustomAgent(logs_dir=logs)
+                running = asyncio.create_task(agent.run("test task", environment, AgentContext()))
+                try:
+                    async with asyncio.timeout(5):
+                        while not started.exists() or not started.stat().st_size:
+                            await asyncio.sleep(0.01)
+                    running.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await running
+                    self.assertTrue((logs / "machina-transcript.json").is_file())
+                    self.assertTrue((logs / "machina-usage.json").is_file())
+                    await asyncio.wait_for(asyncio.shield(environment.commands[0][1]), 2)
+                finally:
+                    if (
+                        environment.commands
+                        and not environment.commands[0][1].done()
+                        and started.is_file()
+                        and started.stat().st_size
+                    ):
+                        try:
+                            os.kill(int(started.read_text()), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    await asyncio.gather(
+                        *(result for _, result in environment.commands),
+                        return_exceptions=True,
+                    )

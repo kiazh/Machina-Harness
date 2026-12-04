@@ -33,6 +33,7 @@ license.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shlex
@@ -124,6 +125,46 @@ async def main(out_path):
 
 asyncio.run(main(sys.argv[1]))
 '''
+
+# Cancelling a Harbor exec await can leave its container command running.
+# Serialize launch and stop so a cancelled launch cannot start after cleanup.
+_AGENT_PROCESS = """
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+
+from machina.core.child_process import process_start_marker
+
+action, path, *command = sys.argv[1:]
+with open(path, "a+", encoding="utf-8") as state:
+    fcntl.flock(state, fcntl.LOCK_EX)
+    state.seek(0)
+    previous = state.read()
+    if action == "stop":
+        state.seek(0)
+        state.truncate()
+        state.write("cancelled")
+        if previous and previous != "cancelled":
+            raw_pid, birth = previous.split(maxsplit=1)
+            pid = int(raw_pid)
+            if process_start_marker(pid) == birth:
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        sys.exit(0)
+    if previous == "cancelled":
+        sys.exit(130)
+    process = subprocess.Popen(command, start_new_session=True)
+    birth = process_start_marker(process.pid)
+    if birth:
+        state.write(f"{process.pid} {birth}")
+
+status = process.wait()
+sys.exit(status if status >= 0 else 128 - status)
+"""
 
 
 class MachinaConfigurationError(ValueError):
@@ -372,25 +413,43 @@ class CustomAgent(BaseInstalledAgent):
                 f"{MACHINA_HOME}/auth/opencode-go.json"
             )
 
-        # Run the turn, then always dump transcript + usage so a crash still
-        # yields the recorded history. ``machina chat`` exit code is preserved
-        # in ``run.code`` which the exporter commands do not overwrite.
-        run_cmd = (
-            f"mkdir -p {LOGS_DIR} {MACHINA_HOME} && cd {shlex.quote(WORKDIR)} && "
-            f"python3 -m machina chat --provider {shlex.quote(provider)} "
-            f"--model {shlex.quote(model)} --mode full --quiet "
-            f"{shlex.quote(instruction)} "
-            f"2>&1 | tee {LOGS_DIR}/machina.txt; "
-            f"run=${{PIPESTATUS[0]}}; "
-            f"MACHINA_HOME={shlex.quote(MACHINA_HOME)} DATABASE_URL={shlex.quote(DB_URL)} "
-            f"python3 {MACHINA_HOME}/export_atif.py {LOGS_DIR}/machina-transcript.json "
-            f"> {LOGS_DIR}/export.err 2>&1 || true; "
-            f"MACHINA_HOME={shlex.quote(MACHINA_HOME)} DATABASE_URL={shlex.quote(DB_URL)} "
-            f"python3 -m machina usage --json > {LOGS_DIR}/machina-usage.json "
-            f"2> {LOGS_DIR}/machina-usage.err || true; "
-            f"exit $run"
+        state_path = f"{MACHINA_HOME}/.harbor-process-{uuid.uuid4().hex}"
+        logs = shlex.quote(LOGS_DIR)
+        prepare = f"mkdir -p {logs} {shlex.quote(MACHINA_HOME)}"
+        chat = shlex.join(
+            [
+                "python3", "-m", "machina", "chat",
+                "--provider", provider, "--model", model,
+                "--mode", "full", "--quiet", instruction,
+            ]
         )
-        result = await environment.exec(run_cmd, env=env)
+        chat += f" 2>&1 | tee {logs}/machina.txt; exit ${{PIPESTATUS[0]}}"
+        launch = shlex.join(
+            ["python3", "-c", _AGENT_PROCESS, "start", state_path, "bash", "-c", chat]
+        )
+        export = (
+            f"python3 {shlex.quote(MACHINA_HOME)}/export_atif.py {logs}/machina-transcript.json "
+            f"> {logs}/export.err 2>&1 || true; "
+            f"python3 -m machina usage --json > {logs}/machina-usage.json "
+            f"2> {logs}/machina-usage.err || true"
+        )
+        try:
+            result = await environment.exec(
+                f"{prepare} && cd {shlex.quote(WORKDIR)} && {launch}", env=env
+            )
+        except asyncio.CancelledError:
+            stop = shlex.join(["python3", "-c", _AGENT_PROCESS, "stop", state_path])
+            try:
+                cleanup = await environment.exec(
+                    f"{prepare} && {stop} && ({export})", env=env, timeout_sec=45
+                )
+                if cleanup.return_code != 0:
+                    self.logger.warning("Machina cancellation cleanup exited %s", cleanup.return_code)
+            except Exception as exc:
+                self.logger.warning("Machina cancellation cleanup failed (%s)", type(exc).__name__)
+            raise
+
+        await environment.exec(export, env=env, timeout_sec=45)
         context.metadata = {
             **(context.metadata or {}),
             "machina_exit_code": result.return_code,
