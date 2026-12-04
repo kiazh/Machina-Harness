@@ -43,6 +43,18 @@ timeout so the process can stop and export its transcript and usage even if the
 controller loses contact with the runtime. Harbor still runs the task verifier
 and records a deadline as a timeout.
 
+For an evaluation environment that already runs an OpenAI-compatible model
+proxy, use `--ak api_base=http://127.0.0.1:4011/v1` with the proxy's model ID.
+If Harbor injects an API key under a different name, specify it with
+`--ak model_api_key_name=OPENAI_API_KEY`. The explicit proxy takes precedence
+over the local OpenCode Go login.
+
+Run `python integrations/harbor/report.py jobs/<job-folder>` for the verifier
+reward, end-to-end wall time, agent and verifier times, input and output tokens,
+cache-read tokens, and reported model cost. When the job predates Harbor's
+usage import, the report uses the original Machina usage artifact. Cache reads
+are part of input token usage. Missing measurements appear as `null`.
+
 ## Verified trial
 
 On 2026-11-10 the adapter completed a real `data-anonymization` trial:

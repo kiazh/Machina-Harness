@@ -43,6 +43,26 @@ class RemoteExec:
 
 
 class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_proxy_takes_precedence_over_opencode_auth(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            agent = custom_agent.CustomAgent(
+                logs_dir=Path(workspace),
+                model_name="openai/deepseek-v4.1-flash-1017",
+                api_base="http://127.0.0.1:4011/v1",
+                model_api_key_name="OPENAI_API_KEY",
+            )
+            environment = SimpleNamespace(exec=AsyncMock(return_value=ExecResult(return_code=0)))
+            with patch.object(agent, "_opencode_auth_path") as auth:
+                await agent.run("test task", environment, AgentContext())
+
+            auth.assert_not_called()
+            command = environment.exec.await_args_list[0].args[0]
+            env = environment.exec.await_args_list[0].kwargs["env"]
+            self.assertIn("--provider custom --model deepseek-v4.1-flash-1017", command)
+            self.assertIn('export CUSTOM_API_KEY="${OPENAI_API_KEY:-}"', command)
+            self.assertEqual(env["CUSTOM_BASE_URL"], "http://127.0.0.1:4011/v1")
+            self.assertNotIn("MACHINA_OPENCODE_GO_AUTH_FILE", env)
+
     async def test_harbor_imports_usage_and_trajectory_after_a_normal_exit(self):
         with tempfile.TemporaryDirectory() as workspace:
             logs = Path(workspace)

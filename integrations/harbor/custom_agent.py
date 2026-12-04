@@ -37,6 +37,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import shlex
 import uuid
 from pathlib import Path
@@ -237,6 +238,10 @@ class CustomAgent(BaseInstalledAgent):
         self._api_format = _resolve_api_format(kwargs)
         self._api_key_name = kwargs.get("model_api_key_name")
         self._api_base = kwargs.get("api_base") or kwargs.get("base_url")
+        if self._api_base and self._api_key_name and not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", self._api_key_name
+        ):
+            raise MachinaConfigurationError("model_api_key_name must be an environment variable name")
         self._instruction = ""
         self._run_metadata: dict[str, Any] = {}
         self._run_timeout_sec = None if run_timeout_sec is None else float(run_timeout_sec)
@@ -376,7 +381,7 @@ class CustomAgent(BaseInstalledAgent):
             ),
             timeout_sec=60,
         )
-        auth = self._opencode_auth_path()
+        auth = None if self._api_base else self._opencode_auth_path()
         if auth is not None:
             await self.exec_as_root(
                 environment,
@@ -408,8 +413,10 @@ class CustomAgent(BaseInstalledAgent):
         transcript already written to the DB is still exported afterward.
         """
         model = self._model_id()
-        auth_present = self._opencode_auth_path() is not None
+        auth_present = not self._api_base and self._opencode_auth_path() is not None
         provider = DEFAULT_PROVIDER if auth_present else "deepseek"
+        if self._api_base:
+            provider = "custom"
         # Keep the real instruction for the ATIF root step; Machina does not
         # echo it back, so the trajectory would otherwise lack it.
         self._instruction = instruction
@@ -428,10 +435,16 @@ class CustomAgent(BaseInstalledAgent):
             env["MACHINA_OPENCODE_GO_AUTH_FILE"] = (
                 f"{MACHINA_HOME}/auth/opencode-go.json"
             )
+        if self._api_base:
+            env["CUSTOM_BASE_URL"] = self._api_base
 
         state_path = f"{MACHINA_HOME}/.harbor-process-{uuid.uuid4().hex}"
         logs = shlex.quote(LOGS_DIR)
         prepare = f"mkdir -p {logs} {shlex.quote(MACHINA_HOME)}"
+        if self._api_base and self._api_key_name and self._api_key_name != "CUSTOM_API_KEY":
+            # Read Harbor's injected credential inside the runtime. The
+            # command and controller-side metadata carry only its name.
+            prepare += f' && export CUSTOM_API_KEY="${{{self._api_key_name}:-}}"'
         chat = shlex.join(
             [
                 "python3", "-m", "machina", "chat",
