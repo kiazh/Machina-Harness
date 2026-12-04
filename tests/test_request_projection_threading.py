@@ -92,6 +92,34 @@ async def test_harness_working_set_preserves_instructions_and_recent_tool_batch(
         m["tool_calls"][0]["id"] for m in gate.messages if m.get("tool_calls")
     ]
 
+    # A new tool round that fits in the space freed by a batch trim should
+    # extend the previous provider prefix instead of shifting it forward.
+    extra = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "20",
+                    "type": "function",
+                    "function": {"name": "terminal", "arguments": "{}"},
+                },
+            ],
+        },
+        {"role": "tool", "content": "Result 20: " + "x" * 35, "tool_call_id": "20"},
+    ]
+    next_gate = await gate_module.evaluate_request(
+        messages + extra,
+        session=SimpleNamespace(),
+        provider=object(),
+        tool_defs=[],
+        session_id="session",
+        agent_id="harness",
+        user_message=messages[1]["content"],
+    )
+    assert next_gate.request_tokens <= 400
+    assert next_gate.messages == gate.messages + extra
+
     # A required recent result larger than the soft target can still use
     # the model's hard window.
     messages[-1]["content"] = "required output " * 40

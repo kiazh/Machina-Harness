@@ -227,6 +227,7 @@ class ProjectionInput:
     safety_headroom_tokens: int = 0
     min_recent_groups: int = 1
     count_basis: str = "injected count_tokens(planned_messages)"
+    history_batch_size: int = 1
 
 
 @dataclass(frozen=True)
@@ -307,6 +308,8 @@ def _validate(inp: ProjectionInput) -> None:
         raise ValueError("min_recent_groups must be an int >= 1")
     if inp.min_recent_groups < 1:
         raise ValueError("min_recent_groups must be >= 1 (the latest group is always protected)")
+    if type(inp.history_batch_size) is not int or inp.history_batch_size < 1:
+        raise ValueError("history_batch_size must be an int >= 1")
     if inp.artifacts is not None and not callable(inp.artifacts):
         raise ValueError("artifacts must be a callable or None")
 
@@ -391,6 +394,7 @@ def _input_revision(inp: ProjectionInput) -> str:
         "budget_tokens": int(inp.budget_tokens),
         "safety_headroom_tokens": int(inp.safety_headroom_tokens),
         "min_recent_groups": int(inp.min_recent_groups),
+        "history_batch_size": inp.history_batch_size,
     }
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=repr)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -693,14 +697,20 @@ def project_request(inp: ProjectionInput) -> ProjectionResult:
         (unit for unit in messages if unit.kind == "retrieved" and unit.unit_id not in floor_ids),
         key=lambda unit: (int(unit.priority), positions[unit.unit_id]),
     )
-    elements: list[_Element] = [
-        _Element(
-            key=f"group:{group[0].unit_id}",
-            unit_ids=tuple(unit.unit_id for unit in group),
-            kind="group",
+    # Anchor batches to the oldest history. Appending a new round extends the
+    # newest batch, so the retained prefix does not shift on each provider call.
+    oldest_first = list(reversed(optional_groups))
+    size = inp.history_batch_size
+    elements: list[_Element] = []
+    for start in reversed(range(0, len(oldest_first), size)):
+        batch = oldest_first[start : start + size]
+        elements.append(
+            _Element(
+                key=f"group:{batch[0][0].unit_id}",
+                unit_ids=tuple(unit.unit_id for group in batch for unit in group),
+                kind="group",
+            )
         )
-        for group in optional_groups
-    ]
     elements.extend(
         _Element(key=f"retrieved:{unit.unit_id}", unit_ids=(unit.unit_id,), kind="retrieved")
         for unit in retrieved
