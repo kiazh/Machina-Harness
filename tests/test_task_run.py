@@ -157,6 +157,46 @@ def test_repeated_successful_terminal_action_nudges_even_for_chat() -> None:
     assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
+def test_terminal_scratch_probe_variations_trigger_one_replanning_nudge() -> None:
+    policy = TaskRunPolicy(CHAT)
+    for index in range(8):
+        policy.observe(
+            [
+                _successful_terminal(
+                    f'printf "print({index})" > /tmp/probe-{index}.py && python3 /tmp/probe-{index}.py'
+                )
+            ]
+        )
+
+    assert policy.repeated_action is True
+    assert _collect_nudges(policy).count(TASK_RUN_REPEAT_ACTION_TEXT) == 1
+    assert policy.stop_reason() is None
+
+
+def test_terminal_scratch_probes_reset_after_edit_and_distinguish_consumers() -> None:
+    policy = TaskRunPolicy(CHAT)
+    for index in range(14):
+        if index == 7:
+            policy.observe([{"tool": "edit_file", "args": {"path": "app.py"}}])
+        policy.observe(
+            [
+                _successful_terminal(
+                    f'printf "{index}" > /tmp/input-{index}.txt && validate /tmp/input-{index}.txt'
+                )
+            ]
+        )
+    for index in range(8):
+        policy.observe(
+            [
+                _successful_terminal(
+                    f'printf "{index}" > /tmp/input-{index}.txt && validate-{index} /tmp/input-{index}.txt'
+                )
+            ]
+        )
+
+    assert policy.repeated_action is False
+
+
 def test_cycling_terminal_listings_still_hit_the_repeat_guard() -> None:
     policy = TaskRunPolicy(CHAT)
     for _ in range(3):

@@ -56,6 +56,7 @@ DEFAULT_MAX_TOOL_CALLS = 1200
 DEFAULT_CHECKPOINT_TURNS = 60
 DEFAULT_MAX_REPEATS = 3
 DEFAULT_MAX_ACTION_REPEATS = 3
+_SCRATCH_PROBE_REPEATS = 8
 DEFAULT_MAX_RECALL_CALLS = 12
 DEFAULT_MAX_EXPLORATION_CALLS = 10
 # Churn threshold: how many times the same source file may be rewritten with
@@ -281,6 +282,10 @@ _VERIFY_COMMAND_RE = re.compile(
     r"\b(?:pytest|py\.test|unittest|nox|tox|npm\s+(?:run\s+)?test|"
     r"pnpm\s+test|yarn\s+test|cargo\s+test|go\s+test|ruff|mypy|tsc|eslint)\b",
     re.IGNORECASE,
+)
+_SCRATCH_PROBE_RE = re.compile(
+    r">\s*(?P<path>/(?:tmp|var/tmp)/[^\s&|;<>]+)"
+    r"\s+&&\s+(?P<runner>[^\n&|;<>]+?)\s+(?P=path)\s*$",
 )
 # An orientation listing only when the command actually lists: a path segment
 # such as ``src/dir/file.py`` or a pattern argument containing "find" must not
@@ -736,6 +741,15 @@ class TaskRunPolicy:
                 self._action_counts[key] = count
                 if count >= self.max_action_repeats:
                     self.repeated_action = True
+                if tool == "terminal" and (probe := _SCRATCH_PROBE_RE.search(_command(entry))):
+                    # Fresh scratch names and inputs hide repetition from the exact
+                    # action fingerprint. Scope the probe by runner and workdir.
+                    args = entry["args"]
+                    probe_key = "scratch:" + json.dumps([args.get("workdir"), probe["runner"]])
+                    probe_count = self._action_counts.get(probe_key, 0) + 1
+                    self._action_counts[probe_key] = probe_count
+                    if probe_count >= _SCRATCH_PROBE_REPEATS:
+                        self.repeated_action = True
 
             # Churn = rewriting the same source file repeatedly without a new
             # verification passing. This is wasteful on ANY turn, not just
