@@ -19,3 +19,15 @@ The Harness SHALL retain original terminal output before sending a reduced view.
 - THEN the model receives a smaller view with a link to the original
 - AND the command and its exit status remain unchanged
 - AND artifact failure preserves the existing output behavior
+
+### Requirement: Qualify shared Harness defaults offline
+The Harness evaluation workflow SHALL assess shared defaults using verifier results and usage from matched benchmark trials.
+
+#### Scenario: A candidate improves on separate training and holdout tasks
+- WHEN a candidate preserves verifier success and lowers input usage within the cost and time criteria on both task sets
+- THEN the workflow can propose a typed setting for release review
+- AND regular users need no benchmark runs to receive the reviewed default
+
+#### Scenario: A candidate fails to transfer
+- WHEN holdout quality, usage, cost, or time fails the comparison
+- THEN the workflow produces comparison evidence without a release recommendation

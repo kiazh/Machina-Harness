@@ -57,10 +57,29 @@ are part of input token usage. Missing measurements appear as `null`.
 
 To measure a bounded provider working set, pass
 `--ae MACHINA_REQUEST_WORKING_SET_TOKENS=48000`. The target keeps instructions
-and recent tool results while reducing older execution history sent to the
-provider. If required context exceeds the target, the request can use the
-model's full window. Compare verifier reward, total input, cache reads, and cost
-with a run on the same task and provider before choosing a production target.
+and recent tool results while trimming older execution rounds in batches to
+reuse the retained prefix. If required context exceeds the target, the request
+can use the model's full window. Compare verifier reward, total input, cache
+reads, and cost with a run on the same task and provider before choosing a
+production target.
+
+## Offline RSI calibration
+
+Use the same Harness build, model route, pinned tasks, and runtime settings for
+the baseline and the candidate. Set the baseline working set to zero and
+freeze the candidate before running the disjoint holdout tasks.
+
+```bash
+python -m integrations.harbor.calibrate --target 48000 \
+  --training-baseline jobs/<train-baseline> --training-candidate jobs/<train-candidate> \
+  --heldout-baseline jobs/<holdout-baseline> --heldout-candidate jobs/<holdout-candidate>
+```
+
+The report proposes a config default after the candidate preserves verifier
+success on every task and improves input tokens without increasing total model
+cost or agent-plus-verifier time within either split. Review the evidence in
+the release before applying the setting. Setup picks up reviewed defaults
+through normal package config without running the benchmark on user devices.
 
 ## Verified trial
 
