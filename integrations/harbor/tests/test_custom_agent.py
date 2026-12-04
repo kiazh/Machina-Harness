@@ -41,6 +41,27 @@ class RemoteExec:
 
 
 class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_deadline_stops_the_process_group(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            state = str(Path(workspace) / "state")
+            environment = RemoteExec({"PYTHONPATH": str(Path(__file__).resolve().parents[3])})
+            command = shlex.join(
+                [
+                    sys.executable,
+                    "-c",
+                    custom_agent._AGENT_PROCESS,
+                    "start",
+                    state,
+                    "0.05",
+                    "bash",
+                    "-c",
+                    "sleep 120 & wait",
+                ]
+            )
+            async with asyncio.timeout(3):
+                result = await environment.exec(command, env={})
+            self.assertEqual(result.return_code, 124)
+
     async def test_cancellation_before_launch_prevents_late_execution(self):
         with tempfile.TemporaryDirectory() as workspace:
             state = str(Path(workspace) / "state")
@@ -50,7 +71,7 @@ class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
             stopped = await environment.exec(shlex.join([*driver, "stop", state]), env={})
             self.assertEqual(stopped.return_code, 0)
             result = await environment.exec(
-                shlex.join([*driver, "start", state, "touch", started]),
+                shlex.join([*driver, "start", state, "", "touch", started]),
                 env={},
             )
             self.assertEqual(result.return_code, 130)

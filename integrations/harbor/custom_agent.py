@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import shlex
 import uuid
@@ -135,7 +136,7 @@ import signal
 import subprocess
 import sys
 
-from machina.core.child_process import process_start_marker
+from machina.core.child_process import kill_tree, process_start_marker
 
 action, path, *command = sys.argv[1:]
 with open(path, "a+", encoding="utf-8") as state:
@@ -157,12 +158,18 @@ with open(path, "a+", encoding="utf-8") as state:
         sys.exit(0)
     if previous == "cancelled":
         sys.exit(130)
+    timeout, *command = command
     process = subprocess.Popen(command, start_new_session=True)
     birth = process_start_marker(process.pid)
     if birth:
         state.write(f"{process.pid} {birth}")
 
-status = process.wait()
+try:
+    status = process.wait(timeout=float(timeout) if timeout else None)
+except subprocess.TimeoutExpired:
+    kill_tree(process, process.pid)
+    process.wait()
+    status = 124
 sys.exit(status if status >= 0 else 128 - status)
 """
 
@@ -222,13 +229,20 @@ class CustomAgent(BaseInstalledAgent):
         default_provider="deepseek", passthrough=True
     )
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, run_timeout_sec: float | str | None = None, **kwargs: Any
+    ) -> None:
         # Capture model-connection kwargs before the base constructor drops
         # unmodeled extras. These never hold secret *values*, only names.
         self._api_format = _resolve_api_format(kwargs)
         self._api_key_name = kwargs.get("model_api_key_name")
         self._api_base = kwargs.get("api_base") or kwargs.get("base_url")
         self._instruction = ""
+        self._run_timeout_sec = None if run_timeout_sec is None else float(run_timeout_sec)
+        if self._run_timeout_sec is not None and (
+            not math.isfinite(self._run_timeout_sec) or self._run_timeout_sec <= 0
+        ):
+            raise MachinaConfigurationError("run_timeout_sec must be positive and finite")
         super().__init__(*args, **kwargs)
 
     @staticmethod
@@ -425,7 +439,10 @@ class CustomAgent(BaseInstalledAgent):
         )
         chat += f" 2>&1 | tee {logs}/machina.txt; exit ${{PIPESTATUS[0]}}"
         launch = shlex.join(
-            ["python3", "-c", _AGENT_PROCESS, "start", state_path, "bash", "-c", chat]
+            [
+                "python3", "-c", _AGENT_PROCESS, "start", state_path,
+                str(self._run_timeout_sec or ""), "bash", "-c", chat,
+            ]
         )
         export = (
             f"python3 {shlex.quote(MACHINA_HOME)}/export_atif.py {logs}/machina-transcript.json "
@@ -433,10 +450,14 @@ class CustomAgent(BaseInstalledAgent):
             f"python3 -m machina usage --json > {logs}/machina-usage.json "
             f"2> {logs}/machina-usage.err || true"
         )
+        # On a guest-side timeout, export before returning to Harbor so a
+        # disconnected controller cannot prevent the logs from being saved.
+        run_cmd = (
+            f"{prepare} && cd {shlex.quote(WORKDIR)} && {launch}; status=$?; "
+            f'if [ "$status" -eq 124 ]; then {export}; fi; exit "$status"'
+        )
         try:
-            result = await environment.exec(
-                f"{prepare} && cd {shlex.quote(WORKDIR)} && {launch}", env=env
-            )
+            result = await environment.exec(run_cmd, env=env)
         except asyncio.CancelledError:
             stop = shlex.join(["python3", "-c", _AGENT_PROCESS, "stop", state_path])
             try:
@@ -449,11 +470,15 @@ class CustomAgent(BaseInstalledAgent):
                 self.logger.warning("Machina cancellation cleanup failed (%s)", type(exc).__name__)
             raise
 
-        await environment.exec(export, env=env, timeout_sec=45)
         context.metadata = {
             **(context.metadata or {}),
             "machina_exit_code": result.return_code,
         }
+        if result.return_code == 124 and self._run_timeout_sec is not None:
+            context.metadata["machina_run_timeout_sec"] = self._run_timeout_sec
+            raise TimeoutError(f"Machina reached its {self._run_timeout_sec:g}s run limit")
+        if result.return_code != 124:
+            await environment.exec(export, env=env, timeout_sec=45)
         if result.return_code != 0:
             key = os.environ.get(self._api_key_name) if self._api_key_name else None
             tail = _redact(result.stderr or result.stdout or "", key)[-2000:]

@@ -37,6 +37,12 @@ tasks. It uses a task-local PostgreSQL database at
 `postgresql://postgres:postgres@127.0.0.1:5432/machina`; pgvector is required by
 Machina's schema.
 
+When running `custom_agent:CustomAgent`, `--ak run_timeout_sec=<seconds>` sets a
+process deadline inside the task environment. Set it slightly below Harbor's agent
+timeout so the process can stop and export its transcript and usage even if the
+controller loses contact with the runtime. Harbor still runs the task verifier
+and records a deadline as a timeout.
+
 ## Verified trial
 
 On 2026-11-10 the adapter completed a real `data-anonymization` trial:
