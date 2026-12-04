@@ -15,6 +15,26 @@ def _duration(record: dict) -> float | None:
     return None
 
 
+def _observed_routes(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    routes = set()
+    with path.open(encoding="utf-8") as log:
+        for line in log:
+            _, marker, data = line.partition("[AUDIT] ")
+            if not marker or "llm_" not in data:
+                continue
+            try:
+                event = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") in {"llm_call_complete", "llm_stream_complete"}:
+                provider, model = event.get("provider"), event.get("model")
+                if provider and model:
+                    routes.add(f"{provider}/{model}")
+    return sorted(routes)
+
+
 def summarize_trial(path: Path) -> dict:
     trial = json.loads(path.read_text(encoding="utf-8"))
     result = trial.get("agent_result") or {}
@@ -43,6 +63,8 @@ def summarize_trial(path: Path) -> dict:
         "output_tokens": usage.get("knownCompletionTokens", result.get("n_output_tokens")),
         "reported_cost_usd": usage.get("knownCostUsd", result.get("cost_usd")),
         "calls_without_exact_usage": usage.get("unknownCalls"),
+        "calls_without_known_cost": usage.get("unknownCostCalls"),
+        "observed_routes": _observed_routes(path.parent / "agent" / "machina.txt"),
     }
 
 

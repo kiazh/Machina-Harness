@@ -5,10 +5,18 @@ import pytest
 from integrations.harbor.calibrate import SETTING, assess
 
 
-def _job(root, name, task, target, *, tokens, reward=1, model="deepseek-v4.1"):
+def _job(root, name, task, target, *, tokens, reward=1, model="opencode-go/deepseek-v4.1"):
     job = root / name
     trial = job / "trial"
     trial.mkdir(parents=True)
+    agent = trial / "agent"
+    agent.mkdir()
+    provider, slug = model.split("/")
+    (agent / "machina.txt").write_text(
+        "[AUDIT] "
+        + json.dumps({"event": "llm_stream_complete", "provider": provider, "model": slug})
+    )
+    (agent / "machina-usage.json").write_text('{"session":{"unknownCostCalls":0}}')
     timing = {
         "started_at": "2026-12-04T00:00:00Z",
         "finished_at": "2026-12-04T00:01:00Z",
@@ -54,6 +62,12 @@ def test_calibration_recommends_only_a_policy_that_transfers(tmp_path):
     assert not assess(48_000, training, (holdout_baseline, holdout_fail))["proposed_defaults"]
     with pytest.raises(ValueError, match="disjoint"):
         assess(48_000, training, training)
-    mismatched = _job(tmp_path, "wrong-model", "holdout", 48_000, tokens=150, model="other")
+    mismatched = _job(tmp_path, "wrong-model", "holdout", 48_000, tokens=150, model="custom/other")
     with pytest.raises(ValueError, match="mismatched"):
         assess(48_000, training, (holdout_baseline, mismatched))
+    with (holdout_pass[0] / "trial/agent/machina.txt").open("a") as log:
+        log.write(
+            '\n[AUDIT] {"event":"llm_call_complete","provider":"opencode-go","model":"other"}'
+        )
+    with pytest.raises(ValueError, match="one matching model route"):
+        assess(48_000, training, (holdout_baseline, holdout_pass))

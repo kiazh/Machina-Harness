@@ -61,6 +61,7 @@ class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("--provider custom --model deepseek-v4.1-flash-1017", command)
             self.assertIn('export CUSTOM_API_KEY="${OPENAI_API_KEY:-}"', command)
             self.assertEqual(env["CUSTOM_BASE_URL"], "http://127.0.0.1:4011/v1")
+            self.assertEqual(env["MACHINA_MODEL_SELECTION"], "pinned")
             self.assertNotIn("MACHINA_OPENCODE_GO_AUTH_FILE", env)
 
     async def test_harbor_imports_usage_and_trajectory_after_a_normal_exit(self):

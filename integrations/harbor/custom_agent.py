@@ -429,6 +429,7 @@ class CustomAgent(BaseInstalledAgent):
             "MACHINA_ENV_FILE": "/dev/null",
             "MACHINA_PROVIDER": provider,
             "MACHINA_MODEL": model,
+            "MACHINA_MODEL_SELECTION": "pinned",
             "MACHINA_TERMINAL_SHELL": "posix",
         }
         if auth_present:

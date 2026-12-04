@@ -44,6 +44,14 @@ def _load(jobs: list[Path], target: int) -> dict[str, list[tuple[dict, dict]]]:
                 raise ValueError(f"{path.parent.name} recorded no model input")
             if not raw.get("task_checksum") or not metrics["model"]:
                 raise ValueError(f"{path.parent.name} is missing benchmark provenance")
+            expected_routes = {metrics["model"]}
+            kwargs = raw["config"]["agent"].get("kwargs") or {}
+            if kwargs.get("api_base") or kwargs.get("base_url"):
+                expected_routes = {"custom/" + metrics["model"].split("/", 1)[-1]}
+            if set(metrics["observed_routes"]) != expected_routes:
+                raise ValueError(f"{path.parent.name} did not verify one matching model route")
+            if metrics["calls_without_known_cost"] != 0:
+                raise ValueError(f"{path.parent.name} has incomplete model cost accounting")
             signature = {
                 "task_checksum": raw["task_checksum"],
                 "source": raw.get("source"),

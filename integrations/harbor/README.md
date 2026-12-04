@@ -68,6 +68,8 @@ production target.
 Use the same Harness build, model route, pinned tasks, and runtime settings for
 the baseline and the candidate. Set the baseline working set to zero and
 freeze the candidate before running the disjoint holdout tasks.
+The adapter pins model selection for planner and worker calls. The calibration
+also checks observed model routes and cost accounting from each trial.
 
 ```bash
 python -m integrations.harbor.calibrate --target 48000 \
