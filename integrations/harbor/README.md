@@ -79,8 +79,8 @@ python -m integrations.harbor.calibrate --target 48000 \
 
 The report proposes a config default after the candidate preserves verifier
 success on every task and improves input tokens without increasing total model
-cost or agent-plus-verifier time within either split. Each split must exercise
-the proposed request target. Review the evidence in
+cost or agent-plus-verifier time on tasks where the target took effect. Each
+split must exercise the proposed request target. Review the evidence in
 the release before applying the setting. Setup picks up reviewed defaults
 through normal package config without running the benchmark on user devices.
 
