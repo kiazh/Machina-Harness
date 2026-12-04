@@ -169,10 +169,11 @@ TASK_RUN_WRAP_UP_NUDGE = (
 TASK_RUN_CHECKPOINT_NUDGE = (
     "Progress checkpoint: you have taken many steps on this task. Pause and judge "
     "honestly — are you converging toward the goal, or repeating similar actions "
-    "without new progress? If you are looping or stuck, stop that approach and "
-    "diagnose the root cause or try a different strategy. If you are making real "
-    "progress, keep going and finish the task; there is no hard step limit while "
-    "you are advancing."
+    "without new progress? If the task asks for a file, artifact, or concrete result "
+    "and it does not exist yet, create a working version now and refine it from real "
+    "output. If you are looping or stuck, stop that approach and diagnose the root "
+    "cause or try a different strategy. If you are making real progress, keep going "
+    "and finish the task; there is no hard step limit while you are advancing."
 )
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
     "This turn's task-run budget is exhausted. Do not call any tools, and do not "
