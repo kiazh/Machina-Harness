@@ -31,3 +31,11 @@ The Harness evaluation workflow SHALL assess shared defaults using verifier resu
 #### Scenario: A candidate fails to transfer
 - WHEN holdout quality, usage, cost, or time fails the comparison
 - THEN the workflow produces comparison evidence without a release recommendation
+
+### Requirement: Limit model-assisted discovery spend
+The Harness SHALL reserve against a 50,000-token discovery budget per session for model-assisted improvement reviews.
+
+#### Scenario: Concurrent reviews approach the discovery limit
+- WHEN another discovery call would take recorded or reserved usage over 50,000 tokens
+- THEN the provider call does not run
+- AND applying a reviewed change uses the ordinary usage policy

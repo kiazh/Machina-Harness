@@ -42,6 +42,7 @@ from machina.observability.diagnostics import record_failure
 logger = logging.getLogger(__name__)
 
 db = LazyDb()
+_RSI_DISCOVERY_TOKEN_LIMIT = 50_000
 
 
 def _note_incomplete_settlement(context: str) -> None:
@@ -473,8 +474,9 @@ class UsageStore:
         purpose: str = "agent",
     ) -> uuid.UUID | None:
         limits = _limits()
+        is_rsi_discovery = purpose == "skill_learning"
         if not db.connected:
-            if any(limits.values()):
+            if is_rsi_discovery or any(limits.values()):
                 raise DatabaseError("database required for usage budgets")
             return None
 
@@ -482,6 +484,25 @@ class UsageStore:
         budget_scopes = any(bool(value) for value in limits.values())
         async with db.acquire() as conn:
             async with conn.transaction():
+                if is_rsi_discovery:
+                    await conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        f"llm_usage:skill_learning:{session_id}",
+                    )
+                    discovery_tokens = await conn.fetchval(
+                        "SELECT COALESCE(SUM(accounted_tokens), 0) FROM llm_usage "
+                        "WHERE session_id = $1 AND purpose = $2",
+                        session_id,
+                        purpose,
+                    )
+                    _check_limit(
+                        "RSI discovery",
+                        0,
+                        int(discovery_tokens),
+                        0,
+                        _RSI_DISCOVERY_TOKEN_LIMIT,
+                        reserved,
+                    )
                 if budget_scopes:
                     lineage = await conn.fetchrow(
                         """

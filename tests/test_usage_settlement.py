@@ -11,9 +11,36 @@ import pytest
 
 from machina.core import turn_phases as turn_phases_module
 from machina.core import usage as usage_module
+from machina.core.exceptions import UsageBudgetExceededError
 from machina.core.llm_calls import LLMCaller
 from machina.core.models import LLMResponse, StreamEvent
 from machina.core.turn_phases import TurnPhases
+
+
+@pytest.mark.asyncio
+async def test_rsi_discovery_reserves_at_most_50k_per_session(disposable_postgres, monkeypatch):
+    monkeypatch.setattr(usage_module, "db", disposable_postgres)
+    monkeypatch.setattr(usage_module, "_limits", dict)
+    monkeypatch.setattr(usage_module, "_estimate_tokens", lambda _m, _t, limit: limit)
+    session_id = uuid.uuid4()
+
+    async def reserve(limit, purpose, session=session_id):
+        return await usage_module.usage_store.reserve(
+            session, "harness", "fixture", "fixture", [], [], limit, purpose=purpose
+        )
+
+    concurrent = await asyncio.gather(
+        reserve(30_000, "skill_learning"),
+        reserve(30_000, "skill_learning"),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(value, uuid.UUID) for value in concurrent) == 1
+    assert sum(isinstance(value, UsageBudgetExceededError) for value in concurrent) == 1
+    assert await reserve(20_000, "skill_learning")
+    with pytest.raises(UsageBudgetExceededError, match="RSI discovery.*50000 limit"):
+        await reserve(1, "skill_learning")
+    assert await reserve(90_000, "agent")
+    assert await reserve(50_000, "skill_learning", uuid.uuid4())
 
 
 def _response() -> LLMResponse:

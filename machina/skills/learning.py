@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from machina.core.config import config
+from machina.core.exceptions import UsageBudgetExceededError
 from machina.core.usage import usage_store
 from machina.db.connection import db
 from machina.memory.redaction import redact_secrets
@@ -439,6 +440,15 @@ class LearningReviewer:
                 )
                 return None
             return self._serialize(staged)
+        except UsageBudgetExceededError as exc:
+            await db.execute(
+                "UPDATE learning_reviews SET status = 'none', reason = $2, lease_expires_at = NULL, lease_token = NULL "
+                "WHERE id = $1 AND lease_token = $3 AND status = 'reviewing'",
+                row["id"],
+                str(exc),
+                lease_token,
+            )
+            return None
         except Exception as exc:
             logger.warning(
                 "Post-turn learning review failed for %s: %s", session_id, exc, exc_info=True

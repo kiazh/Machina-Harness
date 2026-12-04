@@ -6,3 +6,4 @@
 - [x] Evaluate offline defaults with separate training and holdout jobs
 - [x] Evaluate candidate transfer on live Harbor trials. The 48K target improved
   the sampler and failed the held-out comparison, so it remains opt-in.
+- [x] Enforce a discovery-only token budget and test concurrent reservations.
