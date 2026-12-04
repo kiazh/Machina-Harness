@@ -57,8 +57,8 @@ are part of input token usage. Missing measurements appear as `null`.
 
 To measure a bounded provider working set, pass
 `--ae MACHINA_REQUEST_WORKING_SET_TOKENS=48000`. The target keeps instructions
-and recent tool results while trimming older execution rounds in batches to
-reuse the retained prefix. If required context exceeds the target, the request
+and recent tool results while trimming older execution rounds from the provider
+request. If required context exceeds the target, the request
 can use the model's full window. Compare verifier reward, total input, cache
 reads, and cost with a run on the same task and provider before choosing a
 production target.
