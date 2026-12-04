@@ -82,13 +82,20 @@ def _compare(baseline: dict, candidate: dict) -> dict:
             "baseline": {key: mean(m[key] for _, m in before) for key in keys},
             "candidate": {key: mean(m[key] for _, m in after) for key in keys},
         }
+    reductions = sum(
+        m["working_set_reductions"] or 0 for attempts in candidate.values() for _, m in attempts
+    )
     accepted = all(t["candidate"]["reward"] >= t["baseline"]["reward"] for t in tasks.values())
     accepted &= all(t["candidate"]["reward"] > 0 for t in tasks.values())
     for key in keys[1:]:
         before = sum(t["baseline"][key] for t in tasks.values())
         after = sum(t["candidate"][key] for t in tasks.values())
         accepted &= after < before if key == "input_tokens" else after <= before
-    return {"accepted": accepted, "tasks": tasks}
+    return {
+        "accepted": accepted and reductions > 0,
+        "candidate_reductions": reductions,
+        "tasks": tasks,
+    }
 
 
 def assess(
