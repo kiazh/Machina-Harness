@@ -114,6 +114,27 @@ def test_update_fast_forwards_and_reexecs_the_new_entrypoint(monkeypatch, tmp_pa
     assert args[3:] == ["--mode", "full"]
 
 
+def test_update_reads_checkout_setting_from_another_workspace(monkeypatch, tmp_path: Path) -> None:
+    checkout = _repo_pair(tmp_path)
+    _enable_tty(monkeypatch)
+    monkeypatch.delenv("MACHINA_UPDATE_ALLOW_UNPINNED")
+    monkeypatch.delenv("MACHINA_ENV_FILE", raising=False)
+    monkeypatch.setattr(update, "_repo_root", lambda: checkout)
+    (checkout / ".git" / "info" / "exclude").write_text(".env\n", encoding="utf-8")
+    (checkout / ".env").write_text("MACHINA_UPDATE_ALLOW_UNPINNED=1\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".env").write_text("MACHINA_UPDATE_ALLOW_UNPINNED=0\n", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    _capture_exec(monkeypatch)
+    _skip_pip(monkeypatch)
+
+    update.auto_update()
+
+    assert (checkout / "app.py").read_text(encoding="utf-8") == "value = 2\n"
+    assert "MACHINA_UPDATE_ALLOW_UNPINNED" not in update.os.environ
+
+
 def test_update_fast_forwards_a_shallow_installer_clone(monkeypatch, tmp_path: Path) -> None:
     checkout = _repo_pair(tmp_path, shallow=True)
     assert update._is_shallow_repository(checkout)

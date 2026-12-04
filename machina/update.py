@@ -38,17 +38,32 @@ _ALLOW_UNPINNED_ENV_VARS = (
 )
 
 
-def _configured_pin() -> str | None:
+def _update_settings(root: Path) -> dict[str, str]:
+    # The console entry point checks for updates before Config loads dotenv.
+    # Use the installed checkout, independent of the active workspace.
+    from machina.security.env_file import find_env_file, read_env_values
+
+    try:
+        values = read_env_values(find_env_file(root))
+    except (OSError, ValueError):
+        values = {}
+    return {
+        name: os.environ.get(name, values.get(name, ""))
+        for name in ("MACHINA_AUTO_UPDATE", *_PIN_ENV_VARS, *_ALLOW_UNPINNED_ENV_VARS)
+    }
+
+
+def _configured_pin(settings: dict[str, str]) -> str | None:
     for name in _PIN_ENV_VARS:
-        value = os.environ.get(name, "").strip()
+        value = settings[name].strip()
         if value:
             return value
     return None
 
 
-def _allow_unpinned_updates() -> bool:
+def _allow_unpinned_updates(settings: dict[str, str]) -> bool:
     for name in _ALLOW_UNPINNED_ENV_VARS:
-        value = os.environ.get(name, "").strip().lower()
+        value = settings[name].strip().lower()
         if value in {"1", "true", "yes", "on"}:
             return True
     return False
@@ -461,17 +476,22 @@ def auto_update(*, force: bool = False) -> None:
     root = _repo_root()
     if root is None:
         return
+    settings = _update_settings(root)
+    if not force and settings["MACHINA_AUTO_UPDATE"].strip().lower() in {"0", "false", "no", "off"}:
+        return
 
     status = _UpdateSpinner("Fetching origin/main", "checking for new commits").start()
     try:
-        _check_and_apply_update(root, status, reexec=not force)
+        _check_and_apply_update(root, status, settings=settings, reexec=not force)
     finally:
         status.clear()
 
 
-def _check_and_apply_update(root: Path, status: _UpdateSpinner, *, reexec: bool = True) -> None:
-    pin = _configured_pin()
-    allow_unpinned = _allow_unpinned_updates()
+def _check_and_apply_update(
+    root: Path, status: _UpdateSpinner, *, settings: dict[str, str], reexec: bool = True
+) -> None:
+    pin = _configured_pin(settings)
+    allow_unpinned = _allow_unpinned_updates(settings)
     if pin is None and not allow_unpinned:
         message = (
             "Auto-update is disabled: no pinned release/commit configured. "
