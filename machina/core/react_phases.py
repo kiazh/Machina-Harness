@@ -64,6 +64,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A provider stream that loses its terminal frame after visible text is not
+# replayed at the transport layer (that would duplicate output). The turn layer
+# instead resumes from the partial text with a fresh request, at most twice.
+MAX_STREAM_RECOVERIES = 2
+
 __all__ = [
     "AnswerResult",
     "ModelPlan",
@@ -229,6 +234,55 @@ async def prepare_model_step(
         yield event
 
 
+def _resume_after_stream_loss(
+    agent: Any,
+    state: TurnState,
+    streamed_text: list[str],
+    error: Exception,
+    audit: Audit,
+) -> bool:
+    """Append the partial text and one continuation; True when the turn can resume."""
+    content = "".join(streamed_text).strip()
+    if not content or state.stream_recoveries >= MAX_STREAM_RECOVERIES:
+        return False
+    state.pending_chunks.append(
+        _assistant_chunk(
+            state.session_id,
+            agent.agent_id,
+            content,
+            interrupted=True,
+        )
+    )
+    state.messages.append(
+        {
+            "role": "assistant",
+            "content": (
+                f"{content}\n\n[Provider stream interrupted before this message finished.]"
+            ),
+        }
+    )
+    state.messages.append(
+        {
+            "role": "user",
+            "content": (
+                "Your previous response was cut off by the provider. Continue from "
+                "that exact point. Do not repeat completed work or restate the "
+                "analysis. Ignore any incomplete tool-call syntax. If the next step "
+                "is a tool call, issue a fresh complete call now; otherwise write the "
+                "final answer."
+            ),
+        }
+    )
+    attempt = state.note_stream_recovery()
+    audit(
+        "agent_stream_resume",
+        session_id=str(state.session_id),
+        attempt=attempt,
+        error=type(error).__name__,
+    )
+    return True
+
+
 async def run_model_step(
     agent: BaseReActAgent,
     state: TurnState,
@@ -281,23 +335,22 @@ async def run_model_step(
             result.terminal = True
             return
         except Exception as e:
-            if final_response is None:
-                yield _LoopTerminal(
-                    await terminal_for_provider_failure(
-                        agent,
-                        state,
-                        e,
-                        audit=audit,
-                        label="LLM stream ultimately failed",
-                    )
+            if final_response is not None:
+                # The provider already returned the answer (it may already have
+                # been streamed and billed). A teardown/accounting failure must be
+                # recorded, not converted into a provider failure.
+                logger.warning("post-response stream teardown failed; keeping answer: %s", e)
+                record_failure("agent.model_stream_teardown", e)
+            elif _resume_after_stream_loss(agent, state, streamed_text, e, audit):
+                result.replanned = True
+                return
+            else:
+                terminal = await terminal_for_provider_failure(
+                    agent, state, e, audit=audit, label="LLM stream ultimately failed"
                 )
+                yield _LoopTerminal(terminal)
                 result.terminal = True
                 return
-            # The provider already returned the answer (it may already have
-            # been streamed and billed). A teardown/accounting failure must be
-            # recorded, not converted into a provider failure.
-            logger.warning("post-response stream teardown failed; keeping answer: %s", e)
-            record_failure("agent.model_stream_teardown", e)
 
         response = final_response
     else:

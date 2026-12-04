@@ -134,6 +134,7 @@ class TurnState:
     repair_nudges: int = 0
     verification_nudges: int = 0
     empty_recoveries: int = 0
+    stream_recoveries: int = 0
     progress_history: list[Any] = field(default_factory=list)
     stop: TurnStop | None = None
 
@@ -164,6 +165,11 @@ class TurnState:
     def note_empty_recovery(self) -> int:
         self.empty_recoveries += 1
         return self.empty_recoveries
+
+    def note_stream_recovery(self) -> int:
+        """Count one continuation after a provider stream lost its ending."""
+        self.stream_recoveries += 1
+        return self.stream_recoveries
 
     def mark_stop(self, stop: TurnStop) -> None:
         """Record the selected terminal stop."""
