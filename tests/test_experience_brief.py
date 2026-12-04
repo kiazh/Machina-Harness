@@ -5,7 +5,27 @@ from __future__ import annotations
 import json
 
 from machina.memory.experience import build_experience_brief
-from machina.memory.rsi import aggregate, strategy_context
+from machina.memory.rsi import aggregate, strategy_context, strategy_contrast
+
+
+def test_strategy_contrast_surfaces_observed_winner() -> None:
+    contrast = strategy_contrast(
+        {"strategies": {"direct": 0.84, "plan": 1.02, "verify": 0.95}}
+    )
+    assert contrast is not None
+    assert contrast["best"] == "plan"
+    assert contrast["worst"] == "direct"
+    assert contrast["spread"] == 0.18
+
+
+def test_strategy_contrast_needs_two_strategies_and_a_real_gap() -> None:
+    # Single strategy: nothing to contrast.
+    assert strategy_contrast({"strategies": {"verify": 0.9}}) is None
+    # Within-noise gap (<0.05): not actionable evidence.
+    assert strategy_contrast({"strategies": {"direct": 0.97, "verify": 0.99}}) is None
+    # Malformed / empty: no claim.
+    assert strategy_contrast({}) is None
+    assert strategy_contrast({"strategies": {"a": "x", "b": "y"}}) is None
 
 
 def test_experience_brief_reports_evidence_not_authority() -> None:

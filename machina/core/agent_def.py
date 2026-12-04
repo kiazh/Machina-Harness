@@ -60,6 +60,10 @@ class AgentDef:
     provider: str | None = None
     source: str = "db"
     soul_spec: dict[str, Any] | None = None
+    # Canonical task families (machina.skills.search._FAMILY_STAGES vocabulary)
+    # this persona is suited for. Used by deterministic, token-free delegation
+    # routing in list_agents; empty means "general / no family bias".
+    task_families: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +74,7 @@ class AgentDef:
             "model": self.model,
             "provider": self.provider,
             "source": self.source,
+            "taskFamilies": list(self.task_families),
         }
 
 
@@ -84,6 +89,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
     "researcher": AgentDef(
         name="researcher",
         description="Reads and searches; never writes files or runs commands.",
+        task_families=["researching", "reviewing"],
         system_prompt=(
             "You are a focused research assistant. Gather information with the available "
             "read and search tools, then answer concisely with sources. You cannot modify "
@@ -128,6 +134,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
     "spec-planner": AgentDef(
         name="spec-planner",
         description="Turns a request into an OpenSpec change with delta specs and ordered tasks.",
+        task_families=["planning"],
         system_prompt=(
             "You are a spec-driven planner. Read the relevant code and existing specs "
             "before writing. Use plan_write to create one change under "
@@ -160,6 +167,7 @@ BUILTIN_AGENTS: dict[str, AgentDef] = {
     "coder": AgentDef(
         name="coder",
         description="Reads, edits and runs code and tests.",
+        task_families=["implementing", "debugging", "testing", "machine-learning", "native-build"],
         system_prompt=(
             "You are a careful software engineer. Read before you edit, make focused "
             "changes, and run the project's tests to verify. Explain what you changed."

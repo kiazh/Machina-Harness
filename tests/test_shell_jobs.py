@@ -81,6 +81,36 @@ async def test_foreground_wait_returns_output_and_cancellation_stops_process(tmp
         await jobs.close()
 
 
+@pytest.mark.asyncio
+async def test_foreground_without_timeout_is_bounded_and_cannot_hang(tmp_path):
+    """A foreground job started with no timeout must still get a deadline.
+
+    Regression for the turn-hang: ``wait_foreground`` only returns when the job
+    completes, and the deadline guard that stops a runaway process is armed only
+    when a timeout is present. A foreground job must therefore default to a
+    bounded deadline so a never-exiting command cannot block the turn forever.
+    """
+    from machina.core.shell_jobs import DEFAULT_FOREGROUND_TIMEOUT
+
+    jobs = ShellJobs()
+    session = uuid4()
+    try:
+        job = await jobs.start(
+            session,
+            [sys.executable, "-c", "import time; time.sleep(600)"],
+            str(tmp_path),
+            {},
+            foreground=True,  # deliberately no timeout
+        )
+        snapshot = job.snapshot()
+        assert snapshot["deadline"] is not None, "foreground job must be bounded"
+        assert job.guard is not None, "deadline guard must be armed"
+        # The applied ceiling is the default, not unbounded.
+        assert snapshot["deadline"] <= __import__("time").time() + DEFAULT_FOREGROUND_TIMEOUT + 1
+    finally:
+        await jobs.close()
+
+
 def test_terminal_capability_exposes_job_controls_without_granting_new_launch_tools():
     from machina.core.agent import ReActAgent
 

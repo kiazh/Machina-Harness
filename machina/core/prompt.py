@@ -346,6 +346,23 @@ def build_capability_section(
     )
 
 
+#: Map the deterministic repair/task-run phase (TaskRunPolicy.phase:
+#: orient/reproduce/edit/verify) onto the closed skill-stage vocabulary
+#: (machina.skills.metadata.STAGES) so phase-aware skill disclosure is a
+#: token-free, model-free signal. Unknown phases degrade to None (no stage).
+_PHASE_TO_STAGE = {
+    "orient": "inspect",
+    "reproduce": "debug",
+    "edit": "implement",
+    "verify": "verify",
+}
+
+
+def phase_to_stage(phase: str | None) -> str | None:
+    """Canonical skill stage for a task-run phase, or None if unknown."""
+    return _PHASE_TO_STAGE.get(phase) if phase else None
+
+
 def build_skill_section(
     user_message: str,
     session,
@@ -354,6 +371,7 @@ def build_skill_section(
     skill_weights: dict,
     activated,
     system_base: str,
+    stage: str | None = None,
 ) -> tuple[str, str]:
     """Automatic-skill-context suffix as a ``(role, content)`` piece.
 
@@ -384,6 +402,13 @@ def build_skill_section(
             goal=session.goal,
             skill_weights=skill_weights,
             activated=activated,
+            # Deterministic phase fact (token-free): lets per-turn skill
+            # disclosure follow the task's stage (inspect -> debug ->
+            # implement -> verify) instead of staying anchored to the opening
+            # prompt. ``None`` leaves selection exactly as before.
+            stage_state=(
+                {"stage": stage, "stage_source": "model"} if stage else None
+            ),
         ),
     )
 
@@ -550,6 +575,7 @@ def build_system_prompt(
     meta_route: str | None = None,
     project_instructions: str = "",
     include_repair: bool = True,
+    stage: str | None = None,
 ) -> str:
     """Full system prompt: persona + capability + skills (+ triage hint).
 
@@ -578,6 +604,7 @@ def build_system_prompt(
         (rsi_choice or {}).get("skill_weights", {}),
         activated,
         system_base,
+        stage,
     )
     composed = system_base + skill_text
     policy_text = output_policy_section()

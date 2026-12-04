@@ -79,6 +79,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_research",
         "web_crawl",
         "web_browse",
+        "design_extract",
         "browser_verify",
         "web_verify",
         "web_form_inspect",
@@ -94,6 +95,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "session_recall_window",
         "share_memory",
         "learn_personality",
+        "propose_improvement",
     ),
     "skills": ("skill_list", "skill_read", "skill_resource"),
     "agents and harnesses": (
@@ -102,6 +104,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "peer_message",
         "list_agents",
         "harness_delegate",
+        "harness_team",
         "harness_job",
         "harness_status",
         "harness_features",

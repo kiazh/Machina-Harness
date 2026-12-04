@@ -39,13 +39,17 @@ export interface StatusSnapshot {
 	tools: StatusRow[];
 	mcp: StatusRow[];
 	harnesses: StatusRow[];
+	/** Human-gated self-improvement proposals (Activity > RSI). */
+	rsi?: StatusRow[];
+	/** Retained RSI revisions the user can roll back to. */
+	versions?: StatusRow[];
 	queued: number;
 	approvals: number;
 	updatedAt: string;
 	error?: string;
 }
 
-type StatusFilter = "all" | "sessions" | "agents" | "shells" | "tools" | "mcp" | "harnesses";
+export type StatusFilter = "all" | "sessions" | "agents" | "shells" | "tools" | "mcp" | "harnesses" | "rsi" | "versions";
 
 const FILTERS: ReadonlyArray<{ id: StatusFilter; label: string }> = [
 	{ id: "all", label: "All" },
@@ -55,6 +59,8 @@ const FILTERS: ReadonlyArray<{ id: StatusFilter; label: string }> = [
 	{ id: "tools", label: "Tools" },
 	{ id: "mcp", label: "MCP" },
 	{ id: "harnesses", label: "Harnesses" },
+	{ id: "rsi", label: "RSI" },
+	{ id: "versions", label: "Versions" },
 ];
 
 interface ActivityEntry {
@@ -131,6 +137,14 @@ export class StatusPage implements Component {
 		this.viewportRows = rows;
 	}
 
+	/** Preselect a filter programmatically (e.g. `/rsi` opening the RSI tab). */
+	setFilter(filter: StatusFilter): void {
+		this.filter = filter;
+		this.selectedKey = undefined;
+		this.selectFirst();
+		this.tui.requestRender();
+	}
+
 	dispose(): void {
 		this.invalidate();
 	}
@@ -141,7 +155,7 @@ export class StatusPage implements Component {
 	}
 
 	handleInput(data: string): boolean {
-		const digit = /^[1-7]$/.test(data) ? Number(data) - 1 : -1;
+		const digit = /^[1-9]$/.test(data) ? Number(data) - 1 : -1;
 		if (digit >= 0) {
 			const entry = FILTERS[digit];
 			if (entry) {
@@ -439,6 +453,8 @@ export class StatusPage implements Component {
 			["tools", "Tools", snap.tools],
 			["mcp", "MCP", snap.mcp],
 			["harnesses", "Harnesses", snap.harnesses],
+			["rsi", "RSI", snap.rsi ?? []],
+			["versions", "Versions", snap.versions ?? []],
 		] as const;
 		const entries: ActivityEntry[] = groups.flatMap(([filter, section, items]) => this.filter === "all" || this.filter === filter
 			? items.map((row, i) => ({ key: row.id ?? `${filter}:${i}:${row.label}`, row, section }))
@@ -527,7 +543,9 @@ export class StatusPage implements Component {
 			case "tools": return snap.tools.length;
 			case "mcp": return snap.mcp.length;
 			case "harnesses": return snap.harnesses.length;
-			case "all": return this.visibleSessions(snap).length + snap.agents.length + snap.shells.length + snap.tools.length + snap.mcp.length + snap.harnesses.length;
+			case "rsi": return (snap.rsi ?? []).length;
+			case "versions": return (snap.versions ?? []).length;
+			case "all": return this.visibleSessions(snap).length + snap.agents.length + snap.shells.length + snap.tools.length + snap.mcp.length + snap.harnesses.length + (snap.rsi ?? []).length + (snap.versions ?? []).length;
 		}
 	}
 }

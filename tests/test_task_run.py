@@ -16,10 +16,11 @@ from machina.core.task_run import (
     EXPLORATION_FINAL_TEXT,
     EXPLORATION_LISTING_NUDGE,
     TASK_RUN_ARTIFACT_NUDGE,
+    TASK_RUN_CHECKPOINT_NUDGE,
+    TASK_RUN_CHURN_TEXT,
     TASK_RUN_EDIT_NUDGE,
     TASK_RUN_EXPLORATION_LIMIT_TEXT,
     TASK_RUN_FINAL_ANSWER_DIRECTIVE,
-    TASK_RUN_FINAL_ANSWER_MARKER,
     TASK_RUN_FINALIZE_NUDGE,
     TASK_RUN_FORCE_EDIT_NUDGE,
     TASK_RUN_JOB_NUDGE,
@@ -27,8 +28,6 @@ from machina.core.task_run import (
     TASK_RUN_RECALL_LIMIT_TEXT,
     TASK_RUN_REPEAT_ACTION_TEXT,
     TASK_RUN_REPEAT_TEXT,
-    TASK_RUN_TOOL_LIMIT_TEXT,
-    TASK_RUN_TURN_LIMIT_TEXT,
     TASK_RUN_WRAP_UP_NUDGE,
     ExplorationPolicy,
     TaskRunPolicy,
@@ -46,6 +45,17 @@ EXPORT = (
 )
 
 
+def _collect_nudges(policy: TaskRunPolicy, limit: int = 12) -> list[str]:
+    """Drain the one-time nudges a policy currently has queued."""
+    out: list[str] = []
+    for _ in range(limit):
+        nudge = policy.take_nudge()
+        if nudge is None:
+            break
+        out.append(nudge)
+    return out
+
+
 def _failed(command: str) -> dict:
     return {
         "tool": "terminal",
@@ -56,18 +66,18 @@ def _failed(command: str) -> dict:
     }
 
 
-def test_chat_turns_are_not_repair_controlled_but_stay_bounded() -> None:
+def test_chat_turns_are_not_repair_controlled_but_never_self_stop() -> None:
     policy = TaskRunPolicy(CHAT, max_turns=1, max_tool_calls=1)
     policy.observe([_failed("pytest -q")])
 
     assert policy.active is False
-    assert policy.take_nudge() is None
     assert policy.phase == "orient"
-    assert policy.stop_reason(turns=0, tool_calls=1) == TASK_RUN_TOOL_LIMIT_TEXT
-    assert policy.stop_reason(turns=1, tool_calls=0) == TASK_RUN_TURN_LIMIT_TEXT
+    # No cap: the run never self-terminates, regardless of turn/tool counts.
+    assert policy.stop_reason(turns=0, tool_calls=1) is None
+    assert policy.stop_reason(turns=1, tool_calls=0) is None
 
 
-def test_non_repair_turns_obey_the_configured_turn_cap(monkeypatch) -> None:
+def test_non_repair_turns_never_self_stop_on_turn_count(monkeypatch) -> None:
     monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "2")
     monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TOOL_CALLS", "100")
     policy = TaskRunPolicy(CHAT)
@@ -77,7 +87,7 @@ def test_non_repair_turns_obey_the_configured_turn_cap(monkeypatch) -> None:
 
     assert policy.active is False
     assert policy.turns == 3
-    assert policy.stop_reason() == TASK_RUN_TURN_LIMIT_TEXT
+    assert policy.stop_reason() is None
 
 
 def test_phases_follow_reproduction_edit_and_verification() -> None:
@@ -115,13 +125,14 @@ def test_phases_follow_reproduction_edit_and_verification() -> None:
     assert policy.phase == "verify"
 
 
-def test_repeated_identical_failure_stops_the_run() -> None:
+def test_repeated_identical_failure_nudges_without_stopping() -> None:
     policy = TaskRunPolicy(REPAIR, max_turns=20, max_tool_calls=20)
     for _ in range(3):
         policy.observe([_failed("pytest -q")])
 
     assert policy.repeated_failure is True
-    assert policy.stop_reason() == TASK_RUN_REPEAT_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_REPEAT_TEXT in _collect_nudges(policy)
 
 
 def _successful_terminal(command: str, workdir: str = "C:/work") -> dict:
@@ -134,7 +145,7 @@ def _successful_terminal(command: str, workdir: str = "C:/work") -> dict:
     }
 
 
-def test_repeated_successful_terminal_action_stops_even_for_chat() -> None:
+def test_repeated_successful_terminal_action_nudges_even_for_chat() -> None:
     policy = TaskRunPolicy(CHAT)
     for _ in range(3):
         policy.observe(
@@ -142,7 +153,8 @@ def test_repeated_successful_terminal_action_stops_even_for_chat() -> None:
         )
 
     assert policy.repeated_action is True
-    assert policy.stop_reason() == TASK_RUN_REPEAT_ACTION_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
 def test_cycling_terminal_listings_still_hit_the_repeat_guard() -> None:
@@ -158,10 +170,11 @@ def test_cycling_terminal_listings_still_hit_the_repeat_guard() -> None:
             )
 
     assert policy.repeated_action is True
-    assert policy.stop_reason() == TASK_RUN_REPEAT_ACTION_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
-def test_directory_exploration_budget_stops_a_listing_loop() -> None:
+def test_directory_exploration_budget_nudges_on_a_listing_loop() -> None:
     policy = TaskRunPolicy(CHAT)
     for index in range(10):
         policy.observe(
@@ -174,7 +187,8 @@ def test_directory_exploration_budget_stops_a_listing_loop() -> None:
 
     assert policy.exploration_calls == 10
     assert policy.exploration_loop is True
-    assert policy.stop_reason() == TASK_RUN_EXPLORATION_LIMIT_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_EXPLORATION_LIMIT_TEXT in _collect_nudges(policy)
 
 
 def test_read_only_file_exploration_remains_unbounded() -> None:
@@ -234,16 +248,18 @@ def test_ordinary_repair_turn_keeps_the_normal_exploration_budget() -> None:
 
     assert policy.repo_wide_exploration is False
     assert policy.exploration_loop is True
-    assert policy.stop_reason() == TASK_RUN_EXPLORATION_LIMIT_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_EXPLORATION_LIMIT_TEXT in _collect_nudges(policy)
 
 
-def test_repo_wide_exploration_still_stops_a_repeated_action() -> None:
+def test_repo_wide_exploration_still_nudges_on_a_repeated_action() -> None:
     policy = TaskRunPolicy("Learn the whole project and read every file.")
     for _ in range(3):
         policy.observe([_successful_terminal("ls src")])
 
     assert policy.repeated_action is True
-    assert policy.stop_reason() == TASK_RUN_REPEAT_ACTION_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
 def test_a_real_read_clears_a_latched_exploration_stop() -> None:
@@ -307,7 +323,8 @@ def test_repeated_identical_search_is_guarded() -> None:
         policy.observe([search])
 
     assert policy.repeated_action is True
-    assert policy.stop_reason() == TASK_RUN_REPEAT_ACTION_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_REPEAT_ACTION_TEXT in _collect_nudges(policy)
 
 
 def test_an_edit_resets_the_action_repeat_counter() -> None:
@@ -331,7 +348,7 @@ def test_an_edit_resets_the_action_repeat_counter() -> None:
     assert policy.stop_reason() is None
 
 
-def test_recall_budget_stops_a_recall_loop() -> None:
+def test_recall_budget_nudges_on_a_recall_loop() -> None:
     policy = TaskRunPolicy(CHAT)
     for index in range(12):
         policy.observe(
@@ -346,44 +363,41 @@ def test_recall_budget_stops_a_recall_loop() -> None:
 
     assert policy.recall_calls == 12
     assert policy.recall_loop is True
-    assert policy.stop_reason() == TASK_RUN_RECALL_LIMIT_TEXT
+    assert policy.stop_reason() is None
+    assert TASK_RUN_RECALL_LIMIT_TEXT in _collect_nudges(policy)
 
 
-def test_turn_and_tool_caps_are_independent() -> None:
+def test_turn_and_tool_counts_never_self_stop() -> None:
     turns = TaskRunPolicy(REPAIR, max_turns=2, max_tool_calls=20)
     assert turns.stop_reason(turns=1, tool_calls=0) is None
-    assert turns.stop_reason(turns=2, tool_calls=0) == TASK_RUN_TURN_LIMIT_TEXT
+    assert turns.stop_reason(turns=2, tool_calls=0) is None
+    assert turns.stop_reason(turns=100000, tool_calls=100000) is None
 
     tools = TaskRunPolicy(REPAIR, max_turns=20, max_tool_calls=2)
     assert tools.stop_reason(turns=0, tool_calls=1) is None
-    assert tools.stop_reason(turns=0, tool_calls=2) == TASK_RUN_TOOL_LIMIT_TEXT
+    assert tools.stop_reason(turns=0, tool_calls=2) is None
 
 
-def test_wrap_up_nudge_is_one_shot_near_the_turn_limit() -> None:
+def test_no_wrap_up_nudge_without_a_cap() -> None:
     policy = TaskRunPolicy(CHAT, max_turns=10, max_tool_calls=100, wrap_up_turns=2)
     read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
 
-    for _ in range(7):
+    for _ in range(12):  # well past the old cap
         policy.observe([read])
     assert policy.near_limit is False
-    assert policy.take_nudge() is None
-
-    policy.observe([read])  # 8 of 10 turns used: two remain.
-    assert policy.near_limit is True
-    assert policy.take_nudge() == TASK_RUN_WRAP_UP_NUDGE
-    assert policy.take_nudge() is None
+    assert TASK_RUN_WRAP_UP_NUDGE not in _collect_nudges(policy)
 
 
-def test_repair_force_edit_precedes_wrap_up_near_the_limit() -> None:
+def test_repair_force_edit_still_fires_without_a_wrap_up() -> None:
     policy = TaskRunPolicy(REPAIR, max_turns=5, force_edit_turns=1)
     read = {"tool": "read_file", "args": {"path": "app.py"}, "outcome": "completed"}
 
     policy.observe([read])
-    assert policy.near_limit is True
+    assert policy.near_limit is False
     nudge = policy.take_nudge()
     assert nudge is not None and nudge.startswith(TASK_RUN_FORCE_EDIT_NUDGE)
-    assert policy.take_nudge() == TASK_RUN_WRAP_UP_NUDGE
-    assert policy.take_nudge() is None
+    # No wrap-up nudge follows, because there is no cap to approach.
+    assert TASK_RUN_WRAP_UP_NUDGE not in _collect_nudges(policy)
 
 
 def test_final_answer_is_granted_once_at_the_turn_cap() -> None:
@@ -641,30 +655,34 @@ def test_environment_limits_are_configurable(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_stops_at_the_task_run_turn_limit(monkeypatch) -> None:
+async def test_agent_does_not_self_stop_on_turn_count(monkeypatch) -> None:
     from machina.core import agent as agent_module
     from machina.core import react_loop as loop_module
-    from machina.core.models import LLMResponse, Session
+    from machina.core.models import AgentResponse, LLMResponse, Session
 
+    # Even with a tiny configured cap, the run must not self-terminate; it ends
+    # only when the model itself writes a final answer.
     monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "1")
     session = Session(id=uuid4(), agent_id="harness")
     messages = [{"role": "user", "content": REPAIR}]
+    calls = {"n": 0}
 
     async def gate(msgs, **kwargs):
         return SimpleNamespace(messages=msgs, failure=None)
 
     async def model(**kwargs):
-        return LLMResponse(
-            model="test",
-            content="",
-            tool_calls=[
-                {
-                    "id": "call-1",
-                    "function": {"name": "read_file", "arguments": "{}"},
-                }
-            ],
-        )
+        calls["n"] += 1
+        if calls["n"] < 4:
+            return LLMResponse(
+                model="test",
+                content="",
+                tool_calls=[
+                    {"id": f"call-{calls['n']}", "function": {"name": "read_file", "arguments": "{}"}}
+                ],
+            )
+        return LLMResponse(model="test", content="Final answer.", tool_calls=[])
 
+    finished = AgentResponse(content="done")
     monkeypatch.setattr(loop_module, "evaluate_request", gate)
     agent = SimpleNamespace(
         agent_id="harness",
@@ -673,174 +691,53 @@ async def test_agent_stops_at_the_task_run_turn_limit(monkeypatch) -> None:
         _flush_pending_chunks=AsyncMock(),
         _append_assistant_content=AsyncMock(),
         _condense_history=lambda _: None,
-        _tool_defs=lambda: [],
+        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
         _call_llm_with_retry=model,
         _execute_tool_calls=AsyncMock(),
-        _finish_turn_completion=AsyncMock(),
+        _finish_turn_completion=AsyncMock(return_value=finished),
         _schedule_memory_consolidation=lambda *args: None,
     )
 
     response = await agent_module.ReActAgent.run.__wrapped__(agent, session.id, REPAIR, False)
 
-    assert response.outcome == "failed"
-    assert "turn limit" in response.content.lower()
-    agent._finish_turn_completion.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_agent_gets_one_tool_free_report_at_the_turn_limit(monkeypatch) -> None:
-    from machina.core import agent as agent_module
-    from machina.core import react_loop as loop_module
-    from machina.core.models import AgentResponse, LLMResponse, Session
-
-    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "1")
-    session = Session(id=uuid4(), agent_id="harness")
-    messages = [{"role": "user", "content": "Find the current prices and sources."}]
-    requests: list[dict] = []
-
-    async def gate(msgs, **kwargs):
-        requests.append({"messages": msgs, **kwargs})
-        return SimpleNamespace(messages=msgs, failure=None)
-
-    async def model(**kwargs):
-        if len(requests) == 1:
-            return LLMResponse(
-                model="test",
-                content="",
-                tool_calls=[
-                    {
-                        "id": "call-1",
-                        "function": {"name": "read_file", "arguments": "{}"},
-                    }
-                ],
-            )
-        return LLMResponse(model="test", content="Verified report with sources.", tool_calls=[])
-
-    finished = AgentResponse(content="done")
-    monkeypatch.setattr(loop_module, "evaluate_request", gate)
-    agent = SimpleNamespace(
-        agent_id="harness",
-        provider=object(),
-        _prepare_context=AsyncMock(return_value=(session, messages)),
-        _flush_pending_chunks=AsyncMock(),
-        _append_assistant_content=AsyncMock(),
-        _condense_history=lambda _: None,
-        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
-        _call_llm_with_retry=model,
-        _execute_tool_calls=AsyncMock(),
-        _finish_turn_completion=AsyncMock(return_value=finished),
-        _schedule_memory_consolidation=lambda *args: None,
-    )
-
-    response = await agent_module.ReActAgent.run.__wrapped__(
-        agent, session.id, messages[0]["content"], False
-    )
-
+    # It ran well past the old 1-turn cap and finished on the model's own answer.
+    assert calls["n"] == 4
     assert response is finished
-    assert len(requests) == 2
-    # The checkpoint step is tool-free and carries the final-answer directive.
-    assert requests[1]["tool_defs"] == []
-    assert TASK_RUN_FINAL_ANSWER_DIRECTIVE in requests[1]["messages"][0]["content"]
     call = agent._finish_turn_completion.await_args
     assert call.kwargs["outcome"] == "completed"
-    assert "Verified report with sources." in call.args[2]
-    assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
 
 
 @pytest.mark.asyncio
-async def test_tool_syntax_at_the_limit_is_recovered_as_prose(monkeypatch) -> None:
+async def test_agent_does_not_self_stop_on_a_repeated_action_loop(monkeypatch) -> None:
     from machina.core import agent as agent_module
     from machina.core import react_loop as loop_module
     from machina.core.models import AgentResponse, LLMResponse, Session
-
-    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "1")
-    session = Session(id=uuid4(), agent_id="harness")
-    messages = [{"role": "user", "content": "Find the current prices and sources."}]
-
-    async def gate(msgs, **kwargs):
-        return SimpleNamespace(messages=msgs, failure=None)
-
-    async def model(**kwargs):
-        return LLMResponse(
-            model="test",
-            content=(
-                '<|DSML| calls><|DSML| invoke name="terminal">'
-                "<|DSML| parameter>ls<|DSML| parameter></|DSML| invoke>"
-            ),
-            tool_calls=[],
-        )
-
-    async def first_model(**kwargs):
-        if not getattr(first_model, "called", False):
-            first_model.called = True
-            return LLMResponse(
-                model="test",
-                content="",
-                tool_calls=[
-                    {
-                        "id": "call-1",
-                        "function": {"name": "read_file", "arguments": "{}"},
-                    }
-                ],
-            )
-        return await model(**kwargs)
-
-    finished = AgentResponse(content="done")
-    monkeypatch.setattr(loop_module, "evaluate_request", gate)
-    agent = SimpleNamespace(
-        agent_id="harness",
-        provider=object(),
-        _prepare_context=AsyncMock(return_value=(session, messages)),
-        _flush_pending_chunks=AsyncMock(),
-        _append_assistant_content=AsyncMock(),
-        _condense_history=lambda _: None,
-        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
-        _call_llm_with_retry=first_model,
-        _execute_tool_calls=AsyncMock(),
-        _recover_empty_final=AsyncMock(return_value=("Plain checkpoint report", 12)),
-        _finish_turn_completion=AsyncMock(return_value=finished),
-        _schedule_memory_consolidation=lambda *args: None,
-    )
-
-    response = await agent_module.ReActAgent.run.__wrapped__(
-        agent, session.id, messages[0]["content"], False
-    )
-
-    assert response is finished
-    agent._recover_empty_final.assert_awaited_once()
-    call = agent._finish_turn_completion.await_args
-    assert "Plain checkpoint report" in call.args[2]
-    assert "<|DSML|" not in call.args[2]
-    assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
-
-
-@pytest.mark.asyncio
-async def test_agent_stops_a_repeated_successful_terminal_loop(monkeypatch) -> None:
-    from machina.core import agent as agent_module
-    from machina.core import react_loop as loop_module
-    from machina.core.models import LLMResponse, Session
 
     session = Session(id=uuid4(), agent_id="harness")
     messages = [{"role": "user", "content": CHAT}]
     command = "python -c \"import os; print(os.listdir('C:/work/src'))\""
+    calls = {"n": 0}
 
     async def gate(msgs, **kwargs):
         return SimpleNamespace(messages=msgs, failure=None)
 
     async def model(**kwargs):
-        return LLMResponse(
-            model="test",
-            content="",
-            tool_calls=[
-                {
-                    "id": "call-1",
-                    "function": {
-                        "name": "terminal",
-                        "arguments": json.dumps({"command": command}),
-                    },
-                }
-            ],
-        )
+        calls["n"] += 1
+        if calls["n"] < 6:  # well past max_action_repeats (3)
+            return LLMResponse(
+                model="test",
+                content="",
+                tool_calls=[
+                    {
+                        "id": f"call-{calls['n']}",
+                        "function": {
+                            "name": "terminal",
+                            "arguments": json.dumps({"command": command}),
+                        },
+                    }
+                ],
+            )
+        return LLMResponse(model="test", content="Done exploring.", tool_calls=[])
 
     async def execute(response, msgs, made, *args, **kwargs):
         made.append(
@@ -853,6 +750,7 @@ async def test_agent_stops_a_repeated_successful_terminal_loop(monkeypatch) -> N
             }
         )
 
+    finished = AgentResponse(content="done")
     monkeypatch.setattr(loop_module, "evaluate_request", gate)
     agent = SimpleNamespace(
         agent_id="harness",
@@ -864,15 +762,17 @@ async def test_agent_stops_a_repeated_successful_terminal_loop(monkeypatch) -> N
         _tool_defs=lambda: [],
         _call_llm_with_retry=model,
         _execute_tool_calls=execute,
-        _finish_turn_completion=AsyncMock(),
+        _append_task_run_nudge=AsyncMock(),
+        _finish_turn_completion=AsyncMock(return_value=finished),
         _schedule_memory_consolidation=lambda *args: None,
     )
 
     response = await agent_module.ReActAgent.run.__wrapped__(agent, session.id, CHAT, False)
 
-    assert response.outcome == "failed"
-    assert "repeated identical tool action" in response.content.lower()
-    agent._finish_turn_completion.assert_not_awaited()
+    # The repeated action no longer stops the turn; it runs until the model
+    # chooses to finish.
+    assert calls["n"] == 6
+    assert response is finished
 
 
 # ── Explicit whole-repository exploration policy ────────────────────────────
@@ -1082,3 +982,81 @@ async def test_exploration_turn_advertises_delegate_and_injects_the_directive(mo
     assert "delegate_status" in surfaces[0]
     assert EXPLORATION_DELEGATION_DIRECTIVE in system_prompts[0]
     assert system_prompts[0].count(EXPLORATION_DELEGATION_DIRECTIVE) == 1
+
+
+def test_turn_checkpoint_is_a_nudge_not_a_hard_stop():
+    """The checkpoint reflects, it never kills: no stop ever, one-time nudge."""
+    p = TaskRunPolicy("fix the failing test")
+    assert p.checkpoint_turns == 60
+    # No hard stop at the checkpoint or anywhere else.
+    assert p.stop_reason(turns=60) is None
+    # One-time reflection nudge at/after the checkpoint.
+    p.turns = 60
+    assert p.take_nudge() == TASK_RUN_CHECKPOINT_NUDGE
+    assert p.take_nudge() != TASK_RUN_CHECKPOINT_NUDGE
+    # There is no ceiling: an arbitrarily long turn still never self-stops.
+    assert p.stop_reason(turns=1_000_000, tool_calls=1_000_000) is None
+
+
+def test_churn_on_one_file_nudges_once_and_resets_on_a_passing_verification() -> None:
+    policy = TaskRunPolicy(REPAIR)
+    write = {
+        "tool": "write_file",
+        "args": {"path": "src/app.py", "content": "attempt"},
+        "outcome": "completed",
+    }
+    for _ in range(4):
+        policy.observe([write])
+
+    assert policy.churn is True
+    assert policy.stop_reason() is None
+    assert TASK_RUN_CHURN_TEXT in _collect_nudges(policy)
+
+    # A newly passing verification clears the churn signal and per-path count.
+    policy.observe(
+        [
+            {
+                "tool": "terminal",
+                "args": {"command": "pytest -q tests/test_app.py::test_app"},
+                "outcome": "completed",
+                "returncode": 0,
+                "result_preview": "1 passed",
+            }
+        ]
+    )
+    assert policy.churn is False
+
+
+def test_churn_is_detected_on_non_repair_turns_too() -> None:
+    """Regression: rewriting one source file repeatedly spirals on ANY turn,
+    not only repair. A general coding task must still get the churn nudge."""
+    policy = TaskRunPolicy("write a python script to extract the weight matrix")
+    assert policy.active is False  # not a repair task
+    write = {
+        "tool": "write_file",
+        "args": {"path": "steal.py", "content": "attempt"},
+        "outcome": "completed",
+    }
+    for _ in range(4):
+        policy.observe([write])
+
+    assert policy.churn is True
+    assert policy.stop_reason() is None
+    assert TASK_RUN_CHURN_TEXT in _collect_nudges(policy)
+
+
+def test_varied_edits_to_different_files_are_not_churn() -> None:
+    policy = TaskRunPolicy(REPAIR)
+    for index in range(5):
+        policy.observe(
+            [
+                {
+                    "tool": "write_file",
+                    "args": {"path": f"src/mod_{index}.py", "content": "work"},
+                    "outcome": "completed",
+                }
+            ]
+        )
+
+    assert policy.churn is False
+    assert TASK_RUN_CHURN_TEXT not in _collect_nudges(policy)

@@ -190,6 +190,28 @@ class ResidentDaemon:
                         level="warning",
                         error=type(error).__name__,
                     )
+        # Autonomous self-improvement: mine recent RSI outcomes for recurring
+        # failures and file proposals. Additive and deterministic (no model
+        # call); nothing applies until the operator accepts in Activity > RSI.
+        try:
+            from machina.core.config import config
+            from machina.memory.proposals import proposal_store
+
+            proposed = await proposal_store.propose_autonomous(
+                str(config.get("agent_id") or "harness")
+            )
+            if proposed:
+                log_event(
+                    "resident.rsi.proposed",
+                    level="debug",
+                    count=len(proposed),
+                )
+        except Exception as error:  # proposing is additive; never block a cycle
+            log_event(
+                "resident.rsi.propose_failed",
+                level="warning",
+                error=type(error).__name__,
+            )
         if await project_handoffs.dispatch_due(self.gateway, session.id):
             await self._record_tick()
             return

@@ -434,6 +434,42 @@ async def evaluate_trial(conn, agent_id: str) -> None:
     )
 
 
+def strategy_contrast(domain_metrics: dict) -> dict | None:
+    """Contrast observed strategies in one domain from past executions.
+
+    Harness²'s useful idea is a contrastive signal: compare how different
+    harness choices actually behaved, rather than guessing. We get that for
+    free — ``rsi_episodes`` already records the strategy and reward of real
+    past turns, so the contrast is a read over history, not fresh token spend.
+
+    Returns ``{"best", "best_weight", "worst", "worst_weight", "spread"}`` when
+    at least two strategies have been tried and they differ enough to matter,
+    else ``None``.
+    """
+    weights = domain_metrics.get("strategies", {}) if isinstance(domain_metrics, dict) else {}
+    observed = {
+        name: float(value)
+        for name, value in weights.items()
+        if isinstance(value, (int, float))
+    }
+    if len(observed) < 2:
+        return None
+    best = max(observed, key=lambda name: (observed[name], name))
+    worst = min(observed, key=lambda name: (observed[name], name))
+    spread = observed[best] - observed[worst]
+    # A weight is a shrink-clamped mean reward; a 0.05 spread is a real,
+    # repeatedly-observed behavioral difference, not noise from one episode.
+    if spread < 0.05:
+        return None
+    return {
+        "best": best,
+        "best_weight": round(observed[best], 3),
+        "worst": worst,
+        "worst_weight": round(observed[worst], 3),
+        "spread": round(spread, 3),
+    }
+
+
 async def status(database, agent_id: str) -> dict:
     row = await database.fetchrow("SELECT * FROM rsi_profiles WHERE agent_id = $1", agent_id)
     if row is None:

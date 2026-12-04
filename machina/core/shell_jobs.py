@@ -18,6 +18,13 @@ from uuid import UUID, uuid4
 from machina.core import child_process
 
 MAX_TAIL = 64_000
+# A foreground job started without an explicit timeout must still be bounded:
+# ``wait_foreground`` blocks on the job's completion, and the deadline guard is
+# only armed when a timeout is present. Without a ceiling, a foreground command
+# that never exits on its own (e.g. a buggy agent-written script) would hang the
+# turn until the transport/container timeout. 300s matches the terminal tool's
+# own maximum per-command timeout.
+DEFAULT_FOREGROUND_TIMEOUT = 300
 
 
 @dataclass
@@ -146,6 +153,12 @@ class ShellJobs:
         timeout: int | None = None,
     ) -> ShellJob:
         from machina.core.background_tasks import CompletedOnCancellation, await_joined
+
+        # A foreground job must always be bounded so ``wait_foreground`` cannot
+        # block the turn forever (the deadline guard only arms when a timeout is
+        # set). Background jobs stay unbounded by design.
+        if foreground and not timeout:
+            timeout = DEFAULT_FOREGROUND_TIMEOUT
 
         if (
             self.starting + sum(job.status in {"running", "stopping"} for job in self.jobs.values())

@@ -57,6 +57,7 @@ __all__ = [
     "ensure_skill_metadata",
     "ensure_skill_metadata_sync",
     "generate_skill_metadata",
+    "reconcile_unmetadata_skills",
 ]
 
 #: Injected model seam: one prompt in, one raw completion out.
@@ -101,6 +102,9 @@ def build_metadata_prompt(skill_content: str, *, skill_name: str) -> str:
         f"Allowed section stages: {stages}.\n"
         "Rules: skill_id must equal the skill name exactly; every section heading "
         "must be copied verbatim from the body; list every claimed section in order. "
+        "aliases are the deterministic routing backstop: include the words and short "
+        "phrases a user would actually type to want this skill (synonyms, the domain, "
+        "the artifact, the intent), so it routes even without any model help. "
         f"Use at most {MAX_LIST_ITEMS} items per list and {MAX_SECTIONS} sections, and "
         f"keep every string under {MAX_STRING_LENGTH} characters. Do not invent steps.\n"
         f"Skill name: {skill_name}\n"
@@ -189,6 +193,16 @@ async def generate_skill_metadata(
     if metadata is None:
         _fail("metadata generation failed schema-v2 validation")
         return None
+    # Reliability gate: a generated section that does not bind to exactly one
+    # real body heading is confidently-wrong disclosure metadata, which is
+    # worse than none (it would surface the wrong slice at the wrong stage).
+    # Drop unbound sections — keep the skill's verified families/capabilities
+    # and any sections that *did* bind — so a skill is correctly sectioned,
+    # partially sectioned, or honestly section-less, but never misleading.
+    metadata = _drop_unbound_sections(
+        metadata,
+        warn=lambda msg: logger.info("skill %s: %s", skill_name, msg),
+    )
     try:
         for value in _metadata_text(metadata):
             SkillParser._scan_injection(value)
@@ -196,6 +210,39 @@ async def generate_skill_metadata(
         _fail(f"generated metadata failed the injection scan ({exc})")
         return None
     return metadata
+
+
+def _drop_unbound_sections(
+    metadata: SkillMetadata,
+    *,
+    warn: Callable[[str], None],
+) -> SkillMetadata:
+    """Keep only sections whose heading bound to exactly one body heading.
+
+    ``bind_section_anchors`` (run during parse) leaves an ``anchor`` on a
+    section that matched a unique real heading. A section with no anchor is
+    unverifiable disclosure metadata and is removed. Dependency edges that
+    point at a dropped section are pruned so the kept graph stays valid.
+    """
+    from dataclasses import replace
+
+    bound = tuple(section for section in metadata.sections if section.anchor is not None)
+    if len(bound) == len(metadata.sections):
+        return metadata
+    dropped = len(metadata.sections) - len(bound)
+    kept_ids = {section.id for section in bound}
+    bound = tuple(
+        replace(
+            section,
+            requires_sections=tuple(t for t in section.requires_sections if t in kept_ids),
+        )
+        for section in bound
+    )
+    warn(
+        f"dropped {dropped} generated section(s) that did not bind to a unique "
+        "body heading; kept the verified ones"
+    )
+    return replace(metadata, sections=bound)
 
 
 async def ensure_skill_metadata(
@@ -266,6 +313,60 @@ def ensure_skill_metadata_sync(
         RuntimeError("cannot generate skill metadata from inside a running event loop"),
     )
     return False
+
+
+async def reconcile_unmetadata_skills(
+    *,
+    agent_seam: MetadataSeam,
+    registry: SkillRegistry | None = None,
+    limit: int = 32,
+) -> dict[str, Any]:
+    """Enrich every installed skill that still lacks schema-v2 metadata.
+
+    This is the "metadata maker works with every skill" pass: it does not care
+    how a skill arrived (our installer, ``npx skills``, a Claude Code
+    ``/plugin``, an ``od mcp`` drop, or a hand-dropped SKILL.md). It loads the
+    registry, finds skills whose ``skill_metadata`` is ``None``, and generates
+    + persists metadata for each, exactly once, through the same validated,
+    fail-open path as install.
+
+    Bounded by ``limit`` per call so one reconcile cannot fan out into an
+    unbounded batch of model calls. Returns a summary
+    (``{"checked", "enriched", "failed", "skills": [...]}``); every per-skill
+    failure is recorded but never raises, so one bad skill cannot block the
+    rest or the caller. Safe to call repeatedly: already-metadata'd skills are
+    skipped with no model call.
+    """
+    target = registry if registry is not None else skill_registry
+    # Loading is IO/CPU heavy; keep it off the event loop.
+    await asyncio.to_thread(target.load_all)
+    pending = [
+        skill for skill in target.list_skills() if getattr(skill, "skill_metadata", None) is None
+    ][:limit]
+    enriched = 0
+    failed = 0
+    results: list[dict[str, Any]] = []
+    for skill in pending:
+        try:
+            ok = await ensure_skill_metadata(skill, agent_seam=agent_seam, registry=target)
+        except Exception as exc:  # one bad skill never blocks the batch
+            record_failure("skills.enrich.reconcile", exc)
+            ok = False
+        if ok:
+            enriched += 1
+        else:
+            failed += 1
+        results.append({"skill": skill.name, "enriched": ok})
+    if enriched:
+        # Persisted front matter changed on disk; drop the parsed cache so the
+        # next load_all re-reads the now-usable skills.
+        target._invalidate()
+    return {
+        "checked": len(pending),
+        "enriched": enriched,
+        "failed": failed,
+        "skills": results,
+    }
 
 
 def default_agent_seam(*, provider: str | None = None, model: str | None = None) -> MetadataSeam:

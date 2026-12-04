@@ -346,6 +346,7 @@ class MetaRoute:
             None,
         )
         route_text = f"{self.task_class} -> {label} ({self.confidence:.2f})"
+        multi_external = [s for s in self.steps if s.mode == "external" and s.primary != "machina"]
         if len(self.steps) > 1:
             route_text = "; ".join(
                 f"{step.family or step.task_class} -> {step.primary} ({step.confidence:.2f})"
@@ -353,10 +354,21 @@ class MetaRoute:
             )
         elif alternate is not None and primary.score - alternate.score < 0.08:
             route_text += f"; alternate {alternate.label} ({alternate.score:.2f})"
+        # When the goal splits into two or more external harness steps, the
+        # team runner fans them out in parallel; otherwise a single delegate.
+        if len(multi_external) > 1:
+            action = (
+                "This goal splits across harnesses; to run them in parallel call "
+                'harness_team(goal="<the whole goal>"). '
+            )
+        else:
+            action = (
+                "For a bounded second implementation or review, call "
+                f'harness_delegate(platform="{self.primary}", task="<task>"). '
+            )
         return (
             "Meta-harness route (local, advisory): "
-            f"{route_text}. For a bounded second implementation or review, "
-            f'call harness_delegate(platform="{self.primary}", task="<task>"). '
+            f"{route_text}. {action}"
             "Approval and tool permissions still apply."
         )
 

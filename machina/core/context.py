@@ -194,8 +194,26 @@ def _search_text_for(payload: dict[str, Any]) -> str | None:
     args = payload.get("args")
     if isinstance(args, dict):
         parts.extend(str(v) for v in args.values() if v is not None)
-    text = " ".join(parts).strip()
+    text = _pg_safe_text(" ".join(parts)).strip()
     return text[:20000] or None
+
+
+# Postgres text/tsvector columns reject the NUL byte (U+0000) outright and
+# choke FTS on other C0 control characters. Tool output can contain raw bytes
+# (binary/ffmpeg logs, hex dumps), so sanitize any text bound for a text column
+# or the whole turn fails with CharacterNotInRepertoireError on every flush.
+_PG_ILLEGAL = {cp: None for cp in range(0x00, 0x20) if cp not in (0x09, 0x0A, 0x0D)}
+
+
+def _pg_safe_text(value: str) -> str:
+    """Strip characters Postgres text/tsvector columns cannot store."""
+    if not value:
+        return value
+    # Fast path: only rewrite when an illegal control char is actually present
+    # (NUL or a C0 control other than tab/newline/CR).
+    if not any(ord(ch) < 0x20 and ch not in "\t\n\r" for ch in value):
+        return value
+    return value.translate(_PG_ILLEGAL)
 
 
 def _archive_created_at(row: asyncpg.Record) -> datetime | None:

@@ -340,6 +340,14 @@ export class App implements FeatureHost {
 				void this.status.openHarnessJob(id.slice("harness-job:".length));
 				return true;
 			}
+			if (id.startsWith("rsi:")) {
+				void this.status.decideProposal(id.slice("rsi:".length));
+				return true;
+			}
+			if (id.startsWith("rsi-version:")) {
+				void this.status.rollbackRevision(Number(id.slice("rsi-version:".length)));
+				return true;
+			}
 			const sessionId = id.startsWith("agent:")
 				? id.slice("agent:".length)
 				: id.startsWith("session:")
@@ -590,6 +598,7 @@ export class App implements FeatureHost {
 			exit: () => this.exit(),
 			clear: () => this.clear(),
 			openStatus: () => this.openStatus(),
+			openRsi: (section: "rsi" | "versions" = "rsi") => this.status.openRsi(section),
 			openScreen: (screen) => this.openScreen(screen),
 			closeScreen: () => this.closeScreen(),
 			selectNav: (view) => this.selectNav(view),

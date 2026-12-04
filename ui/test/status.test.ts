@@ -99,13 +99,14 @@ test("number keys jump between filters", () => {
 	const filtered = page.render(96).map(stripTerminalSequences).join("\n");
 	assert.match(filtered, /Tools\s+│/);
 	assert.doesNotMatch(filtered, /Shells\s+│/);
-	assert.equal(page.handleInput("9"), false);
+	assert.equal(page.handleInput("9"), true); // 9 = Versions (last filter)
+	assert.equal(page.handleInput("0"), false); // no 10th filter
 });
 
 test("expanded logs page with PgUp/PgDn instead of clipping", () => {
 	const long = Array.from({ length: 30 }, (_, index) => `log line ${index + 1}`);
 	const page = new StatusPage(
-		{ terminal: { columns: 96, rows: 24 }, requestRender() {} } as unknown as TUI,
+		{ terminal: { columns: 96, rows: 25 }, requestRender() {} } as unknown as TUI,
 		() => ({ ...snapshot, agents: [{ id: "agent:main", label: "Main", state: "running", logs: long }] }),
 	);
 	page.render(96);
@@ -201,7 +202,7 @@ test("a short viewport keeps the page inside its row budget", () => {
 test("selectDefault resets the retained-output window with the selection", () => {
 	const long = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
 	const page = new StatusPage(
-		{ terminal: { columns: 96, rows: 24 }, requestRender() {} } as unknown as TUI,
+		{ terminal: { columns: 96, rows: 25 }, requestRender() {} } as unknown as TUI,
 		() => ({ ...snapshot, agents: [{ id: "agent:main", label: "Main", state: "running", logs: long }] }),
 	);
 	const text = () => page.render(96).map(stripTerminalSequences).join("\n");

@@ -336,6 +336,16 @@ flowchart TD
 - RSI records a bounded episode from actual tool outcomes, terminal status, tokens, iterations, and skills. It adjusts strategy and capability weights in a small range and keeps revisions; it does not rewrite model weights, executable code, permissions, or raw turn text. Human feedback can replace the automatic proxy.
 - `rsi_enabled`, `memory_enabled`, and `personality_growth_enabled` must all be on for RSI. Revisions are reversible and capped.
 
+### Human-gated improvement proposals
+
+The agent can propose changes to its own skills, growth notes, strategy, or the harness source. Proposals are human-gated: nothing applies until the operator accepts one in the **Activity → RSI** panel (or `/rsi`).
+
+- The model-facing `propose_improvement` tool and the autonomous resident heartbeat both write candidates into `rsi_proposals`. The heartbeat proposer is deterministic (no model call) and idempotent: it mines recurring tool failures and, using a Harness²-style contrastive signal read from past executions (not fresh runs), the per-domain strategy that measurably outperformed another. It files bounded `strategy` proposals with the observed evidence attached, skipping any idea already pending, scheduled, or filed in the last seven days.
+- Accept schedules a proposal; the next launch drains the schedule, spawning one apply subagent per proposal through the orchestrator so every actual edit still passes the permission broker. Decline discards it. The **Versions** panel rolls back to any retained `rsi_revision`.
+- `skill`, `note`, and `strategy` proposals commit as ordinary reversible revisions. A `harness` proposal is guarded: `harness_guard.py` snapshots every `machina/*.py` file byte-exact before the apply, runs a self-check in a fresh subprocess that imports the critical modules and rebuilds the tool registry, and reverts the snapshot (restoring modified files and deleting added ones) if the check fails. This keeps a self-edit from leaving the harness unable to start a turn or show the panel; it is a startup smoke test, not a full sandbox.
+
+See [`proposals.py`](../machina/memory/proposals.py), [`harness_guard.py`](../machina/memory/harness_guard.py), and the `rsi_proposals` schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
+
 See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
 ## 8. Workbench: editor, LSP, Problems, and status

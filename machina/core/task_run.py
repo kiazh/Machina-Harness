@@ -44,12 +44,22 @@ def repair_network_blocked() -> bool:
     return _REPAIR_NETWORK_BLOCKED.get()
 
 
-DEFAULT_MAX_TURNS = 60
-DEFAULT_MAX_TOOL_CALLS = 150
+DEFAULT_MAX_TURNS = 500
+DEFAULT_MAX_TOOL_CALLS = 1200
+# 60 turns is no longer a guillotine. It is a *reflection checkpoint*: the
+# agent gets one nudge to check whether it is making real progress or spinning
+# on the same actions, then keeps working. Genuine stuck-states are caught by
+# the loop detectors (repeated_failure/repeated_action/recall_loop/
+# exploration_loop); the high MAX_TURNS above is only a last-resort ceiling so
+# a truly runaway turn still terminates.
+DEFAULT_CHECKPOINT_TURNS = 60
 DEFAULT_MAX_REPEATS = 3
 DEFAULT_MAX_ACTION_REPEATS = 3
 DEFAULT_MAX_RECALL_CALLS = 12
 DEFAULT_MAX_EXPLORATION_CALLS = 10
+# Churn threshold: how many times the same source file may be rewritten with
+# no new verification passing before the agent gets a reflection nudge.
+DEFAULT_MAX_CHURN_WRITES = 4
 # Leave enough room at the end of a bounded turn to converge and write a
 # report. The model gets one warning nudge before the hard cap and one
 # tool-free answer step at the cap.
@@ -67,6 +77,7 @@ DEFAULT_ARTIFACT_NUDGE_READS = 3
 DEFAULT_JOB_NUDGE_POLLS = 6
 MAX_TURNS_ENV = "MACHINA_TASK_RUN_MAX_TURNS"
 MAX_TOOL_CALLS_ENV = "MACHINA_TASK_RUN_MAX_TOOL_CALLS"
+CHECKPOINT_TURNS_ENV = "MACHINA_TASK_RUN_CHECKPOINT_TURNS"
 LEAN_TOOLS_ENV = "MACHINA_REPAIR_LEAN_TOOLS"
 
 # A repair turn should not spend context on web research, memory management,
@@ -116,30 +127,44 @@ TASK_RUN_TOOL_LIMIT_TEXT = (
     "to prevent a runaway loop; any completed tool effects above are preserved."
 )
 TASK_RUN_REPEAT_TEXT = (
-    "Repeated identical failed action detected. The turn stopped after the same "
-    "failure repeated; change approach before any further run."
+    "Reflection: the same action has failed several times in a row. Stop and ask "
+    "what is actually going on — diagnose the root cause before trying again, or "
+    "change approach. This is not a stop; you may continue once you have a new plan."
 )
 TASK_RUN_REPEAT_ACTION_TEXT = (
-    "Repeated identical tool action detected. The same action ran repeatedly without "
-    "a source edit or new coverage; the turn stopped to prevent a loop. Change approach "
-    "before retrying."
+    "Reflection: you have run the same tool action repeatedly without a source edit "
+    "or new coverage. Pause and ask whether it is moving you toward the goal; if not, "
+    "change approach. This is a prompt to rethink, not a stop."
 )
 TASK_RUN_RECALL_LIMIT_TEXT = (
-    "Session-recall budget reached. The turn made many past-conversation lookups "
-    "without acting on the evidence; it stopped to prevent a recall loop. Use the "
-    "evidence already returned or start a new prompt."
+    "Reflection: you have made many past-conversation lookups without acting on the "
+    "evidence. Ask what you are still missing — then act on what you already have "
+    "rather than looking again. Not a stop; continue once you act."
 )
 TASK_RUN_EXPLORATION_LIMIT_TEXT = (
-    "Directory-exploration budget reached. The turn spent too many terminal calls "
-    "listing directories without reading or changing a file; it stopped to prevent "
-    "an orientation loop. Read the specific files the task names, or ask for the "
-    "missing path, before retrying."
+    "Reflection: many directory listings without reading or changing a file. Ask "
+    "whether you are oriented yet; if so, read the specific files the task names and "
+    "start the work. Not a stop; continue with a concrete next step."
+)
+TASK_RUN_CHURN_TEXT = (
+    "Reflection: you have rewritten the same file several times without any new "
+    "verification passing. Ask what is really wrong with the current approach — the "
+    "repeated edits are not converging. Step back, diagnose the root cause, and try a "
+    "genuinely different strategy rather than another variation. This is not a stop."
 )
 TASK_RUN_WRAP_UP_NUDGE = (
     "You are close to this turn's budget. Converge now instead of opening new work: "
     "finish the current line of investigation, then write a final answer with the "
     "findings and links you actually verified, plus a short list of what you could "
     "not check. A partial but honest report is better than a failed turn."
+)
+TASK_RUN_CHECKPOINT_NUDGE = (
+    "Progress checkpoint: you have taken many steps on this task. Pause and judge "
+    "honestly — are you converging toward the goal, or repeating similar actions "
+    "without new progress? If you are looping or stuck, stop that approach and "
+    "diagnose the root cause or try a different strategy. If you are making real "
+    "progress, keep going and finish the task; there is no hard step limit while "
+    "you are advancing."
 )
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
     "This turn's task-run budget is exhausted. Do not call any tools, and do not "
@@ -339,6 +364,11 @@ def configured_max_tool_calls() -> int:
     return _bounded_env_int(MAX_TOOL_CALLS_ENV, DEFAULT_MAX_TOOL_CALLS)
 
 
+def configured_checkpoint_turns() -> int:
+    """Soft reflection checkpoint (0 disables the nudge)."""
+    return _bounded_env_int(CHECKPOINT_TURNS_ENV, DEFAULT_CHECKPOINT_TURNS)
+
+
 def lean_tools_enabled() -> bool:
     raw = os.environ.get(LEAN_TOOLS_ENV)
     if raw is None or not str(raw).strip():
@@ -496,6 +526,7 @@ class TaskRunPolicy:
         max_action_repeats: int = DEFAULT_MAX_ACTION_REPEATS,
         max_recall_calls: int = DEFAULT_MAX_RECALL_CALLS,
         max_exploration_calls: int = DEFAULT_MAX_EXPLORATION_CALLS,
+        max_churn_writes: int = DEFAULT_MAX_CHURN_WRITES,
         edit_nudge_turns: int = DEFAULT_EDIT_NUDGE_TURNS,
         force_edit_turns: int = DEFAULT_FORCE_EDIT_TURNS,
         wrap_up_turns: int = DEFAULT_WRAP_UP_TURNS,
@@ -510,6 +541,8 @@ class TaskRunPolicy:
         self.max_tool_calls = (
             configured_max_tool_calls() if max_tool_calls is None else max(0, max_tool_calls)
         )
+        # Soft reflection checkpoint (default 60): nudge once, never stop.
+        self.checkpoint_turns = configured_checkpoint_turns()
         self.max_repeats = max(1, max_repeats)
         self.max_action_repeats = max(1, max_action_repeats)
         self.max_recall_calls = max(1, max_recall_calls)
@@ -551,14 +584,31 @@ class TaskRunPolicy:
         self._force_edit_nudged = False
         self._finalize_nudged = False
         self._wrap_up_nudged = False
+        self._checkpoint_nudged = False
         self.final_answer_taken = False
+        # Churn = rewriting the same file again and again without any new
+        # verification passing. Distinct from identical-action repetition: the
+        # edits may all differ (varied patches) yet none converge. Tracked per
+        # path and reset whenever a new verification passes.
+        self.churn = False
+        self.max_churn_writes = max(1, max_churn_writes)
+        self._write_counts: dict[str, int] = {}
+        self._churn_nudged = False
+        self._repeated_failure_nudged = False
+        self._repeated_action_nudged = False
+        self._recall_loop_nudged = False
+        self._exploration_loop_nudged = False
 
     @property
     def near_limit(self) -> bool:
-        """Whether the turn is close enough to its budget to start converging."""
-        turn_margin = 0 < self.max_turns - self.turns <= self.wrap_up_turns
-        tool_margin = 0 < self.max_tool_calls - self.tool_calls <= self.wrap_up_tool_calls
-        return turn_margin or tool_margin
+        """Always ``False``: there is no turn/tool cap to approach.
+
+        The task run has no hard budget, so there is no "near the limit" state
+        and no wrap-up nudge. Convergence is the model's judgment, prompted by
+        the reflection checkpoint and the unproductive-pattern nudges, never
+        forced by a countdown.
+        """
+        return False
 
     def begin_final_answer(self, *, turns: int, tool_calls: int) -> bool:
         """Admit one tool-free final answer step at the hard budget edge.
@@ -678,6 +728,28 @@ class TaskRunPolicy:
                 if count >= self.max_action_repeats:
                     self.repeated_action = True
 
+            # Churn = rewriting the same source file repeatedly without a new
+            # verification passing. This is wasteful on ANY turn, not just
+            # repair, so track it before the repair-only block below. The
+            # per-path count resets when a verification newly passes (handled
+            # where self.verified flips true).
+            if (
+                entry.get("tool") in {"write_file", "edit_file"}
+                and not _failed(entry)
+                and _is_source_edit(entry)
+            ):
+                path = _write_path(entry)
+                if path:
+                    churn_count = self._write_counts.get(path, 0) + 1
+                    self._write_counts[path] = churn_count
+                    if churn_count >= self.max_churn_writes:
+                        self.churn = True
+            # A passing verification on any turn clears the churn signal: the
+            # edits converged, so later rewrites start a fresh count.
+            if _is_verification(entry) and has_verification_evidence([entry]):
+                self.churn = False
+                self._write_counts.clear()
+
             if not self.active:
                 continue
             if _is_edit(entry) and not _failed(entry):
@@ -725,33 +797,52 @@ class TaskRunPolicy:
         turns: int | None = None,
         tool_calls: int | None = None,
     ) -> str | None:
-        """Return a terminal reason, or ``None`` when the run may continue."""
-        current_turns = self.turns if turns is None else max(0, turns)
-        current_tools = self.tool_calls if tool_calls is None else max(0, tool_calls)
-        if self.active and self.repeated_failure:
-            return TASK_RUN_REPEAT_TEXT
-        if self.exploration_loop:
-            return TASK_RUN_EXPLORATION_LIMIT_TEXT
-        if self.recall_loop:
-            return TASK_RUN_RECALL_LIMIT_TEXT
-        if self.repeated_action:
-            return TASK_RUN_REPEAT_ACTION_TEXT
-        # The turn/tool caps bound every turn, not just repair work; the
-        # repair-specific repeat/edit nudges above stay repair-only.
-        if self.max_turns > 0 and current_turns >= self.max_turns:
-            return TASK_RUN_TURN_LIMIT_TEXT
-        if self.max_tool_calls > 0 and current_tools >= self.max_tool_calls:
-            return TASK_RUN_TOOL_LIMIT_TEXT
+        """Always ``None``: the task run never self-terminates.
+
+        By design there is no turn/tool cap and no loop *stop*. Progress runs
+        free. Unproductive patterns (repeated failures/actions, recall or
+        exploration loops, churn) are surfaced as reflection nudges through
+        :meth:`take_nudge` that ask the agent what is going on and prompt a
+        change of approach — they never cut the turn off. The only hard bound
+        left is the transport-level turn timeout and the user's own interrupt.
+        """
         return None
 
     def take_nudge(self) -> str | None:
         """Return one bounded process nudge, if a loop is becoming wasteful."""
+        # One-time reflection checkpoint: at the soft turn threshold, prompt the
+        # agent to judge progress-vs-looping. Not a stop — work continues.
+        if (
+            not self._checkpoint_nudged
+            and self.checkpoint_turns > 0
+            and self.turns >= self.checkpoint_turns
+        ):
+            self._checkpoint_nudged = True
+            return TASK_RUN_CHECKPOINT_NUDGE
         if (
             not self._artifact_nudged
             and max(self._artifact_counts.values(), default=0) >= DEFAULT_ARTIFACT_NUDGE_READS
         ):
             self._artifact_nudged = True
             return TASK_RUN_ARTIFACT_NUDGE
+        # Reflection nudges for unproductive patterns. None of these stop the
+        # turn; each fires once and asks the agent what is going on so it can
+        # change approach while it keeps working.
+        if not self._churn_nudged and self.churn:
+            self._churn_nudged = True
+            return TASK_RUN_CHURN_TEXT
+        if not self._repeated_failure_nudged and self.repeated_failure:
+            self._repeated_failure_nudged = True
+            return TASK_RUN_REPEAT_TEXT
+        if not self._repeated_action_nudged and self.repeated_action:
+            self._repeated_action_nudged = True
+            return TASK_RUN_REPEAT_ACTION_TEXT
+        if not self._recall_loop_nudged and self.recall_loop:
+            self._recall_loop_nudged = True
+            return TASK_RUN_RECALL_LIMIT_TEXT
+        if not self._exploration_loop_nudged and self.exploration_loop:
+            self._exploration_loop_nudged = True
+            return TASK_RUN_EXPLORATION_LIMIT_TEXT
         if not self.active:
             if not self._wrap_up_nudged and self.near_limit:
                 self._wrap_up_nudged = True
@@ -794,6 +885,7 @@ class TaskRunPolicy:
             "turns_without_source_edit": self.turns_without_source_edit,
             "repeated_failure": self.repeated_failure,
             "repeated_action": self.repeated_action,
+            "churn": self.churn,
             "recall_calls": self.recall_calls,
             "recall_loop": self.recall_loop,
             "repo_wide_exploration": self.repo_wide_exploration,

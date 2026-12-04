@@ -269,6 +269,53 @@ SCENARIOS: tuple[Scenario, ...] = (
         ),
     ),
     scenario(
+        "harness-team",
+        TurnSpec(
+            prompt="Refactor the auth module, write integration tests, and review for security.",
+            stream=True,
+            tool_defs=("read_file", "write_file", "terminal", "harness_delegate", "harness_team"),
+            stream_steps=(
+                llm(
+                    tool_calls=(
+                        call(
+                            "call-1",
+                            "harness_team",
+                            {
+                                "goal": "Refactor the auth module, write integration tests, "
+                                "and review for security."
+                            },
+                        ),
+                    )
+                ),
+                llm("The team completed the refactor, tests, and security review.", tokens=11),
+            ),
+            tool_batches=(
+                batch(
+                    ToolStep(
+                        "harness_team",
+                        {
+                            "goal": "Refactor the auth module, write integration tests, "
+                            "and review for security."
+                        },
+                        json.dumps(
+                            {
+                                "goal": "refactor auth, tests, security",
+                                "members_run": 2,
+                                "ok": True,
+                                "results": [
+                                    {"platform": "opencode", "ok": True, "output": "refactored"},
+                                    {"platform": "codex", "ok": True, "output": "reviewed"},
+                                ],
+                                "internal_intents": [],
+                            },
+                            sort_keys=True,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ),
+    scenario(
         "budget-exceeded",
         TurnSpec(
             prompt=REPAIR,
@@ -339,5 +386,5 @@ async def test_reordered_events_fail_the_trace_comparison(monkeypatch) -> None:
 
 
 def test_scenario_count_matches_the_plan() -> None:
-    assert len(SCENARIOS) == 12
-    assert len({item.name for item in SCENARIOS}) == 12
+    assert len(SCENARIOS) == 13
+    assert len({item.name for item in SCENARIOS}) == 13

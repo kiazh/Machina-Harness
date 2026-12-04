@@ -58,7 +58,7 @@ import {
 // API fails the parity test loudly instead of silently dropping Kitty input.
 import { decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
 import { displayWidth, sanitizeLabelText, truncateDisplay } from "../design/text.ts";
-import { backgroundColorAnsi, isOpaqueBackground, theme } from "../design/theme.ts";
+import { backgroundColorAnsi, getSkin, isOpaqueBackground, theme } from "../design/theme.ts";
 import type { DocumentRecord, EditorViewState } from "./model.ts";
 import { EditorStore } from "./model.ts";
 import {
@@ -552,6 +552,10 @@ export class EditorView implements Component, Focusable {
 			this.softWrap ? "w" : "n",
 			String(this.tabWidth),
 			this.syntaxEnabled ? "s" : "p",
+			// Syntax/gutter/selection colors resolve from the active skin, so a
+			// `/theme` change must bust the frame cache or stale lines keep the
+			// old palette until the next edit.
+			getSkin(),
 			JSON.stringify(ghost),
 		].join(":");
 		const previous = this.lastFrame?.key === cacheKey ? this.lastFrame : undefined;

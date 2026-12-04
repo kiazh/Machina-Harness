@@ -22,8 +22,12 @@ import type { InteropStatusResult, MCPServerView, SessionListResult } from "../p
 import type { ScreenView, StatusHost } from "./contracts.ts";
 import {
 	type HarnessJobView,
+	type RsiProposalView,
+	type RsiRevisionView,
 	statusAgentRows,
 	statusHarnessJobRows,
+	statusRsiProposalRows,
+	statusRsiVersionRows,
 	statusSessionRows,
 	statusShellRows,
 	statusToolRows,
@@ -45,6 +49,9 @@ export class StatusController {
 	private readonly harnessJobs = new Map<string, HarnessJobView>();
 	private mcp: StatusRow[] = [];
 	private sessions: StatusRow[] = [];
+	private rsiProposals: RsiProposalView[] = [];
+	private rsiRevisions: RsiRevisionView[] = [];
+	private rsiCurrentRevision: number | undefined;
 	private defaultPending = false;
 	private slowRefreshAt = 0;
 	private updatedAt = "";
@@ -58,6 +65,13 @@ export class StatusController {
 	/** Open the full-page live status tab (also `/activity`). */
 	openStatus(): void {
 		this.openScreen("status");
+	}
+
+	/** Open Activity directly on the RSI proposals (or Versions) section. */
+	openRsi(section: "rsi" | "versions" = "rsi"): void {
+		this.openScreen("status");
+		this.host.statusPage().setFilter(section);
+		void this.refresh();
 	}
 
 	/**
@@ -134,6 +148,8 @@ export class StatusController {
 			shells,
 			tools,
 			mcp: this.mcp,
+			rsi: statusRsiProposalRows(this.rsiProposals),
+			versions: statusRsiVersionRows(this.rsiRevisions, this.rsiCurrentRevision),
 			queued,
 			approvals: this.host.turnSession.approvalDialogCount(),
 			updatedAt: this.updatedAt,
@@ -148,7 +164,7 @@ export class StatusController {
 		const slow = Date.now() - this.slowRefreshAt >= 15_000;
 		if (slow) this.slowRefreshAt = Date.now();
 		try {
-			const [interop, mcp, jobs, harnessJobs, steering, sessionsResult] = await Promise.allSettled([
+			const [interop, mcp, jobs, harnessJobs, steering, sessionsResult, rsi] = await Promise.allSettled([
 				slow ? this.host.request<InteropStatusResult>("interop.status") : Promise.resolve(null),
 				slow ? this.host.request<{ servers?: MCPServerView[] }>("mcp.list") : Promise.resolve(null),
 				sessionId
@@ -163,6 +179,14 @@ export class StatusController {
 				// Fetch a wider window so hidden worker/archived rows cannot
 				// crowd user chats out of the visible 40-row projection.
 				slow ? this.host.request<SessionListResult>("session.list", { limit: 200 }) : Promise.resolve(null),
+				// RSI proposals/versions are agent-level, so they load even
+				// before a session is open; keep them on the slow cadence.
+				slow && sessionId
+					? this.host.request<{
+						proposals?: RsiProposalView[];
+						rsi?: { revision?: number; history?: RsiRevisionView[] };
+					}>("growth.proposals", { sessionId })
+					: Promise.resolve(null),
 			]);
 			if (this.host.screen() !== "status") return;
 			if (sessionId) {
@@ -230,8 +254,12 @@ export class StatusController {
 					],
 				}));
 			}
-			const failures = [interop, mcp].filter((result) => result.status === "rejected").length;
-			this.error = failures ? `Live status refresh incomplete (${failures} source${failures === 1 ? "" : "s"} unavailable).` : "";
+			if (rsi.status === "fulfilled" && rsi.value) {
+				this.rsiProposals = rsi.value.proposals ?? [];
+				this.rsiRevisions = rsi.value.rsi?.history ?? [];
+				this.rsiCurrentRevision = rsi.value.rsi?.revision;
+			}
+			const failures = [interop, mcp].filter((result) => result.status === "rejected").length;			this.error = failures ? `Live status refresh incomplete (${failures} source${failures === 1 ? "" : "s"} unavailable).` : "";
 			this.host.log.debug("status.refresh", {
 				sessions: this.sessions.length,
 				harnesses: this.harnesses.length,
@@ -419,6 +447,67 @@ export class StatusController {
 	}
 
 	/** Inspect a run from Activity or stop its process while it is still working. */
+	/** Accept (schedule) or decline a self-improvement proposal from the panel. */
+	async decideProposal(proposalId: string): Promise<void> {
+		const session = this.host.current();
+		if (!session) return;
+		const proposal = this.rsiProposals.find((item) => item.id === proposalId);
+		// Only pending proposals are actionable; others are history.
+		if (!proposal || proposal.status !== "pending") {
+			this.host.print("This proposal has already been decided.", "info");
+			return;
+		}
+		const choice = await this.host.pickCentered(
+			truncateToWidth(sanitizeDisplay(proposal.title), 60, "…"),
+			[
+				{ value: "accept", label: "Accept", description: "Apply on next launch via a subagent" },
+				{ value: "decline", label: "Decline", description: "Discard this proposal" },
+			],
+		);
+		if (!choice || this.host.current()?.id !== session.id) return;
+		try {
+			if (choice.value === "accept") {
+				await this.host.request("growth.proposalAccept", { sessionId: session.id, proposalId });
+				this.host.print("Proposal accepted. It applies on the next launch.", "info");
+			} else {
+				await this.host.request("growth.proposalDecline", { sessionId: session.id, proposalId });
+				this.host.print("Proposal declined.", "info");
+			}
+			await this.refresh();
+		} catch (error) {
+			this.host.print(`Could not update the proposal: ${message(error)}`, "error");
+		} finally {
+			this.host.tui.requestRender();
+		}
+	}
+
+	/** Roll the RSI policy/notes back to a retained revision. */
+	async rollbackRevision(revision: number): Promise<void> {
+		const session = this.host.current();
+		if (!session || !Number.isInteger(revision)) return;
+		if (revision === this.rsiCurrentRevision) {
+			this.host.print("That is already the current revision.", "info");
+			return;
+		}
+		const choice = await this.host.pickCentered(`Roll back to revision ${revision}?`, [
+			{ value: "yes", label: "Roll back", description: "Restore this revision's notes and policy" },
+			{ value: "no", label: "Cancel" },
+		]);
+		if (choice?.value !== "yes" || this.host.current()?.id !== session.id) return;
+		try {
+			const result = await this.host.request<{ restored?: boolean }>("growth.rollback", {
+				sessionId: session.id,
+				revision,
+			});
+			this.host.print(result.restored ? `Rolled back to revision ${revision}.` : "Revision not found.", result.restored ? "info" : "error");
+			await this.refresh();
+		} catch (error) {
+			this.host.print(`Could not roll back: ${message(error)}`, "error");
+		} finally {
+			this.host.tui.requestRender();
+		}
+	}
+
 	async openHarnessJob(jobId: string): Promise<void> {
 		const job = this.harnessJobs.get(jobId);
 		if (!job) return;

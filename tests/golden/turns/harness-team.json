@@ -1,0 +1,175 @@
+{
+  "scenario": "harness-team",
+  "turns": [
+    {
+      "audits": [
+        "agent_run_stream_start",
+        "agent_run_complete"
+      ],
+      "auto_parallel_calls": 1,
+      "cancelled": false,
+      "completions": [
+        {
+          "content_sha256": "7927eb7290da702861fa1b95be53c0c55551aa1ee1abf88a92bc4a73232487cf",
+          "outcome": "completed",
+          "tool_calls": 1
+        }
+      ],
+      "condense": [
+        {
+          "stale_chars": null
+        },
+        {
+          "stale_chars": null
+        }
+      ],
+      "consolidations": 1,
+      "events": [
+        {
+          "context_tokens": 10,
+          "context_usage_percentage": 1.0,
+          "credits_used": null,
+          "seq": 0,
+          "tokens_used": 10,
+          "type": "token_usage"
+        },
+        {
+          "seq": 1,
+          "tool_args_sha256": "056d7f6d7218bf0bbdfba4930dee81f03a2e4fa6bc4ac1c9cb768cf2b05d8598",
+          "tool_call_id": "call-1",
+          "tool_name": "harness_team",
+          "type": "tool_call"
+        },
+        {
+          "seq": 2,
+          "tool_call_id": "call-1",
+          "tool_name": "harness_team",
+          "tool_outcome": "completed",
+          "tool_result_len": 228,
+          "tool_result_sha256": "dd4ff885645b6ad806f74245ae3884f8ac2013fbe5f3b74b3764235227fce41e",
+          "type": "tool_result"
+        },
+        {
+          "seq": 3,
+          "text_len": 60,
+          "text_sha256": "7927eb7290da702861fa1b95be53c0c55551aa1ee1abf88a92bc4a73232487cf",
+          "type": "text"
+        },
+        {
+          "context_tokens": 10,
+          "context_usage_percentage": 1.0,
+          "credits_used": null,
+          "seq": 4,
+          "tokens_used": 11,
+          "type": "token_usage"
+        },
+        {
+          "content_len": 60,
+          "content_sha256": "7927eb7290da702861fa1b95be53c0c55551aa1ee1abf88a92bc4a73232487cf",
+          "iterations": 2,
+          "needs_approval": [],
+          "outcome": "completed",
+          "seq": 5,
+          "tokens_used": 21,
+          "tool_names": [
+            "harness_team"
+          ],
+          "type": "terminal"
+        }
+      ],
+      "flushes": [
+        {
+          "chunk_types": {
+            "user_message": 1
+          },
+          "chunks": 1,
+          "payload_sha256": [
+            "0aeaf9ac1ca147b01fe5d826c3273dc88ddeaafb354e2ebc6146de08fff144b9"
+          ]
+        },
+        {
+          "chunk_types": {
+            "assistant_message": 1
+          },
+          "chunks": 1,
+          "payload_sha256": [
+            "47018cf8f52ed3543272988a56b5cfd4a5eb65878cb92723c64743c68b41a57c"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "iterations": 0,
+          "messages": 2,
+          "tool_calls": 0,
+          "tools": 5,
+          "total_tokens": 0
+        },
+        {
+          "iterations": 1,
+          "messages": 4,
+          "tool_calls": 1,
+          "tools": 5,
+          "total_tokens": 10
+        }
+      ],
+      "learning_reviews": 1,
+      "markers": [],
+      "provider_attempts": [
+        {
+          "kind": "stream",
+          "messages": 2,
+          "outcome": "ok",
+          "status": null,
+          "tools": 5
+        },
+        {
+          "kind": "stream",
+          "messages": 4,
+          "outcome": "ok",
+          "status": null,
+          "tools": 5
+        }
+      ],
+      "snapshots": [
+        "begin",
+        "end"
+      ],
+      "terminal": {
+        "content_len": 60,
+        "content_sha256": "7927eb7290da702861fa1b95be53c0c55551aa1ee1abf88a92bc4a73232487cf",
+        "iterations": 2,
+        "needs_approval": [],
+        "outcome": "completed",
+        "seq": 5,
+        "tokens_used": 21,
+        "tool_names": [
+          "harness_team"
+        ]
+      },
+      "token_metrics": [
+        [
+          6,
+          4
+        ],
+        [
+          6,
+          4
+        ]
+      ],
+      "tool_batches": [
+        {
+          "completion_order": [
+            "harness_team"
+          ],
+          "recorded": [
+            "harness_team"
+          ],
+          "requested": [
+            "harness_team"
+          ]
+        }
+      ]
+    }
+  ]
+}

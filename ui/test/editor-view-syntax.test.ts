@@ -195,3 +195,28 @@ test("editing the LAST scanned line rescans it (through==line stale-span case)",
 	assert.ok(styled[3]?.includes(styleSpan("comment", "# c")), `comment ink after the edit: ${styled[3]}`);
 	assert.equal(stripTerminalSequences(styled[3] ?? "").trimEnd(), "4  # c");
 });
+
+test("syntax colors repaint when the skin changes (frame cache is skin-keyed)", async () => {
+	const { getSkin, setSkin } = await import("../src/design/theme.ts");
+	const original = getSkin();
+	try {
+		const store = new EditorStore();
+		const doc = openDoc(store, "def f():\n    return 1\n", "python", "file:///w/s.py");
+		const view = makeView(store, doc.id);
+		view.setSyntaxEnabled(true);
+		view.setViewportRows(3);
+
+		setSkin("tokyonight");
+		const before = view.render(80).join("\n");
+		// Same document/version/geometry: without a skin-keyed cache this would
+		// return the cached tokyonight frame unchanged.
+		setSkin("dracula");
+		const after = view.render(80).join("\n");
+
+		assert.notEqual(after, before, "a /theme change must recolor the editor, not serve the cached frame");
+		// Text is unchanged; only the color codes differ.
+		assert.equal(stripTerminalSequences(after), stripTerminalSequences(before));
+	} finally {
+		setSkin(original);
+	}
+});

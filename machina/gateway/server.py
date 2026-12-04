@@ -334,6 +334,7 @@ class Gateway:
         self._job_runner = None
         self._warmers_task = None
         self._kiro_task = None
+        self._skill_reconcile_task = None
         self._hermes_task = None
         self._connector_autoconnect_task = None
         self._turns: dict[str, asyncio.Task[None]] = {}
@@ -625,6 +626,13 @@ class Gateway:
             except (asyncio.CancelledError, Exception):
                 pass
             self._kiro_task = None
+        if self._skill_reconcile_task is not None:
+            self._skill_reconcile_task.cancel()
+            try:
+                await self._skill_reconcile_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._skill_reconcile_task = None
         if self._hermes_task is not None:
             self._hermes_task.cancel()
             try:
@@ -935,6 +943,20 @@ class Gateway:
 
             audit_persistence.start()
             self._start_job_runner()
+            # Human-accepted RSI proposals apply here, on launch, before the
+            # resident heartbeat starts: each scheduled proposal spawns one
+            # apply subagent through the orchestrator. Failures are isolated
+            # and recorded on the proposal row (status 'failed'); a bad apply
+            # never blocks startup.
+            try:
+                await self._drain_rsi_proposals()
+            except Exception as drain_error:
+                logger.warning("RSI proposal drain failed: %s", drain_error)
+            # Enrich unmetadata'd skills in the background: it can issue model
+            # calls, so it must never delay startup or block the first turn.
+            self._skill_reconcile_task = asyncio.create_task(
+                self._reconcile_skill_metadata(), name="skill-metadata-reconcile"
+            )
             from machina.resident.daemon import restore as restore_resident
 
             await restore_resident(self)
@@ -1037,6 +1059,52 @@ class Gateway:
             # Optional fallback preserves the primary outcome; report no payload.
             record_failure("server._session_create", _boundary_error)
         return {"session": session_to_dict(session)}
+
+    async def _drain_rsi_proposals(self) -> None:
+        """Apply human-accepted RSI proposals once, at launch.
+
+        One apply subagent per scheduled proposal, for the primary agent. Each
+        proposal's own row carries the outcome; this never raises into startup.
+        """
+        from machina.core.config import config
+        from machina.memory.proposals import proposal_store
+
+        agent_id = str(config.get("agent_id") or "harness")
+        results = await proposal_store.drain_scheduled(agent_id)
+        applied = sum(1 for item in results if item.get("ok"))
+        if results:
+            logger.info(
+                "RSI proposals applied on launch: %d/%d succeeded", applied, len(results)
+            )
+
+    async def _reconcile_skill_metadata(self) -> None:
+        """Enrich any installed skill that still lacks schema-v2 metadata.
+
+        Makes the metadata maker work with *every* skill regardless of how it
+        was installed (our installer, ``npx skills``, a Claude Code plugin, an
+        ``od mcp`` drop, or a hand-dropped SKILL.md), so auto-delegation opens
+        to any type of skill. Runs in the background so a batch of model calls
+        never delays startup; failures are isolated per skill.
+        """
+        from machina.skills import enrich
+
+        try:
+            seam = enrich.default_agent_seam(
+                provider=getattr(self, "provider", None), model=getattr(self, "model", None)
+            )
+            summary = await enrich.reconcile_unmetadata_skills(agent_seam=seam)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning("skill metadata reconcile failed: %s", error)
+            return
+        if summary.get("checked"):
+            logger.info(
+                "skill metadata reconcile: %d/%d enriched, %d failed",
+                summary.get("enriched", 0),
+                summary.get("checked", 0),
+                summary.get("failed", 0),
+            )
 
     async def _resident_session_id(self) -> str | None:
         """Return Maki's durable session id for UI visibility filtering."""

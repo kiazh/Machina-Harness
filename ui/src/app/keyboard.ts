@@ -112,6 +112,7 @@ export interface KeyboardHost {
 
 	// Screen strip and overlays.
 	openStatus(): void;
+	openRsi?(section?: "rsi" | "versions"): void;
 	openScreen(screen: "status" | "changes"): void;
 	closeScreen(): void;
 	selectNav(view: NavView): void;

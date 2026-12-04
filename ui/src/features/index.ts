@@ -42,6 +42,15 @@ const appCommands: Command[] = [
 		},
 	},
 	{
+		name: "rsi",
+		description: "Review self-improvement proposals; /rsi versions to roll back",
+		async run(args, host) {
+			const section = args.trim().toLowerCase() === "versions" ? "versions" : "rsi";
+			if (host.openRsi) host.openRsi(section);
+			else host.openStatus?.();
+		},
+	},
+	{
 		name: "changes",
 		description: "Review what each prompt in this chat changed, with review runs",
 		async run(_args, host) {

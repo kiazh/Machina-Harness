@@ -17,6 +17,32 @@ import { markdownTheme, theme } from "../theme.ts";
 /** Per-frame delta coalescing: one sanitize/Markdown update per animation frame. */
 const STREAM_FLUSH_MS = 16;
 
+/**
+ * Ensure one blank line before every ATX heading so sections in a long answer
+ * are visually separated. Only inserts a separator when the previous line has
+ * content; never touches the first line, fenced code blocks, or existing
+ * blank lines, so it cannot double-space or disturb code. Exported for tests.
+ */
+export function spaceBeforeHeadings(markdown: string): string {
+	const lines = markdown.split("\n");
+	const out: string[] = [];
+	let inFence = false;
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+		if (
+			!inFence
+			&& /^#{1,6}\s/.test(line)
+			&& out.length > 0
+			&& out[out.length - 1].trim() !== ""
+		) {
+			out.push("");
+		}
+		out.push(line);
+	}
+	return out.join("\n");
+}
+
 interface RenderedAssistant {
 	rows: string[];
 	marker: string;
@@ -125,7 +151,14 @@ export class AssistantTurn implements Component {
 		// The incremental pass keeps an incomplete escape tail as carry, so
 		// sanitizing chunk-by-chunk is equivalent to one assembled pass.
 		this.display = this.sanitizeStreamChunk(text);
-		this.md = new Markdown(this.display, 0, 0, markdownTheme, { color: theme.text });
+		this.md = new Markdown(this.display, 0, 0, markdownTheme, { color: theme.text }, {
+			// Give sections room to breathe: guarantee one blank line before
+			// each heading (unless it is the very first line or already
+			// spaced). The renderer owns paragraph spacing; this only adds the
+			// heading separation that makes a long answer scannable instead of
+			// a wall. Deterministic, so streaming height stays stable.
+			transform: spaceBeforeHeadings,
+		});
 	}
 
 	setStreaming(active: boolean): void {

@@ -74,6 +74,33 @@ async def active_agent_scope() -> tuple[str, uuid.UUID]:
     return agent_id, session_id
 
 
+def _auto_route_agent(task: str) -> str:
+    """Pick the best built-in specialist for *task* deterministically.
+
+    Token-free, no LLM: infers the task's canonical families and ranks the
+    built-in roster by declared-family overlap (the same signal list_agents
+    uses). Falls back to the general ``harness`` agent when nothing matches,
+    so auto-routing never fails a delegation.
+    """
+    from machina.core.agent_def import BUILTIN_AGENTS
+    from machina.skills.search import infer_task_families, project_declared_family
+
+    inferred = infer_task_families(task)
+    if not inferred:
+        return "harness"
+    best, best_score = "harness", 0
+    for name, defn in BUILTIN_AGENTS.items():
+        declared = {
+            canonical
+            for raw in getattr(defn, "task_families", []) or []
+            if (canonical := project_declared_family(str(raw)))
+        }
+        score = len(declared & inferred)
+        if score > best_score:
+            best, best_score = name, score
+    return best
+
+
 @registry.register(
     name="delegate",
     description=(
@@ -92,7 +119,13 @@ async def active_agent_scope() -> tuple[str, uuid.UUID]:
     parameters={
         "type": "object",
         "properties": {
-            "agent": {"type": "string", "description": "Name of the agent to delegate to"},
+            "agent": {
+                "type": "string",
+                "description": (
+                    "Name of the agent to delegate to, or 'auto' to let Machina "
+                    "pick the specialist from the task text automatically."
+                ),
+            },
             "task": {
                 "type": "string",
                 "description": "A complete, standalone description of the task",
@@ -132,7 +165,14 @@ async def delegate(
     wait_seconds: int | None = None,
     connector_only: bool = False,
 ) -> str:
-    """Delegate *task* to *agent* and return its response and child id."""
+    """Delegate *task* to *agent* and return its response and child id.
+
+    Pass ``agent="auto"`` (or an empty string) to let Machina pick the
+    specialist deterministically from the task text — token-free, no LLM
+    routing call. The choice uses the same task-family inference that powers
+    skill discovery and ``list_agents`` ranking, so terse behavioral tasks
+    ("find the bug", "build the page") route to the right role on their own.
+    """
     from machina.core.orchestrator import (
         AgentNotFoundError,
         delegation_depth,
@@ -141,6 +181,11 @@ async def delegate(
 
     if not task.strip():
         raise ToolError("task must not be empty")
+
+    # Autonomous, token-free routing: when no explicit target is given, choose
+    # the best-fit built-in specialist from the task's inferred task families.
+    if not agent or agent.strip().casefold() in {"auto", "any", "best"}:
+        agent = _auto_route_agent(task)
     # Zero-cost name validation before any child/session/provider work.
     # Unknown names (e.g. skill-like ecc-* hallucinations) fail here with
     # fuzzy suggestions; no session is created and no provider is touched.
@@ -511,22 +556,39 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
     },
 )
 async def list_agents(query: str = "") -> str:
-    """Return the available agents and what they are for."""
+    """Return the available agents and what they are for.
+
+    Ranking is deterministic and token-free: a query is mapped to canonical
+    task families (machina.skills.search.infer_task_families — no LLM call),
+    and specialists whose declared task_families match are ranked first, with
+    keyword/substring overlap as a secondary signal. This makes terse,
+    behavioral prompts ("find the bug", "build something like this") route to
+    the right specialist without spending tokens on an LLM routing decision.
+    """
     from machina.core.agent_def import agent_registry
+    from machina.skills.search import infer_task_families, project_declared_family
 
     agents = await agent_registry.list()
     if not agents:
         return "No agents are available."
     needle = query.strip().casefold()
     if needle:
-        # Models naturally send space-separated specialties ("accessibility
-        # a11y frontend"). Treat those as alternative search terms instead of
-        # requiring the entire phrase to be a substring of one description.
         terms = [term for term in re.split(r"[\s,]+", needle) if term]
+        inferred = infer_task_families(query)
         scored = []
         for agent in agents:
             haystack = f"{agent.name} {agent.description}".casefold()
-            score = sum(1 for term in terms if term in haystack)
+            keyword = sum(1 for term in terms if term in haystack)
+            declared = {
+                canonical
+                for raw in getattr(agent, "task_families", []) or []
+                if (canonical := project_declared_family(str(raw)))
+            }
+            # Family match is the primary, token-free signal; weight it above
+            # incidental substring hits so intent routes correctly even when
+            # the prompt shares no words with the persona's description.
+            family = len(declared & inferred)
+            score = family * 10 + keyword
             if score:
                 scored.append((score, agent))
         if not scored:

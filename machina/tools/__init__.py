@@ -23,6 +23,7 @@ _TOOL_MODULES = (
     "web_browse",  # read-only public JavaScript-rendered pages
     "builtins",  # web_search, web_extract, search_files
     "code_intelligence",  # read-only workspace code intelligence
+    "design_extract",  # reverse-engineer a site's design DNA (zero model tokens)
     "file",  # read_file, write_file, list_files
     "harness",  # read-only feature/configuration/learning inspection
     "openspec",  # workspace spec inspection
@@ -30,6 +31,7 @@ _TOOL_MODULES = (
     "opencli",  # allowlisted logged-in Chrome via the opencli CLI
     "mcp",  # lazy connector catalogs and exact remote calls
     "memory",  # remember, recall
+    "rsi_propose",  # propose_improvement (human-gated self-improvement)
     "questions",  # ask_user (interactive multiple-choice pause)
     "meta_harness",  # approval-gated external harness execution
     "rag",  # index_document, search_documents

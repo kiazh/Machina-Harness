@@ -11,12 +11,6 @@ import pytest
 from machina.core import turn_state as turn_state_module
 from machina.core.repair_gate import REPAIR_DEADLINE_TEXT
 from machina.core.task_run import (
-    TASK_RUN_EXPLORATION_LIMIT_TEXT,
-    TASK_RUN_RECALL_LIMIT_TEXT,
-    TASK_RUN_REPEAT_ACTION_TEXT,
-    TASK_RUN_REPEAT_TEXT,
-    TASK_RUN_TOOL_LIMIT_TEXT,
-    TASK_RUN_TURN_LIMIT_TEXT,
     TaskRunPolicy,
 )
 from machina.core.token_budget import (
@@ -27,7 +21,6 @@ from machina.core.token_budget import (
 from machina.core.turn_state import (
     STOP_REPAIR_DEADLINE,
     STOP_REPAIR_TOKEN_BUDGET,
-    STOP_TASK_RUN,
     TurnBudget,
     TurnState,
     TurnStop,
@@ -109,46 +102,8 @@ def _token_stop() -> TurnState:
     return state_
 
 
-def _turn_limit_stop() -> TurnState:
-    state_ = state(max_turns=2, max_tool_calls=0)
-    state_.iteration = 2
-    return state_
-
-
-def _tool_limit_stop() -> TurnState:
-    state_ = state(max_turns=0, max_tool_calls=1)
-    state_.tool_calls_made.append(_terminal())
-    return state_
-
-
-def _chat_turn_limit_stop() -> TurnState:
-    state_ = state(prompt=CHAT, max_turns=2, max_tool_calls=0)
-    state_.iteration = 2
-    return state_
-
-
 def _repeated_failure_stop() -> TurnState:
     return _observe(state(max_turns=0, max_tool_calls=0), _failed(), 3)
-
-
-def _repeated_action_stop() -> TurnState:
-    return _observe(state(prompt=CHAT), _terminal(), 3)
-
-
-def _recall_stop() -> TurnState:
-    return _observe(
-        state(prompt=CHAT),
-        {"tool": "session_recall", "args": {"query": "x"}, "outcome": "completed"},
-        12,
-    )
-
-
-def _exploration_stop() -> TurnState:
-    return _observe(
-        state(prompt=CHAT),
-        {"tool": "list_files", "args": {"path": "."}, "outcome": "completed"},
-        10,
-    )
 
 
 @pytest.mark.parametrize(
@@ -156,13 +111,6 @@ def _exploration_stop() -> TurnState:
     [
         (_deadline_stop, STOP_REPAIR_DEADLINE, REPAIR_DEADLINE_TEXT),
         (_token_stop, STOP_REPAIR_TOKEN_BUDGET, REPAIR_TOKEN_BUDGET_TEXT),
-        (_turn_limit_stop, STOP_TASK_RUN, TASK_RUN_TURN_LIMIT_TEXT),
-        (_tool_limit_stop, STOP_TASK_RUN, TASK_RUN_TOOL_LIMIT_TEXT),
-        (_chat_turn_limit_stop, STOP_TASK_RUN, TASK_RUN_TURN_LIMIT_TEXT),
-        (_repeated_failure_stop, STOP_TASK_RUN, TASK_RUN_REPEAT_TEXT),
-        (_repeated_action_stop, STOP_TASK_RUN, TASK_RUN_REPEAT_ACTION_TEXT),
-        (_recall_stop, STOP_TASK_RUN, TASK_RUN_RECALL_LIMIT_TEXT),
-        (_exploration_stop, STOP_TASK_RUN, TASK_RUN_EXPLORATION_LIMIT_TEXT),
     ],
 )
 def test_every_stop_reason_and_its_precedence_kind(
@@ -170,6 +118,32 @@ def test_every_stop_reason_and_its_precedence_kind(
 ) -> None:
     stop = build().check_stop()
     assert stop == TurnStop(kind=kind, text=text)
+
+
+def test_task_run_policy_never_self_stops() -> None:
+    """No cap or loop ends the turn: task-run signals are nudges, not stops."""
+    # Turn/tool counts far past the old caps.
+    over_caps = state(max_turns=2, max_tool_calls=1)
+    over_caps.iteration = 10_000
+    over_caps.tool_calls_made.append(_terminal())
+    assert over_caps.check_stop() is None
+
+    # Repeated failures, actions, recall, and listings now only nudge.
+    for build in (
+        lambda: _observe(state(max_turns=0, max_tool_calls=0), _failed(), 3),
+        lambda: _observe(state(prompt=CHAT), _terminal(), 3),
+        lambda: _observe(
+            state(prompt=CHAT),
+            {"tool": "session_recall", "args": {"query": "x"}, "outcome": "completed"},
+            12,
+        ),
+        lambda: _observe(
+            state(prompt=CHAT),
+            {"tool": "list_files", "args": {"path": "."}, "outcome": "completed"},
+            10,
+        ),
+    ):
+        assert build().check_stop() is None
 
 
 def test_check_stop_returns_none_when_limits_are_disabled() -> None:
@@ -203,7 +177,6 @@ def test_check_stop_is_pure() -> None:
     [
         (_deadline_stop, STOP_REPAIR_DEADLINE),
         (_token_stop, STOP_REPAIR_TOKEN_BUDGET),
-        (_turn_limit_stop, STOP_TASK_RUN),
     ],
 )
 def test_mark_stop_records_the_terminal_kind(build: Callable[[], TurnState], expected: str) -> None:

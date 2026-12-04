@@ -15,6 +15,29 @@ import { toolCallDisplayName } from "../mcpNames.ts";
 import type { SessionInfo } from "../protocol.ts";
 import { isWorkerSession } from "../sessionVisibility.ts";
 
+/** One self-improvement proposal as reported by growth.proposals. */
+export interface RsiProposalView {
+	id: string;
+	kind: string;
+	title: string;
+	rationale: string;
+	diff?: string;
+	origin: string;
+	status: string;
+	applied_revision: number | null;
+	error?: string;
+	created_at?: string;
+	payload?: { target?: string; instruction?: string };
+}
+
+/** One retained RSI revision as reported by growth.proposals (rsi.revisions). */
+export interface RsiRevisionView {
+	revision: number;
+	reason: string;
+	status: string;
+	created_at?: string;
+}
+
 /** Gateway view of one background harness run (interop.jobs / harness.job). */
 export interface HarnessJobView {
 	id: string;
@@ -251,4 +274,73 @@ export function statusSessionRows(
 	// out of the default view. The workers toggle still reveals them after
 	// the user rows.
 	return [...rows.filter(row => !row.worker), ...rows.filter(row => row.worker)].slice(0, 40);
+}
+
+/**
+ * Self-improvement proposals. Row id encodes the action so the Activity
+ * onOpen handler can accept/decline without a second lookup. Pending rows come
+ * first; applied/declined/failed stay visible as recent history.
+ */
+export function statusRsiProposalRows(proposals: RsiProposalView[]): StatusRow[] {
+	const order: Record<string, number> = { pending: 0, scheduled: 1, applying: 2 };
+	return [...proposals]
+		.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3)
+			|| (b.created_at ?? "").localeCompare(a.created_at ?? ""))
+		.slice(0, 64)
+		.map(proposal => ({
+			id: `rsi:${proposal.id}`,
+			label: `${proposal.kind.toUpperCase()} · ${proposal.title}`,
+			detail: proposal.status === "pending"
+				? `${proposal.origin} · accept or decline`
+				: proposal.status === "scheduled"
+					? "accepted · applies on next launch"
+					: proposal.status,
+			state: proposal.status === "pending"
+				? "pending"
+				: proposal.status === "applied"
+					? "approved"
+					: proposal.status === "failed"
+						? "failed"
+						: proposal.status,
+			updatedAt: proposal.created_at,
+			logs: [
+				`Proposal: ${proposal.id}`,
+				`Kind: ${proposal.kind}`,
+				`Status: ${proposal.status}`,
+				`Origin: ${proposal.origin}`,
+				...(proposal.payload?.target ? [`Target: ${proposal.payload.target}`] : []),
+				...(proposal.applied_revision != null ? [`Applied as revision: ${proposal.applied_revision}`] : []),
+				"",
+				"Why:",
+				proposal.rationale || "(no rationale)",
+				...(proposal.payload?.instruction ? ["", "Instruction:", proposal.payload.instruction] : []),
+				...(proposal.error ? ["", `Error: ${proposal.error}`] : []),
+			],
+			preview: proposal.diff ? proposal.diff.split(/\r?\n/).slice(0, 12) : undefined,
+		}));
+}
+
+/** Retained RSI revisions to roll back to. Row id carries the revision number. */
+export function statusRsiVersionRows(
+	revisions: RsiRevisionView[],
+	current: number | undefined,
+): StatusRow[] {
+	return [...revisions]
+		.sort((a, b) => b.revision - a.revision)
+		.slice(0, 50)
+		.map(revision => ({
+			id: `rsi-version:${revision.revision}`,
+			label: `Revision ${revision.revision} · ${revision.reason}`,
+			detail: revision.revision === current
+				? "current"
+				: `${revision.status} · press enter to roll back`,
+			state: revision.revision === current ? "active" : revision.status,
+			updatedAt: revision.created_at,
+			logs: [
+				`Revision: ${revision.revision}`,
+				`Reason: ${revision.reason}`,
+				`Status: ${revision.status}`,
+				...(revision.revision === current ? ["This is the current revision."] : []),
+			],
+		}));
 }

@@ -79,3 +79,45 @@ async def growth_rollback(gw, params):
     except ValueError as exc:
         raise RpcError(INVALID_PARAMS, str(exc)) from None
     return {"restored": restored}
+
+
+async def growth_proposals(gw, params):
+    """List self-improvement proposals for the Activity > RSI panel."""
+    gw.require_db()
+    from machina.memory.proposals import proposal_store
+
+    session = await gw.get_session(params)
+    status = params.get("status")
+    if status is not None and not isinstance(status, str):
+        raise RpcError(INVALID_PARAMS, "status must be a string")
+    return {
+        "proposals": await proposal_store.list(session.agent_id, status=status),
+        "rsi": await growth_store.rsi_status(session.agent_id),
+    }
+
+
+async def growth_proposal_accept(gw, params):
+    """Accept one proposal: schedule it to apply on next launch."""
+    gw.require_db()
+    from machina.memory.proposals import proposal_store
+
+    session = await gw.get_session(params)
+    try:
+        accepted = await proposal_store.accept(session.agent_id, _uuid(params, "proposalId"))
+    except ValueError as exc:
+        raise RpcError(INVALID_PARAMS, str(exc)) from None
+    if accepted is None:
+        raise RpcError(INVALID_PARAMS, "proposal not found or not pending")
+    return {"proposal": accepted}
+
+
+async def growth_proposal_decline(gw, params):
+    gw.require_db()
+    from machina.memory.proposals import proposal_store
+
+    session = await gw.get_session(params)
+    try:
+        declined = await proposal_store.decline(session.agent_id, _uuid(params, "proposalId"))
+    except ValueError as exc:
+        raise RpcError(INVALID_PARAMS, str(exc)) from None
+    return {"declined": declined}

@@ -160,7 +160,8 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
         "create creates created creating add adds added adding write writes wrote written writing "
         "develop develops developed developing development coding feature features refactor "
         "refactors refactored refactoring migrate migrates migrated migrating migration migrations "
-        "fix fixes fixed fixing".split()
+        "fix fixes fixed fixing website websites webpage webpages site sites page pages app apps "
+        "frontend ui ux component components html css javascript port porting".split()
     ),
     "reviewing": frozenset(
         "review reviews reviewed reviewing audit audits audited auditing inspect inspects inspection "
@@ -173,7 +174,8 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
     ),
     "deploying": frozenset(
         "deploy deploys deployed deploying deployment deployments release releases released "
-        "releasing ship ships shipped shipping rollout rollouts pipeline pipelines".split()
+        "releasing ship ships shipped shipping rollout rollouts pipeline pipelines server servers "
+        "serve serving daemon service services listening listen port host running".split()
     ),
     "documenting": frozenset(
         "document documents documented documenting documentation readme readmes guide guides "
@@ -181,7 +183,7 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
     ),
     "optimizing": frozenset(
         "optimize optimizes optimized optimizing optimization performance perf speed faster latency "
-        "throughput profile profiling bottleneck bottlenecks".split()
+        "throughput profile profiling bottleneck bottlenecks slow slower slowest slowness rust".split()
     ),
     "securing": frozenset(
         "security secure secures securing authentication authorization permission permissions "
@@ -190,6 +192,15 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
     "planning": frozenset(
         "plan plans planned planning design designs designed designing architecture architectural adr "
         "decision decisions".split()
+    ),
+    "machine-learning": frozenset(
+        "model models neural network networks relu weights weight matrix matrices gradient gradients "
+        "inference train training dataset tensor tensors layer layers logits embedding embeddings "
+        "classifier regression".split()
+    ),
+    "native-build": frozenset(
+        "compile compiles compiled compiling build builds built make cmake gcc clang linker linking "
+        "makefile toolchain binary binaries library libraries".split()
     ),
 }
 #: Canonical family order and the workflow stage each family can compose.
@@ -207,6 +218,8 @@ _FAMILY_STAGES: dict[str, str] = {
     "optimizing": "maintain",
     "securing": "review",
     "planning": "plan",
+    "machine-learning": "implement",
+    "native-build": "implement",
 }
 
 #: Schema-v2 declared task families (``machina.skills.metadata`` closed
@@ -218,15 +231,54 @@ _DECLARED_FAMILY_ALIASES = {
     "data-analysis": "researching",
     "debugging": "debugging",
     "deployment": "deploying",
+    "design-extraction": "researching",
+    "design-review": "reviewing",
     "documentation": "documenting",
     "frontend-review": "reviewing",
+    "machine-learning": "machine-learning",
     "maintenance": "implementing",
+    "native-build": "native-build",
+    "performance-tuning": "optimizing",
     "refactoring": "implementing",
     "research": "researching",
+    "security-offense": "securing",
     "security-review": "securing",
     "testing": "testing",
     "web-build": "implementing",
 }
+
+
+def infer_task_families(query: str, recent_texts: Iterable[str] = ()) -> frozenset[str]:
+    """Deterministically infer a request's task families — zero LLM, zero tokens.
+
+    Token-free routing signal shared by skill selection and specialist
+    delegation: tokenize the query (plus any recent-activity text so routing
+    tracks what the agent is *doing now*, not just the opening prompt) and map
+    overlapping words onto the canonical families via ``_FAMILY_MEMBERS``.
+    Pure and side-effect free; callers rank candidates by family overlap.
+    """
+    text = query or ""
+    for extra in recent_texts:
+        if extra:
+            text += " " + str(extra)
+    tokens = set(normalize_tokens(text))
+    return frozenset(
+        family for family, members in _FAMILY_MEMBERS.items() if tokens & members
+    )
+
+
+def project_declared_family(value: str) -> str | None:
+    """Map a declared (schema-v2) family onto a canonical family, or None.
+
+    Lets a specialist/skill declaring e.g. ``machine-learning`` or
+    ``security-review`` be matched against an inferred family with the same
+    deterministic projection the skill ranker uses.
+    """
+    canonical = _DECLARED_FAMILY_ALIASES.get(
+        value.strip().casefold(), value.strip().casefold()
+    )
+    return canonical if canonical in _FAMILY_STAGES else None
+
 
 # ─── score components (bounded ranking signals) ──────────────────────────────
 
@@ -678,7 +730,7 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
                 (*_metadata_strings(_meta_value(typed, "aliases")), *_meta_list(legacy, "aliases"))
             )
         )
-        exact_spelling = _exact_name_match(skill.name, tuple(aliases), descriptor)
+        exact_spelling = _exact_name_match(skill.name, aliases, descriptor)
         triggers = tuple(
             trigger for trigger in skill.triggers if _trigger_match(trigger, descriptor.raw)
         )

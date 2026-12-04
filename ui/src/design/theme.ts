@@ -25,6 +25,7 @@ import {
 	mixColors,
 	parseColor,
 	rgbColor,
+	stripTerminalSequences,
 	styleTextWithAnsi,
 	truncateToWidth,
 	type TextAttributes,
@@ -1658,6 +1659,23 @@ function bg(name: PaletteName): (text: string) => string {
 
 const plain = (attrs: TextAttributes) => (text: string) => styleTextWithAnsi(text, undefined, undefined, attrs);
 
+/**
+ * Colored bold for markdown `**strong**`. The renderer hands us content that
+ * already carries the default foreground (white) baked in; a plain color
+ * wrapper would be immediately overridden by that inner code. Stripping the
+ * inner SGR sequences first lets the role color govern the whole bold span, so
+ * bold actually reads in the skin color instead of white.
+ */
+function boldRole(name: PaletteName): (text: string) => string {
+	return (text) =>
+		styleTextWithAnsi(
+			stripTerminalSequences(text),
+			foregroundAnsi(colors()[name], mode),
+			undefined,
+			{ bold: true },
+		);
+}
+
 export const theme = {
 	text: fg("text"),
 	bold: plain({ bold: true }),
@@ -1700,7 +1718,10 @@ export const markdownTheme: MarkdownTheme = {
 	quoteBorder: fg("dim"),
 	hr: fg("border"),
 	listBullet: fg("secondary"),
-	bold: plain({ bold: true }),
+	// Inline bold reads as emphasis in the skin color, not plain white. The
+	// renderer bakes the default foreground into the span, so boldRole strips
+	// it first and reasserts the role color over the whole bold run.
+	bold: boldRole("secondary"),
 	italic: plain({ italic: true }),
 	strikethrough: plain({ strikethrough: true }),
 	underline: plain({ underline: true }),

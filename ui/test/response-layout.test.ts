@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { AssistantTurn } from "../src/components/AssistantTurn.ts";
+import { AssistantTurn, spaceBeforeHeadings } from "../src/components/AssistantTurn.ts";
 import { ICONS } from "../src/design/icons.ts";
 
 const SHORT = "hello **world**";
@@ -96,4 +96,46 @@ test("sanitization runs before rendering: hostile control text stays inert", () 
 	assert.ok(!joined.includes("\x1b[2J"), "unsafe CSI is stripped before rendering");
 	assert.match(stripTerminalSequences(joined), /link/);
 	assert.match(stripTerminalSequences(joined), /cleared/);
+});
+
+test("spaceBeforeHeadings separates sections without double-spacing or touching code", () => {
+	const input = [
+		"# First",
+		"text",
+		"## Section",
+		"more",
+		"",
+		"## Already spaced",
+		"x",
+		"```",
+		"# not a heading in code",
+		"```",
+		"### Last",
+	].join("\n");
+	assert.deepEqual(spaceBeforeHeadings(input).split("\n"), [
+		"# First", // first line keeps no leading blank
+		"text",
+		"", // inserted before a tight heading
+		"## Section",
+		"more",
+		"",
+		"## Already spaced", // not double-spaced
+		"x",
+		"```",
+		"# not a heading in code", // left alone inside a fence
+		"```",
+		"", // inserted after the fence closes
+		"### Last",
+	]);
+});
+
+test("inline bold renders in a theme color, not the default white text", () => {
+	const turn = new AssistantTurn("Normal text with **bold words** after it.");
+	const raw = turn.render(120).join("\n");
+	const esc = "\u001b"; // build regexes without control chars in the source
+	const boldColor = raw.match(new RegExp(`${esc}\\[38;2;(\\d+;\\d+;\\d+)m${esc}\\[1mbold words`));
+	assert.ok(boldColor, "bold text must be wrapped in a foreground color + bold");
+	const bodyColor = raw.match(new RegExp(`${esc}\\[38;2;(\\d+;\\d+;\\d+)mNormal text`));
+	assert.ok(bodyColor, "body text carries the default color");
+	assert.notEqual(boldColor[1], bodyColor[1], "bold is a distinct theme color, not white body text");
 });

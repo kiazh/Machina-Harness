@@ -18,14 +18,11 @@ import os
 import shlex
 from pathlib import Path
 
-from harbor.agents.agent_auth_resolution import (
-    ModelConnectionSpec,
-    ProviderAccess,
-)
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
+from harbor.agents.model_connection import ModelConnectionSpec
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
-from harbor.models.model_api_format import ModelApiFormat
 
 
 class Machina(BaseInstalledAgent):
@@ -33,27 +30,16 @@ class Machina(BaseInstalledAgent):
 
     DEFAULT_SETUP_TIMEOUT_SEC = 1200.0
 
-    MODEL_CONNECTION = ModelConnectionSpec(
-        agent_provider_access=ProviderAccess(
-            api_key_candidate_names=["DEEPSEEK_API_KEY"],
-            base_url_candidate_names=["DEEPSEEK_BASE_URL"],
-        ),
-        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
-        default_api_format_by_provider={
-            "deepseek": ModelApiFormat.OPENAI_CHAT_COMPLETIONS,
-        },
-        base_url_destination_names={
-            "deepseek": "DEEPSEEK_BASE_URL",
-            "default": "OPENAI_BASE_URL",
-        },
-    )
+    capabilities = AgentCapabilities()
+
+    # DeepSeek is resolved from the model slug; Harbor passes the provider's
+    # standard credential env through unchanged (same contract goose/opencode
+    # use), so Machina reads DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL directly.
+    MODEL_CONNECTION = ModelConnectionSpec(default_provider="deepseek", passthrough=True)
 
     @staticmethod
     def name() -> str:
         return "machina"
-
-    def version(self) -> str | None:
-        return self._version
 
     @staticmethod
     def _wheel_path() -> Path:
@@ -74,15 +60,49 @@ class Machina(BaseInstalledAgent):
             )
         return candidates[0]
 
+    @staticmethod
+    def _opencode_auth_path() -> Path | None:
+        """Local opencode-go OAuth token file to carry into the container."""
+        explicit = os.environ.get("MACHINA_OPENCODE_GO_AUTH_FILE")
+        candidate = Path(explicit) if explicit else Path.home() / ".machina" / "auth" / "opencode-go.json"
+        return candidate if candidate.is_file() else None
+
     async def install(self, environment: BaseEnvironment) -> None:
+        # pgvector IS required (schema.sql CREATE EXTENSION vector + vector(1536)
+        # columns), so init hard-fails without it. Add the official PostgreSQL
+        # APT repo (PGDG) which ships a *prebuilt* pgvector for every PG major,
+        # so we install a package instead of a slow from-source build. Fall back
+        # to source only if the repo add fails.
         await self.exec_as_root(
             environment,
             command=(
-                "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "
-                "python3 python3-pip postgresql postgresql-contrib "
-                "postgresql-16-pgvector"
+                "set -e; "
+                "export DEBIAN_FRONTEND=noninteractive; "
+                # --no-install-recommends keeps the install small (less to
+                # download/unpack), which matters most under VM memory pressure.
+                "APT='apt-get install -y --no-install-recommends'; "
+                "apt-get update -qq; "
+                "$APT python3 python3-pip postgresql ca-certificates curl; "
+                'PGMAJOR="$(ls /etc/postgresql 2>/dev/null | head -1)"; '
+                'echo "detected postgres major: ${PGMAJOR:-unknown}"; '
+                'if $APT "postgresql-${PGMAJOR}-pgvector"; then '
+                '  echo "pgvector from base repo"; '
+                "else "
+                "  install -d /usr/share/postgresql-common/pgdg; "
+                "  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc "
+                "    -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc; "
+                '  . /etc/os-release 2>/dev/null; '
+                '  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] '
+                'https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" '
+                "    > /etc/apt/sources.list.d/pgdg.list; "
+                "  apt-get update -qq; "
+                '  $APT "postgresql-${PGMAJOR}-pgvector" || '
+                "  ( $APT git build-essential postgresql-server-dev-all && "
+                "    git clone --depth 1 https://github.com/pgvector/pgvector.git /tmp/pgvector && "
+                "    make -C /tmp/pgvector && make -C /tmp/pgvector install ); "
+                "fi"
             ),
-            timeout_sec=900,
+            timeout_sec=1200,
         )
         wheel = self._wheel_path()
         remote_wheel = f"/tmp/{wheel.name}"
@@ -99,7 +119,10 @@ class Machina(BaseInstalledAgent):
             environment,
             command=(
                 "set -e; "
-                "service postgresql start || pg_ctlcluster 16 main start; "
+                'PGMAJOR="$(ls /etc/postgresql 2>/dev/null | head -1)"; '
+                "(service postgresql start || "
+                'pg_ctlcluster "${PGMAJOR}" main start) 2>/dev/null || true; '
+                "sleep 2; "
                 'su postgres -c "psql -v ON_ERROR_STOP=1 -c '
                 '\\"ALTER USER postgres PASSWORD \'postgres\';\\""; '
                 "su postgres -c 'createdb machina' 2>/dev/null || true"
@@ -118,6 +141,16 @@ class Machina(BaseInstalledAgent):
             },
             timeout_sec=300,
         )
+        # Carry the opencode-go OAuth token into the container so Machina runs
+        # on the funded OpenCode subscription (no raw provider API key needed).
+        auth = self._opencode_auth_path()
+        if auth is not None:
+            await self.exec_as_root(
+                environment,
+                command="mkdir -p /tmp/machina-home/auth",
+                timeout_sec=60,
+            )
+            await environment.upload_file(auth, "/tmp/machina-home/auth/opencode-go.json")
 
     @with_prompt_template
     async def run(
@@ -126,23 +159,30 @@ class Machina(BaseInstalledAgent):
         environment: BaseEnvironment,
         context: AgentContext,
     ) -> None:
-        if not self.model_name:
-            raise ValueError("Machina requires --model provider/model")
-        model = self.model_name.partition("/")[2] or self.model_name
-        connection = self.model_connection
+        # Run on the opencode-go subscription (funded) rather than a raw
+        # provider key. The model id is opencode-go's own catalog name; honor
+        # an explicit --model override, else default to the eval track model.
+        requested = (self.model_name or "").partition("/")[2] or (self.model_name or "")
+        model = requested or "deepseek-v4.1-flash"
+        auth_present = self._opencode_auth_path() is not None
         env: dict[str, str] = {
-            **connection.env,
             "DATABASE_URL": "postgresql://postgres:postgres@127.0.0.1:5432/machina",
             "MACHINA_HOME": "/tmp/machina-home",
+            "MACHINA_OPENCODE_GO_AUTH_FILE": "/tmp/machina-home/auth/opencode-go.json",
             "MACHINA_WORKSPACE_ROOT": "/app",
             "MACHINA_ENV_FILE": "/dev/null",
-            "MACHINA_PROVIDER": "deepseek",
+            "MACHINA_PROVIDER": "opencode-go",
             "MACHINA_MODEL": model,
             "MACHINA_TERMINAL_SHELL": "posix",
         }
+        if not auth_present:
+            raise ValueError(
+                "opencode-go auth file not found locally; run `machina auth` for "
+                "opencode-go or set MACHINA_OPENCODE_GO_AUTH_FILE."
+            )
         command = (
             "mkdir -p /logs/agent /tmp/machina-home && "
-            f"cd /app && python3 -m machina chat --provider deepseek --model "
+            f"cd /app && python3 -m machina chat --provider opencode-go --model "
             f"{shlex.quote(model)} --mode full --quiet {shlex.quote(instruction)} "
             "2>&1 | tee /logs/agent/machina.txt || true; "
             "python3 -m machina usage --json "

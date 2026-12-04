@@ -190,6 +190,16 @@ class ArtifactStore:
             return None
         if not isinstance(content, str) or not content:
             return None
+        # Postgres text columns reject the NUL byte; binary/raw tool output
+        # (ffmpeg logs, hex dumps) otherwise fails the INSERT with
+        # CharacterNotInRepertoireError and loses the artifact entirely. Strip
+        # it before hashing/storing so content, revision and column agree.
+        if "\x00" in content:
+            content = content.replace("\x00", "")
+            if not content:
+                return None
+        if summary and "\x00" in summary:
+            summary = summary.replace("\x00", "")
         max_chars = int(_setting("artifact_max_chars", 2_000_000))
         if len(content) > max_chars:
             # Refuse rather than silently store a differently-sized original:
