@@ -22,7 +22,12 @@ _REPAIR_INTENT_RE = re.compile(
     # loop (and lose delegation/skills). Require an actual repair symptom.
     r"\b(?:fix|bugs?|regression|patch|repair|broken)\b"
     r"|\b(?:failing|failed)\s+(?:tests?|builds?|checks?|linters?)\b"
-    r"|\b(?:tests?|builds?|checks?|linters?)\b[^.!?\n]{0,24}\b(?:fails?|failed|failing|failure)\b",
+    # Require a failure predicate, so a reporting requirement such as "test
+    # was passed or failed" does not impose repair budgets or tool restrictions.
+    r"|\b(?:tests?|builds?|checks?|linters?)[ \t]+"
+    r"(?:(?:is|are|was|were|has|have|been|keep|keeps|still|now|currently|"
+    r"repeatedly|intermittently)[ \t]+){0,4}"
+    r"(?:fails?|failed|failing|failure)\b",
     re.IGNORECASE,
 )
 DEFAULT_REPAIR_DEADLINE_SECONDS = 600.0
