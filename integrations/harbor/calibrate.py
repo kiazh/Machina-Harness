@@ -12,7 +12,7 @@ from statistics import mean
 from integrations.harbor.report import summarize_trial
 
 SETTING = "MACHINA_REQUEST_WORKING_SET_TOKENS"
-SCORED_EXCEPTIONS = {None, "AgentTimeoutError"}
+SCORED_EXCEPTIONS = {None, "AgentTimeoutError", "NonZeroAgentExitCodeError"}
 
 
 def _load(jobs: list[Path], target: int) -> dict[str, list[tuple[dict, dict]]]:

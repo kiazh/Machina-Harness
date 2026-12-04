@@ -39,6 +39,10 @@ def _job(root, name, task, target, *, tokens, reward=1, model="opencode-go/deeps
                     "environment": {"type": "runta"},
                 },
                 "verifier_result": {"rewards": {"reward": reward}},
+                # An agent process can exit nonzero and still leave a scored artifact.
+                "exception_info": {"exception_type": "NonZeroAgentExitCodeError"}
+                if not reward
+                else None,
                 "agent_result": {"n_input_tokens": tokens, "cost_usd": tokens / 1000},
                 "agent_execution": timing,
                 "verifier": timing,
