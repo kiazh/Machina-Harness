@@ -55,6 +55,13 @@ cache-read tokens, and reported model cost. When the job predates Harbor's
 usage import, the report uses the original Machina usage artifact. Cache reads
 are part of input token usage. Missing measurements appear as `null`.
 
+To measure a bounded provider working set, pass
+`--ae MACHINA_REQUEST_WORKING_SET_TOKENS=48000`. The target keeps instructions
+and recent tool results while reducing older execution history sent to the
+provider. If required context exceeds the target, the request can use the
+model's full window. Compare verifier reward, total input, cache reads, and cost
+with a run on the same task and provider before choosing a production target.
+
 ## Verified trial
 
 On 2026-11-10 the adapter completed a real `data-anonymization` trial:

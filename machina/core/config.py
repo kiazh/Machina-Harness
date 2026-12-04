@@ -470,6 +470,8 @@ DEFAULTS: dict[str, Any] = {
     # internal/docs/verification/DETERMINISTIC_SKILLS_B3_EVIDENCE.md §10. Off reverts to
     # shadow-only (bounded comparison log, byte-identical outgoing payloads).
     "request_projection_enabled": True,
+    # Soft target for the provider working set. Zero uses the model window.
+    "request_working_set_tokens": 0,
     # Evidence projection: exact-duplicate removal plus token-budgeted
     # coverage selection across memory/RAG/archive excerpts; omissions are
     # disclosed in the prompt section. 0 tokens disables the budget.
@@ -791,6 +793,7 @@ def _check_int_bounds(key: str, val: int) -> None:
         "artifact_max_per_session": (0, 100_000),
         "artifact_max_chars": (1000, 100_000_000),
         "retrieval_token_budget": (0, 1_000_000),
+        "request_working_set_tokens": (0, 1_000_000),
         "memory_digest_max_chars": (200, 8000),
         "memory_digest_max_facts": (1, 20),
         "memory_digest_candidates": (1, 64),
@@ -985,6 +988,7 @@ class Config:
     # B2: wire the shared request projector (both loops). Default ON since the
     # Track B live-provider rollout gate succeeded; see DEFAULTS for evidence.
     request_projection_enabled: bool = True
+    request_working_set_tokens: int = 0
     retrieval_selection_enabled: bool = True
     retrieval_token_budget: int = 6000
     output_policy: str = "legacy"

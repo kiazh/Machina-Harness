@@ -42,7 +42,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from machina.core.artifacts import artifact_store
@@ -385,6 +385,24 @@ async def _shadow_note(
     return report
 
 
+def _project_with_working_set(inp: ProjectionInput, target: int) -> ProjectionResult:
+    if 0 < target < inp.budget_tokens:
+        # A spending target may omit old execution rounds. Keep every
+        # instruction and preserve tool-call/result groups via the projector.
+        messages = tuple(
+            replace(unit, protected=True)
+            if unit.role in {"system", "developer", "user"} and not unit.protected
+            else unit
+            for unit in inp.messages
+        )
+        projected = project_request(replace(inp, messages=messages, budget_tokens=target))
+        if projected.refusal is None:
+            return projected
+        # A large required instruction or recent tool result may exceed the
+        # target. Use the established hard-capacity path in that case.
+    return project_request(inp)
+
+
 async def _wired_gate(
     messages: list[dict[str, Any]],
     *,
@@ -412,7 +430,8 @@ async def _wired_gate(
         )
         # project_request is pure but CPU-bound (bounded fit passes through
         # the token counter); run it off the event loop.
-        result = await asyncio.to_thread(project_request, inp)
+        target = int(config.get("request_working_set_tokens") or 0)
+        result = await asyncio.to_thread(_project_with_working_set, inp, target)
     except Exception as error:
         record_failure("request_gate.wired", error)
         _audit_decision(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,6 +34,78 @@ def _input() -> ProjectionInput:
         budget_tokens=100,
         count_tokens=lambda _messages: 1,
     )
+
+
+@pytest.mark.asyncio
+async def test_harness_working_set_preserves_instructions_and_recent_tool_batch(monkeypatch):
+    monkeypatch.setattr(
+        gate_module.config,
+        "get",
+        lambda key: {
+            "request_projection_enabled": True,
+            "request_working_set_tokens": 400,
+        }.get(key),
+    )
+    monkeypatch.setattr(gate_module, "_effective_turn_budget", lambda *_: 4000)
+    monkeypatch.setattr(
+        gate_module,
+        "_request_context_tokens",
+        lambda messages, *_: sum(len(message.get("content") or "") for message in messages),
+    )
+    messages = [
+        {"role": "system", "content": "Follow the workspace instructions."},
+        {"role": "user", "content": "Build and verify the evaluator."},
+    ]
+    for index in range(20):
+        call = {
+            "id": str(index),
+            "type": "function",
+            "function": {"name": "terminal", "arguments": "{}"},
+        }
+        messages.extend(
+            [
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {
+                    "role": "tool",
+                    "content": f"Result {index}: " + "x" * 35,
+                    "tool_call_id": str(index),
+                },
+            ]
+        )
+    messages.insert(4, {"role": "user", "content": "Keep support for closures."})
+    gate = await gate_module.evaluate_request(
+        messages,
+        session=SimpleNamespace(),
+        provider=object(),
+        tool_defs=[],
+        session_id="session",
+        agent_id="harness",
+        user_message=messages[1]["content"],
+    )
+    assert gate.failure is None
+    assert gate.effective_budget == 4000
+    assert gate.request_tokens <= 400
+    assert all(message in gate.messages for message in (messages[0], messages[1], messages[4]))
+    assert gate.messages[-2:] == messages[-2:]
+    assert len(messages) == 43
+    assert [m["tool_call_id"] for m in gate.messages if m["role"] == "tool"] == [
+        m["tool_calls"][0]["id"] for m in gate.messages if m.get("tool_calls")
+    ]
+
+    # A required recent result larger than the soft target can still use
+    # the model's hard window.
+    messages[-1]["content"] = "required output " * 40
+    gate = await gate_module.evaluate_request(
+        messages,
+        session=SimpleNamespace(),
+        provider=object(),
+        tool_defs=[],
+        session_id="session",
+        agent_id="harness",
+        user_message=messages[1]["content"],
+    )
+    assert gate.failure is None
+    assert gate.messages[-2:] == messages[-2:]
 
 
 @pytest.mark.asyncio
