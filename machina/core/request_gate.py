@@ -395,15 +395,7 @@ def _project_with_working_set(inp: ProjectionInput, target: int) -> ProjectionRe
             else unit
             for unit in inp.messages
         )
-        projected = project_request(
-            replace(
-                inp,
-                messages=messages,
-                budget_tokens=target,
-                min_recent_groups=4,
-                history_batch_size=8,
-            )
-        )
+        projected = project_request(replace(inp, messages=messages, budget_tokens=target))
         if projected.refusal is None:
             return projected
         # A large required instruction or recent tool result may exceed the
