@@ -238,6 +238,7 @@ class CustomAgent(BaseInstalledAgent):
         self._api_key_name = kwargs.get("model_api_key_name")
         self._api_base = kwargs.get("api_base") or kwargs.get("base_url")
         self._instruction = ""
+        self._run_metadata: dict[str, Any] = {}
         self._run_timeout_sec = None if run_timeout_sec is None else float(run_timeout_sec)
         if self._run_timeout_sec is not None and (
             not math.isfinite(self._run_timeout_sec) or self._run_timeout_sec <= 0
@@ -412,6 +413,7 @@ class CustomAgent(BaseInstalledAgent):
         # Keep the real instruction for the ATIF root step; Machina does not
         # echo it back, so the trajectory would otherwise lack it.
         self._instruction = instruction
+        self._run_metadata.clear()
 
         env: dict[str, str] = {
             "DATABASE_URL": DB_URL,
@@ -470,12 +472,9 @@ class CustomAgent(BaseInstalledAgent):
                 self.logger.warning("Machina cancellation cleanup failed (%s)", type(exc).__name__)
             raise
 
-        context.metadata = {
-            **(context.metadata or {}),
-            "machina_exit_code": result.return_code,
-        }
+        self._run_metadata["machina_exit_code"] = result.return_code
         if result.return_code == 124 and self._run_timeout_sec is not None:
-            context.metadata["machina_run_timeout_sec"] = self._run_timeout_sec
+            self._run_metadata["machina_run_timeout_sec"] = self._run_timeout_sec
             raise TimeoutError(f"Machina reached its {self._run_timeout_sec:g}s run limit")
         if result.return_code != 124:
             await environment.exec(export, env=env, timeout_sec=45)
@@ -505,6 +504,10 @@ class CustomAgent(BaseInstalledAgent):
         are optional: a missing artifact degrades to a clearly-marked partial
         export rather than a crash. No reasoning, tokens, or costs are invented.
         """
+        # Harbor invokes this hook only for an empty context after downloading
+        # agent logs. Record the exit metadata here with the usage and trace.
+        if self._run_metadata:
+            context.metadata = {**(context.metadata or {}), **self._run_metadata}
         self._apply_usage(context)
         self._record_model_usage(context, self._model_id())
         self._write_trajectory(context)

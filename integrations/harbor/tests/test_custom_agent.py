@@ -6,10 +6,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
+from harbor.trial.single_step import SingleStepTrial
 
 from integrations.harbor import custom_agent
 
@@ -41,6 +43,27 @@ class RemoteExec:
 
 
 class CustomAgentProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_harbor_imports_usage_and_trajectory_after_a_normal_exit(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            logs = Path(workspace)
+            (logs / "machina-usage.json").write_text(
+                '{"session":{"knownPromptTokens":70,"knownCompletionTokens":8}}'
+            )
+            (logs / "machina-transcript.json").write_text(
+                '{"turns":[{"chunk_type":"assistant_message","content":"Done."}]}'
+            )
+            agent = custom_agent.CustomAgent(logs_dir=logs)
+            environment = SimpleNamespace(exec=AsyncMock(return_value=ExecResult(return_code=0)))
+            context = AgentContext()
+            await agent.run("test task", environment, context)
+
+            trial = SimpleNamespace(agent=agent, user_agent=None)
+            SingleStepTrial._populate_agent_context(trial, context)
+
+            self.assertEqual(context.n_input_tokens, 70)
+            self.assertEqual(context.metadata["machina_exit_code"], 0)
+            self.assertTrue((logs / "trajectory.json").exists())
+
     async def test_remote_deadline_stops_the_process_group(self):
         with tempfile.TemporaryDirectory() as workspace:
             state = str(Path(workspace) / "state")
