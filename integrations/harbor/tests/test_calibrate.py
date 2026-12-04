@@ -78,11 +78,17 @@ def test_calibration_recommends_only_a_policy_that_transfers(tmp_path):
     holdout_inactive = _job(
         tmp_path, "holdout-inactive", "holdout", 48_000, tokens=100, trims=False
     )
+    short_before = _job(tmp_path, "short-before", "short", 0, tokens=1000)
+    short_after = _job(tmp_path, "short-after", "short", 48_000, tokens=10, trims=False)
+    costly_after = _job(tmp_path, "costly-after", "holdout", 48_000, tokens=350)
     assert assess(48_000, training, (holdout_baseline, holdout_pass))["proposed_defaults"] == {
         "request_working_set_tokens": 48_000
     }
     assert not assess(48_000, training, (holdout_baseline, holdout_fail))["proposed_defaults"]
     assert not assess(48_000, training, (holdout_baseline, holdout_inactive))["proposed_defaults"]
+    assert not assess(
+        48_000, training, (holdout_baseline + short_before, costly_after + short_after)
+    )["proposed_defaults"]
     with pytest.raises(ValueError, match="disjoint"):
         assess(48_000, training, training)
     mismatched = _job(tmp_path, "wrong-model", "holdout", 48_000, tokens=150, model="custom/other")
