@@ -17,6 +17,7 @@ from machina.core.task_run import (
     EXPLORATION_FINAL_TEXT,
     EXPLORATION_LISTING_NUDGE,
     TASK_RUN_ARTIFACT_NUDGE,
+    TASK_RUN_BUILD_NUDGE,
     TASK_RUN_CHECKPOINT_NUDGE,
     TASK_RUN_CHURN_TEXT,
     TASK_RUN_DEADLINE_NUDGE,
@@ -1183,6 +1184,19 @@ def test_turn_checkpoint_is_a_nudge_not_a_hard_stop():
     assert p.take_nudge() != TASK_RUN_CHECKPOINT_NUDGE
     # There is no ceiling: an arbitrarily long turn still never self-stops.
     assert p.stop_reason(turns=1_000_000, tool_calls=1_000_000) is None
+
+
+def test_run_build_nudge_is_one_shot_at_the_halfway_point() -> None:
+    policy = TaskRunPolicy(CHAT, build_epoch=time.time() - 1)
+
+    assert policy.take_nudge() == TASK_RUN_BUILD_NUDGE
+    assert policy.take_nudge() != TASK_RUN_BUILD_NUDGE
+
+
+def test_run_build_nudge_waits_before_the_halfway_point() -> None:
+    policy = TaskRunPolicy(CHAT, build_epoch=time.time() + 3600)
+
+    assert policy.take_nudge() is None
 
 
 def test_run_deadline_nudges_once_near_the_end() -> None:

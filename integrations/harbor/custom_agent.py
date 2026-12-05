@@ -432,12 +432,15 @@ class CustomAgent(BaseInstalledAgent):
             "MACHINA_TERMINAL_SHELL": "posix",
         }
         if self._run_timeout_sec is not None:
-            # Stop the turn two minutes before the process deadline, leaving
-            # time to export the transcript and run the verifier. The policy
-            # warns five minutes before this stop and then forces a tool-free
-            # final answer instead of letting the runner kill the turn.
+            # Build by the halfway point, warn five minutes before the stop,
+            # then force a tool-free final answer two minutes early so the
+            # transcript exports and the verifier runs before the hard kill.
+            started = time.time()
+            env["MACHINA_RUN_BUILD_EPOCH"] = str(
+                int(started + max(1.0, self._run_timeout_sec * 0.55))
+            )
             env["MACHINA_RUN_DEADLINE_EPOCH"] = str(
-                int(time.time() + max(1.0, self._run_timeout_sec - 120))
+                int(started + max(1.0, self._run_timeout_sec - 300))
             )
         if auth_present:
             env["MACHINA_OPENCODE_GO_AUTH_FILE"] = f"{MACHINA_HOME}/auth/opencode-go.json"

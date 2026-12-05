@@ -82,6 +82,7 @@ MAX_TURNS_ENV = "MACHINA_TASK_RUN_MAX_TURNS"
 MAX_TOOL_CALLS_ENV = "MACHINA_TASK_RUN_MAX_TOOL_CALLS"
 CHECKPOINT_TURNS_ENV = "MACHINA_TASK_RUN_CHECKPOINT_TURNS"
 DEADLINE_EPOCH_ENV = "MACHINA_RUN_DEADLINE_EPOCH"
+BUILD_EPOCH_ENV = "MACHINA_RUN_BUILD_EPOCH"
 LEAN_TOOLS_ENV = "MACHINA_REPAIR_LEAN_TOOLS"
 
 # A repair turn should not spend context on web research, memory management,
@@ -168,6 +169,12 @@ TASK_RUN_WRAP_UP_NUDGE = (
     "findings and links you actually verified, plus a short list of what you could "
     "not check. A partial but honest report is better than a failed turn."
 )
+TASK_RUN_BUILD_NUDGE = (
+    "Build checkpoint: you are past the halfway point of this run. If the "
+    "requested file or artifact does not exist, write a complete working version "
+    "now, even if rough. If it exists, run the acceptance check and fix only what "
+    "fails. Stop reading, measuring, or probing until the deliverable exists."
+)
 TASK_RUN_DEADLINE_NUDGE = (
     "The run deadline is within a few minutes. Stop expanding or verifying. "
     "Make sure the deliverable exists and is runnable, run only the single most "
@@ -185,10 +192,12 @@ TASK_RUN_CHECKPOINT_NUDGE = (
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
     "This turn's task-run budget or run deadline is exhausted. Do not call any "
     "tools, and do not output XML, DSML, or any other tool-call syntax. Write plain "
-    "prose: the best final answer from the evidence already gathered, naming what "
-    "you verified, what remains unchecked, and the source links or file paths you "
-    "actually saw. Do not invent results, do not ask whether to continue, and do "
-    "not restate the request. The report will be treated as a bounded checkpoint."
+    "prose under 200 words: the best final answer from the evidence already gathered, "
+    "naming what you verified, what remains unchecked, and the source links or file "
+    "paths you actually saw. Do not paste code or file contents; any deliverable is "
+    "already on disk or was not written. Do not invent results, do not ask whether "
+    "to continue, and do not restate the request. The report will be treated as a "
+    "bounded checkpoint."
 )
 TASK_RUN_FINAL_ANSWER_MARKER = (
     "[Budget checkpoint: this report was finalized at the per-turn limit. "
@@ -384,7 +393,16 @@ def configured_checkpoint_turns() -> int:
 
 def configured_deadline_epoch() -> float | None:
     """The absolute run deadline supplied by a bounded runner, if any."""
-    raw = os.environ.get(DEADLINE_EPOCH_ENV)
+    return _configured_epoch(DEADLINE_EPOCH_ENV)
+
+
+def configured_build_epoch() -> float | None:
+    """The build checkpoint supplied by a bounded runner, if any."""
+    return _configured_epoch(BUILD_EPOCH_ENV)
+
+
+def _configured_epoch(name: str) -> float | None:
+    raw = os.environ.get(name)
     if raw is None or not str(raw).strip():
         return None
     try:
@@ -558,6 +576,7 @@ class TaskRunPolicy:
         wrap_up_turns: int = DEFAULT_WRAP_UP_TURNS,
         wrap_up_tool_calls: int = DEFAULT_WRAP_UP_TOOL_CALLS,
         deadline_epoch: float | None = None,
+        build_epoch: float | None = None,
     ) -> None:
         intent = assignment_text(user_message)
         self.active = is_repair_task(intent)
@@ -573,6 +592,7 @@ class TaskRunPolicy:
         self.deadline_epoch = (
             configured_deadline_epoch() if deadline_epoch is None else deadline_epoch
         )
+        self.build_epoch = configured_build_epoch() if build_epoch is None else build_epoch
         self.max_repeats = max(1, max_repeats)
         self.max_action_repeats = max(1, max_action_repeats)
         self.max_recall_calls = max(1, max_recall_calls)
@@ -620,6 +640,7 @@ class TaskRunPolicy:
         self._wrap_up_nudged = False
         self._checkpoint_nudged = False
         self._deadline_nudged = False
+        self._build_nudged = False
         self.final_answer_taken = False
         # Churn = rewriting the same file again and again without any new
         # verification passing. Distinct from identical-action repetition: the
@@ -893,6 +914,13 @@ class TaskRunPolicy:
         ):
             self._deadline_nudged = True
             return TASK_RUN_DEADLINE_NUDGE
+        if (
+            not self._build_nudged
+            and self.build_epoch is not None
+            and time.time() >= self.build_epoch
+        ):
+            self._build_nudged = True
+            return TASK_RUN_BUILD_NUDGE
         loop_after = (rsi_choice.get() or {}).get("economy", {}).get("loop_after")
         if (
             loop_after is not None
@@ -999,6 +1027,8 @@ class TaskRunPolicy:
             "final_answer_taken": self.final_answer_taken,
             "deadline_epoch": self.deadline_epoch,
             "deadline_nudged": self._deadline_nudged,
+            "build_epoch": self.build_epoch,
+            "build_nudged": self._build_nudged,
         }
 
 
