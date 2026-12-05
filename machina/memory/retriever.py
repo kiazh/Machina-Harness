@@ -3,8 +3,8 @@
 Pipeline: dense vector search + sparse keyword search → merge → re-rank → top-K
 
 Ranking contract (FM5 W1/W3): relevance is primary. Keyword matches are
-scored as a *fraction* of query keywords, catalog/echo content is demoted
-(never dropped), and recency/importance only break ties.
+scored as a fraction of query keywords. When both lanes contribute, rank
+fusion combines their evidence. Catalog and recall echoes are demoted.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ DEFAULT_TOP_K = 5
 # Weight for dense vs sparse in hybrid scoring
 DENSE_WEIGHT = 0.7
 SPARSE_WEIGHT = 0.3
+RRF_K = 60
 
 # Minimum similarity threshold for dense results
 MIN_SIMILARITY_THRESHOLD = 0.3
@@ -604,41 +605,33 @@ class MemoryRetriever:
         dense_results: list[tuple[MemoryEntry, float]],
         sparse_results: list[tuple[MemoryEntry, float]],
     ) -> list[RetrievedMemory]:
-        """Merge dense and sparse results, deduplicating by memory ID.
+        """Fuse ranked lanes when both respond, preserving single-lane scores.
 
-        Combined relevance = DENSE_WEIGHT * dense_score + SPARSE_WEIGHT *
-        sparse_score (both normalized to [0, 1]). Catalog/recall-echo content
-        is then demoted by ``CATALOG_DEMOTION_FACTOR`` — never dropped.
-
-        Sort order (FM5 W1/W3): demoted relevance first, then authority tier,
-        then recency, then importance, then Ebbinghaus strength. Recency and
-        importance are tiebreakers only; they never outrank relevance.
+        Cosine similarity and matched-keyword fractions are different scales.
+        Rank fusion rewards agreement without treating their scores as comparable.
+        Multiply by the rank-one denominator to keep graph expansion on the
+        existing 0–1 score scale.
         """
         from machina.memory.forgetting import ForgettingModel
 
-        _forgetting = ForgettingModel()
+        forgetting = ForgettingModel()
+        hybrid = bool(dense_results and sparse_results)
         merged: dict[uuid.UUID, RetrievedMemory] = {}
 
-        for entry, score in dense_results:
-            merged[entry.id] = RetrievedMemory(
-                memory=entry,
-                score=max(0.0, min(1.0, float(score))) * DENSE_WEIGHT,
-                source="dense",
-            )
-
-        for entry, score in sparse_results:
-            sparse_score = max(0.0, min(1.0, float(score))) * SPARSE_WEIGHT
-            if entry.id in merged:
-                # Memory found in both — combine scores
-                existing = merged[entry.id]
-                existing.score += sparse_score
-                existing.source = "hybrid"
-            else:
-                merged[entry.id] = RetrievedMemory(
-                    memory=entry,
-                    score=sparse_score,
-                    source="sparse",
+        for rows, source, weight in (
+            (dense_results, "dense", DENSE_WEIGHT),
+            (sparse_results, "sparse", SPARSE_WEIGHT),
+        ):
+            for rank, (entry, raw_score) in enumerate(rows, 1):
+                relevance = (
+                    (RRF_K + 1) / (RRF_K + rank) if hybrid else max(0.0, min(1.0, float(raw_score)))
                 )
+                score = weight * relevance
+                if entry.id in merged:
+                    merged[entry.id].score += score
+                    merged[entry.id].source = "hybrid"
+                else:
+                    merged[entry.id] = RetrievedMemory(memory=entry, score=score, source=source)
 
         # Authority tier is an O(len(content)) classification; compute it once
         # per merged memory and reuse it for demotion and the rank key.
@@ -657,7 +650,7 @@ class MemoryRetriever:
             except Exception:
                 timestamp = 0.0
             try:
-                strength = _forgetting.current_strength(memory)
+                strength = forgetting.current_strength(memory)
             except Exception:
                 strength = 1.0
             return (

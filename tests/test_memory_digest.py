@@ -128,3 +128,19 @@ async def test_retriever_digest_overfetches_then_builds_digest(monkeypatch) -> N
     assert seen["limit"] == 12  # explicit candidate_limit wins over top_k=5
     assert "PostgreSQL" in digest.text
     assert "Redis" in digest.text
+
+
+def test_hybrid_rank_fusion_rewards_agreement_across_score_scales() -> None:
+    retriever = MemoryRetriever()
+    dense_only = _memory("A different deployment uses SQLite.", score=1).memory
+    shared = _memory("The application deploys PostgreSQL on staging.", score=1).memory
+    sparse_only = _memory("Staging was rebuilt on Friday.", score=1).memory
+
+    results = retriever._merge_results(
+        [(dense_only, 0.99), (shared, 0.32)],
+        [(shared, 0.08), (sparse_only, 0.07)],
+    )
+
+    assert results[0].memory.id == shared.id
+    assert results[0].source == "hybrid"
+    assert retriever._merge_results([], [(shared, 0.5)])[0].score == pytest.approx(0.15)

@@ -102,6 +102,13 @@ Extract:
 - Facts ("user's account ID is 4782, subscription tier: Pro")
 - Task outcomes ("deployment failed due to port conflict")
 
+Write one independently useful fact per item. Name the person, project, or
+entity instead of using an ambiguous pronoun. Keep reported events attributed
+to their speaker. Preserve exact event dates and state changes when the source
+supports them. Resolve relative dates only when the recorded date anchors an
+unambiguous reference. Keep uncertain dates uncertain. The recorded date is
+the date of the message, which can differ from the event date.
+
 Do NOT extract:
 - Small talk and greetings
 - Redundant confirmations ("ok", "thanks")
@@ -741,9 +748,17 @@ class MemoryConsolidator:
     def _format_conversation(self, chunks: list[ContextChunk]) -> str:
         """Format context chunks into a conversation string for LLM extraction."""
         lines: list[str] = []
+        recorded_date = None
         for chunk in chunks:
             chunk_type = chunk.chunk_type
             payload = chunk.payload
+            if chunk_type not in {"user_message", "assistant_message", "tool_call", "result"}:
+                continue
+            timestamp = getattr(chunk, "created_at", None)
+            day = timestamp.date().isoformat() if timestamp is not None else None
+            if day != recorded_date:
+                recorded_date = day
+                lines.append(f"[Recorded date: {day or 'unknown'}]")
 
             if chunk_type == "user_message":
                 content = payload.get("content", "")

@@ -27,6 +27,7 @@ class DialogueTurn:
     dia_id: str
     speaker: str
     text: str
+    recorded_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ def load_locomo(path: str | Path) -> tuple[Conversation, ...]:
                 continue
             if not isinstance(rows, list):
                 raise ValueError(f"{key} must be a list")
+            recorded_at = item["conversation"].get(f"{key}_date_time", "")
             for row in rows:
                 if not isinstance(row, dict) or not isinstance(row.get("dia_id"), str):
                     raise ValueError("dialogue turn needs dia_id")
@@ -90,7 +92,14 @@ def load_locomo(path: str | Path) -> tuple[Conversation, ...]:
                 text = row.get("text", "")
                 if not isinstance(speaker, str) or not isinstance(text, str):
                     raise ValueError("dialogue turn text and speaker must be strings")
-                turns.append(DialogueTurn(row["dia_id"], speaker, text))
+                turns.append(
+                    DialogueTurn(
+                        row["dia_id"],
+                        speaker,
+                        text,
+                        recorded_at if isinstance(recorded_at, str) else "",
+                    )
+                )
         if len({turn.dia_id for turn in turns}) != len(turns):
             raise ValueError("duplicate dialogue ID")
         questions = []
@@ -269,6 +278,7 @@ async def evaluate_archive_retrieval(
     reranker: Any | None = None,
     keyword_weight: float | None = None,
     dense_weight: float | None = None,
+    ranked_evidence: list[list[str]] | None = None,
 ) -> RetrievalMetrics:
     """Replay annotated turns through the actual PostgreSQL archive search.
 
@@ -434,6 +444,8 @@ async def evaluate_archive_retrieval(
                     modes["keyword-only"] += 1
         finally:
             await session_manager.delete(session.id)
+    if ranked_evidence is not None:
+        ranked_evidence.extend(rows[:k] for rows in rankings)
     metrics = evaluate_rankings(conversations, rankings, k=k)
     components: dict[str, dict[str, Any]] = {}
     if modes.get("hybrid") and not modes.get("keyword-only"):
@@ -615,6 +627,7 @@ class AnswerMetrics:
     mean_f1: float
     exact_match_rate: float
     scores: list[dict[str, Any]] = field(default_factory=list)
+    mean_evidence_tokens: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -741,62 +754,64 @@ async def generate_answer(
 async def evaluate_answers(
     conversations: Sequence[Conversation],
     provider: Any,
+    *,
+    k: int = 5,
+    ranked_evidence: Sequence[Sequence[str]] | None = None,
+    oracle_evidence: bool = False,
+    include_source_metadata: bool = False,
 ) -> AnswerMetrics:
-    """Evaluate answer accuracy across all conversations.
-
-    For each question with evidence, generates an answer using the provider
-    and scores it against the ground-truth answer using token F1.
-
-    Questions without evidence (adversarial) are skipped.
-    """
-    if not conversations:
-        raise ValueError("no conversations to evaluate")
+    """Score answers from retrieved evidence. Gold evidence is an opt-in ceiling."""
+    from machina.core.assembler import get_token_count
 
     scores: list[dict[str, Any]] = []
-    total_f1 = 0.0
-    total_exact = 0
-    count = 0
     skipped = 0
-
+    rankings = iter(ranked_evidence) if ranked_evidence is not None else None
     for conversation in conversations:
-        texts = {turn.dia_id: turn.text for turn in conversation.turns}
+        turns = {turn.dia_id: turn for turn in conversation.turns}
         for question in conversation.questions:
             if not question.evidence:
                 skipped += 1
                 continue
-            # Collect evidence text for the question's evidence IDs
+            if oracle_evidence:
+                ids = question.evidence
+            elif rankings is not None:
+                ids = next(rankings, None)
+                if ids is None:
+                    raise ValueError("missing retrieved evidence ranking")
+            else:
+                ids = lexical_retrieve(question.text, conversation.turns, k)
             evidence_texts = []
-            for dia_id in question.evidence:
-                if dia_id in texts:
-                    evidence_texts.append(texts[dia_id])
-
+            for dia_id in dict.fromkeys(ids):
+                if dia_id not in turns:
+                    continue
+                turn = turns[dia_id]
+                if include_source_metadata:
+                    source = " · ".join(part for part in (turn.recorded_at, turn.speaker) if part)
+                    evidence_texts.append(f"[{source}] {turn.text}" if source else turn.text)
+                else:
+                    evidence_texts.append(turn.text)
             prediction = await generate_answer(provider, question.text, evidence_texts)
             ground_truth = question.answer
-
-            f1 = token_f1(prediction, ground_truth)
-            exact = _normalize_answer(prediction) == _normalize_answer(ground_truth)
-
             scores.append(
                 {
                     "question": question.text,
                     "prediction": prediction,
                     "ground_truth": ground_truth,
-                    "f1": f1,
-                    "exact_match": exact,
+                    "f1": token_f1(prediction, ground_truth),
+                    "exact_match": _normalize_answer(prediction) == _normalize_answer(ground_truth),
+                    "evidence_tokens": sum(map(get_token_count, evidence_texts)),
                 }
             )
-            total_f1 += f1
-            total_exact += int(exact)
-            count += 1
-
-    if count == 0:
+    if not scores:
         raise ValueError("no questions with evidence to evaluate")
-
+    if rankings is not None and next(rankings, None) is not None:
+        raise ValueError("extra retrieved evidence rankings")
     return AnswerMetrics(
-        questions=count,
+        questions=len(scores),
         skipped_questions=skipped,
-        mean_f1=total_f1 / count,
-        exact_match_rate=total_exact / count,
+        mean_f1=statistics.mean(score["f1"] for score in scores),
+        exact_match_rate=statistics.mean(score["exact_match"] for score in scores),
+        mean_evidence_tokens=statistics.mean(score["evidence_tokens"] for score in scores),
         scores=scores,
     )
 
@@ -826,7 +841,25 @@ def main() -> None:
         "(no network; for smoke runs)",
     )
     parser.add_argument("--max-conversations", type=int, help="Limit samples for a smoke run")
+    parser.add_argument("--max-questions", type=int, help="Limit scored answer questions")
+    parser.add_argument(
+        "--category", type=int, choices=(1, 2, 3, 4), help="Restrict answer scoring to one category"
+    )
+    parser.add_argument("--provider", help="Answer model provider")
+    parser.add_argument("--model", help="Answer model identifier")
+    parser.add_argument(
+        "--oracle-evidence", action="store_true", help="Give the model gold evidence"
+    )
+    parser.add_argument(
+        "--source-metadata", action="store_true", help="Show speakers and session dates"
+    )
     args = parser.parse_args()
+    if args.k < 1 or (args.max_questions is not None and args.max_questions < 1):
+        parser.error("limits must be positive")
+    if not args.answers and (args.oracle_evidence or args.source_metadata or args.category):
+        parser.error("answer evidence options require --answers")
+    if args.answers and args.backend not in {"lexical", "archive"}:
+        parser.error("answer scoring supports lexical or archive retrieval")
     conversations = load_locomo(args.dataset)
     if args.max_conversations is not None:
         if args.max_conversations < 1:
@@ -834,26 +867,29 @@ def main() -> None:
         conversations = conversations[: args.max_conversations]
 
     if args.answers:
-        # Answer-accuracy mode: generate an answer per question and score it
-        # against the ground truth with token F1.
-        async def run_answers() -> AnswerMetrics:
-            if args.stub_answer is not None:
-                provider: Any = StubProvider(args.stub_answer)
-            else:
-                from machina.core.provider import get_provider
+        # Match Memori's non-adversarial question split, while using our own
+        # published token-F1 metric rather than an LLM judge.
+        remaining = args.max_questions
+        selected = []
+        for conversation in conversations:
+            questions = tuple(
+                q
+                for q in conversation.questions
+                if q.category != 5
+                and q.evidence
+                and (args.category is None or q.category == args.category)
+            )
+            if remaining is not None:
+                questions = questions[:remaining]
+                remaining -= len(questions)
+            if questions:
+                selected.append(replace(conversation, questions=questions))
+            if remaining == 0:
+                break
+        conversations = tuple(selected)
 
-                provider = get_provider()
-            return await evaluate_answers(conversations, provider)
-
-        answer_metrics = asyncio.run(run_answers())
-        result = answer_metrics.to_dict()
-        # Keep the per-question scores only in verbose/smoke runs; the summary
-        # is what a corpus run reports.
-        result.pop("scores", None)
-        print(json.dumps(result, indent=2, sort_keys=True))
-        return
-
-    if args.backend in ("archive", "session-recall", "title-only"):
+    ranked_evidence: list[list[str]] = []
+    if args.backend in ("archive", "session-recall", "title-only") and not args.oracle_evidence:
         if args.db_url and args.test_db:
             parser.error("use either --db-url or --test-db")
         database_url = args.db_url
@@ -876,14 +912,57 @@ def main() -> None:
                     return await evaluate_session_recall(conversations, k=args.k)
                 if args.backend == "title-only":
                     return await evaluate_session_recall(conversations, k=args.k, title_only=True)
-                return await evaluate_archive_retrieval(conversations, k=args.k), None
+                return (
+                    await evaluate_archive_retrieval(
+                        conversations,
+                        k=args.k,
+                        ranked_evidence=ranked_evidence if args.answers else None,
+                    ),
+                    None,
+                )
             finally:
                 await db.close()
 
         metrics, latency_ms = asyncio.run(run_database())
-    else:
+    elif not args.answers:
         metrics = evaluate_retrieval(conversations, k=args.k)
         latency_ms = None
+    if args.answers:
+
+        async def run_answers() -> AnswerMetrics:
+            if args.stub_answer is not None:
+                provider: Any = StubProvider(args.stub_answer)
+            else:
+                from machina.core.provider import get_provider
+
+                provider = get_provider(provider=args.provider, model=args.model)
+            try:
+                return await evaluate_answers(
+                    conversations,
+                    provider,
+                    k=args.k,
+                    ranked_evidence=(
+                        ranked_evidence
+                        if args.backend == "archive" and not args.oracle_evidence
+                        else None
+                    ),
+                    oracle_evidence=args.oracle_evidence,
+                    include_source_metadata=args.source_metadata,
+                )
+            finally:
+                if args.stub_answer is None:
+                    await provider.close()
+
+        result = asyncio.run(run_answers()).to_dict()
+        result.pop("scores")
+        result["evidence_mode"] = "oracle" if args.oracle_evidence else args.backend
+        result["source_metadata"] = args.source_metadata
+        result["category"] = args.category
+        result["k"] = args.k
+        result["provider"] = args.provider
+        result["model"] = args.model
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return
     result = metrics.to_dict()
     if latency_ms is not None:
         result["mean_query_latency_ms"] = latency_ms
