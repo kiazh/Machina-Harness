@@ -230,7 +230,11 @@ class CustomAgent(BaseInstalledAgent):
     MODEL_CONNECTION = ModelConnectionSpec(default_provider="deepseek", passthrough=True)
 
     def __init__(
-        self, *args: Any, run_timeout_sec: float | str | None = None, **kwargs: Any
+        self,
+        *args: Any,
+        run_timeout_sec: float | str | None = None,
+        task_timeout_sec: float | str | None = None,
+        **kwargs: Any,
     ) -> None:
         # Capture model-connection kwargs before the base constructor drops
         # unmodeled extras. These never hold secret *values*, only names.
@@ -252,7 +256,20 @@ class CustomAgent(BaseInstalledAgent):
             not math.isfinite(self._run_timeout_sec) or self._run_timeout_sec <= 0
         ):
             raise MachinaConfigurationError("run_timeout_sec must be positive and finite")
+        self._task_timeout_sec = None if task_timeout_sec is None else float(task_timeout_sec)
+        if self._task_timeout_sec is not None and (
+            not math.isfinite(self._task_timeout_sec) or self._task_timeout_sec <= 0
+        ):
+            raise MachinaConfigurationError("task_timeout_sec must be positive and finite")
         super().__init__(*args, **kwargs)
+
+    def _effective_run_timeout(self) -> float | None:
+        """Keep the inner deadline safely below the task's own agent timeout."""
+        if self._run_timeout_sec is None:
+            return None
+        if self._task_timeout_sec is None:
+            return self._run_timeout_sec
+        return max(1.0, min(self._run_timeout_sec, self._task_timeout_sec - 60.0))
 
     @staticmethod
     def name() -> str:
@@ -420,6 +437,7 @@ class CustomAgent(BaseInstalledAgent):
         # echo it back, so the trajectory would otherwise lack it.
         self._instruction = instruction
         self._run_metadata.clear()
+        run_timeout = self._effective_run_timeout()
 
         env: dict[str, str] = {
             "DATABASE_URL": DB_URL,
@@ -431,17 +449,13 @@ class CustomAgent(BaseInstalledAgent):
             "MACHINA_MODEL_SELECTION": "pinned",
             "MACHINA_TERMINAL_SHELL": "posix",
         }
-        if self._run_timeout_sec is not None:
+        if run_timeout is not None:
             # Build by the halfway point, warn five minutes before the stop,
-            # then force a tool-free final answer two minutes early so the
-            # transcript exports and the verifier runs before the hard kill.
+            # then force a tool-free final answer early enough to export and
+            # verify before the task's own agent timeout.
             started = time.time()
-            env["MACHINA_RUN_BUILD_EPOCH"] = str(
-                int(started + max(1.0, self._run_timeout_sec * 0.55))
-            )
-            env["MACHINA_RUN_DEADLINE_EPOCH"] = str(
-                int(started + max(1.0, self._run_timeout_sec - 300))
-            )
+            env["MACHINA_RUN_BUILD_EPOCH"] = str(int(started + max(1.0, run_timeout * 0.55)))
+            env["MACHINA_RUN_DEADLINE_EPOCH"] = str(int(started + max(1.0, run_timeout - 300)))
         if auth_present:
             env["MACHINA_OPENCODE_GO_AUTH_FILE"] = f"{MACHINA_HOME}/auth/opencode-go.json"
         if self._api_base:
@@ -478,7 +492,7 @@ class CustomAgent(BaseInstalledAgent):
                 _AGENT_PROCESS,
                 "start",
                 state_path,
-                str(self._run_timeout_sec or ""),
+                str(run_timeout or ""),
                 "bash",
                 "-c",
                 chat,
@@ -513,9 +527,9 @@ class CustomAgent(BaseInstalledAgent):
             raise
 
         self._run_metadata["machina_exit_code"] = result.return_code
-        if result.return_code == 124 and self._run_timeout_sec is not None:
-            self._run_metadata["machina_run_timeout_sec"] = self._run_timeout_sec
-            raise TimeoutError(f"Machina reached its {self._run_timeout_sec:g}s run limit")
+        if result.return_code == 124 and run_timeout is not None:
+            self._run_metadata["machina_run_timeout_sec"] = run_timeout
+            raise TimeoutError(f"Machina reached its {run_timeout:g}s run limit")
         if result.return_code != 124:
             await environment.exec(export, env=env, timeout_sec=45)
         if result.return_code != 0:
