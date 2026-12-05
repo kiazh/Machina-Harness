@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,7 @@ DEFAULT_JOB_NUDGE_POLLS = 6
 MAX_TURNS_ENV = "MACHINA_TASK_RUN_MAX_TURNS"
 MAX_TOOL_CALLS_ENV = "MACHINA_TASK_RUN_MAX_TOOL_CALLS"
 CHECKPOINT_TURNS_ENV = "MACHINA_TASK_RUN_CHECKPOINT_TURNS"
+DEADLINE_EPOCH_ENV = "MACHINA_RUN_DEADLINE_EPOCH"
 LEAN_TOOLS_ENV = "MACHINA_REPAIR_LEAN_TOOLS"
 
 # A repair turn should not spend context on web research, memory management,
@@ -165,6 +167,11 @@ TASK_RUN_WRAP_UP_NUDGE = (
     "finish the current line of investigation, then write a final answer with the "
     "findings and links you actually verified, plus a short list of what you could "
     "not check. A partial but honest report is better than a failed turn."
+)
+TASK_RUN_DEADLINE_NUDGE = (
+    "The run deadline is within a few minutes. Stop expanding or verifying. "
+    "Make sure the deliverable exists and is runnable, run only the single most "
+    "important check, then finish and report. Do not start another investigation."
 )
 TASK_RUN_CHECKPOINT_NUDGE = (
     "Progress checkpoint: you have taken many steps on this task. Pause and judge "
@@ -371,6 +378,18 @@ def configured_checkpoint_turns() -> int:
     return bounded_env_int(CHECKPOINT_TURNS_ENV, DEFAULT_CHECKPOINT_TURNS, 100_000)
 
 
+def configured_deadline_epoch() -> float | None:
+    """The absolute run deadline supplied by a bounded runner, if any."""
+    raw = os.environ.get(DEADLINE_EPOCH_ENV)
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def lean_tools_enabled() -> bool:
     raw = os.environ.get(LEAN_TOOLS_ENV)
     if raw is None or not str(raw).strip():
@@ -534,6 +553,7 @@ class TaskRunPolicy:
         force_edit_turns: int = DEFAULT_FORCE_EDIT_TURNS,
         wrap_up_turns: int = DEFAULT_WRAP_UP_TURNS,
         wrap_up_tool_calls: int = DEFAULT_WRAP_UP_TOOL_CALLS,
+        deadline_epoch: float | None = None,
     ) -> None:
         intent = assignment_text(user_message)
         self.active = is_repair_task(intent)
@@ -546,6 +566,9 @@ class TaskRunPolicy:
         )
         # Soft reflection checkpoint (default 60): nudge once, never stop.
         self.checkpoint_turns = configured_checkpoint_turns()
+        self.deadline_epoch = (
+            configured_deadline_epoch() if deadline_epoch is None else deadline_epoch
+        )
         self.max_repeats = max(1, max_repeats)
         self.max_action_repeats = max(1, max_action_repeats)
         self.max_recall_calls = max(1, max_recall_calls)
@@ -592,6 +615,7 @@ class TaskRunPolicy:
         self._finalize_nudged = False
         self._wrap_up_nudged = False
         self._checkpoint_nudged = False
+        self._deadline_nudged = False
         self.final_answer_taken = False
         # Churn = rewriting the same file again and again without any new
         # verification passing. Distinct from identical-action repetition: the
@@ -839,6 +863,13 @@ class TaskRunPolicy:
         """Return one bounded process nudge, if a loop is becoming wasteful."""
         from machina.core.rsi_context import rsi_choice
 
+        if (
+            not self._deadline_nudged
+            and self.deadline_epoch is not None
+            and time.time() >= self.deadline_epoch - 300
+        ):
+            self._deadline_nudged = True
+            return TASK_RUN_DEADLINE_NUDGE
         loop_after = (rsi_choice.get() or {}).get("economy", {}).get("loop_after")
         if (
             loop_after is not None
@@ -943,6 +974,8 @@ class TaskRunPolicy:
             "near_limit": self.near_limit,
             "wrap_up_nudged": self._wrap_up_nudged,
             "final_answer_taken": self.final_answer_taken,
+            "deadline_epoch": self.deadline_epoch,
+            "deadline_nudged": self._deadline_nudged,
         }
 
 

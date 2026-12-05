@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -18,6 +19,7 @@ from machina.core.task_run import (
     TASK_RUN_ARTIFACT_NUDGE,
     TASK_RUN_CHECKPOINT_NUDGE,
     TASK_RUN_CHURN_TEXT,
+    TASK_RUN_DEADLINE_NUDGE,
     TASK_RUN_EDIT_NUDGE,
     TASK_RUN_EXPLORATION_LIMIT_TEXT,
     TASK_RUN_FINAL_ANSWER_DIRECTIVE,
@@ -740,7 +742,10 @@ async def test_agent_does_not_self_stop_on_turn_count(monkeypatch) -> None:
                 model="test",
                 content="",
                 tool_calls=[
-                    {"id": f"call-{calls['n']}", "function": {"name": "read_file", "arguments": "{}"}}
+                    {
+                        "id": f"call-{calls['n']}",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
                 ],
             )
         return LLMResponse(model="test", content="Final answer.", tool_calls=[])
@@ -1059,6 +1064,19 @@ def test_turn_checkpoint_is_a_nudge_not_a_hard_stop():
     assert p.take_nudge() != TASK_RUN_CHECKPOINT_NUDGE
     # There is no ceiling: an arbitrarily long turn still never self-stops.
     assert p.stop_reason(turns=1_000_000, tool_calls=1_000_000) is None
+
+
+def test_run_deadline_nudges_once_near_the_end() -> None:
+    policy = TaskRunPolicy(CHAT, deadline_epoch=time.time() + 60)
+
+    assert policy.take_nudge() == TASK_RUN_DEADLINE_NUDGE
+    assert policy.take_nudge() != TASK_RUN_DEADLINE_NUDGE
+
+
+def test_run_deadline_does_not_nudge_early() -> None:
+    policy = TaskRunPolicy(CHAT, deadline_epoch=time.time() + 3600)
+
+    assert policy.take_nudge() is None
 
 
 def test_churn_on_one_file_nudges_once_and_resets_on_a_passing_verification() -> None:

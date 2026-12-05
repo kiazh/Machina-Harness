@@ -39,6 +39,7 @@ import math
 import os
 import re
 import shlex
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -81,7 +82,7 @@ _SUPPORTED_API_FORMATS = {
 # Remote exporter written into the container. It reads Machina's own installed
 # package (never the dev repo) and dumps ordered transcript turns + usage as a
 # single JSON document. Kept tool-call ids so observations can be linked back.
-_EXPORTER = r'''
+_EXPORTER = r"""
 import asyncio, json, sys
 from machina.db.connection import db
 from machina.core.context import context_manager
@@ -126,7 +127,7 @@ async def main(out_path):
 
 
 asyncio.run(main(sys.argv[1]))
-'''
+"""
 
 # Cancelling a Harbor exec await can leave its container command running.
 # Serialize launch and stop so a cancelled launch cannot start after cleanup.
@@ -226,9 +227,7 @@ class CustomAgent(BaseInstalledAgent):
     # Machina reads a provider slug + a per-provider credential from its own
     # environment. Harbor forwards the provider's standard credential env
     # unchanged (same passthrough contract goose/opencode use).
-    MODEL_CONNECTION = ModelConnectionSpec(
-        default_provider="deepseek", passthrough=True
-    )
+    MODEL_CONNECTION = ModelConnectionSpec(default_provider="deepseek", passthrough=True)
 
     def __init__(
         self, *args: Any, run_timeout_sec: float | str | None = None, **kwargs: Any
@@ -238,10 +237,14 @@ class CustomAgent(BaseInstalledAgent):
         self._api_format = _resolve_api_format(kwargs)
         self._api_key_name = kwargs.get("model_api_key_name")
         self._api_base = kwargs.get("api_base") or kwargs.get("base_url")
-        if self._api_base and self._api_key_name and not re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_]*", self._api_key_name
+        if (
+            self._api_base
+            and self._api_key_name
+            and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self._api_key_name)
         ):
-            raise MachinaConfigurationError("model_api_key_name must be an environment variable name")
+            raise MachinaConfigurationError(
+                "model_api_key_name must be an environment variable name"
+            )
         self._instruction = ""
         self._run_metadata: dict[str, Any] = {}
         self._run_timeout_sec = None if run_timeout_sec is None else float(run_timeout_sec)
@@ -295,9 +298,7 @@ class CustomAgent(BaseInstalledAgent):
         """Local opencode-go OAuth token file to carry into the container."""
         explicit = os.environ.get("MACHINA_OPENCODE_GO_AUTH_FILE")
         candidate = (
-            Path(explicit)
-            if explicit
-            else Path.home() / ".machina" / "auth" / "opencode-go.json"
+            Path(explicit) if explicit else Path.home() / ".machina" / "auth" / "opencode-go.json"
         )
         return candidate if candidate.is_file() else None
 
@@ -326,7 +327,7 @@ class CustomAgent(BaseInstalledAgent):
                 "    -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc; "
                 "  . /etc/os-release 2>/dev/null; "
                 '  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/'
-                'apt.postgresql.org.asc] '
+                "apt.postgresql.org.asc] "
                 'https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main"'
                 "    > /etc/apt/sources.list.d/pgdg.list; "
                 "  apt-get update -qq; "
@@ -359,7 +360,7 @@ class CustomAgent(BaseInstalledAgent):
                 'pg_ctlcluster "${PGMAJOR}" main start) 2>/dev/null || true; '
                 "sleep 2; "
                 'su postgres -c "psql -v ON_ERROR_STOP=1 -c '
-                "\\\"ALTER USER postgres PASSWORD 'postgres';\\\"\"; "
+                '\\"ALTER USER postgres PASSWORD \'postgres\';\\""; '
                 "su postgres -c 'createdb machina' 2>/dev/null || true"
             ),
             timeout_sec=300,
@@ -388,9 +389,7 @@ class CustomAgent(BaseInstalledAgent):
                 command=f"mkdir -p {MACHINA_HOME}/auth",
                 timeout_sec=60,
             )
-            await environment.upload_file(
-                auth, f"{MACHINA_HOME}/auth/opencode-go.json"
-            )
+            await environment.upload_file(auth, f"{MACHINA_HOME}/auth/opencode-go.json")
 
     # -- execution ---------------------------------------------------------
 
@@ -432,10 +431,12 @@ class CustomAgent(BaseInstalledAgent):
             "MACHINA_MODEL_SELECTION": "pinned",
             "MACHINA_TERMINAL_SHELL": "posix",
         }
+        if self._run_timeout_sec is not None:
+            # Let the turn policy warn before the process deadline instead of
+            # discovering it only when the runner kills the turn.
+            env["MACHINA_RUN_DEADLINE_EPOCH"] = str(int(time.time() + self._run_timeout_sec))
         if auth_present:
-            env["MACHINA_OPENCODE_GO_AUTH_FILE"] = (
-                f"{MACHINA_HOME}/auth/opencode-go.json"
-            )
+            env["MACHINA_OPENCODE_GO_AUTH_FILE"] = f"{MACHINA_HOME}/auth/opencode-go.json"
         if self._api_base:
             env["CUSTOM_BASE_URL"] = self._api_base
 
@@ -448,16 +449,32 @@ class CustomAgent(BaseInstalledAgent):
             prepare += f' && export CUSTOM_API_KEY="${{{self._api_key_name}:-}}"'
         chat = shlex.join(
             [
-                "python3", "-m", "machina", "chat",
-                "--provider", provider, "--model", model,
-                "--mode", "full", "--quiet", instruction,
+                "python3",
+                "-m",
+                "machina",
+                "chat",
+                "--provider",
+                provider,
+                "--model",
+                model,
+                "--mode",
+                "full",
+                "--quiet",
+                instruction,
             ]
         )
         chat += f" 2>&1 | tee {logs}/machina.txt; exit ${{PIPESTATUS[0]}}"
         launch = shlex.join(
             [
-                "python3", "-c", _AGENT_PROCESS, "start", state_path,
-                str(self._run_timeout_sec or ""), "bash", "-c", chat,
+                "python3",
+                "-c",
+                _AGENT_PROCESS,
+                "start",
+                state_path,
+                str(self._run_timeout_sec or ""),
+                "bash",
+                "-c",
+                chat,
             ]
         )
         export = (
@@ -481,7 +498,9 @@ class CustomAgent(BaseInstalledAgent):
                     f"{prepare} && {stop} && ({export})", env=env, timeout_sec=45
                 )
                 if cleanup.return_code != 0:
-                    self.logger.warning("Machina cancellation cleanup exited %s", cleanup.return_code)
+                    self.logger.warning(
+                        "Machina cancellation cleanup exited %s", cleanup.return_code
+                    )
             except Exception as exc:
                 self.logger.warning("Machina cancellation cleanup failed (%s)", type(exc).__name__)
             raise
@@ -495,9 +514,7 @@ class CustomAgent(BaseInstalledAgent):
         if result.return_code != 0:
             key = os.environ.get(self._api_key_name) if self._api_key_name else None
             tail = _redact(result.stderr or result.stdout or "", key)[-2000:]
-            raise self._failure(
-                f"machina chat exited {result.return_code}: {tail or 'no output'}"
-            )
+            raise self._failure(f"machina chat exited {result.return_code}: {tail or 'no output'}")
 
     @staticmethod
     def _failure(message: str) -> Exception:
@@ -576,9 +593,7 @@ class CustomAgent(BaseInstalledAgent):
 
         self._save_and_validate(trace, context)
 
-    def _build_steps(
-        self, instruction: str, turns: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _build_steps(self, instruction: str, turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Convert ordered Machina turns into sequential ATIF steps.
 
         A ``user`` turn is a user step; an ``assistant`` turn is an agent step;
@@ -587,9 +602,7 @@ class CustomAgent(BaseInstalledAgent):
         Streaming is already collapsed in the stored transcript, so no updates
         are duplicated.
         """
-        steps: list[dict[str, Any]] = [
-            {"step_id": 1, "source": "user", "message": instruction}
-        ]
+        steps: list[dict[str, Any]] = [{"step_id": 1, "source": "user", "message": instruction}]
         current_agent: dict[str, Any] | None = None
         for turn in turns:
             ctype = str(turn.get("chunk_type") or "")
@@ -673,9 +686,7 @@ class CustomAgent(BaseInstalledAgent):
             metrics["total_cost_usd"] = context.cost_usd
         return metrics
 
-    def _save_and_validate(
-        self, trace: dict[str, Any], context: AgentContext
-    ) -> None:
+    def _save_and_validate(self, trace: dict[str, Any], context: AgentContext) -> None:
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         path = self.logs_dir / "trajectory.json"
         try:
