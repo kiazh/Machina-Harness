@@ -163,6 +163,41 @@ class MemoryIndex:
             "examples": self.examples[:8],
         }
 
+    def to_state(self) -> dict[str, Any]:
+        """JSON-safe index identity for resuming a failed benchmark run."""
+        return {
+            "variant": self.variant,
+            "agent_ids": {str(key): value for key, value in self.agent_ids.items()},
+            "session_ids": [str(value) for value in self.session_ids],
+            "dialogue_sessions": {
+                f"{conversation}|{dia_id}": str(session_id)
+                for (conversation, dia_id), session_id in self.dialogue_sessions.items()
+            },
+            "fact_counts": {str(key): value for key, value in self.fact_counts.items()},
+            "total_facts": self.total_facts,
+            "date_facts": self.date_facts,
+            "attributed_facts": self.attributed_facts,
+            "examples": list(self.examples),
+        }
+
+    @classmethod
+    def from_state(cls, state: dict[str, Any]) -> MemoryIndex:
+        """Rebuild an index from :meth:`to_state` output."""
+        return cls(
+            variant=str(state["variant"]),
+            agent_ids={int(key): value for key, value in state["agent_ids"].items()},
+            session_ids=[uuid.UUID(value) for value in state["session_ids"]],
+            dialogue_sessions={
+                (int(key.split("|", 1)[0]), key.split("|", 1)[1]): uuid.UUID(value)
+                for key, value in state["dialogue_sessions"].items()
+            },
+            fact_counts={int(key): value for key, value in state["fact_counts"].items()},
+            total_facts=int(state["total_facts"]),
+            date_facts=int(state["date_facts"]),
+            attributed_facts=int(state["attributed_facts"]),
+            examples=list(state.get("examples", [])),
+        )
+
 
 @dataclass(frozen=True)
 class SessionRetrievalMetrics:
@@ -752,43 +787,71 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "model": getattr(provider, "model", None) or args.model,
         "conversations": len(conversations),
         "index": {},
+        "index_state": {},
         "retrieval": {},
         "answers": {},
         "baseline": {},
+        "status": "running",
     }
+    reused: set[str] = set()
+    if args.reuse_index:
+        prior = json.loads(Path(args.reuse_index).read_text(encoding="utf-8"))
+        output["index"] = prior.get("index", {})
+        output["index_state"] = prior.get("index_state", {})
+        output["retrieval"] = prior.get("retrieval", {})
+        output["answers"] = prior.get("answers", {}) if args.answers else {}
+        output["baseline"] = prior.get("baseline", {})
     await db.connect()
+    succeeded = False
+
+    def persist() -> None:
+        if args.output:
+            Path(args.output).write_text(
+                json.dumps(output, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+
     try:
         for variant in variants:
             variant_prefix = f"{prefix}-{variant}"
             prompt = LEGACY_EXTRACTION_PROMPT if variant == "old" else None
-            index = await build_memory_index(
-                conversations,
-                provider,
-                variant=variant,
-                prefix=variant_prefix,
-                max_sessions=args.sessions,
-                extraction_prompt=prompt,
-                concurrency=args.concurrency,
-            )
-            output["index"][variant] = index.to_dict()
-            output["retrieval"][variant] = {}
-            if args.answers:
-                output["answers"][variant] = {}
-            for fusion_mode in fusion_modes:
-                await _reset_access(variant_prefix)
-                retrieval = await evaluate_session_retrieval(
+            if args.reuse_index and variant in output["index_state"]:
+                index = MemoryIndex.from_state(output["index_state"][variant])
+                reused.add(variant)
+                output["index"][variant] = index.to_dict()
+            else:
+                index = await build_memory_index(
                     conversations,
-                    index,
-                    fusion_mode=fusion_mode,
-                    max_items=args.max_items,
-                    max_chars=args.max_chars,
-                    candidate_limit=args.candidate_limit,
-                    category=args.category,
-                    max_questions=args.max_questions,
+                    provider,
+                    variant=variant,
+                    prefix=variant_prefix,
+                    max_sessions=args.sessions,
+                    extraction_prompt=prompt,
                     concurrency=args.concurrency,
                 )
-                output["retrieval"][variant][fusion_mode] = retrieval.to_dict()
-                if args.answers:
+                output["index"][variant] = index.to_dict()
+                output["index_state"][variant] = index.to_state()
+            output["retrieval"].setdefault(variant, {})
+            if args.answers:
+                output["answers"].setdefault(variant, {})
+            persist()
+            for fusion_mode in fusion_modes:
+                if fusion_mode not in output["retrieval"][variant]:
+                    await _reset_access(variant_prefix)
+                    retrieval = await evaluate_session_retrieval(
+                        conversations,
+                        index,
+                        fusion_mode=fusion_mode,
+                        max_items=args.max_items,
+                        max_chars=args.max_chars,
+                        candidate_limit=args.candidate_limit,
+                        category=args.category,
+                        max_questions=args.max_questions,
+                        concurrency=args.concurrency,
+                    )
+                    output["retrieval"][variant][fusion_mode] = retrieval.to_dict()
+                    persist()
+                if args.answers and fusion_mode not in output["answers"][variant]:
                     await _reset_access(variant_prefix)
                     answers = await evaluate_memory_answers(
                         conversations,
@@ -804,7 +867,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         concurrency=args.concurrency,
                     )
                     output["answers"][variant][fusion_mode] = answers.to_dict(include_scores=True)
-        if args.baseline_lexical:
+                    persist()
+        if args.baseline_lexical and "lexical" not in output["baseline"]:
             baseline = await evaluate_lexical_answers(
                 conversations,
                 provider,
@@ -816,12 +880,22 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 concurrency=args.concurrency,
             )
             output["baseline"]["lexical"] = baseline.to_dict(include_scores=True)
+            persist()
+        succeeded = True
+        output["status"] = "complete"
         return output
+    except BaseException:
+        output["status"] = "failed"
+        raise
     finally:
         await provider.close()
-        if not args.keep:
+        # Keep extraction on failure: re-running the model calls is the
+        # expensive part, and a rate limit should not discard the index.
+        if succeeded and not args.keep:
             for variant in variants:
-                await _cleanup_agents(f"{prefix}-{variant}")
+                if variant not in reused:
+                    await _cleanup_agents(f"{prefix}-{variant}")
+        persist()
         await db.close()
 
 
@@ -860,7 +934,16 @@ def main() -> None:
     )
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--agent-prefix", help="Reuse a stable agent prefix")
-    parser.add_argument("--keep", action="store_true", help="Keep the replayed memory index")
+    parser.add_argument(
+        "--reuse-index",
+        metavar="PATH",
+        help="Resume from a prior output file (same --agent-prefix), skipping finished arms",
+    )
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="Keep the replayed memory index after success (failures always keep it)",
+    )
     parser.add_argument("--output", help="Write JSON results to this path")
     args = parser.parse_args()
     if args.conversations is not None and args.conversations < 1:

@@ -112,6 +112,29 @@ async def test_lexical_baseline_uses_same_answer_prompt_and_judge(monkeypatch) -
     assert "timestamped factual memories" in captured[0]
 
 
+def test_memory_index_state_round_trips_for_resume() -> None:
+    import uuid
+
+    from machina.research.locomo_memory import MemoryIndex
+
+    session_id = uuid.uuid4()
+    index = MemoryIndex(
+        variant="new",
+        agent_ids={0: "agent-0"},
+        session_ids=[session_id],
+        dialogue_sessions={(0, "D1:1"): session_id},
+        fact_counts={0: 3},
+        total_facts=3,
+        date_facts=1,
+        attributed_facts=2,
+        examples=["Caroline attended the support group."],
+    )
+
+    restored = MemoryIndex.from_state(json.loads(json.dumps(index.to_state())))
+
+    assert restored == index
+
+
 def test_load_locomo_retains_session_key_and_recorded_date(tmp_path: Path) -> None:
     dataset = [
         {
