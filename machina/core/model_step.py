@@ -21,8 +21,12 @@ from machina.core.react_terminals import (
     terminal_for_gate_failure,
     terminal_for_stop,
 )
-from machina.core.task_run import TASK_RUN_TOOL_LIMIT_TEXT, TASK_RUN_TURN_LIMIT_TEXT
-from machina.core.turn_state import STOP_TASK_RUN, TurnState
+from machina.core.task_run import (
+    TASK_RUN_FINAL_ANSWER_FAILED_TEXT,
+    TASK_RUN_TOOL_LIMIT_TEXT,
+    TASK_RUN_TURN_LIMIT_TEXT,
+)
+from machina.core.turn_state import STOP_TASK_RUN, TurnState, TurnStop
 
 __all__ = ["prepare_model_request"]
 
@@ -152,18 +156,32 @@ async def prepare_model_request(
     # instead of failing the turn. Every other stop (deadline, token budget,
     # repeated action, exploration or recall loop) keeps full precedence.
     stop = state.check_stop()
-    force_task_run_answer = False
-    if (
-        stop is not None
-        and stop.kind == STOP_TASK_RUN
-        and stop.text in (TASK_RUN_TURN_LIMIT_TEXT, TASK_RUN_TOOL_LIMIT_TEXT)
-    ):
-        force_task_run_answer = state.task_run.begin_final_answer(
-            turns=state.iteration,
-            tool_calls=len(state.tool_calls_made),
+    if stop is None:
+        force_task_run_answer = state.task_run.begin_deadline_answer()
+    else:
+        force_task_run_answer = (
+            stop.kind == STOP_TASK_RUN
+            and stop.text in (TASK_RUN_TURN_LIMIT_TEXT, TASK_RUN_TOOL_LIMIT_TEXT)
+            and state.task_run.begin_final_answer(
+                turns=state.iteration,
+                tool_calls=len(state.tool_calls_made),
+            )
         )
-        if force_task_run_answer:
-            state.task_run.inject_final_answer_directive(state.messages)
+    if force_task_run_answer:
+        state.task_run.inject_final_answer_directive(state.messages)
+    elif state.task_run.final_answer_taken and stop is None:
+        # The one deadline step was used, but the model called a tool instead
+        # of writing the final answer. Do not re-enable normal tools.
+        yield LoopTerminal(
+            await terminal_for_stop(
+                agent,
+                state,
+                TurnStop(STOP_TASK_RUN, TASK_RUN_FINAL_ANSWER_FAILED_TEXT),
+                audit=audit,
+            )
+        )
+        result.terminal = True
+        return
     if stop is not None and not force_task_run_answer:
         yield LoopTerminal(await terminal_for_stop(agent, state, stop, audit=audit))
         result.terminal = True

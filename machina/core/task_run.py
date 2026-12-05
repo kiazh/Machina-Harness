@@ -183,16 +183,20 @@ TASK_RUN_CHECKPOINT_NUDGE = (
     "and finish the task; there is no hard step limit while you are advancing."
 )
 TASK_RUN_FINAL_ANSWER_DIRECTIVE = (
-    "This turn's task-run budget is exhausted. Do not call any tools, and do not "
-    "output XML, DSML, or any other tool-call syntax. Write plain prose: the best "
-    "final answer from the evidence already gathered, naming what you verified, "
-    "what remains unchecked, and the source links or file paths you actually saw. "
-    "Do not invent results, do not ask whether to continue, and do not restate the "
-    "request. The report will be treated as a bounded checkpoint."
+    "This turn's task-run budget or run deadline is exhausted. Do not call any "
+    "tools, and do not output XML, DSML, or any other tool-call syntax. Write plain "
+    "prose: the best final answer from the evidence already gathered, naming what "
+    "you verified, what remains unchecked, and the source links or file paths you "
+    "actually saw. Do not invent results, do not ask whether to continue, and do "
+    "not restate the request. The report will be treated as a bounded checkpoint."
 )
 TASK_RUN_FINAL_ANSWER_MARKER = (
     "[Budget checkpoint: this report was finalized at the per-turn limit. "
     "Unverified details may be missing.]"
+)
+TASK_RUN_FINAL_ANSWER_FAILED_TEXT = (
+    "The final-answer step ended without a final answer. The turn stopped at the "
+    "run deadline instead of resuming tool work."
 )
 # Some chat templates emit tool calls as text when the tool schema is hidden.
 # A checkpoint must never persist that syntax as if it were a report.
@@ -647,7 +651,9 @@ class TaskRunPolicy:
         The step is granted once, and never when a loop guard already selected
         a terminal stop. It gives a broad turn a bounded checkpoint instead of
         a failed turn while keeping the hard caps real: if the model calls a
-        tool on this step, the next stop check ends the turn as before.
+        tool on this step, the next stop check ends the turn as before. A
+        bounded runner's deadline also triggers this step, so the turn can
+        finish before the process is killed.
         """
         if self.final_answer_taken:
             return False
@@ -660,7 +666,24 @@ class TaskRunPolicy:
             return False
         over_turns = self.max_turns > 0 and turns >= self.max_turns
         over_tools = self.max_tool_calls > 0 and tool_calls >= self.max_tool_calls
-        if not (over_turns or over_tools):
+        deadline_reached = self.deadline_epoch is not None and time.time() >= self.deadline_epoch
+        if not (over_turns or over_tools or deadline_reached):
+            return False
+        self.final_answer_taken = True
+        return True
+
+    def begin_deadline_answer(self) -> bool:
+        """Admit one final answer when a bounded runner's deadline is reached."""
+        if self.final_answer_taken:
+            return False
+        if (
+            self.repeated_failure
+            or self.repeated_action
+            or self.recall_loop
+            or self.exploration_loop
+        ):
+            return False
+        if self.deadline_epoch is None or time.time() < self.deadline_epoch:
             return False
         self.final_answer_taken = True
         return True

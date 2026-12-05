@@ -23,6 +23,7 @@ from machina.core.task_run import (
     TASK_RUN_EDIT_NUDGE,
     TASK_RUN_EXPLORATION_LIMIT_TEXT,
     TASK_RUN_FINAL_ANSWER_DIRECTIVE,
+    TASK_RUN_FINAL_ANSWER_MARKER,
     TASK_RUN_FINALIZE_NUDGE,
     TASK_RUN_FORCE_EDIT_NUDGE,
     TASK_RUN_JOB_NUDGE,
@@ -487,6 +488,18 @@ def test_final_answer_is_granted_at_the_tool_cap_too() -> None:
     assert policy.begin_final_answer(turns=2, tool_calls=5) is True
 
 
+def test_final_answer_is_granted_at_the_run_deadline() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=100, deadline_epoch=time.time() - 1)
+
+    assert policy.begin_final_answer(turns=2, tool_calls=4) is True
+
+
+def test_final_answer_waits_before_a_future_run_deadline() -> None:
+    policy = TaskRunPolicy(CHAT, max_turns=100, deadline_epoch=time.time() + 3600)
+
+    assert policy.begin_final_answer(turns=2, tool_calls=4) is False
+
+
 def test_loop_guards_keep_precedence_over_the_final_answer_step() -> None:
     policy = TaskRunPolicy(CHAT, max_turns=3)
     policy.repeated_action = True
@@ -773,6 +786,112 @@ async def test_agent_does_not_self_stop_on_turn_count(monkeypatch) -> None:
     assert response is finished
     call = agent._finish_turn_completion.await_args
     assert call.kwargs["outcome"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_agent_finalizes_at_the_run_deadline(monkeypatch) -> None:
+    from machina.core import agent as agent_module
+    from machina.core import react_loop as loop_module
+    from machina.core.models import AgentResponse, LLMResponse, Session
+
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "100")
+    monkeypatch.setenv("MACHINA_RUN_DEADLINE_EPOCH", str(time.time() - 1))
+    session = Session(id=uuid4(), agent_id="harness")
+    messages = [{"role": "user", "content": "Write the deliverable and verify it."}]
+    requests: list[dict] = []
+    calls = {"n": 0}
+
+    async def gate(msgs, **kwargs):
+        requests.append({"messages": msgs, **kwargs})
+        return SimpleNamespace(messages=msgs, failure=None)
+
+    async def model(**kwargs):
+        calls["n"] += 1
+        return LLMResponse(model="test", content="Deliverable is written.", tool_calls=[])
+
+    finished = AgentResponse(content="done")
+    monkeypatch.setattr(loop_module, "evaluate_request", gate)
+    agent = SimpleNamespace(
+        agent_id="harness",
+        provider=object(),
+        _prepare_context=AsyncMock(return_value=(session, messages)),
+        _flush_pending_chunks=AsyncMock(),
+        _append_assistant_content=AsyncMock(),
+        _condense_history=lambda _: None,
+        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
+        _call_llm_with_retry=model,
+        _execute_tool_calls=AsyncMock(),
+        _append_task_run_nudge=AsyncMock(),
+        _finish_turn_completion=AsyncMock(return_value=finished),
+        _schedule_memory_consolidation=lambda *args: None,
+    )
+
+    response = await agent_module.ReActAgent.run.__wrapped__(
+        agent, session.id, messages[0]["content"], False
+    )
+
+    assert response is finished
+    assert calls["n"] == 1
+    assert requests[0]["tool_defs"] == []
+    assert TASK_RUN_FINAL_ANSWER_DIRECTIVE in requests[0]["messages"][0]["content"]
+    call = agent._finish_turn_completion.await_args
+    assert call.kwargs["outcome"] == "completed"
+    assert "Deliverable is written." in call.args[2]
+    assert TASK_RUN_FINAL_ANSWER_MARKER in call.args[2]
+
+
+@pytest.mark.asyncio
+async def test_agent_stops_when_the_deadline_step_calls_tools(monkeypatch) -> None:
+    from machina.core import agent as agent_module
+    from machina.core import react_loop as loop_module
+    from machina.core.models import LLMResponse, Session
+
+    monkeypatch.setenv("MACHINA_TASK_RUN_MAX_TURNS", "100")
+    monkeypatch.setenv("MACHINA_RUN_DEADLINE_EPOCH", str(time.time() - 1))
+    session = Session(id=uuid4(), agent_id="harness")
+    messages = [{"role": "user", "content": "Write the deliverable and verify it."}]
+    calls = {"n": 0}
+
+    async def gate(msgs, **kwargs):
+        return SimpleNamespace(messages=msgs, failure=None)
+
+    async def model(**kwargs):
+        calls["n"] += 1
+        return LLMResponse(
+            model="test",
+            content="",
+            tool_calls=[
+                {
+                    "id": "call-1",
+                    "function": {"name": "read_file", "arguments": "{}"},
+                }
+            ],
+        )
+
+    monkeypatch.setattr(loop_module, "evaluate_request", gate)
+    agent = SimpleNamespace(
+        agent_id="harness",
+        provider=object(),
+        _prepare_context=AsyncMock(return_value=(session, messages)),
+        _flush_pending_chunks=AsyncMock(),
+        _append_assistant_content=AsyncMock(),
+        _condense_history=lambda _: None,
+        _tool_defs=lambda: [SimpleNamespace(name="read_file")],
+        _call_llm_with_retry=model,
+        _execute_tool_calls=AsyncMock(),
+        _append_task_run_nudge=AsyncMock(),
+        _finish_turn_completion=AsyncMock(),
+        _schedule_memory_consolidation=lambda *args: None,
+    )
+
+    response = await agent_module.ReActAgent.run.__wrapped__(
+        agent, session.id, messages[0]["content"], False
+    )
+
+    assert calls["n"] == 1
+    assert response.outcome == "failed"
+    assert "final-answer step" in response.content
+    agent._finish_turn_completion.assert_not_awaited()
 
 
 @pytest.mark.asyncio
