@@ -12,6 +12,29 @@ Machina is a terminal workbench and agent runtime. Sessions, context, memory, go
 
 ## Get started
 
+**Homebrew**
+
+```bash
+brew tap kiazh/machina
+# Homebrew 7+ requires trust for third-party formulas.
+brew trust --formula kiazh/machina/machina-harness
+brew install kiazh/machina/machina-harness
+machina
+```
+
+**npm or Bun**
+
+```bash
+npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.4.2/machina-harness-2.4.2.tgz
+# Or use Bun with Node.js 22.19+ available:
+bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.4.2/machina-harness-2.4.2.tgz
+machina
+```
+
+Choose one package manager. The first `machina` launch verifies the pinned release, runs Setup, and opens the workbench after Setup succeeds.
+
+### Shell installers
+
 **macOS / Linux**
 
 ```bash

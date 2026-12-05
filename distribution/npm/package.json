@@ -1,0 +1,22 @@
+{
+  "name": "machina-harness",
+  "version": "2.4.2",
+  "description": "One-command Setup launcher for the Machina terminal agent harness",
+  "license": "MIT",
+  "homepage": "https://github.com/kiazh/Machina-Harness",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kiazh/Machina-Harness.git",
+    "directory": "distribution/npm"
+  },
+  "bin": {
+    "machina": "bin/machina.cjs"
+  },
+  "files": ["bin/machina.cjs", "source.json"],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
