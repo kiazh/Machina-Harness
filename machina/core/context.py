@@ -20,7 +20,7 @@ from machina.core.serialization import (
     row_to_chunk,
     str_to_embedding,
 )
-from machina.core.text_search import build_or_tsquery
+from machina.core.text_search import FOLDED_TEXT_SEARCH_SQL, build_or_tsquery
 from machina.db.lazy import LazyDb
 from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrument, instrumented, log_event
@@ -1567,12 +1567,13 @@ class ContextManager:
         return results
 
     async def search_archive_text(
-        self, session_id: uuid.UUID, query: str, top_k: int = 3
+        self, session_id: uuid.UUID, query: str, top_k: int = 3, *, boundary_id: str | None = None
     ) -> list[tuple[ContextChunk, float]]:
-        """Recall archived conversation without requiring an embedding provider.
+        """Recall archived or folded conversation without an embedding provider.
 
-        Read-only: unlike resurrect_context, text search does not bump
-        resurrection_count (only an actual resurrect increments it).
+        A live boundary adds original dialogue before the retained window.
+        The boundary and all matches must belong to this session. The search
+        does not restore records or update their resurrection count.
         """
         if not query.strip():
             return []
@@ -1588,20 +1589,11 @@ class ContextManager:
             )
             return []
         rows = await db.fetch(
-            """
-            SELECT *, ts_rank(
-                to_tsvector('english', COALESCE(search_text, '')),
-                to_tsquery('english', $2)
-            ) AS similarity
-            FROM context_archive
-            WHERE session_id = $1 AND
-                to_tsvector('english', COALESCE(search_text, '')) @@
-                to_tsquery('english', $2)
-            ORDER BY similarity DESC, archived_at DESC LIMIT $3
-            """,
+            FOLDED_TEXT_SEARCH_SQL,
             session_id,
             tsquery,
             top_k,
+            boundary_id,
         )
         result = [
             (
@@ -1615,7 +1607,7 @@ class ContextManager:
                     created_at=_archive_created_at(row),
                     event_seq=row.get("original_event_seq"),
                 ),
-                float(row["similarity"]),
+                float(row["evidence_score"]),
             )
             for row in rows
         ]

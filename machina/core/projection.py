@@ -125,8 +125,9 @@ _WORD_RE = re.compile(r"[a-z0-9]{2,}")
 _NUMBER_RE = re.compile(r"\b\d[\d,.]*\b")
 _PROPER_RE = re.compile(r"\b[A-Z][a-z]{2,}\b")
 _NEAR_DUP_JACCARD = 0.9
-_NEAR_DUP_ENTITY_JACCARD = 0.8
+_NEAR_DUP_ANCHORED_JACCARD = 2 / 3
 _NEAR_DUP_MIN_TOKENS = 12
+_POLARITY_WORDS = frozenset({"no", "not", "never", "without", "neither", "excluded", "denied"})
 _COMMON_PROPER = frozenset(
     {
         "The",
@@ -176,45 +177,40 @@ def _entity_signature(text: str) -> frozenset[str]:
     return frozenset(numbers | proper)
 
 
-def _is_near_duplicate(text: str, prior_text: str) -> bool:
-    entities = _entity_signature(text)
-    prior_entities = _entity_signature(prior_text)
-    if entities and prior_entities:
-        union = len(entities | prior_entities)
-        if union and len(entities & prior_entities) / union >= _NEAR_DUP_ENTITY_JACCARD:
-            return True
-        # Different concrete facts are a distinct candidate, regardless of
-        # shared boilerplate.
+def _is_near_duplicate(
+    signature: tuple[frozenset[str], frozenset[str]],
+    prior: tuple[frozenset[str], frozenset[str]],
+) -> bool:
+    entities, words = signature
+    prior_entities, prior_words = prior
+    if entities != prior_entities or (words & _POLARITY_WORDS) != (prior_words & _POLARITY_WORDS):
         return False
-    words = _token_signature(text)
-    prior_words = _token_signature(prior_text)
     if len(words) < _NEAR_DUP_MIN_TOKENS or len(prior_words) < _NEAR_DUP_MIN_TOKENS:
         return False
-    union = len(words | prior_words)
-    return bool(union and len(words & prior_words) / union >= _NEAR_DUP_JACCARD)
+    threshold = _NEAR_DUP_ANCHORED_JACCARD if entities else _NEAR_DUP_JACCARD
+    return len(words & prior_words) / len(words | prior_words) >= threshold
 
 
 def suppress_near_duplicates(entries: list[Any]) -> tuple[list[Any], int]:
     """Drop paraphrased/overlapping evidence that repeats the same facts.
 
-    Exact duplicates are already removed. Two entries with the same numbers
-    and proper nouns are the same evidence even when the prose differs; two
-    entries with different numbers or named entities are distinct candidates
-    even when most boilerplate words match. Protected compaction summaries
-    are never suppressed. Returns ``(kept, removed_count)``.
+    Exact duplicates are already removed. Near duplicates need lexical overlap
+    and matching names, numbers and polarity markers. Protected compaction
+    summaries are never suppressed.
     """
     kept: list[Any] = []
-    prior_texts: list[str] = []
+    prior_signatures: list[tuple[frozenset[str], frozenset[str]]] = []
     removed = 0
     for entry in entries:
         if _is_protected_evidence(entry):
             kept.append(entry)
             continue
         text = _entry_text(entry)
-        if any(_is_near_duplicate(text, prior) for prior in prior_texts):
+        signature = _entity_signature(text), _token_signature(text)
+        if any(_is_near_duplicate(signature, prior) for prior in prior_signatures):
             removed += 1
             continue
-        prior_texts.append(text)
+        prior_signatures.append(signature)
         kept.append(entry)
     return kept, removed
 

@@ -89,7 +89,7 @@ async def test_personal_screen_images_do_not_follow_the_next_turn(monkeypatch, r
     monkeypatch.setattr(context_prep.plugin_registry, "dispatch", AsyncMock())
     latest = AsyncMock(return_value=[{"mediaType": "image/gif", "data": "older-image"}])
     monkeypatch.setattr(context_prep.context_manager, "get_latest_images", latest)
-    continuity = AsyncMock(return_value=([], None, []))
+    continuity = AsyncMock(return_value=([], None, [], None))
     monkeypatch.setattr(context_prep, "prepare_continuity", continuity)
     monkeypatch.setattr(context_prep, "make_dynamic_assembler", lambda *_: None)
     monkeypatch.setattr(

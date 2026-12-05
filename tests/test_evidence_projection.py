@@ -62,6 +62,16 @@ def test_distinct_numbers_and_entities_are_preserved() -> None:
     assert removed == 0
 
 
+def test_shared_entities_do_not_suppress_new_or_contradictory_facts() -> None:
+    entries = [
+        _entry("The apartment at 111 Cooper Street has heating included in the monthly rent."),
+        _entry("The apartment at 111 Cooper Street has heating excluded from the monthly rent."),
+        _entry("There is a bike locker in the basement of the building at 111 Cooper Street."),
+    ]
+
+    assert suppress_near_duplicates(entries) == (entries, 0)
+
+
 def test_protected_compaction_summaries_are_never_suppressed() -> None:
     first = _entry(
         "Objective: find housing. Constraints: under 1000 dollars. Next: verify "

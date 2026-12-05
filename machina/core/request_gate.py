@@ -203,15 +203,7 @@ async def _build_input(
 ) -> ProjectionInput:
     """Assemble the projector input; async only for the verified-view prefetch."""
     handles = _artifact_handles(messages)
-    prefetched: dict[str, Mapping[str, Any] | None] = {}
-    for handle in sorted(set(handles.values())):
-        try:
-            prefetched[handle] = await artifact_store.lookup(
-                handle, session_id=session_id, agent_id=agent_id
-            )
-        except Exception as error:  # one bad handle degrades that view only
-            record_failure("request_gate.lookup", error)
-            prefetched[handle] = None
+    prefetched = await artifact_store.lookup_many(handles.values(), session_id=session_id)
 
     protected = {
         index

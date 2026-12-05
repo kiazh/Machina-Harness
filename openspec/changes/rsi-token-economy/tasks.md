@@ -7,3 +7,6 @@
 - [x] Evaluate candidate transfer on live Harbor trials. The 48K target improved
   the sampler and failed the held-out comparison, so it remains opt-in.
 - [x] Enforce a discovery-only token budget and test concurrent reservations.
+- [x] Batch artifact authorization and verify identical request projection on replay.
+- [x] Recover folded dialogue and Markdown continuation excerpts through bounded retrieval.
+- [x] Measure archive ranking quality and retrieved tokens on LoCoMo.

@@ -205,7 +205,9 @@ async def test_delegated_work_gets_the_same_spec_workflow(workspace, monkeypatch
     monkeypatch.setattr(
         context_prep.context_manager, "get_latest_images", AsyncMock(return_value=[])
     )
-    monkeypatch.setattr(context_prep, "prepare_continuity", AsyncMock(return_value=([], None, [])))
+    monkeypatch.setattr(
+        context_prep, "prepare_continuity", AsyncMock(return_value=([], None, [], None))
+    )
     monkeypatch.setattr(context_prep, "make_dynamic_assembler", lambda *_: None)
     monkeypatch.setattr(
         context_prep,

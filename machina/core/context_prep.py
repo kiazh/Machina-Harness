@@ -172,7 +172,7 @@ class ContextPreparer:
             )
 
             # Fetch continuity before appending the live message.
-            history_messages, summary, recent = await prepare_continuity(
+            history_messages, summary, recent, boundary_id = await prepare_continuity(
                 session_id,
                 session,
                 context=context_manager,
@@ -256,7 +256,9 @@ class ContextPreparer:
             self.host._last_rag_mode = "disabled"
 
         if not self.host.delegated:
-            retrieved_chunks.extend(await collect_archive_evidence(session_id, user_message))
+            retrieved_chunks.extend(
+                await collect_archive_evidence(session_id, user_message, boundary_id=boundary_id)
+            )
 
         # T5 evidence projection (dedup + budget) with prompt disclosure.
         retrieved_chunks, omitted_evidence = project_retrieved(retrieved_chunks)

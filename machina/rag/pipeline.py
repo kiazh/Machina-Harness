@@ -341,6 +341,16 @@ class RAGPipeline:
             }
 
             search_text = chunk.text
+            heading = chunk_meta.get("heading")
+            if (
+                doc.doc_type == "markdown"
+                and isinstance(heading, str)
+                and heading
+                and heading not in search_text
+            ):
+                # Index the section path for continuation chunks without
+                # inflating their stored excerpt or the prompt that cites it.
+                search_text = f"{heading[:256]}\n{search_text}"
             payload = {
                 "text": chunk.text,
                 "metadata": chunk_meta,

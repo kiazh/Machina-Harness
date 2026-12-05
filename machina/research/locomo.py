@@ -52,6 +52,8 @@ class RetrievalMetrics:
     mean_reciprocal_rank: float
     mean_retrieved_bytes: float
     k: int
+    mean_retrieved_tokens: float = 0.0
+    mean_query_latency_ms: float | None = None
     # Retrieval path actually observed (e.g. "tfidf", "keyword-only",
     # "hybrid x1595" / "hybrid x1590,keyword-only x5") for honest reporting.
     search_mode: str = ""
@@ -169,20 +171,25 @@ def evaluate_rankings(
     expected = sum(bool(question.evidence) for conv in conversations for question in conv.questions)
     if len(rankings) != expected:
         raise ValueError("one ranking is required per question with evidence")
-    recall = hits = reciprocal = bytes_used = count = skipped = 0
+    from machina.core.assembler import get_token_count
+
+    recall = hits = reciprocal = bytes_used = tokens_used = count = skipped = 0
     ranking_index = 0
     for conversation in conversations:
-        texts = {turn.dia_id: turn.text for turn in conversation.turns}
+        sizes = {
+            turn.dia_id: (len(turn.text.encode("utf-8")), get_token_count(turn.text))
+            for turn in conversation.turns
+        }
         for question in conversation.questions:
             evidence = set(question.evidence)
             if not evidence:
                 continue  # adversarial questions have no positive evidence
             ranked = list(rankings[ranking_index])[:k]
             ranking_index += 1
-            if not evidence <= texts.keys():
+            if not evidence <= sizes.keys():
                 skipped += 1
                 continue
-            if len(ranked) != len(set(ranked)) or any(dia_id not in texts for dia_id in ranked):
+            if len(ranked) != len(set(ranked)) or any(dia_id not in sizes for dia_id in ranked):
                 raise ValueError("retriever returned duplicate or unknown dialogue IDs")
             found = evidence.intersection(ranked)
             recall += len(found) / len(evidence)
@@ -190,7 +197,8 @@ def evaluate_rankings(
             reciprocal += next(
                 (1 / rank for rank, dia_id in enumerate(ranked, 1) if dia_id in evidence), 0
             )
-            bytes_used += sum(len(texts[dia_id].encode("utf-8")) for dia_id in ranked)
+            bytes_used += sum(sizes[dia_id][0] for dia_id in ranked)
+            tokens_used += sum(sizes[dia_id][1] for dia_id in ranked)
             count += 1
     if count == 0:
         raise ValueError("dataset has no questions with annotated evidence")
@@ -202,6 +210,7 @@ def evaluate_rankings(
         mean_reciprocal_rank=reciprocal / count,
         mean_retrieved_bytes=bytes_used / count,
         k=k,
+        mean_retrieved_tokens=tokens_used / count,
     )
 
 
@@ -469,6 +478,7 @@ async def evaluate_archive_retrieval(
     return replace(
         metrics,
         search_mode=mode or "keyword-only",
+        mean_query_latency_ms=1000 * statistics.mean(query_seconds) if query_seconds else None,
         components=components,
         rerank_stats=rerank_stats,
     )

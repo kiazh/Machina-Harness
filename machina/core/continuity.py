@@ -31,8 +31,8 @@ async def prepare_continuity(
     *,
     context: Any,
     sessions: Any,
-) -> tuple[list[dict[str, str]], str | None, list[dict[str, Any]]]:
-    """Return native history, the stable summary, and the recent context.
+) -> tuple[list[dict[str, str]], str | None, list[dict[str, Any]], str | None]:
+    """Return native history, summary, recent context and the retained boundary.
 
     The recent window is newest-first and is used only to seed a summary when
     upgrading an older session and as a fallback if the durable continuity read
@@ -120,7 +120,7 @@ async def prepare_continuity(
                         "content": content,
                     }
                 )
-    return history_messages, summary, recent
+    return history_messages, summary, recent, continuity.boundary_id if continuity else None
 
 
 def _compaction_summary_text(entry: dict[str, Any]) -> str:

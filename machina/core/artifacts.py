@@ -34,6 +34,7 @@ import hashlib
 import json
 import time
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from machina.core.config import config
@@ -289,34 +290,33 @@ class ArtifactStore:
         }
 
     async def _authorized(self, artifact_id: uuid.UUID, session_id: uuid.UUID) -> dict | None:
-        """Return the artifact row when *session_id* may read it, else None.
+        rows = await self._authorized_rows([artifact_id], session_id)
+        return rows[0] if rows else None
 
-        Access follows the delegation tree: a session may read artifacts of
-        its ancestors and of its descendants (both carry each other in their
-        ancestry snapshots), never siblings or unrelated sessions.
-        """
-        row = await db.fetchrow(
+    async def _authorized_rows(
+        self, artifact_ids: list[uuid.UUID], session_id: uuid.UUID, *, preview_chars: int = 0
+    ) -> list[Any]:
+        """Read artifacts owned by the caller, its ancestors, or its descendants."""
+        return await db.fetch(
             "SELECT a.id, a.session_id, a.agent_id, a.kind, a.status, "
             "a.source_version, a.content_revision, a.summary, a.content_bytes, "
             "a.token_estimate, a.complete, a.upstream_truncated, a.stored_truncated, "
             "a.record_count, a.created_at, a.expires_at, a.access_count, "
-            "s.ancestor_session_ids AS session_ancestors "
-            "FROM tool_artifacts a JOIN sessions s ON s.id = a.session_id "
-            "WHERE a.id = $1",
-            artifact_id,
+            "CASE WHEN $3 > 0 AND COALESCE(a.summary, '') = '' "
+            "THEN substr(a.content, 1, $3) END AS head, "
+            "CASE WHEN $3 > 0 AND COALESCE(a.summary, '') = '' "
+            "THEN length(a.content) END AS total_chars "
+            "FROM tool_artifacts a JOIN sessions owner ON owner.id = a.session_id "
+            "LEFT JOIN sessions caller ON caller.id = $2 "
+            "WHERE a.id = ANY($1::uuid[]) "
+            "AND (a.session_id = $2 OR a.session_id = ANY(caller.ancestor_session_ids) "
+            "OR $2 = ANY(owner.ancestor_session_ids)) "
+            "AND ($3 = 0 OR (a.complete IS TRUE AND "
+            "(a.expires_at IS NULL OR a.expires_at >= statement_timestamp())))",
+            artifact_ids,
+            session_id,
+            preview_chars,
         )
-        if row is None:
-            return None
-        if row["session_id"] == session_id:
-            return row
-        session_ancestors = await db.fetchval(
-            "SELECT ancestor_session_ids FROM sessions WHERE id = $1", session_id
-        )
-        artifact_ancestors = list(row["session_ancestors"] or [])
-        caller_ancestors = list(session_ancestors or [])
-        if row["session_id"] in caller_ancestors or session_id in artifact_ancestors:
-            return row
-        return None
 
     @staticmethod
     def _expired(row: dict[str, Any]) -> bool:
@@ -371,40 +371,39 @@ class ArtifactStore:
     async def lookup(
         self, artifact_id: str | uuid.UUID, *, session_id: uuid.UUID, agent_id: str
     ) -> dict[str, Any] | None:
-        """Verified-view lookup for the request projector (B1 seam).
+        """Read one verified view using the same authorization as the batch path."""
+        views = await self.lookup_many([artifact_id], session_id=session_id)
+        return next(iter(views.values()), None)
 
-        Returns the projector contract ``{available, complete, handle,
-        revision, summary_view}`` only when the artifact is currently readable
-        (ACL and retention are re-checked here) *and* positively complete.
-        Unknown, partial, expired, denied, or failed artifacts answer None —
-        an unavailable artifact never degrades into a weaker claim (C06/C07),
-        and errors never propagate as fabricated availability.
-        """
+    async def lookup_many(
+        self, artifact_ids: Iterable[str | uuid.UUID], *, session_id: uuid.UUID
+    ) -> dict[str, dict[str, Any]]:
+        """Fetch scoped, complete and unexpired views in one database round trip."""
+        keys: set[uuid.UUID] = set()
+        for artifact_id in artifact_ids:
+            try:
+                keys.add(uuid.UUID(str(artifact_id)))
+            except ValueError:
+                continue
+        if not keys or not db.connected:
+            return {}
         try:
-            key = uuid.UUID(str(artifact_id))
-        except ValueError:
-            return None
-        if not db.connected:
-            return None
-        try:
-            row = await self._authorized(key, session_id)
-            if row is None or self._expired(row) or row["complete"] is not True:
-                return None
-            preview = await db.fetchrow(
-                "SELECT substr(content, 1, $2) AS head, length(content) AS total_chars "
-                "FROM tool_artifacts WHERE id = $1",
-                key,
-                _LOOKUP_VIEW_CHARS,
+            rows = await self._authorized_rows(
+                list(keys), session_id, preview_chars=_LOOKUP_VIEW_CHARS
             )
         except Exception as error:
             record_failure("artifacts.lookup", error)
-            return None
+            return {}
         return {
-            "available": True,
-            "complete": True,
-            "handle": str(key),
-            "revision": row["content_revision"],
-            "summary_view": self._summary_view(row, preview),
+            str(row["id"]): {
+                "available": True,
+                "complete": True,
+                "handle": str(row["id"]),
+                "revision": row["content_revision"],
+                "summary_view": self._summary_view(row, row),
+            }
+            for row in rows
+            if not self._expired(row)
         }
 
     @staticmethod

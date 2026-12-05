@@ -316,10 +316,14 @@ async def collect_rag_context(host: Any, session_id: uuid.UUID, query: str) -> l
 async def collect_archive_evidence(
     session_id: uuid.UUID,
     user_message: str,
+    *,
+    boundary_id: str | None = None,
 ) -> list[tuple]:
-    """Retrieve text archived from the live context for this session."""
+    """Retrieve original evidence that is outside this session's active history."""
     try:
-        archive_hits = context_manager.search_archive_text(session_id, user_message)
+        archive_hits = context_manager.search_archive_text(
+            session_id, user_message, boundary_id=boundary_id
+        )
         return await asyncio.wait_for(archive_hits, timeout=5)
     except Exception as exc:
         logger.warning("Archived context retrieval failed: %s", exc)

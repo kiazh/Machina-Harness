@@ -39,3 +39,17 @@ The Harness SHALL reserve against a 50,000-token discovery budget per session fo
 - WHEN another discovery call would take recorded or reserved usage over 50,000 tokens
 - THEN the provider call does not run
 - AND applying a reviewed change uses the ordinary usage policy
+
+### Requirement: Recall exact evidence outside the active history
+The Harness SHALL offer bounded, same-session recall over the durable transcript and archive when older dialogue has been folded out of the request.
+
+#### Scenario: Relevant dialogue precedes the continuity boundary
+- WHEN a retained turn begins after relevant earlier dialogue in the same session
+- THEN the retrieval path can surface the original earlier excerpt in the next request
+- AND the outgoing request remains within its configured provider window
+- AND other sessions are outside the automatic recall scope
+
+#### Scenario: A document passage continues below a named section
+- WHEN a Markdown passage follows the heading in a separate chunk
+- THEN keyword search can locate it by the section path
+- AND its returned excerpt preserves the original text
