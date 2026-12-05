@@ -98,11 +98,14 @@ def summarize_outcome(response, *, computer_offered: bool = False) -> dict:
             ok = False
         tools.append({"name": name, "ok": ok})
     content = response.content or ""
+    lowered = content.casefold()
     failed = getattr(response, "outcome", "completed") == "failed" or content.startswith(
         ("Reached max", "Reached maximum", "LLM provider error")
     )
+    checkpoint = "[budget checkpoint:" in lowered or "run deadline is here" in lowered
     return {
         "terminal": "failed" if failed else "completed",
+        "checkpoint": checkpoint,
         "tools": tools,
         "tokens": max(0, int(response.tokens_used)),
         "iterations": max(0, int(response.iterations)),
@@ -119,6 +122,9 @@ def operational_reward(outcome: dict | None) -> float | None:
         return None
     if outcome.get("terminal") == "failed":
         return -0.5
+    if outcome.get("checkpoint"):
+        # A budget/deadline checkpoint is not a successful completion for RSI.
+        return 0.0
     tools = outcome.get("tools", [])
     if any(not item["ok"] for item in tools):
         return -0.25
