@@ -2,15 +2,21 @@
 
 **A self-hosted agent harness where PostgreSQL owns the work and the model sees a bounded projection of it.**
 
-<p align="center">
-  <a href="docs/assets/readme/machina-harness-tour.mp4"><img src="docs/assets/readme/readme-hero.gif" width="760" alt="Animated Machina hero: the name, the promise, and a state line from session to PostgreSQL with memory/RSI and delegation branches, ending on a small real TUI and notch inset."></a>
-</p>
-
-**Watch the 90-second harness tour** — real mono TUI + Maki captures + motion graphics. [MP4](docs/assets/readme/machina-harness-tour.mp4) · [9-second loop](docs/assets/readme/readme-hero.mp4) · [static poster](docs/assets/readme/harness-tour-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
-
-Machina is a terminal workbench and agent runtime. Sessions, context, memory, goals, approvals, usage, and retained tool artifacts live in PostgreSQL. The runtime assembles each model request from the context available to that turn.
-
 ## Get started
+
+Choose one installation method.
+
+**curl (macOS / Linux)**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh | bash
+```
+
+**Windows PowerShell (native)**
+
+```powershell
+irm https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1 | iex
+```
 
 **Homebrew**
 
@@ -22,39 +28,31 @@ brew install kiazh/machina/machina-harness
 machina
 ```
 
-**npm or Bun**
+**npm**
 
 ```bash
 npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.4.2/machina-harness-2.4.2.tgz
-# Or use Bun with Node.js 22.19+ available:
+machina
+```
+
+**Bun** (requires Node.js 22.19+)
+
+```bash
 bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.4.2/machina-harness-2.4.2.tgz
 machina
 ```
 
-Choose one package manager. The first `machina` launch verifies the pinned release, runs Setup, and opens the workbench after Setup succeeds.
-
-### Shell installers
-
-**macOS / Linux**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh | bash
-```
-
-**Windows PowerShell (native; no WSL required)**
-
-```powershell
-irm https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1 | iex
-```
-
-The installer provisions the runtime and checks the database. Run Setup to finish configuration and connect a model provider, then open the workbench. You can run `machina doctor` to inspect installation health.
-
-```bash
-machina setup
-machina
-```
+With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. After a curl or PowerShell install, run `machina setup` to connect a model provider, then run `machina`. Use `machina doctor` to check installation health.
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
+
+<p align="center">
+  <a href="docs/assets/readme/machina-harness-tour.mp4"><img src="docs/assets/readme/readme-hero.gif" width="760" alt="Animated Machina hero: the name, the promise, and a state line from session to PostgreSQL with memory/RSI and delegation branches, ending on a small real TUI and notch inset."></a>
+</p>
+
+**Watch the 90-second harness tour** — real mono TUI + Maki captures + motion graphics. [MP4](docs/assets/readme/machina-harness-tour.mp4) · [9-second loop](docs/assets/readme/readme-hero.mp4) · [static poster](docs/assets/readme/harness-tour-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
+
+Machina is a terminal workbench and agent runtime. Sessions, context, memory, goals, approvals, usage, and retained tool artifacts live in PostgreSQL. The runtime assembles each model request from the context available to that turn.
 
 ## Contents
 
