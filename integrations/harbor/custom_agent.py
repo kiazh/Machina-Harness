@@ -210,6 +210,26 @@ def _redact(text: str, *secrets: str | None) -> str:
     return out
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+_PROVIDER_FAILURE_MARKERS = (
+    "llm provider error",
+    "stream ended without a terminal frame",
+    "truncatedstreamerror",
+    "llm stream ultimately failed",
+    "all connection attempts failed",
+)
+
+
+def _is_provider_failure(text: str) -> bool:
+    lowered = str(text or "").lower()
+    return any(marker in lowered for marker in _PROVIDER_FAILURE_MARKERS)
+
+
 # ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------
@@ -261,6 +281,12 @@ class CustomAgent(BaseInstalledAgent):
             not math.isfinite(self._task_timeout_sec) or self._task_timeout_sec <= 0
         ):
             raise MachinaConfigurationError("task_timeout_sec must be positive and finite")
+        self._retry_provider_failure = _as_bool(kwargs.get("retry_provider_failure"))
+        try:
+            retry_limit = int(kwargs.get("provider_retry_limit", 1))
+        except (TypeError, ValueError):
+            retry_limit = 1
+        self._provider_retry_limit = max(0, min(retry_limit, 2))
         super().__init__(*args, **kwargs)
 
     def _effective_run_timeout(self) -> float | None:
@@ -461,7 +487,6 @@ class CustomAgent(BaseInstalledAgent):
         if self._api_base:
             env["CUSTOM_BASE_URL"] = self._api_base
 
-        state_path = f"{MACHINA_HOME}/.harbor-process-{uuid.uuid4().hex}"
         logs = shlex.quote(LOGS_DIR)
         prepare = f"mkdir -p {logs} {shlex.quote(MACHINA_HOME)}"
         if self._api_base and self._api_key_name and self._api_key_name != "CUSTOM_API_KEY":
@@ -485,57 +510,81 @@ class CustomAgent(BaseInstalledAgent):
             ]
         )
         chat += f" 2>&1 | tee {logs}/machina.txt; exit ${{PIPESTATUS[0]}}"
-        launch = shlex.join(
-            [
-                "python3",
-                "-c",
-                _AGENT_PROCESS,
-                "start",
-                state_path,
-                str(run_timeout or ""),
-                "bash",
-                "-c",
-                chat,
-            ]
-        )
         export = (
             f"python3 {shlex.quote(MACHINA_HOME)}/export_atif.py {logs}/machina-transcript.json "
             f"> {logs}/export.err 2>&1 || true; "
             f"python3 -m machina usage --json > {logs}/machina-usage.json "
             f"2> {logs}/machina-usage.err || true"
         )
-        # On a guest-side timeout, export before returning to Harbor so a
-        # disconnected controller cannot prevent the logs from being saved.
-        run_cmd = (
-            f"{prepare} && cd {shlex.quote(WORKDIR)} && {launch}; status=$?; "
-            f'if [ "$status" -eq 124 ]; then {export}; fi; exit "$status"'
-        )
-        try:
-            result = await environment.exec(run_cmd, env=env)
-        except asyncio.CancelledError:
-            stop = shlex.join(["python3", "-c", _AGENT_PROCESS, "stop", state_path])
-            try:
-                cleanup = await environment.exec(
-                    f"{prepare} && {stop} && ({export})", env=env, timeout_sec=45
-                )
-                if cleanup.return_code != 0:
-                    self.logger.warning(
-                        "Machina cancellation cleanup exited %s", cleanup.return_code
-                    )
-            except Exception as exc:
-                self.logger.warning("Machina cancellation cleanup failed (%s)", type(exc).__name__)
-            raise
 
-        self._run_metadata["machina_exit_code"] = result.return_code
-        if result.return_code == 124 and run_timeout is not None:
-            self._run_metadata["machina_run_timeout_sec"] = run_timeout
-            raise TimeoutError(f"Machina reached its {run_timeout:g}s run limit")
-        if result.return_code != 124:
-            await environment.exec(export, env=env, timeout_sec=45)
-        if result.return_code != 0:
+        attempts = self._provider_retry_limit + 1 if self._retry_provider_failure else 1
+        result = None
+        for attempt in range(attempts):
+            state_path = f"{MACHINA_HOME}/.harbor-process-{uuid.uuid4().hex}"
+            launch = shlex.join(
+                [
+                    "python3",
+                    "-c",
+                    _AGENT_PROCESS,
+                    "start",
+                    state_path,
+                    str(run_timeout or ""),
+                    "bash",
+                    "-c",
+                    chat,
+                ]
+            )
+            # On a guest-side timeout, export before returning to Harbor so a
+            # disconnected controller cannot prevent the logs from being saved.
+            run_cmd = (
+                f"{prepare} && cd {shlex.quote(WORKDIR)} && {launch}; status=$?; "
+                f'if [ "$status" -eq 124 ]; then {export}; fi; exit "$status"'
+            )
+            try:
+                result = await environment.exec(run_cmd, env=env)
+            except asyncio.CancelledError:
+                stop = shlex.join(["python3", "-c", _AGENT_PROCESS, "stop", state_path])
+                try:
+                    cleanup = await environment.exec(
+                        f"{prepare} && {stop} && ({export})", env=env, timeout_sec=45
+                    )
+                    if cleanup.return_code != 0:
+                        self.logger.warning(
+                            "Machina cancellation cleanup exited %s", cleanup.return_code
+                        )
+                except Exception as exc:
+                    self.logger.warning(
+                        "Machina cancellation cleanup failed (%s)", type(exc).__name__
+                    )
+                raise
+
+            if result.return_code == 124 and run_timeout is not None:
+                self._run_metadata["machina_exit_code"] = result.return_code
+                self._run_metadata["machina_run_timeout_sec"] = run_timeout
+                raise TimeoutError(f"Machina reached its {run_timeout:g}s run limit")
+            if result.return_code != 124:
+                attempt_export = (
+                    f"cp {logs}/machina.txt {logs}/machina-attempt-{attempt + 1}.txt "
+                    f"2>/dev/null || true; {export}"
+                )
+                await environment.exec(attempt_export, env=env, timeout_sec=45)
+            if result.return_code == 0:
+                break
+
+            text = (result.stderr or "") + "\n" + (result.stdout or "")
+            if attempt + 1 < attempts and _is_provider_failure(text):
+                self._run_metadata["provider_retry_count"] = attempt + 1
+                self.logger.warning(
+                    "Machina provider failure; retrying (%d/%d)",
+                    attempt + 1,
+                    attempts - 1,
+                )
+                continue
             key = os.environ.get(self._api_key_name) if self._api_key_name else None
-            tail = _redact(result.stderr or result.stdout or "", key)[-2000:]
+            tail = _redact(text, key)[-2000:]
             raise self._failure(f"machina chat exited {result.return_code}: {tail or 'no output'}")
+
+        self._run_metadata["machina_exit_code"] = result.return_code if result else None
 
     @staticmethod
     def _failure(message: str) -> Exception:
