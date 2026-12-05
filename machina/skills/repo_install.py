@@ -725,13 +725,6 @@ _STAGING_TTL_SECONDS = 7 * 24 * 3600
 _PLAN_JSON_MAX_BYTES = 1 * 1024 * 1024
 
 
-def _staging_key(source: RepoSource, revision: str) -> str:
-    # Sanitize: legal GitHub names may contain characters outside the key
-    # alphabet, and the full revision avoids prefix collisions.
-    slug = re.sub(r"[^a-z0-9-]+", "-", source.slug.lower()).strip("-") or "repo"
-    return f"{slug}-{revision[:40]}"
-
-
 def _staging_entries(root: Path) -> list[Path] | None:
     """Staging dirs oldest-first, or None when the root is unreadable."""
     try:

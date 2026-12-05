@@ -754,14 +754,6 @@ def _safe_config_value(cfg, key: str) -> Any:
         return "unknown"
 
 
-def _safe_config_bool(cfg, key: str) -> bool:
-    try:
-        return bool(cfg.get(key))
-    except Exception as _boundary_error:
-        record_failure("services.status_summary", _boundary_error)
-        return False
-
-
 def _safe_config_configured(cfg, key: str) -> bool:
     """Like bool(get), but a copied placeholder does not count as configured."""
     try:

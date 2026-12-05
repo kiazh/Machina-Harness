@@ -311,14 +311,3 @@ class ContextPreparer:
         if screen_evidence and messages and isinstance(messages[-1].get("content"), str):
             messages[-1]["content"] += "\n\n" + screen_evidence
         return session, messages
-
-    async def get_rag_context(
-        self,
-        session_id: uuid.UUID,
-        query: str,
-    ) -> list[tuple]:
-        """Retrieve RAG context for the query if a RAG pipeline is configured.
-
-        Returns a list of (ContextChunk, score) tuples for prompt assembly.
-        """
-        return await collect_rag_context(self.host, session_id, query)

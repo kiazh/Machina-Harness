@@ -37,10 +37,7 @@ Generation-guarded publication (no watchers, no daemon threads):
   rechecks it, under the same lock a bump takes, before publishing: an
   invalidation that lands mid-compute makes the publication a no-op, and the
   stale value is returned to the caller but never cached. The next compute
-  republishes against the new generation;
-* :class:`RevisionCache` — a bounded identity-keyed cache on top of both: the
-  cache key is the identity tuple read before computing, rechecked before
-  publishing, plus an explicit ``invalidate()`` fence for reload paths.
+  republishes against the new generation.
 
 Fingerprint policy: stat size/mtime signatures (``SkillRegistry._signature``)
 are a fast PRE-FILTER for reload decisions only — they are not integrity
@@ -60,7 +57,6 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -85,7 +81,6 @@ __all__ = [
     "TELEMETRY",
     "TELEMETRY_READS",
     "GenerationCounter",
-    "RevisionCache",
     "RevisionRegistry",
     "catalog_revision",
     "content_revision",
@@ -282,70 +277,3 @@ def guarded_publish(
     if not generation.publish(start, value, store) and on_stale is not None:
         on_stale()
     return value
-
-
-class RevisionCache:
-    """Bounded cache keyed by revision identities, guarded on publish.
-
-    ``revisions`` is a callable returning a fresh :class:`RevisionRegistry`
-    (e.g. ``registry.revisions``). Every miss computes, then rechecks both the
-    live identity and the explicit generation before publishing: a source edit
-    or ``invalidate()`` that lands mid-compute wins — the stale value is
-    returned to the caller but never cached.
-    """
-
-    def __init__(self, revisions: Callable[[], RevisionRegistry], *, max_entries: int = 64) -> None:
-        self._revisions = revisions
-        self._max_entries = max(1, int(max_entries))
-        self._generation = GenerationCounter()
-        self._lock = threading.Lock()
-        self._entries: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
-
-    @property
-    def max_entries(self) -> int:
-        return self._max_entries
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._entries)
-
-    def generation(self) -> int:
-        return self._generation.current()
-
-    def identity_of(self, feature_area: str) -> tuple[str, ...]:
-        return self._revisions().identity_for(feature_area)
-
-    def invalidate(self) -> None:
-        """Drop every entry; an in-flight compute can no longer republish."""
-        self._generation.bump()
-        with self._lock:
-            self._entries.clear()
-
-    def get_or_compute(self, feature_area: str, key: Any, compute: Callable[[], T]) -> T:
-        """Return the cached value for (*feature_area*, *key*) or compute it.
-
-        ``key`` must be hashable; it names the request within the feature area
-        (query, budget, stage, ...). Published values are keyed by the
-        identity tuple read before computing, so even a racing store can never
-        serve one identity's value under another identity's key.
-        """
-        identity = self.identity_of(feature_area)
-        cache_key = (feature_area, identity, key)
-        with self._lock:
-            cached = self._entries.get(cache_key)
-            if cached is not None:
-                self._entries.move_to_end(cache_key)
-                return cached
-        start = self._generation.current()
-        value = compute()
-        if self.identity_of(feature_area) != identity:
-            return value
-
-        def store(new_value: T) -> None:
-            with self._lock:
-                self._entries[cache_key] = new_value
-                while len(self._entries) > self._max_entries:
-                    self._entries.popitem(last=False)
-
-        self._generation.publish(start, value, store)
-        return value

@@ -1404,47 +1404,6 @@ class ContextManager:
                     )
         return len(records)
 
-    async def delete_chunks(self, session_id: uuid.UUID) -> int:
-        """Delete all chunks for a session in a single transaction (m5).
-
-        The latest-image cache is session-scoped too: without clearing it, a
-        later turn would resurrect pre-wipe images. (Compaction paths keep
-        the cache intentionally; only the explicit wipe clears it.) Both
-        deletes share one transaction, so a failure can never leave the
-        chunks deleted but the image cache still serving them.
-        """
-        from machina.db.connection import parse_command_count
-
-        async with db.acquire() as conn:
-            async with conn.transaction():
-                result = await conn.execute(
-                    "DELETE FROM context_chunks WHERE session_id = $1",
-                    session_id,
-                )
-                count = parse_command_count(result)
-                try:
-                    has_image_table = await conn.fetchval(
-                        "SELECT to_regclass('session_image_context') IS NOT NULL"
-                    )
-                except Exception:
-                    # Catalog probe failed: attempt the delete and let the
-                    # missing-relation handling below decide.
-                    has_image_table = True
-                if has_image_table:
-                    await conn.execute(
-                        "DELETE FROM session_image_context WHERE session_id = $1",
-                        session_id,
-                    )
-                else:
-                    logger.warning(
-                        "session_image_context missing while wiping session %s",
-                        session_id,
-                    )
-        _NO_LEGACY_IMAGES.difference_update(
-            {key for key in _NO_LEGACY_IMAGES if key[0] == session_id}
-        )
-        return count
-
     async def get_token_usage(self, session_id: uuid.UUID) -> int:
         """Get total token count for a session."""
         return await db.fetchval(

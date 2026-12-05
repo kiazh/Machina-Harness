@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib as _importlib
 import io
-import logging
 import os
 import stat
 import sys as _sys
@@ -24,8 +23,6 @@ def _core_symbol(module: str, name: str):
         mod = _importlib.import_module(module)
     return getattr(mod, name)
 
-
-logger = logging.getLogger(__name__)
 
 #: Default admission bound for one indexed document (8 MiB). Enforced from
 #: ``fstat`` before the read and again while reading the descriptor, so an
@@ -217,36 +214,6 @@ class FileLoader:
         finally:
             _close_quietly(fd)
 
-    def load_directory(
-        self,
-        path: str | Path,
-        pattern: str = "*",
-        recursive: bool = True,
-    ) -> list[Document]:
-        """Load all matching files from a directory."""
-        dir_path = self._resolve_path(path)
-
-        if not dir_path.exists():
-            raise _validation_error(f"Directory not found: {path}")
-        if not dir_path.is_dir():
-            raise _validation_error(f"Not a directory: {path}")
-
-        documents = []
-        glob_pattern = f"**/{pattern}" if recursive else pattern
-
-        for file_path in sorted(dir_path.glob(glob_pattern)):
-            if not file_path.is_file():
-                continue
-            ext = file_path.suffix.lower()
-            if ext in self.TEXT_EXTENSIONS or ext == ".pdf":
-                try:
-                    doc = self.load(file_path)
-                    documents.append(doc)
-                except Exception as e:
-                    logger.warning("Failed to load %s: %s", file_path, e)
-
-        return documents
-
     def _read_bounded(self, fd: int, display: str | Path) -> bytes:
         """Read *fd* up to the admission bound, refusing a body that grew."""
         limit = self.max_document_bytes
@@ -406,13 +373,8 @@ class FileLoader:
             if dir_fd >= 0:
                 _close_quietly(dir_fd)
 
-    def _resolve_path(self, path: str | Path, base: Path | None = None) -> Path:
+    def _resolve_path(self, path: str | Path, *, base: Path) -> Path:
         """Resolve path relative to base directory, ensuring it stays inside."""
-        base = (
-            base
-            if base is not None
-            else (self._base_dir if self._base_dir is not None else _default_base_dir())
-        )
         candidate = (base / str(path)).resolve()
         if not candidate.is_relative_to(base):
             raise _validation_error(f"Path '{path}' escapes the allowed base directory '{base}'")
