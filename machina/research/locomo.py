@@ -28,6 +28,7 @@ class DialogueTurn:
     speaker: str
     text: str
     recorded_at: str = ""
+    session_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,7 @@ def load_locomo(path: str | Path) -> tuple[Conversation, ...]:
                         speaker,
                         text,
                         recorded_at if isinstance(recorded_at, str) else "",
+                        key,
                     )
                 )
         if len({turn.dia_id for turn in turns}) != len(turns):
@@ -681,6 +683,11 @@ def _normalize_answer(text: Any) -> str:
         text,
     )
     return " ".join(text.split())
+
+
+def normalize_answer(text: Any) -> str:
+    """Public alias for the deterministic answer normalization used by F1."""
+    return _normalize_answer(text)
 
 
 def token_f1(prediction: str, ground_truth: str) -> float:

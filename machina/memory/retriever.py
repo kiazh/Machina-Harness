@@ -97,12 +97,16 @@ class MemoryRetriever:
         persona_enabled: bool | None = None,
         default_emotion: str | None = None,
         graph: MemoryGraph | None = None,
+        fusion_mode: str = "rrf",
     ) -> None:
+        if fusion_mode not in {"rrf", "weighted"}:
+            raise ValueError("fusion_mode must be 'rrf' or 'weighted'")
         self.store = store or memory_store
         self.llm = llm_provider
         self.top_k = top_k
         self.rerank = rerank
         self.graph = graph or memory_graph
+        self.fusion_mode = fusion_mode
         self.emotion_topology = EmotionTopology()
         self.persona_store = persona_store or PersonaMemoryStore()
         # None = resolve from config at call time so runtime toggles apply.
@@ -605,12 +609,13 @@ class MemoryRetriever:
         dense_results: list[tuple[MemoryEntry, float]],
         sparse_results: list[tuple[MemoryEntry, float]],
     ) -> list[RetrievedMemory]:
-        """Fuse ranked lanes when both respond, preserving single-lane scores.
+        """Fuse ranked lanes into one relevance ordering.
 
-        Cosine similarity and matched-keyword fractions are different scales.
-        Rank fusion rewards agreement without treating their scores as comparable.
-        Multiply by the rank-one denominator to keep graph expansion on the
-        existing 0–1 score scale.
+        ``rrf`` (default) treats cosine similarity and keyword-match fractions
+        as incomparable scales and rewards cross-lane agreement. ``weighted``
+        preserves the historical weighted-sum scoring for benchmark A/B.
+        Multiply RRF by the rank-one denominator to keep graph expansion on
+        the existing 0–1 score scale.
         """
         from machina.memory.forgetting import ForgettingModel
 
@@ -618,20 +623,39 @@ class MemoryRetriever:
         hybrid = bool(dense_results and sparse_results)
         merged: dict[uuid.UUID, RetrievedMemory] = {}
 
-        for rows, source, weight in (
-            (dense_results, "dense", DENSE_WEIGHT),
-            (sparse_results, "sparse", SPARSE_WEIGHT),
-        ):
-            for rank, (entry, raw_score) in enumerate(rows, 1):
-                relevance = (
-                    (RRF_K + 1) / (RRF_K + rank) if hybrid else max(0.0, min(1.0, float(raw_score)))
+        if self.fusion_mode == "weighted":
+            for entry, raw_score in dense_results:
+                merged[entry.id] = RetrievedMemory(
+                    memory=entry,
+                    score=max(0.0, min(1.0, float(raw_score))) * DENSE_WEIGHT,
+                    source="dense",
                 )
-                score = weight * relevance
+            for entry, raw_score in sparse_results:
+                sparse_score = max(0.0, min(1.0, float(raw_score))) * SPARSE_WEIGHT
                 if entry.id in merged:
-                    merged[entry.id].score += score
+                    merged[entry.id].score += sparse_score
                     merged[entry.id].source = "hybrid"
                 else:
-                    merged[entry.id] = RetrievedMemory(memory=entry, score=score, source=source)
+                    merged[entry.id] = RetrievedMemory(
+                        memory=entry, score=sparse_score, source="sparse"
+                    )
+        else:
+            for rows, source, weight in (
+                (dense_results, "dense", DENSE_WEIGHT),
+                (sparse_results, "sparse", SPARSE_WEIGHT),
+            ):
+                for rank, (entry, raw_score) in enumerate(rows, 1):
+                    relevance = (
+                        (RRF_K + 1) / (RRF_K + rank)
+                        if hybrid
+                        else max(0.0, min(1.0, float(raw_score)))
+                    )
+                    score = weight * relevance
+                    if entry.id in merged:
+                        merged[entry.id].score += score
+                        merged[entry.id].source = "hybrid"
+                    else:
+                        merged[entry.id] = RetrievedMemory(memory=entry, score=score, source=source)
 
         # Authority tier is an O(len(content)) classification; compute it once
         # per merged memory and reuse it for demotion and the rank key.

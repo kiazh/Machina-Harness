@@ -142,12 +142,15 @@ class MemoryConsolidator:
         dedup_threshold: float = DEFAULT_DEDUP_THRESHOLD,
         *,
         provider_factory: Callable[[], LLMProvider] | None = None,
+        extraction_prompt: str | None = None,
     ) -> None:
         self.llm = llm_provider
         self._provider_factory = provider_factory
         self.scorer = importance_scorer or ImportanceScorer()
         self.store = store or memory_store
         self.dedup_threshold = dedup_threshold
+        # A/B seam for benchmark replays; production uses the module prompt.
+        self.extraction_prompt = extraction_prompt
 
     @property
     def owns_extraction_provider(self) -> bool:
@@ -802,7 +805,10 @@ class MemoryConsolidator:
                     session_id,
                     agent_id,
                     messages=[
-                        {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
+                        {
+                            "role": "system",
+                            "content": self.extraction_prompt or EXTRACTION_SYSTEM_PROMPT,
+                        },
                         {"role": "user", "content": conversation},
                     ],
                     tools=[],
