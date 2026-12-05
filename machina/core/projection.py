@@ -121,6 +121,104 @@ def dedupe_evidence(entries: list[Any]) -> tuple[list[Any], int]:
     return kept, removed
 
 
+_WORD_RE = re.compile(r"[a-z0-9]{2,}")
+_NUMBER_RE = re.compile(r"\b\d[\d,.]*\b")
+_PROPER_RE = re.compile(r"\b[A-Z][a-z]{2,}\b")
+_NEAR_DUP_JACCARD = 0.9
+_NEAR_DUP_ENTITY_JACCARD = 0.8
+_NEAR_DUP_MIN_TOKENS = 12
+_COMMON_PROPER = frozenset(
+    {
+        "The",
+        "This",
+        "That",
+        "These",
+        "Those",
+        "There",
+        "Then",
+        "When",
+        "Where",
+        "Which",
+        "While",
+        "With",
+        "From",
+        "For",
+        "And",
+        "But",
+        "Not",
+        "You",
+        "Your",
+        "Our",
+        "They",
+        "Their",
+        "It",
+        "Its",
+        "If",
+        "In",
+        "On",
+        "At",
+        "As",
+        "A",
+        "An",
+    }
+)
+
+
+def _token_signature(text: str) -> frozenset[str]:
+    """Bounded word set for the no-entity fallback."""
+    return frozenset(_WORD_RE.findall(text.casefold())[:256])
+
+
+def _entity_signature(text: str) -> frozenset[str]:
+    """Numbers and proper nouns: the facts that make two chunks distinct."""
+    numbers = {token.replace(",", "") for token in _NUMBER_RE.findall(text)}
+    proper = {token.casefold() for token in _PROPER_RE.findall(text) if token not in _COMMON_PROPER}
+    return frozenset(numbers | proper)
+
+
+def _is_near_duplicate(text: str, prior_text: str) -> bool:
+    entities = _entity_signature(text)
+    prior_entities = _entity_signature(prior_text)
+    if entities and prior_entities:
+        union = len(entities | prior_entities)
+        if union and len(entities & prior_entities) / union >= _NEAR_DUP_ENTITY_JACCARD:
+            return True
+        # Different concrete facts are a distinct candidate, regardless of
+        # shared boilerplate.
+        return False
+    words = _token_signature(text)
+    prior_words = _token_signature(prior_text)
+    if len(words) < _NEAR_DUP_MIN_TOKENS or len(prior_words) < _NEAR_DUP_MIN_TOKENS:
+        return False
+    union = len(words | prior_words)
+    return bool(union and len(words & prior_words) / union >= _NEAR_DUP_JACCARD)
+
+
+def suppress_near_duplicates(entries: list[Any]) -> tuple[list[Any], int]:
+    """Drop paraphrased/overlapping evidence that repeats the same facts.
+
+    Exact duplicates are already removed. Two entries with the same numbers
+    and proper nouns are the same evidence even when the prose differs; two
+    entries with different numbers or named entities are distinct candidates
+    even when most boilerplate words match. Protected compaction summaries
+    are never suppressed. Returns ``(kept, removed_count)``.
+    """
+    kept: list[Any] = []
+    prior_texts: list[str] = []
+    removed = 0
+    for entry in entries:
+        if _is_protected_evidence(entry):
+            kept.append(entry)
+            continue
+        text = _entry_text(entry)
+        if any(_is_near_duplicate(text, prior) for prior in prior_texts):
+            removed += 1
+            continue
+        prior_texts.append(text)
+        kept.append(entry)
+    return kept, removed
+
+
 def select_evidence(entries: list[Any], budget_tokens: int) -> tuple[list[Any], int]:
     """Keep entries in order until *budget_tokens* is spent.
 
@@ -169,8 +267,11 @@ def project_evidence(entries: list[Any], budget_tokens: int) -> tuple[list[Any],
     information); only budget-dropped unique entries are disclosed.
     """
     deduped, duplicates = dedupe_evidence(entries)
-    kept, omitted = select_evidence(deduped, budget_tokens)
-    return kept, duplicates, omitted
+    filtered, near_duplicates = suppress_near_duplicates(deduped)
+    if near_duplicates:
+        metrics.increment_counter("retrieval.near_duplicates_removed", near_duplicates)
+    kept, omitted = select_evidence(filtered, budget_tokens)
+    return kept, duplicates + near_duplicates, omitted
 
 
 def project_retrieved(entries: list[Any]) -> tuple[list[Any], int]:
