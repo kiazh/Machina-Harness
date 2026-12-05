@@ -730,6 +730,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     from machina.db.connection import db
 
     conversations = load_locomo(args.dataset)
+    if args.skip_conversations:
+        conversations = conversations[args.skip_conversations :]
     if args.conversations is not None:
         conversations = conversations[: args.conversations]
     variants = [
@@ -801,7 +803,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         judge=args.judge,
                         concurrency=args.concurrency,
                     )
-                    output["answers"][variant][fusion_mode] = answers.to_dict()
+                    output["answers"][variant][fusion_mode] = answers.to_dict(include_scores=True)
         if args.baseline_lexical:
             baseline = await evaluate_lexical_answers(
                 conversations,
@@ -813,7 +815,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 source_metadata=True,
                 concurrency=args.concurrency,
             )
-            output["baseline"]["lexical"] = baseline.to_dict()
+            output["baseline"]["lexical"] = baseline.to_dict(include_scores=True)
         return output
     finally:
         await provider.close()
@@ -829,6 +831,12 @@ def main() -> None:
     parser.add_argument("--provider", default="chatgpt", help="Answer/extraction provider")
     parser.add_argument("--model", help="Model identifier")
     parser.add_argument("--conversations", type=int, help="Limit conversations")
+    parser.add_argument(
+        "--skip-conversations",
+        type=int,
+        default=0,
+        help="Skip leading conversations (hold-out split)",
+    )
     parser.add_argument("--sessions", type=int, help="Limit sessions per conversation")
     parser.add_argument("--category", type=int, choices=(1, 2, 3, 4), help="Restrict category")
     parser.add_argument("--max-questions", type=int, help="Limit questions (balanced)")
@@ -857,6 +865,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.conversations is not None and args.conversations < 1:
         parser.error("--conversations must be positive")
+    if args.skip_conversations < 0:
+        parser.error("--skip-conversations must be non-negative")
     if args.sessions is not None and args.sessions < 1:
         parser.error("--sessions must be positive")
     if args.max_questions is not None and args.max_questions < 1:
