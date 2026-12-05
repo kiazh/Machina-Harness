@@ -8,9 +8,9 @@
 
 **Watch the 90-second harness tour** — real mono TUI + Maki captures + motion graphics. [MP4](docs/assets/readme/machina-harness-tour.mp4) · [9-second loop](docs/assets/readme/readme-hero.mp4) · [static poster](docs/assets/readme/harness-tour-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
 
-Machina is not a chat window with tools bolted on. It is a durable state machine around a model turn: sessions, context, memory, goals, approvals, usage, and artifacts live in PostgreSQL, and every conversational surface drives the same turn engine. The model is the stateless part of the loop.
+Machina is a terminal workbench and agent runtime. Sessions, context, memory, goals, approvals, usage, and retained tool artifacts live in PostgreSQL. The runtime assembles each model request from the context available to that turn.
 
-## 30-second quick start
+## Get started
 
 **macOS / Linux**
 
@@ -24,11 +24,11 @@ curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.
 irm https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1 | iex
 ```
 
-The installer hands off to first-run Setup and provisions the Python environment, terminal UI, local configuration, and database schema. If schema setup fails, it stops instead of reporting success. Then launch and verify:
+The installer provisions the runtime and checks the database. Run Setup to finish configuration and connect a model provider, then open the workbench. You can run `machina doctor` to inspect installation health.
 
 ```bash
+machina setup
 machina
-machina doctor
 ```
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
@@ -41,6 +41,7 @@ Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [T
 - [OpenSpec and change review](#openspec-and-change-review)
 - [What it feels like](#what-it-feels-like)
 - [Feature matrix and evidence](#feature-matrix-and-evidence)
+- [Measured results](#measured-results)
 - [Safety and limits](#safety-and-limits)
 - [Go deeper](#go-deeper)
 
@@ -50,7 +51,7 @@ Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [T
 
 ## Why this is different
 
-Most harnesses optimize the prompt, the model picker, or the editor. Machina optimizes **where the work lives**. A turn is a bounded, owned transaction over durable state; the prompt is a projection of that state, not the only copy of it.
+Machina tracks each turn as an owned operation over durable state. Each prompt contains a bounded view of that state, including the recent conversation and relevant evidence.
 
 | If work is interrupted… | Machina keeps… |
 | --- | --- |
@@ -61,15 +62,13 @@ Most harnesses optimize the prompt, the model picker, or the editor. Machina opt
 | A device reconnects | A cursor over persisted events for mobile-started turns |
 | A session is unloaded | Identity, memory, projects, artifacts, and the next turn can be rebuilt from PostgreSQL |
 
-The difference is not a bigger prompt, and it is not a claim that other harnesses lack features. It is a difference in where the durable copy lives. The concrete differentiators in this checkout are:
-
 - **Durable state, not a chat log.** Identity, sessions, context, memory, goals, approvals, usage, artifacts, devices, and RSI rows survive unload and restart in PostgreSQL. See [`machina/db/`](machina/db).
-- **Bounded projection, not amnesia.** The full history stays archived; the model sees a fitted window that discloses omissions and refuses rather than silently dropping protected material. See [`request_gate.py`](machina/core/request_gate.py).
+- **Recoverable context.** Earlier evidence can be retrieved from the transcript or archive. The request gate can refuse a request when its protected material cannot fit. See [`request_gate.py`](machina/core/request_gate.py).
 - **A workbench, not just a prompt box.** Editor, LSP intelligence, Problems, per-prompt diffs, review findings, and live session/agent/shell/tool status. See [the workbench section](#a-real-workbench-not-just-chat).
 - **Reviewed authority.** Tool names are not permissions; canonical actions carry effects, scopes, and digest-bound approvals. See [`permissions/`](machina/permissions).
 - **Delegation with a ledger.** Child sessions have their own turns and claims; the parent keeps `agent_messages`, team events, and subtree usage. See [`orchestrator.py`](machina/core/orchestrator.py).
 - **Memory and RSI.** Reviewable claims, retrieval with provenance, correction/forgetting, and bounded strategy/skill adaptation. See [memory and RSI](#memory-rsi-and-growth).
-- **One harness, not a pile of tools.** Terminal, CLI, HTTP/SSE, MCP, ACP, mobile, and the notch reach the same lifecycle; they do not each reimplement the loop. See [one system](#one-system-many-surfaces).
+- **Shared conversation runtime.** Terminal, CLI chat, HTTP streaming, ACP, mobile, and the notch use the shared turn lifecycle. The MCP server exposes tools to external clients. See [one system](#one-system-many-surfaces).
 
 The model still makes mistakes, providers still receive what you send them, and local execution still uses your privileges. Those limits are listed [below](#safety-and-limits).
 
@@ -83,107 +82,79 @@ Each diagram is deliberately small. The precise contracts, tables, and failure s
 
 ### One turn
 
-A surface asks `TurnLifecycle` to claim the session. The lifecycle persists the input, builds the agent, renews the claim, and delegates the model/tool loop to `TurnEngine`. Tool effects pass the permission broker; settlement and a token-matched release happen before the terminal result.
+The turn driver acquires a session claim and uses `TurnLifecycle` to attach the agent, renew ownership, and run through `TurnEngine`. Context preparation loads the working history and stages the user record. The agent loop handles model calls and tools, and turn cleanup releases the matching owner token.
 
 ```mermaid
 sequenceDiagram
-  actor Human
-  participant Surface
+  participant Client as Turn driver
   participant Life as TurnLifecycle
-  participant Engine as TurnEngine
-  participant Ctx as Context preparer
   participant DB as PostgreSQL
-  participant Model as Provider
-  participant Broker as Permission broker
-  participant Tool
+  participant Agent as TurnEngine and agent
+  participant Model as Model provider
+  participant Tools as Tool batch and broker
 
-  Human->>Surface: submit prompt
-  Surface->>Life: claim and start turn
-  Life->>DB: try_begin_turn owner token
-  Life->>DB: persist input
-  Life->>Engine: build agent and run
-  Engine->>Ctx: prepare context
-  Ctx->>DB: read durable context and memory
-  loop bounded model steps
-    Engine->>Model: projected request
-    Model-->>Engine: answer or tool calls
-    opt tools proposed
-      Engine->>Broker: evaluate canonical action
-      alt review required
-        Broker->>DB: pending approval
-        Broker-->>Surface: approval card or pause
-        Human->>Surface: decide
-        Surface->>Broker: resolve once
-      end
-      alt allowed
-        Broker-->>Engine: stamped execution context
-        Engine->>Tool: execute
-        Engine->>DB: result and artifact
-      else denied
-        Broker-->>Engine: no effect
-      end
+  Client->>Life: Submit prompt and claim session
+  Life->>DB: Record claim
+  Life->>Agent: Start turn
+  Agent->>DB: Load context
+  loop Model and tool steps
+    Agent->>Model: Send fitted request
+    Model-->>Agent: Return text or tool calls
+    opt Tool calls
+      Agent->>Tools: Validate and authorize batch
+      Tools-->>Agent: Results or approval pause
     end
   end
-  Engine->>DB: settle usage and terminal records
-  Life->>DB: release matching owner token
-  Life-->>Surface: terminal outcome
+  Agent->>DB: Flush records and settle usage
+  Client->>Life: Close turn
+  Life->>DB: Release matching claim
+  Life-->>Client: Finish cleanup
 ```
 
 Claims live in `sessions.claim_owner / claim_kind / claim_expires_at`; renewal is separate from the request path. Interactive approval waits do not hold a database transaction. Headless and mobile turns can pause on a durable approval and later resume the exact reviewed action with a fresh claim.
 
 ### Durable context and bounded projection
 
-History is stored as typed context chunks and archived chunks. Before each provider call, the request gate fits messages and tool definitions to the effective window, protects required material, and discloses omissions. Compaction is separate: it archives displaced history and writes a checkpoint.
+History is stored as typed context chunks and archived chunks. Before each provider call, the request gate fits messages and tool definitions to the effective window, protects required material, and discloses omissions. Continuity folding can leave older turns in the durable transcript outside the active window. Scoped retrieval searches those folded turns alongside archived rows and can return the original excerpt. Archival and request projection each have their own budget.
 
 ```mermaid
-flowchart LR
-  subgraph PG[PostgreSQL]
-    CHUNKS[context_chunks]
-    ARCHIVE[context_archive]
-    ART[tool_artifacts]
-    MEM[memories and memory graph]
-  end
-  PREP[Context preparation]
-  GATE[Request gate]
-  MODEL[Provider request]
-  LOOP[Turn loop]
-  SURFACE[Transport]
-
-  CHUNKS --> PREP
-  ARCHIVE --> PREP
-  MEM --> PREP
-  ART --> GATE
-  PREP --> GATE
-  GATE -->|fits| MODEL
-  GATE -->|cannot fit| LOOP
-  LOOP -->|discloses omission or refusal| SURFACE
-  MODEL --> LOOP
-  LOOP -->|new records| CHUNKS
-  LOOP -->|compaction| ARCHIVE
+flowchart TB
+  LIVE["Recent transcript"] --> PREP["Prepare context"]
+  HIST["Folded dialogue and archive"] --> RECALL["Scoped evidence lookup"]
+  DOCS["Indexed documents and memory"] --> PREP
+  RECALL --> PREP
+  PREP --> GATE["Fit request and tool schemas"]
+  ART["Verified retained artifacts"] --> GATE
+  GATE -->|fits| MODEL["Model provider"]
+  GATE -->|protected content exceeds limit| REFUSE["Report refusal"]
+  MODEL --> LOOP["Agent loop"]
+  LOOP -->|committed records| LIVE
+  LIVE -->|continuity fold or archival| HIST
 ```
 
 Oversized eligible tool output is retained exactly before a reduced view is published. `artifact_read` can page the original back. If retention fails, the fallback says the loss is unrecoverable instead of pretending the output is recoverable.
 
 ### Tool batch and authority
 
-A model's tool calls are planned and validated as one batch, started in request order, and executed with bounded concurrency. Authorization is evaluated on the canonical action and its declared effects, not on a tool name. A review-required action pauses with a durable approval; an allowed action runs under stamped authority and records the result once.
+A model's tool calls are planned and validated as one batch, started in request order, and executed with bounded concurrency. The broker evaluates the canonical action and its declared effects before execution. A review-required action produces a durable approval. An interactive driver can wait for a decision, while a headless driver can return a resumable pause.
 
 ```mermaid
 flowchart TD
-  CALLS[Model tool calls] --> PLAN[Plan and validate batch]
-  PLAN --> STARTS[Emit starts in request order]
-  STARTS --> RUN[Run bounded concurrent calls]
-  RUN --> AUTH[Authorize canonical action]
-  AUTH --> REVIEW{Needs human review}
-  REVIEW -->|no| STAMP[Stamp execution context]
-  REVIEW -->|yes| APPROVE[Persist approval and pause]
-  APPROVE --> DECIDE{Human decision}
-  DECIDE -->|approve| ONCE[Claim once and revalidate]
-  DECIDE -->|deny| DENY[No effect]
-  ONCE --> STAMP
-  STAMP --> EFFECT[Workspace, process, browser, connector, or MCP effect]
-  EFFECT --> RETAIN[Retain exact result]
-  RETAIN --> RECORD[Record in provider order]
+  CALLS["Model tool calls"] --> PLAN["Plan and validate batch"]
+  PLAN --> START["Publish starts in request order"]
+  START --> AUTH{"Authorize each call within bounded concurrency"}
+  AUTH -->|allowed| EXEC["Stamp scope and execute"]
+  AUTH -->|denied| DENY["Return denial"]
+  AUTH -->|review required| APPROVAL["Persist approval"]
+  APPROVAL -->|interactive| WAIT["Wait for decision"]
+  APPROVAL -->|headless| PAUSE["Return resumable pause"]
+  WAIT -->|approve| CHECK["Claim approval once and revalidate"]
+  PAUSE -->|approved resume| CHECK
+  WAIT -->|deny| DENY
+  CHECK -->|valid| EXEC
+  CHECK -->|stale or invalid| DENY
+  EXEC --> RETAIN["Retain eligible output before publishing a reduced view"]
+  RETAIN --> RECORD["Record results in provider order"]
   DENY --> RECORD
 ```
 
@@ -194,113 +165,85 @@ The digest binds operation, mode, capabilities, targets, arguments or shell payl
 Delegation creates a real child session and an `agent_messages` row. A child has its own turn and claim; the parent keeps a ledger of the task and result. Running siblings can share short updates through `delegation_peer_messages` and `delegation_team_events`, or ask the parent a blocking question. Peer content is untrusted context, not authority.
 
 ```mermaid
-flowchart LR
-  PARENT[Parent turn] --> ORCH[Orchestrator]
-  ORCH -->|agent_messages| C1[Child session A]
-  ORCH -->|agent_messages| C2[Child session B]
-  ORCH -->|agent_messages| C3[Child session C]
-  C1 -->|peer send| MAIL[(delegation_peer_messages)]
-  MAIL -->|inbox| C2
-  C3 -->|ask_parent| PARENT
-  C1 --> MESH[(delegation_team_events)]
-  C2 --> MESH
-  C3 --> MESH
-  C1 --> USAGE[(llm_usage subtree rows)]
-  C2 --> USAGE
-  C3 --> USAGE
+flowchart TB
+  PARENT["Parent session"] --> ORCH["Orchestrator"]
+  ORCH --> LEDGER[("agent_messages")]
+  ORCH -->|create child and claim turn| A["Child A"]
+  ORCH -->|create child and claim turn| B["Child B"]
+  A -->|peer message| MAIL[("Peer mailbox")]
+  MAIL -->|receive| B
+  B -->|blocking question| PARENT
+  A --> TEAM[("Team events and subtree usage")]
+  B --> TEAM
+  A -->|task outcome| LEDGER
+  B -->|task outcome| LEDGER
 ```
 
 Active concurrency is capped by `max_delegate_concurrency` (default 8). Product child agents cannot recursively delegate. The parent's authority is inherited narrowly; the mailbox never grants host authority.
 
 ### Memory, RSI, and growth
 
-Memory is a reviewable claim store, not a transcript rewrite. Post-turn consolidation extracts candidates with provenance, scores and deduplicates them, and either writes them or routes them to optional approval. Retrieval combines embedding and keyword relevance with the entity/time graph, persona boosts, and reranking; recency and importance are tiebreakers. RSI records the outcome of a turn as an episode and uses bounded strategy and skill weights; it does not rewrite model weights or grant permissions.
+Memory is a reviewable claim store, not a transcript rewrite. Post-turn consolidation extracts candidates with provenance, scores and deduplicates them, and either writes them or routes them to optional approval. Retrieval can combine lexical search, embeddings, and entity or time evidence. Dense retrieval and reranking depend on configuration. RSI records the outcome of a turn as an episode and uses bounded strategy and skill weights; it does not rewrite model weights or grant permissions.
 
 ```mermaid
 flowchart TD
-  TURN[Turn and tool results] --> EXTRACT[Post-turn extraction]
-  EXTRACT --> CAND[Candidates with provenance]
-  CAND --> SCORE[Importance, dedup, embeddings]
-  SCORE --> GATE{Memory approval enabled}
-  GATE -->|yes| PENDING[(pending_memories)]
-  PENDING -->|approve| MEM[(memories)]
-  GATE -->|no, default| MEM
-  MEM --> GRAPH[Entity and time graph]
-  GRAPH --> RETRIEVE[Budgeted retrieval]
-  RETRIEVE --> PROMPT[Next projection]
-  MEM --> FORGET[Correct or forget]
-  TURN --> EPISODE[RSI episode]
-  EPISODE --> WEIGHTS[Bounded strategy and skill weights]
-  WEIGHTS --> PROMPT
+  TURN["Completed turn and tool results"] --> EXTRACT["Extract and deduplicate memory candidates"]
+  EXTRACT --> GATE{"Memory approval enabled?"}
+  GATE -->|yes| PENDING[("Pending memories")]
+  PENDING -->|approved| MEM[("Stored memories")]
+  GATE -->|no| MEM
+  MEM --> RETRIEVE["Budgeted retrieval"]
+  GRAPH["Entity and time evidence"] --> RETRIEVE
+  RETRIEVE --> PROMPT["Later request"]
+  MEM --> CONTROL["Inspect, correct, or forget"]
+  TURN --> RSI[("RSI execution evidence")]
+  RSI --> POLICY["Scoped strategy and skill hints"]
+  POLICY --> PROMPT
 ```
 
 Extraction can be wrong and retrieval can miss evidence. Operators can inspect, forget, or correct memory independently of the conversation. RSI is evidence-backed adaptation, not sentience and not autonomous code change. See [memory digest notes](docs/MEMORY_DIGEST.md) and [token efficiency notes](docs/TOKEN_EFFICIENCY.md).
 
 ### The resident life cycle
 
-Maki is a normal Machina session with an identity and policy layer, not a second runtime. A heartbeat serves due commitments and, when the operator opts in, runs one bounded personal cycle through the same turn engine. Reflection, goals, handoffs, and presence are separate additive steps.
+Maki uses a Machina session with a resident profile and policy. The heartbeat checks handoffs and commitments before it considers an opt-in personal cycle. Commitments run through delegated worker turns. Personal cycles use a separately budgeted model call and brokered writes.
 
 ```mermaid
 flowchart TD
-  TICK[Heartbeat tick] --> BUSY{Foreground turn running}
-  BUSY -->|yes| WAIT[Wait and retry]
-  BUSY -->|no| REFLECT[Reflection and presence]
-  REFLECT --> DUE{Due commitment or personal cycle}
-  DUE -->|commitment| COMMIT[Bounded commitment through the engine]
-  DUE -->|personal| CLAIM[Claim Maki session]
-  CLAIM --> ADMIT[Admit daily token, cost, and storage]
-  ADMIT --> SELF[Load bounded self-model and motivation]
-  SELF --> CALL[One tool-free model call]
-  CALL --> ARTIFACT[One fixed-name artifact through the broker]
-  ARTIFACT --> RECORD[Checkpoint, reflection, and memory]
-  RECORD --> NEXT[Schedule next cycle]
-  DUE -->|no| REST[Rest]
+  TICK["Heartbeat tick"] --> READY{"Profile active and session idle?"}
+  READY -->|no| WAIT["Wait for another tick"]
+  READY -->|yes| UPDATE["Update presence and reflect when due"]
+  UPDATE --> DUE{"First eligible activity"}
+  DUE -->|project handoff| DISPATCH["Advance authorized handoff"]
+  DUE -->|commitment| WORKER["Delegate to a worker turn"]
+  DUE -->|none due| WAIT
+  DUE -->|personal cycle| CLAIM["Claim session and check budgets"]
+  CLAIM --> CHOOSE["Choose an activity with tool-free inference"]
+  CHOOSE -->|artifact proposed| WRITE["Brokered write in personal workspace"]
+  CHOOSE -->|rest or reflect| SAVE["Record meaningful outcome and next due time"]
+  WRITE --> SAVE
 ```
 
 Personal activity is opt-in and bounded: four hours by default, 12,000 reserved tokens per UTC day, $0.05 estimated cost per UTC day, and 1 MiB lifetime artifact allocation. The personal cycle has no model-facing shell, connector, browser, screen, or microphone tools. See [Maki](docs/RESIDENT.md) and [acceptance checks](docs/MAKI_AND_HARNESS_DONE.md).
 
 ### One system, many surfaces
 
-The terminal UI, CLI, HTTP/SSE, MCP, ACP, mobile facade, and the macOS notch all reach the same lifecycle and engine. They differ in transport, authority, and how much of the surface they expose.
+The terminal UI, headless chat, HTTP streaming, ACP, mobile, and notch use Machina's conversation paths. External MCP clients can launch bounded headless chat or delegate work through the MCP server.
 
 ```mermaid
 flowchart TB
-  subgraph SURFACES[Surfaces]
-    TUI[Terminal UI]
-    CLI[CLI]
-    HEADLESS[Headless chat]
-    HTTP[HTTP API and SSE]
-    MOBILE[Paired phone]
-    MCPAPP[MCP client]
-    ACPAPP[ACP editor]
-    NOTCH[macOS notch]
-  end
-  subgraph EDGE[Protocol edge]
-    GW[Gateway JSON-RPC]
-    API[HTTP and mobile facade]
-    BRIDGE[MCP and ACP bridges]
-  end
-  CORE[TurnLifecycle and TurnEngine]
-  MODULES[Context, memory, RSI, routing, tools, permissions]
-  DB[(PostgreSQL and pgvector)]
-  PROVIDERS[Model providers]
-  WORLD[Workspace, processes, desktop, connectors]
-
-  TUI --> GW
-  CLI --> GW
-  HEADLESS --> CORE
-  HTTP --> API
-  MOBILE --> API
-  MCPAPP --> BRIDGE
-  ACPAPP --> BRIDGE
-  NOTCH -->|loopback HTTP| API
+  CLIENTS["Terminal UI and macOS notch"] --> GW["Gateway JSON-RPC"]
+  HTTP["HTTP chat and paired phone"] --> SSE["Streaming API"]
+  DIRECT["Headless CLI and ACP bridge"] --> CORE["Shared turn lifecycle and engine"]
   GW --> CORE
-  API --> CORE
-  BRIDGE --> CORE
-  CORE --> MODULES
-  MODULES --> DB
-  MODULES --> PROVIDERS
-  MODULES --> WORLD
+  SSE --> CORE
+  CORE --> AGENT["Agent loop"]
+  AGENT --> PROVIDER["Model providers"]
+  AGENT --> DB[("PostgreSQL and pgvector")]
+  AGENT --> TOOLS["Authorized tools"]
+  MCP["External MCP client"] --> EXPORT["Machina MCP server"]
+  EXPORT -->|headless chat| CORE
+  EXPORT -->|delegation tools| WORKERS["Worker orchestrator"]
+  WORKERS -->|child session and claim| AGENT
 ```
 
 Web work has two browser lanes behind the same `computer` tool. The default is
@@ -319,29 +262,17 @@ The harness is not only a conversation. The terminal workspace combines an edito
 
 ```mermaid
 flowchart TB
-  subgraph UI[Terminal UI]
-    SHELL[App shell, nav, command strip]
-    EDITOR[Editor, tabs, explorer]
-    LSP[LSP intelligence]
-    PROBLEMS[Problems pane]
-    CHANGES[Changes, diff, review]
-    STATUS[Activity: sessions, agents, shells, tools]
-    COMMANDS[Commands, pickers, quick open]
-  end
-  ENGINE[Shared turn engine]
-  GATEWAY[Gateway RPC]
-
-  EDITOR --> LSP
-  LSP --> PROBLEMS
-  CHANGES --> REVIEW[Rules or read-only model review]
-  REVIEW -->|Fix in Chat| GATEWAY
-  COMMANDS --> GATEWAY
-  STATUS --> GATEWAY
-  SHELL --> GATEWAY
-  EDITOR --> GATEWAY
-  LSP --> GATEWAY
-  CHANGES --> GATEWAY
-  GATEWAY --> ENGINE
+  EDIT["Editor and explorer"] --> GW["Gateway RPC"]
+  GW --> FS["Workspace files"]
+  GW --> LSP["Language servers"]
+  LSP -->|diagnostics and symbols| GW
+  GW --> PROBLEMS["Problems and editor feedback"]
+  STATUS["Activity panel"] -->|read status| GW
+  CHANGES["Changes panel"] --> GW
+  GW --> SNAP["Snapshots and diff review"]
+  CHANGES -->|Fix in Chat| CHAT["Chat or steering queue"]
+  CHAT --> GW
+  GW -->|conversation requests| TURN["Shared turn engine"]
 ```
 
 | Workbench layer | What is built | Evidence | Limit |
@@ -357,7 +288,7 @@ flowchart TB
   <img src="docs/assets/readme/tui-closeup.png" width="100%" alt="Real mono terminal TUI close-up: tabs, a few editor lines from internal/evals/ragas_gate.py, and the status strip.">
 </p>
 
-*Real mono TUI from the local build on 2026-11-30: tabs, a few editor lines, and the status strip. The terminal workbench is the product; there is no browser or desktop app.*
+*Terminal workbench capture from the 2026-11-30 local build showing editor tabs and the status strip.*
 
 ## OpenSpec and change review
 
@@ -370,7 +301,7 @@ OpenSpec is integrated as a reviewed plan layer, not an autonomous runner:
 - [`machina/plan/`](machina/plan) keeps the durable index: change status (`draft`, `approved`, `active`, `done`, `archived`), stable task IDs, dependency edges, per-task agent and verification fields, evidence, and the link from a task to the resident goal that executes it. The markdown change folder remains the authoring source.
 - Work shows active plans across workspaces and their tasks. A draft must be approved before a task can start. Dependencies block a start until every prerequisite is done; a task can be cancelled and retried; a queued task is labelled Queued before a worker attaches.
 - Starting a task queues it through the existing resident worker path. Each task can name its agent and a verification command; the worker reports evidence, and the task cannot be closed without evidence. Worker completion moves it to Review.
-- Archiving requires every task to be done, applies the delta specs to `openspec/specs/`, and moves the change into `openspec/changes/archive/`. The repository now has 15 baseline capability specs; the removed completed changes remain in the archive.
+- Archiving requires every task to be done, applies the delta specs to `openspec/specs/`, and moves the change into `openspec/changes/archive/`. Archived changes remain available in that directory.
 - Issue publication is a confirmed Work action: it creates one GitHub issue per open task from fixed `gh` arguments and stores the links. Draft PR creation is also confirmed and refuses the default branch or a dirty tree.
 - The terminal surface has `/plan` and `machina plan list|archive-completed`; the notch Work surface has the same list/detail/review/run/publish actions. **Clear all** removes plan rows from Work only; OpenSpec files stay on disk.
 - Settings → Connections is a curated MCP menu: GitHub, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon, plus every configured server. It shows connection state, starts the server's own OAuth/credential flow, disconnects, and removes.
@@ -432,6 +363,12 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 | Native notch | Implemented for macOS | [`notch/`](notch/README.md), [`test_notch_gateway_transport.py`](tests/test_notch_gateway_transport.py) | Developer ID signing and notarization remain open |
 | CodeRabbit | Research only | [`RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) | Not installed, not hosted, not a shipped integration |
 
+## Measured results
+
+- **Long-session retrieval.** On 1,977 scored LoCoMo evidence questions, keyword recall at five rose from **42.5% to 50.6%** while retrieved excerpts fell from **208 to 192 estimated tokens** per question. The benchmark scores evidence retrieval. [Method and results](openspec/changes/rsi-token-economy/design.md)
+- **Request preparation.** With 32 retained tool artifacts, batching reduced database calls from **64 to one** and median preparation time from **77–78 ms to about 21 ms**. The before and after requests matched. [Replay details](openspec/changes/rsi-token-economy/design.md)
+- **FrontierHarness pilot.** Four selected tasks each had a verifier pass across separate OpenCode Go runs. The pilot used different configurations and has no official rank. [Harbor adapter and reporting](integrations/harbor/README.md)
+
 ## Safety and limits
 
 Machina is an authorization and state-management system, not a host sandbox by default. `ask` mode is a policy choice; host execution still runs with your privileges unless an actual sandbox backend is selected.
@@ -447,7 +384,7 @@ Machina is an authorization and state-management system, not a host sandbox by d
 | Failure semantics | Cancellation cannot reverse an external side effect; a crash cannot prove whether an effect completed. |
 | Review | A finding is a review result, not an applied patch or a guarantee that the code is correct. |
 
-There is no hosted service, no SLA, no comparative benchmark claim, and no claim that redaction identifies every transformed secret. Read [SECURITY.md](SECURITY.md), [remote mobile limits](docs/REMOTE_MOBILE.md#limitations-and-deferred-work), and [resident limits](docs/RESIDENT.md#next) before exposing an interface or enabling autonomous work.
+Machina is self-hosted. Redaction can miss transformed secrets. Read [SECURITY.md](SECURITY.md), [remote mobile limits](docs/REMOTE_MOBILE.md#limitations-and-deferred-work), and [resident limits](docs/RESIDENT.md#next) before exposing an interface or enabling autonomous work.
 
 ## Go deeper
 
