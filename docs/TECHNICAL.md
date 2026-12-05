@@ -12,9 +12,6 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | Workbench editor, LSP, Problems, status | Implemented in the terminal UI | [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts), [`ui/src/app/workspace.ts`](../ui/src/app/workspace.ts) |
 | Changes, diff, review, Fix in Chat | Implemented | [`machina/workspace/reviews.py`](../machina/workspace/reviews.py), [`ui/src/app/changes.ts`](../ui/src/app/changes.ts) |
 | OpenSpec | Reviewed plan graph, task execution links, and archive; not an external runner | [`machina/plan/`](../machina/plan), [`machina/tools/plan.py`](../machina/tools/plan.py) |
-| Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
-| Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
-| Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
 | CodeRabbit | Research notes only; no shipped integration in this checkout | [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) |
 | Sentience, hosted SLA, benchmark superiority | Absent / not claimed | — |
 
@@ -26,23 +23,21 @@ If a claim is not tied to a file or document here, treat it as unverified.
 2. [Turn lifecycle and request gate](#2-turn-lifecycle-and-request-gate)
 3. [Tool broker, timeout, cancellation, and artifacts](#3-tool-broker-timeout-cancellation-and-artifacts)
 4. [Authority model](#4-authority-model)
-5. [Resident, self-model, motivation, and personal life](#5-resident-self-model-motivation-and-personal-life)
-6. [Delegation and peer messaging](#6-delegation-and-peer-messaging)
-7. [Memory, RSI, and growth](#7-memory-rsi-and-growth)
-8. [Workbench: editor, LSP, Problems, and status](#8-workbench-editor-lsp-problems-and-status)
-9. [Changes, diff, and review](#9-changes-diff-and-review)
-10. [OpenSpec plan graph](#10-openspec-plan-graph)
-11. [Gateway, API, SSE, and mobile](#11-gateway-api-sse-and-mobile)
-12. [Notch, signing, TCC, and remote deployment](#12-notch-signing-tcc-and-remote-deployment)
-13. [Providers and deterministic routing](#13-providers-and-deterministic-routing)
-14. [Skills, agents, and extensibility](#14-skills-agents-and-extensibility)
-15. [Testing and CI](#15-testing-and-ci)
-16. [Security, performance, and current limits](#16-security-performance-and-current-limits)
-17. [Contribution and runbooks](#17-contribution-and-runbooks)
+5. [Delegation and peer messaging](#5-delegation-and-peer-messaging)
+5. [Memory, RSI, and growth](#5-memory-rsi-and-growth)
+5. [Workbench: editor, LSP, Problems, and status](#5-workbench-editor-lsp-problems-and-status)
+5. [Changes, diff, and review](#5-changes-diff-and-review)
+5. [OpenSpec plan graph](#5-openspec-plan-graph)
+5. [Gateway, API, and SSE](#5-gateway-api-and-sse)
+5. [Providers and deterministic routing](#5-providers-and-deterministic-routing)
+5. [Skills, agents, and extensibility](#5-skills-agents-and-extensibility)
+5. [Testing and CI](#5-testing-and-ci)
+5. [Security, performance, and current limits](#5-security-performance-and-current-limits)
+5. [Contribution and runbooks](#5-contribution-and-runbooks)
 
 ## 1. Architecture and data model
 
-One core turn lifecycle and engine serve the terminal UI, CLI, HTTP/SSE, MCP bridge, ACP bridge, mobile facade, and the resident session. Each surface supplies transport and an approval policy; none gets a separate model loop.
+One core turn lifecycle and engine serve the terminal UI, CLI, HTTP/SSE, MCP server and ACP bridge. Each surface supplies transport and an approval policy; none gets a separate model loop.
 
 ```mermaid
 flowchart TB
@@ -62,11 +57,10 @@ flowchart TB
 | --- | --- | --- |
 | Sessions, ownership, context | `sessions`, `context_chunks`, `context_archive`, `session_image_context` | Business state, `claim_owner` / `claim_kind` / `claim_expires_at`, durable and archived context |
 | Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `memory_provenance`, `persona_memories`, `learning_reviews`, `agent_beliefs` | Provenance, review graph, corrections, persona facts, beliefs |
-| Adaptation | `agent_growth`, `growth_episodes`, `rsi_profiles`, `rsi_revisions`, `rsi_episodes`, `resident_preference_rules` | Outcome episodes, bounded strategy/skill weights, reversible revisions |
 | Authority | `permission_grants`, `permission_approvals`, `agent_messages` | Grants, one-shot approvals, delegation ledger |
 | Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution |
 | Delegation | `delegation_peer_messages`, `delegation_team_events` | Peer mailbox and append-only worker-team mesh |
-| Identity and residents | `agents`, `user_profiles`, `resident_profile`, `resident_self_model`, `resident_core_memory`, `resident_goals`, `resident_life*` | Agent definitions, profiles, self-model, goals, personal projects |
+| Identity | `agents`, `user_profiles` | Agent definitions and profiles |
 | Remote and protocol | `client_devices`, `turn_events`, `connector_action_receipts` | Paired devices, SSE replay, connector receipts |
 | Optimization | `semantic_cache_entries`, `optimization_shadow_events` | Prompt cache and shadow comparison |
 
@@ -220,9 +214,9 @@ Inspect current schemas with `machina status`, `tool_load`, or `harness_catalog`
 | `sandbox` | Selected isolated runtime; unavailable backends fail closed. |
 | `full` | Explicit per-session activation of full host authority; credentials, elevation, and destructive operations still ask. |
 
-`machina mode` sets the persistent default for new sessions. `--revoke` revokes grants and returns to `ask`. Grants are explicit rows with operation/session/target patterns, expiry, and optional action limits. The resident cannot create or extend its own grants; delegated workers inherit only narrow authority from a qualifying parent. See [`permissions/`](../machina/permissions) and [`policy.py`](../machina/permissions/policy.py).
+`machina mode` sets the persistent default for new sessions. `--revoke` revokes grants and returns to `ask`. Grants are explicit rows with operation/session/target patterns, expiry, and optional action limits. Delegated workers inherit only narrow authority from a qualifying parent. See [`permissions/`](../machina/permissions) and [`policy.py`](../machina/permissions/policy.py).
 
-Computer use is one model-facing `computer` tool. It routes native apps to agent-desktop accessibility snapshots/refs, browser tasks to the OpenCLI backend, and physical input/apps without an AX tree to the notch desktop queue. `opencli` and `resident_desktop_*` remain internal backends for policy, tests, and direct execution but are hidden from the model.
+Computer use is one model-facing `computer` tool. It routes native apps to agent-desktop accessibility snapshots/refs, browser tasks to the OpenCLI backend. `opencli` remains an internal backend for policy, tests, and direct execution but are hidden from the model.
 
 Desktop control follows the session grant. `desktop_confirmation` is `auto` (default: a live full grant opens apps, navigates, clicks, and types without a card), `always` (review every desktop sequence), or `never` (no desktop cards, even outside full). Irreversible external sends always confirm regardless. `agent_thinking` (default `false`) skips hidden reasoning tokens on routine agent steps; set it to `true` for tasks that need deeper planning. Both are ordinary config keys (`machina config set ...` or `~/.machina/config.yaml`).
 
@@ -241,40 +235,9 @@ flowchart LR
   RECHECK --> EXEC
 ```
 
-Earlier digest versions require fresh review. Agents cannot resolve human approvals except under an explicit resident grant. See [ADR 0003](adr/0003-digest-bound-approvals.md) and [SECURITY.md](../SECURITY.md).
+Earlier digest versions require fresh review. The operator resolves human approvals. See [ADR 0003](adr/0003-digest-bound-approvals.md) and [SECURITY.md](../SECURITY.md).
 
-## 5. Resident, self-model, motivation, and personal life
-
-Maki is a dedicated session using the normal turn engine with a stable profile, core memory, grants, and a policy layer. Default profile mode is `auto-safe`, mapped to `workspace`; `ask` and `full` map directly.
-
-```mermaid
-flowchart TD
-  HEARTBEAT[Heartbeat] --> BUSY{Foreground turn running}
-  BUSY -->|yes| WAIT[Wait]
-  BUSY -->|no| PRESENCE[Presence and reflection]
-  PRESENCE --> DUE{Due commitment or personal cycle}
-  DUE -->|commitment| COMMIT[Bounded commitment through the engine]
-  DUE -->|personal| CLAIM[Claim resident session]
-  CLAIM --> ADMIT[Reserve daily tokens, cost, and storage]
-  ADMIT --> SELF[Load bounded self-model and motivation]
-  SELF --> CALL[One tool-free provider call]
-  CALL --> ARTIFACT[One fixed-name artifact through the broker]
-  ARTIFACT --> CHECKPOINT[Project checkpoint and SHA-256 revision]
-  CHECKPOINT --> MEMORY[Episodic memory and initiative]
-  MEMORY --> NEXT[Next interval]
-  DUE -->|no| REST[Rest]
-```
-
-- The self-model holds identity, traits, interests, opinions, intentions, open questions, patterns, and reflection cadence. Identity and traits stay operator-owned; outcomes may gradually adjust other fields from saved evidence.
-- Motivation ranks continue, start, reflect, share, and rest candidates. Rest extends scheduling.
-- The personal grant permits one action type in `<machina_home>/resident-life`. The model proposes text; the runtime chooses the filename and writes through the permission broker. The personal cycle has no model-facing shell, connector, browser, screen, or microphone tool.
-- The resident session also has explicit `resident_*` tools for goals, project inspection/direction, worker replies, batches, and desktop runs. Those are ordinary broker-guarded tools outside the tool-free personal cycle.
-- Defaults are four hours, 12,000 reserved tokens per UTC day, $0.05 estimated cost per UTC day, and 1 MiB lifetime artifact allocation. Configured prices come from `pricing_table_json`; actual billing depends on the provider.
-- Handoff lets Maki inspect and guide an existing Harness session for a bounded time with explicit grants. Approval decisions need a separate session and operation grant.
-
-Full detail and controls are in [RESIDENT.md](RESIDENT.md); acceptance checks are in [MAKI_AND_HARNESS_DONE.md](MAKI_AND_HARNESS_DONE.md).
-
-## 6. Delegation and peer messaging
+## 5. Delegation and peer messaging
 
 [`orchestrator.py`](../machina/core/orchestrator.py) creates child sessions, records the exchange in `agent_messages`, applies parent authority, and caps active concurrency with `max_delegate_concurrency` (default 8). Product child agents cannot recursively delegate.
 
@@ -306,7 +269,7 @@ flowchart LR
 
 External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [ECC_AGENTS.md](ECC_AGENTS.md), and [ROUTING.md](ROUTING.md).
 
-## 7. Memory, RSI, and growth
+## 5. Memory, RSI, and growth
 
 ### Memory pipeline
 
@@ -340,7 +303,6 @@ flowchart TD
 
 The agent can propose changes to its own skills, growth notes, strategy, or the harness source. Proposals are human-gated: nothing applies until the operator accepts one in the **Activity → RSI** panel (or `/rsi`).
 
-- The model-facing `propose_improvement` tool and the autonomous resident heartbeat both write candidates into `rsi_proposals`. The heartbeat proposer is deterministic (no model call) and idempotent: it mines recurring tool failures and, using a Harness²-style contrastive signal read from past executions (not fresh runs), the per-domain strategy that measurably outperformed another. It files bounded `strategy` proposals with the observed evidence attached, skipping any idea already pending, scheduled, or filed in the last seven days.
 - The optional model-assisted skill reviewer reserves against a 50,000-token discovery budget per session. The ledger counts input and output and reserves room before each call, including concurrent calls. Accepted work uses the ordinary operator-configured usage limits.
 - Accept schedules a proposal; the next launch drains the schedule, spawning one apply subagent per proposal through the orchestrator so every actual edit still passes the permission broker. Decline discards it. The **Versions** panel rolls back to any retained `rsi_revision`.
 - `skill`, `note`, and `strategy` proposals commit as ordinary reversible revisions. A `harness` proposal is guarded: `harness_guard.py` snapshots every `machina/*.py` file byte-exact before the apply, runs a self-check in a fresh subprocess that imports the critical modules and rebuilds the tool registry, and reverts the snapshot (restoring modified files and deleting added ones) if the check fails. This keeps a self-edit from leaving the harness unable to start a turn or show the panel; it is a startup smoke test, not a full sandbox.
@@ -349,7 +311,7 @@ See [`proposals.py`](../machina/memory/proposals.py), [`harness_guard.py`](../ma
 
 See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
-## 8. Workbench: editor, LSP, Problems, and status
+## 5. Workbench: editor, LSP, Problems, and status
 
 The terminal UI is a real workbench, not only a chat pane. It is built on `@earendil-works/pi-tui` and talks to the Python gateway over JSON-RPC on stdio.
 
@@ -391,7 +353,7 @@ flowchart TB
 
 Limits: this is a TUI workspace, not a VS Code extension host or a general IDE. LSP quality depends on the servers you configure and the trust state of the workspace. Status lists are bounded projections, not an audit log.
 
-## 9. Changes, diff, and review
+## 5. Changes, diff, and review
 
 The Changes screen is prompt-centric, not commit-centric. Each row is the snapshot opened at the start of one agent turn and finalized at its end. Before a file tool changes a path, the previous bytes are copied once into that turn's snapshot; at turn end the manifest records post-write hashes. Undo refuses to overwrite edits made after the snapshot.
 
@@ -418,14 +380,14 @@ flowchart LR
 - `review-readonly` is a deterministic task class recognized by [`intent.py`](../machina/core/intent.py) and [`task_descriptor.py`](../machina/core/task_descriptor.py). It sets read-only operation scope and pins the request accordingly. [`controller/complexity.py`](../machina/controller/complexity.py) scores that class for routing. The controller package is deterministic triage/scoring; parts are wired into routing and the meta-harness, but it is not a separate reviewer loop or a fully wired controller.
 - CodeRabbit is research input only: [`RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted integration. The built-in pipeline reproduces diff-scoped review runs, severity findings, handled state, and a conversation handoff; it does not reproduce CodeRabbit's hosted service, GitHub app, or external corpus.
 
-## 10. OpenSpec plan graph
+## 5. OpenSpec plan graph
 
 OpenSpec is a reviewed plan layer over the harness, not an external runner.
 
 - [`machina/tools/openspec.py`](../machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect: change/baseline inventory, Requirement/Scenario validation, delta conflicts, missing artifacts, task pages, linked issues, and issue drafts.
 - [`machina/tools/plan.py`](../machina/tools/plan.py) registers `plan_write` with the `fs.write` effect. It writes only inside `openspec/changes/<id>/`, validates delta specs, renders `tasks.md`, and indexes the change. The proposal is written as a draft.
 - [`machina/plan/`](../machina/plan) holds the durable index: change status, stable task keys, dependency edges, per-task agent/verification, evidence, issue/PR links, and the goal/worker link. The markdown folder remains the source for prose.
-- `plan.list`, `plan.detail`, `plan.approve`, `plan.clear`, `plan.task.start`, `plan.task.cancel`, `plan.task.retry`, `plan.task.done`, `plan.publish`, and `plan.archive` remain the OpenSpec plan surface for the TUI and CLI. Maki's **Tasks** page shows live resident tasks and goals, including a one-off request while it runs; OpenSpec plans are not embedded in the notch.
+- `plan.list`, `plan.detail`, `plan.approve`, `plan.clear`, `plan.task.start`, `plan.task.cancel`, `plan.task.retry`, `plan.task.done`, `plan.publish`, and `plan.archive` remain the OpenSpec plan surface for the TUI and CLI.
 - `plan.publish` creates GitHub issues or a draft PR only after an explicit confirmation. It uses fixed `gh` argv in the plan workspace, never a shell, and stores the returned links. A PR requires a clean feature branch.
 - Archive requires every task done, applies deltas to `openspec/specs/`, and moves the change under `openspec/changes/archive/`. `machina plan archive-completed` backfills completed changes; the repository currently has 15 baseline specs.
 - The TUI exposes `/plan list|show|approve|start|done|cancel|retry|archive|publish|clear|sync`; the CLI exposes `machina plan list` and `machina plan archive-completed`.
@@ -434,7 +396,7 @@ OpenSpec is a reviewed plan layer over the harness, not an external runner.
 
 The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py); issue/PR publication is [`machina/plan/publish.py`](../machina/plan/publish.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication is operator-confirmed, never automatic.
 
-## 11. Gateway, API, SSE, and mobile
+## 5. Gateway, API, and SSE
 
 | Surface | Entry | Notes |
 | --- | --- | --- |
@@ -443,43 +405,11 @@ The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/
 | HTTP | [`machina/api/`](../machina/api) | `/health`, `/ready`, authenticated `/metrics`, `/rpc` subset, and the prompt stream. |
 | MCP | [`machina/tools/`](../machina/tools) and headless CLI | Inbound MCP clients invoke headless chat; outbound MCP tools are broker effects. |
 | ACP | `machina acp` | Editor bridge into the shared engine. |
-| Notch | Loopback HTTP `/rpc` with a 0600 token | Resident-scoped local surface; not a generic remote credential. |
-| Mobile | `/api/v1/mobile/*` | Narrow facade for paired devices. |
 
 Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials` and `interop.run` even with a valid API key. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
 
-Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, and `resident:write`; unknown scopes are rejected. Device turns are capped at `max_mode="ask"` and reject `full` sessions. Mobile approvals use the same digest and one-shot store as desktop approvals.
 
-```mermaid
-sequenceDiagram
-  participant phone as Paired phone
-  participant api as HTTP API
-  participant gw as Turn gateway
-  participant db as PostgreSQL
-
-  phone->>api: POST /mobile/sessions/{id}/turns
-  api->>gw: start detached turn with capped authority
-  gw->>db: claim and persist events
-  api-->>phone: 202 with cursor
-  phone->>api: GET /events?after=cursor
-  api-->>phone: replay then live SSE
-  phone->>api: resolve approval with session binding
-  api->>db: one-shot decision and digest revalidation
-```
-
-Mobile limits are explicit: no PWA assets, no push notifications, no mobile cancel/steer, process-local pairing codes, in-process detached turns, no restart-resume, and bounded event replay. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) for the full contract and threat model.
-
-## 12. Notch, signing, TCC, and remote deployment
-
-The native Swift client in [`notch/`](../notch/README.md) reaches the gateway over loopback HTTP with `~/.machina/notch.token` (mode 0600). It never receives host credentials. `machina init` and the API lifespan create the token. The notch credential is scoped to resident routes; it is not a generic API key.
-
-The bundle script verifies a new app before replacing an existing build. Signing uses a stable certificate: an eligible Developer ID Application or Apple Development identity when available, otherwise a locally generated `Machina Notch Local Signing` identity under `~/.machina/signing/`. Stable signing preserves the certificate-based designated requirement so macOS keeps granted TCC permissions across rebuilds. There is only one launchable path for TCC to attribute permissions to.
-
-For remote access, keep Machina on loopback and put Tailscale or a TLS reverse proxy in front of it. Never publish the API port directly. `X-Forwarded-For` is ignored unless the TCP peer is explicitly listed in `MACHINA_TRUSTED_PROXIES`. See [REMOTE_MOBILE.md](REMOTE_MOBILE.md#deployment) and [REMOTE_HOST.md](REMOTE_HOST.md).
-
-Open work: Developer ID signing and notarization. A rebuilt development bundle can require macOS permissions to be granted again.
-
-## 13. Providers and deterministic routing
+## 5. Providers and deterministic routing
 
 The router filters the connected-model inventory by capability and policy, then ranks planner, supervisor, worker, and utility routes without an LLM call to choose the model. The same inventory, task profile, and policy produce the same route; credentials, limits, and availability can still change between runs.
 
@@ -502,7 +432,7 @@ flowchart LR
 
 Commands and examples are in [ROUTING.md](ROUTING.md). Provider-specific connections are documented in [KIRO_PROXY.md](KIRO_PROXY.md), [HERMES_PROXY.md](HERMES_PROXY.md), and [MCP.md](MCP.md).
 
-## 14. Skills, agents, and extensibility
+## 5. Skills, agents, and extensibility
 
 Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled ECC skills and agents are documented in [ECC_SKILLS.md](ECC_SKILLS.md) and [ECC_AGENTS.md](ECC_AGENTS.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -517,25 +447,24 @@ Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only 
 
 Use `machina skills`, `machina providers`, `machina mcp`, and `machina harnesses` to inspect extension state.
 
-## 15. Testing and CI
+## 5. Testing and CI
 
 The repository suite, CI gates, architecture ratchet, and static analysis are described in [tests-CI audit](audit/2026-11-29/tests-ci-quality.md) and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
 | Evidence | What it checks | Limit |
 | --- | --- | --- |
-| Pytest suite | Turn transports, approval binding, tool phases, usage settlement, resident authority, remote mobile, memory, delegation, OpenSpec, review | Collection count is inventory, not a passing run |
+| Pytest suite | Turn transports, approval binding, tool phases, usage settlement, memory, delegation, OpenSpec, review | Collection count is inventory, not a passing run |
 | UI unit and golden suites | Workspace, editor, LSP, Problems, Changes, review, approval, activity frames | Fixtures cover selected states and terminal sizes |
 | Disposable PostgreSQL CI | Schema and database-backed flows | Results apply to the pinned workflow environment |
 | Golden turn traces | Normalized event order, content hashes, usage, and terminals for scripted providers | No live-provider calls |
 | Golden UI frames | Byte-stable Chat/Activity/Changes/approval screens | Deterministic fixtures, not live customer sessions |
-| Swift and PowerShell gates | Notch build behavior and installer contract | Platform-specific |
+| PowerShell gate | Installer contract | Platform-specific |
 | Architecture ratchet | Tracked file/method lengths and import cycles | Baseline is a policy, not proof of correctness |
 
-Useful focused tests: [`test_turn_lifecycle.py`](../tests/test_turn_lifecycle.py), [`test_tool_batch_phases.py`](../tests/test_tool_batch_phases.py), [`test_approval_resume.py`](../tests/test_approval_resume.py), [`test_post_turn_memory.py`](../tests/test_post_turn_memory.py), [`test_peer_message.py`](../tests/test_peer_message.py), [`test_review_model.py`](../tests/test_review_model.py), [`test_openspec.py`](../tests/test_openspec.py), [`editor-problems.test.ts`](../ui/test/editor-problems.test.ts), [`changes.test.ts`](../ui/test/changes.test.ts), and [`test_remote_mobile.py`](../tests/test_remote_mobile.py).
 
 Live provider behavior, platform isolation, alert delivery, and a verified restore still depend on the actual deployment.
 
-## 16. Security, performance, and current limits
+## 5. Security, performance, and current limits
 
 ### Security model
 
@@ -572,12 +501,10 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - Notarization remains open. Stable local signing preserves TCC grants, but a development rebuild can still require fresh macOS permissions.
 - Compose has no Docker socket, so terminal sandbox execution is unavailable there by design.
 
-## 17. Contribution and runbooks
+## 5. Contribution and runbooks
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — development workflow
 - [OPERATIONS.md](../OPERATIONS.md) — deployment, configuration contract, backup, restore, upgrades
-- [MAKI_AND_HARNESS_DONE.md](MAKI_AND_HARNESS_DONE.md) — user-facing acceptance checks
-- [MAKI_MOTION_SPEC.md](MAKI_MOTION_SPEC.md) — notch motion contract
 - [SECURITY.md](../SECURITY.md) — security and failure guidance
 - [audit index](audit/2026-11-29/README.md) — historical audits and fix-wave context
 

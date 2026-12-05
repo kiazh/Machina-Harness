@@ -12,7 +12,6 @@ archive rows through the normal session delete), while preserving:
 
 * ``agent_messages`` rows (the FK to ``sessions`` was already dropped), so
   Work/task history remains readable;
-* the resident coordinator's session;
 * user top-level sessions and user-created forks;
 * active/paused workers (only ``status = 'archived'`` children qualify).
 """
@@ -23,7 +22,7 @@ from machina.core.session import session_manager
 from machina.db.connection import db
 from machina.observability.diagnostics import record_failure
 
-__all__ = ["purge_archived_workers"]
+__all__ = ["purge_archived_workers", "reconcile_stale_delegations"]
 
 _DEFAULT_LIMIT = 500
 
@@ -54,9 +53,6 @@ async def purge_archived_workers(*, limit: int = _DEFAULT_LIMIT) -> int:
                   OR s.claim_expires_at IS NULL
                   OR s.claim_expires_at < now()
               )
-              AND NOT EXISTS (
-                  SELECT 1 FROM resident_profile AS p WHERE p.session_id = s.id
-              )
             ORDER BY s.last_activity ASC NULLS FIRST, s.id
             LIMIT $1
             """,
@@ -75,3 +71,32 @@ async def purge_archived_workers(*, limit: int = _DEFAULT_LIMIT) -> int:
             # One unreadable/corrupt child must not stop the rest of the batch.
             record_failure("workers.purge.delete", error)
     return deleted
+
+
+async def reconcile_stale_delegations(*, max_age_minutes: int = 10) -> int:
+    """Close delegation rows whose worker claim is gone or long expired.
+
+    A process restart (or a killed worker) can leave ``agent_messages`` in a
+    running state after its child session's claim expired. The Work surface
+    would then show a task that cannot make progress. The ledger row is marked
+    interrupted; the child session and its transcript are kept for inspection.
+    """
+    rows = await db.fetch(
+        """
+        UPDATE agent_messages AS m
+        SET status = 'interrupted',
+            response = COALESCE(NULLIF(m.response, ''),
+                                'Interrupted after its worker claim was lost.'),
+            completed_at = now()
+        FROM sessions AS s
+        WHERE s.id = m.child_session_id
+          AND m.status IN ('running', 'queued', 'waiting_approval')
+          AND m.created_at < now() - ($1 * interval '1 minute')
+          AND (s.claim_kind IS NULL
+               OR s.claim_expires_at IS NULL
+               OR s.claim_expires_at < now())
+        RETURNING m.id
+        """,
+        max(1, int(max_age_minutes)),
+    )
+    return len(rows)

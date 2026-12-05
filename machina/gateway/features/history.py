@@ -214,58 +214,6 @@ def _serialized_size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=True).encode("utf-8"))
 
 
-async def resident_reply_entry(session_id: uuid.UUID, turn_id: str) -> dict[str, Any]:
-    """Look up a terminal resident reply by its durable transcript identity."""
-    from machina.resident.runtime import ReplyReceipt
-    from machina.resident.store import DEFAULT_PROFILE_KEY
-
-    chunk_id = ReplyReceipt(session_id, turn_id).chunk_id
-    row = await db.fetchrow(
-        """
-        SELECT c.id,c.chunk_type,c.created_at,left(c.search_text,20000) AS search_preview,
-            octet_length(c.payload_msgpack)>$4 AS oversized,
-            CASE WHEN octet_length(c.payload_msgpack)<=$4 THEN c.payload_msgpack END AS payload_msgpack,
-            s.claim_kind='turn' AND split_part(s.claim_owner, ':', 2)=$3
-                AND s.claim_expires_at>clock_timestamp() AS running
-        FROM resident_profile p JOIN sessions s ON s.id=p.session_id
-        LEFT JOIN context_chunks c
-          ON c.id=$2 AND c.session_id=s.id AND c.chunk_type='assistant_message'
-        WHERE s.id=$1 AND p.profile_key=$5
-        """,
-        session_id,
-        chunk_id,
-        turn_id,
-        MAX_PAYLOAD_BYTES,
-        DEFAULT_PROFILE_KEY,
-    )
-    if row is None:
-        raise RpcError(INVALID_PARAMS, "Maki's session changed. Reopen its conversation.")
-    if row["id"] is None:
-        if row["running"]:
-            return {"state": "running"}
-        row = await db.fetchrow(
-            """
-            SELECT chunk_id AS id,chunk_type,
-                CASE WHEN original_order_known THEN original_created_at
-                     ELSE COALESCE(original_created_at,archived_at) END AS created_at,
-                left(search_text,20000) AS search_preview,octet_length(payload_msgpack)>$3 AS oversized,
-                CASE WHEN octet_length(payload_msgpack)<=$3 THEN payload_msgpack END AS payload_msgpack
-            FROM context_archive
-            WHERE session_id=$1 AND chunk_id=$2 AND chunk_type='assistant_message'
-              AND EXISTS (SELECT 1 FROM resident_profile WHERE profile_key=$4 AND session_id=$1)
-            ORDER BY archived_at ASC NULLS LAST,id LIMIT 1
-            """,
-            session_id,
-            chunk_id,
-            MAX_PAYLOAD_BYTES,
-            DEFAULT_PROFILE_KEY,
-        )
-        if row is None:
-            return {"state": "missing"}
-    entry, _, _ = _entry(row)
-    return {"state": "finished", "entry": {**entry, "turnId": turn_id}}
-
-
 async def session_history(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Read a newest-first transcript page, without touching active context."""
     gw.require_db()

@@ -77,49 +77,6 @@ def _team_error(error: TeamMeshError) -> ToolError:
     return ToolError(str(error))
 
 
-async def _queue_parent_question(
-    session: uuid.UUID, agent: str, parent: uuid.UUID, question: str
-) -> int | None:
-    body = redact_diagnostic(question)
-    async with db.acquire() as conn, conn.transaction():
-        owned_query = (
-            "WITH owned AS MATERIALIZED ("  # nosec B608
-            "  SELECT worker.claim_owner,worker.claim_expires_at FROM sessions worker"  # nosec B608
-            "  JOIN resident_profile profile ON profile.session_id=worker.parent_session_id"  # nosec B608
-            "      AND profile.profile_key='default' AND NOT profile.paused"  # nosec B608
-            "  WHERE worker.id=$1 AND worker.agent_id=$2 AND worker.parent_session_id=$3"  # nosec B608
-            "    AND NOT worker.is_fork AND "  # nosec B608
-            + _RUNNING.format(worker="worker")
-            + " FOR UPDATE OF worker FOR SHARE OF profile)"  # nosec B608
-            " SELECT claim_owner FROM owned WHERE claim_expires_at>clock_timestamp()"  # nosec B608
-        )
-        owned = await conn.fetchval(owned_query, session, agent, parent)
-        if owned is None:
-            return None
-        existing = await conn.fetch(
-            """SELECT id,body FROM delegation_peer_messages
-               WHERE sender_session_id=$1 AND recipient_session_id=$2
-                 AND question_turn_owner=$3 ORDER BY id LIMIT 2""",
-            session,
-            parent,
-            owned,
-        )
-        if duplicate := next((note for note in existing if note["body"] == body), None):
-            return duplicate["id"]
-        if len(existing) >= 2:
-            return None
-        return await conn.fetchval(
-            """INSERT INTO delegation_peer_messages
-               (sender_session_id,sender_agent,recipient_session_id,body,question_turn_owner)
-               VALUES($1,$2,$3,$4,$5) RETURNING id""",
-            session,
-            agent,
-            parent,
-            body,
-            owned,
-        )
-
-
 @registry.register(
     name="peer_message",
     description=(
@@ -200,13 +157,6 @@ async def peer_message(
         except Exception:
             pass
         if channel is None:
-            from machina.resident.runtime import is_coordinator
-
-            parent = assignment["parent_session_id"]
-            if await is_coordinator(parent):
-                note = await _queue_parent_question(session, agent, parent, question)
-                if note is not None:
-                    return json.dumps({"queued": True, "message_id": note})
             return json.dumps(
                 {"parent_reply": "Parent unavailable. Continue or report the blocker."}
             )
@@ -245,10 +195,6 @@ async def peer_message(
             + ")"  # nosec B608
             " SELECT note.id, note.sender_session_id, note.sender_agent, note.body AS message"  # nosec B608
             " FROM delegation_peer_messages AS note JOIN worker ON worker.id=note.recipient_session_id"  # nosec B608
-            " UNION ALL"  # nosec B608
-            " SELECT note.id, note.recipient_session_id, 'Maki', note.parent_reply"  # nosec B608
-            " FROM delegation_peer_messages AS note JOIN worker ON worker.id=note.sender_session_id"  # nosec B608
-            " WHERE note.question_turn_owner=worker.claim_owner AND note.parent_reply IS NOT NULL"  # nosec B608
             " UNION ALL"  # nosec B608
             " SELECT event.id, event.session_id, event.agent_id, event.body"  # nosec B608
             " FROM delegation_team_events AS event JOIN caller ON caller.id=event.recipient_session_id"  # nosec B608

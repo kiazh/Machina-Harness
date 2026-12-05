@@ -577,8 +577,6 @@ async def test_orchestrator_records_team_events_and_appends_context(
     from machina.core import session_mode
 
     monkeypatch.setattr(session_mode, "resolve_effective_mode", mode)
-    monkeypatch.setattr("machina.resident.runtime.coordinator_authority", no_op)
-    monkeypatch.setattr("machina.resident.runtime.worker_runtime", no_op)
     monkeypatch.setattr(
         "machina.core.agent_factory.resolve_provider_model", lambda **kw: (None, None)
     )
@@ -656,8 +654,6 @@ async def test_event_persistence_across_orchestrator_restart(disposable_postgres
     from machina.core import session_mode
 
     monkeypatch.setattr(session_mode, "resolve_effective_mode", mode)
-    monkeypatch.setattr("machina.resident.runtime.coordinator_authority", no_op)
-    monkeypatch.setattr("machina.resident.runtime.worker_runtime", no_op)
     monkeypatch.setattr(
         "machina.core.agent_factory.resolve_provider_model", lambda **kw: (None, None)
     )

@@ -46,17 +46,4 @@ SUBAGENT_SYSTEM_PROMPT = (
     "to continue: finish it or name one concrete blocker."
 )
 
-RESIDENT_WORKER_SYSTEM_PROMPT = SUBAGENT_SYSTEM_PROMPT.replace(
-    TOOL_CHOICE_RULE,
-    "Start with the direct tool for the task. Open named workspace files with read_file, "
-    "inspect directories with list_files, and check saved files with read_file. "
-    "Use write_file for drafts and computed summaries. Use calendar_find_slot for meeting "
-    "availability. For a public application, use web_form_inspect and web_form_submit with "
-    "the same receipt key. If a named tool is hidden, use tool_load to make it available. "
-    "For a specified regular Chrome session, use computer browser with backend=opencli. "
-    "Avoid preparatory shell probes and redundant checks that need a separate approval. "
-    "For authorized workspace file moves, use simple mkdir -p and mv -n commands with "
-    "exact paths, then check the destination with list_files.",
-)
-
-__all__ = ["SYSTEM_PROMPT", "SUBAGENT_SYSTEM_PROMPT", "RESIDENT_WORKER_SYSTEM_PROMPT"]
+__all__ = ["SYSTEM_PROMPT", "SUBAGENT_SYSTEM_PROMPT"]

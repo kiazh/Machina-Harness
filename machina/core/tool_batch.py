@@ -96,8 +96,6 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "harness_delegate": 901.0,  # schema timeout up to 900 (tools/meta_harness.py)
     "harness_job": 301.0,  # wait_seconds up to 300
     "harness_features": 41.0,  # fresh inventory probe timeout=40
-    "resident_desktop_press": 42.0,  # 41s internal outcome wait + 1s slack
-    "resident_desktop_run": 42.0,
 }
 _TOOL_TIMEOUT_DEFAULT = 30.0
 _TERMINAL_CAP = 300.0  # R4-019: terminal's schema max (1..300); tools/terminal.py.

@@ -8,7 +8,7 @@ build = ["hatchling==1.32.4", "editables==0.5"]
 
 [project]
 name = "Machina"
-version = "2.4.2"
+version = "2.5.0"
 description = "Self-hosted multi-agent AI orchestration framework with PostgreSQL-backed context"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -97,14 +97,10 @@ exclude = [
 # selection honors `exclude`) instead of force-include; member paths are
 # unchanged.
 [tool.hatch.build.targets.wheel]
-packages = ["machina", "skills", "notch"]
+packages = ["machina", "skills"]
 # Same built-in skills allowlist as the sdist (F-13): untracked local skills
 # and machine-local telemetry must not ship in any artifact.
 exclude = [
-    "notch/.build/**",
-    "notch/build/**",
-    "notch/Tests/**",
-    "notch/test-native.sh",
     "skills/telemetry.json",
     "skills/telemetry.json.lock",
     "skills/*",
@@ -208,12 +204,6 @@ exclude = [
 # leave local evidence, tests, and agent/CI metadata out.
 include = [
     "machina/**",
-    "notch/Package.swift",
-    "notch/Info.plist",
-    "notch/README.md",
-    "notch/THIRD_PARTY_NOTICES.md",
-    "notch/bundle.sh",
-    "notch/Sources/**",
     "skills/**",
     "package.json",
     "package-lock.json",

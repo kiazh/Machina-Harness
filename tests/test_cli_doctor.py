@@ -31,6 +31,7 @@ def test_doctor_imports_node_version_from_the_real_launcher(monkeypatch) -> None
 
 @pytest.mark.parametrize("override_key", [None, "DATABASE_URL", "MACHINA_DATABASE_URL"])
 def test_setup_initializes_the_effective_database_url(tmp_path, override_key) -> None:
+    (tmp_path / "config.yaml").write_text("{}\n")
     env_file = tmp_path / ".env"
     env_file.write_text("DATABASE_URL=postgresql://localhost:5432/machina\n")
     updated_dsn = "postgresql://updated.test:5432/machina"
@@ -71,7 +72,7 @@ maintenance.init = Mock(side_effect=verify_dsn)
 maintenance.typer.prompt = lambda label, default, **_: (
     os.environ['TEST_UPDATED_DSN'] if label.startswith('DATABASE_URL ') else default
 )
-result = CliRunner().invoke(app, ['setup', '--interop', 'none', '--without-desktop'], catch_exceptions=False)
+result = CliRunner().invoke(app, ['setup', '--interop', 'none'], catch_exceptions=False)
 assert result.exit_code == 0
 maintenance.init.assert_called_once()
 """,

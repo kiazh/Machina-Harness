@@ -27,8 +27,6 @@ def visible_tool_definitions(agent: Any) -> list[ToolDefinition]:
         defs = [definition for definition in defs if definition.name != "learn_personality"]
     if not agent.delegated:
         defs = [definition for definition in defs if definition.name != "peer_message"]
-    if not getattr(agent, "resident_coordinator", False):
-        defs = [definition for definition in defs if definition.name != "resident_reply_worker"]
     if agent.allowed_tools is not None:
         allowed = set(agent.allowed_tools)
         defs = [definition for definition in defs if definition.name in allowed]

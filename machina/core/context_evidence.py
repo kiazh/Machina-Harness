@@ -1,4 +1,4 @@
-"""Turn evidence collection: resident context, memory/growth, RAG, archive.
+"""Turn evidence collection: memory/growth, RAG, archive.
 
 Each collector preserves the exact retrieval order and boundary handling of the
 inline ``ContextPreparer.prepare`` code: optional failures are reported and
@@ -27,22 +27,10 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "MemoryEvidence",
-    "ResidentEvidence",
     "collect_archive_evidence",
     "collect_memory_evidence",
     "collect_rag_context",
-    "collect_resident_evidence",
 ]
-
-
-@dataclass(frozen=True)
-class ResidentEvidence:
-    """Resident persona/screen evidence and the image-reuse decision."""
-
-    context: str
-    screen: str
-    fast_greeting: bool
-    can_reuse_images: bool
 
 
 @dataclass
@@ -53,58 +41,6 @@ class MemoryEvidence:
     growth_notes: Any = None
     growth_state: str = "skipped"
     retrieve_memory: bool = True
-
-
-_GREETINGS = {
-    "hi",
-    "hey",
-    "hello",
-    "hi maki",
-    "hey maki",
-    "hello maki",
-    "hi, maki",
-    "hey, maki",
-    "hello, maki",
-}
-
-
-def _is_greeting(user_message: str, images: list[dict[str, str]], screen: str) -> bool:
-    return (
-        not images and not screen and user_message.strip().casefold().rstrip("!.? ") in _GREETINGS
-    )
-
-
-async def collect_resident_evidence(
-    host: Any,
-    session: Any,
-    user_message: str,
-    images: list[dict[str, str]],
-) -> ResidentEvidence:
-    """Read the resident persona block and the screen-text evidence."""
-    from machina.resident.desktop import worker_turn
-    from machina.resident.runtime import screen_text_evidence
-
-    resident_context = ""
-    screen_evidence = screen_text_evidence(session.id)
-    greeting = False
-    worker = worker_turn.get()
-    can_reuse_images = worker is None or worker[0] != session.id
-    if not host.delegated:
-        try:
-            from machina.resident.store import resident_context_block
-
-            greeting = _is_greeting(user_message, images, screen_evidence)
-            resident_context = await resident_context_block(str(session.id), greeting=greeting)
-            can_reuse_images = can_reuse_images and not resident_context
-        except Exception as error:
-            can_reuse_images = False
-            record_failure("agent.resident.persona", error)
-    return ResidentEvidence(
-        context=resident_context,
-        screen=screen_evidence,
-        fast_greeting=bool(resident_context and greeting),
-        can_reuse_images=can_reuse_images,
-    )
 
 
 def _memory_enabled() -> bool:

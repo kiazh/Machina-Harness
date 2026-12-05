@@ -105,7 +105,6 @@ def _install_fakes(
 ) -> dict:
     from machina.core import orchestrator as module
     from machina.core import session_mode, turns
-    from machina.resident import runtime as resident_runtime
 
     async def get_agent(_name):
         return BUILTIN_AGENTS["researcher"]
@@ -132,7 +131,6 @@ def _install_fakes(
 
     class FakeOwnership:
         def __init__(self, _session_id, _turn_id, _token=None):
-            import asyncio
 
             self.ownership_lost = asyncio.Event()
             if ownership_lost:
@@ -170,8 +168,6 @@ def _install_fakes(
     monkeypatch.setattr(session_manager, "set_model", store.set_model)
     monkeypatch.setattr(session_manager, "set_delegation_authority", store.set_delegation_authority)
     monkeypatch.setattr(session_mode, "resolve_effective_mode", resolve_mode)
-    monkeypatch.setattr(resident_runtime, "worker_runtime", worker_runtime)
-    monkeypatch.setattr(resident_runtime, "coordinator_authority", coordinator_authority)
     monkeypatch.setattr(turns, "TurnOwnership", FakeOwnership)
     monkeypatch.setattr(turns, "try_begin_turn", try_begin)
     monkeypatch.setattr(turns, "end_turn", end_turn)
@@ -216,149 +212,6 @@ async def test_completed_worker_session_is_deleted_not_archived(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_completed_resident_worker_is_deleted_not_archived(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    fakes = _install_fakes(
-        monkeypatch, store, _completed("Resident result"), resident_route=("kiro", "claude")
-    )
-
-    result = await fakes["orchestrator"].delegate(
-        "researcher", "Summarize findings", parent_session_id=resident.id
-    )
-
-    assert result.status == "complete"
-    child_id = store.created[0].id
-    assert store.deleted == [child_id]
-    assert store.archived == [], "resident workers are no longer archived"
-    assert resident.id in store.sessions, "Maki's coordinator session is never deleted"
-
-
-@pytest.mark.asyncio
-async def test_cancelled_resident_worker_settles_as_cancelled(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    fakes = _install_fakes(
-        monkeypatch,
-        store,
-        asyncio.CancelledError(),
-        resident_route=("kiro", "claude"),
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        await fakes["orchestrator"].delegate(
-            "researcher", "Summarize findings", parent_session_id=resident.id
-        )
-    assert fakes["calls"]["ends"][-1]["status"] == "cancelled"
-
-
-@pytest.mark.asyncio
-async def test_interrupted_resident_worker_settles_as_interrupted(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    fakes = _install_fakes(
-        monkeypatch,
-        store,
-        asyncio.CancelledError(),
-        resident_route=("kiro", "claude"),
-        ownership_lost=True,
-    )
-
-    result = await fakes["orchestrator"].delegate(
-        "researcher", "Summarize findings", parent_session_id=resident.id
-    )
-
-    assert result.status == "interrupted"
-    assert fakes["calls"]["ends"][-1]["status"] == "interrupted"
-
-
-@pytest.mark.asyncio
-async def test_three_parallel_research_tracks_keep_distinct_worker_outcomes(monkeypatch):
-    from machina.core.delegation_gate import assignment_text
-
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    fakes = _install_fakes(monkeypatch, store, _completed(), resident_route=("kiro", "claude"))
-
-    class TaskAgent:
-        async def run(self, _session_id, task, **_kwargs):
-            assignment = assignment_text(task)
-            for label in ("booking", "agoda", "direct"):
-                if label in assignment:
-                    return SimpleNamespace(
-                        content=f"result {label}",
-                        tokens_used=1,
-                        iterations=1,
-                        needs_approval=[],
-                        outcome="completed",
-                    )
-            raise AssertionError("unexpected assignment")
-
-    fakes["orchestrator"]._agent_factory = lambda _definition: TaskAgent()
-    results = await fakes["orchestrator"].run_parallel(
-        [
-            ("researcher", "booking track 1"),
-            ("researcher", "agoda track 2"),
-            ("researcher", "direct track 3"),
-        ],
-        parent_session_id=resident.id,
-    )
-
-    assert len(results) == 3
-    assert all(result.status == "complete" for result in results)
-    assert len(fakes["calls"]["ends"]) == 3
-    assert len({end["id"] for end in fakes["calls"]["ends"]}) == 3
-    assert len(store.created) == 3
-    assert store.deleted == [session.id for session in store.created]
-
-    assert {end["response"] for end in fakes["calls"]["ends"]} == {
-        "result booking",
-        "result agoda",
-        "result direct",
-    }
-
-
-@pytest.mark.asyncio
-async def test_paused_worker_is_retained_then_deleted_after_resume(monkeypatch):
-    resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
-    store = FakeSessions(resident)
-    paused = SimpleNamespace(
-        content="Need approval",
-        tokens_used=2,
-        iterations=1,
-        needs_approval=[{"kind": "approval", "reason": "send email"}],
-        outcome="completed",
-    )
-    fakes = _install_fakes(monkeypatch, store, paused, resident_route=("kiro", "claude"))
-
-    first = await fakes["orchestrator"].delegate(
-        "researcher", "Draft the message", parent_session_id=resident.id
-    )
-
-    assert first.status == "waiting_approval"
-    child_id = store.created[0].id
-    assert store.deleted == [], "a paused worker keeps its session"
-    assert store.archived == []
-    assert child_id in store.sessions
-
-    # The approval resolved: the follow-up turn resumes the same child and
-    # only then is the ephemeral session deleted.
-    fakes["orchestrator"]._agent_factory = lambda _definition: FakeAgent(_completed("Sent"))
-    resumed = await fakes["orchestrator"].delegate(
-        "researcher",
-        "Continue after approval",
-        parent_session_id=resident.id,
-        resume_session_id=child_id,
-    )
-
-    assert resumed.status == "complete"
-    assert store.deleted == [child_id]
-    assert store.archived == []
-    assert child_id not in store.sessions
-    assert resident.id in store.sessions
-
-
-@pytest.mark.asyncio
 async def test_failed_worker_is_deleted_not_archived(monkeypatch):
     parent = Session(id=uuid.uuid4(), title="User chat")
     store = FakeSessions(parent)
@@ -373,87 +226,3 @@ async def test_failed_worker_is_deleted_not_archived(monkeypatch):
     assert store.deleted == [child_id]
     assert store.archived == []
     assert parent.id in store.sessions
-
-
-@pytest.mark.asyncio
-async def test_purge_deletes_only_archived_workers_and_work_history_survives(
-    disposable_postgres, monkeypatch
-):
-    """Archived worker debris is purged; agent_messages and live sessions stay."""
-    from machina.core import context as context_module
-    from machina.core import orchestrator as orchestrator_module
-    from machina.core import session as session_module
-    from machina.core import worker_lifecycle
-    from machina.core.context import context_manager
-    from machina.core.orchestrator import Orchestrator
-
-    monkeypatch.setattr(session_module, "db", disposable_postgres)
-    monkeypatch.setattr(context_module, "db", disposable_postgres)
-    monkeypatch.setattr(orchestrator_module, "db", disposable_postgres)
-    monkeypatch.setattr(worker_lifecycle, "db", disposable_postgres)
-
-    parent = await session_manager.create(title="User chat", agent_id="harness")
-    resident = await session_manager.create(title="Maki", agent_id="harness")
-    await disposable_postgres.execute(
-        """INSERT INTO resident_profile (profile_key, session_id)
-           VALUES ('default', $1)
-           ON CONFLICT (profile_key) DO UPDATE SET session_id = EXCLUDED.session_id""",
-        resident.id,
-    )
-    archived_worker = await session_manager.create(
-        title="Old worker", agent_id="researcher", parent_session_id=parent.id
-    )
-    active_worker = await session_manager.create(
-        title="Paused worker", agent_id="researcher", parent_session_id=parent.id
-    )
-    archived_user = await session_manager.create(title="Old user chat", agent_id="harness")
-    await context_manager.add_chunk(
-        archived_worker.id, "researcher", "assistant_message", {"content": "old child context"}
-    )
-    await session_manager.archive(archived_worker.id)
-    await session_manager.archive(archived_user.id)
-
-    message_id = uuid.uuid4()
-    await disposable_postgres.execute(
-        """INSERT INTO agent_messages
-               (id, session_id, child_session_id, from_agent, to_agent, task, response, status)
-           VALUES ($1, $2, $3, 'harness', 'researcher', 'Do the work',
-                   'Worker result survives', 'complete')""",
-        message_id,
-        parent.id,
-        archived_worker.id,
-    )
-
-    assert await worker_lifecycle.purge_archived_workers() == 1
-    # Idempotent: a second pass finds nothing left to delete.
-    assert await worker_lifecycle.purge_archived_workers() == 0
-
-    assert (
-        await disposable_postgres.fetchval(
-            "SELECT COUNT(*) FROM sessions WHERE id = $1", archived_worker.id
-        )
-        == 0
-    )
-    assert (
-        await disposable_postgres.fetchval(
-            "SELECT COUNT(*) FROM context_chunks WHERE session_id = $1", archived_worker.id
-        )
-        == 0
-    )
-    assert (
-        await disposable_postgres.fetchval(
-            "SELECT response FROM agent_messages WHERE id = $1", message_id
-        )
-        == "Worker result survives"
-    )
-
-    work = await Orchestrator().latest_child_delegation(parent.id, archived_worker.id)
-    assert work is not None
-    assert work["status"] == "complete"
-    assert work["response"] == "Worker result survives"
-
-    for survivor in (parent.id, resident.id, active_worker.id, archived_user.id):
-        assert (
-            await disposable_postgres.fetchval("SELECT 1 FROM sessions WHERE id = $1", survivor)
-            == 1
-        ), f"session {survivor} must survive the worker purge"

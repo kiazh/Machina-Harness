@@ -108,7 +108,7 @@ async def test_computer_resume_keeps_default_browser_session_in_review(monkeypat
     request = await approval_resume.resumed_request(record, arguments)
 
     explicit = await approval_resume.resumed_request(
-        record, {**arguments, "session": f"maki-{session}"}
+        record, {**arguments, "session": f"machina-{session}"}
     )
     shared = await approval_resume.resumed_request(record, {**arguments, "session": "maki"})
 

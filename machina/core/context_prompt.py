@@ -1,8 +1,7 @@
 """Prompt-section assembly for one turn.
 
 The composition order is the previous inline order, byte for byte: optional
-meta-harness route, OpenSpec hint, delegated/resident/full system prompt,
-resident core memory, and the task-critical repair protocol kept outside the
+meta-harness route, OpenSpec hint, delegated or full system prompt and the task-critical repair protocol kept outside the
 truncatable system prefix. Pure builders stay imported here; audit is injected
 so callers can keep their own telemetry seam.
 """
@@ -26,7 +25,6 @@ from machina.observability.diagnostics import record_failure
 from machina.skills import query_expansion
 
 __all__ = [
-    "append_resident_memory",
     "build_system_prompt_for_turn",
     "collect_meta_route_hint",
     "collect_spec_hint",
@@ -83,13 +81,9 @@ async def collect_spec_hint(
     host: Any,
     session: Any,
     user_message: str,
-    *,
-    resident_context: str,
 ) -> str:
     """Read the workspace OpenSpec hint when this turn may inspect specs."""
-    if resident_context or (
-        host.allowed_tools is not None and "openspec_inspect" not in host.allowed_tools
-    ):
+    if host.allowed_tools is not None and "openspec_inspect" not in host.allowed_tools:
         return ""
     try:
         return await asyncio.to_thread(
@@ -110,13 +104,10 @@ async def build_system_prompt_for_turn(
     *,
     meta_route_hint: str | None,
     spec_hint: str,
-    resident_context: str,
 ) -> str:
-    """Build the delegated, resident, or full system prompt for this turn."""
+    """Build the delegated or full system prompt for this turn."""
     if host.delegated:
         return "\n\n".join(filter(None, (host.system_prompt, spec_hint)))
-    if resident_context:
-        return resident_context
     await query_expansion.prepare_turn(user_message)
     _project_role, project_instructions = build_project_instruction_section(session)
     if spec_hint:
@@ -139,29 +130,10 @@ async def build_system_prompt_for_turn(
     )
 
 
-async def append_resident_memory(host: Any, session: Any, system_prompt: str) -> str:
-    """Append the resident core-memory block when it exists."""
-    if host.delegated:
-        return system_prompt
-    try:
-        from machina.resident.store import core_memory_block
-
-        resident_memory = await core_memory_block(str(session.id))
-        if resident_memory:
-            return f"{system_prompt}\n\n{resident_memory}"
-    except Exception as error:
-        # Resident memory is additive; a database hiccup must not
-        # prevent the turn from running.
-        record_failure("agent.resident.memory", error)
-    return system_prompt
-
-
 def repair_protocol_tail(
     host: Any,
     user_message: str,
-    *,
-    resident_context: str,
 ) -> str:
     """The task-critical repair protocol kept outside the truncatable prefix."""
     # A long persona/skill section must not silently remove it.
-    return "" if host.delegated or resident_context else swe_repair_protocol(user_message)
+    return "" if host.delegated else swe_repair_protocol(user_message)

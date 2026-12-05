@@ -92,7 +92,6 @@ class ScriptedAgent:
 def _install(monkeypatch: pytest.MonkeyPatch, responses: list[str]):
     from machina.core import orchestrator as module
     from machina.core import session_mode, turns
-    from machina.resident import runtime as resident_runtime
 
     parent = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(parent)
@@ -165,8 +164,6 @@ def _install(monkeypatch: pytest.MonkeyPatch, responses: list[str]):
     monkeypatch.setattr(session_manager, "delete", store.delete)
     monkeypatch.setattr(session_manager, "set_delegation_authority", store.set_delegation_authority)
     monkeypatch.setattr(session_mode, "resolve_effective_mode", resolve_mode)
-    monkeypatch.setattr(resident_runtime, "worker_runtime", worker_runtime)
-    monkeypatch.setattr(resident_runtime, "coordinator_authority", coordinator_authority)
     monkeypatch.setattr(turns, "TurnOwnership", FakeOwnership)
     monkeypatch.setattr(turns, "try_begin_turn", try_begin)
     monkeypatch.setattr(turns, "end_turn", end_turn)

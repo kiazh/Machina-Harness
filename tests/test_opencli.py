@@ -110,8 +110,8 @@ async def test_computer_browser_defaults_are_scoped_to_each_worker(fake_opencli)
 
     first, second = uuid.uuid4(), uuid.uuid4()
     assert await asyncio.gather(browser_session(first), browser_session(second)) == [
-        f"maki-{first}",
-        f"maki-{second}",
+        f"machina-{first}",
+        f"machina-{second}",
     ]
     assert await browser_session(first, "named-existing-session") == "named-existing-session"
 

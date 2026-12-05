@@ -124,7 +124,7 @@ def _channels() -> tuple[str | None, ...]:
 
 
 def _session(value: str) -> str:
-    name = str(value or "").strip() or "maki"
+    name = str(value or "").strip() or "machina"
     if not _SESSION.fullmatch(name):
         raise PrivateBrowserError(
             "Browser session names must be 1-64 characters: letters, digits, dot, dash or underscore"

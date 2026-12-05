@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## 2.5.0
+
+- Maki’s macOS companion, background runtime, and mobile API now live on the [`maki` branch](https://github.com/kiazh/Machina-Harness/tree/maki).
+- The terminal harness keeps delegation, memory, approvals, and OpenSpec. `/plan start` prepares a task prompt for the operator to send.
+- The README lists the terminal, CLI, and server entry points and puts installation first.
 
 **Changes screen: review each prompt, not each commit.**
 

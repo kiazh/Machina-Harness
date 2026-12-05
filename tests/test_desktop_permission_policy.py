@@ -42,14 +42,14 @@ def desktop_mode(monkeypatch):
 
 def test_full_authority_desktop_runs_without_a_card(desktop_mode) -> None:
     desktop_mode("auto")
-    request = _request("tool.resident_desktop_run")
+    request = _request("tool.computer")
     decision = decide(request, _full_grant(request.session_id))
     assert decision.verdict == "allowed"
 
 
 def test_desktop_still_asks_without_full_authority(desktop_mode) -> None:
     desktop_mode("auto")
-    request = _request("tool.resident_desktop_run", mode="workspace")
+    request = _request("tool.computer", mode="workspace")
     decision = decide(request, [])
     assert decision.verdict == "pending"
     assert "desktop" in decision.reason
@@ -57,13 +57,13 @@ def test_desktop_still_asks_without_full_authority(desktop_mode) -> None:
 
 def test_always_forces_desktop_review(desktop_mode) -> None:
     desktop_mode("always")
-    request = _request("tool.resident_desktop_press")
+    request = _request("tool.computer")
     assert decide(request, _full_grant(request.session_id)).verdict == "pending"
 
 
 def test_never_disables_desktop_review(desktop_mode) -> None:
     desktop_mode("never")
-    request = _request("tool.resident_desktop_run", mode="workspace")
+    request = _request("tool.computer", mode="workspace")
     decision = decide(request, [])
     assert "desktop" not in decision.reason
 
@@ -78,7 +78,7 @@ def test_final_send_always_confirms(desktop_mode) -> None:
 
 def test_unknown_desktop_mode_fails_closed(monkeypatch) -> None:
     monkeypatch.setattr(config, "get", lambda key: "sometimes")
-    request = _request("tool.resident_desktop_run")
+    request = _request("tool.computer")
     assert decide(request, _full_grant(request.session_id)).verdict == "pending"
 
 

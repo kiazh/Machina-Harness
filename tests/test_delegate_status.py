@@ -84,10 +84,8 @@ def test_delegate_status_surfaces_child_pending_approval(
     assert result.delegation_status == "waiting_approval"
 
 
-@pytest.mark.parametrize("resident", [False, True])
 def test_delegate_status_stops_waiting_when_the_child_pauses_for_approval(
     monkeypatch: pytest.MonkeyPatch,
-    resident: bool,
 ) -> None:
     child_id = uuid.uuid4()
 
@@ -102,13 +100,9 @@ def test_delegate_status_stops_waiting_when_the_child_pauses_for_approval(
             assert session_id == str(child_id)
             return [{"request_id": "req-2", "session_id": str(child_id), "proposal": {}}]
 
-        async def is_coordinator(_session_id):
-            return resident
-
         monkeypatch.setattr(agents, "active_agent_scope", active_scope)
         monkeypatch.setattr(orch.orchestrator, "latest_child_delegation", latest)
         monkeypatch.setattr(permission_store, "list_pending", pending)
-        monkeypatch.setattr("machina.resident.runtime.is_coordinator", is_coordinator)
 
         gate = asyncio.Event()
 
@@ -130,7 +124,7 @@ def test_delegate_status_stops_waiting_when_the_child_pauses_for_approval(
     result, elapsed = asyncio.run(scenario())
     assert result.delegation_status == "waiting_approval"
     assert "Pending approval requests: req-2" in str(result)
-    assert bool(result.needs_approval) is not resident
+    assert result.needs_approval
     assert elapsed < 2.0
 
 

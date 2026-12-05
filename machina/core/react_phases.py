@@ -150,8 +150,6 @@ async def prepare_turn(
     # mode: the plan is structured, validated, and executed in the
     # first wave without relying on the model to emit N delegate
     # tool calls. A failure here falls back to the normal loop.
-    if getattr(agent, "resident_coordinator", False):
-        return session, None
     try:
         from machina.core.orchestration.auto import maybe_auto_parallel
 

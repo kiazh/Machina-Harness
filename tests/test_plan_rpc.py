@@ -72,10 +72,6 @@ async def test_plan_methods_are_registered_and_return_shapes(monkeypatch):
 @pytest.mark.asyncio
 async def test_plan_writes_are_local_only(monkeypatch):
     monkeypatch.setattr(feature, "_require_local_transport", feature._require_local_transport)
-    monkeypatch.setattr(
-        "machina.gateway.features._common.notch_local",
-        lambda: False,
-    )
 
     class Remote(_Gateway):
         _local_only = False

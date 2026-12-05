@@ -31,9 +31,6 @@ CREATE TABLE IF NOT EXISTS plan_tasks (
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'running', 'review', 'done', 'blocked', 'cancelled')),
     position INT NOT NULL DEFAULT 0,
-    -- Kept as a plain UUID rather than a second circular FK: the goal row
-    -- references the task and the task references the goal's id.
-    goal_id UUID,
     evidence TEXT NOT NULL DEFAULT '',
     depends_on JSONB NOT NULL DEFAULT '[]'::jsonb,
     agent TEXT NOT NULL DEFAULT 'harness',
@@ -45,23 +42,20 @@ CREATE TABLE IF NOT EXISTS plan_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_plan_tasks_change_position
     ON plan_tasks(change_id, position);
-CREATE INDEX IF NOT EXISTS idx_plan_tasks_goal
-    ON plan_tasks(goal_id) WHERE goal_id IS NOT NULL;
-
 ALTER TABLE plan_tasks ADD COLUMN IF NOT EXISTS depends_on JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE plan_tasks ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT 'harness';
 ALTER TABLE plan_tasks ADD COLUMN IF NOT EXISTS verify_command TEXT NOT NULL DEFAULT '';
 ALTER TABLE plan_tasks ADD COLUMN IF NOT EXISTS issue_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE plan_changes ADD COLUMN IF NOT EXISTS pr_url TEXT NOT NULL DEFAULT '';
 
+-- Existing companion tasks retain their history. Their workers live on the companion branch.
 DO $$ BEGIN
-    IF to_regclass('resident_goals') IS NOT NULL THEN
-        ALTER TABLE resident_goals
-            ADD COLUMN IF NOT EXISTS plan_task_id UUID
-            REFERENCES plan_tasks(id) ON DELETE SET NULL;
-        ALTER TABLE resident_goals
-            ADD COLUMN IF NOT EXISTS worker_agent TEXT NOT NULL DEFAULT '';
-        CREATE INDEX IF NOT EXISTS idx_resident_goals_plan_task
-            ON resident_goals(plan_task_id) WHERE plan_task_id IS NOT NULL;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'plan_tasks' AND column_name = 'goal_id'
+    ) THEN
+        UPDATE plan_tasks
+        SET status = 'blocked', updated_at = now()
+        WHERE status = 'running' AND goal_id IS NOT NULL;
     END IF;
 END $$;

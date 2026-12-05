@@ -13,10 +13,8 @@ from machina.core.context_evidence import (
     collect_archive_evidence,
     collect_memory_evidence,
     collect_rag_context,
-    collect_resident_evidence,
 )
 from machina.core.context_prompt import (
-    append_resident_memory,
     build_system_prompt_for_turn,
     collect_meta_route_hint,
     collect_spec_hint,
@@ -79,28 +77,9 @@ class ContextPreparer:
         """
         if not getattr(self.host, "dynamic_tools", False):
             return False
-        from machina.core.tool_projection import mark_tools_loaded, reset_dynamic_tool_state
+        from machina.core.tool_projection import reset_dynamic_tool_state
 
         reset_dynamic_tool_state()
-        allowed = getattr(self.host, "allowed_tools", None)
-        if getattr(self.host, "delegated", False):
-            from machina.resident.desktop import TOOL_NAMES, worker_turn
-
-            if worker_turn.get() is not None:
-                # ``allowed_tools is None`` means every registry tool. The
-                # dynamic surface still starts at the core set. Preload the
-                # resident's desktop, scheduling and form tools so it can
-                # take those routes directly.
-                defs = getattr(self.host, "_tool_defs", None)
-                available = (
-                    set(allowed)
-                    if allowed
-                    else ({definition.name for definition in defs()} if callable(defs) else set())
-                )
-                mark_tools_loaded(
-                    [*TOOL_NAMES, "calendar_find_slot", "web_form_inspect", "web_form_submit"],
-                    available,
-                )
         return True
 
     async def prepare(
@@ -154,30 +133,25 @@ class ContextPreparer:
 
         await plugin_registry.dispatch("pre_agent_run", session, user_message)
 
-        resident = await collect_resident_evidence(self.host, session, user_message, images)
-        resident_context = resident.context
-        screen_evidence = resident.screen
-        fast_greeting = resident.fast_greeting
-        if not fast_greeting:
-            if not images and resident.can_reuse_images and not screen_evidence:
-                images = await context_manager.get_latest_images(session_id, self.host.agent_id)
-            visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
+        if not images:
+            images = await context_manager.get_latest_images(session_id, self.host.agent_id)
+        visual_tokens = len(images) * IMAGE_TOKEN_RESERVE
 
-            # The dynamic tail is bounded because active history is native.
-            assembler = make_dynamic_assembler(
-                session,
-                self.host._tool_defs(),
-                self.host.provider,
-                visual_tokens + (get_token_count(screen_evidence) if screen_evidence else 0),
-            )
+        # The dynamic tail is bounded because active history is native.
+        assembler = make_dynamic_assembler(
+            session,
+            self.host._tool_defs(),
+            self.host.provider,
+            visual_tokens,
+        )
 
-            # Fetch continuity before appending the live message.
-            history_messages, summary, recent, boundary_id = await prepare_continuity(
-                session_id,
-                session,
-                context=context_manager,
-                sessions=session_manager,
-            )
+        # Fetch continuity before appending the live message.
+        history_messages, summary, recent, boundary_id = await prepare_continuity(
+            session_id,
+            session,
+            context=context_manager,
+            sessions=session_manager,
+        )
         from machina.core.steering import steering_followup, steering_inbox
 
         token_count = get_token_count(user_message) + submitted_visual_tokens
@@ -221,15 +195,6 @@ class ContextPreparer:
                 payload=payload,
                 token_count=token_count,
             )
-        if fast_greeting:
-            return session, [
-                {
-                    "role": "system",
-                    "content": resident_context
-                    + "\nFor this greeting, reply in one short sentence.",
-                },
-                {"role": "user", "content": user_message},
-            ]
         memory = await collect_memory_evidence(
             self.host,
             session,
@@ -274,9 +239,7 @@ class ContextPreparer:
             recent,
             audit=audit_log,
         )
-        spec_hint = await collect_spec_hint(
-            self.host, session, user_message, resident_context=resident_context
-        )
+        spec_hint = await collect_spec_hint(self.host, session, user_message)
         system_prompt = await build_system_prompt_for_turn(
             self.host,
             session,
@@ -286,14 +249,10 @@ class ContextPreparer:
             growth_state,
             meta_route_hint=meta_route_hint,
             spec_hint=spec_hint,
-            resident_context=resident_context,
         )
-        system_prompt = await append_resident_memory(self.host, session, system_prompt)
         # Keep the task-critical repair protocol outside the truncatable system
         # prefix. A long persona/skill section must not silently remove it.
-        required_tail = repair_protocol_tail(
-            self.host, user_message, resident_context=resident_context
-        )
+        required_tail = repair_protocol_tail(self.host, user_message)
         messages = build_context_messages(
             system_prompt,
             summary,
@@ -308,6 +267,4 @@ class ContextPreparer:
             session.context_budget,
             required_tail=required_tail,
         )
-        if screen_evidence and messages and isinstance(messages[-1].get("content"), str):
-            messages[-1]["content"] += "\n\n" + screen_evidence
         return session, messages

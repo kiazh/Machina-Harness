@@ -128,13 +128,12 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-12-02.3"
+_RUNTIME_SCHEMA_VERSION = "2026-12-05.harness.1"
 _RUNTIME_SCHEMA_FILES = (
     "growth_schema.sql",
     "delegation_schema.sql",
     "image_context_schema.sql",
     "soulspec_schema.sql",
-    "resident_schema.sql",
     "plan_schema.sql",
     "connector_receipts_schema.sql",
     "steering_schema.sql",
@@ -311,12 +310,10 @@ ALTER TABLE optimization_shadow_events
 """
 
 # Audit hot-path indexes (2026-11-29). Additive/idempotent for existing DBs;
-# schema.sql/resident_schema.sql carry the same indexes for fresh installs.
+# schema.sql carry the same indexes for fresh installs.
 _AUDIT_HOT_INDEXES_MIGRATION = """
 CREATE INDEX IF NOT EXISTS idx_sessions_title_fts
     ON sessions USING GIN (to_tsvector('english', COALESCE(title, '')));
-CREATE INDEX IF NOT EXISTS idx_resident_events_recent
-    ON resident_events(created_at DESC, id DESC);
 """
 
 

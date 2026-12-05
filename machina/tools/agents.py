@@ -254,12 +254,7 @@ async def delegate(
     if parent_session_id is not None:
         from_agent, parent_session_id = await active_agent_scope()
     from machina.permissions.broker import get_current_principal
-    from machina.resident.runtime import CONNECTOR_WORKER_TOOLS, is_coordinator
 
-    resident_coordinator = await is_coordinator(parent_session_id)
-    resident_background = resident_coordinator and get_current_principal() != "headless"
-    if connector_only and not resident_coordinator:
-        raise ToolError("connector_only is available to Maki's coordinator")
     # LP-08: propagate the executing parent's authority so the child cannot
     # escalate through delegation, HTTP/RPC, jobs, or raw helper calls.
     try:
@@ -270,13 +265,6 @@ async def delegate(
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("tools.delegate.parent_authority", _boundary_error)
         parent_authority = None
-    if connector_only:
-        from machina.core.agent_factory import cap_child_authority
-
-        parent_authority = dict(parent_authority or {})
-        parent_authority["tools"] = cap_child_authority(
-            parent_authority, list(CONNECTOR_WORKER_TOOLS)
-        )
     try:
         # Optional output-contract kwargs are forwarded only when set, so
         # contract-free calls keep the exact legacy call shape.
@@ -294,12 +282,6 @@ async def delegate(
                 child_started.set_result(child_session_id)
 
         _contract_kwargs["on_started"] = on_started
-        if resident_background:
-            from machina.resident.runtime import turn_images
-
-            captured = turn_images.get()
-            if captured is not None and captured[0] == parent_session_id:
-                _contract_kwargs["images"] = captured[1]
         operation = asyncio.create_task(
             orchestrator.delegate(
                 agent,
@@ -333,16 +315,6 @@ async def delegate(
             result = await operation
         elif child_started in ready:
             child_id = child_started.result()
-            if resident_background:
-                receipt = DelegationToolResult(
-                    f"[{agent} queued]\nChild session: {child_id}\n"
-                    "The worker runs independently. Use delegate_status to check in later.",
-                    needs_approval=[],
-                    tokens_used=0,
-                    delegation_status="queued",
-                )
-                receipt.is_error = False
-                return receipt
             configured_wait = (
                 wait_seconds
                 if wait_seconds is not None
@@ -437,7 +409,6 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
     """Return durable status and the result for a child owned by this session."""
     from machina.core.orchestrator import _delegation_is_live, _live_delegations, orchestrator
     from machina.permissions import store as permission_store
-    from machina.resident.runtime import is_coordinator
 
     _, parent_session_id = await active_agent_scope()
     try:
@@ -451,9 +422,6 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
     try:
         wait = max(0, min(300, int(wait_seconds or 0)))
     except (TypeError, ValueError):
-        wait = 0
-    resident = await is_coordinator(parent_session_id)
-    if resident:
         wait = 0
 
     async def pending_approvals() -> list[dict]:
@@ -537,7 +505,7 @@ async def delegate_status(child_session_id: str, wait_seconds: int | None = None
         text,
         # The notch already presents the child's own approval. The coordinator
         # can explain what is waiting and remain available for another message.
-        needs_approval=[] if resident else pending,
+        needs_approval=pending,
         tokens_used=0,
         delegation_status=status,
     )

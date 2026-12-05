@@ -40,9 +40,9 @@ const HELP = [
 	"list — active plans and task progress",
 	"show <changeId> [workspaceRoot] — proposal, specs, and tasks",
 	"approve <changeId> — approve a draft before any task starts",
-	"start <taskId> — queue one task through the resident worker",
+	"start <taskId> — prepare a task prompt for the current chat",
 	"done <taskId> <evidence...> — close a reviewed task",
-	"cancel <taskId> — stop a running/queued task and keep it for retry",
+	"cancel <taskId> — mark a task cancelled and keep it for retry",
 	"retry <taskId> — reset a stopped/blocked task to pending",
 	"archive <changeId> — apply deltas and move the change to archive",
 	"publish <changeId> [issues|pr] — confirmed GitHub publication",
@@ -50,17 +50,13 @@ const HELP = [
 	"sync — re-index active OpenSpec changes from disk",
 ].join("\n");
 
-function short(value: string, length = 8): string {
-	return value.length > length ? value.slice(0, length) : value;
-}
-
 function taskLine(task: PlanTask, index: number): string {
 	const bits = [`${index + 1}.`, task.status.padEnd(9), task.title];
 	if (task.blocked_by?.length) bits.push(`blocked by ${task.blocked_by.join(", ")}`);
 	if (task.agent && task.agent !== "harness") bits.push(`agent ${task.agent}`);
 	if (task.verify_command) bits.push(`verify ${task.verify_command}`);
 	if (task.issue_url) bits.push(task.issue_url);
-	bits.push(`[${short(task.id)}]`);
+	bits.push(`[${task.id}]`);
 	return bits.join("  ");
 }
 
@@ -115,7 +111,7 @@ export const planCommand: Command = {
 			case "list": {
 				const result = await host.request<{ changes: PlanChange[] }>("plan.list");
 				if (!result.changes.length) {
-					host.print("No active plans. Ask Maki to plan a change.", "plain");
+					host.print("No active plans. Ask the harness to plan a change.", "plain");
 					return;
 				}
 				host.print(
@@ -157,10 +153,15 @@ export const planCommand: Command = {
 					host.print("Usage: /plan start <taskId>", "plain");
 					return;
 				}
-				const result = await host.request<{ change: PlanChange }>("plan.task.start", {
+				const result = await host.request<{ change: PlanChange; prompt: string }>("plan.task.start", {
 					taskId,
 				});
-				host.print(`Queued task in ${result.change.change_id}.`, "success");
+				if (host.prefillInput) {
+					host.prefillInput(result.prompt);
+					host.print("Task prompt ready in the composer. Send it to start the turn.", "success");
+				} else {
+					host.print(result.prompt, "plain");
+				}
 				printDetail(result.change, host);
 				return;
 			}
@@ -185,7 +186,7 @@ export const planCommand: Command = {
 					return;
 				}
 				await host.request("plan.task.cancel", { taskId });
-				host.print("Task stopped. Use /plan retry to try again.", "success");
+				host.print("Task marked cancelled. Cancel any active turn separately.", "success");
 				return;
 			}
 			case "retry": {

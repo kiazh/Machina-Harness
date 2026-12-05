@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import hmac
 import ipaddress
 import os
 import time
 from collections import defaultdict, deque
-from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -48,14 +46,6 @@ def _is_trusted(
     return any(parsed in network for network in networks)
 
 
-def _read_notch_token() -> str:
-    """Read the local notch token once; only that caller gets the UI budget."""
-    try:
-        return (Path.home() / ".machina" / "notch.token").read_text().strip()
-    except OSError:
-        return ""
-
-
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Sliding-window throttle keyed by device when authenticated.
 
@@ -65,8 +55,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     - ``X-Forwarded-For`` is believed only when the TCP peer is listed in
       ``MACHINA_TRUSTED_PROXIES`` (IPs or CIDRs). The rightmost untrusted hop
       wins, so an untrusted client cannot choose its bucket.
-    - The authenticated local notch token gets its own UI budget; other
-      loopback callers keep the normal operator budget.
     """
 
     def __init__(
@@ -74,7 +62,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         app,
         requests_per_minute: int | None = None,
         ready_requests_per_minute: int = 60,
-        notch_token: str | None = None,
     ) -> None:
         super().__init__(app)
         self.limit = (
@@ -84,11 +71,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
         if self.limit < 0:
             self.limit = 0
-        # The notch is a local, token-authenticated client that polls status
-        # and history continuously. Sharing the remote-device budget made its
-        # own UI hit 429s and look frozen, so loopback gets a separate budget.
-        self.local_limit = max(0, int(os.environ.get("MACHINA_LOCAL_RATE_LIMIT", "1200")))
-        self._notch_token = notch_token if notch_token is not None else _read_notch_token()
         self.ready_limit = max(0, int(ready_requests_per_minute))
         self._calls: dict[str, deque[float]] = defaultdict(deque)
         self._ready_calls: dict[str, deque[float]] = defaultdict(deque)
@@ -176,10 +158,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # device-shaped tokens therefore cannot escape the source-address
         # budget, while a real phone keeps one device budget across networks.
         clients = [device, f"peer:{peer}"] if device else [peer]
-        supplied = request.headers.get("x-machina-notch", "")
-        is_notch = bool(self._notch_token) and hmac.compare_digest(supplied, self._notch_token)
-        limit = self.local_limit if is_notch else self.limit
-        limited = await self._consume(self._calls, clients, time.monotonic(), limit)
+        limited = await self._consume(self._calls, clients, time.monotonic(), self.limit)
         if limited is not None:
             return limited
         return await call_next(request)

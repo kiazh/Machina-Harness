@@ -596,21 +596,12 @@ class Gateway:
         """
         from machina.core.runtime import _bounded_join
 
-        worker_reports = getattr(self, "_maki_worker_reports", None)
-        if worker_reports is not None:
-            worker_reports.cancel()
-            await _bounded_join([worker_reports], timeout=timeout, label="resident worker reports")
         try:
             from machina.tools import private_browser
 
             await private_browser.close()
         except Exception:
             pass
-        daemon = getattr(self, "_maki_daemon", None)
-        if daemon is not None:
-            task = daemon.stop()
-            if task is not None:
-                await _bounded_join([task], timeout=timeout, label="resident heartbeat")
         await self.operations.close(timeout=timeout)
         if self._warmers_task is not None:
             self._warmers_task.cancel()
@@ -926,11 +917,15 @@ class Gateway:
             # (UsageStore.cleanup_orphaned_reservations docstring): only rows
             # older than an entire turn can be orphans.
             await usage_store.cleanup_orphaned_reservations(older_than_minutes=10)
-            # Older builds archived completed resident workers. Purge that
-            # bounded backlog now; agent_messages (Work history), active or
-            # paused workers, Maki's session and user sessions are preserved.
+            # Purge archived worker sessions in bounded batches. Keep work
+            # history, active workers, and user sessions.
             try:
-                from machina.core.worker_lifecycle import purge_archived_workers
+                from machina.core.worker_lifecycle import (
+                    purge_archived_workers,
+                    reconcile_stale_delegations,
+                )
+
+                await reconcile_stale_delegations()
 
                 purged = await purge_archived_workers()
                 if purged:
@@ -943,8 +938,8 @@ class Gateway:
 
             audit_persistence.start()
             self._start_job_runner()
-            # Human-accepted RSI proposals apply here, on launch, before the
-            # resident heartbeat starts: each scheduled proposal spawns one
+            # Human-accepted RSI proposals apply here, on launch. Each
+            # scheduled proposal spawns one
             # apply subagent through the orchestrator. Failures are isolated
             # and recorded on the proposal row (status 'failed'); a bad apply
             # never blocks startup.
@@ -957,9 +952,7 @@ class Gateway:
             self._skill_reconcile_task = asyncio.create_task(
                 self._reconcile_skill_metadata(), name="skill-metadata-reconcile"
             )
-            from machina.resident.daemon import restore as restore_resident
 
-            await restore_resident(self)
             # Free local warmers run once, off the request path. The helper
             # skips itself when disabled or when tests disable the scheduler;
             # it never makes a synthetic provider call.
@@ -1073,9 +1066,7 @@ class Gateway:
         results = await proposal_store.drain_scheduled(agent_id)
         applied = sum(1 for item in results if item.get("ok"))
         if results:
-            logger.info(
-                "RSI proposals applied on launch: %d/%d succeeded", applied, len(results)
-            )
+            logger.info("RSI proposals applied on launch: %d/%d succeeded", applied, len(results))
 
     async def _reconcile_skill_metadata(self) -> None:
         """Enrich any installed skill that still lacks schema-v2 metadata.
@@ -1106,20 +1097,6 @@ class Gateway:
                 summary.get("failed", 0),
             )
 
-    async def _resident_session_id(self) -> str | None:
-        """Return Maki's durable session id for UI visibility filtering."""
-        try:
-            from machina.resident.store import get_profile
-
-            profile = await get_profile()
-            session_id = profile.get("session_id") if profile else None
-            return str(session_id) if session_id else None
-        except Exception as error:
-            # Visibility is additive presentation data; a profile read failure
-            # must not break session listing.
-            logger.debug("resident profile lookup for session list failed: %s", error)
-            return None
-
     async def _session_list(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()
         limit = params.get("limit", 20)
@@ -1135,12 +1112,8 @@ class Gateway:
         if offset > 100_000:
             raise RpcError(INVALID_PARAMS, "cursor offset too large (max 100000)")
         sessions = await session_manager.list_sessions(limit=limit + 1, offset=offset)
-        resident_id = await self._resident_session_id()
         result: dict[str, Any] = {
-            "sessions": [
-                session_to_dict(s, resident=resident_id is not None and str(s.id) == resident_id)
-                for s in sessions[:limit]
-            ],
+            "sessions": [session_to_dict(s) for s in sessions[:limit]],
         }
         if len(sessions) > limit:
             result["nextCursor"] = str(offset + limit)
@@ -1156,15 +1129,7 @@ class Gateway:
             else session.id
         )
         family = await session_manager.list_family(root_id)
-        resident_id = await self._resident_session_id()
-        return {
-            "sessions": [
-                session_to_dict(
-                    member, resident=resident_id is not None and str(member.id) == resident_id
-                )
-                for member in family
-            ]
-        }
+        return {"sessions": [session_to_dict(member) for member in family]}
 
     async def _session_resume(self, params: dict[str, Any]) -> dict[str, Any]:
         self.require_db()
@@ -1182,11 +1147,8 @@ class Gateway:
             # implementations; the real query is already bounded.
             history = history_from_chunks(chunks[:MAX_RESUME_HISTORY_CHUNKS])
             span.note(history_chunks=len(history))
-        resident_id = await self._resident_session_id()
         return {
-            "session": session_to_dict(
-                session, resident=resident_id is not None and str(session.id) == resident_id
-            ),
+            "session": session_to_dict(session),
             "history": history,
         }
 
@@ -1204,8 +1166,6 @@ class Gateway:
         self,
         params: dict[str, Any],
         *,
-        resident_receipt: bool = False,
-        client_request_id: uuid.UUID | None = None,
         admit_turn: Callable[[uuid.UUID, str, str], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         self.require_db()
@@ -1226,27 +1186,6 @@ class Gateway:
             marker = f"[image {index}]"
             if marker not in text:
                 text += "\n" + marker
-        from machina.resident import runtime as resident_runtime
-        from machina.resident.store import ResidentError
-
-        digest = (
-            resident_runtime.prompt_digest(session.id, text, images) if client_request_id else ""
-        )
-
-        async def saved_receipt(
-            *, turn_id: str | None = None, turn_owner: str | None = None
-        ) -> dict[str, str | bool] | None:
-            if client_request_id is None:
-                return None
-            try:
-                return await resident_runtime.prompt_receipt(
-                    session.id, client_request_id, digest, turn_id=turn_id, turn_owner=turn_owner
-                )
-            except ResidentError as error:
-                raise RpcError(INVALID_PARAMS, str(error)) from None
-
-        if previous := await saved_receipt():
-            return previous
         # A harness-backed child chat forwards replies to the same external
         # platform instead of running a native agent turn.
         harness_platform = ""
@@ -1255,8 +1194,6 @@ class Gateway:
         if harness_platform:
             if admit_turn is not None:
                 raise RpcError(INVALID_PARAMS, "This action needs a native Harness session.")
-            if client_request_id is not None:
-                raise RpcError(INVALID_PARAMS, "This request needs a native resident session.")
             key = str(session.id)
             turn_id = uuid.uuid4().hex[:12]
             token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
@@ -1295,18 +1232,7 @@ class Gateway:
         # acquired - removed). Fails closed on claim errors.
         turn_id = uuid.uuid4().hex[:12]
         token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
-        if not token and admit_turn is None and db.connected:
-            from machina.resident.life import interrupt
-
-            if await interrupt(session.id):
-                for _ in range(20):
-                    await asyncio.sleep(0.1)
-                    token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
-                    if token:
-                        break
         if not token:
-            if previous := await saved_receipt():
-                return previous
             raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
         running = self._turns.get(key)
         if running is not None and not running.done():
@@ -1358,37 +1284,12 @@ class Gateway:
                 await await_joined(end_turn(session.id, token))
                 raise
         receipt: dict[str, str | bool] = {"turnId": turn_id}
-        if resident_receipt:
-            from machina.core.background_tasks import await_joined
-            from machina.core.turns import end_turn
-
-            try:
-                if client_request_id is not None:
-                    persisted = await saved_receipt(turn_id=turn_id, turn_owner=token)
-                    if persisted is None:
-                        raise RuntimeError("The request receipt was not saved.")
-                    receipt = persisted
-                    if receipt["turnId"] != turn_id:
-                        await await_joined(end_turn(session.id, token))
-                        return receipt
-                else:
-                    accepted_at = await db.fetchval("SELECT clock_timestamp()")
-                    receipt["acceptedAt"] = accepted_at.isoformat()
-                    receipt["correlatedHistory"] = True
-            except BaseException:
-                await await_joined(end_turn(session.id, token))
-                raise
         logger.info("Turn %s started for session %s", turn_id, session.id)
         self._turn_tokens[key] = token
         inbox = self._steering.setdefault(key, SteeringInbox(session.id))
         inbox.owner_token = token
         inbox.durable = db.connected
         image_kwargs = {"images": images} if images else {}
-        from machina.resident.runtime import ReplyReceipt, turn_reply
-
-        receipt_token = turn_reply.set(
-            ReplyReceipt(session.id, turn_id) if resident_receipt else None
-        )
         steering_token = steering_followup.set(followup)
         try:
             self._starting_turns[key] = turn_id
@@ -1397,7 +1298,6 @@ class Gateway:
             )
         finally:
             steering_followup.reset(steering_token)
-            turn_reply.reset(receipt_token)
         return receipt
 
     async def _run_harness_chat_turn(
@@ -1696,13 +1596,6 @@ class Gateway:
         cancelled = task is not None and not task.done()
         if cancelled and not self._cancel_starting_turn(key):
             task.cancel()
-        if expected_turn is None and db.connected:
-            from machina.resident import project_handoffs
-
-            try:
-                await project_handoffs.take_back(session_id)
-            except Exception as error:
-                record_failure("gateway.prompt_cancel.handoff", error)
         if not cancelled:
             return {"cancelled": False}
         await asyncio.sleep(0)  # let the cancellation deliver before reporting
@@ -1837,22 +1730,12 @@ class Gateway:
         # permission.required and awaits the UI/HTTP resolve without holding
         # DB transactions — logical turn ownership is retained.
         async def _turn_approver(card: dict) -> str:
-            from machina.resident import runtime as resident_runtime
-            from machina.resident import store as resident_store
-
             card_session, card_turn = _approval_event_target(card, sid, turn_id)
-            independent_child = (
-                card_session != sid
-                and await resident_runtime.is_coordinator(sid)
-                and await resident_store.is_owned_worker(sid, card_session)
-            )
-            owner_turn = f"{turn_id}:{card_session}" if independent_child else turn_id
             loop = asyncio.get_running_loop()
             fut: asyncio.Future[str] = loop.create_future()
-            self._pending_approvals[card["request_id"]] = (fut, owner_turn, card_session)
+            self._pending_approvals[card["request_id"]] = (fut, turn_id, card_session)
             # Concurrent approval cards share one paused wall-clock interval.
-            if not independent_child:
-                self._approval_wait_started.setdefault(turn_id, loop.time())
+            self._approval_wait_started.setdefault(turn_id, loop.time())
             # AH-AUDIT-003/004: the card carries the exact executable and
             # arguments (argv list), cwd, backend, timeout, network, and
             # file-write content identity + diff. Never a bare operation
@@ -1878,7 +1761,7 @@ class Gateway:
             try:
                 from machina.core.turns import renew_turn as _renew_claim
 
-                _renew_token = None if independent_child else owned_token
+                _renew_token = owned_token
             except Exception as exc:
                 record_failure("server.approval_renew", exc)
                 _renew_token = None
@@ -1887,7 +1770,7 @@ class Gateway:
             finally:
                 self._pending_approvals.pop(card["request_id"], None)
                 try:
-                    if not independent_child and not any(
+                    if not any(
                         owner == turn_id for _, owner, _ in self._pending_approvals.values()
                     ):
                         started = self._approval_wait_started.pop(turn_id, None)
@@ -2034,16 +1917,6 @@ class Gateway:
         # this transport's loss event so readers here and the renewal primitive
         # share ONE signal; on_lost cancels owned work via _TurnHooks.
         lifecycle.start(ownership_lost=_ownership_lost)
-        from machina.resident.runtime import (
-            record_turn_reply,
-            reply_receipt,
-            turn_gateway,
-            turn_images,
-        )
-
-        gateway_token = turn_gateway.set(self)
-        images_token = turn_images.set((session_id, images) if images else None)
-        resident_result = reply_receipt(session_id)
         try:
             turn_scope_token = None
             try:
@@ -2085,10 +1958,6 @@ class Gateway:
                         )
 
                     agent = await lifecycle.prepare(session, builder=_build_injected)
-                from machina.resident.worker_updates import report_only
-
-                if report_only.get():
-                    agent.allowed_tools = []
                 self._record_stage(turn_id, "waiting_for_provider", session_id=sid)
                 # R4-010: driver-owned turn scope — the context must be set
                 # before per-step tasks are created (see TurnEngine.stream).
@@ -2159,22 +2028,6 @@ class Gateway:
                                 emit("usage", **usage_payload)
                             elif turn_event.kind == "done":
                                 final_response = lifecycle.final
-                                if (
-                                    resident_result
-                                    and not resident_result.persisted
-                                    and final_response
-                                ):
-                                    try:
-                                        await record_turn_reply(
-                                            session_id,
-                                            owned_token,
-                                            final_response.content
-                                            or "I didn’t get a reply. Try again.",
-                                            failed=final_response.outcome != "completed"
-                                            or not final_response.content,
-                                        )
-                                    except Exception as error:
-                                        record_failure("resident.turn.receipt", error)
                                 self._turn_progress[turn_id] = {
                                     "tokens": (
                                         getattr(final_response, "tokens_used", 0) or engine.tokens
@@ -2193,19 +2046,9 @@ class Gateway:
                 # below — completion means the turn is no longer owned.
                 _cancelled = True
                 emit("message.stopping", reason="cancelled")
-                if resident_result and not resident_result.persisted:
-                    try:
-                        await record_turn_reply(
-                            session_id, owned_token, "I stopped this turn.", failed=True
-                        )
-                    except Exception as error:
-                        record_failure("resident.turn.cancelled_receipt", error)
             except Exception as exc:
                 _cancelled = _ownership_lost.is_set()
-                if resident_result:
-                    logger.warning("Resident turn %s failed (%s)", turn_id, type(exc).__name__)
-                else:
-                    logger.exception("Turn %s failed", turn_id)
+                logger.exception("Turn %s failed", turn_id)
                 from machina.core.exceptions import ProviderError, ValidationError
                 from machina.memory.redaction import redact_diagnostic
 
@@ -2222,13 +2065,6 @@ class Gateway:
                     # left with a bare class name.
                     suffix = f" ({type(exc).__name__}); run `machina debug logs` for the traceback"
                 emit("error", message="agent turn failed" + suffix)
-                if not _cancelled and lifecycle.final is None:
-                    try:
-                        from machina.resident.runtime import record_turn_failure
-
-                        await record_turn_failure(session_id, owned_token, exc)
-                    except Exception as error:
-                        record_failure("resident.turn.failure_reply", error)
             finally:
                 if turn_scope_token is not None:
                     end_turn_scope(turn_scope_token)
@@ -2287,8 +2123,6 @@ class Gateway:
                     complete(cancelled=_cancelled)
             finally:
                 child_observer.reset(child_observer_token)
-                turn_gateway.reset(gateway_token)
-                turn_images.reset(images_token)
                 steering_inbox.reset(steering_token)
                 inbox.changed = None
                 question_broker.unbind(sid)

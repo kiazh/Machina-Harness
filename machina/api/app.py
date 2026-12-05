@@ -43,7 +43,6 @@ from machina.api.routes import (
     health,
     jobs,
     memory,
-    mobile,
     openapi,
     rpc,
     sessions,
@@ -120,9 +119,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     each stage independently guarded, so one failing (or cancelled) cleanup
     cannot skip the rest or replace the primary exception.
     """
-    from machina.resident.token import ensure_notch_token
 
-    await asyncio.to_thread(ensure_notch_token)
     from machina.core.runtime import runtime_services
     from machina.plugins.loader import load_plugins
 
@@ -176,15 +173,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 except Exception as reconcile_error:
                     logger.warning("turn restart reconciliation failed: %s", reconcile_error)
                 try:
-                    from machina.resident.runtime import reconcile_stale_delegations
+                    from machina.core.worker_lifecycle import (
+                        purge_archived_workers,
+                        reconcile_stale_delegations,
+                    )
 
-                    stale = await reconcile_stale_delegations()
-                    if stale:
-                        logger.warning("closed %d stale delegation row(s) after restart", stale)
-                except Exception as reconcile_error:
-                    logger.warning("delegation restart reconciliation failed: %s", reconcile_error)
-                try:
-                    from machina.core.worker_lifecycle import purge_archived_workers
+                    await reconcile_stale_delegations()
 
                     purged = await purge_archived_workers()
                     if purged:
@@ -193,9 +187,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                         )
                 except Exception as purge_error:
                     logger.warning("archived worker purge failed: %s", purge_error)
-                from machina.resident.daemon import restore as restore_resident
 
-                await restore_resident(gateway)
         except Exception as e:
             logger.warning("Runtime startup degraded: %s", e, exc_info=True)
         yield
@@ -298,7 +290,6 @@ def create_app() -> FastAPI:
         documents,
         approvals,
         devices,
-        mobile,
         agents,
         rpc,
         openapi,

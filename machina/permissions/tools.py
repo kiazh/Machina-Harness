@@ -22,14 +22,6 @@ def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
         from machina.core.runtime import runtime_services
 
         return call_spec(runtime_services.get_connector_service(), args)
-    if name == "resident_desktop_run":
-        from machina.resident.desktop import sequence_spec
-
-        return sequence_spec(args)
-    if name == "resident_desktop_press":
-        from machina.resident.desktop import action_spec
-
-        return action_spec(args)
     if name == "web_form_submit":
         from machina.tools.web_form import submit_spec
 

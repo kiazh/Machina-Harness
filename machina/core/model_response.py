@@ -59,11 +59,9 @@ async def finish_model_response(
     queued_workers: int,
 ) -> bool:
     """Apply the post-response steering tail; return True when replanning."""
-    from machina.core.steering import apply_steering, pending_remote_steering, pending_steering
+    from machina.core.steering import apply_steering, pending_steering
 
-    if response.content and (
-        pending_steering(state.session_id) or await pending_remote_steering(state.session_id)
-    ):
+    if response.content and (pending_steering(state.session_id)):
         await agent._append_assistant_content(
             state.session_id, response.content, state.pending_chunks
         )

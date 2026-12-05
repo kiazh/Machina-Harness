@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from machina.db.connection import db
-from machina.resident import store as resident_store
 
 
 def workspace_key(workspace: str | Any) -> str:
@@ -96,7 +95,7 @@ async def sync_tasks(change_uuid: str | uuid.UUID, items: list[dict[str, Any]]) 
                 position = EXCLUDED.position,
                 updated_at = now(),
                 status = CASE
-                    WHEN plan_tasks.goal_id IS NOT NULL THEN plan_tasks.status
+                    WHEN plan_tasks.status IN ('running', 'review', 'blocked') THEN plan_tasks.status
                     WHEN EXCLUDED.status = 'done' AND plan_tasks.status <> 'done' THEN 'done'
                     ELSE plan_tasks.status
                 END
@@ -117,7 +116,7 @@ async def sync_tasks(change_uuid: str | uuid.UUID, items: list[dict[str, Any]]) 
         """
         UPDATE plan_tasks SET status = 'cancelled', updated_at = now()
         WHERE change_id = $1
-          AND goal_id IS NULL
+          AND status NOT IN ('running', 'review', 'blocked')
           AND status NOT IN ('done', 'cancelled')
           AND NOT (task_key = ANY($2::text[]))
         """,
@@ -194,20 +193,7 @@ async def get_change(workspace: str, change_id: str) -> dict[str, Any] | None:
 async def list_tasks(change_uuid: str | uuid.UUID) -> list[dict[str, Any]]:
     rows = await db.fetch(
         """
-        SELECT t.*, g.status AS goal_status,
-               g.heartbeat_worker_id::text AS worker_session_id,
-               worker.status AS worker_status,
-               left(worker.response, 1500) AS worker_response
-        FROM plan_tasks t
-        LEFT JOIN resident_goals g ON g.id = t.goal_id
-        LEFT JOIN sessions s ON s.id = g.heartbeat_worker_id
-        LEFT JOIN LATERAL (
-            SELECT m.status, m.response
-            FROM agent_messages m
-            WHERE m.child_session_id = g.heartbeat_worker_id
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT 1
-        ) worker ON TRUE
+        SELECT t.* FROM plan_tasks t
         WHERE t.change_id = $1
         ORDER BY t.position, t.created_at
         """,
@@ -257,7 +243,7 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
     async with db.acquire() as conn, conn.transaction():
         task = await conn.fetchrow(
             """
-            SELECT t.*, c.status AS change_status, c.change_id AS change_key,
+            SELECT t.*, c.workspace_root, c.status AS change_status, c.change_id AS change_key,
                    c.title AS change_title
             FROM plan_tasks t JOIN plan_changes c ON c.id = t.change_id
             WHERE t.id = $1
@@ -271,11 +257,6 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
             raise ValueError("approve the plan before starting a task")
         if task["status"] in ("done", "cancelled"):
             raise ValueError("this task is already closed")
-        paused = await conn.fetchval(
-            "SELECT paused FROM resident_profile WHERE profile_key = 'default'"
-        )
-        if paused:
-            raise ValueError("resume Maki before starting a plan task")
         depends_on = task["depends_on"] or []
         if isinstance(depends_on, str):
             try:
@@ -292,13 +273,6 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
             blocked = [row["title"] for row in rows if row["status"] != "done"]
             if blocked:
                 raise ValueError("blocked by: " + ", ".join(blocked))
-        if task["goal_id"] is not None:
-            goal = await conn.fetchrow(
-                "SELECT id::text AS id, status FROM resident_goals WHERE id = $1",
-                task["goal_id"],
-            )
-            return _row(goal) if goal else {"id": str(task["goal_id"]), "status": "missing"}
-
         acceptance = task["acceptance"] or []
         if isinstance(acceptance, str):
             try:
@@ -321,47 +295,18 @@ async def start_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
                 if task["verify_command"]
                 else ""
             )
-            + "Work only on this task in the current workspace. Return the change you made, "
+            + f"Work only on this task in workspace {task['workspace_root']}. Return the change you made, "
             "the verification you ran, and any remaining gap."
         )
         await conn.execute(
-            "UPDATE resident_profile SET heartbeat_enabled = TRUE, updated_at = now() "
-            "WHERE profile_key = 'default' AND NOT heartbeat_enabled"
-        )
-        goal = await conn.fetchrow(
-            """
-            INSERT INTO resident_goals
-                (title, detail, budget, heartbeat_requested, plan_task_id, worker_agent)
-            VALUES ($1, $2, '{}'::jsonb, TRUE, $3, $4)
-            RETURNING id::text AS id, title, detail, status, created_at, updated_at
-            """,
-            task["title"],
-            detail,
+            "UPDATE plan_tasks SET status = 'running', updated_at = now() WHERE id = $1",
             uid,
-            task["agent"] or "harness",
-        )
-        if goal is None:  # pragma: no cover
-            raise ValueError("goal write failed")
-        await conn.execute(
-            "UPDATE plan_tasks SET status = 'running', goal_id = $2, updated_at = now() "
-            "WHERE id = $1",
-            uid,
-            goal["id"],
         )
         await conn.execute(
             "UPDATE plan_changes SET status = 'active', updated_at = now() WHERE id = $1",
             task["change_id"],
         )
-        return _row(goal)
-
-
-async def _cancel_goal(goal_id: Any) -> bool:
-    if goal_id is None:
-        return False
-    try:
-        return await resident_store.set_goal_status(str(goal_id), "cancelled")
-    except Exception:
-        return False
+        return {"taskId": str(uid), "prompt": detail}
 
 
 async def cancel_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
@@ -377,18 +322,14 @@ async def cancel_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
         if row["status"] == "done":
             raise ValueError("a completed task cannot be cancelled")
         if row["status"] == "cancelled":
-            return {"taskId": str(uid), "status": "cancelled", "goalId": None}
+            return {"taskId": str(uid), "status": "cancelled"}
         await conn.execute(
             "UPDATE plan_tasks SET status='cancelled', updated_at=now() WHERE id=$1",
             uid,
         )
-        goal_id = row["goal_id"]
-    cancelled_worker = await _cancel_goal(goal_id)
     return {
         "taskId": str(uid),
         "status": "cancelled",
-        "goalId": str(goal_id) if goal_id else None,
-        "cancelledWorker": cancelled_worker,
     }
 
 
@@ -403,13 +344,10 @@ async def retry_task(task_uuid: str | uuid.UUID) -> dict[str, Any]:
             raise ValueError("plan task not found")
         if row["status"] == "done":
             raise ValueError("a completed task cannot be retried")
-        goal_id = row["goal_id"]
         await conn.execute(
-            "UPDATE plan_tasks SET status='pending', goal_id=NULL, evidence='', "
-            "updated_at=now() WHERE id=$1",
+            "UPDATE plan_tasks SET status='pending', evidence='', updated_at=now() WHERE id=$1",
             uid,
         )
-    await _cancel_goal(goal_id)
     return {"taskId": str(uid), "status": "pending"}
 
 
@@ -514,25 +452,3 @@ async def mark_archived(change_uuid: str | uuid.UUID) -> None:
         "WHERE id = $1",
         uuid.UUID(str(change_uuid)),
     )
-
-
-async def worker_finished(child_session_id: str | uuid.UUID, status: str) -> int:
-    """Move a running plan task to review/blocked when its worker settles."""
-    terminal = "review" if status == "complete" else "blocked"
-    changed = await db.fetchval(
-        """
-        WITH updated AS (
-            UPDATE plan_tasks t
-            SET status = $2, updated_at = now()
-            FROM resident_goals g
-            WHERE t.goal_id = g.id
-              AND g.heartbeat_worker_id = $1
-              AND t.status = 'running'
-            RETURNING 1
-        )
-        SELECT count(*) FROM updated
-        """,
-        uuid.UUID(str(child_session_id)),
-        terminal,
-    )
-    return int(changed or 0)

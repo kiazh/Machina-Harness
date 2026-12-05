@@ -108,42 +108,12 @@ def pending_steering(session_id: UUID) -> bool:
     return bool(inbox and inbox.session_id == session_id and inbox.pending())
 
 
-async def pending_remote_steering(session_id: UUID) -> bool:
-    inbox = steering_inbox.get()
-    if inbox is None or inbox.session_id != session_id or not inbox.owner_token:
-        return False
-    from machina.resident.project_guidance import pending
-
-    try:
-        return await pending(session_id, inbox.owner_token)
-    except Exception as error:
-        from machina.observability.diagnostics import record_failure
-
-        record_failure("steering.remote_pending", error)
-        return False
-
-
 async def apply_steering(session_id: UUID, agent_id: str, messages: list) -> bool:
     inbox = steering_inbox.get()
     if inbox is None or inbox.session_id != session_id:
         return False
-    remote_delivered = False
-    if (
-        not inbox.pending()
-        and inbox.owner_token
-        and await pending_remote_steering(session_id)
-        and not inbox.pending()
-    ):
-        from machina.resident.project_guidance import deliver
-
-        text = await deliver(session_id, inbox.owner_token, agent_id)
-        if text is not None:
-            messages.append({"role": "user", "content": text})
-            remote_delivered = True
-    # An operator message may have arrived during either database await.
-    # Apply it on this boundary, with the operator's direction last.
     if not inbox.pending():
-        return remote_delivered
+        return False
     if inbox.durable:
         from machina.core.steering_store import deliver_turn
 
@@ -154,7 +124,7 @@ async def apply_steering(session_id: UUID, agent_id: str, messages: list) -> boo
             for item in delivered:
                 messages.append({"role": "user", "content": item.text})
             inbox.notify([item.view() for item in delivered])
-        return bool(delivered) or remote_delivered
+        return bool(delivered)
     from machina.core.assembler import get_token_count
     from machina.core.context import context_manager
 

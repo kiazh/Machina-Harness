@@ -46,13 +46,9 @@ With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned relea
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
 
-<p align="center">
-  <a href="docs/assets/readme/machina-harness-tour.mp4"><img src="docs/assets/readme/readme-hero.gif" width="760" alt="Animated Machina hero: the name, the promise, and a state line from session to PostgreSQL with memory/RSI and delegation branches, ending on a small real TUI and notch inset."></a>
-</p>
-
-**Watch the 90-second harness tour** — real mono TUI + Maki captures + motion graphics. [MP4](docs/assets/readme/machina-harness-tour.mp4) · [9-second loop](docs/assets/readme/readme-hero.mp4) · [static poster](docs/assets/readme/harness-tour-poster.png) · [asset provenance](docs/assets/readme/PROVENANCE.md).
-
 Machina is a terminal workbench and agent runtime. Sessions, context, memory, goals, approvals, usage, and retained tool artifacts live in PostgreSQL. The runtime assembles each model request from the context available to that turn.
+
+The terminal UI is the main interface. [Maki is developed on a separate branch](https://github.com/kiazh/Machina-Harness/tree/maki).
 
 ## Contents
 
@@ -60,7 +56,6 @@ Machina is a terminal workbench and agent runtime. Sessions, context, memory, go
 - [How the agent works](#how-the-agent-works)
 - [A real workbench, not just chat](#a-real-workbench-not-just-chat)
 - [OpenSpec and change review](#openspec-and-change-review)
-- [What it feels like](#what-it-feels-like)
 - [Feature matrix and evidence](#feature-matrix-and-evidence)
 - [Measured results](#measured-results)
 - [Safety and limits](#safety-and-limits)
@@ -80,7 +75,6 @@ Machina tracks each turn as an owned operation over durable state. Each prompt c
 | Context no longer fits | Archived history plus a bounded projection and recoverable artifacts |
 | A reviewed file changes | A digest that binds approval to the reviewed revision |
 | Several workers run in parallel | Child sessions, a delegation ledger, a team mesh, and a peer mailbox |
-| A device reconnects | A cursor over persisted events for mobile-started turns |
 | A session is unloaded | Identity, memory, projects, artifacts, and the next turn can be rebuilt from PostgreSQL |
 
 - **Durable state, not a chat log.** Identity, sessions, context, memory, goals, approvals, usage, artifacts, devices, and RSI rows survive unload and restart in PostgreSQL. See [`machina/db/`](machina/db).
@@ -89,7 +83,7 @@ Machina tracks each turn as an owned operation over durable state. Each prompt c
 - **Reviewed authority.** Tool names are not permissions; canonical actions carry effects, scopes, and digest-bound approvals. See [`permissions/`](machina/permissions).
 - **Delegation with a ledger.** Child sessions have their own turns and claims; the parent keeps `agent_messages`, team events, and subtree usage. See [`orchestrator.py`](machina/core/orchestrator.py).
 - **Memory and RSI.** Reviewable claims, retrieval with provenance, correction/forgetting, and bounded strategy/skill adaptation. See [memory and RSI](#memory-rsi-and-growth).
-- **Shared conversation runtime.** Terminal, CLI chat, HTTP streaming, ACP, mobile, and the notch use the shared turn lifecycle. The MCP server exposes tools to external clients. See [one system](#one-system-many-surfaces).
+- **Shared conversation runtime.** Terminal, CLI chat, HTTP streaming, and ACP use the shared turn lifecycle. The MCP server exposes tools to external clients. See [one system](#one-system-many-surfaces).
 
 The model still makes mistakes, providers still receive what you send them, and local execution still uses your privileges. Those limits are listed [below](#safety-and-limits).
 
@@ -132,7 +126,7 @@ sequenceDiagram
   Life-->>Client: Finish cleanup
 ```
 
-Claims live in `sessions.claim_owner / claim_kind / claim_expires_at`; renewal is separate from the request path. Interactive approval waits do not hold a database transaction. Headless and mobile turns can pause on a durable approval and later resume the exact reviewed action with a fresh claim.
+Claims live in `sessions.claim_owner / claim_kind / claim_expires_at`; renewal is separate from the request path. Interactive approval waits do not hold a database transaction. Headless turns can pause on a durable approval and later resume the exact reviewed action with a fresh claim.
 
 ### Durable context and bounded projection
 
@@ -224,36 +218,14 @@ flowchart TD
 
 Extraction can be wrong and retrieval can miss evidence. Operators can inspect, forget, or correct memory independently of the conversation. RSI is evidence-backed adaptation, not sentience and not autonomous code change. See [memory digest notes](docs/MEMORY_DIGEST.md) and [token efficiency notes](docs/TOKEN_EFFICIENCY.md).
 
-### The resident life cycle
-
-Maki uses a Machina session with a resident profile and policy. The heartbeat checks handoffs and commitments before it considers an opt-in personal cycle. Commitments run through delegated worker turns. Personal cycles use a separately budgeted model call and brokered writes.
-
-```mermaid
-flowchart TD
-  TICK["Heartbeat tick"] --> READY{"Profile active and session idle?"}
-  READY -->|no| WAIT["Wait for another tick"]
-  READY -->|yes| UPDATE["Update presence and reflect when due"]
-  UPDATE --> DUE{"First eligible activity"}
-  DUE -->|project handoff| DISPATCH["Advance authorized handoff"]
-  DUE -->|commitment| WORKER["Delegate to a worker turn"]
-  DUE -->|none due| WAIT
-  DUE -->|personal cycle| CLAIM["Claim session and check budgets"]
-  CLAIM --> CHOOSE["Choose an activity with tool-free inference"]
-  CHOOSE -->|artifact proposed| WRITE["Brokered write in personal workspace"]
-  CHOOSE -->|rest or reflect| SAVE["Record meaningful outcome and next due time"]
-  WRITE --> SAVE
-```
-
-Personal activity is opt-in and bounded: four hours by default, 12,000 reserved tokens per UTC day, $0.05 estimated cost per UTC day, and 1 MiB lifetime artifact allocation. The personal cycle has no model-facing shell, connector, browser, screen, or microphone tools. See [Maki](docs/RESIDENT.md) and [acceptance checks](docs/MAKI_AND_HARNESS_DONE.md).
-
 ### One system, many surfaces
 
-The terminal UI, headless chat, HTTP streaming, ACP, mobile, and notch use Machina's conversation paths. External MCP clients can launch bounded headless chat or delegate work through the MCP server.
+The terminal UI, headless chat, HTTP streaming, and ACP use Machina's conversation paths. External MCP clients can launch bounded headless chat or delegate work through the MCP server.
 
 ```mermaid
 flowchart TB
-  CLIENTS["Terminal UI and macOS notch"] --> GW["Gateway JSON-RPC"]
-  HTTP["HTTP chat and paired phone"] --> SSE["Streaming API"]
+  CLIENTS["Terminal UI"] --> GW["Gateway JSON-RPC"]
+  HTTP["HTTP chat"] --> SSE["Streaming API"]
   DIRECT["Headless CLI and ACP bridge"] --> CORE["Shared turn lifecycle and engine"]
   GW --> CORE
   SSE --> CORE
@@ -303,7 +275,7 @@ flowchart TB
 | Change review | Per-prompt snapshots, diff, rules review, read-only model review, handled findings, Fix in Chat | [`machina/workspace/reviews.py`](machina/workspace/reviews.py), [`ui/src/app/changes.ts`](ui/src/app/changes.ts) | Model review sees the diff, up to 80k chars; it does not apply edits |
 | Status | Live sessions, agents, shells, tools, MCP, harness jobs, queued steering | [`ui/src/app/status.ts`](ui/src/app/status.ts), [`ui/src/app/statusRows.ts`](ui/src/app/statusRows.ts) | Bounded lists, not an audit log |
 | Commands | Slash commands, pickers, quick open, workspace controls | [`ui/src/commands.ts`](ui/src/commands.ts), [`ui/src/features/workspace.ts`](ui/src/features/workspace.ts) | Feature availability depends on gateway capabilities |
-| Hosting and remote | Loopback gateway, HTTP/SSE, optional TLS edge, paired mobile facade | [`machina/gateway/`](machina/gateway), [`docs/REMOTE_MOBILE.md`](docs/REMOTE_MOBILE.md) | You run the edge; no hosted SLA |
+| Hosting and remote | Loopback gateway, HTTP/SSE, optional TLS edge | [`machina/gateway/`](machina/gateway), [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | You run the edge; no hosted SLA |
 
 <p>
   <img src="docs/assets/readme/tui-closeup.png" width="100%" alt="Real mono terminal TUI close-up: tabs, a few editor lines from internal/evals/ragas_gate.py, and the status strip.">
@@ -319,12 +291,12 @@ OpenSpec is integrated as a reviewed plan layer, not an autonomous runner:
 
 - [`machina/tools/openspec.py`](machina/tools/openspec.py) registers `openspec_inspect` with the `fs.read` effect. It lists active changes and baseline capabilities, checks Requirement/Scenario headings and delta/baseline conflicts, finds missing artifacts, and pages tasks, linked GitHub issues, and issue drafts.
 - [`machina/tools/plan.py`](machina/tools/plan.py) registers `plan_write` with the `fs.write` effect. It writes only under `openspec/changes/<id>/`, validates delta specs, renders `tasks.md`, and indexes the change for the Work view. The write is approval-bound like any other reviewed file write.
-- [`machina/plan/`](machina/plan) keeps the durable index: change status (`draft`, `approved`, `active`, `done`, `archived`), stable task IDs, dependency edges, per-task agent and verification fields, evidence, and the link from a task to the resident goal that executes it. The markdown change folder remains the authoring source.
+- [`machina/plan/`](machina/plan) keeps the durable index: change status (`draft`, `approved`, `active`, `done`, `archived`), stable task IDs, dependency edges, per-task agent and verification fields and evidence. The markdown change folder remains the authoring source.
 - Work shows active plans across workspaces and their tasks. A draft must be approved before a task can start. Dependencies block a start until every prerequisite is done; a task can be cancelled and retried; a queued task is labelled Queued before a worker attaches.
-- Starting a task queues it through the existing resident worker path. Each task can name its agent and a verification command; the worker reports evidence, and the task cannot be closed without evidence. Worker completion moves it to Review.
+- Each task can name an agent and a verification command. `/plan start` prepares the task prompt in the composer for you to send. Close the task with `/plan done` and verification evidence.
 - Archiving requires every task to be done, applies the delta specs to `openspec/specs/`, and moves the change into `openspec/changes/archive/`. Archived changes remain available in that directory.
 - Issue publication is a confirmed Work action: it creates one GitHub issue per open task from fixed `gh` arguments and stores the links. Draft PR creation is also confirmed and refuses the default branch or a dirty tree.
-- The terminal surface has `/plan` and `machina plan list|archive-completed`; the notch Work surface has the same list/detail/review/run/publish actions. **Clear all** removes plan rows from Work only; OpenSpec files stay on disk.
+- The terminal surface has `/plan` and `machina plan list|archive-completed`. **Clear all** removes plan rows from Work only; OpenSpec files stay on disk.
 - Settings → Connections is a curated MCP menu: GitHub, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon, plus every configured server. It shows connection state, starts the server's own OAuth/credential flow, disconnects, and removes.
 - Small fixes can still use the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
@@ -346,22 +318,6 @@ Findings are stored per snapshot. **Fix in Chat** queues a normal steering messa
 CodeRabbit is **research input only**: [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted Machina integration. The built-in review pipeline reproduces the local parts that matter here — diff-scoped review runs, severity findings, handled-finding state, and a handoff back to the conversation — but not CodeRabbit's hosted service, GitHub app, or external review corpus.
 
 <p align="center">
-  <img src="docs/assets/readme/section-notch.svg" width="100%" alt="The agent surface. Same engine. Native notch.">
-</p>
-
-## What it feels like
-
-Maki is the agent surface: a native macOS notch client over the same engine. The capture below is from the local Machina notch app.
-
-<p>
-  <img src="docs/assets/readme/maki-closeup.png" width="100%" alt="Real Maki close-up: the awake Now surface with Nothing needs you, the Pinegrove Spotify cover, For you, and the Google Calendar connect card.">
-</p>
-
-*The awake agent surface: Now, the Pinegrove Spotify cover, For you, and the Google Calendar connect card. Talk, Work, His world, and the approvals surface are the same engine. Captures are grayscale; amber is reserved for permission and listening states.*
-
-> Screenshot provenance: the TUI and Maki images are captures from the local build on 2026-11-30. The TUI was captured with the mono skin and desaturated to the house mono palette; its window title and username are cropped out. Maki captures are grayscale; amber is reserved for permission and listening states. The old light browser-UI evidence is not the app and is no longer used. See [asset provenance](docs/assets/readme/PROVENANCE.md).
-
-<p align="center">
   <img src="docs/assets/readme/section-proof.svg" width="100%" alt="Real captures. Real limits. Captures, evidence, and the limits that apply.">
 </p>
 
@@ -371,7 +327,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 
 | Area | Status | Evidence | Honest limit |
 | --- | --- | --- | --- |
-| Durable database state | Implemented | [`machina/db/schema.sql`](machina/db/schema.sql), [`resident_schema.sql`](machina/db/resident_schema.sql), [`schema audit tests`](tests/test_db_schema_audit_fixes.py) | Durability depends on PostgreSQL; DB-less mode is single-process only |
+| Durable database state | Implemented | [`machina/db/schema.sql`](machina/db/schema.sql), [`schema audit tests`](tests/test_db_schema_audit_fixes.py) | Durability depends on PostgreSQL; DB-less mode is single-process only |
 | Bounded context projection | Implemented | [`request_gate.py`](machina/core/request_gate.py), [`projection.py`](machina/core/projection.py), [`test_request_projection_threading.py`](tests/test_request_projection_threading.py) | The gate can refuse a request that cannot fit protected material |
 | Memory, retrieval, forgetting | Implemented, evidence-dependent | [`memory/`](machina/memory), [`test_post_turn_memory.py`](tests/test_post_turn_memory.py), [`test_memory_forgetting.py`](tests/test_memory_forgetting.py) | Extraction can be wrong; approval is opt-in |
 | RSI / growth | Implemented, bounded | [`memory/rsi.py`](machina/memory/rsi.py), [`growth_schema.sql`](machina/db/growth_schema.sql), [`test_experience_brief.py`](tests/test_experience_brief.py) | Strategy/skill weighting only; no model or permission rewrite |
@@ -380,8 +336,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 | Workbench editor and Problems | Implemented | [`ui/src/features/workspace.ts`](ui/src/features/workspace.ts), [`editor-problems.test.ts`](ui/test/editor-problems.test.ts) | TUI workspace; not a general IDE extension host |
 | Change review and diff | Implemented | [`workspace/reviews.py`](machina/workspace/reviews.py), [`snapshots.py`](machina/workspace/snapshots.py), [`test_review_model.py`](tests/test_review_model.py) | Per-prompt snapshots; review does not auto-apply |
 | OpenSpec plan graph | Implemented | [`plan/`](machina/plan), [`tools/plan.py`](machina/tools/plan.py), [`tools/openspec.py`](machina/tools/openspec.py), [`test_plan.py`](tests/test_plan.py) | Reviewed writes, Work tasks, worker links, archive; issue publication is separate |
-| Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md), [`docs/REMOTE_MOBILE.md`](docs/REMOTE_MOBILE.md), [`test_remote_mobile.py`](tests/test_remote_mobile.py) | No hosted service or SLA; TLS edge is yours |
-| Native notch | Implemented for macOS | [`notch/`](notch/README.md), [`test_notch_gateway_transport.py`](tests/test_notch_gateway_transport.py) | Developer ID signing and notarization remain open |
+| Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md), [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | No hosted service or SLA; TLS edge is yours |
 | CodeRabbit | Research only | [`RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) | Not installed, not hosted, not a shipped integration |
 
 ## Measured results
@@ -400,22 +355,18 @@ Machina is an authorization and state-management system, not a host sandbox by d
 | Approval | Digest-bound, one-shot, revalidated before execution; a changed file revision needs fresh review. |
 | Local authority | HTTP `/rpc` refuses host credentials and interop execution; keep PostgreSQL and Docker sockets off untrusted networks. |
 | Plugins and connectors | Plugins run in-process with host privileges; connector actions follow the permission policy and reviewed scopes. |
-| Remote devices | Device tokens are narrow, revocable, capped at `ask`, and rejected on operator routes. TLS is your edge. |
-| Resident activity | Bounded and opt-in; a model-driven cycle, not sentient behavior or a 24-hour claim. |
 | Failure semantics | Cancellation cannot reverse an external side effect; a crash cannot prove whether an effect completed. |
 | Review | A finding is a review result, not an applied patch or a guarantee that the code is correct. |
 
-Machina is self-hosted. Redaction can miss transformed secrets. Read [SECURITY.md](SECURITY.md), [remote mobile limits](docs/REMOTE_MOBILE.md#limitations-and-deferred-work), and [resident limits](docs/RESIDENT.md#next) before exposing an interface or enabling autonomous work.
+Machina is self-hosted. Redaction can miss transformed secrets. Read [SECURITY.md](SECURITY.md) before exposing an interface.
 
 ## Go deeper
 
 - [Technical README](docs/TECHNICAL.md) — data model, lifecycle, authority, APIs, workbench, review, testing, and known limits
 - [Product context](PRODUCT.md) and [design principles](DESIGN.md)
 - [Security model](SECURITY.md) and [operations](OPERATIONS.md)
-- [Maki acceptance checks](docs/MAKI_AND_HARNESS_DONE.md) and [motion spec](docs/MAKI_MOTION_SPEC.md)
 - [Turn ownership ADR](docs/adr/0001-harness-as-state-machine.md), [one core ADR](docs/adr/0002-single-core-many-surfaces.md), [approval ADR](docs/adr/0003-digest-bound-approvals.md)
 - [Deep audit index](docs/audit/2026-11-29/README.md) — historical findings with scoped fix waves
-- Social cuts: [60-second](docs/assets/readme/machina-trailer.mp4) · [vertical](docs/assets/readme/machina-vertical.mp4) — earlier HyperFrames promo
 
 ## License
 

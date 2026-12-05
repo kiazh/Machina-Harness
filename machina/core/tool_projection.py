@@ -41,20 +41,6 @@ CORE_TOOL_NAMES = frozenset(
         "ask_user",
         "peer_message",
         "tool_load",
-        # Maki's control surface. These fail closed outside the resident
-        # session, but keeping the schemas warm lets the resident act without
-        # an extra tool_load round-trip.
-        "resident_remember",
-        "resident_voice_update",
-        "resident_workers",
-        "resident_pending_approvals",
-        "resident_proxy_resolve",
-        "resident_batch_create",
-        "resident_batch_claim",
-        "resident_batch_finish",
-        "resident_batch_status",
-        # One routed computer-use surface. The old opencli/desktop tools stay
-        # callable as internal backends but are hidden from the model.
         "computer",
     }
 )

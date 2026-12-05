@@ -250,8 +250,6 @@ def test_p1_05_timeout_entries_cover_internal_tool_budgets() -> None:
     assert timeouts["harness_delegate"] == 901.0
     assert timeouts["harness_job"] == 301.0
     assert timeouts["harness_features"] == 41.0
-    assert timeouts["resident_desktop_press"] == 42.0
-    assert timeouts["resident_desktop_run"] == 42.0
     assert batch_module._PREFLIGHT_TIMEOUT_SECONDS == 45.0
 
 

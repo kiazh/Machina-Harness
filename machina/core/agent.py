@@ -11,7 +11,6 @@ from typing import Any
 from rich.console import Console
 
 from machina.core.agent_prompts import (
-    RESIDENT_WORKER_SYSTEM_PROMPT,
     SUBAGENT_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
 )
@@ -125,11 +124,11 @@ MAX_PENDING_LEARNING_REVIEWS = 16
 # Each hook below imports them in a guarded try/except so any import failure skips silently and turns proceed.
 
 
-def _system_prompt_for(system_prompt: str | None, *, delegated: bool, resident_worker: bool) -> str:
+def _system_prompt_for(system_prompt: str | None, *, delegated: bool) -> str:
     """Choose the delegated or top-level system prompt for this agent."""
     if not delegated:
         return system_prompt or SYSTEM_PROMPT
-    base = RESIDENT_WORKER_SYSTEM_PROMPT if resident_worker else SUBAGENT_SYSTEM_PROMPT
+    base = SUBAGENT_SYSTEM_PROMPT
     return f"{base}\n\n{system_prompt}" if system_prompt else base
 
 
@@ -152,7 +151,6 @@ class BaseReActAgent:
         allowed_tools: list[str] | None = None,
         soul_spec: dict | None = None,
         delegated: bool = False,
-        resident_worker: bool = False,
         dynamic_tools: bool = False,
     ) -> None:
         self.provider = provider or get_provider()
@@ -165,9 +163,7 @@ class BaseReActAgent:
         self.turn_phases = TurnPhases(self)
         self.delegated = delegated
         self.dynamic_tools = dynamic_tools
-        self.system_prompt = _system_prompt_for(
-            system_prompt, delegated=delegated, resident_worker=resident_worker
-        )
+        self.system_prompt = _system_prompt_for(system_prompt, delegated=delegated)
         from machina.soulspec.schema import SoulSpec
 
         self.soul_spec = (

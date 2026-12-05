@@ -59,9 +59,6 @@ async def test_audit_drift_columns_and_indexes(disposable_postgres):
     session_indexes = await _indexes(db, "sessions")
     assert "idx_sessions_title_fts" in session_indexes
 
-    resident_indexes = await _indexes(db, "resident_events")
-    assert "idx_resident_events_recent" in resident_indexes
-
     cache_indexes = await _indexes(db, "semantic_cache_entries")
     assert "idx_semantic_cache_workspace_created" in cache_indexes
 
@@ -87,7 +84,6 @@ async def test_initialize_runtime_schema_second_boot_is_noop(disposable_postgres
     assert {"authority_fingerprint", "input_revision", "mode"}.issubset(cache)
     assert "idx_semantic_cache_workspace_created" in await _indexes(db, "semantic_cache_entries")
     assert "idx_sessions_title_fts" in await _indexes(db, "sessions")
-    assert "idx_resident_events_recent" in await _indexes(db, "resident_events")
 
 
 async def test_runtime_schema_upgrades_old_db_without_drift_columns(disposable_postgres):
@@ -104,7 +100,6 @@ async def test_runtime_schema_upgrades_old_db_without_drift_columns(disposable_p
         "ALTER TABLE optimization_shadow_events DROP COLUMN IF EXISTS estimated_savings_usd"
     )
     await db.execute("DROP INDEX IF EXISTS idx_sessions_title_fts")
-    await db.execute("DROP INDEX IF EXISTS idx_resident_events_recent")
     await db.execute("DROP INDEX IF EXISTS idx_semantic_cache_workspace_created")
 
     # Force runtime migration to run by clearing the version marker.
@@ -116,5 +111,4 @@ async def test_runtime_schema_upgrades_old_db_without_drift_columns(disposable_p
     shadow = await _columns(db, "optimization_shadow_events")
     assert "estimated_savings_usd" in shadow
     assert "idx_sessions_title_fts" in await _indexes(db, "sessions")
-    assert "idx_resident_events_recent" in await _indexes(db, "resident_events")
     assert "idx_semantic_cache_workspace_created" in await _indexes(db, "semantic_cache_entries")

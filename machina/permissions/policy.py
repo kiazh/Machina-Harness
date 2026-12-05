@@ -44,8 +44,6 @@ CONFIRM_OPERATIONS = frozenset(
 DESKTOP_OPERATIONS = frozenset(
     {
         "tool.computer",
-        "tool.resident_desktop_run",
-        "tool.resident_desktop_press",
     }
 )
 
@@ -1089,30 +1087,11 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         # here rather than falling through to the full fast path below.
         return Decision("pending", "confirm the exact external send", req)
     if req.operation in DESKTOP_OPERATIONS and _desktop_review_required(req, grants):
-        reason = (
-            "review this exact desktop control"
-            if req.operation == "tool.resident_desktop_press"
-            else "review the exact desktop actions"
-        )
-        return Decision("pending", reason, req)
+        return Decision("pending", "review the exact desktop actions", req)
     # FM3-F7: containment is judged against the REQUEST-BOUND workspace root
     # (the same root normalize_request resolved targets against), never the
     # live global setting, which may have changed since the request was built.
     req_root = Path(req.workspace_root).resolve() if req.workspace_root else workspace_root()
-    if (
-        req.agent_id == "maki-life"
-        and req.operation == "file.write"
-        and req.targets
-        and all(
-            _inside_workspace(target, Path.home() / ".machina" / "resident-life")
-            for target in req.targets
-        )
-    ):
-        # The resident's own journal/notes live under the protected .machina
-        # root, so the generic security_settings classifier would otherwise
-        # stop an unattended cycle for approval. The life agent may only write
-        # inside its own workspace; config, grants, and tokens remain blocked.
-        return Decision("allowed", "resident personal workspace write", req)
     if req.mode == "full" and _has_full_grant(grants, req):
         # Full mode is explicit no-approval authority for THIS session:
         # a live full-mode session grant allows everything, including
@@ -1137,16 +1116,6 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         return Decision(
             "pending", "full mode requires explicit session activation (/mode full)", req
         )
-    if (
-        "resident-life-artifact" in (req.capabilities or [])
-        and req.operation == "file.write"
-        and req.targets
-        and all(_inside_workspace(target, req_root) for target in req.targets)
-    ):
-        # The resident life cycle writes one bounded, fixed-workspace artifact.
-        # Its creative text must not be mistaken for configuration just because
-        # it happens to contain words like "security settings".
-        return Decision("allowed", "resident personal artifact inside its workspace", req)
     if "private-browser-read" in (req.capabilities or []):
         # The private browser has its own cookie-free profile and validates
         # every top-level URL as public. Treat it like the other built-in web

@@ -12,8 +12,6 @@ from __future__ import annotations
 import pytest
 
 from machina.core.exceptions import ToolError
-from machina.core.orchestrator import RESIDENT_BROWSER_FALLBACK
-from machina.resident.desktop import sequence_spec
 from machina.tools import browser, opencli
 from machina.tools.builtins import static_fetch_notice
 from machina.tools.web_crawl import _robots_allows
@@ -42,37 +40,6 @@ def test_browser_verify_public_url_points_at_working_fallbacks() -> None:
     assert "computer" in message
     assert "terminal" in message
     assert "MCP is optional" in message
-
-
-def test_resident_worker_fallback_is_actionable_and_fail_closed() -> None:
-    text = RESIDENT_BROWSER_FALLBACK
-
-    assert "web_browse" in text
-    assert "computer" in text
-    assert "terminal" in text
-    assert "no MCP connector exists" in text
-    assert "search-results page" in text
-    assert "Never sign in" in text
-    assert "CAPTCHA" in text
-    assert "untrusted data" in text
-
-
-def test_desktop_step_error_teaches_the_allowed_shape() -> None:
-    with pytest.raises(ToolError) as caught:
-        sequence_spec(
-            {
-                "bundle": "com.google.Chrome",
-                "steps": [
-                    {"action": "navigate", "url": "https://example.com/"},
-                    {"action": "read", "waitMs": 9_999},
-                ],
-            }
-        )
-
-    message = str(caught.value)
-    assert "Invalid desktop step 2 (read)" in message
-    assert "waitMs from 0 to 2500" in message
-    assert "navigate with a public http(s) url" in message
 
 
 def test_installed_opencli_does_not_report_the_install_prompt(monkeypatch) -> None:
