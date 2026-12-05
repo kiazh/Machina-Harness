@@ -123,7 +123,6 @@ async def test_followup_remains_recoverable_until_a_new_turn_records_it(
         "machina.gateway.server",
         "machina.core.session",
         "machina.core.context",
-        "machina.resident.store",
     ):
         monkeypatch.setattr(f"{module}.db", database)
     session = await database.fetchval(

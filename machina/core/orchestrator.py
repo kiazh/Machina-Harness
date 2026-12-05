@@ -1246,7 +1246,8 @@ class Orchestrator:
         await db.execute(
             """
             UPDATE agent_messages AS message
-            SET status = $2, response = $3, tokens_used = $4,             WHERE message.id = $1
+            SET status = $2, response = $3, tokens_used = $4, completed_at = now()
+            WHERE message.id = $1
             """,
             message_id,
             status,
