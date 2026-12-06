@@ -45,8 +45,9 @@ dropped them from 49 of 80 otherwise, and reduced the six-fact digest from
 223.9 to 193.9 tokens (−13.4%) with identical retrieval. Judge accuracy was
 0.7625 vs 0.775, with temporal accuracy unchanged at 0.917. The overall
 paired difference was −1.25 percentage points (95% CI −6.25 to +3.75),
-so this run cannot rule out a five-point loss. Set the option to false to
-always render dates.
+so this run cannot rule out a five-point loss. The [production RRF replay](audit/2026-12-06/rrf-date-policy.md)
+confirmed the token saving and also crossed the quality margin. Dates stay on
+by default. Set the option to true to use adaptive labels.
 
 ## Configuration
 
@@ -56,7 +57,7 @@ always render dates.
 | `memory_digest_max_chars` | `1200` | Hard text bound for the rendered digest |
 | `memory_digest_max_facts` | `6` | Maximum selected memories |
 | `memory_digest_candidates` | `16` | Candidate over-fetch before selection |
-| `memory_digest_adaptive_dates` | `true` | Render recorded dates only when the question has a temporal cue |
+| `memory_digest_adaptive_dates` | `false` | Render recorded dates only when the question has a temporal cue |
 
 All values are validated. `MACHINA_MEMORY_DIGEST_ENABLED`,
 `MACHINA_MEMORY_DIGEST_MAX_CHARS`, and the other normal config env overrides

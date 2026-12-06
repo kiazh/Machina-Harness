@@ -131,9 +131,9 @@ Adaptive minus always is −1.25 pp on judge (95% CI −6.25 to +3.75)
 and −0.010 F1 (−0.042 to +0.025). McNemar tests for a difference and
 does not establish non-inferiority. The interval crosses the −5 pp quality
 margin, and two held-out conversations leave conversation-level uncertainty.
-The configurable default retains dates on temporal cues and saves 13.4% of
-evidence tokens. Set `memory_digest_adaptive_dates = false` to restore
-always-on dates.
+The [production RRF replay](rrf-date-policy.md) confirmed 30 fewer evidence
+tokens per answer and also crossed the quality margin. The six-fact default
+retains dates. Set `memory_digest_adaptive_dates = true` to enable adaptive labels.
 
 ### 1.4 What is not measured
 
@@ -456,7 +456,7 @@ audits.
 
 Levers, in order of measured value:
 
-1. **Adaptive date labels (measured and shipped).** −13.4% tokens, identical
+1. **Adaptive date labels (measured opt-in).** −13.4% tokens, identical
    retrieval, and dates kept on all temporal questions. Both arms scored
    22/24 on temporal judge accuracy. The overall quality interval and token
    reduction have yet to clear the full phase gate below.
