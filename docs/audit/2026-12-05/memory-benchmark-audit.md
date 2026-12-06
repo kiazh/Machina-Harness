@@ -164,10 +164,10 @@ The 0.28 redundancy penalty suppressed near-duplicate facts, which are often
 the separate list items a multi-hop question needs (category 3 F1 was 0.161).
 
 `--digest-selection mmr|topk` and `--digest-diversity` expose the choice.
-The default remains the pre-registered MMR 0.28/6 from the conversation-0
-pilot. A retrieval-only sweep on the held-out index (80 questions, weighted
-fusion, no answer inference, no model calls) is a **sensitivity check**, not
-the selection run:
+The default remains MMR 0.28/6, carried over from the conversation-0 pilot.
+A retrieval-only sweep on the held-out index (80 questions, weighted fusion,
+no answer inference, no model calls) is a **sensitivity check**, not the
+selection run:
 
 | Selection | Diversity | Max facts | Turn recall | Turn hit | Session recall | Candidate turn | Tokens |
 |---|---|---:|---:|---:|---:|---:|---:|
