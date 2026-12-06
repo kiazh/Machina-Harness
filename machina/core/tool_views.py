@@ -326,6 +326,21 @@ async def bounded_tool_view(
         )
 
 
+async def retain_recoverable_tool_output(
+    agent: Any, item: dict[str, Any], session_id: uuid.UUID
+) -> str:
+    """Only offer an artifact handle when this turn and agent can recover it."""
+    from machina.core.agent_support import tool_outcome
+
+    allowed = agent.allowed_tools
+    can_recover = item.get("_can_recover_output", True) and (
+        allowed is None or "artifact_read" in allowed
+    )
+    return await ensure_item_artifact_view(
+        item, session_id, agent.agent_id, status=tool_outcome(item), can_recover_output=can_recover
+    )
+
+
 async def ensure_item_artifact_view(
     item: dict[str, Any],
     session_id: uuid.UUID,

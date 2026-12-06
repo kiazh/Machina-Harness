@@ -316,8 +316,7 @@ class ProposalStore:
                         reverted = snapshot.revert()
                         ok = False
                         error = (
-                            "harness self-check failed; reverted "
-                            f"{len(reverted)} file(s): {detail}"
+                            f"harness self-check failed; reverted {len(reverted)} file(s): {detail}"
                         )
                 # Record a revision so the Versions panel can roll back. For
                 # weight-free kinds this snapshots current notes/policy as the

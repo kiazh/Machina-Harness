@@ -520,28 +520,18 @@ class BaseReActAgent:
         _growth_episode.set(None)
         try:
             from machina.memory.growth import growth_store
-            from machina.memory.rsi import summarize_outcome
+            from machina.memory.rsi import enabled, summarize_outcome
 
+            outcome = None
+            if response is not None:
+                offered = bool((_rsi_choice.get() or {}).get("computer_offered"))
+                outcome = summarize_outcome(response, computer_offered=offered)
             await asyncio.wait_for(
                 growth_store.complete(
-                    self.agent_id,
-                    episode_id,
-                    outcome=(
-                        summarize_outcome(
-                            response,
-                            computer_offered=bool(
-                                (_rsi_choice.get() or {}).get("computer_offered")
-                            ),
-                        )
-                        if response is not None
-                        else None
-                    ),
-                    skills=_rsi_skills.get(),
+                    self.agent_id, episode_id, outcome=outcome, skills=_rsi_skills.get()
                 ),
                 2,
             )
-            from machina.memory.rsi import enabled
-
             if session_id is not None and enabled():
                 _notify_growth(session_id, "rsi_updated", "recorded execution evidence")
         except Exception as exc:

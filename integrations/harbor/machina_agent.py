@@ -64,7 +64,9 @@ class Machina(BaseInstalledAgent):
     def _opencode_auth_path() -> Path | None:
         """Local opencode-go OAuth token file to carry into the container."""
         explicit = os.environ.get("MACHINA_OPENCODE_GO_AUTH_FILE")
-        candidate = Path(explicit) if explicit else Path.home() / ".machina" / "auth" / "opencode-go.json"
+        candidate = (
+            Path(explicit) if explicit else Path.home() / ".machina" / "auth" / "opencode-go.json"
+        )
         return candidate if candidate.is_file() else None
 
     async def install(self, environment: BaseEnvironment) -> None:
@@ -91,7 +93,7 @@ class Machina(BaseInstalledAgent):
                 "  install -d /usr/share/postgresql-common/pgdg; "
                 "  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc "
                 "    -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc; "
-                '  . /etc/os-release 2>/dev/null; '
+                "  . /etc/os-release 2>/dev/null; "
                 '  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] '
                 'https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" '
                 "    > /etc/apt/sources.list.d/pgdg.list; "

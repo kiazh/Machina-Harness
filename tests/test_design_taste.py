@@ -134,7 +134,9 @@ def test_explicit_design_queries_route_to_the_skill() -> None:
     # On a query that also names the web domain, a domain-named skill may rank
     # first on exact-name — that is correct — but design-taste must still be
     # auto-disclosed (in the delivered set the agent sees), not dropped.
-    disclosed = [s.name for s in automatic_skills(skill_registry, "reverse engineer this website design")]
+    disclosed = [
+        s.name for s in automatic_skills(skill_registry, "reverse engineer this website design")
+    ]
     assert "design-taste" in disclosed, disclosed
     result = search_skills(skill_registry, "get me the design taste of linear", limit=5)
     assert "design-taste" in {c.skill_id for c in result.candidates}

@@ -135,7 +135,9 @@ async def test_ledger_records_each_member_as_a_delegation() -> None:
 async def test_internal_only_goal_yields_no_external_team() -> None:
     # With no harnesses available, every intent stays internal: no shell-outs,
     # returned as internal_intents for the Machina agent to do itself.
-    empty = {k: {"installed": False, "run_supported": False} for k in ("opencode", "codex", "hermes")}
+    empty = {
+        k: {"installed": False, "run_supported": False} for k in ("opencode", "codex", "hermes")
+    }
     with patch.object(mh, "_platform_availability", return_value=empty):
         mh.clear_availability_cache()
         run = await run_team("say hello to the user")

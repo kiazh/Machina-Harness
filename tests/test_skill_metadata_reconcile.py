@@ -151,7 +151,9 @@ async def test_disclosure_is_sectioned_not_whole_body_after_enrichment(tmp_path:
         secs = "".join(
             f"  - id: phase{i}\n    heading: Phase {i}\n    stage: implement\n" for i in range(1, 9)
         )
-        return "schema_version: 2\nskill_id: landing\ntask_families: [web-build]\nsections:\n" + secs
+        return (
+            "schema_version: 2\nskill_id: landing\ntask_families: [web-build]\nsections:\n" + secs
+        )
 
     await enrich.reconcile_unmetadata_skills(agent_seam=seam, registry=registry)
     registry.load_all(refresh=True)

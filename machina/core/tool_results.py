@@ -6,7 +6,6 @@ import logging
 import uuid
 from typing import Any
 
-from machina.core.agent_support import tool_outcome as _tool_outcome
 from machina.core.models import LLMResponse
 from machina.core.prompt import append_tool_messages
 from machina.core.tool_entries import build_tool_entry
@@ -14,7 +13,7 @@ from machina.core.tool_result_records import await_bounded as _await_bounded
 from machina.core.tool_result_records import build_payload as _build_payload
 from machina.core.tool_result_records import redact_result as _redact_result
 from machina.core.tool_result_records import write_chunk as _write_chunk
-from machina.core.tool_views import ensure_item_artifact_view
+from machina.core.tool_views import retain_recoverable_tool_output
 from machina.observability.diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
@@ -58,17 +57,7 @@ class ToolResultRecorder:
 
     async def ensure_artifact_view(self, item: dict[str, Any], session_id: uuid.UUID) -> str:
         """Retain the original once; cache view + handle before recording (MCH-010)."""
-        allowed = self.agent.allowed_tools
-        return await ensure_item_artifact_view(
-            item,
-            session_id,
-            self.agent.agent_id,
-            status=_tool_outcome(item),
-            can_recover_output=(
-                item.get("_can_recover_output", True)
-                and (allowed is None or "artifact_read" in allowed)
-            ),
-        )
+        return await retain_recoverable_tool_output(self.agent, item, session_id)
 
     async def record_action_joined(self, item, session_id, pending_chunks, tool_calls_made) -> None:
         result_str = item["result"]

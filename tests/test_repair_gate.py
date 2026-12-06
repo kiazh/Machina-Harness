@@ -28,7 +28,10 @@ def _git_workspace(tmp_path):
 def test_implement_is_a_build_verb_not_repair_intent() -> None:
     assert is_repair_task("Implement a small portfolio website") is False
     assert is_repair_task("Resolve issue 42") is False
-    assert is_repair_task("Implement the sampler and print whether the test was passed or failed.") is False
+    assert (
+        is_repair_task("Implement the sampler and print whether the test was passed or failed.")
+        is False
+    )
     assert is_repair_task("Fix the failing test and repair the regression") is True
     assert is_repair_task("The unit tests are failing with an ImportError") is True
     assert is_repair_task("The Linux build still fails after the dependency update") is True

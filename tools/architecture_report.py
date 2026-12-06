@@ -77,7 +77,7 @@ def _python_metrics(path: Path) -> tuple[int, dict[str, int], int]:
 
 _TS_METHOD = re.compile(
     r"^\t(?:private |public |protected |static |async |readonly |get |set )*"
-    r"([A-Za-z_$][\w$]*)\s*\("
+    r"([A-Za-z_$][\w$]*)\??\s*\("
 )
 
 

@@ -262,9 +262,7 @@ def infer_task_families(query: str, recent_texts: Iterable[str] = ()) -> frozens
         if extra:
             text += " " + str(extra)
     tokens = set(normalize_tokens(text))
-    return frozenset(
-        family for family, members in _FAMILY_MEMBERS.items() if tokens & members
-    )
+    return frozenset(family for family, members in _FAMILY_MEMBERS.items() if tokens & members)
 
 
 def project_declared_family(value: str) -> str | None:
@@ -274,9 +272,7 @@ def project_declared_family(value: str) -> str | None:
     ``security-review`` be matched against an inferred family with the same
     deterministic projection the skill ranker uses.
     """
-    canonical = _DECLARED_FAMILY_ALIASES.get(
-        value.strip().casefold(), value.strip().casefold()
-    )
+    canonical = _DECLARED_FAMILY_ALIASES.get(value.strip().casefold(), value.strip().casefold())
     return canonical if canonical in _FAMILY_STAGES else None
 
 

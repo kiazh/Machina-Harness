@@ -9,9 +9,7 @@ from machina.memory.rsi import aggregate, strategy_context, strategy_contrast
 
 
 def test_strategy_contrast_surfaces_observed_winner() -> None:
-    contrast = strategy_contrast(
-        {"strategies": {"direct": 0.84, "plan": 1.02, "verify": 0.95}}
-    )
+    contrast = strategy_contrast({"strategies": {"direct": 0.84, "plan": 1.02, "verify": 0.95}})
     assert contrast is not None
     assert contrast["best"] == "plan"
     assert contrast["worst"] == "direct"

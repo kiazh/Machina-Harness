@@ -17,9 +17,7 @@ def _best_specialist(query: str) -> str:
     terms = query.casefold().split()
     best, best_score = None, 0
     for agent in BUILTIN_AGENTS.values():
-        declared = {
-            c for raw in agent.task_families if (c := project_declared_family(raw))
-        }
+        declared = {c for raw in agent.task_families if (c := project_declared_family(raw))}
         keyword = sum(1 for t in terms if t in f"{agent.name} {agent.description}".casefold())
         score = len(declared & inferred) * 10 + keyword
         if score > best_score:

@@ -91,8 +91,21 @@ def _check_fizzbuzz(root: Path) -> bool:
         return False
     lines = [line.strip().lower() for line in out.splitlines() if line.strip()]
     expected = [
-        "1", "2", "fizz", "4", "buzz", "fizz", "7", "8",
-        "fizz", "buzz", "11", "fizz", "13", "14", "fizzbuzz",
+        "1",
+        "2",
+        "fizz",
+        "4",
+        "buzz",
+        "fizz",
+        "7",
+        "8",
+        "fizz",
+        "buzz",
+        "11",
+        "fizz",
+        "13",
+        "14",
+        "fizzbuzz",
     ]
     return lines[:15] == expected
 
@@ -324,7 +337,9 @@ def _print_table(scores: list[HarnessScore]) -> None:
     print("\n" + header)
     print("-" * len(header))
     for score in sorted(scores, key=lambda s: (-s.passed, s.mean_seconds)):
-        print(f"{score.harness:<{width}}  {score.passed}/{score.total}        {score.mean_seconds:>5.1f}")
+        print(
+            f"{score.harness:<{width}}  {score.passed}/{score.total}        {score.mean_seconds:>5.1f}"
+        )
     print("\nper-task:")
     for score in scores:
         for r in score.results:

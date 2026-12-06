@@ -85,8 +85,12 @@ class TeamPlan:
         return {
             "goal": self.goal,
             "members": [
-                {"intent": m.intent, "platform": m.platform, "mode": m.mode,
-                 "confidence": round(m.confidence, 3)}
+                {
+                    "intent": m.intent,
+                    "platform": m.platform,
+                    "mode": m.mode,
+                    "confidence": round(m.confidence, 3),
+                }
                 for m in self.members
             ],
         }
@@ -114,15 +118,11 @@ def plan_team(goal: str, *, max_members: int = DEFAULT_MAX_MEMBERS) -> TeamPlan:
             )
         )
     if not members:
-        members.append(
-            TeamMember(intent=goal, platform="machina", mode="internal", confidence=0.0)
-        )
+        members.append(TeamMember(intent=goal, platform="machina", mode="internal", confidence=0.0))
     return TeamPlan(goal=goal, members=tuple(members))
 
 
-async def _run_member(
-    member: TeamMember, *, timeout: float, cwd: Any | None
-) -> MemberResult:
+async def _run_member(member: TeamMember, *, timeout: float, cwd: Any | None) -> MemberResult:
     """Run one external member through the bounded interop runner, off-loop."""
     from machina import interop
 

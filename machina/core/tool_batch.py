@@ -187,6 +187,31 @@ class ToolBatchHost(Protocol):
     ) -> None: ...
 
 
+def _report_invalid_tool_args(
+    tool_name: str, raw_args: Any, error: Exception, session_id: uuid.UUID
+) -> None:
+    # L-03: raw tool arguments can carry credentials; log a
+    # bounded, secret-redacted preview instead of the payload.
+    try:
+        from machina.memory.redaction import redact_secrets
+
+        raw_preview = redact_secrets(str(raw_args)[:500]).text
+    except Exception:
+        raw_preview = "<unavailable>"
+    logger.error(
+        "Failed to parse tool arguments for '%s': %s (raw preview: %s)",
+        tool_name,
+        error,
+        raw_preview,
+    )
+    audit_log(
+        "tool_call_invalid_args",
+        session_id=str(session_id),
+        tool_name=tool_name,
+        error=str(error),
+    )
+
+
 class ToolBatchExecutor:
     """Execute one assistant tool batch for a bound host."""
 
@@ -349,26 +374,7 @@ class ToolBatchExecutor:
                 if not isinstance(tool_args, dict):
                     raise ValueError("tool arguments must be an object")
             except (TypeError, ValueError) as e:
-                # L-03: raw tool arguments can carry credentials; log a
-                # bounded, secret-redacted preview instead of the payload.
-                try:
-                    from machina.memory.redaction import redact_secrets
-
-                    raw_preview = redact_secrets(str(raw_args)[:500]).text
-                except Exception:
-                    raw_preview = "<unavailable>"
-                logger.error(
-                    "Failed to parse tool arguments for '%s': %s (raw preview: %s)",
-                    tool_name,
-                    e,
-                    raw_preview,
-                )
-                audit_log(
-                    "tool_call_invalid_args",
-                    session_id=str(session_id),
-                    tool_name=tool_name,
-                    error=str(e),
-                )
+                _report_invalid_tool_args(tool_name, raw_args, e, session_id)
                 planned.append(
                     {
                         "tc": tc,
