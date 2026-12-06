@@ -12,12 +12,20 @@ benchmark exists to rank product changes.
 
 ## Summary
 
-The held-out **0.575 judge accuracy is a lower bound**. The index used for that
-run lost four of 51 sessions to a silent extraction failure, including the only
-evidence session for one temporal question. The harness also sampled 59 of 80
-questions from one conversation, compared 161-token memory digests against
-518-token lexical context, and dropped unparseable judge labels from the
-denominator.
+The earlier held-out **0.575 judge accuracy was a lower bound**. The index used
+for that run lost four of 51 sessions to a silent extraction failure, including
+the only evidence session for one temporal question. The harness also sampled
+59 of 80 questions from one conversation, compared 161-token memory digests
+against 518-token lexical context, and dropped unparseable judge labels from
+the denominator.
+
+After the fixes, a fresh session-ingestion index scored **0.775 judge accuracy
+(95% CI 0.688–0.863)** against a lexical baseline calibrated to the same
+evidence budget (**0.400, 95% CI 0.300–0.512**) on 80 held-out questions. Mean
+evidence was **223.9** vs **225.6** tokens. Mean F1 was **0.484** vs **0.262**
+(paired difference +0.221, 95% CI +0.135 to +0.308; McNemar +33/−3,
+p < 0.001). The run had zero empty sessions, full judge coverage, and zero
+judge parse failures.
 
 The fixes below make the harness fail loudly, sample fairly, measure at the
 right granularity, and report uncertainty. They do not make Memori and Machina
@@ -31,14 +39,14 @@ separate table.
 |---|---|---|---|
 | 1 | Sampling is not stratified by conversation | High | Fixed |
 | 2 | `--reuse-index` has no fingerprint check or run manifest | High | Fixed |
-| 3 | Lexical baseline is not token-matched | High | Fixed |
+| 3 | Lexical baseline is not token-matched | High | Fixed (verified: 225.6 vs 223.9 tokens) |
 | 4 | Judge parse failures are dropped from the denominator | High | Fixed |
 | 5 | Retrieval is scored at session granularity only; no candidate recall | High | Fixed |
 | 6 | Replay timestamps are wall-clock, and the digest omits dates | High | Fixed |
 | 7 | MMR diversity can starve list answers | Medium | Fixed (seam + retrieval-only review) |
 | 8 | No confidence intervals or paired significance tests | High | Fixed |
-| 9 | The answer model judges itself | Medium | Fixed (separate judge provider) |
-| 10 | The benchmark bypasses production ingestion; dedup scans 1000 rows | Medium | Fixed |
+| 9 | The answer model judges itself | Medium | Fixed (verified with Copilot judge) |
+| 10 | The benchmark bypasses production ingestion; dedup scans 1000 rows | Medium | Fixed (verified: 0 empty sessions) |
 | 11 | Answer and digest truncation can silently lower F1 | Medium | Fixed |
 | 12 | `--sessions` silently drops gold evidence from the denominator | Medium | Fixed |
 
@@ -112,11 +120,12 @@ the memory digest averaged **161**. That confounds retrieval quality with
 context compression.
 
 `--baseline-max-tokens` now truncates whole turns to a token budget, and the
-result reports the achieved mean. Run a matched pair (the held-out retrieval
-sweep measured 208.4 digest tokens, so `--baseline-max-tokens 208` is the
-pre-registered budget) and an uncompressed pair for reference. Never compare
-the uncompressed baseline to the compressed digest as if only retrieval
-differed.
+result reports the achieved mean. Whole-turn truncation means the cap is an
+upper bound, not the achieved mean: a 208 cap produced 174.0 tokens, so it
+undershot the memory arm. The held-out memory digest measured 223.9 tokens; a
+254 cap produced 225.6 (0.8% above memory) and is the primary matched pair. The
+208 arm is retained as a lower-context sensitivity check. Never compare the
+uncompressed baseline to the compressed digest as if only retrieval differed.
 
 ### 4. Judge parse failures
 
@@ -229,19 +238,105 @@ counted those questions as retrieval misses. Questions whose evidence is not in
 the indexed session set are now excluded from retrieval metrics and reported as
 `skipped_questions`.
 
+## Held-out result (2026-12-05)
+
+Split: conversations 1–2, 80 questions from the conversation-stratified
+sampler; conversation 0 remained the tuning set. Dataset SHA-256
+`79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4`, index
+fingerprint
+`081676f695b22a285572330d76aff614250aef6cc7aa249db9c752b7331ee534`, git
+commit `9b10cb47`. Answers and extraction used ChatGPT `gpt-6.1-sol`; judging
+used Copilot
+`gpt-4.1` through the separate judge seam, so the answer model did not judge
+itself. Concurrency was 1. Per-question artifacts are checked in under
+`docs/audit/2026-12-05/artifacts/`: `heldout-final-1.json` (memory + 208-token
+sensitivity baseline) and `heldout-final-1-baseline-254.json` (matched
+baseline). `heldout-final-1-primary-stats.txt` records the matched statistics;
+the primary JSON it came from is assembled from the two raw arms by selecting
+`answers.new.weighted` and `baseline.lexical-254`.
+
+### Retrieval
+
+The fresh index used `--ingestion session`, so these are the production chunk
+and consolidation paths, not a text-only replay.
+
+| Granularity | Recall | Hit | MRR |
+|---|---:|---:|---:|
+| Session | 0.749 | 0.850 | 0.686 |
+| Dialogue turn (mapped) | 0.445 | 0.5375 | 0.450 |
+| Candidate, pre-digest | session 0.876 | turn 0.5325 | — |
+
+| Category | n | Session recall | Turn recall | Turn hit | Evidence tokens |
+|---|---:|---:|---:|---:|---:|
+| 1 multi-hop | 24 | 0.590 | 0.442 | 0.708 | 221.1 |
+| 2 temporal | 24 | 0.917 | 0.521 | 0.542 | 228.5 |
+| 3 open-domain | 8 | 0.594 | 0.188 | 0.250 | 215.4 |
+| 4 single-hop | 24 | 0.792 | 0.458 | 0.458 | 225.0 |
+
+Turn metrics use the deterministic fact-to-turn overlap proxy. Mapping coverage
+was **0.973**; zero questions were skipped. Retrieval took **1.59 s** total
+(**17.8 ms** per question) and selected six facts, averaging **223.9 evidence
+tokens**.
+
+### Answers
+
+| Arm | n | F1 (95% CI) | Judge (95% CI) | Tokens |
+|---|---:|---|---|---:|
+| Memory, weighted, MMR 0.28/6 | 80 | **0.484** [0.403, 0.568] | **0.775** [0.688, 0.863] | 223.9 |
+| Lexical, 254 cap (matched) | 80 | 0.262 [0.185, 0.343] | 0.400 [0.300, 0.512] | 225.6 |
+| Lexical, 208 cap (sensitivity) | 80 | 0.240 [0.164, 0.318] | 0.362 [0.263, 0.475] | 174.0 |
+
+Memory vs the matched lexical arm: **ΔF1 +0.221** [95% CI +0.135, +0.308],
+paired bootstrap p < 0.001; judge **0.775 vs 0.400**, McNemar p < 0.001
+(**+33 / −3**). Exact match was 0.150 vs 0.125.
+
+| Category | n | Memory F1 | Memory judge | Lexical-254 F1 | Lexical-254 judge |
+|---|---:|---:|---:|---:|---:|
+| 1 multi-hop | 24 | 0.487 | 0.792 | 0.098 | 0.250 |
+| 2 temporal | 24 | 0.688 | 0.917 | 0.521 | 0.667 |
+| 3 open-domain | 8 | 0.251 | 0.750 | 0.197 | 0.375 |
+| 4 single-hop | 24 | 0.353 | 0.625 | 0.190 | 0.292 |
+
+Judge coverage was **1.0** in every arm, with **zero parse failures**. The
+memory run took **976.6 s** including index construction and the 208 baseline;
+memory answers took **423.9 s**, retrieval **1.6 s**, and the matched 254
+baseline took **429.6 s**. Model calls: memory 212 (80 answer, 52 extraction,
+80 judge); matched baseline 161 (81 answer including one retry, 80 judge).
+
+### Provenance and caveats
+
+- The index has **51 sessions, 357 facts, 0 empty sessions**. Extraction made
+  52 calls for 51 sessions: one transient failure was retried and recovered.
+- Speaker attribution is **1.000**; **38.7%** of extracted fact text contains
+  an explicit date, and every digest fact also carries its replayed session
+  date label.
+- The token match is aggregate, not per-question: 223.9 vs 225.6 (0.8%
+  difference). The 208 arm is deliberately under-budget and is not the primary
+  comparison.
+- This is one run on 80 questions. The intervals describe question-sampling
+  uncertainty, not run-to-run model variance. Category 3 has only 8 questions;
+  its interval is correspondingly wide.
+- Turn retrieval is a heuristic proxy, reported alongside session metrics
+  rather than replacing them.
+- Oracle evidence was not used. Every number here comes from retrieved
+  evidence.
+- The old **0.575 / 160.8-token** result came from a legacy index with four
+  empty sessions and the pre-fix digest. It is a historical lower bound, not a
+  result from the hardened pipeline.
+
 ## What the current numbers mean
 
 - The prior held-out Copilot weighted answer arm scored **0.575 judge
   accuracy**, **0.388 F1**, **160.8 evidence tokens**, with 4/51 empty sessions.
-  It used the pre-fix digest, so it is a lower bound and not a measurement of
-  the current digest.
+  It used the pre-fix digest, so it is a lower bound and is superseded by the
+  fresh-index run above.
 - Retrieval-only replay of the same flawed legacy index (80 questions,
-  weighted fusion, MMR 0.28/6) now measures session recall **0.706**, turn-proxy
+  weighted fusion, MMR 0.28/6) measures session recall **0.706**, turn-proxy
   recall **0.457**, turn hit **0.562**, candidate turn recall **0.515**, and
-  **208.4 evidence tokens**. It makes no model calls.
-- Lexical baseline: **518.3 evidence tokens** (unmatched). Its raw-turn
-  retrieval was recall 0.409 / hit 0.475 / MRR 0.354 at turn granularity; this
-  is not directly comparable to session-level memory metrics.
+  **208.4 evidence tokens**. It makes no model calls and is retained as a
+  historical comparison.
+- The uncompressed lexical baseline averaged **518.3 evidence tokens**; the
+  matched arms above replace that confounded comparison.
 - The conversation-0 pilot remains a tuning set. Do not report it as held-out.
 - Memori's 87.0% overall / 90.3% temporal numbers are a separate run with a
   different split, answer model, and judge. Keep them in a separate table.

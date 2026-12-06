@@ -1,0 +1,123 @@
+
+== /tmp/machina-memori.jKYjHm/heldout-final-1-primary.json ==
+arm                             n      F1            95% CI   judge            95% CI     tok
+new/weighted                   80   0.484 [0.403, 0.568]   0.775 [0.688, 0.863]   223.9
+  category  1   24   0.487 [0.362, 0.607]   0.792 [0.625, 0.958]
+  category  2   24   0.688 [0.528, 0.838]   0.917 [0.792, 1.000]
+  category  3    8   0.251 [0.107, 0.399]   0.750 [0.497, 1.000]
+  category  4   24   0.353 [0.213, 0.503]   0.625 [0.417, 0.793]
+lexical-254                    80   0.262 [0.185, 0.343]   0.400 [0.300, 0.512]   225.6
+  category  1   24   0.098 [0.038, 0.164]   0.250 [0.083, 0.417]
+  category  2   24   0.521 [0.336, 0.696]   0.667 [0.458, 0.833]
+  category  3    8   0.197 [0.052, 0.375]   0.375 [0.000, 0.750]
+  category  4   24   0.190 [0.079, 0.315]   0.292 [0.125, 0.500]
+
+new/weighted vs lexical-254 (n=80): dF1=+0.221 [+0.135, +0.308] p=0.000; judge 0.775 vs 0.400, McNemar p=0.000 (+33/-3)
+{
+  "/tmp/machina-memori.jKYjHm/heldout-final-1-primary.json": {
+    "lexical-254": {
+      "f1_ci_high": 0.34345425175033445,
+      "f1_ci_low": 0.18486040506850598,
+      "judge_accuracy": 0.4,
+      "judge_accuracy_parsed": 0.4,
+      "judge_ci_high": 0.5125,
+      "judge_ci_low": 0.3,
+      "judge_coverage": 1.0,
+      "judge_parse_failures": 0,
+      "mean_evidence_tokens": 225.5875,
+      "mean_f1": 0.26245817710574304,
+      "mean_retrieval_ms": 16.810260927013587,
+      "per_category": {
+        "1": {
+          "f1_ci_high": 0.16369345393591087,
+          "f1_ci_low": 0.03773202571693951,
+          "judge_accuracy": 0.25,
+          "judge_ci_high": 0.4166666666666667,
+          "judge_ci_low": 0.08333333333333333,
+          "mean_f1": 0.09818080227562986,
+          "questions": 24
+        },
+        "2": {
+          "f1_ci_high": 0.6962962962962963,
+          "f1_ci_low": 0.33608796296296306,
+          "judge_accuracy": 0.6666666666666666,
+          "judge_ci_high": 0.8333333333333334,
+          "judge_ci_low": 0.4583333333333333,
+          "mean_f1": 0.5212962962962963,
+          "questions": 24
+        },
+        "3": {
+          "f1_ci_high": 0.375,
+          "f1_ci_low": 0.051587301587301584,
+          "judge_accuracy": 0.375,
+          "judge_ci_high": 0.75,
+          "judge_ci_low": 0.0,
+          "mean_f1": 0.1974206349206349,
+          "questions": 8
+        },
+        "4": {
+          "f1_ci_high": 0.31500166670203433,
+          "f1_ci_low": 0.07874564093314093,
+          "judge_accuracy": 0.2916666666666667,
+          "judge_ci_high": 0.5,
+          "judge_ci_low": 0.125,
+          "mean_f1": 0.18957661347367227,
+          "questions": 24
+        }
+      },
+      "questions": 80
+    },
+    "new/weighted": {
+      "f1_ci_high": 0.5683632080077631,
+      "f1_ci_low": 0.40296868603562314,
+      "judge_accuracy": 0.775,
+      "judge_accuracy_parsed": 0.775,
+      "judge_ci_high": 0.8625,
+      "judge_ci_low": 0.6875,
+      "judge_coverage": 1.0,
+      "judge_parse_failures": 0,
+      "mean_evidence_tokens": 223.9,
+      "mean_f1": 0.483555288806303,
+      "mean_retrieval_ms": 36.30327915525413,
+      "per_category": {
+        "1": {
+          "f1_ci_high": 0.6066621984478221,
+          "f1_ci_low": 0.36235549527195077,
+          "judge_accuracy": 0.7916666666666666,
+          "judge_ci_high": 0.9583333333333334,
+          "judge_ci_low": 0.625,
+          "mean_f1": 0.4872068567935708,
+          "questions": 24
+        },
+        "2": {
+          "f1_ci_high": 0.8381051587301588,
+          "f1_ci_low": 0.5277777777777778,
+          "judge_accuracy": 0.9166666666666666,
+          "judge_ci_high": 1.0,
+          "judge_ci_low": 0.7916666666666666,
+          "mean_f1": 0.6884920634920636,
+          "questions": 24
+        },
+        "3": {
+          "f1_ci_high": 0.3991071428571429,
+          "f1_ci_low": 0.10714285714285715,
+          "judge_accuracy": 0.75,
+          "judge_ci_high": 1.0,
+          "judge_ci_low": 0.4968750000000117,
+          "mean_f1": 0.25089285714285714,
+          "questions": 8
+        },
+        "4": {
+          "f1_ci_high": 0.5026626845376845,
+          "f1_ci_low": 0.21263326950826955,
+          "judge_accuracy": 0.625,
+          "judge_ci_high": 0.792708333333337,
+          "judge_ci_low": 0.4166666666666667,
+          "mean_f1": 0.35252109002109,
+          "questions": 24
+        }
+      },
+      "questions": 80
+    }
+  }
+}
