@@ -128,6 +128,7 @@ def test_memory_index_state_round_trips_for_resume() -> None:
         date_facts=1,
         attributed_facts=2,
         examples=["Caroline attended the support group."],
+        empty_sessions=1,
         extraction_provider="copilot",
         extraction_model="gpt-4.1-2025-04-14",
     )

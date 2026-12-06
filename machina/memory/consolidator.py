@@ -642,15 +642,21 @@ class MemoryConsolidator:
         text: str,
         session_id: uuid.UUID | None = None,
         agent_id: str = "harness",
+        *,
+        strict: bool = False,
     ) -> list[MemoryEntry]:
         """Consolidate memories directly from text (bypasses context chunks).
 
         Useful for testing or direct memory injection. Extraction failure
-        yields [] here (no watermark exists for text injection).
+        yields [] by default (no watermark exists for text injection). With
+        ``strict=True`` the failure propagates so callers can distinguish a
+        retryable provider/parse error from a successful empty extraction.
         """
         try:
             candidates = await self._extract_memories(text, session_id, agent_id)
         except Exception as _boundary_error:
+            if strict:
+                raise
             # Optional fallback preserves the primary outcome; report no payload.
             record_failure("consolidator.consolidate_text", _boundary_error)
             return []

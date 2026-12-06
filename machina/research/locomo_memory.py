@@ -146,6 +146,7 @@ class MemoryIndex:
     date_facts: int
     attributed_facts: int
     examples: list[str] = field(default_factory=list)
+    empty_sessions: int = 0
     extraction_provider: str | None = None
     extraction_model: str | None = None
 
@@ -156,6 +157,7 @@ class MemoryIndex:
             "extraction_model": self.extraction_model,
             "conversations": len(self.agent_ids),
             "sessions": len(self.session_ids),
+            "sessions_without_facts": self.empty_sessions,
             "facts": self.total_facts,
             "facts_per_conversation": dict(sorted(self.fact_counts.items())),
             "date_coverage": round(self.date_facts / self.total_facts, 4)
@@ -183,6 +185,7 @@ class MemoryIndex:
             "total_facts": self.total_facts,
             "date_facts": self.date_facts,
             "attributed_facts": self.attributed_facts,
+            "empty_sessions": self.empty_sessions,
             "examples": list(self.examples),
         }
 
@@ -202,6 +205,7 @@ class MemoryIndex:
             date_facts=int(state["date_facts"]),
             attributed_facts=int(state["attributed_facts"]),
             examples=list(state.get("examples", [])),
+            empty_sessions=int(state.get("empty_sessions", 0)),
             extraction_provider=state.get("extraction_provider"),
             extraction_model=state.get("extraction_model"),
         )
@@ -326,6 +330,19 @@ async def _reset_access(prefix: str) -> None:
     )
 
 
+async def _count_empty_sessions(prefix: str) -> int:
+    """Count sessions whose extraction produced no stored facts."""
+    from machina.db.connection import db
+
+    row = await db.fetchrow(
+        "SELECT count(*) AS count FROM sessions s "
+        "WHERE s.agent_id LIKE $1 "
+        "AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.session_id = s.id)",
+        f"{prefix}%",
+    )
+    return int(row["count"]) if row is not None else 0
+
+
 async def build_memory_index(
     conversations: Sequence[Conversation],
     provider: Any,
@@ -344,6 +361,7 @@ async def build_memory_index(
     dedup sees the facts written earlier; different conversations run in
     parallel because they use separate agent scopes.
     """
+    from machina.core.exceptions import RateLimitError
     from machina.core.session import session_manager
     from machina.db.connection import db
     from machina.memory.consolidator import MemoryConsolidator
@@ -366,6 +384,7 @@ async def build_memory_index(
             session_ids: list[uuid.UUID] = []
             dialogue_sessions: dict[tuple[int, str], uuid.UUID] = {}
             facts: list[Any] = []
+            empty_sessions = 0
             for session_key, turns in groups:
                 session = await session_manager.create(
                     title=f"LoCoMo {conversation_index} {session_key}",
@@ -375,13 +394,25 @@ async def build_memory_index(
                 for turn in turns:
                     dialogue_sessions[(conversation_index, turn.dia_id)] = session.id
                 text = format_session(turns, turns[0].recorded_at)
-                facts.extend(
-                    await consolidator.consolidate_from_text(
-                        text,
-                        session_id=session.id,
-                        agent_id=agent_id,
-                    )
-                )
+                session_facts: list[Any] = []
+                for attempt in range(3):
+                    try:
+                        session_facts = await consolidator.consolidate_from_text(
+                            text,
+                            session_id=session.id,
+                            agent_id=agent_id,
+                            strict=True,
+                        )
+                        break
+                    except RateLimitError:
+                        raise
+                    except Exception:
+                        if attempt == 2:
+                            raise
+                        await asyncio.sleep(2**attempt)
+                if not session_facts:
+                    empty_sessions += 1
+                facts.extend(session_facts)
             date_facts = sum(bool(_DATE_RE.search(entry.content)) for entry in facts)
             attributed = sum(
                 any(speaker.lower() in entry.content.lower() for speaker in speakers)
@@ -395,6 +426,7 @@ async def build_memory_index(
                 facts,
                 date_facts,
                 attributed,
+                empty_sessions,
             )
 
     results = await asyncio.gather(
@@ -405,7 +437,7 @@ async def build_memory_index(
     dialogue_sessions: dict[tuple[int, str], uuid.UUID] = {}
     fact_counts: dict[int, int] = {}
     examples: list[str] = []
-    total_facts = date_facts = attributed = 0
+    total_facts = date_facts = attributed = empty_sessions = 0
     for (
         conversation_index,
         agent_id,
@@ -414,6 +446,7 @@ async def build_memory_index(
         facts,
         conversation_date_facts,
         conversation_attributed,
+        conversation_empty_sessions,
     ) in results:
         agent_ids[conversation_index] = agent_id
         session_ids.extend(conversation_sessions)
@@ -422,6 +455,7 @@ async def build_memory_index(
         total_facts += len(facts)
         date_facts += conversation_date_facts
         attributed += conversation_attributed
+        empty_sessions += conversation_empty_sessions
         examples.extend(entry.content for entry in facts[:4])
     return MemoryIndex(
         variant=variant,
@@ -433,6 +467,7 @@ async def build_memory_index(
         date_facts=date_facts,
         attributed_facts=attributed,
         examples=examples,
+        empty_sessions=empty_sessions,
         extraction_provider=extraction_provider,
         extraction_model=extraction_model,
     )
@@ -805,6 +840,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "baseline": {},
         "status": "running",
     }
+    await db.connect()
     reused: set[str] = set()
     if args.reuse_index:
         prior = json.loads(Path(args.reuse_index).read_text(encoding="utf-8"))
@@ -813,7 +849,6 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         output["retrieval"] = prior.get("retrieval", {})
         output["answers"] = prior.get("answers", {}) if args.answers else {}
         output["baseline"] = prior.get("baseline", {})
-    await db.connect()
     succeeded = False
 
     def persist() -> None:
@@ -840,6 +875,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                     or prior_index.get("extraction_model")
                     or prior.get("model")
                 )
+                index.empty_sessions = await _count_empty_sessions(variant_prefix)
                 reused.add(variant)
                 output["index"][variant] = index.to_dict()
             else:

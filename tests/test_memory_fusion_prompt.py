@@ -71,6 +71,24 @@ async def test_consolidator_uses_configured_extraction_prompt(monkeypatch) -> No
 
 
 @pytest.mark.asyncio
+async def test_text_consolidation_strict_mode_surfaces_extraction_failure(monkeypatch) -> None:
+    async def fail(self, *args, **kwargs):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(MemoryConsolidator, "_extract_memories", fail)
+    consolidator = MemoryConsolidator(llm_provider=object())
+
+    assert await consolidator.consolidate_from_text("Caroline: hello", None, "agent") == []
+    with pytest.raises(RuntimeError, match="provider down"):
+        await consolidator.consolidate_from_text(
+            "Caroline: hello",
+            None,
+            "agent",
+            strict=True,
+        )
+
+
+@pytest.mark.asyncio
 async def test_consolidator_defaults_to_production_extraction_prompt(monkeypatch) -> None:
     from machina.core.usage import usage_store
 
