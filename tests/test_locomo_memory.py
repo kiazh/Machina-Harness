@@ -112,6 +112,89 @@ async def test_lexical_baseline_uses_same_answer_prompt_and_judge(monkeypatch) -
     assert "timestamped factual memories" in captured[0]
 
 
+@pytest.mark.asyncio
+async def test_lexical_baseline_reuses_prior_scores_without_model_calls() -> None:
+    from machina.research.locomo_memory import evaluate_lexical_answers
+
+    class ExplodingProvider:
+        async def complete(self, *args, **kwargs):
+            raise AssertionError("cached score should not call the provider")
+
+    conversation = Conversation(
+        (
+            DialogueTurn(
+                "D1:1",
+                "Caroline",
+                "I went to the support group.",
+                "May 7, 2023",
+                "session_1",
+            ),
+        ),
+        (Question("Where did Caroline go?", ("D1:1",), 4, "The support group"),),
+    )
+    cached = {
+        "question": "Where did Caroline go?",
+        "category": 4,
+        "gold_answer": "The support group",
+        "prediction": "The support group",
+        "f1": 1.0,
+        "exact_match": True,
+        "judge_label": "CORRECT",
+        "evidence_tokens": 10,
+        "evidence_chars": 40,
+        "retrieval_ms": 1.0,
+    }
+
+    metrics = await evaluate_lexical_answers(
+        [conversation],
+        ExplodingProvider(),
+        k=1,
+        concurrency=1,
+        prior_scores=[cached],
+    )
+
+    assert metrics.mean_f1 == 1.0
+    assert metrics.judge_accuracy == 1.0
+    assert metrics.scores == [cached]
+
+
+@pytest.mark.asyncio
+async def test_lexical_baseline_checkpoints_each_completed_question() -> None:
+    from types import SimpleNamespace
+
+    from machina.research.locomo_memory import evaluate_lexical_answers
+
+    class FakeProvider:
+        async def complete(self, messages, **kwargs):
+            return SimpleNamespace(content="The support group")
+
+    conversation = Conversation(
+        (
+            DialogueTurn(
+                "D1:1",
+                "Caroline",
+                "I went to the support group.",
+                "May 7, 2023",
+                "session_1",
+            ),
+        ),
+        (Question("Where did Caroline go?", ("D1:1",), 4, "The support group"),),
+    )
+    seen: list[dict] = []
+
+    await evaluate_lexical_answers(
+        [conversation],
+        FakeProvider(),
+        k=1,
+        concurrency=1,
+        checkpoint=seen.append,
+    )
+
+    assert len(seen) == 1
+    assert seen[0]["question"] == "Where did Caroline go?"
+    assert seen[0]["f1"] == 1.0
+
+
 def test_memory_index_state_round_trips_for_resume() -> None:
     import uuid
 

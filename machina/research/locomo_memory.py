@@ -26,7 +26,7 @@ import statistics
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -616,8 +616,15 @@ async def evaluate_memory_answers(
     max_questions: int | None = None,
     judge: bool = False,
     concurrency: int = 4,
+    prior_scores: Sequence[dict[str, Any]] = (),
+    checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> MemoryAnswerMetrics:
-    """Answer LoCoMo questions from retrieved memory digests and score them."""
+    """Answer LoCoMo questions from retrieved memory digests and score them.
+
+    ``prior_scores`` resumes a partially completed arm without repeating model
+    calls, and ``checkpoint`` is invoked as each question finishes so a later
+    provider failure cannot discard completed answers.
+    """
     from machina.memory.embeddings import embed_query
 
     retriever = _retriever(fusion_mode)
@@ -627,10 +634,14 @@ async def evaluate_memory_answers(
         max_questions=max_questions,
         require_evidence=False,
     )
+    prior_by_question = {str(score.get("question")): score for score in prior_scores}
     semaphore = asyncio.Semaphore(max(1, concurrency))
 
     async def answer_one(conversation_index: int, question: Question) -> dict[str, Any]:
         async with semaphore:
+            cached = prior_by_question.get(question.text)
+            if cached is not None:
+                return cached
             agent_id = index.agent_ids[conversation_index]
             query_embedding = await embed_query(question.text)
             started = time.perf_counter()
@@ -660,7 +671,7 @@ async def evaluate_memory_answers(
                     ),
                 )
                 label = _parse_judge(judged)
-            return {
+            result = {
                 "question": question.text,
                 "category": question.category,
                 "gold_answer": question.answer,
@@ -672,6 +683,9 @@ async def evaluate_memory_answers(
                 "evidence_chars": len(memories),
                 "retrieval_ms": retrieval_ms,
             }
+            if checkpoint is not None:
+                checkpoint(result)
+            return result
 
     scores = await asyncio.gather(
         *(answer_one(conversation_index, question) for conversation_index, question in questions)
@@ -715,6 +729,8 @@ async def evaluate_lexical_answers(
     judge: bool = False,
     source_metadata: bool = True,
     concurrency: int = 4,
+    prior_scores: Sequence[dict[str, Any]] = (),
+    checkpoint: Callable[[dict[str, Any]], None] | None = None,
 ) -> MemoryAnswerMetrics:
     """Raw-turn lexical baseline scored with the same answer prompt and judge."""
     from machina.research.locomo import lexical_retrieve
@@ -725,10 +741,14 @@ async def evaluate_lexical_answers(
         max_questions=max_questions,
         require_evidence=False,
     )
+    prior_by_question = {str(score.get("question")): score for score in prior_scores}
     semaphore = asyncio.Semaphore(max(1, concurrency))
 
     async def answer_one(conversation_index: int, question: Question) -> dict[str, Any]:
         async with semaphore:
+            cached = prior_by_question.get(question.text)
+            if cached is not None:
+                return cached
             conversation = conversations[conversation_index]
             turns = {turn.dia_id: turn for turn in conversation.turns}
             identifiers = lexical_retrieve(question.text, conversation.turns, k)
@@ -762,7 +782,7 @@ async def evaluate_lexical_answers(
                     ),
                 )
                 label = _parse_judge(judged)
-            return {
+            result = {
                 "question": question.text,
                 "category": question.category,
                 "gold_answer": question.answer,
@@ -774,6 +794,9 @@ async def evaluate_lexical_answers(
                 "evidence_chars": len(memories),
                 "retrieval_ms": retrieval_ms,
             }
+            if checkpoint is not None:
+                checkpoint(result)
+            return result
 
     scores = await asyncio.gather(
         *(answer_one(conversation_index, question) for conversation_index, question in questions)
@@ -838,8 +861,10 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "retrieval": {},
         "answers": {},
         "baseline": {},
+        "partial": {},
         "status": "running",
     }
+    model_name = getattr(provider, "model", None) or args.model
     await db.connect()
     reused: set[str] = set()
     if args.reuse_index:
@@ -849,14 +874,42 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         output["retrieval"] = prior.get("retrieval", {})
         output["answers"] = prior.get("answers", {}) if args.answers else {}
         output["baseline"] = prior.get("baseline", {})
+        output["partial"] = prior.get("partial", {})
     succeeded = False
 
     def persist() -> None:
         if args.output:
-            Path(args.output).write_text(
+            path = Path(args.output)
+            temporary = path.with_suffix(path.suffix + ".tmp")
+            temporary.write_text(
                 json.dumps(output, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
+            temporary.replace(path)
+
+    def arm_state(key: str, config: dict[str, Any]) -> dict[str, Any]:
+        entry = output["partial"].get(key)
+        if (
+            not isinstance(entry, dict)
+            or entry.get("provider") != args.provider
+            or entry.get("model") != model_name
+            or entry.get("config") != config
+        ):
+            entry = {
+                "provider": args.provider,
+                "model": model_name,
+                "config": config,
+                "scores": [],
+            }
+            output["partial"][key] = entry
+        return entry
+
+    def arm_checkpoint(entry: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+        def save(score: dict[str, Any]) -> None:
+            entry["scores"].append(score)
+            persist()
+
+        return save
 
     try:
         for variant in variants:
@@ -913,6 +966,19 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                     output["retrieval"][variant][fusion_mode] = retrieval.to_dict()
                     persist()
                 if args.answers and fusion_mode not in output["answers"][variant]:
+                    partial_key = f"{variant}|{fusion_mode}|answers"
+                    partial = arm_state(
+                        partial_key,
+                        {
+                            "fusion_mode": fusion_mode,
+                            "max_items": args.max_items,
+                            "max_chars": args.max_chars,
+                            "candidate_limit": args.candidate_limit,
+                            "category": args.category,
+                            "max_questions": args.max_questions,
+                            "judge": args.judge,
+                        },
+                    )
                     await _reset_access(variant_prefix)
                     answers = await evaluate_memory_answers(
                         conversations,
@@ -926,10 +992,23 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         max_questions=args.max_questions,
                         judge=args.judge,
                         concurrency=args.concurrency,
+                        prior_scores=partial["scores"],
+                        checkpoint=arm_checkpoint(partial),
                     )
                     output["answers"][variant][fusion_mode] = answers.to_dict(include_scores=True)
+                    output["partial"].pop(partial_key, None)
                     persist()
         if args.baseline_lexical and "lexical" not in output["baseline"]:
+            partial_key = "lexical|answers"
+            partial = arm_state(
+                partial_key,
+                {
+                    "k": args.baseline_k,
+                    "category": args.category,
+                    "max_questions": args.max_questions,
+                    "judge": args.judge,
+                },
+            )
             baseline = await evaluate_lexical_answers(
                 conversations,
                 provider,
@@ -939,8 +1018,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 judge=args.judge,
                 source_metadata=True,
                 concurrency=args.concurrency,
+                prior_scores=partial["scores"],
+                checkpoint=arm_checkpoint(partial),
             )
             output["baseline"]["lexical"] = baseline.to_dict(include_scores=True)
+            output["partial"].pop(partial_key, None)
             persist()
         succeeded = True
         output["status"] = "complete"
