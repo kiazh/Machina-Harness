@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 from machina.memory.models import RetrievedMemory
 
-__all__ = ["MemoryDigest", "build_memory_digest", "select_diverse"]
+__all__ = ["MemoryDigest", "build_memory_digest", "query_needs_dates", "select_diverse"]
 
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9_+#.-]*", re.IGNORECASE)
 _STOPWORDS = frozenset(
@@ -71,6 +71,22 @@ _STOPWORDS = frozenset(
 )
 _CONTENT_CHAR_LIMIT = 320
 _MIN_DIGEST_CHARS = 80
+# The recorded date is the session date, not necessarily the event date. It
+# costs roughly eight tokens per fact, so only questions that can use a
+# temporal anchor should pay for it. This trigger is deliberately high-recall:
+# a false positive costs tokens, a false negative removes evidence.
+_TEMPORAL_QUERY_RE = re.compile(
+    r"\b(?:"
+    r"when|what\s+(?:date|day|year|month)|which\s+(?:date|day|year|month)|"
+    r"how\s+(?:long|old|many\s+(?:days?|weeks?|months?|years?))|"
+    r"before|after|since|until|during|ago|earlier|later|"
+    r"first|last|recent|recently|"
+    r"date|dates|year|years|month|months|week|weeks|day|days|"
+    r"january|february|march|april|june|july|august|september|october|"
+    r"november|december|(?:19|20)\d{2}"
+    r")\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +98,15 @@ class MemoryDigest:
     omitted: int
     char_count: int
     candidates: tuple[RetrievedMemory, ...] = ()
+
+
+def query_needs_dates(query: str) -> bool:
+    """Return whether *query* can use the digest's recorded dates.
+
+    The check is lexical and conservative on purpose. It does not try to infer
+    the answer type; it only decides whether to spend the per-fact date tokens.
+    """
+    return bool(_TEMPORAL_QUERY_RE.search(query or ""))
 
 
 def _tokens(text: str) -> set[str]:

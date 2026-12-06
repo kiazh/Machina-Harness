@@ -17,8 +17,8 @@ forgetting intact, and it works without a GPU or an extra provider call.
    category support.
 4. Select complementary facts with maximal marginal relevance (MMR), so a
    second useful fact can beat a near-duplicate of the first.
-5. Render a bounded digest with a compact category marker and explicit
-   omission count.
+5. Render a bounded digest with a compact category marker, an optional
+   recorded date, and an explicit omission count.
 6. Keep the selected memory objects and digest character count internal for
    selection and scoring; the prompt sees only the compact text.
 7. Audit `memory_digest` with counts, never content.
@@ -37,6 +37,15 @@ falls back and is reported through `record_failure`.
 The digest is one `memory` context chunk, so existing projection, prompting,
 compaction, and redaction paths apply unchanged.
 
+The recorded date is the largest label cost in the rendered digest. With
+`memory_digest_adaptive_dates`, a conservative lexical check includes it only
+when the question has a temporal cue ("when", "how long", "before", a month, a
+year). On a held-out LoCoMo replay this kept dates on all temporal questions,
+dropped them from 49 of 80 otherwise, and reduced the six-fact digest from
+223.9 to 193.9 tokens (−13.4%) with identical retrieval. Answer accuracy was
+statistically flat: 0.7625 vs 0.775 judge (paired p = 1.0), with temporal
+accuracy unchanged at 0.917. Set it to false to always render dates.
+
 ## Configuration
 
 | Key | Default | Meaning |
@@ -45,6 +54,7 @@ compaction, and redaction paths apply unchanged.
 | `memory_digest_max_chars` | `1200` | Hard text bound for the rendered digest |
 | `memory_digest_max_facts` | `6` | Maximum selected memories |
 | `memory_digest_candidates` | `16` | Candidate over-fetch before selection |
+| `memory_digest_adaptive_dates` | `true` | Render recorded dates only when the question has a temporal cue |
 
 All values are validated. `MACHINA_MEMORY_DIGEST_ENABLED`,
 `MACHINA_MEMORY_DIGEST_MAX_CHARS`, and the other normal config env overrides

@@ -22,7 +22,7 @@ from machina.core.provider import LLMProvider
 from machina.core.usage import usage_store
 from machina.db.lazy import LazyDb
 from machina.memory.authority import CATALOG_DEMOTION_FACTOR, authority_tier
-from machina.memory.digest import MemoryDigest, build_memory_digest
+from machina.memory.digest import MemoryDigest, build_memory_digest, query_needs_dates
 from machina.memory.graph import MemoryGraph, memory_graph
 from machina.memory.models import MemoryEntry, RetrievedMemory
 from machina.memory.persona import EmotionTopology, PersonaMemoryStore
@@ -358,6 +358,7 @@ class MemoryRetriever:
         diversity: float = 0.28,
         selection: str = "mmr",
         include_dates: bool = True,
+        adaptive_dates: bool = False,
     ) -> MemoryDigest:
         """Retrieve a wider candidate set, then compress it into a bounded digest.
 
@@ -386,7 +387,7 @@ class MemoryRetriever:
             max_chars=max_chars,
             diversity=diversity,
             selection=selection,
-            include_dates=include_dates,
+            include_dates=include_dates and (not adaptive_dates or query_needs_dates(query)),
         )
         log_event(
             "memory.retrieve.digest",

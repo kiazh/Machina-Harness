@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from machina.memory.digest import build_memory_digest, select_diverse
+from machina.memory.digest import build_memory_digest, query_needs_dates, select_diverse
 from machina.memory.models import MemoryEntry, RetrievedMemory
 from machina.memory.retriever import MemoryRetriever
 
@@ -18,6 +18,7 @@ def _memory(
     score: float,
     category: str = "fact",
     importance: float = 0.5,
+    created_at: datetime | None = None,
 ) -> RetrievedMemory:
     return RetrievedMemory(
         memory=MemoryEntry(
@@ -27,7 +28,7 @@ def _memory(
             content=content,
             category=category,
             importance=importance,
-            created_at=datetime.now(UTC),
+            created_at=created_at or datetime.now(UTC),
         ),
         score=score,
     )
@@ -130,6 +131,42 @@ async def test_retriever_digest_overfetches_then_builds_digest(monkeypatch) -> N
     assert "Redis" in digest.text
 
 
+@pytest.mark.asyncio
+async def test_retriever_adaptive_dates_follows_the_query(monkeypatch) -> None:
+    retriever = MemoryRetriever()
+    candidates = [
+        _memory(
+            "The project moved to PostgreSQL.",
+            score=0.9,
+            created_at=datetime(2023, 5, 1, tzinfo=UTC),
+        )
+    ]
+
+    async def fake_retrieve(**kwargs):
+        return candidates
+
+    monkeypatch.setattr(retriever, "retrieve", fake_retrieve)
+
+    static = await retriever.retrieve_digest(
+        "What database does the project use?",
+        max_items=1,
+        adaptive_dates=True,
+    )
+    temporal = await retriever.retrieve_digest(
+        "When did the project move to PostgreSQL?",
+        max_items=1,
+        adaptive_dates=True,
+    )
+    always = await retriever.retrieve_digest(
+        "What database does the project use?",
+        max_items=1,
+    )
+
+    assert "2023-05-01" not in static.text
+    assert "2023-05-01" in temporal.text
+    assert "2023-05-01" in always.text
+
+
 def test_hybrid_rank_fusion_rewards_agreement_across_score_scales() -> None:
     retriever = MemoryRetriever()
     dense_only = _memory("A different deployment uses SQLite.", score=1).memory
@@ -204,3 +241,33 @@ def test_digest_drops_whole_facts_instead_of_cutting_the_last_line() -> None:
     for line in fact_lines:
         assert line.endswith(".")
     assert "…" not in digest.text
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "When did Jon lose his job?",
+        "How long did it take for Jon to open his studio?",
+        "What did Jon do in 2022?",
+        "What happened before the move?",
+        "Which month did Gina visit?",
+        "How many years has Jon worked there?",
+        "What did they do last week?",
+    ],
+)
+def test_query_needs_dates_detects_temporal_cues(query: str) -> None:
+    assert query_needs_dates(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "What did Jon study?",
+        "Who is Gina's friend?",
+        "What does Jon prefer for breakfast?",
+        "What kind of volunteering have John and Maria both done?",
+        "Would John be open to moving to another country?",
+    ],
+)
+def test_query_needs_dates_leaves_static_questions_alone(query: str) -> None:
+    assert not query_needs_dates(query)

@@ -883,11 +883,13 @@ async def evaluate_session_retrieval(
     diversity: float = 0.28,
     selection: str = "mmr",
     include_dates: bool = True,
+    adaptive_dates: bool = False,
     category: int | None = None,
     max_questions: int | None = None,
     concurrency: int = 4,
 ) -> SessionRetrievalMetrics:
     """Score retrieval at session, turn-proxy, and candidate granularity."""
+    from machina.memory.digest import query_needs_dates
     from machina.memory.embeddings import embed_query
 
     retriever = _retriever(fusion_mode)
@@ -940,7 +942,8 @@ async def evaluate_session_retrieval(
                 persona_enabled=False,
                 diversity=diversity,
                 selection=selection,
-                include_dates=include_dates,
+                include_dates=include_dates
+                and (not adaptive_dates or query_needs_dates(question.text)),
             )
             elapsed = (time.perf_counter() - started) * 1000
 
@@ -1000,6 +1003,7 @@ async def evaluate_session_retrieval(
                 "selected_facts": len(digest.selected),
                 "candidates": len(digest.candidates),
                 "evidence_tokens": get_token_count(digest.text),
+                "digest_text": digest.text,
                 "retrieval_ms": elapsed,
             }
             return (
@@ -1119,6 +1123,7 @@ async def evaluate_memory_answers(
     diversity: float = 0.28,
     selection: str = "mmr",
     include_dates: bool = True,
+    adaptive_dates: bool = False,
     category: int | None = None,
     max_questions: int | None = None,
     judge: bool = False,
@@ -1134,6 +1139,7 @@ async def evaluate_memory_answers(
     calls, and ``checkpoint`` is invoked as each question finishes so a later
     provider failure cannot discard completed answers.
     """
+    from machina.memory.digest import query_needs_dates
     from machina.memory.embeddings import embed_query
 
     retriever = _retriever(fusion_mode)
@@ -1165,7 +1171,8 @@ async def evaluate_memory_answers(
                 persona_enabled=False,
                 diversity=diversity,
                 selection=selection,
-                include_dates=include_dates,
+                include_dates=include_dates
+                and (not adaptive_dates or query_needs_dates(question.text)),
             )
             retrieval_ms = (time.perf_counter() - started) * 1000
             memories = digest.text or "No relevant memories were found."
@@ -1580,6 +1587,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         diversity=args.digest_diversity,
                         selection=args.digest_selection,
                         include_dates=not args.no_digest_dates,
+                        adaptive_dates=args.digest_adaptive_dates,
                         category=args.category,
                         max_questions=args.max_questions,
                         concurrency=args.concurrency,
@@ -1603,6 +1611,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                             "diversity": args.digest_diversity,
                             "selection": args.digest_selection,
                             "include_dates": not args.no_digest_dates,
+                            "adaptive_dates": args.digest_adaptive_dates,
                             "category": args.category,
                             "max_questions": args.max_questions,
                             "judge": args.judge,
@@ -1625,6 +1634,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         diversity=args.digest_diversity,
                         selection=args.digest_selection,
                         include_dates=not args.no_digest_dates,
+                        adaptive_dates=args.digest_adaptive_dates,
                         category=args.category,
                         max_questions=args.max_questions,
                         judge=args.judge,
@@ -1760,6 +1770,11 @@ def main() -> None:
         "--no-digest-dates",
         action="store_true",
         help="Omit the per-fact recorded date from the digest",
+    )
+    parser.add_argument(
+        "--digest-adaptive-dates",
+        action="store_true",
+        help="Include recorded dates only when the question has a temporal cue",
     )
     parser.add_argument(
         "--ingestion",

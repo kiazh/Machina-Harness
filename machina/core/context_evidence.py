@@ -132,6 +132,7 @@ async def _retrieve_memories(
                     max_items=max(1, int(config.get("memory_digest_max_facts"))),
                     max_chars=max(200, int(config.get("memory_digest_max_chars"))),
                     candidate_limit=max(1, int(config.get("memory_digest_candidates"))),
+                    adaptive_dates=bool(config.get("memory_digest_adaptive_dates")),
                 )
             except Exception as exc:
                 record_failure("agent.memory_digest", exc)

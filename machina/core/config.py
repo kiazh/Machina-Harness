@@ -280,6 +280,9 @@ DEFAULTS: dict[str, Any] = {
     "memory_digest_max_chars": 1200,
     "memory_digest_max_facts": 6,
     "memory_digest_candidates": 16,
+    # Dates are the largest label cost in the digest; keep them only for
+    # questions that can use a temporal anchor.
+    "memory_digest_adaptive_dates": True,
     "personality_growth_enabled": True,
     "rsi_enabled": True,
     "persona_description": "",
@@ -870,6 +873,7 @@ class Config:
     memory_digest_max_chars: int = 1200
     memory_digest_max_facts: int = 6
     memory_digest_candidates: int = 16
+    memory_digest_adaptive_dates: bool = True
     personality_growth_enabled: bool = True
     rsi_enabled: bool = True
     persona_description: str = ""
