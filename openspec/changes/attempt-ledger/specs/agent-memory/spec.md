@@ -24,9 +24,10 @@ NOT delete, rewrite, or replace failed evidence.
 - THEN its evidence reference resolves to the original failed call and result
 
 ### Requirement: Deduplicated attempts
-The ledger SHALL collapse repeated failures with the same task signature,
-normalized action, error class, and scope into one entry with an updated last
-seen time and count.
+The ledger SHALL collapse repeated failures with the same agent, scope,
+normalized action, and error class into one entry with an updated last seen
+time and count. Task similarity may rank evidence but does not change the
+identity of the failed action.
 #### Scenario: The same command fails twice
 - WHEN the same action fails again in the same scope with the same error class
 - THEN the existing entry is updated

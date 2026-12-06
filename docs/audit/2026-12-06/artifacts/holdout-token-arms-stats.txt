@@ -23,4 +23,3 @@
 6facts/adaptive vs 6facts/always (n=80):
   dF1=-0.010 [-0.042, +0.025] p=0.537
   judge 0.762 vs 0.775; +2/-3 discordant=5 p=1.000
-

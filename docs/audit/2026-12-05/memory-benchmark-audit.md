@@ -368,8 +368,9 @@ for cross-session updates, abstention, and compaction survival. Headline results
 - Dates are **48 of the 223.9 tokens** (21.4%). Rendering them only for
   temporal queries gives **193.9 tokens** with identical retrieval and dates
   kept on 24/24 temporal questions. The answer arm scored **0.7625** judge vs
-  0.775 (paired p = 1.0), temporal accuracy unchanged at 0.917, so the policy
-  is now the production default.
+  0.775. Adaptive minus always was −1.25 pp (95% CI −6.25 to +3.75),
+  with temporal accuracy unchanged at 0.917. The aggregate interval crosses
+  the −5 pp quality margin.
 - The 0.575 → 0.775 change remains confounded by answer model, judge,
   extraction model, and recovered sessions. The clean claim is still memory vs
   the token-matched lexical arm under one answer model and judge.
