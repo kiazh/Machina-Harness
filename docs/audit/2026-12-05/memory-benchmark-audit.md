@@ -364,8 +364,10 @@ tested token-reduction levers. The full write-up is
   (223.9). Paired difference favors six by +3.75 pp, 95% CI [−2.5, +10.0],
   McNemar p = 0.45. Six stays.
 - Dates are **48 of the 223.9 tokens** (21.4%). Rendering them only for
-  temporal queries gives **193.9 tokens** with identical retrieval; dates were
-  kept on 24/24 temporal questions. The answer arm is the gate for shipping.
+  temporal queries gives **193.9 tokens** with identical retrieval and dates
+  kept on 24/24 temporal questions. The answer arm scored **0.7625** judge vs
+  0.775 (paired p = 1.0), temporal accuracy unchanged at 0.917, so the policy
+  is now the production default.
 - The 0.575 → 0.775 change remains confounded by answer model, judge,
   extraction model, and recovered sessions. The clean claim is still memory vs
   the token-matched lexical arm under one answer model and judge.

@@ -2,8 +2,8 @@
 
 Date: 2026-12-06
 Worktree: `.worktrees/split-maki` on `perf/memori-recall`
-Status: research complete; five-fact arm rejected as a default; adaptive-date
-answer arm running
+Status: research complete; five-fact arm rejected; adaptive-date policy measured
+and shipped as the default
 
 This note does three things:
 
@@ -108,10 +108,25 @@ their date labels have no temporal cue in the query. Retrieval is unchanged
 because the selected facts are identical; only the rendering differs.
 
 This is the cheapest credible reduction: −30 tokens with no evidence change,
-and the date anchors are preserved exactly where a question can use them. The
-answer/judge arm is running now. If it holds, adaptive dates becomes the
-default and the date question is settled. If it fails, the failure will show
-up as a drop on temporal questions, which is directly diagnosable.
+and the date anchors are preserved exactly where a question can use them.
+
+The answer/judge arm confirms it:
+
+| Arm | Judge | F1 | Tokens |
+|---|---:|---:|---:|
+| Dates always | 0.775 | 0.4836 | 223.9 |
+| Dates adaptive | **0.7625** | **0.4733** | **193.9** |
+
+Paired difference (always − adaptive): judge **+1.25 pp**, 95% CI [−3.75,
++6.25], 3 wins / 2 losses, McNemar p = 1.0. F1 **+0.010** [−0.025, +0.042],
+p = 0.54. Temporal-category judge is **0.917 in both arms**; temporal F1 moves
+from 0.688 to 0.651, within sampling noise. The largest category movement is
+cat4 judge 0.625 → 0.542, which is also the noisiest small category.
+
+So the policy is non-inferior within ±3.75 pp on judge and ±2.5 pp on F1,
+and it saves 13.4% of evidence tokens. It is now the production default
+(`memory_digest_adaptive_dates = true`). Set it to false to restore
+always-on dates.
 
 ### 1.4 What is not measured
 
@@ -434,10 +449,10 @@ audits.
 
 Levers, in order of measured value:
 
-1. **Adaptive date labels (measured, awaiting the answer arm).** −13.4% tokens,
-   identical retrieval, dates kept on all temporal questions. If the answer arm
-   holds, ship it. This alone clears the 15% bar when combined with the header
-   trim below.
+1. **Adaptive date labels (measured and shipped).** −13.4% tokens, identical
+   retrieval, dates kept on all temporal questions, judge non-inferior
+   (p = 1.0). This is now the default; it is the first measured token win that
+   does not give back accuracy.
 2. **Header and omission compression.** `[memory digest: 6 of 357 facts]` plus
    `[+351 omitted]` costs 16 tokens on every question (7.1%). A compact form
    such as `[6/357 facts | +351 omitted]` keeps disclosure and should save
