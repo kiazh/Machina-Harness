@@ -353,3 +353,19 @@ baseline took **429.6 s**. Model calls: memory 212 (80 answer, 52 extraction,
 6. Report mean F1 and judge accuracy with 95% intervals, paired differences,
    McNemar p-values, evidence tokens, wall time, and per-category n.
 7. Keep oracle-evidence scores labeled as oracle, never as retrieval.
+
+## Follow-up (2026-12-06)
+
+A second pass on the fresh index measured the digest's token composition and
+tested token-reduction levers. The full write-up is
+`docs/audit/2026-12-06/context-memory-research-and-plan.md`. Headline results:
+
+- Five facts (190.1 tokens) scored **0.7375** judge vs **0.775** for six
+  (223.9). Paired difference favors six by +3.75 pp, 95% CI [−2.5, +10.0],
+  McNemar p = 0.45. Six stays.
+- Dates are **48 of the 223.9 tokens** (21.4%). Rendering them only for
+  temporal queries gives **193.9 tokens** with identical retrieval; dates were
+  kept on 24/24 temporal questions. The answer arm is the gate for shipping.
+- The 0.575 → 0.775 change remains confounded by answer model, judge,
+  extraction model, and recovered sessions. The clean claim is still memory vs
+  the token-matched lexical arm under one answer model and judge.
