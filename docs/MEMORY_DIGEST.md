@@ -42,9 +42,11 @@ The recorded date is the largest label cost in the rendered digest. With
 when the question has a temporal cue ("when", "how long", "before", a month, a
 year). On a held-out LoCoMo replay this kept dates on all temporal questions,
 dropped them from 49 of 80 otherwise, and reduced the six-fact digest from
-223.9 to 193.9 tokens (−13.4%) with identical retrieval. Answer accuracy was
-statistically flat: 0.7625 vs 0.775 judge (paired p = 1.0), with temporal
-accuracy unchanged at 0.917. Set it to false to always render dates.
+223.9 to 193.9 tokens (−13.4%) with identical retrieval. Judge accuracy was
+0.7625 vs 0.775, with temporal accuracy unchanged at 0.917. The overall
+paired difference was −1.25 percentage points (95% CI −6.25 to +3.75),
+so this run cannot rule out a five-point loss. Set the option to false to
+always render dates.
 
 ## Configuration
 

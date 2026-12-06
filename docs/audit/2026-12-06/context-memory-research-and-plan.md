@@ -127,9 +127,12 @@ p = 0.54. Temporal-category judge is **0.917 in both arms**; temporal F1 moves
 from 0.688 to 0.651, within sampling noise. The largest category movement is
 cat4 judge 0.625 → 0.542, which is also the noisiest small category.
 
-So the policy is non-inferior within ±3.75 pp on judge and ±2.5 pp on F1,
-and it saves 13.4% of evidence tokens. It is now the production default
-(`memory_digest_adaptive_dates = true`). Set it to false to restore
+Adaptive minus always is −1.25 pp on judge (95% CI −6.25 to +3.75)
+and −0.010 F1 (−0.042 to +0.025). McNemar tests for a difference and
+does not establish non-inferiority. The interval crosses the −5 pp quality
+margin, and two held-out conversations leave conversation-level uncertainty.
+The configurable default retains dates on temporal cues and saves 13.4% of
+evidence tokens. Set `memory_digest_adaptive_dates = false` to restore
 always-on dates.
 
 ### 1.4 What is not measured
@@ -454,9 +457,9 @@ audits.
 Levers, in order of measured value:
 
 1. **Adaptive date labels (measured and shipped).** −13.4% tokens, identical
-   retrieval, dates kept on all temporal questions, judge non-inferior
-   (p = 1.0). This is now the default; it is the first measured token win that
-   does not give back accuracy.
+   retrieval, and dates kept on all temporal questions. Both arms scored
+   22/24 on temporal judge accuracy. The overall quality interval and token
+   reduction have yet to clear the full phase gate below.
 2. **Header and omission compression.** `[memory digest: 6 of 357 facts]` plus
    `[+351 omitted]` costs 16 tokens on every question (7.1%). A compact form
    such as `[6/357 facts | +351 omitted]` keeps disclosure and should save
@@ -623,6 +626,11 @@ Gate:
 **Goal:** measure continuation and context management separately from static
 retrieval.
 
+The [live continuation baseline](continuation-baseline.md) covers a first
+synthetic cross-session update and forced-compaction replay. The checkpoint
+artifact records model answers, judge labels, context tokens, and wall time.
+The 50-checkpoint held-out suite is the next evaluation unit.
+
 Build a small, reproducible suite rather than running all of LongMemEval:
 
 | Suite | What it tests | Source / construction |
@@ -763,14 +771,14 @@ Gate:
 
 ## 7. Recommended immediate next actions
 
-1. Finish the adaptive-date answer/judge arm; compare per category, especially
-   category 2, against the six-fact always-date arm.
-2. If it holds, wire `memory_digest_adaptive_dates` into `retrieve_digest` and
-   the context config, defaulting on, with the helper covered by tests.
-3. Trim the digest header and omission line, then re-run retrieval-only.
-4. Draft the attempt-ledger schema and the continuation-suite question format
-   while the answer arm runs.
-5. Do **not** change the production fact default. Six facts stays.
+1. Keep six facts and reuse the adaptive-date artifacts as the measured baseline.
+2. Run the continuation replay as a separate gate for update, historical,
+   abstention, and context-survival behavior.
+3. Implement [memory supersession](../../../openspec/changes/memory-supersession/proposal.md)
+   against the continuation baseline. Follow with the
+   [attempt ledger](../../../openspec/changes/attempt-ledger/proposal.md)
+   and its tool-retry counterfactuals.
+4. Defer header compression until a paired answer run can measure its gain.
 
 The token question and the dead-context question are the same architectural
 question: what belongs in the always-visible state, what belongs in retrieval,

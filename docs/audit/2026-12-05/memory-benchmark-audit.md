@@ -358,7 +358,9 @@ baseline took **429.6 s**. Model calls: memory 212 (80 answer, 52 extraction,
 
 A second pass on the fresh index measured the digest's token composition and
 tested token-reduction levers. The full write-up is
-`docs/audit/2026-12-06/context-memory-research-and-plan.md`. Headline results:
+[the research plan](../2026-12-06/context-memory-research-and-plan.md).
+See the [separate continuation replay](../2026-12-06/continuation-baseline.md)
+for cross-session updates, abstention, and compaction survival. Headline results:
 
 - Five facts (190.1 tokens) scored **0.7375** judge vs **0.775** for six
   (223.9). Paired difference favors six by +3.75 pp, 95% CI [−2.5, +10.0],
