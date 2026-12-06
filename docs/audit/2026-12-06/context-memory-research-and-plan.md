@@ -412,10 +412,21 @@ the next phase if the gate fails.
 
 ### Phase 0 — Finish the measurement (done)
 
-**Result:** the 223.9 tokens break down as 48 date-label tokens (21.4%), about
-22 label/header/separator tokens, and the rest fact content. The five-fact arm
-was 3.75 pp worse on judge (n.s.) and is rejected as a default. `digest_text`
-is now recorded in retrieval artifacts for future audits.
+**Result:** the 223.9 tokens break down exactly as:
+
+| Component | Tokens | Share |
+|---|---:|---:|
+| Fact content | 136.6 | 61.0% |
+| Dates in labels | 48.0 | 21.4% |
+| Category labels | 18.6 | 8.3% |
+| Header | 11.0 | 4.9% |
+| Omission line | 5.0 | 2.2% |
+| Separators | 4.7 | 2.1% |
+
+Fact text is only 61% of the digest, so cutting fact length has little
+headroom. The five-fact arm was 3.75 pp worse on judge (n.s.) and is rejected
+as a default. `digest_text` is now recorded in retrieval artifacts for future
+audits.
 
 ### Phase 1 — Token reduction without answer loss (2–3 days)
 
@@ -428,9 +439,9 @@ Levers, in order of measured value:
    holds, ship it. This alone clears the 15% bar when combined with the header
    trim below.
 2. **Header and omission compression.** `[memory digest: 6 of 357 facts]` plus
-   `[+351 omitted]` costs about 11 tokens on every question. A compact form
-   such as `[6/357 facts | +351 omitted]` keeps disclosure and saves roughly
-   six tokens. Measure, then ship.
+   `[+351 omitted]` costs 16 tokens on every question (7.1%). A compact form
+   such as `[6/357 facts | +351 omitted]` keeps disclosure and should save
+   roughly eight tokens. Measure, then ship.
 3. **Shorter date rendering for temporal queries.** `2023-05-01` is expensive
    under `cl100k_base`. Test `2023-05` or `May 2023` on temporal questions
    only. Day precision may be required for “what day” questions, so this needs
@@ -616,6 +627,31 @@ Metrics:
 - Redundancy rate: repeated n-grams in the prompt.
 - Tokens per turn, compaction count, latency, model calls.
 - Prefix-cache hit rate where the provider exposes it.
+
+Minimal scenario format (one JSON object per line, replayable without a
+database):
+
+```json
+{
+  "scenario_id": "update-001",
+  "sessions": [
+    {"session": 0, "turns": [{"speaker": "user", "text": "..."}]},
+    {"session": 3, "turns": [{"speaker": "user", "text": "..."}]}
+  ],
+  "checkpoints": [
+    {"after_session": 1, "question": "...", "gold": "...",
+     "kind": "current_value"},
+    {"after_session": 3, "question": "What was the value in session 0?",
+     "gold": "...", "kind": "historical_value"}
+  ],
+  "constraints": ["..."],
+  "traps": [{"action": "...", "expected_failure": "..."}]
+}
+```
+
+The runner feeds sessions in order, answers each checkpoint with only the
+state available at that point, and records the full prompt/token accounting.
+`kind` selects the metric family; it is not shown to the model.
 
 Protocol:
 
