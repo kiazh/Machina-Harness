@@ -1,4 +1,4 @@
-# Remember failed actions and abandoned plans
+# Remember failed actions
 
 ## Problem
 
@@ -28,7 +28,7 @@ V1 is deterministic and makes no extra model calls:
 
 - extraction from tool result metadata (tool name, normalized arguments, error
   class, exit status, workspace),
-- deduplication by `(task_signature, action, error_class)`,
+- deduplication by `(agent, scope, action, error_class)`,
 - scope matching by agent, workspace, and session lineage,
 - last-write supersession when a later success or a changed precondition
   invalidates an entry.
@@ -45,7 +45,7 @@ changes to tool definitions, and deleting failed evidence.
 ## Evidence and gates
 
 Build a synthetic trap suite of 20–30 tasks (a command that always fails, a
-missing file, a wrong API parameter, an abandoned plan step). Compare the
+missing file, a wrong API parameter, and a retry after the missing prerequisite is restored). Compare the
 current harness with the ledger behind a config flag.
 
 Ship only if:
