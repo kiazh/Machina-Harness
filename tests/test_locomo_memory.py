@@ -349,6 +349,70 @@ def test_lexical_evidence_token_cap_drops_whole_turns() -> None:
     assert "short second turn" not in kept[0]
 
 
+@pytest.mark.asyncio
+async def test_session_ingestion_adds_chunks_before_dating_them(monkeypatch) -> None:
+    import uuid
+    from types import SimpleNamespace
+
+    import machina.core.context as context_module
+    import machina.core.session as session_module
+    import machina.db.connection as db_module
+    import machina.memory.consolidator as consolidator_module
+    from machina.research.locomo_memory import build_memory_index
+
+    events: list[tuple[str, object]] = []
+    session_id = uuid.uuid4()
+
+    class FakeContext:
+        async def add_chunks_batch(self, chunks):
+            events.append(("chunks", chunks))
+
+    class FakeConsolidator:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def consolidate_session(self, session_id, agent_id):
+            return SimpleNamespace(status="empty", entries=[], checkpoint=None)
+
+    async def fake_create(**kwargs):
+        return SimpleNamespace(id=session_id)
+
+    async def fake_connect():
+        return None
+
+    async def fake_execute(sql, *args):
+        events.append(("sql", sql))
+        return "OK"
+
+    monkeypatch.setattr(context_module, "context_manager", FakeContext())
+    monkeypatch.setattr(session_module.session_manager, "create", fake_create)
+    monkeypatch.setattr(db_module.db, "connect", fake_connect)
+    monkeypatch.setattr(db_module.db, "execute", fake_execute)
+    monkeypatch.setattr(consolidator_module, "MemoryConsolidator", FakeConsolidator)
+
+    await build_memory_index(
+        [_conversation([1])],
+        object(),
+        variant="new",
+        prefix="test-session-ingestion",
+        ingestion="session",
+        config_fingerprint="test",
+        concurrency=1,
+    )
+
+    kinds = [kind for kind, _ in events]
+    chunk_index = kinds.index("chunks")
+    chunk_payload = next(payload for kind, payload in events if kind == "chunks")
+    context_update_index = next(
+        index
+        for index, (kind, payload) in enumerate(events)
+        if kind == "sql" and "UPDATE context_chunks" in str(payload)
+    )
+
+    assert chunk_index < context_update_index
+    assert chunk_payload[0]["payload"]["speaker"] == "Caroline"
+
+
 def test_index_fingerprint_covers_slice_and_ingestion(tmp_path: Path) -> None:
     from machina.research.locomo_memory import _index_fingerprint
 

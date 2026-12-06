@@ -704,17 +704,6 @@ async def build_memory_index(
                 agent_id=agent_id,
                 strict=True,
             )
-        chunks = [
-            {
-                "session_id": session_id,
-                "agent_id": agent_id,
-                "chunk_type": "user_message",
-                "payload": {"content": turn.text, "speaker": turn.speaker},
-                "token_count": get_token_count(turn.text),
-            }
-            for turn in turns
-        ]
-        await context_manager.add_chunks_batch(chunks)
         result = await consolidator.consolidate_session(session_id, agent_id)
         if result.status in {"failed", "partial"}:
             # ``consolidate_session`` converts provider/parse failures into a
@@ -750,13 +739,30 @@ async def build_memory_index(
                 for turn in turns:
                     dialogue_sessions[(conversation_index, turn.dia_id)] = session.id
                 recorded = await set_session_date(session.id, turns[0].recorded_at)
-                if recorded is not None and ingestion != "text":
-                    await db.execute(
-                        "UPDATE context_chunks SET created_at = $2 WHERE session_id = $1",
-                        session.id,
-                        recorded,
-                    )
                 text = format_session(turns, turns[0].recorded_at)
+                if ingestion != "text":
+                    # Insert the turns once, before the retry loop; a
+                    # consolidation retry must not duplicate context chunks or
+                    # count the same text twice. The date update follows the
+                    # insert so the chunks carry the replayed date.
+                    await context_manager.add_chunks_batch(
+                        [
+                            {
+                                "session_id": session.id,
+                                "agent_id": agent_id,
+                                "chunk_type": "user_message",
+                                "payload": {"content": turn.text, "speaker": turn.speaker},
+                                "token_count": get_token_count(turn.text),
+                            }
+                            for turn in turns
+                        ]
+                    )
+                    if recorded is not None:
+                        await db.execute(
+                            "UPDATE context_chunks SET created_at = $2 WHERE session_id = $1",
+                            session.id,
+                            recorded,
+                        )
                 session_facts: list[Any] = []
                 for attempt in range(3):
                     try:
