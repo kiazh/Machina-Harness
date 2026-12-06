@@ -107,3 +107,11 @@ def test_compare_arms_only_uses_shared_questions() -> None:
     assert comparison["shared_questions"] == 1
     assert comparison["left_judge_accuracy"] == 1.0
     assert comparison["right_judge_accuracy"] == 0.0
+
+
+def test_baseline_arm_accepts_a_token_matched_label() -> None:
+    from machina.research.locomo_stats import _baseline_arm_name
+
+    assert _baseline_arm_name({"new/weighted": [], "lexical-208": []}) == "lexical-208"
+    assert _baseline_arm_name({"new/weighted": [], "lexical": [], "lexical-208": []}) == "lexical"
+    assert _baseline_arm_name({"new/weighted": []}) is None

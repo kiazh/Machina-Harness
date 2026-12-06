@@ -247,6 +247,12 @@ def extract_arms(data: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return arms
 
 
+def _baseline_arm_name(arms: dict[str, list[dict[str, Any]]]) -> str | None:
+    if "lexical" in arms:
+        return "lexical"
+    return next((name for name in arms if name.startswith("lexical")), None)
+
+
 def _print_table(data: dict[str, Any], *, per_category: bool = False, samples: int = 2000) -> None:
     arms = extract_arms(data)
     if not arms:
@@ -272,18 +278,19 @@ def _print_table(data: dict[str, Any], *, per_category: bool = False, samples: i
                     f"{values['judge_accuracy']:>7.3f} "
                     f"[{values['judge_ci_low']:.3f}, {values['judge_ci_high']:.3f}]"
                 )
-    baseline = arms.get("lexical")
-    if baseline is not None:
+    baseline_name = _baseline_arm_name(arms)
+    if baseline_name is not None:
+        baseline = arms[baseline_name]
         for name, scores in arms.items():
-            if name == "lexical":
+            if name == baseline_name:
                 continue
-            comparison = compare_arms(name, scores, "lexical", baseline, samples=samples)
+            comparison = compare_arms(name, scores, baseline_name, baseline, samples=samples)
             if comparison is None:
                 continue
             f1 = comparison["f1"]
             judge = comparison["judge"]
             print(
-                f"\n{name} vs lexical (n={comparison['shared_questions']}): "
+                f"\n{name} vs {baseline_name} (n={comparison['shared_questions']}): "
                 f"dF1={f1['mean_difference']:+.3f} "
                 f"[{f1['ci_low']:+.3f}, {f1['ci_high']:+.3f}] p={f1['p_value']:.3f}; "
                 f"judge {comparison['left_judge_accuracy']:.3f} vs "
