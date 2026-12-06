@@ -112,10 +112,11 @@ the memory digest averaged **161**. That confounds retrieval quality with
 context compression.
 
 `--baseline-max-tokens` now truncates whole turns to a token budget, and the
-result reports the achieved mean. Run a matched pair (`--baseline-max-tokens
-160` against the default digest) and an uncompressed pair for reference. Never
-compare the uncompressed baseline to the compressed digest as if only
-retrieval differed.
+result reports the achieved mean. Run a matched pair (the held-out retrieval
+sweep measured 208.4 digest tokens, so `--baseline-max-tokens 208` is the
+pre-registered budget) and an uncompressed pair for reference. Never compare
+the uncompressed baseline to the compressed digest as if only retrieval
+differed.
 
 ### 4. Judge parse failures
 
