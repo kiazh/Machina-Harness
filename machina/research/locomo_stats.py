@@ -219,14 +219,25 @@ def compare_arms(
         return None
     left_f1 = [float(left[question].get("f1", 0.0)) for question in shared]
     right_f1 = [float(right[question].get("f1", 0.0)) for question in shared]
-    left_correct = _correct_labels([left[question] for question in shared])
-    right_correct = _correct_labels([right[question] for question in shared])
+    left_pairs = [left[question] for question in shared]
+    right_pairs = [right[question] for question in shared]
+    left_correct = _correct_labels(left_pairs)
+    right_correct = _correct_labels(right_pairs)
     return {
         "left": left_name,
         "right": right_name,
         "shared_questions": len(shared),
         "f1": paired_bootstrap_diff(left_f1, right_f1, samples=samples, seed=seed),
         "judge": mcnemar_exact(left_correct, right_correct),
+        "judge_difference": paired_bootstrap_diff(
+            left_correct, right_correct, samples=samples, seed=seed + 1
+        ),
+        "paired_judge_coverage": sum(
+            left_row.get("judge_label") in {"CORRECT", "WRONG"}
+            and right_row.get("judge_label") in {"CORRECT", "WRONG"}
+            for left_row, right_row in zip(left_pairs, right_pairs, strict=True)
+        )
+        / len(shared),
         "left_judge_accuracy": sum(left_correct) / len(shared),
         "right_judge_accuracy": sum(right_correct) / len(shared),
     }
@@ -289,12 +300,15 @@ def _print_table(data: dict[str, Any], *, per_category: bool = False, samples: i
                 continue
             f1 = comparison["f1"]
             judge = comparison["judge"]
+            difference = comparison["judge_difference"]
             print(
                 f"\n{name} vs {baseline_name} (n={comparison['shared_questions']}): "
                 f"dF1={f1['mean_difference']:+.3f} "
                 f"[{f1['ci_low']:+.3f}, {f1['ci_high']:+.3f}] p={f1['p_value']:.3f}; "
                 f"judge {comparison['left_judge_accuracy']:.3f} vs "
                 f"{comparison['right_judge_accuracy']:.3f}, "
+                f"dJudge={difference['mean_difference']:+.3f} "
+                f"[{difference['ci_low']:+.3f}, {difference['ci_high']:+.3f}], "
                 f"McNemar p={judge['p_value']:.3f} "
                 f"(+{judge['left_only']}/-{judge['right_only']})"
             )

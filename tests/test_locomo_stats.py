@@ -107,6 +107,9 @@ def test_compare_arms_only_uses_shared_questions() -> None:
     assert comparison["shared_questions"] == 1
     assert comparison["left_judge_accuracy"] == 1.0
     assert comparison["right_judge_accuracy"] == 0.0
+    assert comparison["judge_difference"]["mean_difference"] == 1.0
+    assert comparison["judge_difference"]["ci_low"] == 1.0
+    assert comparison["paired_judge_coverage"] == 1.0
 
 
 def test_baseline_arm_accepts_a_token_matched_label() -> None:
