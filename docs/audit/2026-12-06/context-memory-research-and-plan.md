@@ -87,6 +87,10 @@ small fraction of the full prompt, and the sixth fact buys a non-negative
 point estimate. The knee is at 5–6 facts; cutting facts is not where the token
 win is.
 
+Per-question artifacts and the paired statistics for both arms are in
+`artifacts/heldout-5facts.json`, `artifacts/heldout-6f-adaptive.json`, and
+`artifacts/holdout-token-arms-stats.txt`.
+
 ### 1.3 Dates are the dominant token overhead
 
 The six-fact digest was re-rendered three ways on the same index, retrieval
