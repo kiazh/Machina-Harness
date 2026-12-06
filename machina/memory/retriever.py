@@ -355,6 +355,9 @@ class MemoryRetriever:
         max_items: int = 6,
         max_chars: int = 1200,
         candidate_limit: int = 16,
+        diversity: float = 0.28,
+        selection: str = "mmr",
+        include_dates: bool = True,
     ) -> MemoryDigest:
         """Retrieve a wider candidate set, then compress it into a bounded digest.
 
@@ -381,6 +384,9 @@ class MemoryRetriever:
             query,
             max_items=max_items,
             max_chars=max_chars,
+            diversity=diversity,
+            selection=selection,
+            include_dates=include_dates,
         )
         log_event(
             "memory.retrieve.digest",

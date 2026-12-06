@@ -144,3 +144,63 @@ def test_hybrid_rank_fusion_rewards_agreement_across_score_scales() -> None:
     assert results[0].memory.id == shared.id
     assert results[0].source == "hybrid"
     assert retriever._merge_results([], [(shared, 0.5)])[0].score == pytest.approx(0.15)
+
+
+def test_digest_renders_recorded_dates_and_can_omit_them() -> None:
+    memory = _memory("Maria got a tattoo in 2021.", score=1.0)
+    object.__setattr__(memory.memory, "created_at", datetime(2023, 6, 19, tzinfo=UTC))
+
+    dated = build_memory_digest([memory], "When did Maria get a tattoo?")
+    undated = build_memory_digest(
+        [memory],
+        "When did Maria get a tattoo?",
+        include_dates=False,
+    )
+
+    assert "2023-06-19" in dated.text
+    assert "2023-06-19" not in undated.text
+    assert dated.candidates == (memory,)
+
+
+def test_topk_keeps_near_duplicate_list_items_that_mmr_drops() -> None:
+    memories = [
+        _memory("Maria visited Paris and London.", score=1.0),
+        _memory("Maria visited Paris and London and Rome.", score=0.99),
+        _memory("Maria prefers window seats.", score=0.60),
+    ]
+
+    topk = select_diverse(
+        memories,
+        "Which cities did Maria visit?",
+        max_items=2,
+        max_chars=500,
+        selection="topk",
+    )
+    mmr = select_diverse(
+        memories,
+        "Which cities did Maria visit?",
+        max_items=2,
+        max_chars=500,
+        diversity=0.9,
+    )
+
+    topk_text = " ".join(item.memory.content for item in topk)
+    mmr_text = " ".join(item.memory.content for item in mmr)
+    assert "London" in topk_text
+    assert "window seats" not in topk_text
+    assert "window seats" in mmr_text
+
+
+def test_digest_drops_whole_facts_instead_of_cutting_the_last_line() -> None:
+    memories = [
+        _memory(f"Fact number {index} is short and complete.", score=1.0 - index * 0.01)
+        for index in range(6)
+    ]
+
+    digest = build_memory_digest(memories, "facts", max_items=6, max_chars=125)
+
+    fact_lines = [line for line in digest.text.splitlines() if line.startswith("- ")]
+    assert fact_lines
+    for line in fact_lines:
+        assert line.endswith(".")
+    assert "…" not in digest.text

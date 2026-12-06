@@ -81,6 +81,7 @@ class MemoryDigest:
     selected: tuple[RetrievedMemory, ...]
     omitted: int
     char_count: int
+    candidates: tuple[RetrievedMemory, ...] = ()
 
 
 def _tokens(text: str) -> set[str]:
@@ -132,16 +133,47 @@ def _one_line(text: str, limit: int) -> str:
     return clean[: max(0, limit - 1)].rstrip() + "…"
 
 
-def _render_item(memory: RetrievedMemory) -> str:
+def _render_item(memory: RetrievedMemory, *, include_dates: bool = True) -> str:
     entry = memory.memory
     content = _one_line(entry.content, _CONTENT_CHAR_LIMIT)
     # Keep the prompt-visible wrapper compact; the caller retains the selected
-    # objects for importance and score use.
-    rendered = f"- [{entry.category}] {content}"
+    # objects for importance and score use. The date is the memory's recorded
+    # time (replayed from the dialogue date in benchmarks), which temporal
+    # questions need; without it the model sees "last week" with no anchor.
+    label = entry.category
+    if include_dates and entry.created_at is not None:
+        label = f"{label} · {entry.created_at.date().isoformat()}"
+    rendered = f"- [{label}] {content}"
     interpretation = memory.persona_interpretation
     if interpretation:
         rendered += f" (persona: {_one_line(interpretation, 120)})"
     return rendered
+
+
+def _take_by_budget(
+    memories: Sequence[RetrievedMemory],
+    *,
+    max_items: int,
+    max_chars: int,
+    include_dates: bool,
+) -> tuple[RetrievedMemory, ...]:
+    """Greedy relevance-only selection that still keeps whole facts."""
+    budget = max_chars - len("[memory digest: 0 of 0 facts]\n")
+    selected: list[RetrievedMemory] = []
+    for memory in memories:
+        if len(selected) >= max_items:
+            break
+        rendered = _render_item(memory, include_dates=include_dates)
+        if selected and len(rendered) + 1 > budget:
+            break
+        if not selected and len(rendered) > budget:
+            entry = memory.memory
+            allowed = max(20, budget - 60)
+            rendered = f"- [{entry.category}] {_one_line(entry.content, allowed)}"
+            budget = 0
+        selected.append(memory)
+        budget -= len(rendered) + 1
+    return tuple(selected)
 
 
 def select_diverse(
@@ -151,13 +183,19 @@ def select_diverse(
     max_items: int = 6,
     max_chars: int = 1200,
     diversity: float = 0.28,
+    selection: str = "mmr",
+    include_dates: bool = True,
 ) -> tuple[RetrievedMemory, ...]:
     """Select complementary memories with maximal marginal relevance.
 
     Relevance is the retriever's score plus memory importance; the query
     overlap is a small tie-breaker. Duplicate contents are collapsed before
     selection so repeated facts cannot crowd out a second useful fact.
+    ``selection="topk"`` bypasses the redundancy penalty for questions whose
+    answer is a list of near-duplicate items.
     """
+    if selection not in {"mmr", "topk"}:
+        raise ValueError(f"unknown digest selection mode: {selection}")
     if max_items <= 0 or max_chars < _MIN_DIGEST_CHARS:
         return ()
     query_tokens = _tokens(query)
@@ -171,6 +209,17 @@ def select_diverse(
         unique.append(memory)
     if not unique:
         return ()
+    if selection == "topk":
+        ranked = sorted(
+            unique,
+            key=lambda memory: (-memory.score, -memory.memory.importance),
+        )
+        return _take_by_budget(
+            ranked,
+            max_items=max_items,
+            max_chars=max_chars,
+            include_dates=include_dates,
+        )
 
     max_score = max(memory.score for memory in unique)
     token_sets = {id(memory): _tokens(memory.memory.content) for memory in unique}
@@ -206,7 +255,7 @@ def select_diverse(
                 best, best_score = memory, utility
         if best is None:
             break
-        rendered = _render_item(best)
+        rendered = _render_item(best, include_dates=include_dates)
         if selected and len(rendered) + 1 > char_budget:
             break
         if not selected and len(rendered) > char_budget:
@@ -229,10 +278,12 @@ def build_memory_digest(
     max_items: int = 6,
     max_chars: int = 1200,
     diversity: float = 0.28,
+    selection: str = "mmr",
+    include_dates: bool = True,
 ) -> MemoryDigest:
     """Render a bounded, query-conditioned digest with explicit omission."""
     if not memories or max_items <= 0 or max_chars < _MIN_DIGEST_CHARS:
-        return MemoryDigest("", (), 0, 0)
+        return MemoryDigest("", (), 0, 0, tuple(memories))
     unique_count = len(
         {_normalize(memory.memory.content) for memory in memories if memory.memory.content.strip()}
     )
@@ -242,17 +293,39 @@ def build_memory_digest(
         max_items=max_items,
         max_chars=max_chars,
         diversity=diversity,
+        selection=selection,
+        include_dates=include_dates,
     )
     if not selected:
-        return MemoryDigest("", (), unique_count, 0)
-    omitted = max(0, unique_count - len(selected))
-    header = f"[memory digest: {len(selected)} of {unique_count} facts]"
-    lines = [header, *(_render_item(memory) for memory in selected)]
-    if omitted:
-        lines.append(f"[+{omitted} omitted]")
-    text = "\n".join(lines)
-    if len(text) > max_chars:
-        # The final omission line is the first to lose under pressure, but the
-        # selected fact count already discloses that a digest is not complete.
-        text = text[: max(0, max_chars - 1)].rstrip() + "…"
-    return MemoryDigest(text, selected, omitted, len(text))
+        return MemoryDigest("", (), unique_count, 0, tuple(memories))
+    rendered = [(memory, _render_item(memory, include_dates=include_dates)) for memory in selected]
+    while rendered:
+        omitted = max(0, unique_count - len(rendered))
+        header = f"[memory digest: {len(rendered)} of {unique_count} facts]"
+        lines = [header, *(line for _, line in rendered)]
+        if omitted:
+            lines.append(f"[+{omitted} omitted]")
+        text = "\n".join(lines)
+        if len(text) <= max_chars:
+            break
+        # Drop whole facts rather than slicing the last one mid-sentence. A
+        # single over-budget fact is truncated only when nothing else fits.
+        if len(rendered) > 1:
+            rendered.pop()
+            continue
+        memory, line = rendered[0]
+        header = f"[memory digest: 1 of {unique_count} facts]"
+        allowance = max_chars - len(header) - 2
+        if allowance <= 0:
+            text = header[:max_chars]
+            rendered = []
+            break
+        rendered = [(memory, _one_line(line, allowance))]
+        text = "\n".join([header, rendered[0][1]])
+        if unique_count > 1:
+            text += f"\n[+{unique_count - 1} omitted]"
+        if len(text) > max_chars:
+            text = text[: max(0, max_chars - 1)].rstrip() + "…"
+        break
+    selected_memories = tuple(memory for memory, _ in rendered)
+    return MemoryDigest(text, selected_memories, omitted, len(text), tuple(memories))
