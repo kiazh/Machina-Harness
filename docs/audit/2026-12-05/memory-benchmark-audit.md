@@ -163,8 +163,10 @@ The 0.28 redundancy penalty suppressed near-duplicate facts, which are often
 the separate list items a multi-hop question needs (category 3 F1 was 0.161).
 
 `--digest-selection mmr|topk` and `--digest-diversity` expose the choice.
-A retrieval-only sweep on the held-out index (80 questions, weighted fusion,
-no answer inference, no model calls) chose the default:
+The default remains the pre-registered MMR 0.28/6 from the conversation-0
+pilot. A retrieval-only sweep on the held-out index (80 questions, weighted
+fusion, no answer inference, no model calls) is a **sensitivity check**, not
+the selection run:
 
 | Selection | Diversity | Max facts | Turn recall | Turn hit | Session recall | Candidate turn | Tokens |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -176,9 +178,10 @@ no answer inference, no model calls) chose the default:
 | top-k | 0.00 | 8 | **0.463** | **0.562** | 0.741 | 0.515 | 271.6 |
 
 The spread is within sampling noise at n=80; MMR 0.28/6 keeps the best turn-hit
-rate without paying the 31% evidence-token increase of eight facts. This is a
-retrieval-only selection, not evidence that one mode answers better. The answer
-run records the chosen setting.
+rate without paying the 31% evidence-token increase of eight facts. Because the
+default was fixed on conversation 0 before this sweep, these held-out numbers
+are reported as robustness evidence, not as tuning input. The answer run records
+the chosen setting.
 
 ### 8. Statistical power
 
