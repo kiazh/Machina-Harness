@@ -451,11 +451,7 @@ class MemoryConsolidator:
 
         # Existing memories are needed by both dedup paths; fetch once. This
         # path reads only content/id, so the vector column is projected away.
-        existing_memories = (
-            await self.store.search(agent_id=agent_id, limit=1000, include_embedding=False)
-            if eligible
-            else []
-        )
+        existing_memories = await self._existing_memories(agent_id) if eligible else []
         # Normalize each stored memory once: the map answers both the
         # duplicate check and the access-bump target lookup.
         existing_by_content = {_normalize(m.content): m for m in existing_memories}
@@ -676,9 +672,7 @@ class MemoryConsolidator:
         # so the vector branch below used to be dead code and paraphrased text
         # injections duplicated stored memories.
         await self._embed_candidates(eligible, failure_op="consolidator.consolidate_from_text")
-        existing_memories = await self.store.search(
-            agent_id=agent_id, limit=1000, include_embedding=False
-        )
+        existing_memories = await self._existing_memories(agent_id)
         existing_by_content = {_normalize(m.content): m for m in existing_memories}
         seen = set(existing_by_content)
         seen_embeddings: list[list[float]] = []
@@ -771,10 +765,12 @@ class MemoryConsolidator:
 
             if chunk_type == "user_message":
                 content = payload.get("content", "")
-                lines.append(f"User: {content}")
+                speaker = payload.get("speaker") or "User"
+                lines.append(f"{speaker}: {content}")
             elif chunk_type == "assistant_message":
                 content = payload.get("content", "")
-                lines.append(f"Assistant: {content}")
+                speaker = payload.get("speaker") or "Assistant"
+                lines.append(f"{speaker}: {content}")
             elif chunk_type == "tool_call":
                 tool = payload.get("tool", "unknown")
                 args = json.dumps(payload.get("args", {}), default=str)
@@ -787,6 +783,29 @@ class MemoryConsolidator:
                 lines.append(f"Result: {content}")
 
         return "\n".join(lines)
+
+    async def _existing_memories(self, agent_id: str) -> list[MemoryEntry]:
+        """Load every stored memory for dedup, not just the first 1000.
+
+        The previous fixed ``limit=1000`` silently stopped seeing older rows,
+        so a long-lived agent could accumulate duplicates outside the window.
+        Pages are ordered by importance/recency; content dedup does not care
+        about order, it needs completeness.
+        """
+        page_size = 1000
+        offset = 0
+        existing: list[MemoryEntry] = []
+        while True:
+            page = await self.store.search(
+                agent_id=agent_id,
+                limit=page_size,
+                offset=offset,
+                include_embedding=False,
+            )
+            existing.extend(page)
+            if len(page) < page_size:
+                return existing
+            offset += page_size
 
     async def _extract_memories(
         self,

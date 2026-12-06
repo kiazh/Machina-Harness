@@ -89,6 +89,77 @@ async def test_text_consolidation_strict_mode_surfaces_extraction_failure(monkey
 
 
 @pytest.mark.asyncio
+async def test_consolidate_session_reports_extraction_failure_instead_of_empty(monkeypatch) -> None:
+    from machina.memory import consolidator as module
+
+    class FakeContext:
+        async def get_chunks_since(self, session_id, **kwargs):
+            return [
+                SimpleNamespace(
+                    chunk_type="user_message",
+                    payload={"content": "I adopted a puppy.", "speaker": "Caroline"},
+                    created_at=None,
+                )
+            ]
+
+    async def fail(self, *args, **kwargs):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(module, "context_manager", FakeContext())
+    monkeypatch.setattr(MemoryConsolidator, "_extract_memories", fail)
+    consolidator = MemoryConsolidator(llm_provider=object())
+    consolidator.store = SimpleNamespace()
+
+    result = await consolidator.consolidate_session(uuid.uuid4(), "agent")
+
+    assert result.status == "failed"
+    assert result.entries == []
+    assert result.checkpoint is None
+
+
+@pytest.mark.asyncio
+async def test_dedup_reads_past_the_first_thousand_memories() -> None:
+    entries = [_entry(f"fact {index}") for index in range(1001)]
+    calls: list[tuple[int, int]] = []
+
+    class FakeStore:
+        async def search(self, *, limit: int, offset: int, **kwargs):
+            calls.append((limit, offset))
+            return entries[offset : offset + limit]
+
+    consolidator = MemoryConsolidator(llm_provider=object())
+    consolidator.store = FakeStore()
+
+    loaded = await consolidator._existing_memories("agent")
+
+    assert len(loaded) == 1001
+    assert calls == [(1000, 0), (1000, 1000)]
+
+
+def test_format_conversation_keeps_the_chunk_speaker() -> None:
+    from types import SimpleNamespace
+
+    consolidator = MemoryConsolidator(llm_provider=object())
+    chunks = [
+        SimpleNamespace(
+            chunk_type="user_message",
+            payload={"content": "I adopted a puppy.", "speaker": "Caroline"},
+            created_at=None,
+        ),
+        SimpleNamespace(
+            chunk_type="user_message",
+            payload={"content": "I started a new job.", "speaker": "Melanie"},
+            created_at=None,
+        ),
+    ]
+
+    text = consolidator._format_conversation(chunks)
+
+    assert "Caroline: I adopted a puppy." in text
+    assert "Melanie: I started a new job." in text
+
+
+@pytest.mark.asyncio
 async def test_consolidator_defaults_to_production_extraction_prompt(monkeypatch) -> None:
     from machina.core.usage import usage_store
 
