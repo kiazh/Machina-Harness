@@ -128,11 +128,14 @@ def test_memory_index_state_round_trips_for_resume() -> None:
         date_facts=1,
         attributed_facts=2,
         examples=["Caroline attended the support group."],
+        extraction_provider="copilot",
+        extraction_model="gpt-4.1-2025-04-14",
     )
 
     restored = MemoryIndex.from_state(json.loads(json.dumps(index.to_state())))
 
     assert restored == index
+    assert restored.to_dict()["extraction_model"] == "gpt-4.1-2025-04-14"
 
 
 def test_load_locomo_retains_session_key_and_recorded_date(tmp_path: Path) -> None:

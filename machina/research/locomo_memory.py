@@ -146,10 +146,14 @@ class MemoryIndex:
     date_facts: int
     attributed_facts: int
     examples: list[str] = field(default_factory=list)
+    extraction_provider: str | None = None
+    extraction_model: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "variant": self.variant,
+            "extraction_provider": self.extraction_provider,
+            "extraction_model": self.extraction_model,
             "conversations": len(self.agent_ids),
             "sessions": len(self.session_ids),
             "facts": self.total_facts,
@@ -167,6 +171,8 @@ class MemoryIndex:
         """JSON-safe index identity for resuming a failed benchmark run."""
         return {
             "variant": self.variant,
+            "extraction_provider": self.extraction_provider,
+            "extraction_model": self.extraction_model,
             "agent_ids": {str(key): value for key, value in self.agent_ids.items()},
             "session_ids": [str(value) for value in self.session_ids],
             "dialogue_sessions": {
@@ -196,6 +202,8 @@ class MemoryIndex:
             date_facts=int(state["date_facts"]),
             attributed_facts=int(state["attributed_facts"]),
             examples=list(state.get("examples", [])),
+            extraction_provider=state.get("extraction_provider"),
+            extraction_model=state.get("extraction_model"),
         )
 
 
@@ -326,6 +334,8 @@ async def build_memory_index(
     prefix: str,
     max_sessions: int | None = None,
     extraction_prompt: str | None = None,
+    extraction_provider: str | None = None,
+    extraction_model: str | None = None,
     concurrency: int = 2,
 ) -> MemoryIndex:
     """Replay each conversation session through the production consolidator.
@@ -423,6 +433,8 @@ async def build_memory_index(
         date_facts=date_facts,
         attributed_facts=attributed,
         examples=examples,
+        extraction_provider=extraction_provider,
+        extraction_model=extraction_model,
     )
 
 
@@ -817,6 +829,17 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             prompt = LEGACY_EXTRACTION_PROMPT if variant == "old" else None
             if args.reuse_index and variant in output["index_state"]:
                 index = MemoryIndex.from_state(output["index_state"][variant])
+                prior_index = output["index"].get(variant, {})
+                index.extraction_provider = (
+                    index.extraction_provider
+                    or prior_index.get("extraction_provider")
+                    or prior.get("provider")
+                )
+                index.extraction_model = (
+                    index.extraction_model
+                    or prior_index.get("extraction_model")
+                    or prior.get("model")
+                )
                 reused.add(variant)
                 output["index"][variant] = index.to_dict()
             else:
@@ -827,6 +850,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                     prefix=variant_prefix,
                     max_sessions=args.sessions,
                     extraction_prompt=prompt,
+                    extraction_provider=args.provider,
+                    extraction_model=getattr(provider, "model", None) or args.model,
                     concurrency=args.concurrency,
                 )
                 output["index"][variant] = index.to_dict()
