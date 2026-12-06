@@ -214,12 +214,16 @@ def test_memory_index_state_round_trips_for_resume() -> None:
         empty_sessions=1,
         extraction_provider="copilot",
         extraction_model="gpt-4.1-2025-04-14",
+        ingestion="session",
+        config_fingerprint="abc123",
+        fact_turns={"fact-1": "D1:1", "fact-2": "D1:2", "fact-3": "D1:3"},
     )
 
     restored = MemoryIndex.from_state(json.loads(json.dumps(index.to_state())))
 
     assert restored == index
     assert restored.to_dict()["extraction_model"] == "gpt-4.1-2025-04-14"
+    assert restored.to_dict()["turn_mapping_coverage"] == 1.0
 
 
 def test_load_locomo_retains_session_key_and_recorded_date(tmp_path: Path) -> None:
@@ -261,3 +265,147 @@ def test_retriever_rejects_unknown_fusion_mode() -> None:
 
     with pytest.raises(ValueError):
         MemoryRetriever(fusion_mode="bogus")
+
+
+def _conversation(categories: list[int]) -> Conversation:
+    questions = tuple(
+        Question(f"Question {index}", ("D1:1",), category, "answer")
+        for index, category in enumerate(categories)
+    )
+    return Conversation((_turn("D1:1", "I went to the support group."),), questions)
+
+
+def test_question_selection_stratifies_conversations_and_categories() -> None:
+    conversations = [
+        _conversation([1, 2, 3, 4] * 5),
+        _conversation([1, 3, 4] * 5),
+    ]
+
+    selected = _select_questions(conversations, max_questions=16, require_evidence=False)
+
+    counts: dict[int, int] = {}
+    for conversation_index, _ in selected:
+        counts[conversation_index] = counts.get(conversation_index, 0) + 1
+    assert counts == {0: 8, 1: 8}
+    categories = [question.category for _, question in selected]
+    assert set(categories) == {1, 2, 3, 4}
+    # Category 2 exists only in conversation 0, so it is sampled but cannot
+    # force the other categories to disappear.
+    assert categories.count(2) >= 1
+
+
+def test_question_selection_balances_categories_when_available() -> None:
+    conversations = [
+        _conversation([1, 2, 3, 4] * 3),
+        _conversation([1, 2, 3, 4] * 3),
+    ]
+
+    selected = _select_questions(conversations, max_questions=16, require_evidence=False)
+
+    categories = [question.category for _, question in selected]
+    assert categories.count(1) == 4
+    assert categories.count(2) == 4
+    assert categories.count(3) == 4
+    assert categories.count(4) == 4
+
+
+def test_locomo_date_parser_handles_time_and_month_first_forms() -> None:
+    from datetime import UTC, datetime
+
+    from machina.research.locomo_memory import _parse_locomo_date
+
+    assert _parse_locomo_date("10:04 am on 19 June, 2023") == datetime(2023, 6, 19, tzinfo=UTC)
+    assert _parse_locomo_date("May 7, 2023") == datetime(2023, 5, 7, tzinfo=UTC)
+    assert _parse_locomo_date("February 2023") == datetime(2023, 2, 1, tzinfo=UTC)
+    assert _parse_locomo_date("unknown") is None
+
+
+def test_best_dialogue_turn_maps_fact_content_to_a_turn() -> None:
+    from machina.research.locomo_memory import _best_dialogue_turn
+
+    turns = [
+        _turn("D1:1", "I adopted a puppy named Biscuit."),
+        _turn("D1:2", "I started a new job at the bakery."),
+    ]
+
+    dia_id, score = _best_dialogue_turn("Caroline adopted a puppy named Biscuit.", turns)
+
+    assert dia_id == "D1:1"
+    assert score > 0.5
+
+
+def test_lexical_evidence_token_cap_drops_whole_turns() -> None:
+    from machina.research.locomo_memory import _fit_evidence_to_tokens
+
+    lines = [
+        "Caroline: " + ("detail " * 40),
+        "Caroline: short second turn",
+    ]
+
+    kept = _fit_evidence_to_tokens(lines, 20)
+
+    assert len(kept) == 1
+    assert kept[0].endswith("…")
+    assert "short second turn" not in kept[0]
+
+
+def test_index_fingerprint_covers_slice_and_ingestion(tmp_path: Path) -> None:
+    from machina.research.locomo_memory import _index_fingerprint
+
+    dataset = tmp_path / "locomo.json"
+    dataset.write_text("[]", encoding="utf-8")
+    conversations = [_conversation([1, 2])]
+
+    def fingerprint(ingestion: str = "session", selected=conversations) -> str:
+        return _index_fingerprint(
+            str(dataset),
+            selected,
+            variant="new",
+            sessions=None,
+            extraction_prompt=None,
+            ingestion=ingestion,
+        )
+
+    baseline = fingerprint()
+
+    assert fingerprint() == baseline
+    assert fingerprint(ingestion="text") != baseline
+    assert fingerprint(selected=[]) != baseline
+
+
+def test_judge_parse_failures_are_not_removed_from_the_denominator() -> None:
+    from machina.research.locomo_memory import _answer_metrics
+
+    scores = [
+        {
+            "question": "q1",
+            "category": 1,
+            "gold_answer": "a",
+            "prediction": "a",
+            "f1": 1.0,
+            "exact_match": True,
+            "judge_label": "CORRECT",
+            "evidence_tokens": 10,
+            "evidence_chars": 40,
+            "retrieval_ms": 1.0,
+        },
+        {
+            "question": "q2",
+            "category": 1,
+            "gold_answer": "b",
+            "prediction": "b",
+            "f1": 1.0,
+            "exact_match": True,
+            "judge_label": None,
+            "evidence_tokens": 10,
+            "evidence_chars": 40,
+            "retrieval_ms": 1.0,
+        },
+    ]
+
+    metrics = _answer_metrics(scores, judge=True, wall_ms=1.0)
+
+    assert metrics.judge_accuracy == 0.5
+    assert metrics.judge_accuracy_parsed == 1.0
+    assert metrics.judge_parse_failures == 1
+    assert metrics.judge_coverage == 0.5
