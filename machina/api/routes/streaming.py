@@ -67,14 +67,14 @@ async def _heartbeats_until(task: asyncio.Task[Any]) -> AsyncGenerator[None, Non
 
 
 class _ClaimGuardedStream:
-    """Async iterator that releases the turn claim even if never started.
+    """Async iterator that releases the turn claim only if never started.
 
     An unstarted async generator's ``finally`` does not run, and Starlette
     does not ``aclose`` a body iterator it never iterated. The claim is
     acquired before headers, so this guard must release it on an early
-    ``aclose`` and must not double-release a stream that ran its own cleanup
-    (``end_turn`` is stale-safe). ``aclose`` always drains the source first,
-    then releases.
+    ``aclose``. A stream that actually ran owns its cleanup: its ``finally``
+    releases the claim or deliberately defers while owned work retires, so
+    releasing again here would break that retention.
     """
 
     def __init__(self, source: AsyncGenerator[str, None], release: Any) -> None:
@@ -106,10 +106,11 @@ class _ClaimGuardedStream:
                 except Exception:
                     logger.exception("claim-guarded stream aclose failed")
         finally:
-            try:
-                await self._release()
-            except Exception:
-                logger.exception("claim release on stream aclose failed")
+            if not self._started:
+                try:
+                    await self._release()
+                except Exception:
+                    logger.exception("claim release on stream aclose failed")
 
 
 class _ClaimGuardedStreamingResponse(StreamingResponse):

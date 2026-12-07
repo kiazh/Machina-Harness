@@ -60,3 +60,37 @@ async def test_unstarted_body_response_releases_the_turn_claim():
 
     assert source.closed is True
     assert released == ["released"]
+
+
+@pytest.mark.asyncio
+async def test_started_stream_owns_its_claim_cleanup():
+    class OneItem:
+        def __init__(self) -> None:
+            self._sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            if self._sent:
+                raise StopAsyncIteration
+            self._sent = True
+            return "data"
+
+        async def aclose(self) -> None:
+            return None
+
+    released: list[str] = []
+
+    async def release() -> None:
+        released.append("released")
+
+    stream = _ClaimGuardedStream(OneItem(), release)
+    assert await stream.__anext__() == "data"
+    with pytest.raises(StopAsyncIteration):
+        await stream.__anext__()
+    await stream.aclose()
+
+    # The event_stream's own finally releases or deliberately defers; the
+    # guard must not force a release behind it.
+    assert released == []

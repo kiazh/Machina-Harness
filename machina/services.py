@@ -200,7 +200,8 @@ def _checkpoint_for_session(session: Session) -> dict[str, Any] | None:
     """
     from machina.core.checkpoint import build_checkpoint
 
-    state = session.state if isinstance(session.state, dict) else {}
+    state = getattr(session, "state", None)
+    state = state if isinstance(state, dict) else {}
     raw_constraints = state.get("constraints")
     constraints = (
         [str(value) for value in raw_constraints if str(value).strip()][:16]
@@ -213,7 +214,7 @@ def _checkpoint_for_session(session: Session) -> dict[str, Any] | None:
         if isinstance(raw_questions, list)
         else []
     )
-    objective = str(session.goal or "").strip() or "Continue the current task"
+    objective = str(getattr(session, "goal", "") or "").strip() or "Continue the current task"
     try:
         return build_checkpoint(
             objective=objective,
