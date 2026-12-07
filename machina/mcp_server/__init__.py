@@ -461,13 +461,16 @@ def _chat_command(prompt: str, session_id: str | None, mode: str | None) -> list
 
 
 def _parse_session_id(output: str) -> str | None:
+    """Parse the CLI's own ``Session ID:`` line from stderr.
+
+    Never scan arbitrary UUIDs: a model reply or tool result can contain one.
+    The CLI emits this line on stderr, outside the model reply stream; the
+    last exact line wins so a repeated header cannot confuse the result.
+    """
     match = None
-    for match in _SESSION_LINE_RE.finditer(output):  # keep the last
+    for match in _SESSION_LINE_RE.finditer(output):
         pass
-    if match is not None:
-        return match.group("session_id")
-    found = SESSION_ID_PATTERN.findall(output)
-    return found[-1] if found else None
+    return match.group("session_id") if match is not None else None
 
 
 def _extract_reply(output: str) -> str:
@@ -629,7 +632,7 @@ async def machina_chat(prompt: str, session_id: str | None = None, mode: str | N
     if "error" in result_box:
         raise result_box["error"]
     result = result_box["result"]
-    parsed_session = _parse_session_id(result.output)
+    parsed_session = _parse_session_id(result.stderr)
     reply = _bounded(_extract_reply(result.output), MAX_REPLY_CHARS)
     if result.timed_out:
         return _json_text(
