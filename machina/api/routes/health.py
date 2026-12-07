@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
@@ -10,6 +12,22 @@ from machina.api.auth import require_api_key
 from machina.db import connection as _connection
 
 router = APIRouter()
+
+_TOTALS_TTL_SECONDS = 15.0
+_totals_cache: tuple[float, dict[str, int]] | None = None
+
+
+async def _usage_totals() -> dict[str, int]:
+    """Cache the full-ledger aggregate for the scrape path, not request latency."""
+    global _totals_cache
+    now = time.monotonic()
+    if _totals_cache is not None and now - _totals_cache[0] < _TOTALS_TTL_SECONDS:
+        return _totals_cache[1]
+    from machina.core.usage import usage_store
+
+    totals = await usage_store.totals()
+    _totals_cache = (now, totals)
+    return totals
 
 
 # legacy alias — preserved per the removal plan in routes/__init__.py; do not remove.
@@ -45,12 +63,11 @@ async def ready() -> dict[str, str]:
 @router.get("/metrics", dependencies=[Depends(require_api_key)])
 async def prometheus_metrics() -> PlainTextResponse:
     """Return Prometheus-formatted metrics including LLM usage totals."""
-    from machina.core.usage import usage_store
     from machina.observability.metrics import prometheus_text
 
     body = prometheus_text()
     if _connection.db.connected:
-        totals = await usage_store.totals()
+        totals = await _usage_totals()
         body += (
             "# HELP machina_llm_usage_requests_total Durable LLM call attempts.\n"
             "# TYPE machina_llm_usage_requests_total counter\n"

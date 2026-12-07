@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-12-05.harness.1"
+_RUNTIME_SCHEMA_VERSION = "2026-12-07.schema-sync.1"
 _RUNTIME_SCHEMA_FILES = (
     "growth_schema.sql",
     "delegation_schema.sql",
@@ -500,13 +500,17 @@ class Database:
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended('machina:runtime_migrations', 0))"
                 )
-                await conn.execute(schema_sql)
+                # Schema/index work is not a request-path query. The pool's
+                # 30s command_timeout would abort a large backfill or index
+                # build and roll back the whole migration; disable it for the
+                # migration transaction only.
+                await conn.execute(schema_sql, timeout=None)
                 if default_schema:
                     for name in _RUNTIME_SCHEMA_FILES:
                         with open(
                             os.path.join(os.path.dirname(__file__), name), encoding="utf-8"
                         ) as f:
-                            await conn.execute(f.read())
+                            await conn.execute(f.read(), timeout=None)
                     await conn.execute(_SCHEMA_META_DDL)
                     await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
 
@@ -522,17 +526,24 @@ class Database:
             )
             if applied == _RUNTIME_SCHEMA_VERSION:
                 return
+            # An existing install may predate columns/tables that only live in
+            # schema.sql. Applying the full idempotent schema here is the one
+            # source of truth; the runtime files and constants below cover
+            # migrations that intentionally are not in the fresh-install DDL.
+            schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
+            with open(schema_path, encoding="utf-8") as f:
+                await conn.execute(f.read(), timeout=None)
             for name in _RUNTIME_SCHEMA_FILES:
                 with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
-                    await conn.execute(f.read())
-            await conn.execute(_CONTEXT_EVENT_ORDER_MIGRATION)
-            await conn.execute(_CONTEXT_ARCHIVE_EVENT_ORDER_MIGRATION)
-            await conn.execute(_MEMORY_EMBEDDING_SPACE_MIGRATION)
-            await conn.execute(_MEMORY_GRAPH_MIGRATION)
-            await conn.execute(_USAGE_LEDGER_MIGRATION)
-            await conn.execute(_TOOL_ARTIFACTS_MIGRATION)
-            await conn.execute(_OPTIMIZATION_MIGRATION)
-            await conn.execute(_AUDIT_HOT_INDEXES_MIGRATION)
+                    await conn.execute(f.read(), timeout=None)
+            await conn.execute(_CONTEXT_EVENT_ORDER_MIGRATION, timeout=None)
+            await conn.execute(_CONTEXT_ARCHIVE_EVENT_ORDER_MIGRATION, timeout=None)
+            await conn.execute(_MEMORY_EMBEDDING_SPACE_MIGRATION, timeout=None)
+            await conn.execute(_MEMORY_GRAPH_MIGRATION, timeout=None)
+            await conn.execute(_USAGE_LEDGER_MIGRATION, timeout=None)
+            await conn.execute(_TOOL_ARTIFACTS_MIGRATION, timeout=None)
+            await conn.execute(_OPTIMIZATION_MIGRATION, timeout=None)
+            await conn.execute(_AUDIT_HOT_INDEXES_MIGRATION, timeout=None)
             await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
 
     # Standalone growth-migration entry point; migration tests apply it, no production caller. Kept (R4-106).

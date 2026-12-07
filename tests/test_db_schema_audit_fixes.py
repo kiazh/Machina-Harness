@@ -61,6 +61,11 @@ async def test_audit_drift_columns_and_indexes(disposable_postgres):
 
     cache_indexes = await _indexes(db, "semantic_cache_entries")
     assert "idx_semantic_cache_workspace_created" in cache_indexes
+    usage_indexes = await _indexes(db, "llm_usage")
+    assert "idx_llm_usage_status_created" in usage_indexes
+    assert "idx_llm_usage_reserved_created" in usage_indexes
+    archive_indexes = await _indexes(db, "context_archive")
+    assert "idx_context_archive_session_chunk" in archive_indexes
 
 
 async def test_initialize_runtime_schema_second_boot_is_noop(disposable_postgres):
@@ -84,6 +89,20 @@ async def test_initialize_runtime_schema_second_boot_is_noop(disposable_postgres
     assert {"authority_fingerprint", "input_revision", "mode"}.issubset(cache)
     assert "idx_semantic_cache_workspace_created" in await _indexes(db, "semantic_cache_entries")
     assert "idx_sessions_title_fts" in await _indexes(db, "sessions")
+
+
+async def test_runtime_schema_restores_fresh_only_columns_and_tables(disposable_postgres):
+    """An existing install must receive columns/tables that live only in schema.sql."""
+    db = disposable_postgres
+
+    await db.execute("ALTER TABLE sessions DROP COLUMN IF EXISTS is_fork")
+    await db.execute("DROP TABLE IF EXISTS learning_reviews CASCADE")
+    await db.execute("DELETE FROM schema_meta WHERE key = 'runtime_schema_version'")
+
+    await db.initialize_runtime_schema()
+
+    assert "is_fork" in await _columns(db, "sessions")
+    assert await db.fetchval("SELECT to_regclass('learning_reviews')") is not None
 
 
 async def test_runtime_schema_upgrades_old_db_without_drift_columns(disposable_postgres):

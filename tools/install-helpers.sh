@@ -326,7 +326,9 @@ start_docker_db() {
     container_password="$(docker_db_container_password machina-db)"
     if [ -z "$container_password" ]; then
       warn "machina-db is $container_state but its credentials could not be read (docker inspect failed or POSTGRES_PASSWORD is unset)."
-      warn "  fix: docker rm -f machina-db, then re-run this installer"
+      warn "  Do not delete the container: it may hold your only database copy."
+      warn "  Inspect it with: docker inspect machina-db"
+      warn "  Then set DATABASE_URL to the container's POSTGRES_PASSWORD and re-run."
       return 2
     fi
     container_url="postgresql://postgres:${container_password}@127.0.0.1:5432/machina"
@@ -338,8 +340,10 @@ start_docker_db() {
       if [ "$env_url" != "$container_url" ]; then
         warn "machina-db is $container_state but its password differs from DATABASE_URL in $ENV_FILE."
         warn "Refusing to reuse it: init would retry for 60s and Homebrew cannot repair a custom DATABASE_URL."
-        warn "  fix A: docker rm -f machina-db, then re-run this installer (fresh container + URL)"
-        warn "  fix B: set DATABASE_URL in $ENV_FILE to the container's POSTGRES_PASSWORD (docker inspect machina-db)"
+        warn "  Do not delete the container: it may hold your only database copy."
+        warn "  Set DATABASE_URL in $ENV_FILE to the container's POSTGRES_PASSWORD:"
+        warn "    docker inspect machina-db"
+        warn "  Recreate the container only after a verified database backup."
         return 2
       fi
       log "machina-db $container_state; DATABASE_URL matches its credentials, reusing it"
@@ -358,8 +362,12 @@ start_docker_db() {
   DB_PASS="$(rand_hex | cut -c1-32)"
   DB_URL="postgresql://postgres:${DB_PASS}@127.0.0.1:5432/machina"
   log "Starting local Postgres (pgvector/pgvector:pg16 on 127.0.0.1:5432)"
+  # A named volume is the difference between a restart and permanent data
+  # loss. Keep it even when the container is recreated.
+  docker volume create machina-pgdata >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2086
   docker run -d --name machina-db --restart unless-stopped \
+    -v machina-pgdata:/var/lib/postgresql/data \
     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$DB_PASS" -e POSTGRES_DB=machina \
     -p 127.0.0.1:5432:5432 "$PGVECTOR_IMAGE" >/dev/null || return 1
   # Point a default DATABASE_URL at the generated credentials; a custom URL

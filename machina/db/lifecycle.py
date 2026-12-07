@@ -178,6 +178,8 @@ def _create_container(container: str) -> bool:
                 "POSTGRES_DB=machina",
                 "-p",
                 f"127.0.0.1:{port}:5432",
+                "-v",
+                "machina-pgdata:/var/lib/postgresql/data",
                 "pgvector/pgvector:pg16",
             ],
             capture_output=True,

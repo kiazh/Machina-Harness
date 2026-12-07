@@ -262,6 +262,10 @@ DO $$ BEGIN
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_context_archive_session ON context_archive(session_id);
+-- Text recall probes live+archive membership by this pair; without it the
+-- correlated NOT EXISTS scans the session archive per candidate.
+CREATE INDEX IF NOT EXISTS idx_context_archive_session_chunk
+    ON context_archive(session_id, chunk_id);
 CREATE INDEX IF NOT EXISTS idx_context_archive_fts ON context_archive
     USING GIN (to_tsvector('english', COALESCE(search_text, '')));
 CREATE INDEX IF NOT EXISTS idx_context_archive_embedding ON context_archive
@@ -598,6 +602,13 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_agent ON llm_usage(agent_id, created_at
 CREATE INDEX IF NOT EXISTS idx_llm_usage_session_status ON llm_usage(session_id, status);
 -- Composite index for UsageStore.summary(): WHERE agent_id = $1 [FILTER status]
 CREATE INDEX IF NOT EXISTS idx_llm_usage_agent_status ON llm_usage(agent_id, status);
+-- Startup reservation cleanup and retention filter by status/created_at;
+-- the totals scrape aggregates the whole ledger. Keep the lifecycle scans
+-- indexable instead of seq-scanning every boot/scrape.
+CREATE INDEX IF NOT EXISTS idx_llm_usage_status_created
+    ON llm_usage(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_reserved_created
+    ON llm_usage(created_at) WHERE status = 'reserved';
 
 -- ─── Durable Tool Artifacts (token-efficiency T2) ─────────────────────────
 -- Immutable originals for oversized tool results. The model sees a bounded

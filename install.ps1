@@ -297,7 +297,8 @@ function Start-DockerDatabase($EnvFile) {
         $port = Select-DockerDbPort
         $password = New-HexSecret 16
         Write-Step "Starting PostgreSQL with Docker on 127.0.0.1:$port"
-        & docker run -d --name $name --restart unless-stopped -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16 | Out-Null
+        & docker volume create machina-pgdata *> $null
+        & docker run -d --name $name --restart unless-stopped -v machina-pgdata:/var/lib/postgresql/data -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16 | Out-Null
         if ($LASTEXITCODE -ne 0) { return $false }
     } else {
         & docker update --restart unless-stopped $name *> $null
