@@ -7,7 +7,7 @@ path. Do not present an item as shipped until its consumer is live.
 |---|---|---|---|
 | Slash-command rename | yes | UI dispatch, help, self-knowledge, docs | User muscle memory only |
 | `platform.contract` | yes | gateway method + generated TS contract | None; read-only metadata |
-| Canonical event adapter | no | tests only | Dead code and a second event model |
+| Canonical event vocabulary | yes | `platform.contract` derives from the live protocol schema | None; no second event model |
 | Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
 | Plugin manifest validation | yes | `platform.plugins` discovery | Discovery only; no execution host |
 | `local` profile | no | contract matrix only | Clients planning around a runtime that does not exist |
@@ -16,8 +16,9 @@ path. Do not present an item as shipped until its consumer is live.
 
 1. **No new public surface without a consumer.** A module, endpoint, or method
    lands with the adapter that uses it and an end-to-end test.
-2. **One authoritative store.** The canonical event adapter translates at the
-   boundary; it must not create a second durable event log or transcript.
+2. **One event schema.** `platform.contract` derives its event vocabulary from
+   `machina/protocol/events.json`. Do not add a parallel event model or a
+   translation layer that can drift.
 3. **No platform metadata in prompts.** Contract/profile/rule/plugin metadata
    stays out of `FEATURES`, the system prompt, and memory extraction unless a
    measured token-budget change is explicitly approved.
@@ -31,7 +32,7 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Canonical event adapter → live SSE/gateway emission + client consumption.
-2. Plugin host → manifest loading, capability enforcement, sample plugin.
-3. PostgreSQL-backed `local` profile → auto-provisioned database, same contract suite.
+1. Plugin host → manifest loading, capability enforcement, sample plugin.
+2. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
+3. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
 4. OpenCode-compatible client/plugin adapter only after the contract is live.

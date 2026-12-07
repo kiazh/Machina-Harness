@@ -8,11 +8,10 @@ import pytest
 
 from machina.platform.contract import (
     CONTRACT_VERSION,
-    ContractError,
+    EVENT_CONTRACT_VERSION,
+    EVENT_TYPES,
     ErrorBody,
-    event_envelope,
     is_core_operation,
-    validate_event,
 )
 from machina.platform.plugins import (
     PluginCapability,
@@ -30,41 +29,35 @@ from machina.platform.profiles import (
 from machina.platform.rules import Effect, PolicyRule, PolicySet, RuleError
 
 
-def test_event_envelope_is_versioned_and_validated() -> None:
-    wire = event_envelope(
-        "session.text.delta",
-        "session-1",
-        seq=1,
-        data={"text": "hello"},
-        turn_id="turn-1",
-    )
+def test_platform_event_vocabulary_is_the_live_protocol_schema() -> None:
+    from machina.protocol import SCHEMA, wire_event
 
-    assert wire["version"] == CONTRACT_VERSION
-    assert wire["type"] == "session.text.delta"
-    assert wire["seq"] == 1
-    assert wire["data"] == {"text": "hello"}
-    validate_event(wire)
+    assert EVENT_TYPES == frozenset(SCHEMA["events"])
+    wire = wire_event("message.delta", "session-1", "turn-1", text="hello")
+    assert wire["type"] in EVENT_TYPES
+    assert EVENT_CONTRACT_VERSION == SCHEMA["version"]
 
 
-@pytest.mark.parametrize(
-    "event",
-    [
-        {"version": CONTRACT_VERSION, "type": "nope", "sessionId": "s", "seq": 1},
-        {"version": "0.1", "type": "session.idle", "sessionId": "s", "seq": 1},
-        {"version": CONTRACT_VERSION, "type": "session.idle", "sessionId": "", "seq": 1},
-        {"version": CONTRACT_VERSION, "type": "session.idle", "sessionId": "s", "seq": 0},
+def test_http_stream_events_validate_against_the_shared_schema() -> None:
+    from machina.protocol import canonical_http_event, validate_event
+
+    raw_events = (
+        {"type": "text", "content": "hello"},
+        {"type": "tool_call", "tool": "read_file", "args": {"path": "README.md"}},
+        {"type": "tool_result", "tool": "read_file", "result": "ok"},
+        {"type": "token_usage", "tokens": 3},
         {
-            "version": CONTRACT_VERSION,
-            "type": "session.idle",
-            "sessionId": "s",
-            "seq": 1,
-            "data": [],
+            "type": "done",
+            "content": "hello",
+            "tokens": 3,
+            "iterations": 1,
+            "toolCalls": 1,
         },
-    ],
-)
-def test_invalid_events_are_rejected(event: dict) -> None:
-    with pytest.raises(ContractError):
-        validate_event(event)
+    )
+    for raw in raw_events:
+        wire = canonical_http_event(raw, "session-1", "turn-1")
+        validate_event(wire)
+        assert wire["type"] in EVENT_TYPES
 
 
 def test_error_body_keeps_machine_and_human_fields() -> None:
@@ -201,9 +194,10 @@ async def test_platform_gateway_reports_the_canonical_contract(monkeypatch) -> N
     payload = await platform_contract(None, {})
 
     assert payload["contractVersion"] == CONTRACT_VERSION
+    assert payload["eventContractVersion"] == EVENT_CONTRACT_VERSION
     assert payload["profile"]["name"] == "server"
     assert "session.prompt" in payload["coreOperations"]
-    assert "session.text.delta" in payload["events"]
+    assert "message.delta" in payload["events"]
     assert set(payload["profiles"]) == {LOCAL, SERVER}
 
 

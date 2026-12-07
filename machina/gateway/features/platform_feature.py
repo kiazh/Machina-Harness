@@ -7,6 +7,7 @@ from typing import Any
 from machina.platform.contract import (
     CONTRACT_VERSION,
     CORE_OPERATIONS,
+    EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
     RESOURCE_KINDS,
 )
@@ -20,6 +21,7 @@ async def platform_contract(_gw: Any, _params: dict[str, Any]) -> dict[str, Any]
     active = "server"
     return {
         "contractVersion": CONTRACT_VERSION,
+        "eventContractVersion": EVENT_CONTRACT_VERSION,
         "profile": profile(active).as_dict(),
         "profiles": capability_matrix(),
         "resources": sorted(RESOURCE_KINDS),
