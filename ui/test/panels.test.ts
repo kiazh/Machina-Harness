@@ -1,4 +1,3 @@
-/* eslint-disable no-control-regex -- inspecting actual native SGR colors. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";

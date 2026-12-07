@@ -166,7 +166,7 @@ export const keysCommand: Command = {
 				const result = await host.request<SecretsSetResult>("secrets.set", { key, value, persist });
 				printSet(host, result);
 			} catch (error) {
-				throw new Error(`Could not save ${key}: ${redactSecret(value, error instanceof Error ? error.message : String(error))}`);
+				throw new Error(`Could not save ${key}: ${redactSecret(value, error instanceof Error ? error.message : String(error))}`, { cause: error });
 			}
 			return;
 		}

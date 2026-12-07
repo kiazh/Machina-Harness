@@ -1591,7 +1591,7 @@ export class App implements FeatureHost {
 			await writeFile(full, text, { encoding: "utf8", flag: "wx" });
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-				throw new Error(`Refusing to overwrite existing file ${full}. Delete it first or choose another path.`);
+				throw new Error(`Refusing to overwrite existing file ${full}. Delete it first or choose another path.`, { cause: error });
 			}
 			throw error;
 		}

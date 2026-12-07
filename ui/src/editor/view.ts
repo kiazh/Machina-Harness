@@ -1150,7 +1150,6 @@ export class EditorView implements Component, Focusable {
 			const fill = Math.max(0, contentCells - emitted - reserve);
 			if (fill > 0) {
 				parts.push({ text: " ".repeat(fill), width: fill, style: "selected" });
-				emitted += fill;
 			}
 		}
 		if (caretAtEol) parts.push({ text: " ", width: 1, style: "caret" });
@@ -1349,7 +1348,7 @@ export class EditorView implements Component, Focusable {
 	}
 
 	private async pasteFromClipboard(documentId: string): Promise<void> {
-		let text: string | null = null;
+		let text: string | null;
 		try {
 			text = await this.clipboard.paste();
 		} catch {

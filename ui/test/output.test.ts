@@ -52,7 +52,6 @@ test("O01 per-output cap is codepoint-safe and marked", () => {
 	assert.ok(record.byteLength <= LIMITS.outputMaxBytesPer, "capped at 128 KiB");
 	assert.equal(record.locallyTruncated, true, "local cap truncation is marked");
 	assert.equal(record.backendTruncated, false);
-	// eslint-disable-next-line no-control-regex
 	assert.ok(!/�/.test(record.text), "no split code point leaves replacement output");
 	assert.match(record.text, /tail|ok/, "kept a readable prefix");
 });
