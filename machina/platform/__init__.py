@@ -12,6 +12,7 @@ from machina.platform.contract import (
     is_core_operation,
     validate_event,
 )
+from machina.platform.plugin_host import PluginDiscoveryError, discover_plugins, plugins_dir
 from machina.platform.plugins import (
     PLUGIN_API_VERSION,
     PluginCapability,
@@ -46,6 +47,7 @@ __all__ = [
     "ErrorBody",
     "EventEnvelope",
     "PluginCapability",
+    "PluginDiscoveryError",
     "PluginManifest",
     "PluginManifestError",
     "PolicyDecision",
@@ -54,8 +56,10 @@ __all__ = [
     "Profile",
     "RuleError",
     "capability_matrix",
+    "discover_plugins",
     "event_envelope",
     "is_core_operation",
+    "plugins_dir",
     "profile",
     "validate_event",
 ]

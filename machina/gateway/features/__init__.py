@@ -232,6 +232,7 @@ from machina.gateway.features.workspace import (
     workspace_save,
 )
 from machina.gateway.features.workspace_git import workspace_changes, workspace_diff
+from machina.platform.plugin_host import platform_plugins
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -394,6 +395,7 @@ METHODS: dict[str, Handler] = {
     "profile.list": profile_list,
     "status": status,
     "platform.contract": platform_contract,
+    "platform.plugins": platform_plugins,
     "agents.list": agents_list,
     "agents.save": agents_save,
     "agents.delete": agents_delete,

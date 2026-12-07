@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from machina.platform.contract import (
@@ -189,3 +191,46 @@ def test_generated_typescript_contract_is_current() -> None:
 
     generated = Path("ui/src/platformContract.ts").read_text(encoding="utf-8")
     assert generated == render()
+
+
+def test_plugin_discovery_reads_valid_manifests(tmp_path, monkeypatch) -> None:
+    from machina.platform.plugin_host import discover_plugins
+
+    plugin = tmp_path / "acme"
+    plugin.mkdir()
+    (plugin / "plugin.json").write_text(
+        json.dumps(
+            {
+                "id": "acme.reviewer",
+                "version": "1.2.0",
+                "entrypoint": "index.js",
+                "capabilities": ["tools"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifests = discover_plugins(tmp_path)
+
+    assert [manifest.id for manifest in manifests] == ["acme.reviewer"]
+
+
+def test_plugin_discovery_rejects_duplicate_ids(tmp_path) -> None:
+    from machina.platform.plugin_host import PluginDiscoveryError, discover_plugins
+
+    for name in ("one", "two"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "plugin.json").write_text(
+            json.dumps(
+                {
+                    "id": "acme.duplicate",
+                    "version": "1.0.0",
+                    "entrypoint": "index.js",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    with pytest.raises(PluginDiscoveryError, match="duplicate"):
+        discover_plugins(tmp_path)
