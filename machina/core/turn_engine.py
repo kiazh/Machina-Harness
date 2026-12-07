@@ -493,6 +493,7 @@ class TurnEngine:
         async def retire() -> None:
             # Independent barriers preserve both an HTTP driver and a source
             # finalizer: completion of one never overwrites proof of the other.
+            agent = self._agent
             _done, still = await asyncio.wait(pending, timeout=self._deferred_close_timeout_s)
             self._deferred_close_task = None
             if still:
@@ -510,6 +511,21 @@ class TurnEngine:
                 for task in still:
                     if not task.done():
                         task.cancel()
+                # The hung operation keeps ownership until this deadline; do
+                # not leave its provider clients open after quarantining it.
+                if agent is not None:
+                    try:
+                        await asyncio.wait_for(
+                            _agent_factory.close_agent_provider(agent),
+                            timeout=self._join_timeout,
+                        )
+                    except (TimeoutError, asyncio.CancelledError):
+                        logger.warning(
+                            "Provider close timed out for quarantined session %s",
+                            self.spec.session_id,
+                        )
+                    except Exception as exc:
+                        self._record("deferred_provider_close", exc)
                 # Stop renewal + release claim once; do NOT re-defer.
                 try:
                     await self._release_claim()
