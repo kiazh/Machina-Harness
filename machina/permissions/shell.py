@@ -17,7 +17,7 @@ class TerminalCommand:
     shell: str = ""
 
 
-def _scan(command: str) -> tuple[bool, list[str] | None]:
+def _scan(command: str, *, and_only: bool = False) -> tuple[bool, list[str] | None]:
     """Recognize only literal stages connected by ;, newline, &&, || or |.
 
     Everything involving expansion, redirection, background jobs or compound
@@ -48,6 +48,8 @@ def _scan(command: str) -> tuple[bool, list[str] | None]:
             shell = True
             op = command[index : index + 2]
             length = 2 if op in {"&&", "||"} else 1
+            if and_only and op != "&&":
+                opaque = True
             if char == "&" and length == 1:
                 opaque = True
             stage = command[start:index].strip()
@@ -119,11 +121,11 @@ def parse_terminal_command(command: str) -> TerminalCommand:
     return TerminalCommand(argv)
 
 
-def simple_shell_commands(command: str) -> list[list[str]] | None:
+def simple_shell_commands(command: str, *, and_only: bool = False) -> list[list[str]] | None:
     """Literal POSIX stages only; unsafe/unsupported grammar requires review."""
     if os.name == "nt":
         return None
-    _, stages = _scan(command)
+    _, stages = _scan(command, and_only=and_only)
     if not stages:
         return None
     try:
