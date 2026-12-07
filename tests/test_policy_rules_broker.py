@@ -18,6 +18,12 @@ from machina.permissions.policy import build_request
 
 @pytest.fixture(autouse=True)
 def _isolated_broker(monkeypatch):
+    from machina.permissions import store
+
+    async def _no_db():
+        return None
+
+    monkeypatch.setattr(store, "_db", _no_db)
     monkeypatch.setattr(config, "policy_rules", [])
     set_approval_handler(None)
     clear_execution_context()

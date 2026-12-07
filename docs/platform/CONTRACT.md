@@ -22,11 +22,12 @@ capability gap.
 
 ## Events
 
-Events carry `version`, `id`, `type`, `sessionId`, `turnId`, `seq`,
-`createdAt`, and `data`. The canonical types cover session lifecycle,
-execution, text, tools, compaction, usage, permissions, and plugin updates.
-Unknown types, missing session ids, non-positive sequence numbers, wrong
-versions, and non-object data are rejected.
+The event vocabulary is the live protocol schema in
+`machina/protocol/events.json`; `platform.contract` reports the same names and
+the protocol version, so it cannot advertise an event the SSE stream does not
+emit. Events carry `protocolVersion`, `type`, `sessionId`, `turnId`, and the
+fields declared for that type. Unknown types, missing session or turn identity,
+and undeclared fields are rejected by the protocol validator.
 
 ## Profiles
 

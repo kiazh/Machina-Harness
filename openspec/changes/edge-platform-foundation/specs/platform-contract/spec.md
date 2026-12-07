@@ -3,19 +3,21 @@
 ## ADDED Requirements
 ### Requirement: Canonical platform events
 
-Every surface SHALL emit and accept versioned canonical events with a known
-type, session identity, positive sequence number, and object payload.
+Every surface SHALL emit and accept the live protocol events defined in
+`machina/protocol/events.json`. The platform contract SHALL report the same
+event vocabulary and event contract version; it SHALL NOT maintain a second
+event model.
 
 #### Scenario: A valid event crosses a surface
 
-- **WHEN** a surface serializes `session.text.delta` with a session id, sequence, and text data
-- **THEN** the event validates against the canonical contract
-- **AND** every other surface can consume the same envelope
+- **WHEN** a surface serializes `message.delta` with a session id, turn id, and text
+- **THEN** the event validates against the live protocol schema
+- **AND** every other surface can consume the same event
 
 #### Scenario: An unknown event is rejected
 
-- **WHEN** a publisher emits an event type outside the canonical set, a missing session id, or a non-positive sequence
-- **THEN** contract validation rejects it before it reaches a client
+- **WHEN** a publisher emits an event type outside the live schema, omits the session id, or sends an undeclared field
+- **THEN** protocol validation rejects it before it reaches a client
 
 ### Requirement: Explicit deployment profiles
 
@@ -25,9 +27,15 @@ active profile does not provide.
 
 #### Scenario: Local profile refuses multi-worker durability
 
-- **WHEN** a local-profile caller requires fenced claims or multi-worker execution
+- **WHEN** a local-profile caller requires multi-worker execution or OIDC
 - **THEN** the platform returns a typed capability error naming the server profile
 - **AND** it does not silently degrade to best-effort behavior
+
+#### Scenario: Both profiles keep the durable store
+
+- **WHEN** either profile is active
+- **THEN** vector search and fenced claims are reported available from the
+  shared PostgreSQL store
 
 #### Scenario: Server profile provides durable capabilities
 
@@ -46,10 +54,10 @@ any deny across resources wins.
 - **THEN** `git status --short` evaluates to allow
 - **AND** other shell commands still evaluate to deny
 
-#### Scenario: No rule defaults to human review
+#### Scenario: No rule leaves the risk decision unchanged
 
 - **WHEN** no policy rule matches an action and resource
-- **THEN** the decision is ask, not allow
+- **THEN** the broker keeps its existing risk decision instead of defaulting to allow
 
 ### Requirement: Capability-scoped plugin manifests
 

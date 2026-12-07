@@ -26,10 +26,11 @@ Adopt one canonical platform contract and treat every transport as an adapter.
    the `server` profile adds PostgreSQL, fenced claims, multi-worker execution,
    vector search, OIDC, and audit. A profile changes guarantees, never the API
    shape.
-3. **One contract.** Canonical resources, events, operations, and error bodies
-   live in `machina/platform/contract.py`. HTTP/SSE is the primary surface;
-   JSON-RPC, MCP, ACP, and CLI are adapters. Clients are generated or built
-   against the contract, not against a transport.
+3. **One contract.** Canonical resources, operations, and error bodies live in
+   `machina/platform/contract.py`; the canonical event vocabulary is the live
+   protocol schema in `machina/protocol/events.json`. HTTP/SSE is the primary
+   surface; JSON-RPC, MCP, ACP, and CLI are adapters. Clients are generated or
+   built against the contract, not against a transport.
 4. **Rules decide intent; digest and claim decide execution.** Ordered
    `action`/`resource`/`effect` rules produce allow/ask/deny. An `ask` becomes
    the existing digest-bound approval and durable claim. Rules never authorize
