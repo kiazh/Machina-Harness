@@ -376,6 +376,19 @@ _INJECTION_COMPACT_PATTERNS = tuple(
 )
 
 
+def scan_for_injection(text: str) -> str | None:
+    """Best-effort known-injection scan for untrusted derived content.
+
+    Returns a short reason when a known pattern matches, or ``None``. This is
+    a quarantine aid, never proof that content is safe.
+    """
+    try:
+        SkillParser._scan_injection(text)
+    except ValueError as error:
+        return str(error)
+    return None
+
+
 class SkillParser:
     """Parse SKILL.md files with YAML frontmatter."""
 
