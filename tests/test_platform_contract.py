@@ -189,3 +189,45 @@ def test_generated_typescript_contract_is_current() -> None:
 
     generated = Path("ui/src/platformContract.ts").read_text(encoding="utf-8")
     assert generated == render()
+
+
+def test_gateway_events_translate_to_the_canonical_stream() -> None:
+    from machina.platform.events import from_gateway_event
+
+    text = from_gateway_event(
+        {"type": "text", "content": "hello"},
+        session_id="s",
+        turn_id="t",
+        seq=1,
+    )
+    assert text is not None
+    assert text["type"] == "session.text.delta"
+    assert text["data"] == {"text": "hello"}
+
+    tool = from_gateway_event(
+        {"type": "tool_result", "id": "1", "tool": "read_file", "result": "ok", "isError": False},
+        session_id="s",
+        turn_id="t",
+        seq=2,
+    )
+    assert tool is not None and tool["type"] == "session.tool.success"
+
+    done = from_gateway_event(
+        {"type": "done", "content": "answer", "tokens": 3, "cancelled": True},
+        session_id="s",
+        turn_id="t",
+        seq=3,
+    )
+    assert done is not None
+    assert done["type"] == "session.execution.interrupted"
+    assert done["data"]["cancelled"] is True
+
+    assert (
+        from_gateway_event(
+            {"type": "growth.status", "stage": "learned"},
+            session_id="s",
+            turn_id="t",
+            seq=4,
+        )
+        is None
+    )
