@@ -102,7 +102,7 @@ def _browser_channels() -> tuple[str | None, ...]:
 
 
 def _blocked_request(url: str) -> bool:
-    """Cheap second line of defence for subresources and redirects."""
+    """Cheap literal check for subresources and redirects."""
     try:
         parsed = urlsplit(url)
     except ValueError:
@@ -119,6 +119,45 @@ def _blocked_request(url: str) -> bool:
     except ValueError:
         return False
     return not literal.is_global
+
+
+async def _blocked_request_async(url: str, dns_cache: dict[str, bool]) -> bool:
+    """Resolve hostnames for every request, not only IP literals.
+
+    A public page can redirect to, or load a subresource from, a hostname that
+    resolves to loopback/RFC1918/link-local (``nip.io`` is the common example).
+    The initial URL pre-check is not enough; each routed request is resolved
+    with a bounded wait and cached per page.
+    """
+    if _blocked_request(url):
+        return True
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return True
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in _LOOPBACK_HOSTS or host.endswith(_BLOCKED_SUFFIXES):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return False
+    cached = dns_cache.get(host)
+    if cached is not None:
+        return cached
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(_resolve_public, host, port),
+            timeout=_DNS_TIMEOUT,
+        )
+    except Exception:
+        dns_cache[host] = True
+        return True
+    dns_cache[host] = False
+    return False
 
 
 async def _extract(
@@ -174,10 +213,11 @@ async def _extract(
         )
         try:
             page = await context.new_page()
+            dns_cache: dict[str, bool] = {}
 
             async def guard(route) -> None:
                 try:
-                    if _blocked_request(route.request.url):
+                    if await _blocked_request_async(route.request.url, dns_cache):
                         await route.abort()
                     else:
                         await route.continue_()

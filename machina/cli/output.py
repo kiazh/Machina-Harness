@@ -62,6 +62,9 @@ _ensure_utf8_stream(sys.stdout)
 _ensure_utf8_stream(sys.stderr)
 
 console = Console()
+# Machine-facing CLI metadata (for example the MCP session id) goes to stderr
+# so model replies and tool output on stdout cannot spoof it.
+error_console = Console(stderr=True)
 
 _LEVEL_STYLES = {"success": "green", "error": "red", "warning": "yellow", "info": "cyan"}
 _CHECK_MARK = "\u2713"
@@ -89,9 +92,14 @@ def success(message: str) -> None:
     console.print(f"[bold green]{_marker(_CHECK_MARK, '+')}[/bold green] {escape(str(message))}")
 
 
-def muted(message: str) -> None:
-    """Print a dim line; *message* is user text and rendered literally."""
-    console.print(escape(str(message)), style="dim")
+def muted(message: str, *, stderr: bool = False) -> None:
+    """Print a dim line; *message* is user text and rendered literally.
+
+    ``stderr=True`` keeps machine-facing metadata out of stdout, where a
+    model reply or tool result could otherwise spoof it.
+    """
+    target = error_console if stderr else console
+    target.print(escape(str(message)), style="dim")
 
 
 def error(message: str, suggestion: str = "") -> None:

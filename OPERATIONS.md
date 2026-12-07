@@ -17,6 +17,11 @@ Backend credentials cache for 60 seconds; operator rotation invalidates that
 cache, and new provider instances resolve current values. Existing requests may
 finish with the credential they originally acquired.
 
+The installer pins the checkout to a release tag and writes
+`MACHINA_UPDATE_PIN` to the installed commit; auto-update refuses any other
+`origin/main`. To move to a new release, reinstall from its tag or update the
+pin explicitly after verifying the signed release.
+
 Do not put credentials in YAML, command arguments, image layers, prompts, tool
 arguments, or monitoring labels. Use process environment, ACL-protected mounted
 files, Vault, or AWS Secrets Manager. `MACHINA_ENV_FILE` selects the operator-managed
@@ -29,7 +34,7 @@ preserve the previous live setting. Configure only trusted backend endpoints.
 | Extensions | `vector`, `pg_trgm`; install with an administrative role before using a restricted runtime role. |
 | Test isolation | `MACHINA_TEST_DATABASE_URL` must name a separate test database. Never point it at production. |
 | Provider | `MACHINA_PROVIDER`, `MACHINA_MODEL`, matching provider key, or operator-configured Ollama service. |
-| HTTP authorization | `MACHINA_API_KEY`; terminate TLS at a trusted edge. `/health` and `/ready` are public; `/metrics` requires authentication. |
+| HTTP authorization | `MACHINA_API_KEY`; terminate TLS at a trusted edge. `/health` and `/ready` are public; `/metrics` requires authentication. Machina is single-operator: every API-key holder and allowlisted OIDC subject acts as the same operator with shared sessions and memory. When OIDC is enabled, `MACHINA_OIDC_ALLOWED_SUBJECTS` must list the operator subjects; an empty allowlist fails closed, and more than one subject refuses startup unless `MACHINA_OIDC_MULTI_OPERATOR=1` explicitly accepts the shared workspace (there is no per-user isolation). Host mutation over `/rpc` remains on the local terminal channel. |
 | Local gateway | `MACHINA_GATEWAY_TOKEN`; TUI launcher provisions its own token. Do not publish unauthenticated stdio transport. |
 | Provenance | `MACHINA_PROVENANCE_KEY`, distinct from API/provider keys. |
 | MCP OAuth | `MACHINA_OAUTH_MASTER_KEY` (base64 of exactly 32 bytes) on headless/Docker hosts with no allowlisted OS keyring; without it OAuth reports `storage_unavailable`. State lives under `~/.machina/oauth/` (directory 0700, files 0600) or the OS keyring (`Machina/MCP-OAuth`). |

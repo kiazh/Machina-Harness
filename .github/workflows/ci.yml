@@ -77,8 +77,8 @@ jobs:
         # hatchling and its dependencies; disable editable build isolation.
         run: |
           python -m pip install --upgrade pip "uv==0.11.7"
-          uv export --frozen --extra dev --extra connectors --group build --no-hashes --no-emit-project -o /tmp/requirements.txt
-          pip install -r /tmp/requirements.txt
+          uv export --locked --extra dev --extra connectors --group build --no-emit-project -o /tmp/requirements.txt
+          pip install --require-hashes -r /tmp/requirements.txt
           pip install --no-deps --no-build-isolation -e .
 
       - name: Verify lockfile matches pyproject (uv lock --check)
@@ -253,8 +253,8 @@ jobs:
         working-directory: .
         run: |
           python -m pip install --upgrade pip "uv==0.11.7"
-          uv export --frozen --extra dev --group build --no-hashes --no-emit-project -o /tmp/requirements.txt
-          pip install -r /tmp/requirements.txt
+          uv export --locked --extra dev --group build --no-emit-project -o /tmp/requirements.txt
+          pip install --require-hashes -r /tmp/requirements.txt
           pip install --no-deps --no-build-isolation -e .
           python - <<'PY'
           import asyncio
@@ -356,8 +356,8 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip "uv==0.11.7"
-          uv export --frozen --extra dev --extra connectors --group build --no-hashes --no-emit-project -o requirements.txt
-          pip install -r requirements.txt
+          uv export --locked --extra dev --extra connectors --group build --no-emit-project -o requirements.txt
+          pip install --require-hashes -r requirements.txt
           pip install --no-deps --no-build-isolation -e .
       - name: Verify console-script entry point
         shell: bash

@@ -110,6 +110,12 @@ async def authenticate(
         except (TypeError, UnicodeError):
             pass
     if presented is not None and oidc.configured():
+        if not oidc.allowed_subjects():
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "OIDC is configured but no operator subjects are allowed; "
+                f"set {oidc.OIDC_ALLOWED_SUBJECTS_ENV}",
+            )
         try:
             principal = await asyncio.to_thread(oidc.verify_token, presented)
             return AuthContext(principal=principal, scopes=ALL_SCOPES, method="oidc")
@@ -195,9 +201,11 @@ async def require_api_key(
 async def require_rpc_auth(
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-) -> None:
+) -> AuthContext:
+    """Authenticate an operator for ``/rpc`` and return its principal context."""
     auth = await authenticate(authorization, x_api_key)
     _reject_device(auth, "/rpc")
+    return auth
 
 
 __all__ = [

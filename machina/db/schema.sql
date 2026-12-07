@@ -262,6 +262,10 @@ DO $$ BEGIN
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_context_archive_session ON context_archive(session_id);
+-- Text recall probes live+archive membership by this pair; without it the
+-- correlated NOT EXISTS scans the session archive per candidate.
+CREATE INDEX IF NOT EXISTS idx_context_archive_session_chunk
+    ON context_archive(session_id, chunk_id);
 CREATE INDEX IF NOT EXISTS idx_context_archive_fts ON context_archive
     USING GIN (to_tsvector('english', COALESCE(search_text, '')));
 CREATE INDEX IF NOT EXISTS idx_context_archive_embedding ON context_archive
@@ -388,6 +392,7 @@ CREATE TABLE IF NOT EXISTS pending_memories (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     explicitly_important BOOLEAN NOT NULL DEFAULT FALSE,
     base_strength FLOAT NOT NULL DEFAULT 1.0,
+    quarantined BOOLEAN NOT NULL DEFAULT FALSE,
     embedding vector(1536),
     -- H08 follow-up: identifier of the embedding space (see memories.embedding_space)
     -- that produced ``embedding`` at submission time. Approval completes the
@@ -404,6 +409,7 @@ CREATE TABLE IF NOT EXISTS pending_memories (
 -- (same idempotent DDL is applied lazily by MemoryApprovalGate on databases
 -- that predate the column).
 ALTER TABLE pending_memories ADD COLUMN IF NOT EXISTS embedding_space TEXT;
+ALTER TABLE pending_memories ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_pending_memories_status ON pending_memories(status);
 CREATE INDEX IF NOT EXISTS idx_pending_memories_agent ON pending_memories(agent_id);
@@ -598,6 +604,13 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_agent ON llm_usage(agent_id, created_at
 CREATE INDEX IF NOT EXISTS idx_llm_usage_session_status ON llm_usage(session_id, status);
 -- Composite index for UsageStore.summary(): WHERE agent_id = $1 [FILTER status]
 CREATE INDEX IF NOT EXISTS idx_llm_usage_agent_status ON llm_usage(agent_id, status);
+-- Startup reservation cleanup and retention filter by status/created_at;
+-- the totals scrape aggregates the whole ledger. Keep the lifecycle scans
+-- indexable instead of seq-scanning every boot/scrape.
+CREATE INDEX IF NOT EXISTS idx_llm_usage_status_created
+    ON llm_usage(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_reserved_created
+    ON llm_usage(created_at) WHERE status = 'reserved';
 
 -- ─── Durable Tool Artifacts (token-efficiency T2) ─────────────────────────
 -- Immutable originals for oversized tool results. The model sees a bounded
@@ -865,7 +878,8 @@ CREATE TABLE IF NOT EXISTS permission_approvals (
         CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'cancelled')),
     consumed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    resolved_at TIMESTAMPTZ
+    resolved_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_permission_approvals_session ON permission_approvals(session_id, status);
 
@@ -886,6 +900,13 @@ ALTER TABLE permission_grants ADD COLUMN IF NOT EXISTS grant_kind TEXT NOT NULL 
 -- reconstructed from guesses.
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS proposal JSONB;
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS display TEXT;
+-- A resolved approval is executable only until this timestamp. Legacy rows
+-- have no expiry and therefore fail closed (fresh review) in the resume and
+-- claim paths.
+ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_permission_approvals_resume
+    ON permission_approvals(session_id, digest, agent_id, created_at DESC)
+    WHERE status = 'approved' AND consumed = FALSE;
 
 -- ─── Remote / mobile clients ───────────────────────────────────────────────
 -- Keep in sync with remote_schema.sql (applied to existing databases).
@@ -901,16 +922,22 @@ CREATE TABLE IF NOT EXISTS client_devices (
     scopes TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_used_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_client_devices_prefix
     ON client_devices(token_prefix);
 CREATE INDEX IF NOT EXISTS idx_client_devices_active
     ON client_devices(revoked_at) WHERE revoked_at IS NULL;
+ALTER TABLE client_devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- Legacy paired devices predate the TTL. Give active rows a bounded window
+-- instead of letting them remain valid forever; revoked rows stay dead.
+UPDATE client_devices SET expires_at = now() + interval '30 days'
+WHERE expires_at IS NULL AND revoked_at IS NULL;
 
 -- Semantic turn events for SSE replay. seq is monotonic per session,
--- allocated under the session row lock so reconnecting clients never see gaps
--- or reordered events.
+-- allocated from the dedicated cursor row so reconnecting clients never see
+-- gaps or reordered events; the hot sessions row is not locked per event.
 CREATE TABLE IF NOT EXISTS turn_events (
     session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     seq BIGINT NOT NULL,
@@ -922,3 +949,32 @@ CREATE TABLE IF NOT EXISTS turn_events (
 );
 CREATE INDEX IF NOT EXISTS idx_turn_events_turn
     ON turn_events(session_id, turn_id);
+
+-- A2A message-id idempotency: a retried message/send must return the task it
+-- already created instead of starting a second turn.
+CREATE TABLE IF NOT EXISTS a2a_messages (
+    message_id TEXT PRIMARY KEY,
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    claim_token UUID NOT NULL DEFAULT gen_random_uuid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_messages_session ON a2a_messages(session_id);
+ALTER TABLE a2a_messages ADD COLUMN IF NOT EXISTS claim_token UUID NOT NULL
+    DEFAULT gen_random_uuid();
+
+-- One allocator row per session. Existing installations are backfilled once;
+-- the allocator itself advances past any pre-existing event if a cursor is
+-- missing or behind (partial restore / mixed-version writer).
+CREATE TABLE IF NOT EXISTS turn_event_cursors (
+    session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    next_seq BIGINT NOT NULL DEFAULT 1
+);
+INSERT INTO turn_event_cursors (session_id, next_seq)
+SELECT s.id, COALESCE(MAX(e.seq) + 1, 1)
+FROM sessions s
+LEFT JOIN turn_events e ON e.session_id = s.id
+WHERE NOT EXISTS (
+    SELECT 1 FROM turn_event_cursors c WHERE c.session_id = s.id
+)
+GROUP BY s.id
+ON CONFLICT (session_id) DO NOTHING;

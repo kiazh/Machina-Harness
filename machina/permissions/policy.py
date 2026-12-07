@@ -273,6 +273,8 @@ def sensitive_path(
         for p in parts
     ):
         return True
+    if any(p.endswith((".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")) for p in parts):
+        return True
     return any(
         parts[i : i + 2] in (["etc", "passwd"], ["etc", "shadow"]) for i in range(len(parts) - 1)
     )

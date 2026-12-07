@@ -32,6 +32,37 @@ def _set_config(monkeypatch: pytest.MonkeyPatch, key: str, value: object) -> Non
     monkeypatch.setitem(config._session_overrides, key, value)
 
 
+def test_gateway_checkout_is_pinned_to_a_tag_and_hash() -> None:
+    assert f"/refs/tags/{kiro_gateway.GATEWAY_REF}" in kiro_gateway.GATEWAY_ZIP_URL
+    assert len(kiro_gateway.GATEWAY_ZIP_SHA256) == 64
+
+
+def test_gateway_zip_download_refuses_a_checksum_mismatch(monkeypatch, tmp_path) -> None:
+    class Response:
+        def __init__(self) -> None:
+            self._sent = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _size):
+            if self._sent:
+                return b""
+            self._sent = True
+            return b"not the pinned archive"
+
+    monkeypatch.setattr(kiro_gateway, "urlopen", lambda *args, **kwargs: Response())
+
+    ok, message = kiro_gateway._download_checkout(tmp_path)
+
+    assert ok is False
+    assert "SHA-256" in message
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.fixture(autouse=True)
 def _isolated_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     _set_config(monkeypatch, "machina_home", str(tmp_path / "home"))

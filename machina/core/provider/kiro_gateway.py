@@ -14,6 +14,7 @@ only when Machina started it; an externally started gateway is never killed.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -21,6 +22,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -61,7 +63,13 @@ POLL_SECONDS = 0.2
 INSTALL_TIMEOUT_SECONDS = 900.0
 
 GATEWAY_REPO_URL = "https://github.com/jwadow/kiro-gateway.git"
-GATEWAY_ZIP_URL = "https://codeload.github.com/jwadow/kiro-gateway/zip/refs/heads/main"
+#: Third-party gateway releases are pinned by tag and, for the ZIP fallback,
+#: by the SHA-256 of that exact archive. Setup never executes an unverified
+#: moving branch.
+GATEWAY_REF = "v2.3"
+GATEWAY_ZIP_URL = f"https://codeload.github.com/jwadow/kiro-gateway/zip/refs/tags/{GATEWAY_REF}"
+GATEWAY_ZIP_SHA256 = "49d8c230e5b783ad04bed2a726359d10fc79a5ad1ceaf999503ad5dd519e88d3"
+GATEWAY_ZIP_MAX_BYTES = 64 * 1024 * 1024
 
 #: Conventional checkout names. Detection never scans recursively; it only
 #: checks these bounded locations. Users with another layout set the config.
@@ -329,21 +337,42 @@ def _run_install_step(argv: list[str], *, cwd: Path | None = None) -> tuple[bool
 
 
 def _download_checkout(directory: Path) -> tuple[bool, str]:
-    """Fetch the official checkout as a ZIP (no Git required)."""
+    """Fetch the pinned official checkout as a ZIP (no Git required)."""
     try:
         request = Request(GATEWAY_ZIP_URL, headers={"User-Agent": "Machina/setup"})
+        payload = bytearray()
         with urlopen(request, timeout=120) as response:  # nosec B310 - fixed https URL
-            payload = response.read()
+            while chunk := response.read(65536):
+                payload.extend(chunk)
+                if len(payload) > GATEWAY_ZIP_MAX_BYTES:
+                    return False, "The Kiro gateway download exceeds the size limit."
     except Exception as error:  # network, TLS, HTTP
         return False, f"Could not download the Kiro gateway: {error}"
+    digest = hashlib.sha256(payload).hexdigest()
+    if digest != GATEWAY_ZIP_SHA256:
+        return False, (
+            "The Kiro gateway download did not match the pinned SHA-256 "
+            f"(expected {GATEWAY_ZIP_SHA256}, got {digest}). Refusing to unpack it."
+        )
     try:
         archive = zipfile.ZipFile(io.BytesIO(payload))
     except zipfile.BadZipFile as error:
         return False, f"The Kiro gateway download was not a valid archive: {error}"
     try:
+        members = archive.infolist()
+        if len(members) > 10_000:
+            return False, "The Kiro gateway archive contains too many entries."
         with tempfile.TemporaryDirectory(prefix="machina-kiro-") as temporary:
             root = Path(temporary).resolve()
-            for member in archive.infolist():
+            for member in members:
+                # Reject symlinks and special entries outright. Hash pinning is
+                # the primary control; this keeps a corrupted archive from
+                # writing outside the unpack root or creating device nodes.
+                mode = member.external_attr >> 16
+                if stat.S_ISLNK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode):
+                    return False, "The Kiro gateway archive contains an unsupported entry type."
+                if member.file_size > GATEWAY_ZIP_MAX_BYTES:
+                    return False, "The Kiro gateway archive contains an oversized entry."
                 target = (root / member.filename).resolve()
                 if target != root and root not in target.parents:
                     continue  # path traversal in a hostile archive
@@ -389,11 +418,20 @@ def install_checkout() -> tuple[bool, str]:
         cloned = False
         if git:
             ok, message = _run_install_step(
-                [git, "clone", "--depth", "1", GATEWAY_REPO_URL, str(directory)]
+                [
+                    git,
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--branch",
+                    GATEWAY_REF,
+                    GATEWAY_REPO_URL,
+                    str(directory),
+                ]
             )
             if ok:
                 cloned = True
-                _log(f"cloned {GATEWAY_REPO_URL} into {directory}")
+                _log(f"cloned {GATEWAY_REPO_URL} at {GATEWAY_REF} into {directory}")
             else:
                 _log(f"git clone failed ({message}); falling back to the ZIP download")
         if not cloned:

@@ -14,9 +14,10 @@ permissions:
   contents: write
   id-token: write
   attestations: write
+  actions: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +28,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Require a green CI run for the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          tag_sha="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+          test "$sha" = "$tag_sha" || { echo "checkout $sha does not match tag $TAG ($tag_sha)"; exit 1; }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$sha" origin/main || {
+            echo "release commit $sha is not on origin/main; tags must name merged release commits";
+            exit 1;
+          }
+          conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
+          test "$conclusion" = "success" || { echo "CI is not green for ${sha} (conclusion=${conclusion:-none})"; exit 1; }
+          echo "release commit ${sha} is on main and has a green CI run"
 
       - name: Set up Python 3.11
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -37,8 +58,9 @@ jobs:
       - name: Install locked build and runtime dependencies
         run: |
           python -m pip install --upgrade pip "uv==0.11.7"
-          uv export --frozen --extra dev --group build --no-hashes --no-emit-project -o /tmp/requirements.txt
-          python -m pip install -r /tmp/requirements.txt
+          uv lock --check
+          uv export --locked --extra dev --group build --no-emit-project -o /tmp/requirements.txt
+          python -m pip install --require-hashes -r /tmp/requirements.txt
 
       - name: Verify the tag matches the package version
         env:
@@ -76,6 +98,9 @@ jobs:
 
       - name: Generate CycloneDX SBOM
         run: python tools/generate_sbom.py --output dist/sbom.cdx.json
+
+      - name: Build the npm launcher and setup source
+        run: python tools/build_distributions.py --output dist
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

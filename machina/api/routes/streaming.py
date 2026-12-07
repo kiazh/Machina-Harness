@@ -14,6 +14,7 @@ import logging
 import sys
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 from typing import Any
 
 from fastapi import HTTPException
@@ -51,17 +52,29 @@ _TERMINAL_APPEND_ATTEMPTS = 3
 _TERMINAL_APPEND_RETRY_DELAY_S = 0.05
 #: Bounded wait for persisting the terminal on cancellation/timeout/cleanup.
 _TERMINAL_PERSIST_TIMEOUT_S = 10.0
+#: Proxies commonly close an idle SSE stream long before a provider read
+#: timeout. Send a comment frame at this interval while the turn is waiting.
+HEARTBEAT_SECONDS = 15.0
+
+
+async def _heartbeats_until(task: asyncio.Task[Any]) -> AsyncGenerator[None, None]:
+    """Yield a tick at the heartbeat interval until *task* finishes."""
+    while not task.done():
+        done, _ = await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
+        if done:
+            return
+        yield None
 
 
 class _ClaimGuardedStream:
-    """Async iterator that releases the turn claim even if never started.
+    """Async iterator that releases the turn claim only if never started.
 
     An unstarted async generator's ``finally`` does not run, and Starlette
     does not ``aclose`` a body iterator it never iterated. The claim is
     acquired before headers, so this guard must release it on an early
-    ``aclose`` and must not double-release a stream that ran its own cleanup
-    (``end_turn`` is stale-safe). ``aclose`` always drains the source first,
-    then releases.
+    ``aclose``. A stream that actually ran owns its cleanup: its ``finally``
+    releases the claim or deliberately defers while owned work retires, so
+    releasing again here would break that retention.
     """
 
     def __init__(self, source: AsyncGenerator[str, None], release: Any) -> None:
@@ -93,10 +106,31 @@ class _ClaimGuardedStream:
                 except Exception:
                     logger.exception("claim-guarded stream aclose failed")
         finally:
+            # Explicit aclose is a disconnect/teardown path. end_turn is
+            # stale-safe; a normal completed stream never reaches this method
+            # through the response wrapper, so deferred retention is intact.
             try:
                 await self._release()
             except Exception:
                 logger.exception("claim release on stream aclose failed")
+
+
+class _ClaimGuardedStreamingResponse(StreamingResponse):
+    """Release the claim even when Starlette never starts the body iterator."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            body_iterator = getattr(self, "body_iterator", None)
+            # Starlette does not close a body it never iterated. A body that
+            # did run owns its cleanup; forcing aclose here after a normal
+            # completion would release a claim deliberately retained for
+            # background work (turn.cleanup_pending).
+            if getattr(body_iterator, "_started", None) is False:
+                aclose = getattr(body_iterator, "aclose", None)
+                if callable(aclose):
+                    await aclose()
 
 
 async def _stream_session(
@@ -478,10 +512,22 @@ async def _stream_session(
                 lifecycle.engine.attach(built)
                 return built
 
-            await lifecycle.prepare(
-                session,
-                builder=lambda _session: supervisor.run(build_owned_agent(), 300),
+            prepare_task = asyncio.create_task(
+                lifecycle.prepare(
+                    session,
+                    builder=lambda _session: supervisor.run(build_owned_agent(), 300),
+                )
             )
+            try:
+                async for _ in _heartbeats_until(prepare_task):
+                    yield ": keep-alive\n\n"
+                await prepare_task
+            except BaseException:
+                if not prepare_task.done():
+                    prepare_task.cancel()
+                    with suppress(BaseException):
+                        await prepare_task
+                raise
             _record_stage("waiting_for_provider")
             # The configured turn timeout is a compute-time backstop (default
             # 3600s); zero explicitly disables it for per-operation guards.
@@ -512,10 +558,26 @@ async def _stream_session(
                 )
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError("turn timed out")
+                read_task = asyncio.create_task(supervisor.run(stream.__anext__(), remaining))
                 try:
-                    turn_event = await supervisor.run(stream.__anext__(), remaining)
-                except StopAsyncIteration:
-                    break
+                    async for _ in _heartbeats_until(read_task):
+                        yield ": keep-alive\n\n"
+                        if timeout > 0:
+                            remaining_now = (
+                                deadline - asyncio.get_running_loop().time() + _approval_wait_total
+                            )
+                            if remaining_now <= 0:
+                                raise TimeoutError("turn timed out")
+                    try:
+                        turn_event = read_task.result()
+                    except StopAsyncIteration:
+                        break
+                except BaseException:
+                    if not read_task.done():
+                        read_task.cancel()
+                        with suppress(BaseException):
+                            await read_task
+                    raise
                 if turn_event.kind == "delta":
                     # The engine emitted only the safe redaction prefix.
                     data = _serialize_event(
@@ -830,7 +892,7 @@ async def _stream_session(
         except Exception:
             logger.exception("claim release on stream close failed for session %s", session_id)
 
-    return StreamingResponse(
+    return _ClaimGuardedStreamingResponse(
         _ClaimGuardedStream(event_stream(), _release_turn_on_stream_close),
         media_type="text/event-stream",
         headers={
@@ -838,7 +900,8 @@ async def _stream_session(
             # deprecation window; the version value is normative, not prefix).
             "X-Machina-Protocol-Version": str(req.protocolVersion),
             "X-AH-Protocol-Version": str(req.protocolVersion),
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
     )

@@ -1,5 +1,22 @@
 # Release notes
 
+## 2.5.1
+
+Security and release hardening pass across the harness and installer.
+
+### Fixed
+
+- Tool arguments and retained artifacts are redacted/refused like tool results; retrieved memory, RAG, archive, and artifact evidence is explicitly fenced as untrusted data.
+- Approval decisions and their reusable grants commit in one transaction; approved actions expire (default one hour), and legacy or consumed approvals fail closed.
+- OIDC requires an operator allowlist, resolves issuer hostnames before discovery, refuses metadata/private endpoints unless explicitly enabled, and keeps multi-principal deployments behind an explicit shared-workspace opt-in.
+- The shared HTTP `/rpc` bridge is limited to session/read methods; host setup, credentials, provider endpoints, workspace roots, skill learning, and other control-plane mutations stay on the local terminal channel.
+- Managed PostgreSQL survives container recreation: the installer uses a named volume, aligns the role password through the container's local socket, and never deletes a volume after a failed schema/persist step.
+- Existing databases receive the full current schema and runtime migrations, with a long migration timeout instead of the request-path 30-second bound.
+- Turn-event sequences recover from missing/behind cursors and concurrent writers without locking the sessions row; A2A message ids are idempotent and cancellation no longer reports a live turn as canceled.
+- REST-resolved approvals wake background operations, unstarted SSE streams release their claim, and idle SSE waits send keep-alives.
+- Installers pin a release tag, verify `uv.lock` and artifact hashes, refresh an installer-managed update pin, and secure Windows `.env` ACLs with well-known SIDs before writing secrets.
+- Release artifacts are built from the tagged, CI-green commit on `main`; the SBOM describes the runtime dependency closure, and the npm/Homebrew launcher artifacts are reproducible and hash-pinned.
+
 ## 2.5.0
 
 - Maki’s macOS companion, background runtime, and mobile API now live on the [`maki` branch](https://github.com/kiazh/Machina-Harness/tree/maki).

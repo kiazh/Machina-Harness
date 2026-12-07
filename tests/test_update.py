@@ -196,6 +196,24 @@ def test_update_reports_when_checkout_is_current(monkeypatch, tmp_path: Path, ca
     assert "up to date" in capsys.readouterr().err
 
 
+def test_update_refuses_a_short_pin_and_keeps_the_checkout(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    checkout = _repo_pair(tmp_path)
+    _enable_tty(monkeypatch)
+    monkeypatch.delenv("MACHINA_UPDATE_ALLOW_UNPINNED", raising=False)
+    monkeypatch.setenv("MACHINA_UPDATE_PIN", "abc1234")
+    monkeypatch.setattr(update, "_repo_root", lambda: checkout)
+    exec_calls = _capture_exec(monkeypatch)
+    _skip_pip(monkeypatch)
+
+    update.auto_update()
+
+    assert not exec_calls
+    assert "full 40-character" in capsys.readouterr().err
+    assert (checkout / "app.py").read_text(encoding="utf-8") == "value = 1\n"
+
+
 def test_update_never_fast_forwards_over_local_commits(monkeypatch, tmp_path: Path, capsys) -> None:
     checkout = _repo_pair(tmp_path)
     (checkout / "local-work.txt").write_text("local\n", encoding="utf-8")
@@ -424,3 +442,48 @@ def test_rollback_refuses_when_previous_commit_is_missing(
 
     assert update.rollback() is False
     assert "previous commit is no longer present" in capsys.readouterr().err
+
+
+def test_fetch_creates_origin_main_for_a_tag_pinned_installer_clone(
+    tmp_path: Path,
+) -> None:
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    _git(remote, "init")
+    _git(remote, "checkout", "-b", "main")
+    _git(remote, "config", "user.email", "test@example.com")
+    _git(remote, "config", "user.name", "Test")
+    (remote / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "1.0.0"\n', encoding="utf-8"
+    )
+    _git(remote, "add", ".")
+    _git(remote, "commit", "-m", "initial")
+    _git(remote, "tag", "v-test")
+
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--bare", str(origin))
+    _git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+    _git(remote, "remote", "add", "origin", str(origin))
+    _git(remote, "push", "-u", "origin", "main", "--tags")
+
+    checkout = tmp_path / "tag-checkout"
+    _git(tmp_path, "clone", "--depth", "1", "--branch", "v-test", str(origin), str(checkout))
+    assert (
+        subprocess.run(
+            ["git", "rev-parse", "origin/main"],
+            cwd=checkout,
+            capture_output=True,
+        ).returncode
+        != 0
+    )
+
+    (remote / "app.py").write_text("value = 2\n", encoding="utf-8")
+    _git(remote, "add", ".")
+    _git(remote, "commit", "-m", "advance main")
+    _git(remote, "push")
+    remote_head = _git(remote, "rev-parse", "HEAD").stdout.strip()
+
+    result = update._fetch_origin(checkout)
+
+    assert result is not None and result.returncode == 0
+    assert _git(checkout, "rev-parse", "origin/main").stdout.strip() == remote_head

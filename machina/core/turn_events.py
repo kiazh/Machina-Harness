@@ -11,8 +11,9 @@ owns the small persistence surface:
 - :func:`reconcile_interrupted_turns` writes exactly one terminal row for
   persisted turns that were interrupted by a process restart.
 
-Ordering is guaranteed by allocating ``seq`` under a ``FOR UPDATE`` lock on
-the session row. A persistence failure is never reported as sequence ``0``:
+Ordering is guaranteed by the per-session cursor row in
+``turn_event_cursors``; appends do not lock the hot sessions row or scan
+``MAX(seq)``. A persistence failure is never reported as sequence ``0``:
 callers either observe the typed error or receive a real sequence number.
 Events are retained to a bounded window per session; replay is a convenience
 layer, not an audit log (audit events remain authoritative).
@@ -25,6 +26,8 @@ import json
 import logging
 import uuid
 from typing import Any
+
+import asyncpg
 
 from machina.db.connection import db
 
@@ -78,32 +81,54 @@ async def _append_on(
     event_type: str,
     payload: dict[str, Any],
 ) -> int:
-    """Append one event on an open connection/transaction; 0 when session is gone."""
-    locked = await connection.fetchval("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sid)
-    if locked is None:
-        raise TurnEventStoreError(f"session {sid} no longer exists")
-    seq = int(
-        await connection.fetchval(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM turn_events WHERE session_id = $1",
-            sid,
-        )
-    )
-    await connection.execute(
-        """INSERT INTO turn_events (session_id, seq, turn_id, type, payload)
-           VALUES ($1, $2, $3, $4, $5::jsonb)""",
-        sid,
-        seq,
-        str(turn_id or "")[:64],
-        str(event_type or "event")[:80],
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-    )
-    if seq % _PRUNE_EVERY == 0:
-        await connection.execute(
-            "DELETE FROM turn_events WHERE session_id = $1 AND seq <= $2",
-            sid,
-            seq - MAX_EVENTS_PER_SESSION,
-        )
-    return seq
+    """Append one event on an open connection/transaction."""
+    allocate = """INSERT INTO turn_event_cursors (session_id, next_seq)
+                  SELECT $1, COALESCE(MAX(seq) + 2, 2)
+                  FROM turn_events WHERE session_id = $1
+                  ON CONFLICT (session_id) DO UPDATE
+                      SET next_seq = GREATEST(
+                          turn_event_cursors.next_seq,
+                          COALESCE(
+                              (SELECT MAX(seq) + 1 FROM turn_events WHERE session_id = $1),
+                              1
+                          )
+                      ) + 1
+                  RETURNING next_seq - 1"""
+    insert = """INSERT INTO turn_events (session_id, seq, turn_id, type, payload)
+                VALUES ($1, $2, $3, $4, $5::jsonb)"""
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    last_error: BaseException | None = None
+    for _attempt in range(3):
+        # A savepoint makes a sequence collision recoverable: an old-version
+        # writer (or a partial restore) can advance turn_events past the
+        # cursor. Roll back just this allocation and retry above the new max.
+        try:
+            async with connection.transaction():
+                seq = await connection.fetchval(allocate, sid)
+                if seq is None:
+                    raise TurnEventStoreError(f"session {sid} no longer exists")
+                seq = int(seq)
+                await connection.execute(
+                    insert,
+                    sid,
+                    seq,
+                    str(turn_id or "")[:64],
+                    str(event_type or "event")[:80],
+                    encoded,
+                )
+                if seq % _PRUNE_EVERY == 0:
+                    await connection.execute(
+                        "DELETE FROM turn_events WHERE session_id = $1 AND seq <= $2",
+                        sid,
+                        seq - MAX_EVENTS_PER_SESSION,
+                    )
+            return seq
+        except asyncpg.UniqueViolationError as error:
+            last_error = error
+            continue
+    raise TurnEventStoreError(
+        f"turn event sequence could not be allocated: {type(last_error).__name__}"
+    ) from last_error
 
 
 async def append(

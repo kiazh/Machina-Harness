@@ -54,13 +54,13 @@ def _options(params: dict[str, Any]) -> SetupOptions:
 
 
 async def host_plan(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.plan")
     options = _options(params)
     return await asyncio.to_thread(_setuper().plan_setup, options)
 
 
 async def host_setup_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.setupStart")
     try:
         operation_id = await asyncio.to_thread(_setuper().start_setup, _options(params))
     except HostSetupError as error:
@@ -69,7 +69,7 @@ async def host_setup_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any
 
 
 async def host_setup_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.setupStatus")
     operation_id = _str(params, "operationId", max_len=64)
     try:
         return await asyncio.to_thread(_setuper().setup_status, operation_id)
@@ -78,7 +78,7 @@ async def host_setup_status(gw: Gateway, params: dict[str, Any]) -> dict[str, An
 
 
 async def host_setup_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.setupCancel")
     operation_id = _str(params, "operationId", max_len=64)
     try:
         return await asyncio.to_thread(_setuper().cancel_setup, operation_id)
@@ -87,7 +87,7 @@ async def host_setup_cancel(gw: Gateway, params: dict[str, Any]) -> dict[str, An
 
 
 async def host_setup_resume(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw, params
+    _require_local_transport(gw, "host.setupResume"), params
     try:
         operation_id = await asyncio.to_thread(_setuper().resume_setup)
     except HostSetupError as error:
@@ -96,7 +96,7 @@ async def host_setup_resume(gw: Gateway, params: dict[str, Any]) -> dict[str, An
 
 
 async def host_add_key(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.addKey")
     public_key = _str(params, "publicKey", max_len=4096) or _str(params, "public_key", max_len=4096)
     try:
         status = await asyncio.to_thread(_setuper().add_key, public_key)
@@ -106,14 +106,14 @@ async def host_add_key(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def host_open_url(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.openUrl")
     url = _str(params, "url", max_len=4096)
     opened = await asyncio.to_thread(_setuper().open_url, url)
     return {"opened": opened}
 
 
 async def host_setup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.setup")
     options = _options(params)
     try:
         status = await asyncio.to_thread(
@@ -134,7 +134,7 @@ async def host_setup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def host_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw
+    _require_local_transport(gw, "host.start")
     reconfigure = "machinaSession" in params or "machina_session" in params or "session" in params
     machina_session = (
         _str(params, "machinaSession", required=False, max_len=64)
@@ -155,7 +155,7 @@ async def host_start(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def host_stop(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw, params
+    _require_local_transport(gw, "host.stop"), params
     try:
         status = await asyncio.to_thread(_setuper().stop)
     except HostSetupError as error:
@@ -164,7 +164,7 @@ async def host_stop(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def host_restart(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
-    del gw, params
+    _require_local_transport(gw, "host.restart"), params
     try:
         status = await asyncio.to_thread(_setuper().restart)
     except HostSetupError as error:

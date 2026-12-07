@@ -70,7 +70,12 @@ class PairingRegistry:
 
     @staticmethod
     def _normalize(code: str) -> str:
-        return "".join(character for character in code.upper() if character.isalnum())
+        # Only the fixed ASCII alphabet can be a valid code. ``str.isalnum``
+        # alone accepts non-ASCII, and ``secrets.compare_digest`` raises
+        # TypeError on non-ASCII input — an unauthenticated 500.
+        return "".join(
+            character for character in code.upper() if character.isascii() and character.isalnum()
+        )
 
     async def issue(
         self, *, label: str, scopes: tuple[str, ...], operator: str
@@ -92,7 +97,7 @@ class PairingRegistry:
             return self._display(raw), record
 
     async def consume(self, code: str) -> _PairingCode | None:
-        normalized = self._normalize(code)
+        normalized = self._normalize(code or "")
         if not normalized:
             return None
         async with self._lock:
@@ -103,7 +108,13 @@ class PairingRegistry:
             for key, record in self._codes.items():
                 if record.expires_at <= now:
                     continue
-                if secrets.compare_digest(key, normalized):
+                try:
+                    matched = secrets.compare_digest(key, normalized)
+                except TypeError:
+                    # Defense in depth: malformed input can never crash the
+                    # public pairing endpoint.
+                    return None
+                if matched:
                     match_key = key
             if match_key is None:
                 return None
@@ -152,6 +163,7 @@ async def pair_device(req: PairRequest) -> dict[str, Any]:
         device, token = await create_device(
             label=req.label if req.label is not None else record.label,
             scopes=record.scopes,
+            principal=record.operator,
         )
     except DeviceStoreUnavailable as error:
         raise _unavailable(error) from None

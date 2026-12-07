@@ -7,7 +7,14 @@ from typing import TYPE_CHECKING, Any
 
 from machina import services
 from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, OPERATION_FAILED, RpcError
-from machina.gateway.features._common import _bool, _int, _skill, _str, _uuid
+from machina.gateway.features._common import (
+    _bool,
+    _int,
+    _require_local_transport,
+    _skill,
+    _str,
+    _uuid,
+)
 from machina.observability.diagnostics import record_failure
 from machina.skills.registry import log_skill_metadata_event
 
@@ -193,6 +200,7 @@ async def skills_learn(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Learn a new skill from a file, URL, or existing skill."""
     import asyncio
 
+    _require_local_transport(gw, "skills.learn")
     gw.require_db()
     triggers = params.get("triggers")
     if triggers is not None and (

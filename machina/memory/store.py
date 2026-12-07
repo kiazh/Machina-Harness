@@ -108,6 +108,7 @@ class MemoryStore:
         embedding_space_known: bool = True,
         explicitly_important: bool = False,
         base_strength: float = 1.0,
+        quarantined: bool = False,
         connection: Any | None = None,
         source_agent: str | None = None,
         parent_memory_id: uuid.UUID | None = None,
@@ -129,7 +130,9 @@ class MemoryStore:
 
         The IdentityGate validates the memory against the agent's belief
         model before storage. If validation fails, the memory is still
-        stored but flagged as quarantined.
+        stored but flagged as quarantined. ``quarantined=True`` lets a caller
+        quarantine derived content that matched a known injection pattern
+        without discarding it; quarantined rows are never recalled.
 
         H08: a vector write also persists the embedding-space identifier of
         the embedder that produced it (``embedding_space`` override, else the
@@ -156,6 +159,7 @@ class MemoryStore:
                     base_strength=base_strength,
                     embedding=embedding,
                     embedding_space=embedding_space,
+                    quarantined=quarantined,
                     connection=connection,
                 )
                 logger.info(
@@ -195,7 +199,7 @@ class MemoryStore:
         validation = await identity_gate.validate_incoming(
             agent_id, pre_memory, provenance, connection=connection
         )
-        quarantined = not validation.is_valid
+        quarantined = bool(quarantined) or not validation.is_valid
 
         embedding_str = None
         space_id = None

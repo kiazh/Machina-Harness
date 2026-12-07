@@ -17,6 +17,7 @@
 
 $ErrorActionPreference = "Stop"
 $RepoUrl = if ($env:REPO_URL) { $env:REPO_URL } else { "https://github.com/kiazh/Machina-Harness.git" }
+$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "v2.5.1" }
 $InstallDir = if ($env:MACHINA_INSTALL_DIR) { $env:MACHINA_INSTALL_DIR } else { Join-Path (Get-Location) "machina" }
 $NoUI = ($env:MACHINA_NO_UI -eq "1")
 $Dev = ($env:MACHINA_DEV -eq "1")
@@ -35,14 +36,54 @@ function Write-Banner {
     Write-Host ""
 }
 
+
+function Sync-Checkout($AppDir) {
+    # Branch checkouts keep the historical pull behavior. A detached
+    # tag-pinned installer clone has no origin/main and `git pull` is a no-op,
+    # so re-runs must fetch and check out the requested tag explicitly.
+    $dirty = (& git -C $AppDir status --porcelain 2>$null)
+    if ($dirty) {
+        Write-Warn "Checkout has local changes; leaving it on the current revision."
+        return
+    }
+    $branch = (& git -C $AppDir symbolic-ref --quiet --short HEAD 2>$null)
+    if ($branch -and -not $env:MACHINA_INSTALL_REF) {
+        & git -C $AppDir pull --ff-only --quiet 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warn "Could not update the checkout (offline or local changes); using files on disk." }
+        return
+    }
+    $tagRef = "refs/tags/$RepoRef"
+    & git -C $AppDir fetch --depth 1 --quiet origin "+${tagRef}:${tagRef}" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $target = $tagRef
+    } else {
+        & git -C $AppDir fetch --depth 1 --quiet origin "+refs/heads/${RepoRef}:refs/remotes/origin/${RepoRef}" 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Could not fetch ref $RepoRef; using the checkout on disk."
+            return
+        }
+        $target = "refs/remotes/origin/$RepoRef"
+    }
+    $head = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    $targetSha = (& git -C $AppDir rev-parse $target 2>$null | Select-Object -First 1)
+    if ($targetSha -and $head -ne $targetSha) {
+        & git -C $AppDir checkout --detach --quiet $target 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Could not check out $RepoRef; using the checkout on disk."
+            return
+        }
+        Write-Step "Checkout moved to $RepoRef ($($targetSha.Substring(0, [Math]::Min(12, $targetSha.Length))))"
+    }
+}
+
 function Invoke-GitClone($Url, $Destination) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination -ErrorAction SilentlyContinue }
         Write-Step "Downloading Machina (attempt $attempt/3)"
         $job = Start-Job -ScriptBlock {
-            param($u, $d)
-            & git clone --depth 1 --progress $u $d 2>&1
-        } -ArgumentList $Url, $Destination
+            param($u, $d, $r)
+            & git clone --depth 1 --branch $r --progress $u $d 2>&1
+        } -ArgumentList $Url, $Destination, $RepoRef
         $tick = 0
         while ($job.State -eq "Running") {
             $frames = @("◜", "◝", "◞", "◟")
@@ -87,11 +128,8 @@ function Find-Python {
 
 function Find-Node {
     $candidates = @(
-        (Join-Path $env:ProgramFiles "nodejs
-ode.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs
-odejs
-ode.exe")
+        (Join-Path $env:ProgramFiles "nodejs\node.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\nodejs\node.exe")
     )
     $candidates += @("node")
     foreach ($candidate in $candidates) {
@@ -118,28 +156,55 @@ function Get-EnvValue($Path, $Key) {
 
 function Protect-EnvFile($Path) {
     # Restrict the .env (which holds secrets) to the current user plus the
-    # service accounts that legitimately need it. Remove inherited broad
-    # access (Users/Everyone) that migrated profiles often carry.
+    # service accounts that legitimately need it. Reset first so an explicit
+    # Everyone/Users ACE on a migrated profile is removed, not just inherited
+    # ones. Well-known SIDs keep this working on localized Windows where the
+    # group names are translated. A failure must stop setup before secrets
+    # are written.
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    try {
-        & icacls $Path /inheritance:r 2>$null | Out-Null
-        & icacls $Path /grant:r "$($env:USERNAME):(F)" 2>$null | Out-Null
-        & icacls $Path /grant:r "SYSTEM:(F)" 2>$null | Out-Null
-        & icacls $Path /grant:r "Administrators:(F)" 2>$null | Out-Null
-    } catch {
-        Write-Warn "Could not restrict ACL on $Path : $($_.Exception.Message)"
+    $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls $Path /reset 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not reset the ACL on $Path. Refusing to write secrets to an unprotected file."
+    }
+    & icacls $Path /inheritance:r /grant:r "*$($userSid):(F)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not restrict the ACL on $Path. Refusing to write secrets to an unprotected file."
     }
 }
 
 function Set-EnvValue($Path, $Key, $Value) {
-    $lines = if (Test-Path $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
+    $dir = Split-Path -Parent $Path
+    if (-not $dir) { $dir = (Get-Location).Path }
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    # Create and lock down the target before it receives secret material.
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -ItemType File -Force -Path $Path | Out-Null
+    }
+    Protect-EnvFile $Path
+    $lines = @(Get-Content -LiteralPath $Path)
     $pattern = "^\s*$([regex]::Escape($Key))\s*="
     $found = $false
     $updated = foreach ($line in $lines) {
         if ($line -match $pattern) { $found = $true; "$Key=$Value" } else { $line }
     }
     if (-not $found) { $updated = @($updated) + "$Key=$Value" }
-    $updated | Set-Content -LiteralPath $Path -Encoding utf8
+    # Write through a secured temp file so a crash never leaves a partially
+    # written secret file, and replace atomically.
+    $temp = Join-Path $dir (".machina-env-" + [guid]::NewGuid().ToString("N"))
+    try {
+        # Create and lock the temp before it ever receives a secret byte.
+        New-Item -ItemType File -Force -Path $temp | Out-Null
+        Protect-EnvFile $temp
+        $updated | Set-Content -LiteralPath $temp -Encoding utf8
+        Move-Item -LiteralPath $temp -Destination $Path -Force
+    } finally {
+        if (Test-Path -LiteralPath $temp) {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
     Protect-EnvFile $Path
 }
 
@@ -297,7 +362,8 @@ function Start-DockerDatabase($EnvFile) {
         $port = Select-DockerDbPort
         $password = New-HexSecret 16
         Write-Step "Starting PostgreSQL with Docker on 127.0.0.1:$port"
-        & docker run -d --name $name --restart unless-stopped -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16 | Out-Null
+        & docker volume create machina-pgdata *> $null
+        & docker run -d --name $name --restart unless-stopped -v machina-pgdata:/var/lib/postgresql/data -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a | Out-Null
         if ($LASTEXITCODE -ne 0) { return $false }
     } else {
         & docker update --restart unless-stopped $name *> $null
@@ -307,14 +373,29 @@ function Start-DockerDatabase($EnvFile) {
         $password = ($inspect | Where-Object { $_ -match "^POSTGRES_PASSWORD=" } | ForEach-Object { $_.Substring(18) } | Select-Object -First 1)
     }
     if (-not $password) { return $false }
-    Set-EnvValue $EnvFile "MACHINA_DB_PORT" "$port"
-    Set-EnvValue $EnvFile "DATABASE_URL" "postgresql://postgres:$password@127.0.0.1:$port/machina"
-    for ($i = 0; $i -lt 40; $i++) {
+    $ready = $false
+    for ($i = 0; $i -lt 60; $i++) {
         & docker exec $name pg_isready -U postgres *> $null
-        if ($LASTEXITCODE -eq 0) { return $true }
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
         Start-Sleep -Seconds 1
     }
-    return $false
+    if (-not $ready) {
+        Write-Warn "PostgreSQL did not become ready; the volume was not deleted."
+        return $false
+    }
+    # The image applies POSTGRES_PASSWORD only to an empty volume. Align the
+    # role through the container's trusted local socket before advertising
+    # the URL, so an existing machina-pgdata volume is not locked out.
+    $escapedPassword = $password.Replace("'", "''")
+    $passwordSql = "ALTER USER postgres PASSWORD '$escapedPassword';"
+    $passwordSql | & docker exec -i $name psql -U postgres -d postgres -v ON_ERROR_STOP=1 *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Could not align the Postgres role password; the data volume was not deleted."
+        return $false
+    }
+    Set-EnvValue $EnvFile "MACHINA_DB_PORT" "$port"
+    Set-EnvValue $EnvFile "DATABASE_URL" "postgresql://postgres:$password@127.0.0.1:$port/machina"
+    return $true
 }
 
 Write-Banner
@@ -372,18 +453,19 @@ $cwdLooksLikeRepo = (Test-Path ".\pyproject.toml") -and (Test-Path ".\machina") 
 if ($cwdLooksLikeRepo) {
     $AppDir = (Get-Location).Path
     Write-Step "Using current checkout: $AppDir"
-    Push-Location $AppDir
-    & git pull --ff-only 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warn "Could not update the checkout (offline or local changes); using files on disk." }
-    Pop-Location
+    if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
+    Sync-Checkout $AppDir
 } else {
     $AppDir = [System.IO.Path]::GetFullPath($InstallDir)
     if (Test-Path $AppDir) {
         if (Test-Path (Join-Path $AppDir "pyproject.toml")) {
             Write-Step "Using existing checkout: $AppDir"
-            Push-Location $AppDir
-            & git pull --ff-only 2>$null | Out-Null
-            Pop-Location
+            if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
+            Sync-Checkout $AppDir
         } else {
             Fail "Install directory exists but is not a Machina checkout: $AppDir"
         }
@@ -393,6 +475,9 @@ if ($cwdLooksLikeRepo) {
 }
 Set-Location $AppDir
 if (-not (Test-Path ".\pyproject.toml")) { Fail "Machina checkout is missing pyproject.toml" }
+if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
 
 $venv = Join-Path $AppDir ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
@@ -415,14 +500,52 @@ if (-not (Test-Path $venvPython)) {
         Fail "Could not create .venv. Run 'py -3.12 -m venv .venv' and retry; Python must include venv/ensurepip support."
     }
 }
+function Install-ProjectDependencies($VenvPython, $PythonPackage) {
+    # Match the shell installer: install the release-tested resolution from
+    # uv.lock (with hashes), then add the editable project without letting pip
+    # re-resolve the locked dependencies.
+    $requirements = Join-Path $env:TEMP ("machina-requirements-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $uvCommand = @()
+    $uv = Get-Command uv -ErrorAction SilentlyContinue
+    if ($uv) {
+        $uvCommand = @($uv.Source)
+    } else {
+        & $VenvPython -m pip install --quiet "uv==0.11.7" 2>$null
+        if ($LASTEXITCODE -eq 0) { $uvCommand = @($VenvPython, "-m", "uv") }
+    }
+    if ($uvCommand.Count -gt 0 -and (Test-Path "uv.lock")) {
+        $uvArgs = @("export", "--locked", "--no-emit-project", "--extra", "browser")
+        if ($Dev) { $uvArgs += @("--extra", "dev") }
+        $uvArgs += @("-o", $requirements)
+        $head = $uvCommand[0]
+        $tail = @()
+        if ($uvCommand.Count -gt 1) { $tail = $uvCommand[1..($uvCommand.Count - 1)] }
+        & $head @tail @uvArgs 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item $requirements -Force -ErrorAction SilentlyContinue
+            throw "uv.lock is stale or could not be exported; run 'uv lock' in $AppDir before installing."
+        }
+        & $VenvPython -m pip install --quiet --require-hashes -r $requirements
+        $locked = ($LASTEXITCODE -eq 0)
+        Remove-Item $requirements -Force -ErrorAction SilentlyContinue
+        if (-not $locked) {
+            throw "Locked dependency verification failed; refusing to fall back to an unverified install."
+        }
+        & $VenvPython -m pip install --quiet --no-deps -e $PythonPackage
+        return ($LASTEXITCODE -eq 0)
+    }
+    Write-Warn "uv or uv.lock unavailable; falling back to a resolved pip install"
+    & $VenvPython -m pip install -e $PythonPackage
+    return ($LASTEXITCODE -eq 0)
+}
+
 Write-Step "Installing Machina"
 & $venvPython -m pip install --quiet --upgrade pip
 if ($LASTEXITCODE -ne 0) { Fail "pip upgrade failed" }
 $extras = @("browser")
 if ($Dev) { $extras += "dev" }
 $pythonPackage = ".[$($extras -join ',')]"
-& $venvPython -m pip install -e $pythonPackage
-if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed" }
+if (-not (Install-ProjectDependencies $venvPython $pythonPackage)) { Fail "Machina dependency installation failed" }
 
 # A previous interrupted install can leave a partial package in site-packages
 # (for example asyncpg without its exceptions module). Verify the imports the
@@ -433,8 +556,7 @@ if ($LASTEXITCODE -ne 0) {
     Remove-Item -Recurse -Force $venv
     & $python -m venv $venv
     & $venvPython -m pip install --quiet --upgrade pip
-    & $venvPython -m pip install -e $pythonPackage
-    if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed after rebuilding .venv" }
+    if (-not (Install-ProjectDependencies $venvPython $pythonPackage)) { Fail "Machina dependency installation failed after rebuilding .venv" }
     & $venvPython -c "import typer, asyncpg, fastapi" 2>$null
     if ($LASTEXITCODE -ne 0) { Fail "Python packages are still broken after rebuilding .venv; check antivirus/Python 3.12 installation and retry." }
 }
@@ -476,6 +598,14 @@ if (-not $oauth -or $oauth -eq "replace-with-a-base64-32-byte-key") {
     Write-Step "Generated MACHINA_OAUTH_MASTER_KEY"
 }
 if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABASE_URL" $DefaultDb }
+$installCommit = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+$pin = Get-EnvValue $envFile "MACHINA_UPDATE_PIN"
+$pinManaged = Get-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED"
+if ($installCommit -and (-not $pin -or $pinManaged -eq "1" -or ($PreviousHead -and $pin -eq $PreviousHead))) {
+    Set-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED" "1"
+    Set-EnvValue $envFile "MACHINA_UPDATE_PIN" $installCommit
+    Write-Step "Pinned auto-update to installed commit $($installCommit.Substring(0, [Math]::Min(12, $installCommit.Length)))"
+}
 Protect-EnvFile $envFile
 $env:MACHINA_ENV_FILE = $envFile
 

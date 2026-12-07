@@ -93,6 +93,26 @@ def _normalize(text: str) -> str:
     return " ".join(str(text).lower().split()).strip(" .!?,;:()\"'")
 
 
+def _quarantine_injected(candidates: list[MemoryEntry]) -> int:
+    """Flag extracted text that matches known instruction-injection patterns.
+
+    Consolidation reads user, assistant, tool, and web-derived chunks. The
+    extractor can carry an instruction payload into a durable memory even
+    when the turn that produced it was only data. Quarantine keeps the entry
+    auditable while excluding it from recall; it is not a proof of safety.
+    """
+    from machina.skills.registry import scan_for_injection
+
+    flagged = 0
+    for candidate in candidates:
+        if candidate.quarantined:
+            continue
+        if scan_for_injection(candidate.content) is not None:
+            candidate.quarantined = True
+            flagged += 1
+    return flagged
+
+
 # System prompt for memory extraction
 EXTRACTION_SYSTEM_PROMPT = """You are a memory extraction system. Given a conversation, extract durable memories that would be useful in future conversations.
 
@@ -425,6 +445,21 @@ class MemoryConsolidator:
             # was fully processed, so the checkpoint validly advances.
             return ConsolidationResult("empty", [], _checkpoint_for(chunks), len(chunks))
 
+        flagged = _quarantine_injected(candidates)
+        if flagged:
+            logger.warning(
+                "Quarantined %d extracted memor%s with injection-like content (session %s)",
+                flagged,
+                "y" if flagged == 1 else "ies",
+                session_id,
+            )
+            audit_log(
+                "memory_quarantined",
+                session_id=str(session_id),
+                agent_id=agent_id,
+                count=flagged,
+            )
+
         await plugin_registry.dispatch("on_memory_extract", candidates)
 
         # Step 3: Score importance
@@ -545,6 +580,7 @@ class MemoryConsolidator:
                     embedding=memory.embedding,
                     explicitly_important=memory.explicitly_important,
                     base_strength=memory.base_strength,
+                    quarantined=memory.quarantined,
                 )
                 if isinstance(entry, PendingMemory):
                     # H07: approval-routed writes are queued, not durable;
@@ -659,6 +695,15 @@ class MemoryConsolidator:
         if not candidates:
             return []
 
+        flagged = _quarantine_injected(candidates)
+        if flagged:
+            audit_log(
+                "memory_quarantined",
+                session_id=str(session_id) if session_id else None,
+                agent_id=agent_id,
+                count=flagged,
+            )
+
         for candidate in candidates:
             candidate.importance = self.scorer.score(candidate)
 
@@ -731,6 +776,7 @@ class MemoryConsolidator:
                     embedding=memory.embedding,
                     explicitly_important=memory.explicitly_important,
                     base_strength=memory.base_strength,
+                    quarantined=memory.quarantined,
                 )
                 if isinstance(entry, PendingMemory):
                     # H07: queued for approval, not a durable write.

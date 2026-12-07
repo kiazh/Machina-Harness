@@ -139,6 +139,123 @@ _CALIBRATED_BARE_FLAGS = {
 }
 
 
+_GIT_PATCH_FLAGS = frozenset(
+    {
+        "-p",
+        "--patch",
+        "--raw",
+        "--word-diff",
+        "--word-diff-regex",
+        "--binary",
+        "-c",
+        "--cc",
+        "--combined",
+        "-U",
+        "--unified",
+    }
+)
+_GIT_METADATA_FLAGS = frozenset(
+    {
+        "--stat",
+        "--shortstat",
+        "--stat-width",
+        "--stat-name-width",
+        "--stat-count",
+        "--compact-summary",
+        "--name-only",
+        "--name-status",
+        "--no-patch",
+        "--quiet",
+        "--check",
+        "--summary",
+        "-s",
+    }
+)
+_SENSITIVE_HISTORY_PATH = re.compile(
+    r"(^|/)(?:\.env(?:[./]|$)|\.envrc(?:[./]|$)|\.netrc(?:[./]|$)|"
+    r"\.pgpass(?:[./]|$)|\.ssh(?:/|$)|\.aws(?:/|$)|\.gnupg(?:/|$)|"
+    r"id_(?:rsa|dsa|ecdsa|ed25519)(?:[./]|$)|credentials(?:[./]|$)|"
+    r"secrets?(?:[./]|$))",
+    re.IGNORECASE,
+)
+_PUBLIC_ENV_EXAMPLES = frozenset({".env.example", ".env.sample", ".env.template"})
+_SENSITIVE_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
+_SENSITIVE_DIRECTORIES = frozenset({".ssh", ".aws", ".gnupg", ".machina", ".kube", ".docker"})
+
+
+def _is_git_patch_flag(arg: str) -> bool:
+    """Any form that can make git print historical file content."""
+    if arg in _GIT_PATCH_FLAGS:
+        return True
+    if arg.startswith(("--patch", "--word-diff", "--unified")):
+        return True
+    if arg.startswith("-U") and arg != "-U":
+        return True
+    # Combined short flags such as -up / -pU5.
+    return (
+        arg.startswith("-")
+        and not arg.startswith("--")
+        and any(char in {"p", "u"} for char in arg[1:])
+    )
+
+
+def _git_show_paths_are_non_sensitive(args: list[str]) -> bool:
+    """Allow ``git show <rev>:<path>`` only for non-secret paths.
+
+    Reading one ordinary tracked file from a revision is the same authority as
+    ``cat`` on it. A bare ``git show`` prints the whole commit patch, and a
+    sensitive path (``.env``, a key, credentials) still needs review.
+    """
+    operands = [arg for arg in args if not arg.startswith("-")]
+    if not operands:
+        return False
+    for operand in operands:
+        _rev, separator, path = operand.partition(":")
+        if not separator:
+            return False
+        # Index forms are ``:0:path`` / ``:path``; drop a numeric stage prefix.
+        stage, stage_separator, remainder = path.partition(":")
+        if stage_separator and stage.isdigit():
+            path = remainder
+        if not path:
+            return False
+        lowered = path.lower()
+        parts = set(lowered.split("/"))
+        base = lowered.rsplit("/", 1)[-1]
+        if base in _PUBLIC_ENV_EXAMPLES:
+            continue
+        if parts & _SENSITIVE_DIRECTORIES:
+            return False
+        if base.endswith(_SENSITIVE_SUFFIXES):
+            return False
+        if _SENSITIVE_HISTORY_PATH.search(path):
+            return False
+    return True
+
+
+def _git_content_read_allowed(args: list[str]) -> bool:
+    """Reject git forms that print historical file contents without review.
+
+    ``git log -p``, ``git show`` (default patch), and ``git diff`` (default
+    patch) can print a committed ``.env`` or credential from history even when
+    the current tree has no sensitive path. Metadata-only forms remain routine.
+    """
+    if not args:
+        return False
+    subcommand, tail = args[0], args[1:]
+    if any(_is_git_patch_flag(arg) for arg in tail):
+        return False
+    if subcommand == "log":
+        return True
+    if subcommand == "show":
+        if any(arg in _GIT_METADATA_FLAGS for arg in tail):
+            return True
+        return _git_show_paths_are_non_sensitive(tail)
+    if subcommand == "diff":
+        return any(arg in _GIT_METADATA_FLAGS for arg in tail)
+    return True
+
+
 def executable_name(value: str) -> str:
     return value.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
 
@@ -230,6 +347,8 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
         if args[0] == "grep" and any(
             arg.startswith(("-O", "--open-files-in-pager")) for arg in args[1:]
         ):
+            return False
+        if args[0] in {"log", "show", "diff"} and not _git_content_read_allowed(args):
             return False
         return args[0] in _GIT_COMMANDS and not any(
             arg in {"--amend", "--force", "-f"} for arg in args[1:]

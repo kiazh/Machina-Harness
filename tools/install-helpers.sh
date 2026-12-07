@@ -271,6 +271,19 @@ docker_db_container_password() {
     | sed -n 's/^POSTGRES_PASSWORD=//p' | head -n 1
 }
 
+# docker_db_set_password <container> <password> — align the cluster role with
+# the URL we are about to persist. The image applies POSTGRES_PASSWORD only on
+# an empty volume; an existing machina-pgdata volume keeps its old password.
+# The container's local socket is trusted, so this repairs that mismatch
+# without deleting data.
+docker_db_set_password() {
+  local password="${2//\'/\'\'}"
+  # psql -c does not interpolate :'var'; send the escaped statement on stdin
+  # so the secret also stays out of the local process listing.
+  printf "ALTER USER postgres PASSWORD '%s';\n" "$password" \
+    | docker exec -i "$1" psql -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1
+}
+
 # start_docker_db — provision/reuse the local machina-db container.
 # Return codes (consumed by install.sh):
 #   0 = a container is running and safe to init against
@@ -326,7 +339,9 @@ start_docker_db() {
     container_password="$(docker_db_container_password machina-db)"
     if [ -z "$container_password" ]; then
       warn "machina-db is $container_state but its credentials could not be read (docker inspect failed or POSTGRES_PASSWORD is unset)."
-      warn "  fix: docker rm -f machina-db, then re-run this installer"
+      warn "  Do not delete the container: it may hold your only database copy."
+      warn "  Inspect it with: docker inspect machina-db"
+      warn "  Then set DATABASE_URL to the container's POSTGRES_PASSWORD and re-run."
       return 2
     fi
     container_url="postgresql://postgres:${container_password}@127.0.0.1:5432/machina"
@@ -338,8 +353,10 @@ start_docker_db() {
       if [ "$env_url" != "$container_url" ]; then
         warn "machina-db is $container_state but its password differs from DATABASE_URL in $ENV_FILE."
         warn "Refusing to reuse it: init would retry for 60s and Homebrew cannot repair a custom DATABASE_URL."
-        warn "  fix A: docker rm -f machina-db, then re-run this installer (fresh container + URL)"
-        warn "  fix B: set DATABASE_URL in $ENV_FILE to the container's POSTGRES_PASSWORD (docker inspect machina-db)"
+        warn "  Do not delete the container: it may hold your only database copy."
+        warn "  Set DATABASE_URL in $ENV_FILE to the container's POSTGRES_PASSWORD:"
+        warn "    docker inspect machina-db"
+        warn "  Recreate the container only after a verified database backup."
         return 2
       fi
       log "machina-db $container_state; DATABASE_URL matches its credentials, reusing it"
@@ -358,10 +375,27 @@ start_docker_db() {
   DB_PASS="$(rand_hex | cut -c1-32)"
   DB_URL="postgresql://postgres:${DB_PASS}@127.0.0.1:5432/machina"
   log "Starting local Postgres (pgvector/pgvector:pg16 on 127.0.0.1:5432)"
+  # A named volume is the difference between a restart and permanent data
+  # loss. Keep it even when the container is recreated.
+  docker volume create machina-pgdata >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2086
   docker run -d --name machina-db --restart unless-stopped \
+    -v machina-pgdata:/var/lib/postgresql/data \
     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$DB_PASS" -e POSTGRES_DB=machina \
     -p 127.0.0.1:5432:5432 "$PGVECTOR_IMAGE" >/dev/null || return 1
+  for _ in $(seq 1 60); do
+    if docker exec machina-db pg_isready -U postgres -d machina >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  # The volume may predate this container, in which case POSTGRES_PASSWORD was
+  # ignored. Set the role password through the trusted local socket before
+  # advertising the URL.
+  docker_db_set_password machina-db "$DB_PASS" || {
+    warn "Postgres started but the role password could not be aligned; data was not deleted."
+    return 1
+  }
   # Point a default DATABASE_URL at the generated credentials; a custom URL
   # is preserved by maybe_write_db_url.
   maybe_write_db_url "$DB_URL" "$ENV_FILE" || return 1

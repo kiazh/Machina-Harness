@@ -17,15 +17,54 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 TERMINAL = ("completed", "failed", "cancelled")
+# How long an approval remains executable after a human resolves it. A card
+# that is approved but never claimed (headless resume after a restart, a
+# caller that dies before execution) must not authorize a destructive action
+# days later. One hour is generous for an immediate resume and short enough
+# that a stale grant requires a fresh review.
+_DEFAULT_APPROVAL_TTL_SECONDS = 3600
+
+
+def _approval_ttl_seconds() -> int:
+    raw = os.environ.get("MACHINA_APPROVAL_TTL_SECONDS")
+    if raw is None:
+        return _DEFAULT_APPROVAL_TTL_SECONDS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return _DEFAULT_APPROVAL_TTL_SECONDS
+    return max(60, value)
+
+
+def _approval_live(rec: dict) -> bool:
+    """True only for an unexpired approved record."""
+    raw = rec.get("expires_at")
+    if raw is None:
+        # A legacy row may not carry an expiry. Fail closed unless it was
+        # resolved within one current TTL (the migration/rollout window);
+        # an old approval must still require fresh review.
+        resolved = rec.get("resolved_at")
+        ttl = _approval_ttl_seconds()
+        if isinstance(resolved, (int, float)):
+            return float(resolved) > time.time() - ttl
+        parsed_resolved = _parse_ts(resolved)
+        return parsed_resolved is not None and parsed_resolved > _utcnow() - timedelta(seconds=ttl)
+    if isinstance(raw, (int, float)):
+        return float(raw) > time.time()
+    parsed = _parse_ts(raw)
+    return parsed is not None and parsed > _utcnow()
+
+
 # The in-memory approval map is a live mirror, not an audit log. Bound it so a
 # long-lived gateway cannot retain every proposal/display text forever; active
 # records are never evicted.
@@ -194,13 +233,15 @@ def _row_to_grant(row: Any) -> dict:
     }
 
 
-async def save_grant(grant: dict, *, connection: Any | None = None) -> dict:
+async def save_grant(
+    grant: dict, *, connection: Any | None = None, memory_only: bool = False
+) -> dict:
     global _last_durable
     grant = dict(grant)
     grant.setdefault("id", str(uuid.uuid4()))
     grant.setdefault("scope_type", "file")
     grant.setdefault("grant_kind", "session")
-    db = connection if connection is not None else await _db()
+    db = None if memory_only else (connection if connection is not None else await _db())
     if db is None:
         logger.warning("permission grant stored in-memory only (DB unavailable)")
         _last_durable = False
@@ -425,6 +466,11 @@ def display_of(req: Any) -> str:
     return _json.dumps({**proposal, "content_preview": preview}, ensure_ascii=False)[:8000]
 
 
+def approval_live(rec: dict | None) -> bool:
+    """Public expiry check for transports before resuming a decision."""
+    return bool(rec) and _approval_live(rec)
+
+
 def public_view(rec: dict | None) -> dict | None:
     """Redacted public view of a stored approval record (listings/transports).
 
@@ -471,6 +517,13 @@ def grant_capability(rec: dict) -> str:
     fall back to the recorded operation.
     """
     proposal = rec.get("proposal") or {}
+    if isinstance(proposal, str):
+        try:
+            proposal = json.loads(proposal)
+        except (TypeError, ValueError):
+            proposal = {}
+    if not isinstance(proposal, dict):
+        proposal = {}
     reviewed = {str(c).strip() for c in (proposal.get("capabilities") or []) if str(c).strip()}
     operation = str(proposal.get("operation") or rec.get("operation") or "").strip()
     if operation:
@@ -582,14 +635,13 @@ async def resolve_decision(
         return None
     db = await _db()
     if db is None:
-        if authorize is not None:
-            return None
         # Memory backend is the only authority: apply the same conditional
         # transition under the lock. Durable-origin records are refused: with
         # the DB disconnected their mirror may already be stale (another
         # worker may have decided/claimed the durable row), so a local verdict
         # must never authorize them (fail closed).
         rec = None
+        snapshot: dict[str, Any] | None = None
         async with _mem.lock:
             rec = _mem.approvals.get(request_id)
             if (
@@ -597,12 +649,36 @@ async def resolve_decision(
                 or rec.get("durable")
                 or rec.get("status") != "pending"
                 or rec.get("consumed")
+                or rec.get("_resolving")
             ):
                 return None
             if principal == rec.get("agent_id"):
                 return None
+            # Reserve the decision while the grant callback runs, so a second
+            # resolver cannot also write a grant for the same card.
+            rec["_resolving"] = True
+            snapshot = dict(rec)
+        if authorize is not None:
+            try:
+                await authorize(None, snapshot)
+            except BaseException:
+                async with _mem.lock:
+                    rec.pop("_resolving", None)
+                raise
+        async with _mem.lock:
+            if (
+                _mem.approvals.get(request_id) is not rec
+                or rec.get("status") != "pending"
+                or rec.get("consumed")
+            ):
+                rec.pop("_resolving", None)
+                return None
+            rec.pop("_resolving", None)
             rec["status"] = verdict
             rec["resolved_at"] = time.time()
+            rec["expires_at"] = (
+                time.time() + _approval_ttl_seconds() if verdict == "approved" else None
+            )
         _last_durable = False
         invalidate_grant_cache((rec or {}).get("session_id"))
         return rec
@@ -626,11 +702,18 @@ async def resolve_decision(
                     if authorize is not None:
                         await authorize(conn, dict(row))
                     updated = await conn.fetchrow(
-                        """UPDATE permission_approvals SET status = $2, resolved_at = now()
+                        """UPDATE permission_approvals
+                           SET status = $2, resolved_at = now(),
+                               expires_at = CASE
+                                   WHEN $2 = 'approved'
+                                   THEN now() + make_interval(secs => $3)
+                                   ELSE NULL
+                               END
                            WHERE request_id = $1 AND status = 'pending'
                            RETURNING request_id, status""",
                         request_id,
                         verdict,
+                        float(_approval_ttl_seconds()),
                     )
                     resolved = updated is not None
     except Exception:
@@ -656,6 +739,10 @@ async def resolve_decision(
             # Only now, after the durable conditional UPDATE confirmed.
             rec["status"] = verdict
             rec["resolved_at"] = time.time()
+            if verdict == "approved":
+                rec["expires_at"] = time.time() + _approval_ttl_seconds()
+            else:
+                rec["expires_at"] = None
     return {"request_id": request_id, "status": verdict}
 
 
@@ -687,6 +774,7 @@ async def claim_execution(
                 and not rec.get("durable")
                 and rec.get("status") == "approved"
                 and not rec.get("consumed")
+                and _approval_live(rec)
                 and rec.get("digest") == digest
                 and rec.get("session_id") == str(session_id)
                 and agent_id is not None
@@ -704,11 +792,17 @@ async def claim_execution(
                 """UPDATE permission_approvals SET status = 'claimed', consumed = TRUE
                    WHERE request_id = $1 AND status = 'approved' AND digest = $2
                      AND session_id = $3 AND agent_id = $4
+                     AND (
+                         (expires_at IS NOT NULL AND expires_at > now())
+                         OR (expires_at IS NULL AND resolved_at IS NOT NULL
+                             AND resolved_at > now() - make_interval(secs => $5))
+                     )
                    RETURNING request_id""",
                 request_id,
                 digest,
                 uuid.UUID(session_id) if session_id else None,
                 agent_id,
+                float(_approval_ttl_seconds()),
             )
             ok = updated is not None
     except Exception:
@@ -948,10 +1042,16 @@ async def find_approved_unclaimed(
                 """SELECT * FROM permission_approvals
                    WHERE session_id = $1 AND digest = $2 AND agent_id = $3 AND status = 'approved'
                      AND consumed = FALSE
+                     AND (
+                         (expires_at IS NOT NULL AND expires_at > now())
+                         OR (expires_at IS NULL AND resolved_at IS NOT NULL
+                             AND resolved_at > now() - make_interval(secs => $4))
+                     )
                    ORDER BY created_at DESC LIMIT 1""",
                 uuid.UUID(session_id),
                 digest,
                 agent_id,
+                float(_approval_ttl_seconds()),
             )
             if row:
                 candidate = dict(row)
@@ -971,6 +1071,7 @@ async def find_approved_unclaimed(
                 and rec.get("agent_id") == agent_id
                 and rec.get("status") == "approved"
                 and not rec.get("consumed")
+                and _approval_live(rec)
                 # Durable-origin approvals are DB-authoritative only; without
                 # the DB they must never resume from a possibly stale mirror.
                 and not rec.get("durable")

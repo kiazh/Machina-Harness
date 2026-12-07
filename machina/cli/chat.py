@@ -453,7 +453,7 @@ def chat(
                     f"Iterations: {final.iterations} | Tool calls: {len(final.tool_calls)} "
                     f"| Tokens: {final.tokens_used}"
                 )
-            output.muted(f"Session ID: {session.id}")
+            output.muted(f"Session ID: {session.id}", stderr=True)
             if status != EXIT_OK:
                 raise typer.Exit(status)
         finally:

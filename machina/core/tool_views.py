@@ -34,6 +34,7 @@ from machina.core.config import config
 from machina.core.metrics import metrics
 from machina.core.prompt import tool_message_limit
 from machina.core.reducers import reduce_tool_result, terminal_noise_view
+from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
 
 __all__ = [
@@ -224,8 +225,6 @@ async def bounded_tool_view(
         if check_terminal and reducers_enabled and artifacts_enabled:
             noise_view = terminal_noise_view(result_str, command, placeholder)
             if noise_view is not None:
-                from machina.memory.redaction import redact_secrets
-
                 if redact_secrets(result_str).text != result_str:
                     noise_view = None
         if len(result_str) <= limit and noise_view is None:
@@ -248,6 +247,17 @@ async def bounded_tool_view(
         # provenance stays None so nothing is ever silently complete (C07).
         complete = None if upstream is None else (not upstream)
         artifact_id: str | None = None
+        # A redacted transcript with a raw retained artifact would let the
+        # model page the secret back later. Refuse durable retention when the
+        # detector finds a credential; return a bounded redacted view instead.
+        safe_result = redact_secrets(result_str).text
+        if safe_result != result_str:
+            metrics.increment_counter("reducers.secret_refused")
+            return _blind_cap(
+                safe_result,
+                limit,
+                reason="artifact retention refused: content contained secrets",
+            ), None
         if artifacts_enabled:
             stored = await artifact_store.store(
                 f"tool:{tool_name}",
