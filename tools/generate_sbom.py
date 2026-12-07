@@ -2,8 +2,12 @@
 
 This is intentionally dependency-free: release CI runs it before uploading
 artifacts, so the SBOM cannot drift when the build environment lacks an SBOM
-library. It records declared components, not resolved transitive hashes;
-``uv.lock`` remains the authoritative dependency resolution.
+library.
+
+When ``uv.lock`` is available (the release checkout always has it), the SBOM
+describes the resolved, hash-pinned dependency set. Only declared metadata is
+used when no lock is present, which keeps the generator usable in tests and
+minimal checkouts.
 """
 
 from __future__ import annotations
@@ -31,9 +35,76 @@ def _requirement_component(requirement: str) -> tuple[str, str] | None:
     return name, version
 
 
-def build_sbom(project_file: Path) -> dict[str, Any]:
-    data = tomllib.loads(project_file.read_text(encoding="utf-8"))
-    project = data.get("project", {})
+_CYCLONEDX_ALGORITHMS = {
+    "md5": "MD5",
+    "sha1": "SHA-1",
+    "sha256": "SHA-256",
+    "sha384": "SHA-384",
+    "sha512": "SHA-512",
+    "sha3-256": "SHA3-256",
+    "sha3-384": "SHA3-384",
+    "sha3-512": "SHA3-512",
+}
+
+
+def _hash_entry(value: str) -> dict[str, str] | None:
+    algorithm, separator, content = value.partition(":")
+    if not separator or not algorithm or not content:
+        return None
+    normalized = _CYCLONEDX_ALGORITHMS.get(algorithm.lower(), algorithm.upper())
+    return {"alg": normalized, "content": content}
+
+
+def _locked_components(lock_file: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    lock = tomllib.loads(lock_file.read_text(encoding="utf-8"))
+    components: dict[tuple[str, str], dict[str, Any]] = {}
+    for package in lock.get("package", []):
+        if not isinstance(package, dict):
+            continue
+        name = str(package.get("name") or "").strip()
+        if not name:
+            continue
+        source = package.get("source") or {}
+        # The root project is the SBOM subject, not one of its dependencies.
+        if "editable" in source or "virtual" in source:
+            continue
+        version = str(package.get("version") or "")
+        purl = f"pkg:pypi/{name.lower()}" + (f"@{version}" if version else "")
+        hashes: dict[tuple[str, str], dict[str, str]] = {}
+        references: set[str] = set()
+        artifacts = []
+        sdist = package.get("sdist")
+        if isinstance(sdist, dict):
+            artifacts.append(sdist)
+        artifacts.extend(w for w in package.get("wheels", []) if isinstance(w, dict))
+        for artifact in artifacts:
+            entry = _hash_entry(str(artifact.get("hash") or ""))
+            if entry is not None:
+                hashes[(entry["alg"], entry["content"])] = entry
+            url = str(artifact.get("url") or "")
+            if url:
+                references.add(url)
+        component: dict[str, Any] = {
+            "type": "library",
+            "name": name,
+            "version": version or "unknown",
+            "purl": purl,
+            "bom-ref": purl,
+        }
+        if hashes:
+            component["hashes"] = [hashes[key] for key in sorted(hashes)]
+        if references:
+            component["externalReferences"] = [
+                {"type": "distribution", "url": url} for url in sorted(references)
+            ]
+        registry = source.get("registry") if isinstance(source, dict) else None
+        if registry:
+            component["properties"] = [{"name": "machina:registry", "value": str(registry)}]
+        components[(name.lower(), version)] = component
+    return components
+
+
+def _declared_components(project: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     components: dict[tuple[str, str], dict[str, Any]] = {}
     groups = [project.get("dependencies", [])]
     groups.extend((project.get("optional-dependencies") or {}).values())
@@ -51,6 +122,20 @@ def build_sbom(project_file: Path) -> dict[str, Any]:
                 "purl": purl,
                 "bom-ref": purl,
             }
+    return components
+
+
+def build_sbom(project_file: Path, lock_file: Path | None = None) -> dict[str, Any]:
+    data = tomllib.loads(project_file.read_text(encoding="utf-8"))
+    project = data.get("project", {})
+    if lock_file is None:
+        candidate = project_file.with_name("uv.lock")
+        lock_file = candidate if candidate.is_file() else None
+    components: dict[tuple[str, str], dict[str, Any]] = {}
+    if lock_file is not None:
+        components = _locked_components(lock_file)
+    if not components:
+        components = _declared_components(project)
     name = str(project.get("name") or "machina")
     version = str(project.get("version") or "unknown")
     return {
@@ -63,7 +148,13 @@ def build_sbom(project_file: Path) -> dict[str, Any]:
                 "type": "application",
                 "name": name,
                 "version": version,
-            }
+            },
+            "properties": [
+                {
+                    "name": "machina:resolution",
+                    "value": "uv.lock" if lock_file is not None and components else "pyproject",
+                }
+            ],
         },
         "components": [components[key] for key in sorted(components)],
     }
@@ -72,9 +163,10 @@ def build_sbom(project_file: Path) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, default=Path("pyproject.toml"))
+    parser.add_argument("--lock", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("dist/sbom.cdx.json"))
     args = parser.parse_args()
-    document = build_sbom(args.project)
+    document = build_sbom(args.project, args.lock)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote {args.output} ({len(document['components'])} components)")
