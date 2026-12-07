@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import tarfile
 import tomllib
 from pathlib import Path
@@ -70,13 +71,45 @@ def _add_file(tar: tarfile.TarFile, source: Path, name: str, *, mode: int = 0o64
         tar.addfile(info, handle)
 
 
-def _add_tree(tar: tarfile.TarFile, root: Path, directory: Path, prefix: str) -> None:
+def _tracked_files(root: Path) -> set[str] | None:
+    """Return tracked relative paths, or None outside a git checkout."""
+    try:
+        raw = subprocess.check_output(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {part for part in raw.decode("utf-8", "replace").split("\0") if part}
+
+
+def _add_tree(
+    tar: tarfile.TarFile,
+    root: Path,
+    directory: Path,
+    prefix: str,
+    tracked: set[str] | None,
+) -> None:
     for current, dirs, files in os.walk(directory):
         dirs[:] = sorted(
             name for name in dirs if name not in SKIP_PARTS and not name.endswith(SKIP_SUFFIXES)
         )
         current_path = Path(current)
         relative = current_path.relative_to(root)
+        included = []
+        for name in sorted(files):
+            if name in SKIP_PARTS or name.endswith(SKIP_SUFFIXES):
+                continue
+            source = current_path / name
+            relative_name = (relative / name).as_posix()
+            if not source.is_file():
+                continue
+            if tracked is not None and relative_name not in tracked:
+                continue
+            included.append((source, relative_name))
+        if not included:
+            continue
         info = tarfile.TarInfo(f"{prefix}/{relative.as_posix()}")
         info.type = tarfile.DIRTYPE
         info.mode = 0o755
@@ -85,13 +118,8 @@ def _add_tree(tar: tarfile.TarFile, root: Path, directory: Path, prefix: str) ->
         info.mtime = _FIXED_MTIME
         info.pax_headers = {}
         tar.addfile(info)
-        for name in sorted(files):
-            if name in SKIP_PARTS or name.endswith(SKIP_SUFFIXES):
-                continue
-            source = current_path / name
-            if not source.is_file():
-                continue
-            _add_file(tar, source, f"{prefix}/{relative.as_posix()}/{name}")
+        for source, relative_name in included:
+            _add_file(tar, source, f"{prefix}/{relative_name}")
 
 
 def _gzip_tar(build) -> bytes:
@@ -106,6 +134,7 @@ def _gzip_tar(build) -> bytes:
 def build_setup_source(root: Path) -> tuple[bytes, str]:
     version = _version(root)
     prefix = f"machina-harness-{version}"
+    tracked = _tracked_files(root)
 
     def build(tar: tarfile.TarFile) -> None:
         info = tarfile.TarInfo(prefix)
@@ -118,12 +147,12 @@ def build_setup_source(root: Path) -> tuple[bytes, str]:
         tar.addfile(info)
         for name in SOURCE_FILES:
             source = root / name
-            if source.is_file():
+            if source.is_file() and (tracked is None or name in tracked):
                 _add_file(tar, source, f"{prefix}/{name}")
         for name in SOURCE_DIRS:
             directory = root / name
             if directory.is_dir():
-                _add_tree(tar, root, directory, prefix)
+                _add_tree(tar, root, directory, prefix, tracked)
 
     payload = _gzip_tar(build)
     return payload, hashlib.sha256(payload).hexdigest()
