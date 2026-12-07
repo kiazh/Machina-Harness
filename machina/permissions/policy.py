@@ -813,7 +813,9 @@ def _sensitive_capabilities(req: ActionRequest) -> list[str]:
         from machina.permissions.shell import simple_shell_commands
 
         stages = shell_stages_with_cwd(req.shell_payload, req.cwd, root)
-        if not stages or not all(routine_project_command(stage, cwd, root) for stage, cwd in stages):
+        if not stages or not all(
+            routine_project_command(stage, cwd, root) for stage, cwd in stages
+        ):
             found.append("opaque_execution_review")
         # Reviewable chains still receive the existing best-effort sensitive
         # labels even when their shell grammar prevents auto-approval.

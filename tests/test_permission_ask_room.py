@@ -25,7 +25,9 @@ def workspace(tmp_path, monkeypatch):
 
 
 def _decision(command: str):
-    return decide(build_request(tool="terminal", **action_for_tool("terminal", {"command": command})))
+    return decide(
+        build_request(tool="terminal", **action_for_tool("terminal", {"command": command}))
+    )
 
 
 @pytest.mark.parametrize(

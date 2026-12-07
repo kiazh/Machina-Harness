@@ -277,5 +277,6 @@ def shell_stages_with_cwd(payload: str, cwd: str, root: Path) -> list[tuple[list
 def routine_shell_command(payload: str, cwd: str, root: Path) -> bool:
     stages = shell_stages_with_cwd(payload, cwd, root)
     return bool(
-        stages and all(routine_project_command(stage, stage_cwd, root) for stage, stage_cwd in stages)
+        stages
+        and all(routine_project_command(stage, stage_cwd, root) for stage, stage_cwd in stages)
     )
