@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from machina.platform.contract import (
@@ -15,7 +14,10 @@ from machina.platform.profiles import capability_matrix, profile
 
 
 async def platform_contract(_gw: Any, _params: dict[str, Any]) -> dict[str, Any]:
-    active = os.environ.get("MACHINA_PROFILE", "server").strip().lower() or "server"
+    # The local storage adapter is not wired yet; the running gateway is the
+    # server profile. Advertising a local runtime that does not exist would be
+    # a capability lie.
+    active = "server"
     return {
         "contractVersion": CONTRACT_VERSION,
         "profile": profile(active).as_dict(),

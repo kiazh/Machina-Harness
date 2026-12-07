@@ -87,7 +87,7 @@ render look like an artifact. Live-verification fixtures must be recreated per r
 ## Execution order (single writer on app.ts / view.ts / panes)
 
 1. Syntax wiring (UX-B output → EditorView) + editor prefs.
-2. Settings menu (`/settings`, categories; bare `/config` opens it).
+2. Settings menu (`/settings`, categories; bare `/settings` opens it).
 3. This polish pass: items 1–7, 9–10 + popup verification (8) with fresh captures.
 4. Fresh PTY capture set as before/after evidence; frame-level tests for every changed
    surface (empty state, breadcrumb relativity, status dedupe, problems dedupe,
