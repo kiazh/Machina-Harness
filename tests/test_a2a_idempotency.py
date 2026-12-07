@@ -57,6 +57,50 @@ async def test_duplicate_message_id_returns_the_existing_task_without_a_turn(
 
 
 @pytest.mark.asyncio
+async def test_failed_prompt_releases_the_message_claim(monkeypatch):
+    session_id = uuid.uuid4()
+
+    class Gateway:
+        async def call(self, method, params):
+            if method == "session.create":
+                return {"session": {"id": str(session_id)}}
+            raise RuntimeError("prompt failed")
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(gateway=Gateway())))
+    released: list[tuple[str, uuid.UUID]] = []
+
+    async def no_existing(_message_id):
+        return None
+
+    async def claim(_message_id, _session_id):
+        return True
+
+    async def marker(_session_id, _state, _message_id=""):
+        return None
+
+    async def release(message_id, sid):
+        released.append((message_id, sid))
+
+    monkeypatch.setattr(a2a, "_message_session", no_existing)
+    monkeypatch.setattr(a2a, "_claim_message", claim)
+    monkeypatch.setattr(a2a, "_update_marker", marker)
+    monkeypatch.setattr(a2a, "_release_message", release)
+
+    with pytest.raises(RuntimeError, match="prompt failed"):
+        await a2a._send(
+            request,
+            {
+                "message": {
+                    "messageId": "message-fail",
+                    "parts": [{"kind": "text", "text": "hello"}],
+                }
+            },
+        )
+
+    assert released == [("message-fail", session_id)]
+
+
+@pytest.mark.asyncio
 async def test_message_claim_is_unique(disposable_postgres, monkeypatch):
     monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
     first = await disposable_postgres.fetchval(

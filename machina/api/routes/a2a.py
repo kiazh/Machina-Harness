@@ -255,6 +255,22 @@ async def _claim_message(message_id: str, session_id: uuid.UUID) -> bool:
     return row is not None
 
 
+async def _release_message(message_id: str, session_id: uuid.UUID) -> None:
+    """Drop a claim whose turn never started, so a retry can proceed."""
+    from machina.db.connection import db
+
+    if not getattr(db, "connected", False):
+        return
+    try:
+        await db.execute(
+            "DELETE FROM a2a_messages WHERE message_id = $1 AND session_id = $2",
+            message_id,
+            session_id,
+        )
+    except Exception:
+        pass
+
+
 async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     message = params.get("message")
     if not isinstance(message, dict):
@@ -303,11 +319,18 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
                 except Exception:
                     pass
             return await _current_task(existing)
-    await _update_marker(session_id, "working", message_id)
-    result = await gateway.call(
-        "prompt.submit",
-        {"sessionId": str(session_id), "text": text, "protocolVersion": 2},
-    )
+    try:
+        await _update_marker(session_id, "working", message_id)
+        result = await gateway.call(
+            "prompt.submit",
+            {"sessionId": str(session_id), "text": text, "protocolVersion": 2},
+        )
+    except BaseException:
+        # The turn never started; a retry with the same message id must be
+        # allowed to try again instead of returning an idle session forever.
+        if explicit_message_id:
+            await _release_message(explicit_message_id, session_id)
+        raise
     blocking = bool((params.get("configuration") or {}).get("blocking", False))
     if blocking:
         finished = await _wait_for_terminal(session_id, _A2A_TIMEOUT_SECONDS)
