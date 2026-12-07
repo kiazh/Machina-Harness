@@ -18,6 +18,7 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from machina.db.connection import db
@@ -26,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "mdc_"
 _TOKEN_RE = re.compile(r"^mdc_([0-9a-f]{16})_([A-Za-z0-9_-]{32,128})$")
+#: Paired device tokens expire unless the operator explicitly configures a
+#: different lifetime. A lost device stops working without manual revocation.
+DEVICE_TTL_DAYS = 30
 
 #: The only scopes a paired device may hold. Anything outside this set is
 #: rejected at pairing time so a typo can never become a privilege.
@@ -68,6 +72,10 @@ class DeviceStoreUnavailable(RuntimeError):
     """The database is not available to validate/resolve devices."""
 
 
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 @dataclass(frozen=True)
 class DeviceAuth:
     device_id: str
@@ -105,6 +113,18 @@ def normalize_scopes(scopes: Any) -> tuple[str, ...]:
     return tuple(sorted(set(raw)))
 
 
+def _ttl_days() -> int:
+    import os
+
+    raw = os.environ.get("MACHINA_DEVICE_TTL_DAYS")
+    if raw is None:
+        return DEVICE_TTL_DAYS
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return DEVICE_TTL_DAYS
+
+
 def _view(row: Any) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
@@ -114,6 +134,7 @@ def _view(row: Any) -> dict[str, Any]:
         "createdAt": row["created_at"].isoformat() if row["created_at"] else None,
         "lastUsedAt": row["last_used_at"].isoformat() if row["last_used_at"] else None,
         "revokedAt": row["revoked_at"].isoformat() if row["revoked_at"] else None,
+        "expiresAt": row["expires_at"].isoformat() if row["expires_at"] else None,
     }
 
 
@@ -141,16 +162,18 @@ async def create_device(
         try:
             row = await db.fetchrow(
                 """INSERT INTO client_devices
-                       (id, principal, token_hash, token_prefix, label, scopes)
-                   VALUES ($1, $2, $3, $4, $5, $6)
+                       (id, principal, token_hash, token_prefix, label, scopes, expires_at)
+                   VALUES ($1, $2, $3, $4, $5, $6,
+                           now() + make_interval(days => $7))
                    RETURNING id, principal, label, scopes, created_at,
-                             last_used_at, revoked_at""",
+                             last_used_at, revoked_at, expires_at""",
                 device_id,
                 identity,
                 token_hash,
                 prefix,
                 clean_label,
                 list(normalized),
+                _ttl_days(),
             )
         except Exception as error:
             # token_prefix collision is astronomically unlikely; retry a few
@@ -159,7 +182,9 @@ async def create_device(
                 error
             ) or "idx_client_devices_prefix" in str(error):
                 continue
-            raise
+            raise DeviceStoreUnavailable(
+                f"device store write failed: {type(error).__name__}"
+            ) from error
         if row is not None:
             return _view(row), token
     raise DeviceStoreUnavailable("could not allocate a unique device token prefix")
@@ -177,12 +202,19 @@ async def resolve_device_token(token: str) -> DeviceAuth:
     prefix = match.group(1)
     if not db.connected:
         raise DeviceStoreUnavailable("database is not connected")
-    row = await db.fetchrow(
-        """SELECT id, principal, scopes, token_hash, revoked_at
-           FROM client_devices WHERE token_prefix = $1""",
-        prefix,
-    )
-    if row is None or row["revoked_at"] is not None:
+    try:
+        row = await db.fetchrow(
+            """SELECT id, principal, scopes, token_hash, revoked_at, expires_at
+               FROM client_devices WHERE token_prefix = $1""",
+            prefix,
+        )
+    except Exception as error:
+        raise DeviceStoreUnavailable(f"device store read failed: {type(error).__name__}") from error
+    if (
+        row is None
+        or row["revoked_at"] is not None
+        or (row["expires_at"] is not None and row["expires_at"] <= _utcnow())
+    ):
         raise DeviceTokenRejected("unknown or revoked device")
     if not hmac.compare_digest(str(row["token_hash"]), _hash_token(token)):
         raise DeviceTokenRejected("device token mismatch")
@@ -208,12 +240,16 @@ async def resolve_device_token(token: str) -> DeviceAuth:
 async def list_devices() -> list[dict[str, Any]]:
     if not db.connected:
         raise DeviceStoreUnavailable("database is not connected")
-    rows = await db.fetch(
-        """SELECT id, principal, label, scopes, created_at, last_used_at, revoked_at
-           FROM client_devices
-           ORDER BY created_at DESC
-           LIMIT 200"""
-    )
+    try:
+        rows = await db.fetch(
+            """SELECT id, principal, label, scopes, created_at, last_used_at,
+                      revoked_at, expires_at
+               FROM client_devices
+               ORDER BY created_at DESC
+               LIMIT 200"""
+        )
+    except Exception as error:
+        raise DeviceStoreUnavailable(f"device store read failed: {type(error).__name__}") from error
     return [_view(row) for row in rows]
 
 
@@ -228,7 +264,9 @@ async def device_active(device_id: str) -> bool:
     try:
         return bool(
             await db.fetchval(
-                "SELECT EXISTS (SELECT 1 FROM client_devices WHERE id = $1 AND revoked_at IS NULL)",
+                "SELECT EXISTS (SELECT 1 FROM client_devices "
+                "WHERE id = $1 AND revoked_at IS NULL "
+                "AND (expires_at IS NULL OR expires_at > now()))",
                 identifier,
             )
         )
@@ -244,9 +282,14 @@ async def revoke_device(device_id: str | uuid.UUID) -> bool:
         identifier = device_id if isinstance(device_id, uuid.UUID) else uuid.UUID(str(device_id))
     except ValueError:
         return False
-    result = await db.execute(
-        """UPDATE client_devices SET revoked_at = now()
-           WHERE id = $1 AND revoked_at IS NULL""",
-        identifier,
-    )
+    try:
+        result = await db.execute(
+            """UPDATE client_devices SET revoked_at = now()
+               WHERE id = $1 AND revoked_at IS NULL""",
+            identifier,
+        )
+    except Exception as error:
+        raise DeviceStoreUnavailable(
+            f"device store write failed: {type(error).__name__}"
+        ) from error
     return bool(result and result.endswith("1"))

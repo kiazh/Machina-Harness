@@ -10,12 +10,14 @@ CREATE TABLE IF NOT EXISTS client_devices (
     scopes TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_used_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_client_devices_prefix
     ON client_devices(token_prefix);
 CREATE INDEX IF NOT EXISTS idx_client_devices_active
     ON client_devices(revoked_at) WHERE revoked_at IS NULL;
+ALTER TABLE client_devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
 -- Semantic turn events for replay after a reconnect. seq is monotonic per
 -- session (allocated under the session row lock), so a client can resume with
