@@ -24,6 +24,18 @@ async def agents_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     return {"agents": [_agent(a) for a in await agent_registry.list()]}
 
 
+async def agent_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return one agent definition by name."""
+    gw.require_db()
+    from machina.core.agent_def import agent_registry
+
+    name = _str(params, "name", max_len=100)
+    agent = await agent_registry.get(name)
+    if agent is None:
+        raise RpcError(INVALID_PARAMS, f"unknown agent: {name}")
+    return {"agent": _agent(agent)}
+
+
 async def agents_save(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Save a new agent."""
     gw.require_db()

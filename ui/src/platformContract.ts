@@ -24,12 +24,15 @@ export const PLATFORM_RESOURCES = [
 export type PlatformResource = (typeof PLATFORM_RESOURCES)[number];
 
 export const PLATFORM_CORE_OPERATIONS = [
+  "agent.get",
   "agent.list",
+  "approval.get",
   "approval.list",
   "approval.reply",
   "config.get",
   "config.set",
   "model.list",
+  "permission.evaluate",
   "plugin.list",
   "provider.list",
   "session.compact",
@@ -45,12 +48,15 @@ export const PLATFORM_CORE_OPERATIONS = [
 export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
 
 export const PLATFORM_CORE_OPERATION_METHODS = {
+  "agent.get": "agents.get",
   "agent.list": "agents.list",
+  "approval.get": "approvals.get",
   "approval.list": "approvals.list",
   "approval.reply": "approvals.resolve",
   "config.get": "config.get",
   "config.set": "config.set",
   "model.list": "models.list",
+  "permission.evaluate": "permissions.evaluate",
   "plugin.list": "platform.plugins",
   "provider.list": "providers.list",
   "session.compact": "context.compress",
@@ -65,11 +71,8 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
 } as const;
 
 export const PLATFORM_PLANNED_OPERATIONS = [
-  "agent.get",
-  "approval.get",
   "artifact.get",
   "artifact.list",
-  "permission.evaluate",
   "workspace.get"
 ] as const;
 export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];

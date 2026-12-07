@@ -1,10 +1,12 @@
 // Generated from the Python gateway registries by tools/contracts/export_contracts.py.
 export const RPC_METHODS = [
   "agents.delete",
+  "agents.get",
   "agents.history",
   "agents.list",
   "agents.run",
   "agents.save",
+  "approvals.get",
   "approvals.list",
   "approvals.resolve",
   "auth.chatgpt.importCodex",
@@ -119,6 +121,7 @@ export const RPC_METHODS = [
   "operations.cancel",
   "operations.get",
   "operations.start",
+  "permissions.evaluate",
   "plan.approve",
   "plan.archive",
   "plan.clear",

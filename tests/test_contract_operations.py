@@ -27,7 +27,8 @@ def test_every_core_operation_resolves_to_a_live_gateway_method() -> None:
 
 def test_planned_operations_are_not_advertised_as_core() -> None:
     assert not (CORE_OPERATIONS & PLANNED_OPERATIONS)
-    assert "permission.evaluate" in PLANNED_OPERATIONS
+    assert "permission.evaluate" in CORE_OPERATIONS
+    assert "artifact.list" in PLANNED_OPERATIONS
 
 
 def test_resolve_operation_maps_canonical_names_and_passes_unknowns() -> None:
@@ -70,6 +71,29 @@ async def test_tool_list_is_a_first_class_operation() -> None:
     with_schema = await gateway.call("tool.list", {"includeSchema": True})
     schema_row = next(item for item in with_schema["tools"] if item["name"] == "read_file")
     assert schema_row["parameters"]["type"] == "object"
+
+
+@pytest.mark.asyncio
+async def test_permission_evaluate_is_a_side_effect_free_dry_run(monkeypatch) -> None:
+    from machina.core.config import config
+    from machina.gateway.server import Gateway
+
+    monkeypatch.setattr(
+        config,
+        "policy_rules",
+        [{"action": "read", "resource": "README.md", "effect": "ask"}],
+    )
+    gateway = Gateway(lambda _: None, owns_db=False)
+
+    payload = await gateway.call(
+        "permission.evaluate",
+        {"operation": "file.read", "targets": ["README.md"], "mode": "ask"},
+    )
+
+    assert payload["verdict"] == "pending"
+    assert payload["approvalRequired"] is True
+    assert payload["digest"]
+    assert "policy requires review" in payload["reason"]
 
 
 def test_http_guard_resolves_canonical_turn_aliases() -> None:
