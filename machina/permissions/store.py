@@ -504,6 +504,13 @@ def grant_capability(rec: dict) -> str:
     fall back to the recorded operation.
     """
     proposal = rec.get("proposal") or {}
+    if isinstance(proposal, str):
+        try:
+            proposal = json.loads(proposal)
+        except (TypeError, ValueError):
+            proposal = {}
+    if not isinstance(proposal, dict):
+        proposal = {}
     reviewed = {str(c).strip() for c in (proposal.get("capabilities") or []) if str(c).strip()}
     operation = str(proposal.get("operation") or rec.get("operation") or "").strip()
     if operation:

@@ -67,26 +67,34 @@ async def apply_approval_decision(
     grant = (grant or "once").lower()
     if grant not in ("once", "session"):
         raise HTTPException(400, "grant must be once|session")
+
     # Authenticated human principal (never an agent: prefix).
-    resolved = await _store.resolve_decision(request_id, verdict, principal=principal)
-    if resolved is None:
-        raise HTTPException(409, "approval already consumed or not permitted")
-    if verdict == "approved" and grant == "session":
-        targets = [t for t in str(rec.get("target", "")).split("|") if t]
+    async def _grant_in_transaction(conn: Any, raw: dict[str, Any]) -> None:
+        targets = [t for t in str(raw.get("target", "")).split("|") if t]
         await _store.save_grant(
             {
-                "session_id": rec.get("session_id", ""),
-                "agent_id": rec.get("agent_id", ""),
+                "session_id": str(raw.get("session_id") or ""),
+                "agent_id": raw.get("agent_id", ""),
                 "mode": "ask",
                 # Exact reviewed capability set (declared + policy-derived
                 # sensitive identities + operation), never the bare operation.
-                "capability": _store.grant_capability(rec),
+                "capability": _store.grant_capability(raw),
                 "scope_path": targets[0] if targets else None,
                 "scope_type": "file",
                 "grant_kind": "session",
-                "digest": rec.get("digest", ""),
-            }
+                "digest": raw.get("digest", ""),
+            },
+            connection=conn,
         )
+
+    resolved = await _store.resolve_decision(
+        request_id,
+        verdict,
+        principal=principal,
+        authorize=_grant_in_transaction if verdict == "approved" and grant == "session" else None,
+    )
+    if resolved is None:
+        raise HTTPException(409, "approval already consumed or not permitted")
     event = {
         "type": "approval.resolved",
         "requestId": request_id,

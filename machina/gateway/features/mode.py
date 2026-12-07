@@ -246,27 +246,35 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
         raise RpcError(INVALID_PARAMS, "sessionId is required to prove approval ownership")
     if str(bound_session) != str(rec.get("session_id") or ""):
         raise RpcError(INVALID_PARAMS, "approval does not belong to this session")
+
     # Authenticated principal: gateway token holder (human transport), never agent.
-    resolved = await _store.resolve_decision(request_id, verdict, principal="tui")
-    if resolved is None:
-        raise RpcError(INVALID_PARAMS, "approval already consumed or not permitted")
-    if verdict == "approved" and grant == "session":
+    async def _grant_in_transaction(conn: Any, raw: dict[str, Any]) -> None:
         # Explicit reusable authority (LP-03): exact reviewed capability set
         # (declared + policy-derived sensitive identities + operation) bound
         # to scope, with the exact digest so changed content re-approves.
-        targets = [t for t in str(rec.get("target", "")).split("|") if t]
+        targets = [t for t in str(raw.get("target", "")).split("|") if t]
         await _store.save_grant(
             {
-                "session_id": rec.get("session_id", ""),
-                "agent_id": rec.get("agent_id", ""),
+                "session_id": str(raw.get("session_id") or ""),
+                "agent_id": raw.get("agent_id", ""),
                 "mode": "ask",
-                "capability": _store.grant_capability(rec),
+                "capability": _store.grant_capability(raw),
                 "scope_path": targets[0] if targets else None,
                 "scope_type": "file",
                 "grant_kind": "session",
-                "digest": rec.get("digest", ""),
-            }
+                "digest": raw.get("digest", ""),
+            },
+            connection=conn,
         )
+
+    resolved = await _store.resolve_decision(
+        request_id,
+        verdict,
+        principal="tui",
+        authorize=_grant_in_transaction if verdict == "approved" and grant == "session" else None,
+    )
+    if resolved is None:
+        raise RpcError(INVALID_PARAMS, "approval already consumed or not permitted")
     # Wake the awaiting turn (same process) and notify the UI.
     from machina.gateway.features._common import notify_approval_resolved
 
