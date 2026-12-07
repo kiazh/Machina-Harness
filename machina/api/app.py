@@ -238,6 +238,37 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 # ─── app factory ───────────────────────────────────────────────────────────
 
 
+class NoStoreMiddleware:
+    """Never let a browser or proxy cache API responses.
+
+    Transcripts, approval cards, session lists, and one-time device tokens
+    are all sensitive. ``no-cache`` permits storage with revalidation; only
+    ``no-store`` forbids it. SSE responses already set the header, but the
+    middleware makes the guarantee uniform.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message: dict) -> None:
+            if message.get("type") == "http.response.start":
+                headers = [
+                    (key, value)
+                    for key, value in message.get("headers", [])
+                    if key.lower() != b"cache-control"
+                ]
+                headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application (thin assembly)."""
     # INFRA-M4 (infra audit): the .env.example placeholder is a publicly
@@ -274,6 +305,7 @@ def create_app() -> FastAPI:
         return app.openapi_schema
 
     app.openapi = _openapi  # type: ignore[method-assign]
+    app.add_middleware(NoStoreMiddleware)
     app.add_middleware(RateLimitMiddleware)
     # Mount each resource router's routes directly (instead of
     # ``include_router``): the installed FastAPI resolves included routers

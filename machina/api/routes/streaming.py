@@ -14,6 +14,7 @@ import logging
 import sys
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 from typing import Any
 
 from fastapi import HTTPException
@@ -51,6 +52,18 @@ _TERMINAL_APPEND_ATTEMPTS = 3
 _TERMINAL_APPEND_RETRY_DELAY_S = 0.05
 #: Bounded wait for persisting the terminal on cancellation/timeout/cleanup.
 _TERMINAL_PERSIST_TIMEOUT_S = 10.0
+#: Proxies commonly close an idle SSE stream long before a provider read
+#: timeout. Send a comment frame at this interval while the turn is waiting.
+HEARTBEAT_SECONDS = 15.0
+
+
+async def _heartbeats_until(task: asyncio.Task[Any]) -> AsyncGenerator[None, None]:
+    """Yield a tick at the heartbeat interval until *task* finishes."""
+    while not task.done():
+        done, _ = await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
+        if done:
+            return
+        yield None
 
 
 class _ClaimGuardedStream:
@@ -491,10 +504,22 @@ async def _stream_session(
                 lifecycle.engine.attach(built)
                 return built
 
-            await lifecycle.prepare(
-                session,
-                builder=lambda _session: supervisor.run(build_owned_agent(), 300),
+            prepare_task = asyncio.create_task(
+                lifecycle.prepare(
+                    session,
+                    builder=lambda _session: supervisor.run(build_owned_agent(), 300),
+                )
             )
+            try:
+                async for _ in _heartbeats_until(prepare_task):
+                    yield ": keep-alive\n\n"
+                await prepare_task
+            except BaseException:
+                if not prepare_task.done():
+                    prepare_task.cancel()
+                    with suppress(BaseException):
+                        await prepare_task
+                raise
             _record_stage("waiting_for_provider")
             # The configured turn timeout is a compute-time backstop (default
             # 3600s); zero explicitly disables it for per-operation guards.
@@ -525,10 +550,26 @@ async def _stream_session(
                 )
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError("turn timed out")
+                read_task = asyncio.create_task(supervisor.run(stream.__anext__(), remaining))
                 try:
-                    turn_event = await supervisor.run(stream.__anext__(), remaining)
-                except StopAsyncIteration:
-                    break
+                    async for _ in _heartbeats_until(read_task):
+                        yield ": keep-alive\n\n"
+                        if timeout > 0:
+                            remaining_now = (
+                                deadline - asyncio.get_running_loop().time() + _approval_wait_total
+                            )
+                            if remaining_now <= 0:
+                                raise TimeoutError("turn timed out")
+                    try:
+                        turn_event = read_task.result()
+                    except StopAsyncIteration:
+                        break
+                except BaseException:
+                    if not read_task.done():
+                        read_task.cancel()
+                        with suppress(BaseException):
+                            await read_task
+                    raise
                 if turn_event.kind == "delta":
                     # The engine emitted only the safe redaction prefix.
                     data = _serialize_event(
