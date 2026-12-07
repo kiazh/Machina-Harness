@@ -39,7 +39,9 @@ versions, and non-object data are rejected.
 | OIDC | no | yes |
 
 A caller that requires a missing capability receives a typed error naming the
-server profile. Silent degradation is forbidden.
+server profile. Silent degradation is forbidden. The `local` profile is a
+target; until its storage adapter is wired, every running gateway reports
+`server`.
 
 ## Policy pipeline
 

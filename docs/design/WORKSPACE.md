@@ -27,14 +27,14 @@ language servers.
 | `/explorer [toggle\|open\|close]` | Right-edge file tree |
 | `/lsp [status\|start\|stop\|restart] [profile]` | Language-server lifecycle; status prints per-profile state, generation and capabilities |
 | `/problems` | Open/focus the Problems pane (Enter jumps to the location) |
-| `/quickopen` | Search the workspace file index (bounded, cancellable) |
+| `/find` | Search the workspace file index (bounded, cancellable) |
 | `/attach` | Attach the current editor selection to the next message |
 
 ## Keys (when delivered by your terminal)
 
 | Key | Action | Fallback |
 |---|---|---|
-| Ctrl+P / Alt+O | Quick Open | `/quickopen` |
+| Ctrl+P / Alt+O | Quick Open | `/find` |
 | Ctrl+S | Save the active document (compare-and-swap; conflicts are shown) | command palette |
 | Alt+T / Ctrl+Shift+A | Attach the editor selection to the next message | `/attach` |
 | Ctrl+Space / Alt+I | Completion | `/editor complete` |
