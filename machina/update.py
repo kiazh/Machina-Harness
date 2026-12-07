@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 
 _VERSION_RE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
+#: Auto-update pins are exact commit identities, never branch prefixes.
+_COMMIT_PIN_RE = re.compile(r"^[0-9a-f]{40}$")
 _UPDATE_STATE = "machina-update-state.json"
 
 _PIN_ENV_VARS = (
@@ -499,6 +501,15 @@ def _check_and_apply_update(
         )
         status.finish(message, "warning")
         return
+    if pin is not None:
+        pin = pin.strip().lower()
+        if not _COMMIT_PIN_RE.fullmatch(pin):
+            status.finish(
+                "Auto-update refused: MACHINA_UPDATE_PIN must be a full 40-character "
+                f"commit SHA, got {pin!r}. A short prefix is ambiguous.",
+                "error",
+            )
+            return
     fetched = _fetch_origin(root)
     if fetched is None or fetched.returncode != 0:
         message = "Could not check for updates; continuing on the local version."
@@ -511,9 +522,7 @@ def _check_and_apply_update(
         else ""
     )
     if pin is not None:
-        if not remote_head or not (
-            remote_head == pin or remote_head.startswith(pin) or pin.startswith(remote_head)
-        ):
+        if not remote_head or remote_head != pin:
             message = (
                 "Auto-update refused: fetched origin/main does not match the pinned "
                 f"commit {pin!r} (got {remote_head or 'unknown'})."

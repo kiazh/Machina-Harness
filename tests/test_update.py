@@ -196,6 +196,24 @@ def test_update_reports_when_checkout_is_current(monkeypatch, tmp_path: Path, ca
     assert "up to date" in capsys.readouterr().err
 
 
+def test_update_refuses_a_short_pin_and_keeps_the_checkout(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    checkout = _repo_pair(tmp_path)
+    _enable_tty(monkeypatch)
+    monkeypatch.delenv("MACHINA_UPDATE_ALLOW_UNPINNED", raising=False)
+    monkeypatch.setenv("MACHINA_UPDATE_PIN", "abc1234")
+    monkeypatch.setattr(update, "_repo_root", lambda: checkout)
+    exec_calls = _capture_exec(monkeypatch)
+    _skip_pip(monkeypatch)
+
+    update.auto_update()
+
+    assert not exec_calls
+    assert "full 40-character" in capsys.readouterr().err
+    assert (checkout / "app.py").read_text(encoding="utf-8") == "value = 1\n"
+
+
 def test_update_never_fast_forwards_over_local_commits(monkeypatch, tmp_path: Path, capsys) -> None:
     checkout = _repo_pair(tmp_path)
     (checkout / "local-work.txt").write_text("local\n", encoding="utf-8")
