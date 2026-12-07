@@ -11,18 +11,19 @@ from machina.platform.contract import (
     EVENT_TYPES,
     RESOURCE_KINDS,
 )
-from machina.platform.profiles import capability_matrix, profile
+from machina.platform.profiles import active_profile, capability_matrix
 
 
 async def platform_contract(_gw: Any, _params: dict[str, Any]) -> dict[str, Any]:
-    # The local storage adapter is not wired yet; the running gateway is the
-    # server profile. Advertising a local runtime that does not exist would be
-    # a capability lie.
-    active = "server"
+    # Both profiles use PostgreSQL. The active profile is derived from the
+    # configured database topology (loopback = local) unless MACHINA_PROFILE
+    # explicitly selects one. Reporting a profile the deployment cannot
+    # support would be a capability lie.
+    active = active_profile()
     return {
         "contractVersion": CONTRACT_VERSION,
         "eventContractVersion": EVENT_CONTRACT_VERSION,
-        "profile": profile(active).as_dict(),
+        "profile": active.as_dict(),
         "profiles": capability_matrix(),
         "resources": sorted(RESOURCE_KINDS),
         "coreOperations": sorted(CORE_OPERATIONS),

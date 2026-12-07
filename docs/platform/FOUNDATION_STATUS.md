@@ -10,7 +10,7 @@ path. Do not present an item as shipped until its consumer is live.
 | Canonical event vocabulary | yes | `platform.contract` derives from the live protocol schema | None; no second event model |
 | Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
 | Plugin manifest validation | yes | `platform.plugins` discovery | Discovery only; no execution host |
-| `local` profile | no | contract matrix only | Clients planning around a runtime that does not exist |
+| `local` profile | yes | `platform.contract` topology detection | Needs a container runtime or external PostgreSQL on unsupported hosts |
 
 ## Hard rules for the next slices
 
@@ -22,9 +22,8 @@ path. Do not present an item as shipped until its consumer is live.
 3. **No platform metadata in prompts.** Contract/profile/rule/plugin metadata
    stays out of `FEATURES`, the system prompt, and memory extraction unless a
    measured token-budget change is explicitly approved.
-4. **No second memory path.** The local profile, if added, must implement the
-   existing `MemoryStore`/retrieval interfaces and pass the same fencing,
-   provenance, quarantine, and projection tests.
+4. **One memory path.** Both profiles use the same PostgreSQL `MemoryStore`
+   and retrieval interfaces. Do not add a second storage model or memory path.
 5. **Rules never authorize execution.** Policy rules produce allow/ask/deny.
    The digest approval and execution claim remain the security boundary.
 6. **Delete the old path in the same change that completes the new one.** No

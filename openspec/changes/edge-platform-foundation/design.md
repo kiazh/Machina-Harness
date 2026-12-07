@@ -12,23 +12,30 @@ domain operation means adding it here first.
 
 ## Profiles
 
-`machina/platform/profiles.py` defines `local` and `server`. The local profile
-is single-process: sessions, events, approvals, grants, artifacts, jobs,
-memory, usage, and audit, but no fenced claims, multi-worker execution, vector
-search, or OIDC. The server profile adds all of them.
+`machina/platform/profiles.py` defines `local` and `server`. Both use the
+canonical PostgreSQL schema. The local profile is single-process and manages a
+loopback PostgreSQL automatically; it keeps vector search, fenced claims,
+sessions, events, approvals, grants, artifacts, jobs, memory, usage, and audit,
+but not multi-worker execution or OIDC. The server profile points at an
+external database and adds those two.
 
-A caller that needs an unavailable guarantee gets a typed failure that names
-the server profile. It never gets a silent downgrade.
+The active profile is derived from the configured database host, with
+`MACHINA_PROFILE` as an explicit override. A caller that needs an unavailable
+guarantee gets a typed failure that names the server profile. It never gets a
+silent downgrade.
 
 ## Policy rules
 
 `machina/platform/rules.py` evaluates ordered `action`/`resource`/`effect`
-rules with whole-value `*` and `?` wildcards. The last matching rule wins per
-resource; across multiple resources any deny wins, then any ask, then allow.
-No match defaults to ask.
+rules with whole-value `*` and `?` wildcards. The last matching rule wins each
+action/resource pair; across every identity any deny wins, then any ask, then
+allow. No match leaves the existing risk decision unchanged.
 
-This is intent. The existing digest-bound approval, TTL, grant, and execution
-claim remain the authorization boundary.
+The broker layers rules after its normal risk decision. `deny` is a hard block,
+`ask` forces review, and `allow` only upgrades a pending action: irreversible
+sends, full-mode activation, backend changes, and derived risk capabilities are
+never skipped implicitly. This is intent. The existing digest-bound approval,
+TTL, grant, and execution claim remain the authorization boundary.
 
 ## Plugins
 

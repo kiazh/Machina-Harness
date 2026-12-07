@@ -34,24 +34,37 @@ and undeclared fields are rejected by the protocol validator.
 | Capability | local | server |
 |---|---:|---:|
 | sessions, events, approvals, grants, artifacts, jobs, memory, usage, audit | yes | yes |
-| vector search | no | yes |
-| fenced claims | no | yes |
+| vector search | yes | yes |
+| fenced claims | yes | yes |
 | multi-worker execution | no | yes |
 | OIDC | no | yes |
 
 A caller that requires a missing capability receives a typed error naming the
-server profile. Silent degradation is forbidden. The `local` profile is a
-target; until its storage adapter is wired, every running gateway reports
-`server`.
+server profile. Silent degradation is forbidden.
+
+Both profiles use the canonical PostgreSQL store. The `local` profile is a
+single-process install whose database is managed automatically on loopback; the
+`server` profile points at an external database and adds multi-worker execution
+and OIDC. The active profile is derived from the configured database host and
+can be selected explicitly with `MACHINA_PROFILE=local|server`.
 
 ## Policy pipeline
 
-1. Ordered `action`/`resource`/`effect` rules produce `allow`, `ask`, or `deny`.
-2. The last matching rule wins per resource.
-3. Across resources, any deny wins, then any ask, then allow.
-4. No match defaults to ask.
-5. An ask becomes the existing digest-bound approval and durable execution
-   claim. A rule alone never authorizes execution.
+1. The existing risk decision runs first (routine project work, grants, full
+   mode, sensitive capabilities, and approval boundaries).
+2. Ordered `action`/`resource`/`effect` rules are layered on top. Each rule
+   matches a canonical operation (or an alias such as `shell`/`edit`), the
+   concrete tool name, or a risk capability.
+3. The last matching rule wins each action/resource pair; the strictest effect
+   across every identity wins overall.
+4. `deny` is a hard block, including over an existing full grant. `ask` forces
+   review even when the risk decision would allow.
+5. `allow` only upgrades a pending action. It cannot skip an irreversible send,
+   desktop control, full-mode activation, or a backend change, and a derived
+   risk capability needs a rule whose action names that capability exactly.
+6. No match leaves the existing risk decision unchanged. An approval still
+   binds the exact digest and execution claim; a rule alone never authorizes
+   an execution.
 
 ## Plugins
 
@@ -60,5 +73,7 @@ capabilities from: `agents`, `commands`, `filesystem`, `hooks`, `network`,
 `providers`, `storage`, `tools`, `ui`.
 
 Unknown capabilities, traversing entrypoints, malformed ids/versions, and
-mismatched API versions fail closed. Third-party plugins run outside the core
-process and receive only declared capabilities.
+mismatched API versions fail closed. Discovery is live through
+`platform.plugins`; it reads manifests only and never executes plugin code.
+The execution host is the next slice, and the design requires third-party
+plugins to run outside the core process with only declared capabilities.

@@ -120,13 +120,15 @@ export const PLATFORM_PROFILES = {
       "artifacts",
       "audit",
       "events",
+      "fenced_claims",
       "grants",
       "jobs",
       "memory",
       "sessions",
-      "usage"
+      "usage",
+      "vector_search"
     ],
-    "description": "Single-process, zero external services, one writer.",
+    "description": "Single process with an automatically managed local PostgreSQL.",
     "name": "local"
   },
   "server": {
@@ -145,7 +147,7 @@ export const PLATFORM_PROFILES = {
       "usage",
       "vector_search"
     ],
-    "description": "PostgreSQL-backed, fenced multi-worker execution.",
+    "description": "External PostgreSQL with fenced multi-worker execution and OIDC.",
     "name": "server"
   }
 } as const;

@@ -23,8 +23,10 @@ from machina.platform.profiles import (
     SERVER,
     Capability,
     CapabilityError,
+    active_profile,
     capability_matrix,
     profile,
+    profile_for_database,
 )
 from machina.platform.rules import Effect, PolicyRule, PolicySet, RuleError
 
@@ -73,12 +75,40 @@ def test_profiles_make_durability_explicit() -> None:
     server = profile(SERVER)
 
     assert local.supports(Capability.SESSIONS)
+    # Both profiles use PostgreSQL: vector retrieval and fenced claims are
+    # real guarantees locally, not server-only promises.
+    local.require(Capability.VECTOR_SEARCH)
+    local.require(Capability.FENCED_CLAIMS)
     assert not local.supports(Capability.MULTI_WORKER)
+    assert not local.supports(Capability.OIDC)
     with pytest.raises(CapabilityError, match="server profile"):
         local.require(Capability.MULTI_WORKER)
     server.require(Capability.MULTI_WORKER)
     server.require(Capability.OIDC)
     assert set(capability_matrix()) == {LOCAL, SERVER}
+
+
+@pytest.mark.parametrize(
+    ("dsn", "expected"),
+    [
+        ("postgresql://user:pass@127.0.0.1:5432/machina", LOCAL),
+        ("postgresql://user:pass@localhost/machina", LOCAL),
+        ("postgresql://user:pass@[::1]:5432/machina", LOCAL),
+        ("postgresql://user:pass@db.internal:5432/machina", SERVER),
+        ("", LOCAL),
+        ("not a dsn", LOCAL),
+    ],
+)
+def test_profile_for_database_derives_topology(dsn: str, expected: str) -> None:
+    assert profile_for_database(dsn).name == expected
+
+
+def test_active_profile_honors_explicit_override(monkeypatch) -> None:
+    monkeypatch.setenv("MACHINA_PROFILE", "server")
+    assert active_profile().name == SERVER
+    monkeypatch.setenv("MACHINA_PROFILE", "edge-database")
+    with pytest.raises(CapabilityError):
+        active_profile()
 
 
 def test_unknown_profile_fails_closed() -> None:
@@ -199,6 +229,20 @@ async def test_platform_gateway_reports_the_canonical_contract(monkeypatch) -> N
     assert "session.prompt" in payload["coreOperations"]
     assert "message.delta" in payload["events"]
     assert set(payload["profiles"]) == {LOCAL, SERVER}
+
+
+@pytest.mark.asyncio
+async def test_platform_gateway_reports_a_real_local_profile(monkeypatch) -> None:
+    from machina.gateway.features.platform_feature import platform_contract
+
+    monkeypatch.setenv("MACHINA_PROFILE", "local")
+    payload = await platform_contract(None, {})
+
+    assert payload["profile"]["name"] == LOCAL
+    capabilities = set(payload["profile"]["capabilities"])
+    assert {"vector_search", "fenced_claims", "approvals"} <= capabilities
+    assert "multi_worker" not in capabilities
+    assert "oidc" not in capabilities
 
 
 def test_generated_typescript_contract_is_current() -> None:
