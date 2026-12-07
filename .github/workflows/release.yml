@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Require a green CI run for the release commit
@@ -39,9 +40,14 @@ jobs:
           sha="$(git rev-parse HEAD)"
           tag_sha="$(git rev-parse "refs/tags/${TAG}^{commit}")"
           test "$sha" = "$tag_sha" || { echo "checkout $sha does not match tag $TAG ($tag_sha)"; exit 1; }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$sha" origin/main || {
+            echo "release commit $sha is not on origin/main; tags must name merged release commits";
+            exit 1;
+          }
           conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
           test "$conclusion" = "success" || { echo "CI is not green for ${sha} (conclusion=${conclusion:-none})"; exit 1; }
-          echo "release commit ${sha} has a green CI run"
+          echo "release commit ${sha} is on main and has a green CI run"
 
       - name: Set up Python 3.11
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
