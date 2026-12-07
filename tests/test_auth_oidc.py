@@ -47,6 +47,43 @@ def test_oidc_without_an_operator_allowlist_fails_closed(monkeypatch) -> None:
     assert raised.value.status_code == 503
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.5/oidc",
+        "https://192.168.1.10/oidc",
+        "https://0.0.0.0/oidc",
+        "https://224.0.0.1/oidc",
+        "https://metadata.google.internal/oidc",
+    ],
+)
+def test_oidc_endpoint_policy_rejects_metadata_and_private_addresses(monkeypatch, url) -> None:
+    monkeypatch.delenv(oidc.OIDC_ALLOW_PRIVATE_ENV, raising=False)
+    assert oidc._safe_endpoint(url) is False
+
+
+def test_oidc_endpoint_policy_allows_public_and_loopback(monkeypatch) -> None:
+    monkeypatch.delenv(oidc.OIDC_ALLOW_PRIVATE_ENV, raising=False)
+    assert oidc._safe_endpoint("https://issuer.example/oidc") is True
+    assert oidc._safe_endpoint("http://localhost:8080/oidc") is True
+    assert oidc._safe_endpoint("http://127.0.0.1:8080/oidc") is True
+
+
+def test_oidc_discovery_never_requests_a_metadata_issuer(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fail_if_called(url, **kwargs):
+        calls.append(url)
+        raise AssertionError("discovery must not run for an unsafe issuer")
+
+    monkeypatch.setattr(oidc.httpx, "get", fail_if_called)
+    with pytest.raises(oidc.OIDCError, match="issuer"):
+        oidc._discover_jwks_url("https://169.254.169.254/latest/meta-data", "")
+    assert calls == []
+
+
 def test_principal_accepts_the_local_api_key(monkeypatch) -> None:
     monkeypatch.setattr(auth, "configured_key", lambda: "local-key")
     monkeypatch.delenv(oidc.OIDC_ISSUER_ENV, raising=False)

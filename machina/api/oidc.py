@@ -9,6 +9,7 @@ principal for approvals. This module is import-safe when the optional
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -23,6 +24,17 @@ OIDC_JWKS_ENV = "MACHINA_OIDC_JWKS_URL"
 OIDC_ALGORITHMS_ENV = "MACHINA_OIDC_ALGORITHMS"
 OIDC_SUBJECT_ENV = "MACHINA_OIDC_SUBJECT_CLAIM"
 OIDC_ALLOWED_SUBJECTS_ENV = "MACHINA_OIDC_ALLOWED_SUBJECTS"
+OIDC_ALLOW_PRIVATE_ENV = "MACHINA_OIDC_ALLOW_PRIVATE_ENDPOINTS"
+_MAX_DISCOVERY_BYTES = 1_000_000
+_BLOCKED_HOSTNAMES = frozenset(
+    {
+        "metadata",
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data",
+        "instance-data.ec2.internal",
+    }
+)
 
 
 class OIDCError(ValueError):
@@ -89,11 +101,41 @@ _ASYMMETRIC_ALGORITHMS = frozenset(
 )
 
 
+def _private_endpoints_allowed() -> bool:
+    return os.environ.get(OIDC_ALLOW_PRIVATE_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
 def _safe_endpoint(url: str) -> bool:
     parsed = urlparse(url)
-    if parsed.scheme == "https" and parsed.hostname:
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not hostname or hostname in _BLOCKED_HOSTNAMES:
+        return False
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        address = None
+    if address is not None:
+        # Link-local covers the cloud metadata addresses (169.254.169.254 and
+        # fd00:ec2::254). Unspecified/multicast/reserved are never a reachable
+        # identity provider. Private is opt-in so an on-prem IdP stays usable.
+        if (
+            address.is_link_local
+            or address.is_unspecified
+            or address.is_multicast
+            or address.is_reserved
+        ):
+            return False
+        if address.is_private and not address.is_loopback and not _private_endpoints_allowed():
+            return False
+        if not (address.is_loopback or address.is_private or address.is_global):
+            return False
+    if parsed.scheme == "https":
         return True
-    return parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    return parsed.scheme == "http" and hostname in {"localhost", "127.0.0.1", "::1"}
 
 
 @lru_cache(maxsize=8)
@@ -102,9 +144,16 @@ def _discover_jwks_url(issuer: str, explicit: str) -> str:
         if not _safe_endpoint(explicit):
             raise OIDCError("OIDC JWKS URL must use HTTPS or loopback HTTP")
         return explicit
+    if not _safe_endpoint(issuer):
+        raise OIDCError(
+            "OIDC issuer must be an HTTPS URL and must not target a metadata, "
+            "link-local, unspecified, or multicast address"
+        )
     url = f"{issuer}/.well-known/openid-configuration"
     response = httpx.get(url, timeout=10.0, follow_redirects=False, trust_env=False)
     response.raise_for_status()
+    if len(response.content) > _MAX_DISCOVERY_BYTES:
+        raise OIDCError("issuer discovery document is too large")
     payload = response.json()
     jwks_url = payload.get("jwks_uri")
     if not isinstance(jwks_url, str) or not _safe_endpoint(jwks_url):
