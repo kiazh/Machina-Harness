@@ -91,7 +91,11 @@ async def apply_approval_decision(
         request_id,
         verdict,
         principal=principal,
-        authorize=_grant_in_transaction if verdict == "approved" and grant == "session" else None,
+        **(
+            {"authorize": _grant_in_transaction}
+            if verdict == "approved" and grant == "session"
+            else {}
+        ),
     )
     if resolved is None:
         raise HTTPException(409, "approval already consumed or not permitted")

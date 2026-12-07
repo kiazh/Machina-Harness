@@ -271,7 +271,11 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
         request_id,
         verdict,
         principal="tui",
-        authorize=_grant_in_transaction if verdict == "approved" and grant == "session" else None,
+        **(
+            {"authorize": _grant_in_transaction}
+            if verdict == "approved" and grant == "session"
+            else {}
+        ),
     )
     if resolved is None:
         raise RpcError(INVALID_PARAMS, "approval already consumed or not permitted")

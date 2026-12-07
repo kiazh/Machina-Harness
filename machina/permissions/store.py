@@ -622,14 +622,13 @@ async def resolve_decision(
         return None
     db = await _db()
     if db is None:
-        if authorize is not None:
-            return None
         # Memory backend is the only authority: apply the same conditional
         # transition under the lock. Durable-origin records are refused: with
         # the DB disconnected their mirror may already be stale (another
         # worker may have decided/claimed the durable row), so a local verdict
         # must never authorize them (fail closed).
         rec = None
+        snapshot: dict[str, Any] | None = None
         async with _mem.lock:
             rec = _mem.approvals.get(request_id)
             if (
@@ -637,10 +636,31 @@ async def resolve_decision(
                 or rec.get("durable")
                 or rec.get("status") != "pending"
                 or rec.get("consumed")
+                or rec.get("_resolving")
             ):
                 return None
             if principal == rec.get("agent_id"):
                 return None
+            # Reserve the decision while the grant callback runs, so a second
+            # resolver cannot also write a grant for the same card.
+            rec["_resolving"] = True
+            snapshot = dict(rec)
+        if authorize is not None:
+            try:
+                await authorize(None, snapshot)
+            except BaseException:
+                async with _mem.lock:
+                    rec.pop("_resolving", None)
+                raise
+        async with _mem.lock:
+            if (
+                _mem.approvals.get(request_id) is not rec
+                or rec.get("status") != "pending"
+                or rec.get("consumed")
+            ):
+                rec.pop("_resolving", None)
+                return None
+            rec.pop("_resolving", None)
             rec["status"] = verdict
             rec["resolved_at"] = time.time()
             rec["expires_at"] = (
