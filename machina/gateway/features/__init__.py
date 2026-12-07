@@ -187,7 +187,7 @@ from machina.gateway.features.providers_feature import (
     providers_remove,
 )
 from machina.gateway.features.routing import model_inventory, model_route
-from machina.gateway.features.runtime import runtime_capabilities
+from machina.gateway.features.runtime import runtime_capabilities, tools_list
 from machina.gateway.features.secrets import secrets_clear, secrets_list, secrets_set
 from machina.gateway.features.sessions import (
     context_compress,
@@ -195,6 +195,7 @@ from machina.gateway.features.sessions import (
     session_delete,
     session_export,
     session_fork,
+    session_get,
     session_recall,
     session_recall_window,
     session_rename,
@@ -253,6 +254,7 @@ METHODS: dict[str, Handler] = {
     "operations.get": operations_get,
     "operations.cancel": operations_cancel,
     "runtime.capabilities": runtime_capabilities,
+    "tools.list": tools_list,
     "runtime.selectWorkspace": runtime_select_workspace,
     "auth.chatgpt.status": auth_chatgpt_status,
     "auth.chatgpt.login": auth_chatgpt_login,
@@ -331,6 +333,7 @@ METHODS: dict[str, Handler] = {
     "model.inventory": model_inventory,
     "session.fork": session_fork,
     "session.delete": session_delete,
+    "session.get": session_get,
     "session.rename": session_rename,
     "session.setGoal": session_set_goal,
     "session.setModel": session_set_model,

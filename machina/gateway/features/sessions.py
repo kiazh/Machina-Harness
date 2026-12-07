@@ -26,6 +26,12 @@ async def session_fork(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     return {"session": session_to_dict(await session_manager.fork(source.id, title=title))}
 
 
+async def session_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return one session by id with the same shape as session.list."""
+    gw.require_db()
+    return {"session": session_to_dict(await gw.get_session(params))}
+
+
 async def session_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Delete a session (mutation claim; live turns reject first)."""
     from machina.core.turns import begin_mutation, end_mutation, turn_active

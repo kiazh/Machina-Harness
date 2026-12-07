@@ -18,3 +18,22 @@ async def runtime_capabilities(gw: "Gateway", params: dict[str, Any]) -> dict[st
         "database": "ready" if gw._db_ready else "not-initialized",
         "methods": sorted(gw._methods),
     }
+
+
+async def tools_list(gw: "Gateway", params: dict[str, Any]) -> dict[str, Any]:
+    """Return the live tool registry as first-class API data."""
+    from machina.tools.base import registry
+
+    include_schema = bool(params.get("includeSchema"))
+    rows = []
+    for name in sorted(registry.visible_tools):
+        tool = registry._tools[name]
+        row: dict[str, Any] = {
+            "name": name,
+            "description": tool.description,
+            "effects": list(tool.effects),
+        }
+        if include_schema:
+            row["parameters"] = tool.parameters
+        rows.append(row)
+    return {"tools": rows}

@@ -55,10 +55,12 @@ CORE_OPERATION_METHODS: dict[str, str] = {
     "provider.list": "providers.list",
     "session.create": "session.create",
     "session.delete": "session.delete",
+    "session.get": "session.get",
     "session.interrupt": "prompt.cancel",
     "session.list": "session.list",
     "session.prompt": "prompt.submit",
     "skill.list": "skills.list",
+    "tool.list": "tools.list",
 }
 
 #: Core operations every client may rely on. This is exactly the set that
@@ -76,8 +78,6 @@ PLANNED_OPERATIONS = frozenset(
         "artifact.list",
         "permission.evaluate",
         "session.compact",
-        "session.get",
-        "tool.list",
         "workspace.get",
     }
 )

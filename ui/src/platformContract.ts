@@ -34,10 +34,12 @@ export const PLATFORM_CORE_OPERATIONS = [
   "provider.list",
   "session.create",
   "session.delete",
+  "session.get",
   "session.interrupt",
   "session.list",
   "session.prompt",
-  "skill.list"
+  "skill.list",
+  "tool.list"
 ] as const;
 export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
 
@@ -52,10 +54,12 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "provider.list": "providers.list",
   "session.create": "session.create",
   "session.delete": "session.delete",
+  "session.get": "session.get",
   "session.interrupt": "prompt.cancel",
   "session.list": "session.list",
   "session.prompt": "prompt.submit",
-  "skill.list": "skills.list"
+  "skill.list": "skills.list",
+  "tool.list": "tools.list"
 } as const;
 
 export const PLATFORM_PLANNED_OPERATIONS = [
@@ -65,8 +69,6 @@ export const PLATFORM_PLANNED_OPERATIONS = [
   "artifact.list",
   "permission.evaluate",
   "session.compact",
-  "session.get",
-  "tool.list",
   "workspace.get"
 ] as const;
 export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];

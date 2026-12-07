@@ -33,7 +33,7 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Implement planned operations in contract order: `permission.evaluate`, `session.get`/`compact`, `tool.list`, artifact reads.
+1. Implement planned operations in contract order: `permission.evaluate`, `session.compact`, artifact reads, `agent.get`, `approval.get`, `workspace.get`.
 2. Plugin host → manifest loading, capability enforcement, sample plugin.
 3. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
 4. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
