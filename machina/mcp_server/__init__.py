@@ -149,6 +149,9 @@ SESSION_ID_PATTERN = re.compile(
 _SESSION_LINE_RE = re.compile(
     rf"^Session ID:\s*(?P<session_id>{SESSION_ID_PATTERN.pattern})\s*$", re.MULTILINE
 )
+_SESSION_HEADER_RE = re.compile(
+    rf"^(?:New|Resuming|Continuing) session:\s*(?P<session_id>{SESSION_ID_PATTERN.pattern})\s*$"
+)
 _PENDING_REQUEST_RE = re.compile(
     r"^\s*request\s+(?P<request_id>[A-Za-z0-9_-]+)(?:\s+\((?P<detail>[^)]*)\))?\s*$"
 )
@@ -460,17 +463,24 @@ def _chat_command(prompt: str, session_id: str | None, mode: str | None) -> list
     return cmd
 
 
-def _parse_session_id(output: str) -> str | None:
-    """Parse the CLI's own ``Session ID:`` line from stderr.
+def _parse_session_id(output: str, stderr: str = "") -> str | None:
+    """Parse a CLI-emitted session id, never a UUID from model text.
 
-    Never scan arbitrary UUIDs: a model reply or tool result can contain one.
-    The CLI emits this line on stderr, outside the model reply stream; the
-    last exact line wins so a repeated header cannot confuse the result.
+    The CLI writes the final ``Session ID:`` line to stderr. Older/partial
+    output (timeout, provider failure) may only carry the leading
+    ``New session:``/``Resuming session:`` header on stdout; only the first
+    such header is trusted because it is printed before the model reply.
     """
     match = None
-    for match in _SESSION_LINE_RE.finditer(output):
+    for match in _SESSION_LINE_RE.finditer(stderr):
         pass
-    return match.group("session_id") if match is not None else None
+    if match is not None:
+        return match.group("session_id")
+    for line in output.splitlines():
+        header = _SESSION_HEADER_RE.match(line.strip())
+        if header is not None:
+            return header.group("session_id")
+    return None
 
 
 def _extract_reply(output: str) -> str:
@@ -632,7 +642,7 @@ async def machina_chat(prompt: str, session_id: str | None = None, mode: str | N
     if "error" in result_box:
         raise result_box["error"]
     result = result_box["result"]
-    parsed_session = _parse_session_id(result.stderr)
+    parsed_session = _parse_session_id(result.output, result.stderr)
     reply = _bounded(_extract_reply(result.output), MAX_REPLY_CHARS)
     if result.timed_out:
         return _json_text(

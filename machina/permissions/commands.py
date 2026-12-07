@@ -170,6 +170,42 @@ _GIT_METADATA_FLAGS = frozenset(
         "--summary",
     }
 )
+_SENSITIVE_HISTORY_PATH = re.compile(
+    r"(^|/)(?:\.env(?:[./]|$)|\.envrc(?:[./]|$)|\.netrc(?:[./]|$)|"
+    r"\.pgpass(?:[./]|$)|\.ssh(?:/|$)|\.aws(?:/|$)|\.gnupg(?:/|$)|"
+    r"id_(?:rsa|dsa|ecdsa|ed25519)(?:[./]|$)|credentials(?:[./]|$)|"
+    r"secrets?(?:[./]|$))",
+    re.IGNORECASE,
+)
+_PUBLIC_ENV_EXAMPLES = frozenset({".env.example", ".env.sample", ".env.template"})
+
+
+def _git_show_paths_are_non_sensitive(args: list[str]) -> bool:
+    """Allow ``git show <rev>:<path>`` only for non-secret paths.
+
+    Reading one ordinary tracked file from a revision is the same authority as
+    ``cat`` on it. A bare ``git show`` prints the whole commit patch, and a
+    sensitive path (``.env``, a key, credentials) still needs review.
+    """
+    operands = [arg for arg in args if not arg.startswith("-")]
+    if not operands:
+        return False
+    for operand in operands:
+        _rev, separator, path = operand.partition(":")
+        if not separator:
+            return False
+        # Index forms are ``:0:path`` / ``:path``; drop a numeric stage prefix.
+        stage, stage_separator, remainder = path.partition(":")
+        if stage_separator and stage.isdigit():
+            path = remainder
+        if not path:
+            return False
+        base = path.rsplit("/", 1)[-1].lower()
+        if base in _PUBLIC_ENV_EXAMPLES:
+            continue
+        if _SENSITIVE_HISTORY_PATH.search(path):
+            return False
+    return True
 
 
 def _git_content_read_allowed(args: list[str]) -> bool:
@@ -186,7 +222,13 @@ def _git_content_read_allowed(args: list[str]) -> bool:
         return not any(
             arg in _GIT_PATCH_FLAGS or arg.startswith(("-U", "--unified=")) for arg in tail
         )
-    if subcommand in {"show", "diff"}:
+    if subcommand == "show":
+        if any(arg in _GIT_METADATA_FLAGS for arg in tail):
+            return True
+        if any(arg in _GIT_PATCH_FLAGS for arg in tail):
+            return False
+        return _git_show_paths_are_non_sensitive(tail)
+    if subcommand == "diff":
         return any(arg in _GIT_METADATA_FLAGS for arg in tail)
     return True
 
