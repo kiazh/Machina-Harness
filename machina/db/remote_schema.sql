@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS turn_event_cursors (
     session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     next_seq BIGINT NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS a2a_messages (
+    message_id TEXT PRIMARY KEY,
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 INSERT INTO turn_event_cursors (session_id, next_seq)
 SELECT s.id, COALESCE(MAX(e.seq) + 2, 2)
 FROM sessions s

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import time
 import uuid
 from datetime import UTC, datetime
@@ -31,6 +32,10 @@ router = APIRouter()
 
 _A2A_STATE_KEY = "a2a"
 _A2A_TIMEOUT_SECONDS = 300.0
+#: A2A bodies carry message text, not files; bound the allocation an
+#: authenticated caller can force before JSON parsing.
+_MAX_A2A_BODY_BYTES = 1_000_000
+_MAX_MESSAGE_ID_CHARS = 128
 #: A blocking A2A request polls the durable turn claim. One second keeps
 #: completion visible promptly while issuing 4x fewer queries than 250 ms.
 _A2A_POLL_SECONDS = 1.0
@@ -208,6 +213,48 @@ def _error(request_id: str | int | None, code: int, message: str) -> dict[str, A
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
+async def _current_task(session_id: uuid.UUID) -> dict[str, Any]:
+    state, marker = await _task_state(session_id)
+    return _task_payload(session_id, state, marker, await _history(session_id))
+
+
+async def _message_session(message_id: str) -> uuid.UUID | None:
+    """Session already bound to a caller-supplied A2A message id."""
+    from machina.db.connection import db
+
+    if not getattr(db, "connected", False):
+        return None
+    try:
+        value = await db.fetchval(
+            "SELECT session_id FROM a2a_messages WHERE message_id = $1", message_id
+        )
+    except Exception:
+        return None
+    return uuid.UUID(str(value)) if value else None
+
+
+async def _claim_message(message_id: str, session_id: uuid.UUID) -> bool:
+    """Bind a message id to one session; False when another request won."""
+    from machina.db.connection import db
+
+    if not getattr(db, "connected", False):
+        # Without durable storage, deduplication cannot be proven; prefer
+        # availability over pretending it worked.
+        return True
+    try:
+        row = await db.fetchval(
+            """INSERT INTO a2a_messages (message_id, session_id)
+               VALUES ($1, $2)
+               ON CONFLICT (message_id) DO NOTHING
+               RETURNING session_id""",
+            message_id,
+            session_id,
+        )
+    except Exception:
+        return True
+    return row is not None
+
+
 async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     message = params.get("message")
     if not isinstance(message, dict):
@@ -217,13 +264,20 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("message must contain at least one text part")
     if len(text) > 20_000:
         raise ValueError("message text is too long")
-    message_id = str(message.get("messageId") or _message_id())
+    explicit_message_id = str(message.get("messageId") or "").strip()[:_MAX_MESSAGE_ID_CHARS]
+    message_id = explicit_message_id or _message_id()
     gateway = getattr(request.app.state, "gateway", None)
     if gateway is None:
         raise RuntimeError("A2A gateway not initialized")
 
+    if explicit_message_id:
+        existing = await _message_session(explicit_message_id)
+        if existing is not None:
+            return await _current_task(existing)
+
     task_ref = params.get("taskId") or message.get("taskId")
     session_id: uuid.UUID
+    created_new = False
     if task_ref:
         try:
             session_id = uuid.UUID(str(task_ref))
@@ -237,6 +291,18 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
             {"title": f"A2A: {text[:60]}", "agent": "harness"},
         )
         session_id = uuid.UUID(str(created["session"]["id"]))
+        created_new = True
+    if explicit_message_id and not await _claim_message(explicit_message_id, session_id):
+        # Another request with the same message id won the race while this
+        # one was creating a session. Do not start a second turn.
+        existing = await _message_session(explicit_message_id)
+        if existing is not None:
+            if created_new:
+                try:
+                    await session_manager.delete(session_id)
+                except Exception:
+                    pass
+            return await _current_task(existing)
     await _update_marker(session_id, "working", message_id)
     result = await gateway.call(
         "prompt.submit",
@@ -311,7 +377,12 @@ async def a2a_agent_card(request: Request) -> dict[str, Any]:
 @router.post("/a2a", dependencies=[Depends(require_api_key)])
 async def a2a_dispatch(request: Request) -> dict[str, Any]:
     try:
-        body = await request.json()
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > _MAX_A2A_BODY_BYTES:
+                return _error(None, -32600, "Request too large")
+        body = json.loads(raw)
     except Exception:
         return _error(None, -32700, "Parse error")
     if not isinstance(body, dict):

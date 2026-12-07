@@ -944,6 +944,14 @@ CREATE TABLE IF NOT EXISTS turn_events (
 CREATE INDEX IF NOT EXISTS idx_turn_events_turn
     ON turn_events(session_id, turn_id);
 
+-- A2A message-id idempotency: a retried message/send must return the task it
+-- already created instead of starting a second turn.
+CREATE TABLE IF NOT EXISTS a2a_messages (
+    message_id TEXT PRIMARY KEY,
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- One allocator row per session. Existing installations are backfilled from
 -- the highest retained event so the next append never reuses a sequence.
 CREATE TABLE IF NOT EXISTS turn_event_cursors (
