@@ -22,6 +22,19 @@ def test_installer_fails_when_schema_is_not_ready() -> None:
     assert "NOT created" in block
 
 
+def test_windows_env_is_secured_before_secret_writes() -> None:
+    script = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    protect = script.split("function Protect-EnvFile", 1)[1].split("function Set-EnvValue", 1)[0]
+    assert "throw" in protect
+    assert "Write-Warn" not in protect
+
+    set_env = script.split("function Set-EnvValue", 1)[1].split("function New-HexSecret", 1)[0]
+    secure = set_env.index("Protect-EnvFile $Path")
+    first_write = set_env.index("Set-Content")
+    assert secure < first_write
+    assert "Move-Item" in set_env
+
+
 @pytest.mark.skipif(os.name == "nt", reason="uses a POSIX installer fixture")
 @pytest.mark.parametrize(
     ("option", "calls"),

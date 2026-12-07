@@ -117,27 +117,46 @@ function Get-EnvValue($Path, $Key) {
 function Protect-EnvFile($Path) {
     # Restrict the .env (which holds secrets) to the current user plus the
     # service accounts that legitimately need it. Remove inherited broad
-    # access (Users/Everyone) that migrated profiles often carry.
+    # access (Users/Everyone) that migrated profiles often carry. This must
+    # run BEFORE any secret is written, and a failure must stop setup rather
+    # than leave the file readable by other local users.
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    try {
-        & icacls $Path /inheritance:r 2>$null | Out-Null
-        & icacls $Path /grant:r "$($env:USERNAME):(F)" 2>$null | Out-Null
-        & icacls $Path /grant:r "SYSTEM:(F)" 2>$null | Out-Null
-        & icacls $Path /grant:r "Administrators:(F)" 2>$null | Out-Null
-    } catch {
-        Write-Warn "Could not restrict ACL on $Path : $($_.Exception.Message)"
+    & icacls $Path /inheritance:r /grant:r "$($env:USERNAME):(F)" "SYSTEM:(F)" "Administrators:(F)" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not restrict the ACL on $Path. Refusing to write secrets to an unprotected file."
     }
 }
 
 function Set-EnvValue($Path, $Key, $Value) {
-    $lines = if (Test-Path $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
+    $dir = Split-Path -Parent $Path
+    if (-not $dir) { $dir = (Get-Location).Path }
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    # Create and lock down the target before it receives secret material.
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -ItemType File -Force -Path $Path | Out-Null
+    }
+    Protect-EnvFile $Path
+    $lines = @(Get-Content -LiteralPath $Path)
     $pattern = "^\s*$([regex]::Escape($Key))\s*="
     $found = $false
     $updated = foreach ($line in $lines) {
         if ($line -match $pattern) { $found = $true; "$Key=$Value" } else { $line }
     }
     if (-not $found) { $updated = @($updated) + "$Key=$Value" }
-    $updated | Set-Content -LiteralPath $Path -Encoding utf8
+    # Write through a secured temp file so a crash never leaves a partially
+    # written secret file, and replace atomically.
+    $temp = Join-Path $dir (".machina-env-" + [guid]::NewGuid().ToString("N"))
+    try {
+        $updated | Set-Content -LiteralPath $temp -Encoding utf8
+        Protect-EnvFile $temp
+        Move-Item -LiteralPath $temp -Destination $Path -Force
+    } finally {
+        if (Test-Path -LiteralPath $temp) {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
     Protect-EnvFile $Path
 }
 
