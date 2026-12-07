@@ -27,7 +27,7 @@ run out of process behind the approval broker.
 | Compaction | Background summaries, native provider checkpoints | LLM summary + deterministic checkpoint/archive + background auto-compaction; no native provider checkpoint | OpenCode narrowly |
 | Memory / RAG | Basic session context | Provenance, quarantine, consolidation, graph retrieval, hybrid RAG | Machina |
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
-| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact` now canonical; artifact/workspace ops still planned | OpenCode |
+| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are now canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | `local` profile with automatically managed PostgreSQL; still needs Docker or PostgreSQL on the host | OpenCode |
 | Token efficiency | Mature | No prompt/compaction/memory regression; plugin tools add two catalog names; no head-to-head benchmark | Unproven |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
@@ -57,8 +57,9 @@ run out of process behind the approval broker.
    dispatch, and the HTTP bridge resolves them before its turn/control guards.
    `permission.evaluate` is a side-effect-free dry-run of the broker's risk
    decision and rules; `approval.get` is session-scoped; `agent.get` returns
-   one definition, and `workspace.get` exposes truth-only workspace facts.
-   Only artifact reads remain planned.
+   one definition, `artifact.get|list` expose session-scoped metadata, and
+   `workspace.get` exposes truth-only workspace facts. Every core operation is
+   now callable.
 5. **Plugins execute, not just parse.** A bounded stdio JSON-RPC host starts
    plugins out of process, passes an allowlisted environment with no provider
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
@@ -80,9 +81,7 @@ run out of process behind the approval broker.
 4. **Zero-ops on hosts without Docker.** The local profile still depends on a
    container runtime or a preinstalled PostgreSQL. Native provisioning (or a
    signed embedded runtime) is the remaining installer gap.
-5. **Artifact first-class operations.** `artifact.get|list` are designed and
-   reported as planned; they need session-scoped handlers and tests.
-6. **Token benchmark.** Run a fixed task suite against both harnesses and
+5. **Token benchmark.** Run a fixed task suite against both harnesses and
    publish per-task tokens and success. Until then, token efficiency is
    unproven, not claimed.
 

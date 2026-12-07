@@ -28,7 +28,8 @@ def test_every_core_operation_resolves_to_a_live_gateway_method() -> None:
 def test_planned_operations_are_not_advertised_as_core() -> None:
     assert not (CORE_OPERATIONS & PLANNED_OPERATIONS)
     assert "permission.evaluate" in CORE_OPERATIONS
-    assert "artifact.list" in PLANNED_OPERATIONS
+    assert "artifact.list" in CORE_OPERATIONS
+    assert not PLANNED_OPERATIONS
 
 
 def test_resolve_operation_maps_canonical_names_and_passes_unknowns() -> None:

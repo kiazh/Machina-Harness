@@ -50,6 +50,8 @@ CORE_OPERATION_METHODS: dict[str, str] = {
     "approval.get": "approvals.get",
     "approval.list": "approvals.list",
     "approval.reply": "approvals.resolve",
+    "artifact.get": "artifacts.get",
+    "artifact.list": "artifacts.list",
     "config.get": "config.get",
     "config.set": "config.set",
     "model.list": "models.list",
@@ -75,12 +77,7 @@ CORE_OPERATIONS = frozenset(CORE_OPERATION_METHODS)
 
 #: Canonical operations that are designed but not yet callable. They are
 #: reported separately so clients can plan without mistaking them for live.
-PLANNED_OPERATIONS = frozenset(
-    {
-        "artifact.get",
-        "artifact.list",
-    }
-)
+PLANNED_OPERATIONS = frozenset()
 
 #: The canonical event vocabulary is the live protocol schema. Keeping one
 #: source means `platform.contract` can never advertise event names the SSE

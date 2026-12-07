@@ -45,6 +45,52 @@ async def test_agent_get_returns_one_definition(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_artifact_list_and_get_are_session_scoped(monkeypatch) -> None:
+    import uuid
+
+    from machina.core.artifacts import ArtifactError
+    from machina.gateway.features import artifacts as artifact_feature
+
+    session_id = uuid.uuid4()
+
+    class _Session:
+        id = session_id
+        agent_id = "harness"
+
+    class _ArtifactGateway(_Gateway):
+        async def get_session(self, _params):
+            return _Session()
+
+    async def list_artifacts(*, session_id: uuid.UUID, limit: int = 50):
+        assert session_id == _Session.id
+        assert limit == 10
+        return [{"artifact_id": "a-1", "kind": "tool_output", "content_bytes": 12}]
+
+    async def describe(artifact_id, *, session_id: uuid.UUID, agent_id: str):
+        if artifact_id != "a-1":
+            raise ArtifactError("artifact not found or not accessible", code="denied")
+        return {"artifact_id": artifact_id, "kind": "tool_output"}
+
+    monkeypatch.setattr(artifact_feature.artifact_store, "list", list_artifacts)
+    monkeypatch.setattr(artifact_feature.artifact_store, "describe", describe)
+
+    listed = await artifact_feature.artifact_list(
+        _ArtifactGateway(), {"sessionId": "s", "limit": 10}
+    )
+    assert listed["artifacts"][0]["artifact_id"] == "a-1"
+
+    fetched = await artifact_feature.artifact_get(
+        _ArtifactGateway(), {"sessionId": "s", "artifactId": "a-1"}
+    )
+    assert fetched["artifact"]["kind"] == "tool_output"
+
+    with pytest.raises(RpcError, match="not accessible"):
+        await artifact_feature.artifact_get(
+            _ArtifactGateway(), {"sessionId": "s", "artifactId": "missing"}
+        )
+
+
+@pytest.mark.asyncio
 async def test_workspace_get_returns_truth_only_facts(monkeypatch) -> None:
     from machina.gateway.features import workspace as workspace_feature
 

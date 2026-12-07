@@ -328,6 +328,51 @@ class ArtifactStore:
             expires = expires.replace(tzinfo=_dt.UTC)
         return expires < now
 
+    @staticmethod
+    def _metadata(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "artifact_id": str(row["id"]),
+            "kind": row["kind"],
+            "status": row["status"],
+            "session_id": str(row["session_id"]),
+            "agent_id": row["agent_id"],
+            "source_version": row["source_version"],
+            "content_revision": row["content_revision"],
+            "summary": row["summary"],
+            "content_bytes": int(row["content_bytes"]),
+            "token_estimate": int(row["token_estimate"]),
+            "complete": row["complete"],
+            "upstream_truncated": row["upstream_truncated"],
+            "stored_truncated": row["stored_truncated"],
+            "record_count": (int(row["record_count"]) if row["record_count"] is not None else None),
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
+            "access_count": int(row["access_count"]),
+        }
+
+    async def list(self, *, session_id: uuid.UUID, limit: int = 50) -> list[dict[str, Any]]:
+        """Session-scoped artifact metadata, newest first; never content."""
+        if not db.connected:
+            raise ArtifactError("artifact store unavailable", code="store_unavailable")
+        try:
+            rows = await db.fetch(
+                """SELECT id, kind, status, session_id, agent_id, source_version,
+                          content_revision, summary, content_bytes, token_estimate,
+                          complete, upstream_truncated, stored_truncated,
+                          record_count, created_at, expires_at, access_count
+                   FROM tool_artifacts
+                   WHERE session_id = $1
+                     AND (expires_at IS NULL OR expires_at > now())
+                   ORDER BY created_at DESC
+                   LIMIT $2""",
+                session_id,
+                max(1, min(int(limit), 200)),
+            )
+        except Exception as error:
+            record_failure("artifacts.list", error)
+            raise ArtifactError("artifact store unavailable", code="store_unavailable") from error
+        return [self._metadata(row) for row in rows]
+
     async def describe(
         self, artifact_id: str | uuid.UUID, *, session_id: uuid.UUID, agent_id: str
     ) -> dict[str, Any]:
@@ -348,25 +393,7 @@ class ArtifactStore:
             raise ArtifactError("artifact not found or not accessible", code="denied")
         if self._expired(row):
             raise ArtifactError("artifact expired", code="expired")
-        return {
-            "artifact_id": str(row["id"]),
-            "kind": row["kind"],
-            "status": row["status"],
-            "session_id": str(row["session_id"]),
-            "agent_id": row["agent_id"],
-            "source_version": row["source_version"],
-            "content_revision": row["content_revision"],
-            "summary": row["summary"],
-            "content_bytes": int(row["content_bytes"]),
-            "token_estimate": int(row["token_estimate"]),
-            "complete": row["complete"],
-            "upstream_truncated": row["upstream_truncated"],
-            "stored_truncated": row["stored_truncated"],
-            "record_count": (int(row["record_count"]) if row["record_count"] is not None else None),
-            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-            "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
-            "access_count": int(row["access_count"]),
-        }
+        return self._metadata(row)
 
     async def lookup(
         self, artifact_id: str | uuid.UUID, *, session_id: uuid.UUID, agent_id: str

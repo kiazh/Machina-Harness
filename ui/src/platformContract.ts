@@ -29,6 +29,8 @@ export const PLATFORM_CORE_OPERATIONS = [
   "approval.get",
   "approval.list",
   "approval.reply",
+  "artifact.get",
+  "artifact.list",
   "config.get",
   "config.set",
   "model.list",
@@ -54,6 +56,8 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "approval.get": "approvals.get",
   "approval.list": "approvals.list",
   "approval.reply": "approvals.resolve",
+  "artifact.get": "artifacts.get",
+  "artifact.list": "artifacts.list",
   "config.get": "config.get",
   "config.set": "config.set",
   "model.list": "models.list",
@@ -72,10 +76,7 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "workspace.get": "workspace.get"
 } as const;
 
-export const PLATFORM_PLANNED_OPERATIONS = [
-  "artifact.get",
-  "artifact.list"
-] as const;
+export const PLATFORM_PLANNED_OPERATIONS = [] as const;
 export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];
 
 export const PLATFORM_EVENT_TYPES = [

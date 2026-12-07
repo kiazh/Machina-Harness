@@ -9,6 +9,8 @@ export const RPC_METHODS = [
   "approvals.get",
   "approvals.list",
   "approvals.resolve",
+  "artifacts.get",
+  "artifacts.list",
   "auth.chatgpt.importCodex",
   "auth.chatgpt.login",
   "auth.chatgpt.logout",
