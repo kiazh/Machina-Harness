@@ -12,7 +12,6 @@ from machina.platform.contract import (
     is_core_operation,
     validate_event,
 )
-from machina.platform.events import from_gateway_event
 from machina.platform.plugins import (
     PLUGIN_API_VERSION,
     PluginCapability,
@@ -56,7 +55,6 @@ __all__ = [
     "RuleError",
     "capability_matrix",
     "event_envelope",
-    "from_gateway_event",
     "is_core_operation",
     "profile",
     "validate_event",
