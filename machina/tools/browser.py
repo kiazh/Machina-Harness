@@ -10,7 +10,9 @@ from __future__ import annotations
 import functools
 import json
 import os
+import shutil
 import socket
+import tempfile
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -437,12 +439,63 @@ class _QuietStaticHandler(SimpleHTTPRequestHandler):
         return
 
 
+_ARTIFACT_MAX_BYTES = 50_000_000
+_ARTIFACT_MAX_FILES = 500
+
+
+def _artifact_snapshot(root: Path) -> tempfile.TemporaryDirectory[str]:
+    """Copy only public artifact files into a private temporary tree.
+
+    ``web_verify`` used to serve the workspace root directly, so a page could
+    fetch ``/.env``, ``/.git/config``, or any credential file through the
+    loopback server. The snapshot keeps relative assets for the page but
+    drops private names, sensitive paths, dotfiles, symlinks, and anything
+    that resolves outside the artifact root.
+    """
+    from machina.permissions.policy import sensitive_path
+    from machina.tools.file import _private_parts_blocked
+
+    resolved_root = root.resolve()
+    snapshot = tempfile.TemporaryDirectory(prefix="machina-web-verify-")
+    destination = Path(snapshot.name)
+    total_bytes = 0
+    count = 0
+    try:
+        for source in resolved_root.rglob("*"):
+            if source.is_symlink() or not source.is_file():
+                continue
+            try:
+                resolved = source.resolve(strict=True)
+            except OSError:
+                continue
+            if not resolved.is_relative_to(resolved_root):
+                continue
+            relative = source.relative_to(resolved_root)
+            parts = tuple(relative.parts)
+            if any(part.startswith(".") for part in parts):
+                continue
+            if _private_parts_blocked(parts) or sensitive_path(str(relative), resolved_root):
+                continue
+            count += 1
+            total_bytes += source.stat().st_size
+            if count > _ARTIFACT_MAX_FILES or total_bytes > _ARTIFACT_MAX_BYTES:
+                raise ToolError("web_verify artifact is too large to snapshot safely")
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    except BaseException:
+        snapshot.cleanup()
+        raise
+    return snapshot
+
+
 async def _verify_artifact(
     root: Path,
     checks: list[dict[str, Any]],
     *,
     timeout_ms: int,
     channels: tuple[str | None, ...] | None = None,
+    reported_root: Path | None = None,
 ) -> dict[str, Any]:
     handler = functools.partial(_QuietStaticHandler, directory=str(root))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -453,7 +506,7 @@ async def _verify_artifact(
             report = await _verify(
                 url, checks, timeout_ms=timeout_ms, viewport=None, channels=channels
             )
-            report["root"] = str(root)
+            report["root"] = str(reported_root or root)
             return report
         finally:
             server.shutdown()
@@ -497,9 +550,16 @@ async def web_verify(
         raise ToolError(f"web_verify path is not a directory: {path}")
     if not (root / "index.html").is_file():
         raise ToolError("web_verify requires index.html in the target directory")
-    report = await _verify_artifact(
-        root, list(checks or []), timeout_ms=max(100, min(int(timeout_ms or 15_000), 120_000))
-    )
+    snapshot = _artifact_snapshot(root)
+    try:
+        report = await _verify_artifact(
+            Path(snapshot.name),
+            list(checks or []),
+            timeout_ms=max(100, min(int(timeout_ms or 15_000), 120_000)),
+            reported_root=root,
+        )
+    finally:
+        snapshot.cleanup()
     return json.dumps(_compact_report(report), ensure_ascii=False)
 
 

@@ -45,6 +45,22 @@ def test_request_guard_blocks_private_subresources() -> None:
     assert not browse._blocked_request("data:text/plain,ok")
 
 
+@pytest.mark.asyncio
+async def test_request_guard_resolves_hostnames_not_only_literals(monkeypatch) -> None:
+    def private(host: str, port: int) -> tuple[str, ...]:
+        raise ToolError(f"{host} is not public")
+
+    monkeypatch.setattr(browse, "_resolve_public", private)
+    assert await browse._blocked_request_async("https://rebind.example/", {}) is True
+
+    monkeypatch.setattr(
+        browse,
+        "_resolve_public",
+        lambda host, port: ("93.184.216.34",),
+    )
+    assert await browse._blocked_request_async("https://public.example/", {}) is False
+
+
 def test_web_browse_is_a_builtin_read_in_ask_mode() -> None:
     from machina.permissions.policy import build_request, decide
 
