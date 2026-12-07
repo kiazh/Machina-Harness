@@ -31,5 +31,16 @@ CREATE TABLE IF NOT EXISTS turn_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (session_id, seq)
 );
+CREATE TABLE IF NOT EXISTS turn_event_cursors (
+    session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    next_seq BIGINT NOT NULL DEFAULT 1
+);
+INSERT INTO turn_event_cursors (session_id, next_seq)
+SELECT s.id, COALESCE(MAX(e.seq) + 2, 2)
+FROM sessions s
+LEFT JOIN turn_events e ON e.session_id = s.id
+GROUP BY s.id
+ON CONFLICT (session_id) DO UPDATE
+    SET next_seq = GREATEST(turn_event_cursors.next_seq, EXCLUDED.next_seq);
 CREATE INDEX IF NOT EXISTS idx_turn_events_turn
     ON turn_events(session_id, turn_id);

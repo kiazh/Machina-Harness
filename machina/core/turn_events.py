@@ -11,8 +11,9 @@ owns the small persistence surface:
 - :func:`reconcile_interrupted_turns` writes exactly one terminal row for
   persisted turns that were interrupted by a process restart.
 
-Ordering is guaranteed by allocating ``seq`` under a ``FOR UPDATE`` lock on
-the session row. A persistence failure is never reported as sequence ``0``:
+Ordering is guaranteed by the per-session cursor row in
+``turn_event_cursors``; appends do not lock the hot sessions row or scan
+``MAX(seq)``. A persistence failure is never reported as sequence ``0``:
 callers either observe the typed error or receive a real sequence number.
 Events are retained to a bounded window per session; replay is a convenience
 layer, not an audit log (audit events remain authoritative).
@@ -79,15 +80,20 @@ async def _append_on(
     payload: dict[str, Any],
 ) -> int:
     """Append one event on an open connection/transaction; 0 when session is gone."""
-    locked = await connection.fetchval("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sid)
-    if locked is None:
-        raise TurnEventStoreError(f"session {sid} no longer exists")
-    seq = int(
-        await connection.fetchval(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM turn_events WHERE session_id = $1",
-            sid,
-        )
+    # Allocate the per-session sequence in a short row update on a dedicated
+    # cursor table. This avoids taking the hot sessions row lock and the
+    # MAX(seq) aggregate that serialized every non-text event behind it.
+    seq = await connection.fetchval(
+        """INSERT INTO turn_event_cursors (session_id, next_seq)
+           VALUES ($1, 2)
+           ON CONFLICT (session_id) DO UPDATE
+               SET next_seq = turn_event_cursors.next_seq + 1
+           RETURNING next_seq - 1""",
+        sid,
     )
+    if seq is None:
+        raise TurnEventStoreError(f"session {sid} no longer exists")
+    seq = int(seq)
     await connection.execute(
         """INSERT INTO turn_events (session_id, seq, turn_id, type, payload)
            VALUES ($1, $2, $3, $4, $5::jsonb)""",
