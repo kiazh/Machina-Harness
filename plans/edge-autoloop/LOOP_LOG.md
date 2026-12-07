@@ -146,3 +146,52 @@ CI: local full suite green (1660 passed, 116 skipped; UI 1455/0 fail); GitHub Ac
 
 Next: HTTP SDK generation, plugin SDK/hooks, native provider checkpoints,
 artifact/workspace operations, token benchmark.
+
+## Iteration 6 — 2026-12-07 — remaining contract reads become live
+
+Slice: `permission.evaluate` as a side-effect-free preview of the broker's risk
+decision and ordered rules; `approval.get` scoped to its owning session;
+`agent.get` for one definition.
+
+User outcome: clients can explain a permission verdict before asking, fetch one
+approval card, and read one agent without listing everything.
+
+Live consumer: gateway methods; canonical operation map; HTTP RPC bridge.
+
+Tests added: preview/guard parity cases (allow, deny, risk capability, full
+mode), session-scoped approval reads, agent lookup. Full repo suite: 1666
+passed, 116 skipped.
+
+Metrics: no prompt/compaction/memory change. The preview creates no approval,
+claim, or execution stamp.
+
+Old path deleted: none; the preview shares the broker's rule application.
+
+CI: green. Merged: `0f5119a9`.
+
+Next: workspace and artifact operations.
+
+## Iteration 7 — 2026-12-07 — workspace and artifact resources
+
+Slice: `workspace.get` returns truth-only workspace facts (root label, trust,
+epoch, profile states, mirror counts) for the open workspace id;
+`artifact.list` returns session-scoped metadata newest first; `artifact.get`
+returns one session-scoped metadata record. Neither returns file or artifact
+content.
+
+User outcome: clients can enumerate and inspect retained evidence and workspace
+state without scraping tools or the filesystem.
+
+Live consumer: gateway methods; canonical operation map; generated contracts.
+
+Tests added: workspace fact scoping/refusal; artifact list/get session scoping
+and error mapping. Full repo suite: 1668 passed, 116 skipped.
+
+Metrics: no prompt/compaction/memory change; metadata only, bounded pages.
+
+Old path deleted: the planned-operation set is now empty.
+
+CI: green. Merged: workspace `263044b1`; artifacts `0fca514f`.
+
+Next: native PostgreSQL provisioning, HTTP SDK generation, plugin SDK/hooks,
+token benchmark.

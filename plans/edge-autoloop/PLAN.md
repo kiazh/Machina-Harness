@@ -189,15 +189,16 @@ if the feature is absent.
 
 ## Current state
 
-- `main`: `13e429e1` (policy, local profile, event schema, canonical
-  operations, and plugin host merged).
+- `main`: `263044b1` (policy, local profile, event schema, canonical
+  operations, plugin host, permission/approval/agent reads, and workspace.get
+  merged; artifact reads are the last open contract PR).
 - Wired: policy rules in the broker, local profile on the PostgreSQL store,
-  one live event schema, canonical operation-to-method dispatch, `session.get`,
-  `tool.list`, `session.compact`, out-of-process plugin host, `/plugins`.
-- Removed: the unwired canonical event adapter and the unused seq envelope; no
-  dormant adapter merged.
+  one live event schema, canonical operation-to-method dispatch, every core
+  operation, out-of-process plugin host, `/plugins`.
+- Removed: the unwired canonical event adapter, the unused seq envelope, and
+  the planned-operation backlog; no dormant adapter merged.
 - Not wired: HTTP SDK generation, plugin SDK/hooks, native provider
-  checkpoints, artifact/workspace operations, token benchmark.
+  checkpoints, token benchmark.
 - Guard: platform metadata is forbidden in prompt/compaction/memory paths.
 
 ## Loop log template
