@@ -24,6 +24,31 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _OIDC_ALLOW_HOST_ENV = "MACHINA_OIDC_ALLOW_HOST"
+# Control-plane mutations that must not be reachable through the shared HTTP
+# gateway even with the operator API key. The TUI/stdio channel keeps them.
+_REMOTE_CONTROL_PLANE_METHODS = frozenset(
+    {
+        "agents.save",
+        "config.set",
+        "mode.set",
+        "runtime.selectWorkspace",
+        "secrets.set",
+        "skills.learn",
+        "workspace.open",
+    }
+)
+_REMOTE_CONTROL_PLANE_PREFIXES = ("host.", "secrets.")
+
+
+def reject_remote_control_plane(gw: Any, method: str) -> None:
+    """Refuse host/control-plane mutation on the shared HTTP RPC bridge."""
+    if bool(getattr(gw, "_local_only", True)):
+        return
+    if method in _REMOTE_CONTROL_PLANE_METHODS or method.startswith(_REMOTE_CONTROL_PLANE_PREFIXES):
+        raise HTTPException(
+            403,
+            "control-plane methods are available only on the local terminal channel",
+        )
 
 
 def oidc_host_allowed() -> bool:
@@ -76,6 +101,7 @@ async def rpc_dispatch(
     gw = getattr(request.app.state, "gateway", None)
     if gw is None:
         raise HTTPException(503, "RPC gateway not initialized")
+    reject_remote_control_plane(gw, req.method)
     try:
         result = await gw.call(req.method, req.params)
         # AH-002: REST context previews are redacted, so the generic RPC

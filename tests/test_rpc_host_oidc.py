@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
 from machina.api.auth import AuthContext
-from machina.api.routes.rpc import _OIDC_ALLOW_HOST_ENV, reject_oidc_host
+from machina.api.routes.rpc import (
+    _OIDC_ALLOW_HOST_ENV,
+    reject_oidc_host,
+    reject_remote_control_plane,
+)
 
 
 def _context(method: str) -> AuthContext:
@@ -33,3 +39,31 @@ def test_oidc_can_call_non_host_methods(monkeypatch):
 def test_remote_setup_explicitly_opts_oidc_host_access_in(monkeypatch):
     monkeypatch.setenv(_OIDC_ALLOW_HOST_ENV, "1")
     reject_oidc_host(_context("oidc"), "host.addKey")
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "host.addKey",
+        "host.setup",
+        "config.set",
+        "mode.set",
+        "runtime.selectWorkspace",
+        "workspace.open",
+        "secrets.set",
+        "skills.learn",
+        "agents.save",
+    ],
+)
+def test_http_gateway_rejects_control_plane_methods(method):
+    with pytest.raises(HTTPException) as raised:
+        reject_remote_control_plane(SimpleNamespace(_local_only=False), method)
+    assert raised.value.status_code == 403
+
+
+def test_stdio_gateway_keeps_control_plane_methods():
+    reject_remote_control_plane(SimpleNamespace(_local_only=True), "config.set")
+
+
+def test_http_gateway_keeps_ordinary_session_methods():
+    reject_remote_control_plane(SimpleNamespace(_local_only=False), "sessions.list")
