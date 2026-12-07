@@ -255,6 +255,14 @@ async def _claim_message(message_id: str, session_id: uuid.UUID) -> str | None:
     return str(token) if token is not None else None
 
 
+async def _release_if_unowned(
+    message_id: str, session_id: uuid.UUID, claim_token: str | None
+) -> None:
+    if await turn_active(session_id):
+        return
+    await _release_message(message_id, session_id, claim_token)
+
+
 async def _release_message(message_id: str, session_id: uuid.UUID, claim_token: str | None) -> None:
     """Drop a claim whose turn never started, so a retry can proceed."""
     from machina.db.connection import db
@@ -336,12 +344,29 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
             "prompt.submit",
             {"sessionId": str(session_id), "text": text, "protocolVersion": 2},
         )
+    except asyncio.CancelledError:
+        # Disconnect during submission: release only if no turn owns the
+        # session. Shield the short check/release so it can finish while the
+        # caller is unwinding.
+        if explicit_message_id and claim_token:
+            try:
+                await asyncio.shield(
+                    _release_if_unowned(explicit_message_id, session_id, claim_token)
+                )
+            except asyncio.CancelledError:
+                pass
+        raise
     except Exception:
         # A durable turn claim means submission may have been accepted even
         # though the caller saw an error; keep the message claim so a retry
         # cannot duplicate the turn. An unowned session is safe to retry.
         if explicit_message_id and claim_token and not await turn_active(session_id):
             await _release_message(explicit_message_id, session_id, claim_token)
+        if created_new:
+            try:
+                await session_manager.delete(session_id)
+            except Exception:
+                pass
         raise
     blocking = bool((params.get("configuration") or {}).get("blocking", False))
     if blocking:
@@ -395,8 +420,8 @@ async def _cancel(request: Request, params: dict[str, Any]) -> dict[str, Any]:
             "task is still working; cancellation was not confirmed",
         )
     if not cancelled:
-        # The turn was already terminal; report its real state, not a
-        # fabricated cancel.
+        # The turn completed normally during the confirmation wait. Report
+        # its real state; overwriting the marker would discard a good answer.
         state, marker = await _task_state(session_id)
         return _task_payload(session_id, state, marker, await _history(session_id))
     await _update_marker(session_id, "canceled")

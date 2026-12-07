@@ -84,11 +84,18 @@ async def test_failed_prompt_releases_the_message_claim(monkeypatch):
     async def inactive(_sid):
         return False
 
+    deleted: list[uuid.UUID] = []
+
+    async def delete(sid):
+        deleted.append(sid)
+        return True
+
     monkeypatch.setattr(a2a, "_message_session", no_existing)
     monkeypatch.setattr(a2a, "_claim_message", claim)
     monkeypatch.setattr(a2a, "_update_marker", marker)
     monkeypatch.setattr(a2a, "_release_message", release)
     monkeypatch.setattr(a2a, "turn_active", inactive)
+    monkeypatch.setattr(a2a.session_manager, "delete", delete)
 
     with pytest.raises(RuntimeError, match="prompt failed"):
         await a2a._send(
@@ -102,6 +109,7 @@ async def test_failed_prompt_releases_the_message_claim(monkeypatch):
         )
 
     assert released == [("message-fail", session_id, "claim-token")]
+    assert deleted == [session_id]
 
 
 @pytest.mark.asyncio

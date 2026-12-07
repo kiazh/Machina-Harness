@@ -513,16 +513,24 @@ if [ -f "$APP_DIR/uv.lock" ]; then
     "$VENV_PY" -m pip install --quiet "uv==0.11.7" >/dev/null 2>&1 || true
     UV_CMD=("$VENV_PY" -m uv)
   fi
-  REQ_FILE="$(mktemp "${TMPDIR:-/tmp}/machina-requirements.XXXXXX")" || REQ_FILE=""
-  if [ -n "$REQ_FILE" ]; then
-    UV_ARGS=(export --locked --no-emit-project --extra browser)
-    if [ "$DO_DEV" = "1" ]; then UV_ARGS+=(--extra dev); fi
-    if "${UV_CMD[@]}" "${UV_ARGS[@]}" -o "$REQ_FILE" >/dev/null 2>&1; then
-      if run_animated "Installing Machina dependencies" "$VENV_PY" -m pip install --quiet --require-hashes -r "$REQ_FILE"; then
-        INSTALL_LOCKED=1
+  if "${UV_CMD[@]}" --version >/dev/null 2>&1; then
+    REQ_FILE="$(mktemp "${TMPDIR:-/tmp}/machina-requirements.XXXXXX")" || REQ_FILE=""
+    if [ -n "$REQ_FILE" ]; then
+      UV_ARGS=(export --locked --no-emit-project --extra browser)
+      if [ "$DO_DEV" = "1" ]; then UV_ARGS+=(--extra dev); fi
+      if ! "${UV_CMD[@]}" "${UV_ARGS[@]}" -o "$REQ_FILE" >/dev/null 2>&1; then
+        rm -f "$REQ_FILE"
+        die "uv.lock is stale or could not be exported; run 'uv lock' in $APP_DIR before installing."
       fi
+      if ! run_animated "Installing Machina dependencies" "$VENV_PY" -m pip install --quiet --require-hashes -r "$REQ_FILE"; then
+        rm -f "$REQ_FILE"
+        die "Locked dependency verification failed; refusing to fall back to an unverified install."
+      fi
+      INSTALL_LOCKED=1
+      rm -f "$REQ_FILE"
     fi
-    rm -f "$REQ_FILE"
+  else
+    warn "uv is unavailable; installing from resolved ranges instead of uv.lock"
   fi
 fi
 if [ "$INSTALL_LOCKED" = "1" ]; then
@@ -532,7 +540,7 @@ else
 fi
 # Deliberate F-15 exception: an editable checkout install follows the local
 # pyproject so source edits take effect. CI and container builds use the
-# authoritative `uv.lock` (uv export --frozen) instead; do not copy this
+# authoritative `uv.lock` (uv export --locked) instead; do not copy this
 # resolver behavior into release automation.
 # Re-resolve: the install creates the `machina` entry point (machina / machina.exe).
 MACHINA_BIN="$VENV_BIN/machina"

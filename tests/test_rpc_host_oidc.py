@@ -53,6 +53,23 @@ def test_remote_setup_explicitly_opts_oidc_host_access_in(monkeypatch):
         "secrets.set",
         "skills.learn",
         "agents.save",
+        "agents.delete",
+        "auth.kiro.setup",
+        "auth.chatgpt.login",
+        "auth.copilot.login",
+        "auth.hermes.setup",
+        "interop.enable",
+        "interop.run",
+        "mcp.configure",
+        "mcp.connect",
+        "mcp.oauth.open",
+        "mcp.remove",
+        "mode.revoke",
+        "nowplaying.command",
+        "providers.add",
+        "providers.remove",
+        "skills.marketplace.install",
+        "skills.delete",
     ],
 )
 def test_http_gateway_rejects_control_plane_methods(method):
@@ -65,5 +82,24 @@ def test_stdio_gateway_keeps_control_plane_methods():
     reject_remote_control_plane(SimpleNamespace(_local_only=True), "config.set")
 
 
+def test_oidc_host_opt_in_allows_host_but_not_other_control_plane_methods():
+    gw = SimpleNamespace(_local_only=False)
+    reject_remote_control_plane(gw, "host.addKey", allow_oidc_host=True)
+    with pytest.raises(HTTPException):
+        reject_remote_control_plane(gw, "config.set", allow_oidc_host=True)
+    with pytest.raises(HTTPException):
+        reject_remote_control_plane(gw, "secrets.set", allow_oidc_host=True)
+
+
 def test_http_gateway_keeps_ordinary_session_methods():
-    reject_remote_control_plane(SimpleNamespace(_local_only=False), "sessions.list")
+    for method in (
+        "sessions.list",
+        "skills.list",
+        "skills.show",
+        "providers.list",
+        "auth.kiro.status",
+        "mcp.list",
+        "mcp.catalog",
+        "interop.status",
+    ):
+        reject_remote_control_plane(SimpleNamespace(_local_only=False), method)

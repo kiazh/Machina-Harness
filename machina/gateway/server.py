@@ -275,6 +275,10 @@ async def _await_approval_decision(
         status = str((record or {}).get("status") or "")
         if status in {"approved", "denied", "expired", "cancelled"}:
             return status
+        if status in {"claimed", "completed", "failed"}:
+            # Another worker already consumed/executed this card. Do not wait
+            # forever for a future that will never be woken; fail closed.
+            return "denied"
 
 
 def _default_agent_factory(model: str, provider: str) -> StreamingAgent:
@@ -1607,7 +1611,9 @@ class Gateway:
             pass
         # Entry removal is left to _run_turn's finally block, which deletes
         # only if the stored task is still the current one (identity check).
-        return {"cancelled": True}
+        # Report the accepted cancellation request: cleanup may finish the
+        # task normally, but the caller's stop was still honoured.
+        return {"cancelled": cancelled}
 
     async def _config_set(self, params: dict[str, Any]) -> dict[str, Any]:
         """Set a setting. ``model``/``provider`` apply to this gateway; any other

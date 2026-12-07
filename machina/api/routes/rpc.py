@@ -28,23 +28,68 @@ _OIDC_ALLOW_HOST_ENV = "MACHINA_OIDC_ALLOW_HOST"
 # gateway even with the operator API key. The TUI/stdio channel keeps them.
 _REMOTE_CONTROL_PLANE_METHODS = frozenset(
     {
+        "agents.delete",
         "agents.save",
+        "auth.chatgpt.importCodex",
+        "auth.chatgpt.login",
+        "auth.chatgpt.logout",
+        "auth.copilot.importGh",
+        "auth.copilot.login",
+        "auth.copilot.logout",
+        "auth.grok.login",
+        "auth.grok.logout",
+        "auth.hermes.setup",
+        "auth.hermes.start",
+        "auth.hermes.stop",
+        "auth.kiro.fallback",
+        "auth.kiro.setup",
+        "auth.kiro.start",
+        "auth.kiro.stop",
+        "auth.opencode.login",
+        "auth.opencode.logout",
         "config.set",
+        "interop.disable",
+        "interop.enable",
+        "interop.run",
+        "mcp.configure",
+        "mcp.connect",
+        "mcp.disconnect",
+        "mcp.oauth.cancel",
+        "mcp.oauth.forget",
+        "mcp.oauth.open",
+        "mcp.oauth.start",
+        "mcp.remove",
+        "mode.revoke",
         "mode.set",
+        "nowplaying.command",
+        "providers.add",
+        "providers.remove",
         "runtime.selectWorkspace",
         "secrets.set",
+        "skills.curator",
+        "skills.delete",
         "skills.learn",
+        "skills.marketplace.install",
         "workspace.open",
     }
 )
 _REMOTE_CONTROL_PLANE_PREFIXES = ("host.", "secrets.")
 
 
-def reject_remote_control_plane(gw: Any, method: str) -> None:
-    """Refuse host/control-plane mutation on the shared HTTP RPC bridge."""
+def reject_remote_control_plane(gw: Any, method: str, *, allow_oidc_host: bool = False) -> None:
+    """Refuse host/control-plane mutation on the shared HTTP RPC bridge.
+
+    ``allow_oidc_host`` is set only for an OIDC identity when the operator
+    explicitly opted into ``MACHINA_OIDC_ALLOW_HOST``. The shared API key never
+    gets host mutation over HTTP, and secrets/config/workspace remain local
+    even for that opt-in.
+    """
     if bool(getattr(gw, "_local_only", True)):
         return
-    if method in _REMOTE_CONTROL_PLANE_METHODS or method.startswith(_REMOTE_CONTROL_PLANE_PREFIXES):
+    host_allowed = allow_oidc_host and method.startswith("host.")
+    if not host_allowed and (
+        method in _REMOTE_CONTROL_PLANE_METHODS or method.startswith(_REMOTE_CONTROL_PLANE_PREFIXES)
+    ):
         raise HTTPException(
             403,
             "control-plane methods are available only on the local terminal channel",
@@ -101,7 +146,11 @@ async def rpc_dispatch(
     gw = getattr(request.app.state, "gateway", None)
     if gw is None:
         raise HTTPException(503, "RPC gateway not initialized")
-    reject_remote_control_plane(gw, req.method)
+    reject_remote_control_plane(
+        gw,
+        req.method,
+        allow_oidc_host=auth.method == "oidc" and oidc_host_allowed(),
+    )
     try:
         result = await gw.call(req.method, req.params)
         # AH-002: REST context previews are redacted, so the generic RPC

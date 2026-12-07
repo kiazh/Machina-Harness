@@ -85,6 +85,7 @@ async def apply_approval_decision(
                 "digest": raw.get("digest", ""),
             },
             connection=conn,
+            memory_only=conn is None,
         )
 
     resolved = await _store.resolve_decision(
@@ -169,6 +170,16 @@ async def resume_approval(request_id: str, req: ResumeApprovalRequest) -> Stream
         raise HTTPException(403, "approval origin does not match")
     if record.get("status") != "approved" or record.get("consumed"):
         raise HTTPException(409, {"type": "approval.unavailable", "status": record.get("status")})
+    if record.get("expires_at") is not None and not store.approval_live(record):
+        # Legacy rows without an expiry still fail closed in claim_execution;
+        # only surface the expiry card when a window was actually recorded.
+        raise HTTPException(
+            409,
+            {
+                "type": "approval.expired",
+                "message": "this approval expired; request a fresh review",
+            },
+        )
     if not record.get("proposal_complete") or not record["proposal"].get("tool"):
         raise HTTPException(409, "reviewable tool proposal required; request fresh approval")
     tool = registry._tools.get(record["proposal"]["tool"])

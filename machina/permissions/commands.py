@@ -168,6 +168,7 @@ _GIT_METADATA_FLAGS = frozenset(
         "--quiet",
         "--check",
         "--summary",
+        "-s",
     }
 )
 _SENSITIVE_HISTORY_PATH = re.compile(
@@ -178,6 +179,24 @@ _SENSITIVE_HISTORY_PATH = re.compile(
     re.IGNORECASE,
 )
 _PUBLIC_ENV_EXAMPLES = frozenset({".env.example", ".env.sample", ".env.template"})
+_SENSITIVE_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
+_SENSITIVE_DIRECTORIES = frozenset({".ssh", ".aws", ".gnupg", ".machina", ".kube", ".docker"})
+
+
+def _is_git_patch_flag(arg: str) -> bool:
+    """Any form that can make git print historical file content."""
+    if arg in _GIT_PATCH_FLAGS:
+        return True
+    if arg.startswith(("--patch", "--word-diff", "--unified")):
+        return True
+    if arg.startswith("-U") and arg != "-U":
+        return True
+    # Combined short flags such as -up / -pU5.
+    return (
+        arg.startswith("-")
+        and not arg.startswith("--")
+        and any(char in {"p", "u"} for char in arg[1:])
+    )
 
 
 def _git_show_paths_are_non_sensitive(args: list[str]) -> bool:
@@ -200,9 +219,15 @@ def _git_show_paths_are_non_sensitive(args: list[str]) -> bool:
             path = remainder
         if not path:
             return False
-        base = path.rsplit("/", 1)[-1].lower()
+        lowered = path.lower()
+        parts = set(lowered.split("/"))
+        base = lowered.rsplit("/", 1)[-1]
         if base in _PUBLIC_ENV_EXAMPLES:
             continue
+        if parts & _SENSITIVE_DIRECTORIES:
+            return False
+        if base.endswith(_SENSITIVE_SUFFIXES):
+            return False
         if _SENSITIVE_HISTORY_PATH.search(path):
             return False
     return True
@@ -218,15 +243,13 @@ def _git_content_read_allowed(args: list[str]) -> bool:
     if not args:
         return False
     subcommand, tail = args[0], args[1:]
+    if any(_is_git_patch_flag(arg) for arg in tail):
+        return False
     if subcommand == "log":
-        return not any(
-            arg in _GIT_PATCH_FLAGS or arg.startswith(("-U", "--unified=")) for arg in tail
-        )
+        return True
     if subcommand == "show":
         if any(arg in _GIT_METADATA_FLAGS for arg in tail):
             return True
-        if any(arg in _GIT_PATCH_FLAGS for arg in tail):
-            return False
         return _git_show_paths_are_non_sensitive(tail)
     if subcommand == "diff":
         return any(arg in _GIT_METADATA_FLAGS for arg in tail)

@@ -90,6 +90,7 @@ class PendingMemory:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     reviewed_at: datetime | None = None
     review_note: str = ""
+    quarantined: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dict."""
@@ -106,6 +107,7 @@ class PendingMemory:
             "created_at": self.created_at.isoformat(),
             "reviewed_at": self.reviewed_at.isoformat() if self.reviewed_at else None,
             "review_note": self.review_note,
+            "quarantined": self.quarantined,
         }
 
 
@@ -181,6 +183,7 @@ class MemoryApprovalGate:
         session_id: uuid.UUID | None = None,
         explicitly_important: bool = False,
         base_strength: float = 1.0,
+        quarantined: bool = False,
         embedding: list[float] | None = None,
         embedding_space: str | None = None,
         *,
@@ -228,9 +231,10 @@ class MemoryApprovalGate:
 
         columns = (
             "id, content, category, importance, agent_id, session_id, "
-            "redactions, status, created_at, explicitly_important, base_strength"
+            "redactions, status, created_at, explicitly_important, base_strength, "
+            "quarantined"
         )
-        values = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11"
+        values = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12"
         params: list[Any] = [
             pending_id,
             redacted_content,
@@ -243,12 +247,13 @@ class MemoryApprovalGate:
             now,
             explicitly_important,
             base_strength,
+            quarantined,
         ]
         if space_id is not None:
             # Space identity before the vector keeps the embedding the
             # trailing bound parameter of the INSERT.
             columns += ", embedding_space"
-            values += ", $12"
+            values += ", $13"
             params.append(space_id)
         columns += ", embedding"
         values += f", ${len(params) + 1}"
@@ -271,6 +276,7 @@ class MemoryApprovalGate:
             redactions=redactions,
             status=ApprovalStatus.PENDING,
             created_at=now,
+            quarantined=quarantined,
         )
 
         audit_log(
@@ -317,7 +323,7 @@ class MemoryApprovalGate:
                     f"""
                     SELECT id, content, category, importance, agent_id, session_id,
                            redactions, status, created_at, explicitly_important,
-                           base_strength, embedding{space_column}
+                           base_strength, quarantined, embedding{space_column}
                     FROM pending_memories WHERE id = $1 FOR UPDATE
                     """,  # nosec B608 # Fixed column fragments; values are bound parameters.
                     pending_id,
@@ -339,6 +345,7 @@ class MemoryApprovalGate:
                     embedding_space_known=row.get("embedding_space") is not None,
                     explicitly_important=row["explicitly_important"],
                     base_strength=row["base_strength"],
+                    quarantined=bool(row.get("quarantined", False)),
                     connection=conn,
                     # Completing an approved row must never re-enter the gate.
                     bypass_approval=True,
@@ -470,7 +477,7 @@ class MemoryApprovalGate:
                 f"""
                 SELECT id, content, category, importance, agent_id, session_id,
                        redactions, created_at, explicitly_important, base_strength,
-                       embedding{space_column}
+                       quarantined, embedding{space_column}
                 FROM pending_memories
                 WHERE status = $1 AND agent_id = $2
                 ORDER BY created_at ASC FOR UPDATE
@@ -483,7 +490,7 @@ class MemoryApprovalGate:
                 f"""
                 SELECT id, content, category, importance, agent_id, session_id,
                        redactions, created_at, explicitly_important, base_strength,
-                       embedding{space_column}
+                       quarantined, embedding{space_column}
                 FROM pending_memories
                 WHERE status = $1
                 ORDER BY created_at ASC FOR UPDATE
@@ -512,6 +519,7 @@ class MemoryApprovalGate:
                 embedding_space_known=row.get("embedding_space") is not None,
                 explicitly_important=row["explicitly_important"],
                 base_strength=row["base_strength"],
+                quarantined=bool(row.get("quarantined", False)),
                 connection=conn,
                 # Completing approved rows must never re-enter the gate.
                 bypass_approval=True,
@@ -627,6 +635,7 @@ class MemoryApprovalGate:
             created_at=row["created_at"],
             reviewed_at=row["reviewed_at"],
             review_note=row["review_note"] or "",
+            quarantined=bool(row.get("quarantined", False)),
         )
 
 

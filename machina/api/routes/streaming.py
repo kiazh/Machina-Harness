@@ -106,11 +106,13 @@ class _ClaimGuardedStream:
                 except Exception:
                     logger.exception("claim-guarded stream aclose failed")
         finally:
-            if not self._started:
-                try:
-                    await self._release()
-                except Exception:
-                    logger.exception("claim release on stream aclose failed")
+            # Explicit aclose is a disconnect/teardown path. end_turn is
+            # stale-safe; a normal completed stream never reaches this method
+            # through the response wrapper, so deferred retention is intact.
+            try:
+                await self._release()
+            except Exception:
+                logger.exception("claim release on stream aclose failed")
 
 
 class _ClaimGuardedStreamingResponse(StreamingResponse):
@@ -121,9 +123,14 @@ class _ClaimGuardedStreamingResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             body_iterator = getattr(self, "body_iterator", None)
-            aclose = getattr(body_iterator, "aclose", None)
-            if callable(aclose):
-                await aclose()
+            # Starlette does not close a body it never iterated. A body that
+            # did run owns its cleanup; forcing aclose here after a normal
+            # completion would release a claim deliberately retained for
+            # background work (turn.cleanup_pending).
+            if getattr(body_iterator, "_started", None) is False:
+                aclose = getattr(body_iterator, "aclose", None)
+                if callable(aclose):
+                    await aclose()
 
 
 async def _stream_session(

@@ -277,8 +277,11 @@ docker_db_container_password() {
 # The container's local socket is trusted, so this repairs that mismatch
 # without deleting data.
 docker_db_set_password() {
-  docker exec "$1" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-    -v pwd="$2" -c "ALTER USER postgres PASSWORD :'pwd'" >/dev/null 2>&1
+  local password="${2//\'/\'\'}"
+  # psql -c does not interpolate :'var'; send the escaped statement on stdin
+  # so the secret also stays out of the local process listing.
+  printf "ALTER USER postgres PASSWORD '%s';\n" "$password" \
+    | docker exec -i "$1" psql -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1
 }
 
 # start_docker_db — provision/reuse the local machina-db container.

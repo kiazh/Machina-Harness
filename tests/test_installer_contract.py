@@ -39,6 +39,16 @@ def test_windows_env_is_secured_before_secret_writes() -> None:
     assert "Move-Item" in set_env
 
 
+def test_docker_password_alignment_uses_stdin_not_psql_variables() -> None:
+    shell = (ROOT / "tools/install-helpers.sh").read_text(encoding="utf-8")
+    powershell = (ROOT / "install.ps1").read_text(encoding="utf-8")
+
+    assert ":'pwd'" not in shell
+    assert ":'pwd'" not in powershell
+    assert "docker exec -i" in shell
+    assert "docker exec -i" in powershell
+
+
 @pytest.mark.skipif(os.name == "nt", reason="uses a POSIX installer fixture")
 @pytest.mark.parametrize(
     ("option", "calls"),
@@ -112,6 +122,7 @@ def test_installer_provisions_the_private_browser_and_optional_opencli() -> None
     assert "npm install -g @jackwener/opencli" in shell
     assert "UV_ARGS=(export --locked" in shell
     assert "--require-hashes" in shell
+    assert "refusing to fall back" in shell
 
     assert "machina.browser_setup" in powershell
     assert '$extras = @("browser")' in powershell
@@ -119,6 +130,7 @@ def test_installer_provisions_the_private_browser_and_optional_opencli() -> None
     assert "install -g @jackwener/opencli" in powershell
     assert '"export", "--locked"' in powershell
     assert "--require-hashes" in powershell
+    assert "refusing to fall back" in powershell
 
 
 def test_release_workflow_checks_the_tag_and_runs_tests() -> None:

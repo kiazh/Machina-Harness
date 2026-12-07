@@ -99,6 +99,9 @@ jobs:
       - name: Generate CycloneDX SBOM
         run: python tools/generate_sbom.py --output dist/sbom.cdx.json
 
+      - name: Build the npm launcher and setup source
+        run: python tools/build_distributions.py --output dist
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:

@@ -265,6 +265,7 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
                 "digest": raw.get("digest", ""),
             },
             connection=conn,
+            memory_only=conn is None,
         )
 
     resolved = await _store.resolve_decision(

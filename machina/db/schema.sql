@@ -392,6 +392,7 @@ CREATE TABLE IF NOT EXISTS pending_memories (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     explicitly_important BOOLEAN NOT NULL DEFAULT FALSE,
     base_strength FLOAT NOT NULL DEFAULT 1.0,
+    quarantined BOOLEAN NOT NULL DEFAULT FALSE,
     embedding vector(1536),
     -- H08 follow-up: identifier of the embedding space (see memories.embedding_space)
     -- that produced ``embedding`` at submission time. Approval completes the
@@ -408,6 +409,7 @@ CREATE TABLE IF NOT EXISTS pending_memories (
 -- (same idempotent DDL is applied lazily by MemoryApprovalGate on databases
 -- that predate the column).
 ALTER TABLE pending_memories ADD COLUMN IF NOT EXISTS embedding_space TEXT;
+ALTER TABLE pending_memories ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_pending_memories_status ON pending_memories(status);
 CREATE INDEX IF NOT EXISTS idx_pending_memories_agent ON pending_memories(agent_id);

@@ -63,7 +63,7 @@ async def test_unstarted_body_response_releases_the_turn_claim():
 
 
 @pytest.mark.asyncio
-async def test_started_stream_owns_its_claim_cleanup():
+async def test_started_explicit_aclose_releases_the_claim():
     class OneItem:
         def __init__(self) -> None:
             self._sent = False
@@ -91,6 +91,6 @@ async def test_started_stream_owns_its_claim_cleanup():
         await stream.__anext__()
     await stream.aclose()
 
-    # The event_stream's own finally releases or deliberately defers; the
-    # guard must not force a release behind it.
-    assert released == []
+    # Explicit teardown is stale-safe and releases; a normal completed stream
+    # is not aclosed by the response wrapper, so deferred retention is intact.
+    assert released == ["released"]

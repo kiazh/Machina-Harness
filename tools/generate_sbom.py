@@ -55,8 +55,45 @@ def _hash_entry(value: str) -> dict[str, str] | None:
     return {"alg": normalized, "content": content}
 
 
+def _runtime_closure(lock: dict[str, Any]) -> set[str]:
+    """Names reachable from the root project's base dependencies.
+
+    The release wheel contains the base dependency closure only; dev, build,
+    and unselected extras in uv.lock are not shipped. A source-tree SBOM that
+    lists them is misleading to vulnerability scanners.
+    """
+    packages = {
+        str(package.get("name") or "").strip(): package
+        for package in lock.get("package", [])
+        if isinstance(package, dict) and str(package.get("name") or "").strip()
+    }
+    root = None
+    for package in packages.values():
+        source = package.get("source") or {}
+        if "editable" in source or "virtual" in source:
+            root = package
+            break
+    if root is None:
+        return set()
+    selected: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in selected or name not in packages:
+            return
+        selected.add(name)
+        for dependency in packages[name].get("dependencies", []):
+            if isinstance(dependency, dict) and dependency.get("name"):
+                visit(str(dependency["name"]))
+
+    for dependency in root.get("dependencies", []):
+        if isinstance(dependency, dict) and dependency.get("name"):
+            visit(str(dependency["name"]))
+    return selected
+
+
 def _locked_components(lock_file: Path) -> dict[tuple[str, str], dict[str, Any]]:
     lock = tomllib.loads(lock_file.read_text(encoding="utf-8"))
+    runtime = _runtime_closure(lock)
     components: dict[tuple[str, str], dict[str, Any]] = {}
     for package in lock.get("package", []):
         if not isinstance(package, dict):
@@ -67,6 +104,8 @@ def _locked_components(lock_file: Path) -> dict[tuple[str, str], dict[str, Any]]
         source = package.get("source") or {}
         # The root project is the SBOM subject, not one of its dependencies.
         if "editable" in source or "virtual" in source:
+            continue
+        if runtime and name not in runtime:
             continue
         version = str(package.get("version") or "")
         purl = f"pkg:pypi/{name.lower()}" + (f"@{version}" if version else "")

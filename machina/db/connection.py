@@ -140,6 +140,11 @@ _RUNTIME_SCHEMA_FILES = (
     "steering_schema.sql",
     "remote_schema.sql",
 )
+# Migrations are not request-path queries. asyncpg's ``timeout=None`` means
+# "use the pool's command_timeout" (30s), and its NO_TIMEOUT sentinel is not
+# accepted by query execution in 0.32, so use an explicit long bound.
+_MIGRATION_TIMEOUT_SECONDS = 3600.0
+
 _SCHEMA_META_DDL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -170,9 +175,9 @@ _RUNTIME_MIGRATIONS = (
 async def _apply_runtime_migrations(conn: Any) -> None:
     for name in _RUNTIME_SCHEMA_FILES:
         with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
-            await conn.execute(f.read(), timeout=None)
+            await conn.execute(f.read(), timeout=_MIGRATION_TIMEOUT_SECONDS)
     for name in _RUNTIME_MIGRATIONS:
-        await conn.execute(globals()[name], timeout=None)
+        await conn.execute(globals()[name], timeout=_MIGRATION_TIMEOUT_SECONDS)
     await conn.execute(_SCHEMA_META_DDL)
     await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
 
@@ -184,7 +189,7 @@ async def _runtime_migration_lock(conn: Any) -> None:
     # while the first is still migrating.
     await conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended('machina:runtime_migrations', 0))",
-        timeout=None,
+        timeout=_MIGRATION_TIMEOUT_SECONDS,
     )
 
 
@@ -538,7 +543,7 @@ class Database:
                 # 30s command_timeout would abort a large backfill or index
                 # build and roll back the whole migration; disable it for the
                 # migration transaction only.
-                await conn.execute(schema_sql, timeout=None)
+                await conn.execute(schema_sql, timeout=_MIGRATION_TIMEOUT_SECONDS)
                 if default_schema:
                     await _apply_runtime_migrations(conn)
 
@@ -558,7 +563,7 @@ class Database:
             # migrations that intentionally are not in the fresh-install DDL.
             schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
             with open(schema_path, encoding="utf-8") as f:
-                await conn.execute(f.read(), timeout=None)
+                await conn.execute(f.read(), timeout=_MIGRATION_TIMEOUT_SECONDS)
             await _apply_runtime_migrations(conn)
 
     # Standalone growth-migration entry point; migration tests apply it, no production caller. Kept (R4-106).

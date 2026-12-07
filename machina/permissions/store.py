@@ -21,7 +21,7 @@ import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -50,9 +50,15 @@ def _approval_live(rec: dict) -> bool:
     """True only for an unexpired approved record."""
     raw = rec.get("expires_at")
     if raw is None:
-        # Rows written before the TTL migration fail closed; the caller asks
-        # for a fresh approval rather than executing an unbounded old grant.
-        return False
+        # A legacy row may not carry an expiry. Fail closed unless it was
+        # resolved within one current TTL (the migration/rollout window);
+        # an old approval must still require fresh review.
+        resolved = rec.get("resolved_at")
+        ttl = _approval_ttl_seconds()
+        if isinstance(resolved, (int, float)):
+            return float(resolved) > time.time() - ttl
+        parsed_resolved = _parse_ts(resolved)
+        return parsed_resolved is not None and parsed_resolved > _utcnow() - timedelta(seconds=ttl)
     if isinstance(raw, (int, float)):
         return float(raw) > time.time()
     parsed = _parse_ts(raw)
@@ -227,13 +233,15 @@ def _row_to_grant(row: Any) -> dict:
     }
 
 
-async def save_grant(grant: dict, *, connection: Any | None = None) -> dict:
+async def save_grant(
+    grant: dict, *, connection: Any | None = None, memory_only: bool = False
+) -> dict:
     global _last_durable
     grant = dict(grant)
     grant.setdefault("id", str(uuid.uuid4()))
     grant.setdefault("scope_type", "file")
     grant.setdefault("grant_kind", "session")
-    db = connection if connection is not None else await _db()
+    db = None if memory_only else (connection if connection is not None else await _db())
     if db is None:
         logger.warning("permission grant stored in-memory only (DB unavailable)")
         _last_durable = False
@@ -456,6 +464,11 @@ def display_of(req: Any) -> str:
     proposal = proposal_of(req)
     # Keep the display compact: full proposal fields plus truncated preview.
     return _json.dumps({**proposal, "content_preview": preview}, ensure_ascii=False)[:8000]
+
+
+def approval_live(rec: dict | None) -> bool:
+    """Public expiry check for transports before resuming a decision."""
+    return bool(rec) and _approval_live(rec)
 
 
 def public_view(rec: dict | None) -> dict | None:
@@ -779,12 +792,17 @@ async def claim_execution(
                 """UPDATE permission_approvals SET status = 'claimed', consumed = TRUE
                    WHERE request_id = $1 AND status = 'approved' AND digest = $2
                      AND session_id = $3 AND agent_id = $4
-                     AND expires_at IS NOT NULL AND expires_at > now()
+                     AND (
+                         (expires_at IS NOT NULL AND expires_at > now())
+                         OR (expires_at IS NULL AND resolved_at IS NOT NULL
+                             AND resolved_at > now() - make_interval(secs => $5))
+                     )
                    RETURNING request_id""",
                 request_id,
                 digest,
                 uuid.UUID(session_id) if session_id else None,
                 agent_id,
+                float(_approval_ttl_seconds()),
             )
             ok = updated is not None
     except Exception:
@@ -1024,11 +1042,16 @@ async def find_approved_unclaimed(
                 """SELECT * FROM permission_approvals
                    WHERE session_id = $1 AND digest = $2 AND agent_id = $3 AND status = 'approved'
                      AND consumed = FALSE
-                     AND expires_at IS NOT NULL AND expires_at > now()
+                     AND (
+                         (expires_at IS NOT NULL AND expires_at > now())
+                         OR (expires_at IS NULL AND resolved_at IS NOT NULL
+                             AND resolved_at > now() - make_interval(secs => $4))
+                     )
                    ORDER BY created_at DESC LIMIT 1""",
                 uuid.UUID(session_id),
                 digest,
                 agent_id,
+                float(_approval_ttl_seconds()),
             )
             if row:
                 candidate = dict(row)

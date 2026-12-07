@@ -9,8 +9,11 @@ principal for approvals. This module is import-safe when the optional
 
 from __future__ import annotations
 
+import concurrent.futures
 import ipaddress
+import json
 import os
+import socket
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -133,7 +136,49 @@ def _private_endpoints_allowed() -> bool:
         "1",
         "true",
         "yes",
+        "on",
     }
+
+
+_DNS_POOL = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="machina-oidc-dns"
+)
+
+
+@lru_cache(maxsize=128)
+def _host_addresses(hostname: str) -> tuple[str, ...]:
+    """Resolve a host with a short bound; failures are treated as unknown.
+
+    Resolving at validation time closes the static ``nip.io``-style bypass.
+    A determined DNS-rebinding attacker can still change the answer between
+    this check and the TLS connection; the residual is documented.
+    """
+    try:
+        future = _DNS_POOL.submit(socket.getaddrinfo, hostname, 443, 0, socket.SOCK_STREAM)
+        infos = future.result(timeout=2.0)
+    except Exception:
+        return ()
+    return tuple(sorted({info[4][0] for info in infos if info[4]}))
+
+
+def _address_allowed(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    # Loopback must be checked before reserved: ::1 is flagged reserved by the
+    # stdlib even though it is the intended local development endpoint.
+    if address.is_loopback:
+        return True
+    # Link-local covers the cloud metadata addresses (169.254.169.254 and
+    # fd00:ec2::254). Unspecified/multicast/reserved are never a reachable
+    # identity provider. Private is opt-in so an on-prem IdP stays usable.
+    if (
+        address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+        or address.is_reserved
+    ):
+        return False
+    if address.is_private:
+        return _private_endpoints_allowed()
+    return address.is_global
 
 
 def _safe_endpoint(url: str) -> bool:
@@ -145,21 +190,15 @@ def _safe_endpoint(url: str) -> bool:
         address = ipaddress.ip_address(hostname)
     except ValueError:
         address = None
-    if address is not None:
-        # Link-local covers the cloud metadata addresses (169.254.169.254 and
-        # fd00:ec2::254). Unspecified/multicast/reserved are never a reachable
-        # identity provider. Private is opt-in so an on-prem IdP stays usable.
-        if (
-            address.is_link_local
-            or address.is_unspecified
-            or address.is_multicast
-            or address.is_reserved
-        ):
-            return False
-        if address.is_private and not address.is_loopback and not _private_endpoints_allowed():
-            return False
-        if not (address.is_loopback or address.is_private or address.is_global):
-            return False
+    if address is not None and not _address_allowed(address):
+        return False
+    if address is None and parsed.scheme == "https":
+        for resolved in _host_addresses(hostname):
+            try:
+                if not _address_allowed(ipaddress.ip_address(resolved)):
+                    return False
+            except ValueError:
+                return False
     if parsed.scheme == "https":
         return True
     return parsed.scheme == "http" and hostname in {"localhost", "127.0.0.1", "::1"}
@@ -177,11 +216,17 @@ def _discover_jwks_url(issuer: str, explicit: str) -> str:
             "link-local, unspecified, or multicast address"
         )
     url = f"{issuer}/.well-known/openid-configuration"
-    response = httpx.get(url, timeout=10.0, follow_redirects=False, trust_env=False)
-    response.raise_for_status()
-    if len(response.content) > _MAX_DISCOVERY_BYTES:
-        raise OIDCError("issuer discovery document is too large")
-    payload = response.json()
+    with (
+        httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as client,
+        client.stream("GET", url) as response,
+    ):
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body.extend(chunk)
+            if len(body) > _MAX_DISCOVERY_BYTES:
+                raise OIDCError("issuer discovery document is too large")
+    payload = json.loads(body)
     jwks_url = payload.get("jwks_uri")
     if not isinstance(jwks_url, str) or not _safe_endpoint(jwks_url):
         raise OIDCError("issuer did not advertise an HTTPS JWKS URI")
@@ -227,7 +272,9 @@ def verify_token(token: str) -> str:
     subject = claims.get(config.subject_claim)
     if not isinstance(subject, str) or not subject.strip():
         raise OIDCError(f"token has no {config.subject_claim} claim")
-    subject = subject.strip()[:200]
+    subject = subject.strip()
+    if len(subject) > 200:
+        raise OIDCError("token subject claim is too long")
     if not config.allowed_subjects:
         raise OIDCError(
             f"OIDC operator allowlist is not configured; set {OIDC_ALLOWED_SUBJECTS_ENV}"

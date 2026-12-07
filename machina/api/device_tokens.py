@@ -120,7 +120,7 @@ def _ttl_days() -> int:
     if raw is None:
         return DEVICE_TTL_DAYS
     try:
-        return max(1, int(raw))
+        return max(1, min(int(raw), 3650))
     except (TypeError, ValueError):
         return DEVICE_TTL_DAYS
 

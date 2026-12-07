@@ -57,6 +57,9 @@ revision = 3
 name = "demo"
 version = "1.2.3"
 source = { editable = "." }
+dependencies = [
+    { name = "httpx" },
+]
 
 [[package]]
 name = "httpx"
@@ -66,6 +69,12 @@ sdist = { url = "https://files.example/httpx-0.28.1.tar.gz", hash = "sha256:abc1
 wheels = [
     { url = "https://files.example/httpx-0.28.1-py3-none-any.whl", hash = "sha256:def456" },
 ]
+
+[[package]]
+name = "pytest"
+version = "8.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.example/pytest-8.4.0.tar.gz", hash = "sha256:devonly" }
 """,
         encoding="utf-8",
     )

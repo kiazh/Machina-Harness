@@ -97,3 +97,28 @@ async def test_decision_and_grant_commit_together(disposable_postgres, monkeypat
         req.digest,
     )
     assert grant == 1
+
+
+@pytest.mark.asyncio
+async def test_memory_only_grant_never_splits_across_backends(disposable_postgres, monkeypatch):
+    from machina.permissions import store as permissions
+
+    monkeypatch.setattr("machina.db.connection.db", disposable_postgres)
+    grant_id = str(uuid.uuid4())
+    await permissions.save_grant(
+        {
+            "id": grant_id,
+            "session_id": str(uuid.uuid4()),
+            "agent_id": "harness",
+            "mode": "ask",
+            "capability": "file.read",
+            "digest": "memory-only",
+        },
+        memory_only=True,
+    )
+
+    durable = await disposable_postgres.fetchval(
+        "SELECT count(*) FROM permission_grants WHERE id = $1", uuid.UUID(grant_id)
+    )
+    assert durable == 0
+    assert permissions._mem.grants[grant_id]["digest"] == "memory-only"

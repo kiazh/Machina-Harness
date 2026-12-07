@@ -159,6 +159,7 @@ class MemoryStore:
                     base_strength=base_strength,
                     embedding=embedding,
                     embedding_space=embedding_space,
+                    quarantined=quarantined,
                     connection=connection,
                 )
                 logger.info(

@@ -15,9 +15,30 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_version_is_identical_across_release_surfaces() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     ui = json.loads((ROOT / "ui/package.json").read_text(encoding="utf-8"))
+    npm = json.loads((ROOT / "distribution/npm/package.json").read_text(encoding="utf-8"))
 
     assert project["project"]["version"] == __version__
     assert ui["version"] == __version__
+    assert npm["version"] == __version__
+
+
+def test_distribution_manifests_match_reproducible_artifacts() -> None:
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    from build_distributions import build_npm_launcher, build_setup_source
+
+    source = json.loads((ROOT / "distribution/npm/source.json").read_text(encoding="utf-8"))
+    _payload, source_hash = build_setup_source(ROOT)
+    assert source["sha256"] == source_hash
+    assert f"v{__version__}" in source["url"]
+    assert f"machina-setup-source-{__version__}.tar.gz" in source["url"]
+
+    _launcher, launcher_hash = build_npm_launcher(ROOT)
+    formula = (ROOT / "distribution/homebrew/machina-harness.rb").read_text(encoding="utf-8")
+    assert launcher_hash in formula
+    assert f"machina-harness-{__version__}.tgz" in formula
+    assert f"/v{__version__}/" in formula
 
 
 def test_installers_and_readme_pin_the_current_release() -> None:

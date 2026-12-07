@@ -1,0 +1,172 @@
+"""Build the reproducible npm launcher and setup-source release artifacts.
+
+The npm launcher downloads a source tarball, verifies its SHA-256, extracts it,
+and runs the checkout's installer. Both tarballs must be byte-reproducible so
+the hash committed in ``distribution/npm/source.json`` and the Homebrew formula
+match the assets uploaded by the release workflow on every platform.
+
+The setup-source archive intentionally excludes ``distribution/`` (including
+``source.json`` itself), so its hash does not depend on the hash it records.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import tarfile
+import tomllib
+from pathlib import Path
+
+SOURCE_FILES = (
+    ".env.example",
+    "docker-compose.yml",
+    "install.ps1",
+    "install.sh",
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "package-lock.json",
+    "package.json",
+    "pyproject.toml",
+    "uv.lock",
+)
+SOURCE_DIRS = ("machina", "packages", "skills", "tools", "ui")
+SKIP_PARTS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        "node_modules",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".DS_Store",
+    }
+)
+SKIP_SUFFIXES = (".pyc", ".pyo")
+_FIXED_MTIME = 1_704_067_200  # 2024-01-01T00:00:00Z
+
+
+def _version(root: Path) -> str:
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    return str(project["project"]["version"])
+
+
+def _add_file(tar: tarfile.TarFile, source: Path, name: str) -> None:
+    info = tar.gettarinfo(str(source), arcname=name)
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    info.mtime = _FIXED_MTIME
+    info.mode = 0o755 if os.access(source, os.X_OK) else 0o644
+    with source.open("rb") as handle:
+        tar.addfile(info, handle)
+
+
+def _add_tree(tar: tarfile.TarFile, root: Path, directory: Path, prefix: str) -> None:
+    for current, dirs, files in os.walk(directory):
+        dirs[:] = sorted(
+            name for name in dirs if name not in SKIP_PARTS and not name.endswith(SKIP_SUFFIXES)
+        )
+        current_path = Path(current)
+        relative = current_path.relative_to(root)
+        info = tarfile.TarInfo(f"{prefix}/{relative.as_posix()}")
+        info.type = tarfile.DIRTYPE
+        info.mode = 0o755
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mtime = _FIXED_MTIME
+        tar.addfile(info)
+        for name in sorted(files):
+            if name in SKIP_PARTS or name.endswith(SKIP_SUFFIXES):
+                continue
+            source = current_path / name
+            if not source.is_file():
+                continue
+            _add_file(tar, source, f"{prefix}/{relative.as_posix()}/{name}")
+
+
+def _gzip_tar(build) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        build(tar)
+    return gzip.compress(buffer.getvalue(), compresslevel=9, mtime=0)
+
+
+def build_setup_source(root: Path) -> tuple[bytes, str]:
+    version = _version(root)
+    prefix = f"machina-harness-{version}"
+
+    def build(tar: tarfile.TarFile) -> None:
+        info = tarfile.TarInfo(prefix)
+        info.type = tarfile.DIRTYPE
+        info.mode = 0o755
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mtime = _FIXED_MTIME
+        tar.addfile(info)
+        for name in SOURCE_FILES:
+            source = root / name
+            if source.is_file():
+                _add_file(tar, source, f"{prefix}/{name}")
+        for name in SOURCE_DIRS:
+            directory = root / name
+            if directory.is_dir():
+                _add_tree(tar, root, directory, prefix)
+
+    payload = _gzip_tar(build)
+    return payload, hashlib.sha256(payload).hexdigest()
+
+
+def build_npm_launcher(root: Path) -> tuple[bytes, str]:
+    package_dir = root / "distribution" / "npm"
+
+    def build(tar: tarfile.TarFile) -> None:
+        for name in ("package.json", "source.json"):
+            _add_file(tar, package_dir / name, f"package/{name}")
+        _add_file(tar, package_dir / "bin" / "machina.cjs", "package/bin/machina.cjs")
+
+    payload = _gzip_tar(build)
+    return payload, hashlib.sha256(payload).hexdigest()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("."))
+    parser.add_argument("--output", type=Path, default=Path("dist"))
+    args = parser.parse_args()
+    root = args.root.resolve()
+    version = _version(root)
+    args.output.mkdir(parents=True, exist_ok=True)
+
+    source, source_hash = build_setup_source(root)
+    source_name = f"machina-setup-source-{version}.tar.gz"
+    (args.output / source_name).write_bytes(source)
+
+    launcher, launcher_hash = build_npm_launcher(root)
+    launcher_name = f"machina-harness-{version}.tgz"
+    (args.output / launcher_name).write_bytes(launcher)
+
+    recorded = json.loads((root / "distribution/npm/source.json").read_text(encoding="utf-8"))
+    if recorded.get("sha256") != source_hash:
+        raise SystemExit(
+            "distribution/npm/source.json does not match the built setup source: "
+            f"recorded {recorded.get('sha256')!r}, built {source_hash!r}"
+        )
+    print(
+        json.dumps(
+            {
+                source_name: source_hash,
+                launcher_name: launcher_hash,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

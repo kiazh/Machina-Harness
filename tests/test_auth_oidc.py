@@ -69,6 +69,21 @@ def test_oidc_endpoint_policy_allows_public_and_loopback(monkeypatch) -> None:
     assert oidc._safe_endpoint("https://issuer.example/oidc") is True
     assert oidc._safe_endpoint("http://localhost:8080/oidc") is True
     assert oidc._safe_endpoint("http://127.0.0.1:8080/oidc") is True
+    assert oidc._safe_endpoint("http://[::1]:8080/oidc") is True
+
+
+def test_oidc_endpoint_policy_rejects_hostname_that_resolves_to_metadata(monkeypatch) -> None:
+    monkeypatch.delenv(oidc.OIDC_ALLOW_PRIVATE_ENV, raising=False)
+    monkeypatch.setattr(oidc, "_host_addresses", lambda _host: ("169.254.169.254",))
+    assert oidc._safe_endpoint("https://rebind.example/oidc") is False
+
+
+def test_oidc_endpoint_policy_allows_private_resolution_with_opt_in(monkeypatch) -> None:
+    monkeypatch.setattr(oidc, "_host_addresses", lambda _host: ("10.0.0.5",))
+    monkeypatch.delenv(oidc.OIDC_ALLOW_PRIVATE_ENV, raising=False)
+    assert oidc._safe_endpoint("https://idp.internal.example/oidc") is False
+    monkeypatch.setenv(oidc.OIDC_ALLOW_PRIVATE_ENV, "1")
+    assert oidc._safe_endpoint("https://idp.internal.example/oidc") is True
 
 
 def test_oidc_refuses_multiple_operators_without_explicit_opt_in(monkeypatch) -> None:

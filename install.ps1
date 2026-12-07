@@ -363,7 +363,7 @@ function Start-DockerDatabase($EnvFile) {
         $password = New-HexSecret 16
         Write-Step "Starting PostgreSQL with Docker on 127.0.0.1:$port"
         & docker volume create machina-pgdata *> $null
-        & docker run -d --name $name --restart unless-stopped -v machina-pgdata:/var/lib/postgresql/data -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16 | Out-Null
+        & docker run -d --name $name --restart unless-stopped -v machina-pgdata:/var/lib/postgresql/data -e POSTGRES_USER=postgres -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=machina -p "127.0.0.1:${port}:5432" pgvector/pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a | Out-Null
         if ($LASTEXITCODE -ne 0) { return $false }
     } else {
         & docker update --restart unless-stopped $name *> $null
@@ -386,7 +386,9 @@ function Start-DockerDatabase($EnvFile) {
     # The image applies POSTGRES_PASSWORD only to an empty volume. Align the
     # role through the container's trusted local socket before advertising
     # the URL, so an existing machina-pgdata volume is not locked out.
-    & docker exec $name psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v "pwd=$password" -c "ALTER USER postgres PASSWORD :'pwd'" *> $null
+    $escapedPassword = $password.Replace("'", "''")
+    $passwordSql = "ALTER USER postgres PASSWORD '$escapedPassword';"
+    $passwordSql | & docker exec -i $name psql -U postgres -d postgres -v ON_ERROR_STOP=1 *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Warn "Could not align the Postgres role password; the data volume was not deleted."
         return $false
@@ -451,12 +453,18 @@ $cwdLooksLikeRepo = (Test-Path ".\pyproject.toml") -and (Test-Path ".\machina") 
 if ($cwdLooksLikeRepo) {
     $AppDir = (Get-Location).Path
     Write-Step "Using current checkout: $AppDir"
+    if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
     Sync-Checkout $AppDir
 } else {
     $AppDir = [System.IO.Path]::GetFullPath($InstallDir)
     if (Test-Path $AppDir) {
         if (Test-Path (Join-Path $AppDir "pyproject.toml")) {
             Write-Step "Using existing checkout: $AppDir"
+            if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
             Sync-Checkout $AppDir
         } else {
             Fail "Install directory exists but is not a Machina checkout: $AppDir"
@@ -467,7 +475,9 @@ if ($cwdLooksLikeRepo) {
 }
 Set-Location $AppDir
 if (-not (Test-Path ".\pyproject.toml")) { Fail "Machina checkout is missing pyproject.toml" }
-$PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+if (-not $PreviousHead) {
+    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+}
 
 $venv = Join-Path $AppDir ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
@@ -511,18 +521,20 @@ function Install-ProjectDependencies($VenvPython, $PythonPackage) {
         $tail = @()
         if ($uvCommand.Count -gt 1) { $tail = $uvCommand[1..($uvCommand.Count - 1)] }
         & $head @tail @uvArgs 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            & $VenvPython -m pip install --quiet --require-hashes -r $requirements
-            $locked = ($LASTEXITCODE -eq 0)
+        if ($LASTEXITCODE -ne 0) {
             Remove-Item $requirements -Force -ErrorAction SilentlyContinue
-            if ($locked) {
-                & $VenvPython -m pip install --quiet --no-deps -e $PythonPackage
-                return ($LASTEXITCODE -eq 0)
-            }
+            throw "uv.lock is stale or could not be exported; run 'uv lock' in $AppDir before installing."
         }
+        & $VenvPython -m pip install --quiet --require-hashes -r $requirements
+        $locked = ($LASTEXITCODE -eq 0)
         Remove-Item $requirements -Force -ErrorAction SilentlyContinue
+        if (-not $locked) {
+            throw "Locked dependency verification failed; refusing to fall back to an unverified install."
+        }
+        & $VenvPython -m pip install --quiet --no-deps -e $PythonPackage
+        return ($LASTEXITCODE -eq 0)
     }
-    Write-Warn "uv.lock unavailable; falling back to a resolved pip install"
+    Write-Warn "uv or uv.lock unavailable; falling back to a resolved pip install"
     & $VenvPython -m pip install -e $PythonPackage
     return ($LASTEXITCODE -eq 0)
 }

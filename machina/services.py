@@ -214,15 +214,23 @@ def _checkpoint_for_session(session: Session) -> dict[str, Any] | None:
         if isinstance(raw_questions, list)
         else []
     )
-    objective = str(getattr(session, "goal", "") or "").strip() or "Continue the current task"
+    goal = str(getattr(session, "goal", "") or "").strip()
+    expected_artifact = str(state.get("expected_artifact") or "").strip()
+    read_only_scope = str(state.get("read_only_scope") or "").strip()
+    if not (goal or constraints or questions or expected_artifact or read_only_scope):
+        # Nothing security-relevant to anchor. Adding a generic checkpoint to
+        # every small compression can make the "compressed" context larger
+        # than the original.
+        return None
+    objective = goal or "Continue the current task"
     try:
         return build_checkpoint(
             objective=objective,
-            expected_artifact=str(
-                state.get("expected_artifact") or "A verified result for the current objective"
-            )[:500],
+            expected_artifact=(expected_artifact or "A verified result for the current objective")[
+                :500
+            ],
             constraints=constraints,
-            read_only_scope=str(state.get("read_only_scope") or "")[:500],
+            read_only_scope=read_only_scope[:500],
             findings=[],
             unresolved_questions=questions,
             next_action=objective[:1000],

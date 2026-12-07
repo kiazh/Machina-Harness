@@ -31,14 +31,14 @@ machina
 **npm**
 
 ```bash
-npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.0/machina-harness-2.5.0.tgz
+npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/machina-harness-2.5.1.tgz
 machina
 ```
 
 **Bun** (requires Node.js 22.19+)
 
 ```bash
-bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.0/machina-harness-2.5.0.tgz
+bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/machina-harness-2.5.1.tgz
 machina
 ```
 
