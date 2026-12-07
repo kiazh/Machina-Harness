@@ -69,7 +69,7 @@ _DEFAULT_SOURCE_PRECEDENCE = 3
 STOPWORDS = frozenset(
     "a an the to of for and or in on with using use me my please can could would should help i we "
     "you it this that is are be do does how want need write build create make implement review "
-    "code task when".split()
+    "code task when anything something everything nothing".split()
 )
 #: Meaning-sensitive punctuation is folded to stable tokens (C++, C#, F#, .NET)
 #: instead of being stripped; commands, paths, permissions, and IDs are never
