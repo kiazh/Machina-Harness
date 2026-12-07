@@ -59,6 +59,7 @@ CORE_OPERATION_METHODS: dict[str, str] = {
     "session.interrupt": "prompt.cancel",
     "session.list": "session.list",
     "session.prompt": "prompt.submit",
+    "session.compact": "context.compress",
     "skill.list": "skills.list",
     "tool.list": "tools.list",
 }
@@ -77,7 +78,6 @@ PLANNED_OPERATIONS = frozenset(
         "artifact.get",
         "artifact.list",
         "permission.evaluate",
-        "session.compact",
         "workspace.get",
     }
 )
