@@ -71,19 +71,47 @@ export async function pickRoutingMode(host: FeatureHost): Promise<void> {
 	}
 }
 
-export const routingCommand: Command = {
-	name: "routing",
-	description: "Choose Multi Auto or Single Model, or explain a prompt's route",
-	argumentHint: "[mode|<prompt>]",
-	getArgumentCompletions: options([["mode", "Choose Multi Auto or Single Model"]]),
+export const modeCommand: Command = {
+	name: "mode",
+	description: "Choose Single Model or Multi Auto",
+	argumentHint: "[single|multi|auto|status]",
+	getArgumentCompletions: options([
+		["single", "Use one session route for every role"],
+		["multi", "Choose planner, supervisor, and worker routes"],
+		["auto", "Alias for multi"],
+		["status", "Show the current routing mode"],
+	]),
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);
-		if (!sub || sub === "mode") {
-			if (rest) throw new Error("Usage: /routing mode");
+		if (rest) throw new Error("Usage: /mode [single|multi|auto|status]");
+		if (sub === "status") {
+			const current = await currentRoutingMode(host);
+			host.print(current ? `Mode: ${MODE_LABELS[current]}` : "Mode: unknown (provider inventory unavailable)", "plain");
+			return;
+		}
+		if (!sub) {
 			await pickRoutingMode(host);
 			return;
 		}
+		if (sub === "single") {
+			await applyRoutingMode(host, "single");
+			return;
+		}
+		if (sub === "multi" || sub === "auto") {
+			await applyRoutingMode(host, "multi_auto");
+			return;
+		}
+		throw new Error(`Unknown mode "${sub}". Use single|multi|auto|status.`);
+	},
+};
+
+export const routeCommand: Command = {
+	name: "route",
+	description: "Explain how one prompt would route",
+	argumentHint: "<prompt>",
+	async run(args, host) {
 		const prompt = args.trim();
+		if (!prompt) throw new Error("Usage: /route <prompt>");
 		const session = host.session();
 		const result = await host.request<{ explanation: string }>("model.route", {
 			prompt,

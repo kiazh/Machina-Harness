@@ -2,7 +2,7 @@
 // governing execution — the ACTIVE session's effective mode, never the
 // global default.
 //
-//  D1a: bare `/mode` must pass the active session ID on `mode.get`, so the
+//  D1a: bare `/permission` must pass the active session ID on `mode.get`, so the
 //       gateway resolves session authority instead of the global default.
 //  D1b: switching sessions must refresh the effective mode (footer) for the
 //       newly visible session.
@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { App } from "../src/app.ts";
-import { modeCommand } from "../src/features/mode.ts";
+import { permissionCommand } from "../src/features/mode.ts";
 import type { FeatureHost } from "../src/features/types.ts";
 import type { GatewayClient } from "../src/gateway.ts";
 import type { GatewayEvent, ResumeResult, SessionInfo } from "../src/protocol.ts";
@@ -136,11 +136,11 @@ class MiniHost {
 
 // ─── D1a ────────────────────────────────────────────────────────────────────
 
-test("R5-D1a bare /mode passes the active session ID on mode.get", async () => {
+test("R5-D1a bare /permission passes the active session ID on mode.get", async () => {
 	const host = new MiniHost();
-	await modeCommand.run("", host as unknown as FeatureHost);
+	await permissionCommand.run("", host as unknown as FeatureHost);
 	const call = host.calls.find((item) => item.method === "mode.get");
-	assert.ok(call, "bare /mode queries mode.get");
+	assert.ok(call, "bare /permission queries mode.get");
 	assert.equal(
 		(call.params.sessionId ?? call.params.session_id),
 		MAIN.id,

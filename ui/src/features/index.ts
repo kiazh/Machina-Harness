@@ -13,9 +13,9 @@ import { authCommand } from "./auth.ts";
 import { jobsCommand } from "./jobs.ts";
 import { planCommand } from "./plan.ts";
 import { keysCommand } from "./keys.ts";
-import { approvalsCommand, modeCommand } from "./mode.ts";
+import { approvalsCommand, grantsCommand, permissionCommand } from "./mode.ts";
 import { modelsCommand } from "./models.ts";
-import { routingCommand } from "./routing.ts";
+import { modeCommand, routeCommand } from "./routing.ts";
 import { hostCommand } from "./host.ts";
 import { mcpCommand } from "./mcp.ts";
 import { interopCommand } from "./interop.ts";
@@ -104,10 +104,12 @@ const COMMANDS: Command[] = [
 	jobsCommand,
 	planCommand,
 	keysCommand,
-	modeCommand,
+	permissionCommand,
 	approvalsCommand,
+	grantsCommand,
+	modeCommand,
+	routeCommand,
 	modelsCommand,
-	routingCommand,
 	themeCommand,
 	musicCommand,
 	outputCommand,

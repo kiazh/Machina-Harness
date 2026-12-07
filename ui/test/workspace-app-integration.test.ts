@@ -1688,7 +1688,7 @@ test("an unavailable workspace shows one notice and hides its categories", async
 		await app.start();
 		const notices = captureNotices(app);
 		const picks = scriptPicks(app, [undefined]);
-		await runCommand({ name: "config", args: "" }, app); // bare /config opens the menu
+		await runCommand({ name: "settings", args: "" }, app); // bare /settings opens the menu
 		const unavailable = notices.filter((notice) => notice.text === "Workspace is not available.");
 		assert.equal(unavailable.length, 1, "exactly one notice");
 		const items = picks.calls[0]?.items ?? [];

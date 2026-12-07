@@ -24,7 +24,7 @@ import type { ParsedCommand } from "./commands.ts";
  * sessionId/turnId, so the source turn keeps streaming in the background).
  */
 export const CONFLICTING_COMMANDS: ReadonlySet<string> = new Set([
-	"compress",
+	"compact",
 	"delete",
 	"rename",
 	"goal",
@@ -61,16 +61,22 @@ function mutatesInFlightSession(command: ParsedCommand): boolean {
 			const [sub] = splitSub(command.args);
 			return sub !== "catalog" && sub !== "list";
 		}
-		case "config":
+		case "settings":
 			return splitSub(command.args)[0] === "";
 		case "provider": {
 			const [sub] = splitSub(command.args);
 			return sub !== "" && sub !== "list";
 		}
-		case "mode":
+		case "permission":
 			return splitSub(command.args)[0] !== "";
-		case "approvals":
+		case "mode": {
+			const [sub] = splitSub(command.args);
+			return sub !== "" && sub !== "status";
+		}
+		case "grants":
 			return splitSub(command.args)[0] === "revoke";
+		case "approvals":
+			return false;
 		case "growth": {
 			const [sub] = splitSub(command.args);
 			return sub === "" || ["teach", "feedback", "forget", "rollback"].includes(sub);

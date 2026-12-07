@@ -527,7 +527,7 @@ test("every command has a description and unique name", () => {
 	const names = SLASH_COMMANDS.map((c) => c.name);
 	assert.equal(new Set(names).size, names.length);
 	for (const c of SLASH_COMMANDS) assert.ok(c.description, c.name);
-	for (const required of ["memory", "skills", "context", "compress", "export", "fork", "delete", "config", "status"]) {
+	for (const required of ["memory", "skills", "context", "compact", "export", "fork", "delete", "settings", "status", "permission", "mode", "approvals", "grants", "route"]) {
 		assert.ok(names.includes(required), required);
 	}
 });
@@ -689,27 +689,23 @@ test("/export writes Markdown to a default file name", async () => {
 	assert.match(host.last().text, /Exported to \/abs\/session-11111111\.md/);
 });
 
-test("/config sets a value and --save persists it", async () => {
+test("/settings sets a value and --save persists it", async () => {
 	const host = new FakeHost();
 	host.responses["config.get"] = { config: { turn_timeout: 60, model: "m", openrouter_api_key: true }, secrets: ["openrouter_api_key"] };
 	host.responses["config.set"] = (p: Record<string, unknown>) => ({ model: "m", provider: "openrouter", key: p.key, value: 7 });
-	await run("/config turn_timeout 7 --save", host);
+	await run("/settings turn_timeout 7 --save", host);
 	assert.deepEqual(host.calls.at(-1)!.params, { key: "turn_timeout", value: "7", persist: true });
 	assert.match(host.last().text, /turn_timeout = 7 \(saved\)/);
 
-	await run("/config", host);
+	await run("/settings", host);
 	assert.match(host.last().text, /openrouter_api_key:\*\* set \(in \.env\)/);
-	// `/config list` is the explicit text dump (bare /config opens the menu on
+	// `/settings list` is the explicit text dump (bare /settings opens the menu on
 	// hosts that implement uiSettings; this FakeHost does not, so it falls
 	// back to the same dump — both paths are covered here).
-	await run("/config list", host);
+	await run("/settings list", host);
 	assert.match(host.last().text, /openrouter_api_key:\*\* set \(in \.env\)/);
-	await run("/config bogus 1", host);
+	await run("/settings bogus 1", host);
 	assert.match(host.last().text, /Unknown setting/);
-});
-
-test("/model is an alias for /models", () => {
-	assert.deepEqual(parseCommand("/model deepseek-chat"), { name: "models", args: "deepseek-chat" });
 });
 
 test("/provider name no longer changes the model route", async () => {
@@ -746,10 +742,10 @@ test("argument completions offer subcommands", async () => {
 	const items = await memory.getArgumentCompletions!("pe");
 	assert.deepEqual(items?.map((i) => i.value), ["pending"]);
 	assert.equal(await memory.getArgumentCompletions!("search foo"), null);
-	const routing = SLASH_COMMANDS.find((c) => c.name === "routing")!;
+	const mode = SLASH_COMMANDS.find((c) => c.name === "mode")!;
 	assert.deepEqual(
-		(await routing.getArgumentCompletions!("m"))?.map((i) => i.value),
-		["mode"],
+		(await mode.getArgumentCompletions!("m"))?.map((i) => i.value),
+		["multi"],
 	);
 });
 
@@ -1221,7 +1217,7 @@ test("/models picker applies the provider carried by the chosen model row", asyn
 	assert.match(host.last().text, /\/keys/);
 });
 
-test("/routing mode exposes Multi Auto and applies it without changing the session model", async () => {
+test("/mode exposes Multi Auto and applies it without changing the session model", async () => {
 	const host = new FakeHost();
 	host.responses["providers.list"] = {
 		selected: "deepseek",
@@ -1241,7 +1237,7 @@ test("/routing mode exposes Multi Auto and applies it without changing the sessi
 	});
 	host.picks = ["multi_auto"];
 
-	await run("/routing mode", host);
+	await run("/mode", host);
 
 	assert.equal(host.pickTitles[0], "Routing mode: Single Model");
 	const rows = host.pickItems[0]!;
@@ -1262,7 +1258,7 @@ test("/routing mode exposes Multi Auto and applies it without changing the sessi
 	assert.match(host.last().text, /Routing: Multi Auto/);
 });
 
-test("/routing mode can switch to Single Model", async () => {
+test("/mode can switch to Single Model", async () => {
 	const host = new FakeHost();
 	host.responses["providers.list"] = {
 		selected: "deepseek",
@@ -1282,7 +1278,7 @@ test("/routing mode can switch to Single Model", async () => {
 	});
 	host.picks = ["single"];
 
-	await run("/routing mode", host);
+	await run("/mode", host);
 
 	assert.deepEqual(
 		host.calls
@@ -1327,7 +1323,7 @@ test("/models keeps one routing-mode shortcut instead of mode rows", async () =>
 	assert.equal(rows.at(-1)!.label, "Routing mode: Multi Auto / Single Model");
 });
 
-test("/models routing shortcut opens /routing mode", async () => {
+test("/models routing shortcut opens /mode", async () => {
 	const host = new FakeHost();
 	host.responses["providers.list"] = {
 		selected: "deepseek",
@@ -1381,7 +1377,7 @@ test("bare /routing opens the routing-mode picker", async () => {
 		},
 	};
 	host.picks = [undefined];
-	await run("/routing", host);
+	await run("/mode", host);
 	assert.equal(host.pickTitles[0], "Routing mode: Multi Auto");
 	assert.deepEqual(host.pickItems[0]!.map((row) => row.value), ["multi_auto", "single"]);
 });
@@ -1389,7 +1385,7 @@ test("bare /routing opens the routing-mode picker", async () => {
 test("/routing <prompt> still explains a route without switching modes", async () => {
 	const host = new FakeHost();
 	host.responses["model.route"] = { explanation: "planner=deepseek-v4-flash" };
-	await run("/routing Fix the parser", host);
+	await run("/route Fix the parser", host);
 	assert.deepEqual(host.calls, [
 		{ method: "model.route", params: { prompt: "Fix the parser", sessionId: SESSION.id } },
 	]);
@@ -1939,11 +1935,10 @@ test("/provider remove works when providers.list is unavailable", async () => {
 	assert.ok(host.printed.some((p) => /Provider "acme" removed; switched to openrouter\./.test(p.text)));
 });
 
-test("/providers is an alias for /provider", async () => {
-	assert.deepEqual(parseCommand("/providers list"), { name: "provider", args: "list" });
+test("/provider list reads providers", async () => {
 	const host = new FakeHost();
 	host.responses["providers.list"] = { selected: "openrouter", providers: [{ name: "openrouter", kind: "builtin", selected: true }] };
-	await run("/providers list", host);
+	await run("/provider list", host);
 	assert.deepEqual(host.calls, [{ method: "providers.list", params: {} }]);
 	assert.match(host.last().text, /Current model route: openrouter/);
 });
@@ -1958,8 +1953,12 @@ test("/effort routes through per-model validation with session identity", async 
 	assert.match(host.last().text, /supported for gpt-6-luna: low\/medium\/high\/xhigh\/max/);
 });
 
-test("/compact is an alias for /compress", () => {
-	assert.deepEqual(parseCommand("/compact"), { name: "compress", args: "" });
+test("legacy command names are not aliases", () => {
+	assert.deepEqual(parseCommand("/compact"), { name: "compact", args: "" });
+	const names = new Set(SLASH_COMMANDS.map((command) => command.name));
+	for (const legacy of ["compress", "config", "routing", "quickopen", "output", "profiles", "model"]) {
+		assert.ok(!names.has(legacy), legacy);
+	}
 });
 
 test("/help prints every command with its description", async () => {
@@ -2199,14 +2198,14 @@ test("/profile set writes to the current profile", async () => {
 	});
 });
 
-test("/profiles marks the current profile", async () => {
+test("/profile list marks the current profile", async () => {
 	const host = new FakeHost();
 	host.currentProfile = "work";
 	host.responses["profile.list"] = {
 		profiles: [PROFILE, { ...PROFILE, userId: "work", interactionCount: 9 }],
 	};
-	await run("/profiles", host);
-	assert.match(host.last().text, /work \(current\)/);
+	await run("/profile list", host);
+	assert.match(host.last().text, /work\s+.*yes/);
 });
 
 test("new chats carry the profile agent scope only off-default", async () => {
