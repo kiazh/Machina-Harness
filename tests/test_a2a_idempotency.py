@@ -73,18 +73,22 @@ async def test_failed_prompt_releases_the_message_claim(monkeypatch):
         return None
 
     async def claim(_message_id, _session_id):
-        return True
+        return "claim-token"
 
     async def marker(_session_id, _state, _message_id=""):
         return None
 
-    async def release(message_id, sid):
-        released.append((message_id, sid))
+    async def release(message_id, sid, token):
+        released.append((message_id, sid, token))
+
+    async def inactive(_sid):
+        return False
 
     monkeypatch.setattr(a2a, "_message_session", no_existing)
     monkeypatch.setattr(a2a, "_claim_message", claim)
     monkeypatch.setattr(a2a, "_update_marker", marker)
     monkeypatch.setattr(a2a, "_release_message", release)
+    monkeypatch.setattr(a2a, "turn_active", inactive)
 
     with pytest.raises(RuntimeError, match="prompt failed"):
         await a2a._send(
@@ -97,7 +101,7 @@ async def test_failed_prompt_releases_the_message_claim(monkeypatch):
             },
         )
 
-    assert released == [("message-fail", session_id)]
+    assert released == [("message-fail", session_id, "claim-token")]
 
 
 @pytest.mark.asyncio
@@ -110,6 +114,9 @@ async def test_message_claim_is_unique(disposable_postgres, monkeypatch):
         "INSERT INTO sessions (agent_id) VALUES ('harness') RETURNING id"
     )
 
-    assert await a2a._claim_message("m-1", first) is True
-    assert await a2a._claim_message("m-1", second) is False
+    token = await a2a._claim_message("m-1", first)
+    assert token is not None
+    assert await a2a._claim_message("m-1", second) is None
     assert await a2a._message_session("m-1") == first
+    await a2a._release_message("m-1", first, token)
+    assert await a2a._message_session("m-1") is None

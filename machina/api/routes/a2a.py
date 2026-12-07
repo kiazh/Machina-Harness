@@ -233,39 +233,43 @@ async def _message_session(message_id: str) -> uuid.UUID | None:
     return uuid.UUID(str(value)) if value else None
 
 
-async def _claim_message(message_id: str, session_id: uuid.UUID) -> bool:
-    """Bind a message id to one session; False when another request won."""
+async def _claim_message(message_id: str, session_id: uuid.UUID) -> str | None:
+    """Bind a message id to one session; return this claim's token."""
     from machina.db.connection import db
 
     if not getattr(db, "connected", False):
         # Without durable storage, deduplication cannot be proven; prefer
         # availability over pretending it worked.
-        return True
+        return "memory"
     try:
-        row = await db.fetchval(
+        token = await db.fetchval(
             """INSERT INTO a2a_messages (message_id, session_id)
                VALUES ($1, $2)
                ON CONFLICT (message_id) DO NOTHING
-               RETURNING session_id""",
+               RETURNING claim_token""",
             message_id,
             session_id,
         )
     except Exception:
-        return True
-    return row is not None
+        return "unavailable"
+    return str(token) if token is not None else None
 
 
-async def _release_message(message_id: str, session_id: uuid.UUID) -> None:
+async def _release_message(message_id: str, session_id: uuid.UUID, claim_token: str | None) -> None:
     """Drop a claim whose turn never started, so a retry can proceed."""
     from machina.db.connection import db
 
+    if claim_token in (None, "memory", "unavailable"):
+        return
     if not getattr(db, "connected", False):
         return
     try:
         await db.execute(
-            "DELETE FROM a2a_messages WHERE message_id = $1 AND session_id = $2",
+            "DELETE FROM a2a_messages WHERE message_id = $1 AND session_id = $2 "
+            "AND claim_token = $3",
             message_id,
             session_id,
+            uuid.UUID(claim_token),
         )
     except Exception:
         pass
@@ -308,11 +312,18 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
         )
         session_id = uuid.UUID(str(created["session"]["id"]))
         created_new = True
-    if explicit_message_id and not await _claim_message(explicit_message_id, session_id):
-        # Another request with the same message id won the race while this
-        # one was creating a session. Do not start a second turn.
-        existing = await _message_session(explicit_message_id)
-        if existing is not None:
+    claim_token: str | None = None
+    if explicit_message_id:
+        claim_token = await _claim_message(explicit_message_id, session_id)
+        if claim_token is None:
+            # Another request with the same message id won the race while
+            # this one was creating a session. Do not start a second turn.
+            existing = await _message_session(explicit_message_id)
+            if existing is None:
+                raise RpcError(
+                    -32002,
+                    "message id is already in use; retry the request",
+                )
             if created_new:
                 try:
                     await session_manager.delete(session_id)
@@ -325,11 +336,12 @@ async def _send(request: Request, params: dict[str, Any]) -> dict[str, Any]:
             "prompt.submit",
             {"sessionId": str(session_id), "text": text, "protocolVersion": 2},
         )
-    except BaseException:
-        # The turn never started; a retry with the same message id must be
-        # allowed to try again instead of returning an idle session forever.
-        if explicit_message_id:
-            await _release_message(explicit_message_id, session_id)
+    except Exception:
+        # A durable turn claim means submission may have been accepted even
+        # though the caller saw an error; keep the message claim so a retry
+        # cannot duplicate the turn. An unowned session is safe to retry.
+        if explicit_message_id and claim_token and not await turn_active(session_id):
+            await _release_message(explicit_message_id, session_id, claim_token)
         raise
     blocking = bool((params.get("configuration") or {}).get("blocking", False))
     if blocking:

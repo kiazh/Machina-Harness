@@ -42,8 +42,11 @@ CREATE TABLE IF NOT EXISTS turn_event_cursors (
 CREATE TABLE IF NOT EXISTS a2a_messages (
     message_id TEXT PRIMARY KEY,
     session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    claim_token UUID NOT NULL DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_a2a_messages_session ON a2a_messages(session_id);
+ALTER TABLE a2a_messages ADD COLUMN IF NOT EXISTS claim_token UUID NOT NULL
+    DEFAULT gen_random_uuid();
 CREATE INDEX IF NOT EXISTS idx_turn_events_turn
     ON turn_events(session_id, turn_id);
