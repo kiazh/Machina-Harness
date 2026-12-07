@@ -149,8 +149,10 @@ function Set-EnvValue($Path, $Key, $Value) {
     # written secret file, and replace atomically.
     $temp = Join-Path $dir (".machina-env-" + [guid]::NewGuid().ToString("N"))
     try {
-        $updated | Set-Content -LiteralPath $temp -Encoding utf8
+        # Create and lock the temp before it ever receives a secret byte.
+        New-Item -ItemType File -Force -Path $temp | Out-Null
         Protect-EnvFile $temp
+        $updated | Set-Content -LiteralPath $temp -Encoding utf8
         Move-Item -LiteralPath $temp -Destination $Path -Force
     } finally {
         if (Test-Path -LiteralPath $temp) {

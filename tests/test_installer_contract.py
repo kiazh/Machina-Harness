@@ -32,6 +32,7 @@ def test_windows_env_is_secured_before_secret_writes() -> None:
     secure = set_env.index("Protect-EnvFile $Path")
     first_write = set_env.index("Set-Content")
     assert secure < first_write
+    assert set_env.index("Protect-EnvFile $temp") < first_write
     assert "Move-Item" in set_env
 
 
