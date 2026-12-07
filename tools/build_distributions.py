@@ -12,11 +12,12 @@ The setup-source archive intentionally excludes ``distribution/`` (including
 from __future__ import annotations
 
 import argparse
-import gzip
+import binascii
 import hashlib
 import io
 import json
 import os
+import struct
 import subprocess
 import tarfile
 import tomllib
@@ -122,13 +123,37 @@ def _add_tree(
             _add_file(tar, source, f"{prefix}/{relative_name}")
 
 
+def _store_gzip(data: bytes) -> bytes:
+    """Emit a gzip stream using stored deflate blocks (no zlib output).
+
+    Stored blocks are part of the deflate wire format, so this is independent
+    of the local zlib implementation and produces identical bytes on macOS,
+    Linux, and Windows.
+    """
+    output = bytearray(b"\x1f\x8b\x08\x00" + b"\x00\x00\x00\x00" + b"\x00\xff")
+    total = len(data)
+    if total == 0:
+        output += b"\x01\x00\x00\xff\xff"
+    else:
+        offset = 0
+        while offset < total:
+            chunk = data[offset : offset + 65535]
+            offset += len(chunk)
+            final = offset >= total
+            output.append(0x01 if final else 0x00)
+            length = len(chunk)
+            output += struct.pack("<HH", length, length ^ 0xFFFF)
+            output += chunk
+    output += struct.pack("<I", binascii.crc32(data) & 0xFFFFFFFF)
+    output += struct.pack("<I", total & 0xFFFFFFFF)
+    return bytes(output)
+
+
 def _gzip_tar(build) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
         build(tar)
-    # Level 0 emits stored deflate blocks: every zlib build produces the same
-    # bytes, unlike level 9 whose output can differ between macOS and Linux.
-    return gzip.compress(buffer.getvalue(), compresslevel=0, mtime=0)
+    return _store_gzip(buffer.getvalue())
 
 
 def build_setup_source(root: Path) -> tuple[bytes, str]:
