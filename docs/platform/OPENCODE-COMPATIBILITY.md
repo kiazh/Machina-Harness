@@ -29,8 +29,10 @@ OpenCode clients can connect today.
 
 ## Deliberate differences
 
-- **Local profile without PostgreSQL.** OpenCode's zero-ops path is a product
-  requirement, not a compromise of the server profile.
+- **Local PostgreSQL is managed, not absent.** OpenCode ships with no database;
+  Machina keeps vector search, fenced claims, and audit by provisioning a
+  loopback PostgreSQL for the local profile. The remaining packaging gap is a
+  host without Docker or PostgreSQL, not a second data model.
 - **Plugins out of process by default.** OpenCode's in-process TypeScript
   plugins are ergonomic; Machina grants capabilities instead of host authority.
 - **Fail-closed defaults.** Matching OpenCode's allow-by-default posture would

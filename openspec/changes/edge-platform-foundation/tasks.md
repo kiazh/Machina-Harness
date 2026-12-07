@@ -4,6 +4,7 @@
 - [x] Define the versioned canonical contract with resource, operation, event, and error shapes.
 - [x] Derive the canonical event vocabulary from the live protocol schema instead of maintaining a second event model.
 - [x] Define local/server profiles and fail closed on unavailable guarantees.
+- [x] Keep PostgreSQL as the single store; derive the active profile from database topology and report it from `platform.contract`.
 - [x] Implement ordered policy-rule evaluation without bypassing digest approvals.
 - [x] Wire ordered policy rules into the broker guard (deny/ask win, allow upgrades pending only) with a live `/permission rules` and `policy.list` surface.
 - [x] Implement capability-scoped plugin manifest validation.

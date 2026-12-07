@@ -24,8 +24,10 @@ from machina.platform.profiles import (
     Capability,
     CapabilityError,
     Profile,
+    active_profile,
     capability_matrix,
     profile,
+    profile_for_database,
 )
 from machina.platform.rules import Effect, PolicyDecision, PolicyRule, PolicySet, RuleError
 
@@ -53,9 +55,11 @@ __all__ = [
     "PolicySet",
     "Profile",
     "RuleError",
+    "active_profile",
     "capability_matrix",
     "discover_plugins",
     "is_core_operation",
     "plugins_dir",
     "profile",
+    "profile_for_database",
 ]

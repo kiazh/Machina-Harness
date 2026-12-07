@@ -1,14 +1,19 @@
 """Deployment profiles and their explicit capability matrix.
 
 The same product serves a zero-ops local install and a durable server
-deployment. A profile changes available guarantees, never the API shape.
-Absent capabilities must fail explicitly instead of degrading silently.
+deployment. Both use PostgreSQL; the local profile manages a loopback instance
+automatically, while the server profile points at an external database and adds
+multi-worker execution and OIDC. A profile changes topology and guarantees,
+never the API shape. Absent capabilities fail explicitly instead of degrading
+silently.
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from enum import StrEnum
+from urllib.parse import urlsplit
 
 
 class Capability(StrEnum):
@@ -29,6 +34,11 @@ class Capability(StrEnum):
 
 LOCAL = "local"
 SERVER = "server"
+
+#: Database hosts that identify a single-machine install. An empty/unparseable
+#: DSN reports local: the gateway must never advertise multi-worker guarantees
+#: it cannot prove.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 @dataclass(frozen=True)
@@ -69,14 +79,18 @@ PROFILES: dict[str, Profile] = {
                 Capability.MEMORY,
                 Capability.USAGE,
                 Capability.AUDIT,
+                # The local profile uses the same PostgreSQL store, so vector
+                # retrieval and fenced crash recovery are real guarantees.
+                Capability.VECTOR_SEARCH,
+                Capability.FENCED_CLAIMS,
             }
         ),
-        description="Single-process, zero external services, one writer.",
+        description="Single process with an automatically managed local PostgreSQL.",
     ),
     SERVER: Profile(
         name=SERVER,
         capabilities=frozenset(Capability),
-        description="PostgreSQL-backed, fenced multi-worker execution.",
+        description="External PostgreSQL with fenced multi-worker execution and OIDC.",
     ),
 }
 
@@ -91,6 +105,36 @@ def profile(name: str) -> Profile:
         return PROFILES[key]
     except KeyError:
         raise CapabilityError(f"unknown profile: {name!r}") from None
+
+
+def profile_for_database(dsn: str) -> Profile:
+    """Derive the profile from the database host.
+
+    A loopback database is a single-process local install; any network
+    database is the server profile. Both profiles use the canonical
+    PostgreSQL schema, so this is a topology decision, not a storage fork.
+    """
+    try:
+        host = (urlsplit(str(dsn or "")).hostname or "").strip().lower()
+    except ValueError:
+        host = ""
+    if host and host not in LOOPBACK_HOSTS:
+        return PROFILES[SERVER]
+    return PROFILES[LOCAL]
+
+
+def active_profile() -> Profile:
+    """Resolve the running profile: explicit override, else database topology."""
+    override = os.environ.get("MACHINA_PROFILE", "").strip().lower()
+    if override:
+        return profile(override)
+    try:
+        from machina.core.config import config
+
+        dsn = str(config.get("database_url") or "")
+    except Exception:
+        dsn = ""
+    return profile_for_database(dsn)
 
 
 def capability_matrix() -> dict[str, dict[str, object]]:

@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-07
+- Revised: 2026-12-07 — PostgreSQL is the single store; the local profile manages
+  a loopback instance instead of introducing embedded storage.
 - Change: `openspec/changes/edge-platform-foundation/`
 
 ## Context
@@ -13,8 +15,10 @@ service, one generated HTTP API, one client model, and a typed plugin surface.
 
 The product must serve two deployments without becoming two products:
 
-- a zero-ops local install for one person,
-- a PostgreSQL-backed server with fenced claims and multi-worker execution.
+- a zero-ops local install for one person, backed by an automatically managed
+  local PostgreSQL,
+- a server with an external PostgreSQL, fenced claims, and multi-worker
+  execution.
 
 ## Decision
 
@@ -22,10 +26,11 @@ Adopt one canonical platform contract and treat every transport as an adapter.
 
 1. **One service.** Sessions, turns, events, tools, policy, memory, plugins,
    providers, and workspaces belong to one domain service.
-2. **Two profiles.** The `local` profile is single-process with embedded state;
-   the `server` profile adds PostgreSQL, fenced claims, multi-worker execution,
-   vector search, OIDC, and audit. A profile changes guarantees, never the API
-   shape.
+2. **Two profiles, one store.** Both profiles use the canonical PostgreSQL
+   schema. The `local` profile is single-process and manages a loopback
+   PostgreSQL automatically; the `server` profile points at an external
+   database and adds multi-worker execution and OIDC. A profile changes
+   topology and guarantees, never the API shape or the data model.
 3. **One contract.** Canonical resources, operations, and error bodies live in
    `machina/platform/contract.py`; the canonical event vocabulary is the live
    protocol schema in `machina/protocol/events.json`. HTTP/SSE is the primary
@@ -47,8 +52,11 @@ Adopt one canonical platform contract and treat every transport as an adapter.
 
 - Existing RPC/REST surfaces become adapters over the canonical service; new
   features must be added to the contract first.
-- The local profile can ship without PostgreSQL but must explicitly refuse
-  capabilities it cannot provide.
+- Both profiles keep vector retrieval, fenced claims, provenance, and audit;
+  only multi-worker execution and OIDC are server-only.
+- The local install stays one-click by provisioning its PostgreSQL through the
+  installer-managed container path. Hosts without a container runtime need
+  native PostgreSQL before the profile can report ready.
 - Plugin authors get a stable, versioned surface; the core keeps its execution
   guarantees.
 - The command surface aligns with the same nouns: `/mode` selects routing,
@@ -61,8 +69,10 @@ Adopt one canonical platform contract and treat every transport as an adapter.
 
 - **Keep every transport as a separate domain implementation.** Guarantees and
   security fixes will drift; this is already visible in RPC/REST overlap.
-- **Require PostgreSQL everywhere.** It preserves durability but loses the
-  zero-ops adoption path.
+- **Adopt a second SQLite/embedded data model.** It forks SQL, locking,
+  vector search, and claim semantics, and every durability fix would need two
+  implementations. PostgreSQL stays; the local profile provisions it for the
+  user instead.
 - **Embed OpenCode as a plugin or merge its UI directly.** The state and
   permission models do not match; adapters would outnumber the shared code.
 - **Let policy rules authorize execution.** A matching `allow` is intent, not

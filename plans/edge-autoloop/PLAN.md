@@ -52,8 +52,8 @@ The product must be obviously better to use, not just architecturally purer.
 | Agents | Primary/subagent/all, durable child ownership | Child survives restart or leaves a reconciled terminal |
 | Providers/models | Catalog with capabilities/variants/cost, routing/accounting | New provider added without core edits |
 | Workspace | Filesystem, PTY, VCS, worktrees, snapshots as first-class APIs | One API conformance test per resource |
-| Local mode | `machina` with no PostgreSQL, one process | Install-to-first-answer under 60s; contract suite passes |
-| Server mode | PostgreSQL, fenced claims, OIDC, audit | Crash/restart/takeover tests pass |
+| Local mode | `machina` with an automatically managed loopback PostgreSQL, one process | Install-to-first-answer under 60s; same contract suite passes |
+| Server mode | External PostgreSQL, fenced claims, OIDC, audit | Crash/restart/takeover tests pass |
 | Token efficiency | Fewer or equal tokens for equal success | Fixed task suite + per-task budget |
 | Memory/RAG | Better recall/precision at bounded tokens | LoCoMo fixed split and retrieval latency budget |
 | Security | Zero P1 findings, fail-closed defaults | External adversarial suite + audit |
@@ -149,12 +149,12 @@ Start again at step 1. Never batch unrelated slices to “save time.”
 **Gate:** install, run, deny, uninstall; no core process authority leak.
 
 ### Phase D — Local profile
-1. Storage interface extraction at the existing DB seams.
-2. Embedded adapter with sessions, events, approvals, memory, artifacts.
-3. Same contract suite in local and server profiles.
-4. `machina` runs with no PostgreSQL; `machina serve` keeps server profile.
+1. Keep the canonical PostgreSQL store; no second SQL model.
+2. Derive `local` from loopback topology and `server` from an external host, with `MACHINA_PROFILE` as an explicit override.
+3. Reuse the installer-managed loopback PostgreSQL for one-click local setup.
+4. Same contract suite in local and server profiles; only multi-worker and OIDC are server-only.
 
-**Gate:** full contract suite passes both; no second memory implementation.
+**Gate:** full contract suite passes both; no second memory implementation; no capability lie.
 
 ### Phase E — Product parity and edge
 1. Desktop/web clients on the generated contract.
@@ -181,7 +181,7 @@ Add to `kiazh/Machina-DevTools`:
 | `tests/test_edge_policy_pipeline.py` | rule intent → digest approval → claim; no bypass |
 | `tests/test_edge_event_contract.py` | real turn → canonical events, no duplicate log |
 | `tests/test_edge_plugin_host.py` | sample plugin, capability denial, uninstall |
-| `tests/test_edge_local_profile.py` | local profile end-to-end without PostgreSQL |
+| `tests/test_edge_local_profile.py` | local profile end-to-end on the managed PostgreSQL store |
 | `tests/test_edge_token_memory_budget.py` | prompt/compaction/memory boundaries and budgets |
 
 Each test must run against this checkout through `MACHINA_REPO` and fail closed
