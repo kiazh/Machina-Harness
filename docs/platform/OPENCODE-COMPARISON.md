@@ -30,7 +30,7 @@ run out of process behind the approval broker.
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact` now canonical; artifact/workspace ops still planned | OpenCode |
 | Local / zero-ops | No database; single binary | `local` profile with automatically managed PostgreSQL; still needs Docker or PostgreSQL on the host | OpenCode |
 | Token efficiency | Mature | No prompt/compaction/memory regression; plugin tools add two catalog names; no head-to-head benchmark | Unproven |
-| Security | Fail-open-ish defaults | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed plugins | Machina |
+| Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | Installer auto-provisions Docker/Homebrew PostgreSQL and verifies setup; container fallback remains | OpenCode |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
 
