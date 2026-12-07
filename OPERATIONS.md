@@ -17,6 +17,11 @@ Backend credentials cache for 60 seconds; operator rotation invalidates that
 cache, and new provider instances resolve current values. Existing requests may
 finish with the credential they originally acquired.
 
+The installer pins the checkout to a release tag and writes
+`MACHINA_UPDATE_PIN` to the installed commit; auto-update refuses any other
+`origin/main`. To move to a new release, reinstall from its tag or update the
+pin explicitly after verifying the signed release.
+
 Do not put credentials in YAML, command arguments, image layers, prompts, tool
 arguments, or monitoring labels. Use process environment, ACL-protected mounted
 files, Vault, or AWS Secrets Manager. `MACHINA_ENV_FILE` selects the operator-managed

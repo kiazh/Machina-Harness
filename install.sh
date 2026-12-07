@@ -33,6 +33,7 @@
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/kiazh/Machina-Harness.git}"
+REPO_REF="${MACHINA_INSTALL_REF:-v2.5.0}"
 INSTALL_DIR="${MACHINA_INSTALL_DIR:-}"
 DO_DEV=0
 DO_UI=1
@@ -154,7 +155,7 @@ clone_repo() {
   log_file="$(mktemp "${TMPDIR:-/tmp}/machina-clone.XXXXXX")" || return 1
   while [ "$attempt" -le 3 ]; do
     if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
-      git clone --depth 1 "$REPO_URL" "$dest" >"$log_file" 2>&1 &
+      git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$dest" >"$log_file" 2>&1 &
       local pid=$! tick=0
       while kill -0 "$pid" 2>/dev/null; do
         case $((tick % 4)) in
@@ -169,7 +170,7 @@ clone_repo() {
       if wait "$pid"; then status=0; else status=$?; fi
       printf '\r\033[2K'
     else
-      git clone --depth 1 "$REPO_URL" "$dest" >"$log_file" 2>&1
+      git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$dest" >"$log_file" 2>&1
       status=$?
     fi
     if [ "$status" = "0" ]; then
@@ -454,7 +455,34 @@ PYTHON_EXTRAS="browser"
 if [ "$DO_DEV" = "1" ]; then PYTHON_EXTRAS="dev,browser"; fi
 PYTHON_PACKAGE="."
 if [ -n "$PYTHON_EXTRAS" ]; then PYTHON_PACKAGE=".[$PYTHON_EXTRAS]"; fi
-run_animated "Installing Machina" "$VENV_PY" -m pip install -e "$PYTHON_PACKAGE"
+# Prefer the authoritative lock when the checkout has one. Editable source
+# installs still see local edits, but dependencies come from the tested
+# resolution instead of re-resolving `>=` ranges from PyPI.
+INSTALL_LOCKED=0
+if [ -f "$APP_DIR/uv.lock" ]; then
+  if command -v uv >/dev/null 2>&1; then
+    UV_CMD=(uv)
+  else
+    "$VENV_PY" -m pip install --quiet "uv==0.11.7" >/dev/null 2>&1 || true
+    UV_CMD=("$VENV_PY" -m uv)
+  fi
+  REQ_FILE="$(mktemp "${TMPDIR:-/tmp}/machina-requirements.XXXXXX")" || REQ_FILE=""
+  if [ -n "$REQ_FILE" ]; then
+    UV_ARGS=(export --frozen --no-hashes --no-emit-project --extra browser)
+    if [ "$DO_DEV" = "1" ]; then UV_ARGS+=(--extra dev); fi
+    if "${UV_CMD[@]}" "${UV_ARGS[@]}" -o "$REQ_FILE" >/dev/null 2>&1; then
+      if run_animated "Installing Machina dependencies" "$VENV_PY" -m pip install --quiet -r "$REQ_FILE"; then
+        INSTALL_LOCKED=1
+      fi
+    fi
+    rm -f "$REQ_FILE"
+  fi
+fi
+if [ "$INSTALL_LOCKED" = "1" ]; then
+  run_animated "Installing Machina" "$VENV_PY" -m pip install --quiet --no-deps -e "$PYTHON_PACKAGE"
+else
+  run_animated "Installing Machina" "$VENV_PY" -m pip install -e "$PYTHON_PACKAGE"
+fi
 # Deliberate F-15 exception: an editable checkout install follows the local
 # pyproject so source edits take effect. CI and container builds use the
 # authoritative `uv.lock` (uv export --frozen) instead; do not copy this
@@ -490,6 +518,17 @@ if [ ! -f "$ENV_FILE" ]; then
 else
   log "$ENV_FILE already exists, keeping it (filling gaps only)"
   chmod 600 "$ENV_FILE" 2>/dev/null || warn "could not restrict $ENV_FILE to mode 600; verify its permissions"
+fi
+
+# Pin the installed release commit so auto-update compares against a known
+# revision instead of silently following origin/main.
+INSTALL_COMMIT="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+if [ -n "$INSTALL_COMMIT" ] && [ -z "$(env_get MACHINA_UPDATE_PIN "$ENV_FILE" 2>/dev/null || true)" ]; then
+  if env_set MACHINA_UPDATE_PIN "$INSTALL_COMMIT" "$ENV_FILE" 2>/dev/null; then
+    log "Pinned auto-update to installed commit ${INSTALL_COMMIT:0:12}"
+  else
+    warn "Could not write MACHINA_UPDATE_PIN; auto-update will stay disabled until a pin is set."
+  fi
 fi
 
 # Ensure DATABASE_URL exists.

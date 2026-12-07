@@ -17,6 +17,7 @@
 
 $ErrorActionPreference = "Stop"
 $RepoUrl = if ($env:REPO_URL) { $env:REPO_URL } else { "https://github.com/kiazh/Machina-Harness.git" }
+$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "v2.5.0" }
 $InstallDir = if ($env:MACHINA_INSTALL_DIR) { $env:MACHINA_INSTALL_DIR } else { Join-Path (Get-Location) "machina" }
 $NoUI = ($env:MACHINA_NO_UI -eq "1")
 $Dev = ($env:MACHINA_DEV -eq "1")
@@ -40,9 +41,9 @@ function Invoke-GitClone($Url, $Destination) {
         if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination -ErrorAction SilentlyContinue }
         Write-Step "Downloading Machina (attempt $attempt/3)"
         $job = Start-Job -ScriptBlock {
-            param($u, $d)
-            & git clone --depth 1 --progress $u $d 2>&1
-        } -ArgumentList $Url, $Destination
+            param($u, $d, $r)
+            & git clone --depth 1 --branch $r --progress $u $d 2>&1
+        } -ArgumentList $Url, $Destination, $RepoRef
         $tick = 0
         while ($job.State -eq "Running") {
             $frames = @("◜", "◝", "◞", "◟")
@@ -87,11 +88,8 @@ function Find-Python {
 
 function Find-Node {
     $candidates = @(
-        (Join-Path $env:ProgramFiles "nodejs
-ode.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs
-odejs
-ode.exe")
+        (Join-Path $env:ProgramFiles "nodejs\node.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\nodejs\node.exe")
     )
     $candidates += @("node")
     foreach ($candidate in $candidates) {
@@ -477,6 +475,11 @@ if (-not $oauth -or $oauth -eq "replace-with-a-base64-32-byte-key") {
     Write-Step "Generated MACHINA_OAUTH_MASTER_KEY"
 }
 if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABASE_URL" $DefaultDb }
+$installCommit = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+if ($installCommit -and -not (Get-EnvValue $envFile "MACHINA_UPDATE_PIN")) {
+    Set-EnvValue $envFile "MACHINA_UPDATE_PIN" $installCommit
+    Write-Step "Pinned auto-update to installed commit $($installCommit.Substring(0, [Math]::Min(12, $installCommit.Length)))"
+}
 Protect-EnvFile $envFile
 $env:MACHINA_ENV_FILE = $envFile
 

@@ -9,13 +9,13 @@ Choose one installation method.
 **curl (macOS / Linux)**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/v2.5.0/install.sh | bash
 ```
 
 **Windows PowerShell (native)**
 
 ```powershell
-irm https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/kiazh/Machina-Harness/v2.5.0/install.ps1 | iex
 ```
 
 **Homebrew**
