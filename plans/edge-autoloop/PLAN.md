@@ -189,8 +189,8 @@ if the feature is absent.
 
 ## Current state
 
-- `main`: `16ad3379` (event schema + PostgreSQL local profile merged);
-  canonical operations and plugin slices are open PRs.
+- `main`: `13e429e1` (policy, local profile, event schema, canonical
+  operations, and plugin host merged).
 - Wired: policy rules in the broker, local profile on the PostgreSQL store,
   one live event schema, canonical operation-to-method dispatch, `session.get`,
   `tool.list`, `session.compact`, out-of-process plugin host, `/plugins`.

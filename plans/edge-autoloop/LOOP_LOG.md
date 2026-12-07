@@ -142,7 +142,7 @@ tokens unless used.
 
 Old path deleted: none; this replaces the "manifest only" dead end.
 
-CI: <pending>. Merged: `<pending>`.
+CI: local full suite green (1660 passed, 116 skipped; UI 1455/0 fail); GitHub Actions new-run queue returned startup_failure, while the previous main CI run was green. Merged: `13e429e1`.
 
 Next: HTTP SDK generation, plugin SDK/hooks, native provider checkpoints,
 artifact/workspace operations, token benchmark.
