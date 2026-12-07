@@ -107,13 +107,18 @@ def _is_shallow_repository(root: Path) -> bool:
 
 
 def _fetch_origin(root: Path) -> subprocess.CompletedProcess[str] | None:
+    # Always write the remote-tracking ref explicitly. The installer clones a
+    # single tag with `--depth 1 --branch <tag>`, whose refspec does not create
+    # origin/main; a plain `git fetch origin main` in that clone can leave the
+    # comparison ref unresolvable.
+    refspec = "+refs/heads/main:refs/remotes/origin/main"
     if _is_shallow_repository(root):
         return _run(
-            ["git", "fetch", "--unshallow", "--quiet", "origin", "main"],
+            ["git", "fetch", "--unshallow", "--quiet", "origin", refspec],
             cwd=root,
             timeout=90,
         )
-    return _run(["git", "fetch", "--quiet", "origin", "main"], cwd=root, timeout=15)
+    return _run(["git", "fetch", "--quiet", "origin", refspec], cwd=root, timeout=15)
 
 
 def _git_dir(root: Path) -> Path | None:

@@ -214,6 +214,60 @@ clone_into_app_dir() {
   rm -rf "$tmp"
 }
 
+
+# sync_checkout_to_ref <app_dir> — move a detached installer checkout (or an
+# explicitly requested ref) to REPO_REF without discarding local work. A
+# tag-pinned shallow clone has no origin/main and `git pull` is a no-op, so a
+# reinstall must fetch and check out the requested tag explicitly.
+sync_checkout_to_ref() {
+  local app="$1" ref="${REPO_REF:-}" head target target_sha
+  [ -n "$ref" ] || return 0
+  git -C "$app" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  if [ -n "$(git -C "$app" status --porcelain 2>/dev/null)" ]; then
+    warn "Checkout has local changes; not switching to $ref."
+    return 1
+  fi
+  head="$(git -C "$app" rev-parse HEAD 2>/dev/null || true)"
+  if git -C "$app" rev-parse --verify --quiet "refs/tags/$ref" >/dev/null 2>&1; then
+    target="refs/tags/$ref"
+  elif git -C "$app" fetch --depth 1 --quiet origin "+refs/tags/$ref:refs/tags/$ref" 2>/dev/null; then
+    target="refs/tags/$ref"
+  elif git -C "$app" fetch --depth 1 --quiet origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null; then
+    target="refs/remotes/origin/$ref"
+  else
+    warn "Could not fetch ref $ref from origin."
+    return 1
+  fi
+  target_sha="$(git -C "$app" rev-parse "$target" 2>/dev/null || true)"
+  [ -n "$target_sha" ] || return 1
+  if [ "$head" != "$target_sha" ]; then
+    git -C "$app" checkout --detach --quiet "$target" || return 1
+    log "Checkout moved to $ref (${target_sha:0:12})"
+  fi
+  return 0
+}
+
+# update_checkout <app_dir> — refresh an existing checkout. Branch checkouts
+# keep the historical pull behavior; detached tag installs and an explicit
+# MACHINA_INSTALL_REF move to the requested release.
+update_checkout() {
+  local app="$1" branch
+  PREVIOUS_HEAD="$(git -C "$app" rev-parse HEAD 2>/dev/null || true)"
+  branch="$(git -C "$app" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  if [ -n "$branch" ] && [ -z "${MACHINA_INSTALL_REF:-}" ]; then
+    if git -C "$app" pull --ff-only --quiet 2>/dev/null; then
+      log "Checkout updated to latest"
+    else
+      warn "Could not git pull (offline or diverged); using local checkout as-is"
+    fi
+    return 0
+  fi
+  if sync_checkout_to_ref "$app"; then
+    return 0
+  fi
+  warn "Could not switch the checkout to $REPO_REF; using local checkout as-is"
+}
+
 pick_python() {
   local c fallback=""
   # Prefer a version whose venv/ensurepip support is actually installed.
@@ -269,24 +323,17 @@ fi
 if [ -z "$INSTALL_DIR" ] && is_repo_dir "$(pwd)"; then
   APP_DIR="$(pwd)"
   log "Using current checkout: $APP_DIR"
-  # A re-run from inside the checkout must also pick up new installer fixes.
-  if git -C "$APP_DIR" pull --ff-only 2>/dev/null; then
-    log "Checkout updated to latest"
-  else
-    warn "Could not git pull (offline or diverged); using local checkout as-is"
-  fi
+  # A re-run must pick up the requested release, including the detached
+  # tag clone the installer creates.
+  update_checkout "$APP_DIR"
 else
   if [ -z "$INSTALL_DIR" ]; then INSTALL_DIR="./machina"; fi
   APP_DIR="$INSTALL_DIR"
   if [ -d "$APP_DIR" ] && is_repo_dir "$APP_DIR"; then
     log "Using existing checkout: $APP_DIR"
-    # Re-runs must pick up new code: fast-forward the checkout. Best-effort —
-    # offline/diverged checkouts keep working with what's on disk.
-    if git -C "$APP_DIR" pull --ff-only 2>/dev/null; then
-      log "Checkout updated to latest"
-    else
-      warn "Could not git pull (offline or diverged); using local checkout as-is"
-    fi
+    # Re-runs must pick up the requested release. Best-effort — offline or
+    # dirty checkouts keep working with what's on disk.
+    update_checkout "$APP_DIR"
   else
     command -v git >/dev/null 2>&1 || die "git is required: https://git-scm.com/downloads"
     log "Cloning $REPO_URL -> $APP_DIR"
@@ -521,10 +568,14 @@ else
 fi
 
 # Pin the installed release commit so auto-update compares against a known
-# revision instead of silently following origin/main.
+# revision instead of silently following origin/main. Refresh the pin when
+# this installer managed it or when it still names the pre-update checkout;
+# preserve an operator's explicit different pin.
 INSTALL_COMMIT="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
-if [ -n "$INSTALL_COMMIT" ] && [ -z "$(env_get MACHINA_UPDATE_PIN "$ENV_FILE" 2>/dev/null || true)" ]; then
-  if env_set MACHINA_UPDATE_PIN "$INSTALL_COMMIT" "$ENV_FILE" 2>/dev/null; then
+PIN_VALUE="$(env_get MACHINA_UPDATE_PIN "$ENV_FILE" 2>/dev/null || true)"
+PIN_MANAGED="$(env_get MACHINA_INSTALL_PIN_MANAGED "$ENV_FILE" 2>/dev/null || true)"
+if [ -n "$INSTALL_COMMIT" ] && { [ -z "$PIN_VALUE" ] || [ "$PIN_MANAGED" = "1" ] || { [ -n "${PREVIOUS_HEAD:-}" ] && [ "$PIN_VALUE" = "$PREVIOUS_HEAD" ]; }; }; then
+  if env_set MACHINA_INSTALL_PIN_MANAGED "1" "$ENV_FILE" 2>/dev/null && env_set MACHINA_UPDATE_PIN "$INSTALL_COMMIT" "$ENV_FILE" 2>/dev/null; then
     log "Pinned auto-update to installed commit ${INSTALL_COMMIT:0:12}"
   else
     warn "Could not write MACHINA_UPDATE_PIN; auto-update will stay disabled until a pin is set."

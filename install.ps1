@@ -36,6 +36,46 @@ function Write-Banner {
     Write-Host ""
 }
 
+
+function Sync-Checkout($AppDir) {
+    # Branch checkouts keep the historical pull behavior. A detached
+    # tag-pinned installer clone has no origin/main and `git pull` is a no-op,
+    # so re-runs must fetch and check out the requested tag explicitly.
+    $dirty = (& git -C $AppDir status --porcelain 2>$null)
+    if ($dirty) {
+        Write-Warn "Checkout has local changes; leaving it on the current revision."
+        return
+    }
+    $branch = (& git -C $AppDir symbolic-ref --quiet --short HEAD 2>$null)
+    if ($branch -and -not $env:MACHINA_INSTALL_REF) {
+        & git -C $AppDir pull --ff-only --quiet 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warn "Could not update the checkout (offline or local changes); using files on disk." }
+        return
+    }
+    $tagRef = "refs/tags/$RepoRef"
+    & git -C $AppDir fetch --depth 1 --quiet origin "+${tagRef}:${tagRef}" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $target = $tagRef
+    } else {
+        & git -C $AppDir fetch --depth 1 --quiet origin "+refs/heads/${RepoRef}:refs/remotes/origin/${RepoRef}" 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Could not fetch ref $RepoRef; using the checkout on disk."
+            return
+        }
+        $target = "refs/remotes/origin/$RepoRef"
+    }
+    $head = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    $targetSha = (& git -C $AppDir rev-parse $target 2>$null | Select-Object -First 1)
+    if ($targetSha -and $head -ne $targetSha) {
+        & git -C $AppDir checkout --detach --quiet $target 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Could not check out $RepoRef; using the checkout on disk."
+            return
+        }
+        Write-Step "Checkout moved to $RepoRef ($($targetSha.Substring(0, [Math]::Min(12, $targetSha.Length))))"
+    }
+}
+
 function Invoke-GitClone($Url, $Destination) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination -ErrorAction SilentlyContinue }
@@ -411,18 +451,13 @@ $cwdLooksLikeRepo = (Test-Path ".\pyproject.toml") -and (Test-Path ".\machina") 
 if ($cwdLooksLikeRepo) {
     $AppDir = (Get-Location).Path
     Write-Step "Using current checkout: $AppDir"
-    Push-Location $AppDir
-    & git pull --ff-only 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warn "Could not update the checkout (offline or local changes); using files on disk." }
-    Pop-Location
+    Sync-Checkout $AppDir
 } else {
     $AppDir = [System.IO.Path]::GetFullPath($InstallDir)
     if (Test-Path $AppDir) {
         if (Test-Path (Join-Path $AppDir "pyproject.toml")) {
             Write-Step "Using existing checkout: $AppDir"
-            Push-Location $AppDir
-            & git pull --ff-only 2>$null | Out-Null
-            Pop-Location
+            Sync-Checkout $AppDir
         } else {
             Fail "Install directory exists but is not a Machina checkout: $AppDir"
         }
@@ -432,6 +467,7 @@ if ($cwdLooksLikeRepo) {
 }
 Set-Location $AppDir
 if (-not (Test-Path ".\pyproject.toml")) { Fail "Machina checkout is missing pyproject.toml" }
+$PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
 
 $venv = Join-Path $AppDir ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
@@ -516,7 +552,10 @@ if (-not $oauth -or $oauth -eq "replace-with-a-base64-32-byte-key") {
 }
 if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABASE_URL" $DefaultDb }
 $installCommit = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
-if ($installCommit -and -not (Get-EnvValue $envFile "MACHINA_UPDATE_PIN")) {
+$pin = Get-EnvValue $envFile "MACHINA_UPDATE_PIN"
+$pinManaged = Get-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED"
+if ($installCommit -and (-not $pin -or $pinManaged -eq "1" -or ($PreviousHead -and $pin -eq $PreviousHead))) {
+    Set-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED" "1"
     Set-EnvValue $envFile "MACHINA_UPDATE_PIN" $installCommit
     Write-Step "Pinned auto-update to installed commit $($installCommit.Substring(0, [Math]::Min(12, $installCommit.Length)))"
 }
