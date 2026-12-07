@@ -139,6 +139,58 @@ _CALIBRATED_BARE_FLAGS = {
 }
 
 
+_GIT_PATCH_FLAGS = frozenset(
+    {
+        "-p",
+        "--patch",
+        "--raw",
+        "--word-diff",
+        "--word-diff-regex",
+        "--binary",
+        "-c",
+        "--cc",
+        "--combined",
+        "-U",
+        "--unified",
+    }
+)
+_GIT_METADATA_FLAGS = frozenset(
+    {
+        "--stat",
+        "--shortstat",
+        "--stat-width",
+        "--stat-name-width",
+        "--stat-count",
+        "--compact-summary",
+        "--name-only",
+        "--name-status",
+        "--no-patch",
+        "--quiet",
+        "--check",
+        "--summary",
+    }
+)
+
+
+def _git_content_read_allowed(args: list[str]) -> bool:
+    """Reject git forms that print historical file contents without review.
+
+    ``git log -p``, ``git show`` (default patch), and ``git diff`` (default
+    patch) can print a committed ``.env`` or credential from history even when
+    the current tree has no sensitive path. Metadata-only forms remain routine.
+    """
+    if not args:
+        return False
+    subcommand, tail = args[0], args[1:]
+    if subcommand == "log":
+        return not any(
+            arg in _GIT_PATCH_FLAGS or arg.startswith(("-U", "--unified=")) for arg in tail
+        )
+    if subcommand in {"show", "diff"}:
+        return any(arg in _GIT_METADATA_FLAGS for arg in tail)
+    return True
+
+
 def executable_name(value: str) -> str:
     return value.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
 
@@ -230,6 +282,8 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
         if args[0] == "grep" and any(
             arg.startswith(("-O", "--open-files-in-pager")) for arg in args[1:]
         ):
+            return False
+        if args[0] in {"log", "show", "diff"} and not _git_content_read_allowed(args):
             return False
         return args[0] in _GIT_COMMANDS and not any(
             arg in {"--amend", "--force", "-f"} for arg in args[1:]
