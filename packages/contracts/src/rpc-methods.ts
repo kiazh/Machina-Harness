@@ -194,6 +194,7 @@ export const RPC_METHODS = [
   "workspace.documentChange",
   "workspace.documentClose",
   "workspace.documentOpen",
+  "workspace.get",
   "workspace.intelligence",
   "workspace.list",
   "workspace.lspControl",

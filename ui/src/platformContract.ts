@@ -43,7 +43,8 @@ export const PLATFORM_CORE_OPERATIONS = [
   "session.list",
   "session.prompt",
   "skill.list",
-  "tool.list"
+  "tool.list",
+  "workspace.get"
 ] as const;
 export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
 
@@ -67,13 +68,13 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "session.list": "session.list",
   "session.prompt": "prompt.submit",
   "skill.list": "skills.list",
-  "tool.list": "tools.list"
+  "tool.list": "tools.list",
+  "workspace.get": "workspace.get"
 } as const;
 
 export const PLATFORM_PLANNED_OPERATIONS = [
   "artifact.get",
-  "artifact.list",
-  "workspace.get"
+  "artifact.list"
 ] as const;
 export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];
 
