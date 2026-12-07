@@ -210,7 +210,7 @@ include = [
     "ui/package.json",
     "ui/package-lock.json",
     "ui/tsconfig.json",
-    "ui/.eslintrc.json",
+    "ui/eslint.config.js",
     "ui/src/**",
     "packages/contracts/src/**",
     "pyproject.toml",
@@ -221,6 +221,11 @@ include = [
     "uv.lock",
 ]
 exclude = [
+    # Target-level excludes replace the global build excludes for the sdist;
+    # repeat the local-dependency guards so a developer checkout never ships
+    # node_modules or a virtualenv in the source archive.
+    "**/node_modules/**",
+    ".venv*",
     "internal/**",
     "docs/verification/**",
     "docs/archive/**",
