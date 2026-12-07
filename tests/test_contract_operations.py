@@ -54,6 +54,23 @@ async def test_gateway_dispatches_a_canonical_operation_name() -> None:
     assert seen == [{"text": "hi"}]
 
 
+@pytest.mark.asyncio
+async def test_tool_list_is_a_first_class_operation() -> None:
+    from machina.gateway.server import Gateway
+
+    gateway = Gateway(lambda _: None, owns_db=False)
+    payload = await gateway.call("tool.list", {})
+
+    names = {row["name"] for row in payload["tools"]}
+    assert {"read_file", "terminal"} <= names
+    row = next(item for item in payload["tools"] if item["name"] == "read_file")
+    assert "parameters" not in row
+
+    with_schema = await gateway.call("tool.list", {"includeSchema": True})
+    schema_row = next(item for item in with_schema["tools"] if item["name"] == "read_file")
+    assert schema_row["parameters"]["type"] == "object"
+
+
 def test_http_guard_resolves_canonical_turn_aliases() -> None:
     from fastapi import HTTPException
 
