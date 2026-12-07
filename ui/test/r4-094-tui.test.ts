@@ -325,6 +325,29 @@ test("R4-094(f2) /permission rules renders the ordered operator rules", async ()
 	assert.match(out, /strictest result wins/, "explains precedence");
 });
 
+test("R4-094(f3) /plugins lists installed plugins and the approval path", async () => {
+	const { pluginsCommand } = await import("../src/features/plugins.ts");
+	const host = new MiniHost();
+	host.responses["platform.plugins"] = {
+		directory: "/tmp/plugins",
+		plugins: [
+			{
+				apiVersion: "1",
+				id: "example.echo",
+				version: "1.0.0",
+				entrypoint: "echo_plugin.py",
+				description: "echo",
+				capabilities: ["tools"],
+			},
+		],
+	};
+	await pluginsCommand.run("", host as unknown as FeatureHost);
+	const out = host.printed.join("\n");
+	assert.match(out, /example\.echo/, "renders the plugin id");
+	assert.match(out, /tools/, "renders declared capabilities");
+	assert.match(out, /approval-gated/, "explains the execution boundary");
+});
+
 // ─── (g) /delegate client budget ───────────────────────────────────────────
 
 test("R4-094(g) delegated runs have no fixed client timeout", async (t) => {

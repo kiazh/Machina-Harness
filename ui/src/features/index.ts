@@ -18,6 +18,7 @@ import { modelsCommand } from "./models.ts";
 import { modeCommand, routeCommand } from "./routing.ts";
 import { hostCommand } from "./host.ts";
 import { mcpCommand } from "./mcp.ts";
+import { pluginsCommand } from "./plugins.ts";
 import { interopCommand } from "./interop.ts";
 import { harnessesCommand } from "./harnesses.ts";
 import { outputCommand } from "./output.ts";
@@ -115,6 +116,7 @@ const COMMANDS: Command[] = [
 	outputCommand,
 	hostCommand,
 	mcpCommand,
+	pluginsCommand,
 	interopCommand,
 	harnessesCommand,
 	...settingsCommands,

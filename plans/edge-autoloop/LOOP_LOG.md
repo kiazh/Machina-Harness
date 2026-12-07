@@ -25,3 +25,124 @@ CI: green. Merged: `aa54c9ae`.
 
 Next: Phase A, slice 1 — canonical event adapter wired to live SSE/gateway
 emission, with a real turn conformance test and one client consumer.
+
+## Iteration 1 — 2026-12-07 — policy rules guard the live broker
+
+Slice: ordered `policy_rules` from user config -> `PermissionBroker.guard`,
+read-only `policy.list`, `/permission rules`.
+
+User outcome: operators can auto-allow routine actions, force review, or hard
+deny without weakening the digest approval and execution claim.
+
+Live consumer: broker guard; `policy.list`; `/permission rules`.
+
+Tests added: `tests/test_policy_rules_broker.py`; DevTools pin `7506541`.
+Full repo suite at merge: 1724 passed, 12 skipped; UI: 1455 tests, 0 fail.
+
+Metrics: no prompt/compaction/memory path touched. Rules add no per-turn model
+tokens; only guarded actions pay the local evaluation cost.
+
+Old path deleted: none; the previous risk decision remains the base layer.
+
+CI: green. Merged: `3dd28e1d`.
+
+Next: local profile with PostgreSQL kept.
+
+## Iteration 2 — 2026-12-07 — local profile is real, PostgreSQL stays
+
+Slice: keep the canonical PostgreSQL store; derive `local` from loopback
+topology and `server` from an external host; report the active profile from
+`platform.contract`; advertise vector search and fenced claims locally.
+
+User outcome: one local profile that is honest about its guarantees, without a
+second SQL model.
+
+Live consumer: `platform.contract`; capability matrix; generated TypeScript.
+
+Tests added: profile topology/override tests; DevTools server-profile
+selection. Full repo suite: 1648 passed, 116 skipped; UI 1455/0 fail.
+
+Metrics: no prompt or memory change. Local keeps the same memory and vector
+path as server, so no second implementation exists to drift.
+
+Old path deleted: the `server`-only hardcode in `platform.contract`.
+
+CI: green. Merged: `16ad3379`.
+
+Next: one event schema.
+
+## Iteration 3 — 2026-12-07 — one live event schema
+
+Slice: derive `EVENT_TYPES` and the event contract version from
+`machina/protocol/events.json`; delete the unused seq/version envelope.
+
+User outcome: `platform.contract` can no longer advertise event names the SSE
+stream does not emit.
+
+Live consumer: SSE/HTTP protocol validation; generated TypeScript; UI.
+
+Tests added: event vocabulary equality; HTTP-stream frames validate against the
+shared schema; DevTools compatibility window pin `6460c62`. Full repo suite:
+1635 passed, 116 skipped; UI 1455/0 fail.
+
+Metrics: no prompt or memory change; one less event model and zero translation
+layer.
+
+Old path deleted: `EventEnvelope`, `event_envelope`, `validate_event`, and the
+`session.*` vocabulary in `platform.contract`.
+
+CI: green. Merged: `76187415`.
+
+Next: canonical operations must resolve to live methods.
+
+## Iteration 4 — 2026-12-07 — canonical operations are callable
+
+Slice: `coreOperations` is exactly the set with a live gateway method;
+`coreOperationMethods` is reported; `plannedOperations` is separate; canonical
+names resolve at gateway dispatch and before HTTP guards. Adds live
+`session.get`, `tool.list`, and maps `session.compact`.
+
+User outcome: a client can call the contract's operation names instead of
+guessing transport method names.
+
+Live consumer: gateway dispatch; HTTP RPC bridge; generated TypeScript.
+
+Tests added: `tests/test_contract_operations.py`; registry-method existence
+ratchet; HTTP alias guard. Full repo suite: 1648 passed, 116 skipped; UI
+1455/0 fail.
+
+Metrics: no prompt or memory change; canonical aliases add no model tokens.
+
+Old path deleted: the fictional core-operation list; planned operations are no
+longer advertised as callable.
+
+CI: green. Merged: `2cdf9a01`.
+
+Next: plugin execution host.
+
+## Iteration 5 — 2026-12-07 — plugins execute out of process
+
+Slice: bounded JSON-RPC plugin host, allowlisted environment, manifest
+capability checks, tool/schema validation, timeouts, process cleanup;
+`plugin_list` and approval-gated `plugin_call`; `/plugins`; sample echo plugin.
+
+User outcome: install a plugin directory, list it, and run a tool through the
+same approval boundary as any other mutating action.
+
+Live consumer: `plugin_call` agent tool (exec/net effects + exact args in the
+digest); `/plugins`; `platform.plugins`.
+
+Tests added: `tests/test_plugin_runtime.py` (capability denial, secret scrub,
+timeout, errors, broker mapping); UI `/plugins` test. Full repo suite: 1648
+passed, 116 skipped; UI 1455/0 fail.
+
+Metrics: two tool names added to the capability catalog; no prompt, compaction,
+or memory path change. Plugin calls are approval-gated and do not add model
+tokens unless used.
+
+Old path deleted: none; this replaces the "manifest only" dead end.
+
+CI: <pending>. Merged: `<pending>`.
+
+Next: HTTP SDK generation, plugin SDK/hooks, native provider checkpoints,
+artifact/workspace operations, token benchmark.

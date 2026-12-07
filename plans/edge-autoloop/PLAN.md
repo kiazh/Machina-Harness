@@ -189,11 +189,15 @@ if the feature is absent.
 
 ## Current state
 
-- `main`: `aa54c9ae` (foundation + boundary cleanup merged).
-- Wired: command surface, `platform.contract` gateway method, generated TS
-  contract, profile matrix reporting (server only until local exists).
-- Removed: the unwired canonical event adapter; no dormant adapter merged.
-- Not wired: policy rules, plugin host, local storage, live canonical events.
+- `main`: `16ad3379` (event schema + PostgreSQL local profile merged);
+  canonical operations and plugin slices are open PRs.
+- Wired: policy rules in the broker, local profile on the PostgreSQL store,
+  one live event schema, canonical operation-to-method dispatch, `session.get`,
+  `tool.list`, `session.compact`, out-of-process plugin host, `/plugins`.
+- Removed: the unwired canonical event adapter and the unused seq envelope; no
+  dormant adapter merged.
+- Not wired: HTTP SDK generation, plugin SDK/hooks, native provider
+  checkpoints, artifact/workspace operations, token benchmark.
 - Guard: platform metadata is forbidden in prompt/compaction/memory paths.
 
 ## Loop log template

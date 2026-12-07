@@ -120,6 +120,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "mcp_list",
         "mcp_receipt_status",
     ),
+    "plugins": ("plugin_list", "plugin_call"),
     "workspace": ("code_intelligence",),
     "interaction": ("ask_user", "tool_load"),
 }
