@@ -44,6 +44,7 @@ from machina.api.routes import (
     jobs,
     memory,
     openapi,
+    platform,
     rpc,
     sessions,
 )
@@ -332,6 +333,7 @@ def create_app() -> FastAPI:
         agents,
         rpc,
         openapi,
+        platform,
         a2a,
     ):
         app.router.routes.extend(resource.router.routes)

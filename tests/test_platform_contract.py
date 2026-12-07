@@ -166,3 +166,36 @@ def test_plugin_manifest_rejects_unsafe_or_unknown_values(mapping: dict) -> None
 def test_core_operations_are_explicit() -> None:
     assert is_core_operation("session.prompt")
     assert not is_core_operation("host.setup")
+
+
+@pytest.mark.asyncio
+async def test_platform_api_reports_the_canonical_contract(monkeypatch) -> None:
+    from httpx import ASGITransport, AsyncClient
+
+    from machina.api.app import create_app
+
+    monkeypatch.setenv("MACHINA_API_KEY", "platform-contract-test")
+    app = create_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer platform-contract-test"},
+    ) as client:
+        response = await client.get("/api/v1/platform")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["contractVersion"] == CONTRACT_VERSION
+    assert payload["profile"]["name"] == "server"
+    assert "session.prompt" in payload["coreOperations"]
+    assert "session.text.delta" in payload["events"]
+    assert set(payload["profiles"]) == {LOCAL, SERVER}
+
+
+def test_generated_typescript_contract_is_current() -> None:
+    from pathlib import Path
+
+    from tools.generate_platform_contract import render
+
+    generated = Path("ui/src/platformContract.ts").read_text(encoding="utf-8")
+    assert generated == render()
