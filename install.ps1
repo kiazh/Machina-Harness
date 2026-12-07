@@ -116,12 +116,18 @@ function Get-EnvValue($Path, $Key) {
 
 function Protect-EnvFile($Path) {
     # Restrict the .env (which holds secrets) to the current user plus the
-    # service accounts that legitimately need it. Remove inherited broad
-    # access (Users/Everyone) that migrated profiles often carry. This must
-    # run BEFORE any secret is written, and a failure must stop setup rather
-    # than leave the file readable by other local users.
+    # service accounts that legitimately need it. Reset first so an explicit
+    # Everyone/Users ACE on a migrated profile is removed, not just inherited
+    # ones. Well-known SIDs keep this working on localized Windows where the
+    # group names are translated. A failure must stop setup before secrets
+    # are written.
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    & icacls $Path /inheritance:r /grant:r "$($env:USERNAME):(F)" "SYSTEM:(F)" "Administrators:(F)" 2>$null | Out-Null
+    $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls $Path /reset 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not reset the ACL on $Path. Refusing to write secrets to an unprotected file."
+    }
+    & icacls $Path /inheritance:r /grant:r "*$($userSid):(F)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Could not restrict the ACL on $Path. Refusing to write secrets to an unprotected file."
     }
@@ -327,14 +333,27 @@ function Start-DockerDatabase($EnvFile) {
         $password = ($inspect | Where-Object { $_ -match "^POSTGRES_PASSWORD=" } | ForEach-Object { $_.Substring(18) } | Select-Object -First 1)
     }
     if (-not $password) { return $false }
-    Set-EnvValue $EnvFile "MACHINA_DB_PORT" "$port"
-    Set-EnvValue $EnvFile "DATABASE_URL" "postgresql://postgres:$password@127.0.0.1:$port/machina"
-    for ($i = 0; $i -lt 40; $i++) {
+    $ready = $false
+    for ($i = 0; $i -lt 60; $i++) {
         & docker exec $name pg_isready -U postgres *> $null
-        if ($LASTEXITCODE -eq 0) { return $true }
+        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
         Start-Sleep -Seconds 1
     }
-    return $false
+    if (-not $ready) {
+        Write-Warn "PostgreSQL did not become ready; the volume was not deleted."
+        return $false
+    }
+    # The image applies POSTGRES_PASSWORD only to an empty volume. Align the
+    # role through the container's trusted local socket before advertising
+    # the URL, so an existing machina-pgdata volume is not locked out.
+    & docker exec $name psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v "pwd=$password" -c "ALTER USER postgres PASSWORD :'pwd'" *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Could not align the Postgres role password; the data volume was not deleted."
+        return $false
+    }
+    Set-EnvValue $EnvFile "MACHINA_DB_PORT" "$port"
+    Set-EnvValue $EnvFile "DATABASE_URL" "postgresql://postgres:$password@127.0.0.1:$port/machina"
+    return $true
 }
 
 Write-Banner

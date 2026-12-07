@@ -156,10 +156,58 @@ def _start_docker_daemon() -> bool:
     return False
 
 
-def _create_container(container: str) -> bool:
+def _managed_url_and_password() -> tuple[str, str, int]:
+    """Pick the URL/password for a managed container.
+
+    A persisted custom password is reused. Otherwise a fresh one is generated;
+    an existing named volume may still carry the old password, so the caller
+    must align the role before advertising the URL.
+    """
+    parsed = urlparse(_database_url())
+    port = parsed.port or _managed_port()
+    password = parsed.password or ""
+    if password and password != "postgres":
+        return _database_url(), password, port
     password = secrets.token_hex(16)
-    port = _managed_port()
-    url = f"postgresql://postgres:{password}@127.0.0.1:{port}/machina"
+    return f"postgresql://postgres:{password}@127.0.0.1:{port}/machina", password, port
+
+
+def _set_container_password(container: str, password: str) -> bool:
+    """Repair the role password for an existing volume via the trusted socket.
+
+    The official image applies ``POSTGRES_PASSWORD`` only when it initializes
+    an empty data directory. A named volume that predates the container keeps
+    its old password, so setting the environment variable alone locks the
+    operator out. ``psql`` over the container's local socket is trusted.
+    """
+    escaped = password.replace("'", "''")
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                container,
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "postgres",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                f"ALTER USER postgres PASSWORD '{escaped}'",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def _create_container(container: str) -> bool:
+    url, password, port = _managed_url_and_password()
     try:
         result = subprocess.run(
             [
@@ -206,18 +254,24 @@ def _create_container(container: str) -> bool:
         logger.warning("database container did not become ready")
         _remove_failed_container(container)
         return False
+    if not _set_container_password(container, password):
+        logger.warning(
+            "database role password could not be aligned with the managed URL; "
+            "leaving the container and volume intact"
+        )
+        return False
     if not _initialize_schema(url):
-        _remove_failed_container(container)
+        # Do not delete a container that may hold the only copy of user data.
+        logger.warning("database schema initialization failed; container left in place")
         return False
     try:
         from machina.security.env_file import find_env_file, set_env_values
 
         set_env_values({"DATABASE_URL": url, "MACHINA_DB_PORT": str(port)}, find_env_file())
     except Exception:
-        # Do not advertise credentials that were not persisted: the next
-        # start would use the default URL and fail.
-        logger.warning("could not persist the generated database URL; removing container")
-        _remove_failed_container(container)
+        # The volume is still accessible: the next attempt recomputes and
+        # realigns the password via the local socket. Never delete it here.
+        logger.warning("could not persist the generated database URL")
         return False
     os.environ["DATABASE_URL"] = url
     os.environ["MACHINA_DB_PORT"] = str(port)

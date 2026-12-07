@@ -951,17 +951,21 @@ CREATE TABLE IF NOT EXISTS a2a_messages (
     session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS idx_a2a_messages_session ON a2a_messages(session_id);
 
--- One allocator row per session. Existing installations are backfilled from
--- the highest retained event so the next append never reuses a sequence.
+-- One allocator row per session. Existing installations are backfilled once;
+-- the allocator itself advances past any pre-existing event if a cursor is
+-- missing or behind (partial restore / mixed-version writer).
 CREATE TABLE IF NOT EXISTS turn_event_cursors (
     session_id UUID PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     next_seq BIGINT NOT NULL DEFAULT 1
 );
 INSERT INTO turn_event_cursors (session_id, next_seq)
-SELECT s.id, COALESCE(MAX(e.seq) + 2, 2)
+SELECT s.id, COALESCE(MAX(e.seq) + 1, 1)
 FROM sessions s
 LEFT JOIN turn_events e ON e.session_id = s.id
+WHERE NOT EXISTS (
+    SELECT 1 FROM turn_event_cursors c WHERE c.session_id = s.id
+)
 GROUP BY s.id
-ON CONFLICT (session_id) DO UPDATE
-    SET next_seq = GREATEST(turn_event_cursors.next_seq, EXCLUDED.next_seq);
+ON CONFLICT (session_id) DO NOTHING;

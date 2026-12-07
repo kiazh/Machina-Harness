@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import asyncpg
 
@@ -151,6 +152,41 @@ INSERT INTO schema_meta (key, value, updated_at)
 VALUES ('runtime_schema_version', $1, now())
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
 """
+# Migrations that intentionally are not part of the fresh-install DDL. Both
+# the fresh and upgrade paths apply them so a marker written by
+# ``initialize_schema`` never skips one.
+_RUNTIME_MIGRATIONS = (
+    "_CONTEXT_EVENT_ORDER_MIGRATION",
+    "_CONTEXT_ARCHIVE_EVENT_ORDER_MIGRATION",
+    "_MEMORY_EMBEDDING_SPACE_MIGRATION",
+    "_MEMORY_GRAPH_MIGRATION",
+    "_USAGE_LEDGER_MIGRATION",
+    "_TOOL_ARTIFACTS_MIGRATION",
+    "_OPTIMIZATION_MIGRATION",
+    "_AUDIT_HOT_INDEXES_MIGRATION",
+)
+
+
+async def _apply_runtime_migrations(conn: Any) -> None:
+    for name in _RUNTIME_SCHEMA_FILES:
+        with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
+            await conn.execute(f.read(), timeout=None)
+    for name in _RUNTIME_MIGRATIONS:
+        await conn.execute(globals()[name], timeout=None)
+    await conn.execute(_SCHEMA_META_DDL)
+    await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
+
+
+async def _runtime_migration_lock(conn: Any) -> None:
+    # Schema/index work is not a request-path query. Neither the advisory
+    # lock wait nor a large backfill may inherit the pool's 30s command
+    # timeout, or a second process would report the database unavailable
+    # while the first is still migrating.
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('machina:runtime_migrations', 0))",
+        timeout=None,
+    )
+
 
 # Temporal/entity graph. Keep in sync with the memory graph section of
 # schema.sql; additive and idempotent for existing installations.
@@ -497,29 +533,19 @@ class Database:
             schema_sql = f.read()
         async with self.acquire() as conn:
             async with conn.transaction():
-                await conn.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended('machina:runtime_migrations', 0))"
-                )
+                await _runtime_migration_lock(conn)
                 # Schema/index work is not a request-path query. The pool's
                 # 30s command_timeout would abort a large backfill or index
                 # build and roll back the whole migration; disable it for the
                 # migration transaction only.
                 await conn.execute(schema_sql, timeout=None)
                 if default_schema:
-                    for name in _RUNTIME_SCHEMA_FILES:
-                        with open(
-                            os.path.join(os.path.dirname(__file__), name), encoding="utf-8"
-                        ) as f:
-                            await conn.execute(f.read(), timeout=None)
-                    await conn.execute(_SCHEMA_META_DDL)
-                    await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
+                    await _apply_runtime_migrations(conn)
 
     async def initialize_runtime_schema(self) -> None:
         """Upgrade required runtime features on an initialized native database."""
         async with self.acquire() as conn, conn.transaction():
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended('machina:runtime_migrations', 0))"
-            )
+            await _runtime_migration_lock(conn)
             await conn.execute(_SCHEMA_META_DDL)
             applied = await conn.fetchval(
                 "SELECT value FROM schema_meta WHERE key = 'runtime_schema_version'"
@@ -533,18 +559,7 @@ class Database:
             schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
             with open(schema_path, encoding="utf-8") as f:
                 await conn.execute(f.read(), timeout=None)
-            for name in _RUNTIME_SCHEMA_FILES:
-                with open(os.path.join(os.path.dirname(__file__), name), encoding="utf-8") as f:
-                    await conn.execute(f.read(), timeout=None)
-            await conn.execute(_CONTEXT_EVENT_ORDER_MIGRATION, timeout=None)
-            await conn.execute(_CONTEXT_ARCHIVE_EVENT_ORDER_MIGRATION, timeout=None)
-            await conn.execute(_MEMORY_EMBEDDING_SPACE_MIGRATION, timeout=None)
-            await conn.execute(_MEMORY_GRAPH_MIGRATION, timeout=None)
-            await conn.execute(_USAGE_LEDGER_MIGRATION, timeout=None)
-            await conn.execute(_TOOL_ARTIFACTS_MIGRATION, timeout=None)
-            await conn.execute(_OPTIMIZATION_MIGRATION, timeout=None)
-            await conn.execute(_AUDIT_HOT_INDEXES_MIGRATION, timeout=None)
-            await conn.execute(_SCHEMA_META_UPSERT, _RUNTIME_SCHEMA_VERSION)
+            await _apply_runtime_migrations(conn)
 
     # Standalone growth-migration entry point; migration tests apply it, no production caller. Kept (R4-106).
     async def initialize_growth_schema(self) -> None:

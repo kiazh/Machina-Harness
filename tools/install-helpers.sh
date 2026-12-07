@@ -271,6 +271,16 @@ docker_db_container_password() {
     | sed -n 's/^POSTGRES_PASSWORD=//p' | head -n 1
 }
 
+# docker_db_set_password <container> <password> — align the cluster role with
+# the URL we are about to persist. The image applies POSTGRES_PASSWORD only on
+# an empty volume; an existing machina-pgdata volume keeps its old password.
+# The container's local socket is trusted, so this repairs that mismatch
+# without deleting data.
+docker_db_set_password() {
+  docker exec "$1" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -v pwd="$2" -c "ALTER USER postgres PASSWORD :'pwd'" >/dev/null 2>&1
+}
+
 # start_docker_db — provision/reuse the local machina-db container.
 # Return codes (consumed by install.sh):
 #   0 = a container is running and safe to init against
@@ -370,6 +380,19 @@ start_docker_db() {
     -v machina-pgdata:/var/lib/postgresql/data \
     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$DB_PASS" -e POSTGRES_DB=machina \
     -p 127.0.0.1:5432:5432 "$PGVECTOR_IMAGE" >/dev/null || return 1
+  for _ in $(seq 1 60); do
+    if docker exec machina-db pg_isready -U postgres -d machina >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  # The volume may predate this container, in which case POSTGRES_PASSWORD was
+  # ignored. Set the role password through the trusted local socket before
+  # advertising the URL.
+  docker_db_set_password machina-db "$DB_PASS" || {
+    warn "Postgres started but the role password could not be aligned; data was not deleted."
+    return 1
+  }
   # Point a default DATABASE_URL at the generated credentials; a custom URL
   # is preserved by maybe_write_db_url.
   maybe_write_db_url "$DB_URL" "$ENV_FILE" || return 1

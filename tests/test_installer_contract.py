@@ -27,6 +27,9 @@ def test_windows_env_is_secured_before_secret_writes() -> None:
     protect = script.split("function Protect-EnvFile", 1)[1].split("function Set-EnvValue", 1)[0]
     assert "throw" in protect
     assert "Write-Warn" not in protect
+    assert "/reset" in protect
+    assert "S-1-5-18" in protect
+    assert "S-1-5-32-544" in protect
 
     set_env = script.split("function Set-EnvValue", 1)[1].split("function New-HexSecret", 1)[0]
     secure = set_env.index("Protect-EnvFile $Path")
