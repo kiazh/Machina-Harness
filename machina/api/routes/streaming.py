@@ -99,6 +99,19 @@ class _ClaimGuardedStream:
                 logger.exception("claim release on stream aclose failed")
 
 
+class _ClaimGuardedStreamingResponse(StreamingResponse):
+    """Release the claim even when Starlette never starts the body iterator."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            body_iterator = getattr(self, "body_iterator", None)
+            aclose = getattr(body_iterator, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+
 async def _stream_session(
     session_id: str,
     req: PromptRequest,
@@ -830,7 +843,7 @@ async def _stream_session(
         except Exception:
             logger.exception("claim release on stream close failed for session %s", session_id)
 
-    return StreamingResponse(
+    return _ClaimGuardedStreamingResponse(
         _ClaimGuardedStream(event_stream(), _release_turn_on_stream_close),
         media_type="text/event-stream",
         headers={
@@ -838,7 +851,8 @@ async def _stream_session(
             # deprecation window; the version value is normative, not prefix).
             "X-Machina-Protocol-Version": str(req.protocolVersion),
             "X-AH-Protocol-Version": str(req.protocolVersion),
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
     )

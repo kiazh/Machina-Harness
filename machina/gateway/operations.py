@@ -332,7 +332,12 @@ class Operations:
         self._gateway._pending_approvals[request_id] = entry
         operation.snapshot.setdefault("approvals", []).append(review)
         try:
-            verdict = await future
+            # A REST /api/v1/approvals resolve writes the durable row but never
+            # reaches this process's future. Poll that row as well; the local
+            # future is still the fast path for an in-process resolve.
+            from machina.gateway.server import _await_approval_decision
+
+            verdict = await _await_approval_decision(future, request_id)
             await self._check_approval_owner(operation)
             return verdict
         finally:
