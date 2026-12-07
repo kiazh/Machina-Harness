@@ -130,6 +130,7 @@ export const RPC_METHODS = [
   "plan.task.done",
   "plan.task.retry",
   "plan.task.start",
+  "platform.contract",
   "profile.get",
   "profile.list",
   "profile.set",
