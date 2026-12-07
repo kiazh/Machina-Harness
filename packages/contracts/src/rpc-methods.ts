@@ -132,6 +132,7 @@ export const RPC_METHODS = [
   "plan.task.start",
   "platform.contract",
   "platform.plugins",
+  "policy.list",
   "profile.get",
   "profile.list",
   "profile.set",

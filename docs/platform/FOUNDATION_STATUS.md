@@ -8,8 +8,8 @@ path. Do not present an item as shipped until its consumer is live.
 | Slash-command rename | yes | UI dispatch, help, self-knowledge, docs | User muscle memory only |
 | `platform.contract` | yes | gateway method + generated TS contract | None; read-only metadata |
 | Canonical event adapter | no | tests only | Dead code and a second event model |
-| Policy-rule engine | no | tests only | Rules that do not guard anything |
-| Plugin manifest validation | no | tests only | A plugin ABI with no loader |
+| Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
+| Plugin manifest validation | yes | `platform.plugins` discovery | Discovery only; no execution host |
 | `local` profile | no | contract matrix only | Clients planning around a runtime that does not exist |
 
 ## Hard rules for the next slices
@@ -32,7 +32,6 @@ path. Do not present an item as shipped until its consumer is live.
 ## Next integration order
 
 1. Canonical event adapter → live SSE/gateway emission + client consumption.
-2. Policy rules → broker `guard` with allow/ask/deny → approval/claim tests.
-3. Plugin host → discovery, manifest loading, capability enforcement, sample plugin.
-4. Local profile → embedded storage adapter + same contract suite.
-5. OpenCode-compatible client/plugin adapter only after the contract is live.
+2. Plugin host → manifest loading, capability enforcement, sample plugin.
+3. PostgreSQL-backed `local` profile → auto-provisioned database, same contract suite.
+4. OpenCode-compatible client/plugin adapter only after the contract is live.

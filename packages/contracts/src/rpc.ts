@@ -116,6 +116,18 @@ export interface ApprovalsListResult {
 	approvals: ApprovalInfo[];
 }
 
+export interface PolicyRuleInfo {
+	action: string;
+	resource: string;
+	effect: "allow" | "ask" | "deny";
+	source: string;
+}
+
+export interface PolicyListResult {
+	rules: PolicyRuleInfo[];
+	count: number;
+}
+
 export interface EffectiveCredentialState {
 	effectiveSet?: boolean | null;
 	effectiveSource?: string;

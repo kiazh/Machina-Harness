@@ -161,6 +161,7 @@ from machina.gateway.features.mode import (
     mode_get,
     mode_revoke,
     mode_set,
+    policy_list,
 )
 from machina.gateway.features.nowplaying import nowplaying_command, nowplaying_get
 from machina.gateway.features.operations import operations_cancel, operations_get, operations_start
@@ -409,6 +410,7 @@ METHODS: dict[str, Handler] = {
     "mode.get": mode_get,
     "mode.set": mode_set,
     "mode.revoke": mode_revoke,
+    "policy.list": policy_list,
     "approvals.list": approvals_list,
     "approvals.resolve": approvals_resolve,
     "changes.list": changes_list,

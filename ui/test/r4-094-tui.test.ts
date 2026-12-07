@@ -308,6 +308,23 @@ test("R4-094(f) the FULL HOST notice points at /grants revoke", async () => {
 	assert.doesNotMatch(out, /\/mode revoke/, "the nonexistent /mode revoke copy is gone");
 });
 
+test("R4-094(f2) /permission rules renders the ordered operator rules", async () => {
+	const { permissionCommand } = await import("../src/features/mode.ts");
+	const host = new MiniHost();
+	host.responses["policy.list"] = {
+		count: 2,
+		rules: [
+			{ action: "process.exec", resource: "git status *", effect: "allow", source: "config" },
+			{ action: "file.read", resource: "secrets/*", effect: "deny", source: "config" },
+		],
+	};
+	await permissionCommand.run("rules", host as unknown as FeatureHost);
+	const out = host.printed.join("\n");
+	assert.match(out, /git status \*/, "renders the allow rule");
+	assert.match(out, /secrets\/\*/, "renders the deny rule");
+	assert.match(out, /strictest result wins/, "explains precedence");
+});
+
 // ─── (g) /delegate client budget ───────────────────────────────────────────
 
 test("R4-094(g) delegated runs have no fixed client timeout", async (t) => {
