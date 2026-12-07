@@ -1876,7 +1876,8 @@ class Gateway:
         # and always unbound in the cleanup below.
         question_broker.bind(sid, lambda payload: emit("question.asked", **payload))
         _cancelled = False
-        _release_failed = False
+        # Pessimistic until close() actually confirms the durable release.
+        _release_failed = True
         # Growth indicator: background training (consolidation wins, staged
         # reviews) surfaces as growth.status events on this turn's stream.
         from machina.core.agent import add_growth_listener, remove_growth_listener
@@ -2079,14 +2080,22 @@ class Gateway:
                         on_closing=lambda: self.cancel_turn_approvals(turn_id),
                     )
                     _release_failed = close.release_failed
+                except BaseException as error:
+                    # A cancelled/failed close leaves ownership uncertain.
+                    # Never fall through to message.complete: the outer
+                    # finally emits turn.cleanup_pending and keeps the token
+                    # for DB reconciliation / TTL expiry.
+                    _release_failed = True
+                    record_failure("server.turn_close", error)
+                    raise
                 finally:
                     # Owner-token bookkeeping stays adapter-side: clear it only
                     # when ownership was released, otherwise preserve it for DB
                     # reconciliation / TTL expiry.
                     if not _release_failed and self._turn_tokens.get(sid) == owned_token:
                         self._turn_tokens.pop(sid, None)
-                    if registered_turn is not None and self._turns.get(sid) is registered_turn:
-                        del self._turns[sid]
+                        if registered_turn is not None and self._turns.get(sid) is registered_turn:
+                            del self._turns[sid]
         finally:
             # W1: ONE always-run cleanup after add_growth_listener. The two
             # early return paths (session not found / agent factory
