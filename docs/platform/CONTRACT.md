@@ -12,13 +12,18 @@ Every surface adapts to this contract; transports do not own domain logic.
 
 ## Core operations
 
-`session.create|get|list|prompt|interrupt|compact|delete`,
-`approval.get|list|reply`, `artifact.get|list`, `agent.get|list`,
-`model.list`, `provider.list`, `permission.evaluate`, `plugin.list`,
-`skill.list`, `tool.list`, `workspace.get`, `config.get|set`.
+Callable through the gateway under their canonical names; `platform.contract`
+reports the exact method each resolves to (`coreOperationMethods`):
+`session.create|list|prompt|interrupt|delete`, `approval.list|reply`,
+`agent.list`, `model.list`, `provider.list`, `plugin.list`, `skill.list`,
+`config.get|set`.
 
-Transports may expose more; they may not expose less without reporting a
-capability gap.
+Designed but not callable yet: `session.get|compact`, `agent.get`,
+`approval.get`, `artifact.get|list`, `permission.evaluate`, `tool.list`,
+`workspace.get`. They are reported as `plannedOperations`, never as core.
+
+Transport-native method names keep working; the gateway resolves canonical
+names at dispatch. An unknown name still fails with `METHOD_NOT_FOUND`.
 
 ## Events
 

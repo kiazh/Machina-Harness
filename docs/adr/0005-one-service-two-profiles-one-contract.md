@@ -63,7 +63,9 @@ Adopt one canonical platform contract and treat every transport as an adapter.
   `/permission` selects authority, `/approvals` handles decisions, `/grants`
   handles reusable authority.
 - Until adapters are complete, some surfaces expose a subset. The capability
-  report must say so instead of silently degrading.
+  report must say so instead of silently degrading: `coreOperations` contains
+  only callable operations, and designed-but-uncallable operations are listed
+  as `plannedOperations`.
 
 ## Rejected alternatives
 

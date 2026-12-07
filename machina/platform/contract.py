@@ -40,31 +40,43 @@ RESOURCE_KINDS = frozenset(
     }
 )
 
-#: Core operations every client may rely on. Domain-specific additions are
-#: versioned separately; transports may expose more, never less.
-CORE_OPERATIONS = frozenset(
+#: Canonical public operation -> live gateway method. Every entry is a real
+#: callable operation; anything not here is listed in ``PLANNED_OPERATIONS``
+#: instead of being advertised as core. Clients may call either name; the
+#: gateway resolves canonical names at the dispatch boundary.
+CORE_OPERATION_METHODS: dict[str, str] = {
+    "agent.list": "agents.list",
+    "approval.list": "approvals.list",
+    "approval.reply": "approvals.resolve",
+    "config.get": "config.get",
+    "config.set": "config.set",
+    "model.list": "models.list",
+    "plugin.list": "platform.plugins",
+    "provider.list": "providers.list",
+    "session.create": "session.create",
+    "session.delete": "session.delete",
+    "session.interrupt": "prompt.cancel",
+    "session.list": "session.list",
+    "session.prompt": "prompt.submit",
+    "skill.list": "skills.list",
+}
+
+#: Core operations every client may rely on. This is exactly the set that
+#: resolves to a live gateway method; the contract cannot advertise a call
+#: that returns METHOD_NOT_FOUND.
+CORE_OPERATIONS = frozenset(CORE_OPERATION_METHODS)
+
+#: Canonical operations that are designed but not yet callable. They are
+#: reported separately so clients can plan without mistaking them for live.
+PLANNED_OPERATIONS = frozenset(
     {
         "agent.get",
-        "agent.list",
         "approval.get",
-        "approval.list",
-        "approval.reply",
         "artifact.get",
         "artifact.list",
-        "config.get",
-        "config.set",
-        "model.list",
         "permission.evaluate",
-        "plugin.list",
-        "provider.list",
-        "session.create",
-        "session.get",
-        "session.list",
-        "session.prompt",
-        "session.interrupt",
         "session.compact",
-        "session.delete",
-        "skill.list",
+        "session.get",
         "tool.list",
         "workspace.get",
     }
@@ -89,6 +101,20 @@ def canonical_operation(name: str) -> str:
 
 def is_core_operation(name: str) -> bool:
     return canonical_operation(name) in CORE_OPERATIONS
+
+
+def is_planned_operation(name: str) -> bool:
+    return canonical_operation(name) in PLANNED_OPERATIONS
+
+
+def resolve_operation(name: str) -> str:
+    """Resolve a canonical operation name to its live gateway method.
+
+    Unknown names pass through unchanged so transport-native methods keep
+    working and an actual typo still fails with METHOD_NOT_FOUND.
+    """
+    value = canonical_operation(name)
+    return CORE_OPERATION_METHODS.get(value, value)
 
 
 @dataclass(frozen=True)

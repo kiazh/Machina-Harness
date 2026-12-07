@@ -18,6 +18,7 @@ from machina.api.auth import AuthContext, require_rpc_auth
 from machina.api.routes.models import RpcRequest
 from machina.api.routes.shared import _redact_value, _rpc_http_status
 from machina.gateway.errors import RpcError
+from machina.platform.contract import resolve_operation
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,25 @@ _REMOTE_CONTROL_PLANE_METHODS = frozenset(
     }
 )
 _REMOTE_CONTROL_PLANE_PREFIXES = ("host.", "secrets.")
+_HTTP_TURN_METHODS = frozenset({"prompt.submit", "prompt.cancel"})
+
+
+def reject_http_turn_methods(method: str) -> None:
+    """Refuse turn execution on the generic RPC bridge, including aliases.
+
+    Canonical operations resolve before this check, so `session.prompt` cannot
+    slip past the transport rule that reserves turns for the prompt stream.
+    """
+    resolved = resolve_operation(method)
+    if resolved in _HTTP_TURN_METHODS:
+        raise HTTPException(400, "use the session prompt stream for turns")
+    if resolved == "shutdown":
+        raise HTTPException(400, "use the session prompt stream for turns")
+    if resolved == "initialize":
+        # The embedded gateway is already initialized by the HTTP lifespan.
+        # Re-running the stdio handshake would mutate shared model/provider/
+        # protocol state and the process-global config for every caller.
+        raise HTTPException(400, "the HTTP gateway is initialized at startup")
 
 
 def reject_remote_control_plane(gw: Any, method: str, *, allow_oidc_host: bool = False) -> None:
@@ -135,20 +155,15 @@ async def rpc_dispatch(
     serialized by ``Gateway._config_lock``); prefer the REST session
     endpoints when per-request isolation matters.
     """
-    if req.method in {"prompt.submit", "prompt.cancel", "shutdown"}:
-        raise HTTPException(400, "use the session prompt stream for turns")
-    if req.method == "initialize":
-        # The embedded gateway is already initialized by the HTTP lifespan.
-        # Re-running the stdio handshake would mutate shared model/provider/
-        # protocol state and the process-global config for every caller.
-        raise HTTPException(400, "the HTTP gateway is initialized at startup")
-    reject_oidc_host(auth, req.method)
+    method = resolve_operation(req.method)
+    reject_http_turn_methods(method)
+    reject_oidc_host(auth, method)
     gw = getattr(request.app.state, "gateway", None)
     if gw is None:
         raise HTTPException(503, "RPC gateway not initialized")
     reject_remote_control_plane(
         gw,
-        req.method,
+        method,
         allow_oidc_host=auth.method == "oidc" and oidc_host_allowed(),
     )
     try:

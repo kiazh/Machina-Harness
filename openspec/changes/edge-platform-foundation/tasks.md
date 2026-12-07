@@ -3,6 +3,7 @@
 - [x] Record ADR-0005 for one service, two profiles, one contract, and one plugin ABI.
 - [x] Define the versioned canonical contract with resource, operation, event, and error shapes.
 - [x] Derive the canonical event vocabulary from the live protocol schema instead of maintaining a second event model.
+- [x] Map every advertised core operation to a live gateway method; report planned operations separately; resolve canonical names at dispatch.
 - [x] Define local/server profiles and fail closed on unavailable guarantees.
 - [x] Keep PostgreSQL as the single store; derive the active profile from database topology and report it from `platform.contract`.
 - [x] Implement ordered policy-rule evaluation without bypassing digest approvals.
