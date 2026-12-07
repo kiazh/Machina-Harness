@@ -177,6 +177,7 @@ from machina.gateway.features.plan import (
     plan_task_retry,
     plan_task_start,
 )
+from machina.gateway.features.platform_feature import platform_contract
 from machina.gateway.features.providers_feature import (
     models_list,
     models_set_effort,
@@ -392,6 +393,7 @@ METHODS: dict[str, Handler] = {
     "profile.set": profile_set,
     "profile.list": profile_list,
     "status": status,
+    "platform.contract": platform_contract,
     "agents.list": agents_list,
     "agents.save": agents_save,
     "agents.delete": agents_delete,

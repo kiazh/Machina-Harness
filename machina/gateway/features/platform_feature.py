@@ -1,12 +1,10 @@
-"""Canonical platform introspection for clients and SDK generators."""
+"""Canonical platform introspection for gateway clients."""
 
 from __future__ import annotations
 
 import os
+from typing import Any
 
-from fastapi import APIRouter, Depends
-
-from machina.api.auth import require_api_key
 from machina.platform.contract import (
     CONTRACT_VERSION,
     CORE_OPERATIONS,
@@ -15,12 +13,8 @@ from machina.platform.contract import (
 )
 from machina.platform.profiles import capability_matrix, profile
 
-router = APIRouter()
 
-
-@router.get("/api/v1/platform", dependencies=[Depends(require_api_key)])
-async def platform_contract() -> dict[str, object]:
-    """Return the canonical contract and the active deployment capability map."""
+async def platform_contract(_gw: Any, _params: dict[str, Any]) -> dict[str, Any]:
     active = os.environ.get("MACHINA_PROFILE", "server").strip().lower() or "server"
     return {
         "contractVersion": CONTRACT_VERSION,

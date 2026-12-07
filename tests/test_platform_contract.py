@@ -169,22 +169,12 @@ def test_core_operations_are_explicit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_platform_api_reports_the_canonical_contract(monkeypatch) -> None:
-    from httpx import ASGITransport, AsyncClient
+async def test_platform_gateway_reports_the_canonical_contract(monkeypatch) -> None:
+    from machina.gateway.features.platform_feature import platform_contract
 
-    from machina.api.app import create_app
+    monkeypatch.setenv("MACHINA_PROFILE", "server")
+    payload = await platform_contract(None, {})
 
-    monkeypatch.setenv("MACHINA_API_KEY", "platform-contract-test")
-    app = create_app()
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-        headers={"Authorization": "Bearer platform-contract-test"},
-    ) as client:
-        response = await client.get("/api/v1/platform")
-
-    assert response.status_code == 200
-    payload = response.json()
     assert payload["contractVersion"] == CONTRACT_VERSION
     assert payload["profile"]["name"] == "server"
     assert "session.prompt" in payload["coreOperations"]
