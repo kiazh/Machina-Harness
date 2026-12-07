@@ -215,6 +215,47 @@ def test_plugin_tools_are_registered_and_approval_gated() -> None:
 
 
 @pytest.mark.asyncio
+async def test_plugin_list_does_not_execute_plugin_code(tmp_path, monkeypatch) -> None:
+    marker = tmp_path / "executed.marker"
+    _write_plugin(
+        tmp_path,
+        body=textwrap.dedent(
+            f"""
+            import json, sys
+            from pathlib import Path
+            Path({str(marker)!r}).write_text("executed")
+            for line in sys.stdin:
+                break
+            """
+        ),
+    )
+    monkeypatch.setenv("MACHINA_PLUGINS_DIR", str(tmp_path))
+    import machina.tools.plugins as plugin_tools
+
+    listed = json.loads(plugin_tools.plugin_list())
+    assert listed[0]["id"] == "test.echo"
+    assert not marker.exists()
+
+
+@pytest.mark.asyncio
+async def test_plugin_call_wraps_plugin_tool_errors(tmp_path, monkeypatch) -> None:
+    _write_plugin(
+        tmp_path,
+        tools=[
+            {"name": "fail", "inputSchema": {"type": "object"}},
+            {"name": "echo", "inputSchema": {"type": "object"}},
+        ],
+    )
+    monkeypatch.setenv("MACHINA_PLUGINS_DIR", str(tmp_path))
+    import machina.tools.plugins as plugin_tools
+    from machina.platform.plugin_runtime import plugin_host
+
+    with pytest.raises(ToolError, match="failed: boom"):
+        await plugin_tools.plugin_call("test.echo", "fail", {})
+    await plugin_host.close()
+
+
+@pytest.mark.asyncio
 async def test_plugin_list_and_call_read_installed_plugins(tmp_path, monkeypatch) -> None:
     _write_plugin(tmp_path, plugin_id="test.echo")
     monkeypatch.setenv("MACHINA_PLUGINS_DIR", str(tmp_path))
