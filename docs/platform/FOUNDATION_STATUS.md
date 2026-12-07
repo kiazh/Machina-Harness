@@ -6,7 +6,8 @@ path. Do not present an item as shipped until its consumer is live.
 | Item | Wired? | Consumer | Risk if left |
 |---|---|---|---|
 | Slash-command rename | yes | UI dispatch, help, self-knowledge, docs | User muscle memory only |
-| `platform.contract` | yes | gateway method + generated TS contract | None; read-only metadata |
+| `platform.contract` | yes | gateway method + generated TS + canonical dispatch | None; read-only metadata, every advertised op resolves |
+| Canonical operation aliases | yes | gateway dispatch, HTTP turn/control guards, generated TS | None; unknown names still fail closed |
 | Canonical event vocabulary | yes | `platform.contract` derives from the live protocol schema | None; no second event model |
 | Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
 | Plugin manifest validation | yes | `platform.plugins` discovery | Discovery only; no execution host |
@@ -31,7 +32,8 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Plugin host → manifest loading, capability enforcement, sample plugin.
-2. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
-3. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
-4. OpenCode-compatible client/plugin adapter only after the contract is live.
+1. Implement planned operations in contract order: `permission.evaluate`, artifact reads, `agent.get`, `approval.get`, `workspace.get`.
+2. Plugin host → manifest loading, capability enforcement, sample plugin.
+3. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
+4. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
+5. OpenCode-compatible client/plugin adapter only after the contract is live.

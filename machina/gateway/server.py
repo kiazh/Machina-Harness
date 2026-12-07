@@ -558,6 +558,12 @@ class Gateway:
 
     async def _dispatch(self, method: str, params: dict[str, Any]) -> Any:
         """Run one method, raising typed ``RpcError`` failures."""
+        from machina.platform.contract import resolve_operation
+
+        if not isinstance(method, str) or not method.strip():
+            raise RpcError(INVALID_REQUEST, "invalid request")
+        requested_method = method
+        method = resolve_operation(method)
         # Token-based authentication: reject all methods except initialize
         # if the gateway has a token set and the caller hasn't authenticated.
         if self._auth_token is not None and method != "initialize":
@@ -568,7 +574,7 @@ class Gateway:
         handler = self._methods.get(method)
         if handler is None:
             logger.warning("Unknown method: %s", method)
-            raise RpcError(METHOD_NOT_FOUND, f"unknown method: {method}")
+            raise RpcError(METHOD_NOT_FOUND, f"unknown method: {requested_method}")
 
         raw_session_id = params.get("session_id") or params.get("sessionId")
         session_id = raw_session_id if isinstance(raw_session_id, str) else None
@@ -577,6 +583,7 @@ class Gateway:
                 "gateway",
                 "rpc",
                 method=method,
+                requested_method=(requested_method if requested_method != method else None),
                 transport=self._transport_label,
                 session_id=session_id,
             ):
