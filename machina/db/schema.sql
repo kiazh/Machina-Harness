@@ -928,6 +928,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_client_devices_prefix
 CREATE INDEX IF NOT EXISTS idx_client_devices_active
     ON client_devices(revoked_at) WHERE revoked_at IS NULL;
 ALTER TABLE client_devices ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- Legacy paired devices predate the TTL. Give active rows a bounded window
+-- instead of letting them remain valid forever; revoked rows stay dead.
+UPDATE client_devices SET expires_at = now() + interval '30 days'
+WHERE expires_at IS NULL AND revoked_at IS NULL;
 
 -- Semantic turn events for SSE replay. seq is monotonic per session,
 -- allocated from the dedicated cursor row so reconnecting clients never see

@@ -213,7 +213,8 @@ async def resolve_device_token(token: str) -> DeviceAuth:
     if (
         row is None
         or row["revoked_at"] is not None
-        or (row["expires_at"] is not None and row["expires_at"] <= _utcnow())
+        or row["expires_at"] is None
+        or row["expires_at"] <= _utcnow()
     ):
         raise DeviceTokenRejected("unknown or revoked device")
     if not hmac.compare_digest(str(row["token_hash"]), _hash_token(token)):
@@ -266,7 +267,7 @@ async def device_active(device_id: str) -> bool:
             await db.fetchval(
                 "SELECT EXISTS (SELECT 1 FROM client_devices "
                 "WHERE id = $1 AND revoked_at IS NULL "
-                "AND (expires_at IS NULL OR expires_at > now()))",
+                "AND expires_at IS NOT NULL AND expires_at > now())",
                 identifier,
             )
         )
