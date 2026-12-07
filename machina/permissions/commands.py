@@ -56,6 +56,32 @@ _GIT_COMMANDS = frozenset(
 )
 
 
+# Exact local inspection forms. Additional flags and operands can select
+# mutating behavior even when the command name looks read-only.
+_GIT_INSPECTIONS = frozenset(
+    {
+        ("branch",),
+        ("branch", "--list"),
+        ("remote",),
+        ("remote", "-v"),
+        ("remote", "--verbose"),
+        ("tag",),
+        ("tag", "-l"),
+        ("tag", "--list"),
+        ("stash", "list"),
+        ("worktree", "list"),
+        ("submodule", "status"),
+        ("symbolic-ref", "--short", "HEAD"),
+        ("version",),
+    }
+)
+_VERSION_COMMANDS = frozenset({"python", "python3", "node", "npm", "pnpm", "yarn", "uv", "git"})
+_FILE_INSPECTIONS = frozenset(
+    {"sort", "uniq", "stat", "cksum", "md5sum", "sha1sum", "sha256sum", "shasum"}
+)
+_SED_PRINT_LINES = re.compile(r"(?:[1-9][0-9]*(?:,[1-9][0-9]*)?)?p")
+
+
 def _strip_git_pager_flags(args: list[str]) -> list[str]:
     """Drop git's global ``--no-pager``/``-P`` before subcommand checks.
 
@@ -173,9 +199,23 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
         if not value.startswith("-"):
             path = Path(value.replace("\\", "/"))
             path = path if path.is_absolute() else Path(cwd) / path
-            if not path.resolve().is_relative_to(root):
+            try:
+                if not path.resolve().is_relative_to(root):
+                    return False
+            except (OSError, RuntimeError, ValueError):
                 return False
     command, args = executable_name(argv[0]), argv[1:]
+    if command in _VERSION_COMMANDS and args == ["--version"]:
+        return True
+    if command in _FILE_INSPECTIONS:
+        return len(args) == 1 and not args[0].startswith("-")
+    if command == "sed":
+        return (
+            len(args) == 3
+            and args[0] == "-n"
+            and _SED_PRINT_LINES.fullmatch(args[1]) is not None
+            and not args[2].startswith("-")
+        )
     if command == "mv":
         if len(args) != 3 or args[0] != "-n" or any(arg.startswith("-") for arg in args[1:]):
             return False
@@ -184,6 +224,12 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
     if command == "git":
         args = _strip_git_pager_flags(args)
         if not args:
+            return False
+        if tuple(args) in _GIT_INSPECTIONS:
+            return True
+        if args[0] == "grep" and any(
+            arg.startswith(("-O", "--open-files-in-pager")) for arg in args[1:]
+        ):
             return False
         return args[0] in _GIT_COMMANDS and not any(
             arg in {"--amend", "--force", "-f"} for arg in args[1:]
@@ -199,8 +245,37 @@ def routine_project_command(argv: list[str], cwd: str, root: Path) -> bool:
     return command in _PROJECT_COMMANDS
 
 
-def routine_shell_command(payload: str, cwd: str, root: Path) -> bool:
+def shell_stages_with_cwd(payload: str, cwd: str, root: Path) -> list[tuple[list[str], str]] | None:
+    """Classify one leading literal ``cd <dir> && <command>`` inside the workspace."""
     from machina.permissions.shell import simple_shell_commands
 
     stages = simple_shell_commands(payload)
-    return bool(stages and all(routine_project_command(stage, cwd, root) for stage in stages))
+    if not stages:
+        return None
+    if not any(stage[0] == "cd" for stage in stages):
+        return [(stage, cwd) for stage in stages]
+    if len(stages) != 2 or simple_shell_commands(payload, and_only=True) is None:
+        return None
+    navigation, command = stages
+    if navigation[0] != "cd" or len(navigation) != 2 or command[0] == "cd":
+        return None
+    operand = navigation[1]
+    # Explicit paths avoid CDPATH search. Keep logical and physical cwd the
+    # same by leaving parent navigation and symlink traversal to review.
+    if not operand.startswith(("./", "/")) or any("\\" in part for part in command):
+        return None
+    try:
+        target = Path(cwd).resolve() / operand
+        resolved = target.resolve(strict=True)
+        if target != resolved or not resolved.is_relative_to(root) or not resolved.is_dir():
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return [(command, str(resolved))]
+
+
+def routine_shell_command(payload: str, cwd: str, root: Path) -> bool:
+    stages = shell_stages_with_cwd(payload, cwd, root)
+    return bool(
+        stages and all(routine_project_command(stage, stage_cwd, root) for stage, stage_cwd in stages)
+    )

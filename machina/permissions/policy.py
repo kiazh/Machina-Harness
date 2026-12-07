@@ -789,7 +789,7 @@ def _sensitive_capabilities(req: ActionRequest) -> list[str]:
         command_path_values,
         executable_name,
         routine_project_command,
-        routine_shell_command,
+        shell_stages_with_cwd,
     )
 
     found = [c for c in (req.capabilities or []) if c in REVIEW_CAPABILITIES]
@@ -812,10 +812,20 @@ def _sensitive_capabilities(req: ActionRequest) -> list[str]:
 
         from machina.permissions.shell import simple_shell_commands
 
-        for stage in simple_shell_commands(req.shell_payload) or []:
-            found.extend(_sensitive_capabilities(replace(req, argv=stage, shell_payload="")))
-        if not routine_shell_command(req.shell_payload, req.cwd, root):
+        stages = shell_stages_with_cwd(req.shell_payload, req.cwd, root)
+        if not stages or not all(routine_project_command(stage, cwd, root) for stage, cwd in stages):
             found.append("opaque_execution_review")
+        # Reviewable chains still receive the existing best-effort sensitive
+        # labels even when their shell grammar prevents auto-approval.
+        checked_stages = stages or [
+            (stage, req.cwd) for stage in simple_shell_commands(req.shell_payload) or []
+        ]
+        for stage, stage_cwd in checked_stages:
+            if sensitive_path(stage_cwd, root):
+                found.append("credential_access")
+            found.extend(
+                _sensitive_capabilities(replace(req, argv=stage, cwd=stage_cwd, shell_payload=""))
+            )
         return sorted(set(found))
     routine = not req.shell_payload and routine_project_command(req.argv, req.cwd, root)
     if "opaque_execution" in (req.capabilities or []) and not routine:
@@ -823,8 +833,11 @@ def _sensitive_capabilities(req: ActionRequest) -> list[str]:
     paths = list(req.targets)
     if req.operation == "process.exec":
         for value in command_path_values(argv):
-            path = Path(value).expanduser()
-            paths.append(str((path if path.is_absolute() else Path(req.cwd) / path).resolve()))
+            try:
+                path = Path(value).expanduser()
+                paths.append(str((path if path.is_absolute() else Path(req.cwd) / path).resolve()))
+            except (OSError, RuntimeError, ValueError):
+                found.append("opaque_execution_review")
     if req.operation in {"file.read", "file.write", "process.exec"}:
         if any(sensitive_path(v, root) for v in paths):
             found.append("credential_access")
