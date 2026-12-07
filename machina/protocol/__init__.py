@@ -171,7 +171,7 @@ def canonical_http_event(data: dict[str, Any], session_id: str, turn_id: str) ->
             "tokens": data.get("tokens", 0),
             "iterations": data.get("iterations", 0),
             "toolCalls": data.get("toolCalls", 0),
-            "cancelled": False,
+            "cancelled": bool(data.get("cancelled", False)),
         }
         if "needsApproval" in data:
             fields["needsApproval"] = data["needsApproval"]
