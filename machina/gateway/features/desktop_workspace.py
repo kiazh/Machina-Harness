@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Any
 
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
-from machina.gateway.features._common import _str
+from machina.gateway.features._common import _require_local_transport, _str
 
 WORKSPACE_STATE_KEY = "desktop_workspace_root"
 
 
 async def runtime_select_workspace(gw, params: dict[str, Any]) -> dict[str, Any]:
+    _require_local_transport(gw, "runtime.selectWorkspace")
     from machina.core.session import session_manager
     from machina.core.turns import mutation_scope
     from machina.gateway.features.workspace import workspace_open

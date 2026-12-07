@@ -28,7 +28,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from machina.gateway.errors import INVALID_PARAMS, NOT_FOUND, RpcError
-from machina.gateway.features._common import _bool, _int
+from machina.gateway.features._common import _bool, _int, _require_local_transport
 from machina.workspace.lsp import LspManager
 from machina.workspace.models import (
     DEFAULT_LIST_LIMIT,
@@ -337,6 +337,7 @@ async def workspace_open(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     gateway token authenticates the human UI, and the workspace identity is
     minted server-side. Trust itself is the parameter the user must state.
     """
+    _require_local_transport(gw, "workspace.open")
     root = _raw_str(params, "root", max_len=MAX_PATH_CHARS)
     if "trust" not in params:
         raise RpcError(INVALID_PARAMS, "trust is required (an explicit trust decision)")
