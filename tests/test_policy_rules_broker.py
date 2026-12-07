@@ -155,6 +155,63 @@ async def test_deny_rule_blocks_a_routine_project_read(tmp_path, monkeypatch) ->
         )
 
 
+@pytest.mark.asyncio
+async def test_preview_returns_the_live_rule_verdict_without_a_card(tmp_path, monkeypatch) -> None:
+    _rules(
+        monkeypatch,
+        [{"action": "process.exec", "resource": "custom-linter *", "effect": "allow"}],
+    )
+
+    decision = await permission_broker.preview(_request(tmp_path))
+
+    assert decision.verdict == "allowed"
+    assert "policy allows" in decision.reason
+
+
+@pytest.mark.asyncio
+async def test_preview_denies_a_matching_rule(tmp_path, monkeypatch) -> None:
+    target = tmp_path / "secrets" / "token.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("do not read\n", encoding="utf-8")
+    _rules(monkeypatch, [{"action": "file.read", "resource": "secrets/*", "effect": "deny"}])
+
+    decision = await permission_broker.preview(
+        _request(tmp_path, operation="file.read", argv=[], targets=[str(target)])
+    )
+
+    assert decision.verdict == "denied"
+    assert "denied by policy" in decision.reason
+
+
+@pytest.mark.asyncio
+async def test_preview_requires_an_explicit_risk_capability_rule(tmp_path, monkeypatch) -> None:
+    _rules(monkeypatch, [{"action": "*", "resource": "*", "effect": "allow"}])
+
+    decision = await permission_broker.preview(_request(tmp_path, argv=["rm", "-rf", "build"]))
+
+    assert decision.verdict == "pending"
+    assert "destructive_system" in decision.sensitive
+
+    _rules(
+        monkeypatch,
+        [
+            {"action": "*", "resource": "*", "effect": "allow"},
+            {"action": "destructive_system", "resource": "*", "effect": "allow"},
+        ],
+    )
+    decision = await permission_broker.preview(_request(tmp_path, argv=["rm", "-rf", "build"]))
+    assert decision.verdict == "allowed"
+
+
+@pytest.mark.asyncio
+async def test_preview_never_activates_full_mode(tmp_path, monkeypatch) -> None:
+    _rules(monkeypatch, [{"action": "process.exec", "resource": "*", "effect": "allow"}])
+
+    decision = await permission_broker.preview(_request(tmp_path, mode="full"))
+
+    assert decision.verdict == "pending"
+
+
 def test_policy_rules_accept_a_json_environment_value() -> None:
     parsed = validate_value(
         "policy_rules",

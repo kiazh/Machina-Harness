@@ -33,7 +33,7 @@ from machina.permissions.policy import (
     decide,
 )
 from machina.platform.rules import Effect as RuleEffect
-from machina.platform.rules import PolicySet
+from machina.platform.rules import PolicyDecision, PolicySet
 
 logger = logging.getLogger(__name__)
 
@@ -376,31 +376,7 @@ class PermissionBroker:
             logger.exception("grant lookup failed; denying by default")
             raise ApprovalDenied("grant store unavailable") from None
         decision: Decision = decide(req, grants)
-        if decision.sensitive:
-            for capability in decision.sensitive:
-                risk = policy.resolve([capability], policy_resources)
-                if risk is not None and risk.effect is RuleEffect.DENY:
-                    audit_permission_verdict("denied", req, reason=risk.reason)
-                    raise ApprovalDenied(f"denied by policy: {risk.reason}")
-        if rule_decision is not None:
-            if rule_decision.effect is RuleEffect.ASK and decision.verdict == "allowed":
-                decision = Decision(
-                    "pending",
-                    f"policy requires review: {rule_decision.reason}",
-                    req,
-                    sensitive=decision.sensitive,
-                )
-            elif (
-                rule_decision.effect is RuleEffect.ALLOW
-                and decision.verdict == "pending"
-                and _rule_can_upgrade(req, decision, policy, policy_resources)
-            ):
-                decision = Decision(
-                    "allowed",
-                    f"policy allows: {rule_decision.reason}",
-                    req,
-                    sensitive=decision.sensitive,
-                )
+        decision = self._apply_policy(req, decision, policy, policy_resources, rule_decision)
         log_event(
             "permissions.guard",
             operation=req.operation,
@@ -439,6 +415,69 @@ class PermissionBroker:
         if handler is None:
             return await self._guard_headless(req)
         return await self._guard_interactive(req, handler, principal)
+
+    def _apply_policy(
+        self,
+        req: ActionRequest,
+        decision: Decision,
+        policy: PolicySet,
+        resources: list[str],
+        rule_decision: PolicyDecision | None,
+    ) -> Decision:
+        """Layer operator rules on the risk decision (shared by guard/preview)."""
+        if decision.sensitive:
+            for capability in decision.sensitive:
+                risk = policy.resolve([capability], resources)
+                if risk is not None and risk.effect is RuleEffect.DENY:
+                    return Decision(
+                        "denied",
+                        f"denied by policy: {risk.reason}",
+                        req,
+                        sensitive=decision.sensitive,
+                    )
+        if rule_decision is not None:
+            if rule_decision.effect is RuleEffect.ASK and decision.verdict == "allowed":
+                decision = Decision(
+                    "pending",
+                    f"policy requires review: {rule_decision.reason}",
+                    req,
+                    sensitive=decision.sensitive,
+                )
+            elif (
+                rule_decision.effect is RuleEffect.ALLOW
+                and decision.verdict == "pending"
+                and _rule_can_upgrade(req, decision, policy, resources)
+            ):
+                decision = Decision(
+                    "allowed",
+                    f"policy allows: {rule_decision.reason}",
+                    req,
+                    sensitive=decision.sensitive,
+                )
+        return decision
+
+    async def preview(self, req: ActionRequest) -> Decision:
+        """Return the same verdict guard would reach, without creating a card.
+
+        Dry-run only: no approval row, no claim, no execution stamp. Used by
+        `permissions.evaluate` so clients can explain why an action would ask.
+        """
+        try:
+            policy = _configured_policy()
+            resources = _policy_resources(req)
+            rule_decision = policy.resolve(_policy_actions(req), resources)
+        except Exception:
+            logger.exception("policy preview failed")
+            return Decision("denied", "policy configuration unavailable", req)
+        if rule_decision is not None and rule_decision.effect is RuleEffect.DENY:
+            return Decision("denied", f"denied by policy: {rule_decision.reason}", req)
+        try:
+            grants = await _store.list_grants(req.session_id) if req.session_id else []
+        except Exception:
+            logger.exception("grant preview lookup failed")
+            return Decision("denied", "grant store unavailable", req)
+        decision = decide(req, grants)
+        return self._apply_policy(req, decision, policy, resources, rule_decision)
 
     async def _guard_headless(self, req: ActionRequest) -> ActionRequest:
         """No approver: resume an approved action or pause with a record."""

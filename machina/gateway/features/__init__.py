@@ -14,6 +14,7 @@ from machina.gateway.features._common import (
     coerce_config_value,
 )
 from machina.gateway.features.agents import (
+    agent_get,
     agents_delete,
     agents_history,
     agents_list,
@@ -156,11 +157,13 @@ from machina.gateway.features.meta_harness import (
     meta_route,
 )
 from machina.gateway.features.mode import (
+    approval_get,
     approvals_list,
     approvals_resolve,
     mode_get,
     mode_revoke,
     mode_set,
+    permission_evaluate,
     policy_list,
 )
 from machina.gateway.features.nowplaying import nowplaying_command, nowplaying_get
@@ -401,6 +404,7 @@ METHODS: dict[str, Handler] = {
     "platform.contract": platform_contract,
     "platform.plugins": platform_plugins,
     "agents.list": agents_list,
+    "agents.get": agent_get,
     "agents.save": agents_save,
     "agents.delete": agents_delete,
     "agents.run": agents_run,
@@ -414,7 +418,9 @@ METHODS: dict[str, Handler] = {
     "mode.set": mode_set,
     "mode.revoke": mode_revoke,
     "policy.list": policy_list,
+    "permissions.evaluate": permission_evaluate,
     "approvals.list": approvals_list,
+    "approvals.get": approval_get,
     "approvals.resolve": approvals_resolve,
     "changes.list": changes_list,
     "changes.diff": changes_diff,

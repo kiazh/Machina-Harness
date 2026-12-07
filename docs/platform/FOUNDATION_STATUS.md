@@ -33,8 +33,7 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Implement planned operations in contract order: `permission.evaluate`, artifact reads, `agent.get`, `approval.get`, `workspace.get`.
-2. Plugin host → manifest loading, capability enforcement, sample plugin.
-3. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
-4. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
-5. OpenCode-compatible client/plugin adapter only after the contract is live.
+1. Implement planned operations in contract order: artifact reads and `workspace.get`.
+2. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
+3. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
+4. OpenCode-compatible client/plugin adapter only after the contract is live.

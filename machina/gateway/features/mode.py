@@ -11,7 +11,7 @@ from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
 
-from machina.gateway.features._common import _bool, _str
+from machina.gateway.features._common import _bool, _int, _str
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,78 @@ async def policy_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
             for rule in policy.rules
         ],
         "count": len(policy.rules),
+    }
+
+
+async def permission_evaluate(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Dry-run the broker decision for one proposed action.
+
+    Uses the exact request builder, risk policy, grants, and ordered rules the
+    broker uses, but never creates an approval row or an execution claim.
+    """
+    from machina.permissions.broker import permission_broker
+    from machina.permissions.policy import MODES, build_request
+
+    operation = _str(params, "operation", max_len=80)
+    mode = _str(params, "mode", required=False, max_len=20).lower()
+    if mode and mode not in MODES:
+        raise RpcError(INVALID_PARAMS, "mode must be ask|workspace|sandbox|full")
+    backend = _str(params, "backend", required=False, max_len=20).lower() or "host"
+    if backend not in ("host", "sandbox"):
+        raise RpcError(INVALID_PARAMS, "backend must be host|sandbox")
+
+    def _strings(key: str, *, limit: int = 32, max_len: int = 500) -> list[str]:
+        raw = params.get(key) or []
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise RpcError(INVALID_PARAMS, f"{key} must be a list of strings")
+        if len(raw) > limit:
+            raise RpcError(INVALID_PARAMS, f"{key} may contain at most {limit} items")
+        if any(len(item) > max_len for item in raw):
+            raise RpcError(INVALID_PARAMS, f"{key} items must be at most {max_len} characters")
+        return raw
+
+    def _raw(key: str, *, max_len: int) -> str:
+        value = params.get(key) or ""
+        if not isinstance(value, str):
+            raise RpcError(INVALID_PARAMS, f"{key} must be a string")
+        if len(value) > max_len:
+            raise RpcError(INVALID_PARAMS, f"{key} is too long (max {max_len} characters)")
+        return value
+
+    capabilities = _strings("capabilities", limit=32, max_len=80)
+    session_id = params.get("sessionId") or params.get("session_id")
+    if session_id:
+        session = await gw.get_session(params)
+        session_id = str(session.id)
+    try:
+        request = build_request(
+            operation=operation,
+            targets=_strings("targets"),
+            argv=_strings("argv", limit=64),
+            shell_payload=_raw("shell", max_len=20_000),
+            cwd=_str(params, "cwd", required=False, max_len=2_000),
+            content=_raw("content", max_len=200_000),
+            mode=mode or None,
+            backend=backend,
+            agent_id=_str(params, "agentId", required=False, max_len=80),
+            session_id=str(session_id or ""),
+            capabilities=capabilities,
+            network=_strings("network", limit=16, max_len=2_000),
+            tool=_str(params, "tool", required=False, max_len=80),
+            timeout=_int(params, "timeout", 60, 1, 3600),
+        )
+    except (ValueError, OSError) as error:
+        raise RpcError(INVALID_PARAMS, f"invalid action: {error}") from None
+    decision = await permission_broker.preview(request)
+    return {
+        "verdict": decision.verdict,
+        "reason": decision.reason,
+        "operation": request.operation,
+        "mode": request.mode,
+        "backend": request.backend,
+        "digest": request.digest,
+        "sensitive": list(decision.sensitive),
+        "approvalRequired": decision.verdict == "pending",
     }
 
 
@@ -243,6 +315,24 @@ async def approvals_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
     session = await gw.get_session(params)
     return {"approvals": await _store.list_pending(str(session.id))}
+
+
+async def approval_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return one approval card, scoped to its owning session."""
+    gw.require_db()
+    from machina.permissions import store as _store
+    from machina.protocol import approval_fields
+
+    request_id = _str(params, "requestId", max_len=64)
+    record = await _store.get_approval(request_id)
+    if record is None:
+        raise RpcError(INVALID_PARAMS, "unknown approval")
+    bound_session = params.get("sessionId", params.get("session_id"))
+    if bound_session is None or not str(bound_session).strip():
+        raise RpcError(INVALID_PARAMS, "sessionId is required to prove approval ownership")
+    if str(bound_session) != str(record.get("session_id") or ""):
+        raise RpcError(INVALID_PARAMS, "approval does not belong to this session")
+    return {"approval": approval_fields(record)}
 
 
 async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

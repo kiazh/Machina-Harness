@@ -14,12 +14,12 @@ Every surface adapts to this contract; transports do not own domain logic.
 
 Callable through the gateway under their canonical names; `platform.contract`
 reports the exact method each resolves to (`coreOperationMethods`):
-`session.create|get|list|prompt|interrupt|compact|delete`, `approval.list|reply`,
-`agent.list`, `model.list`, `provider.list`, `plugin.list`, `skill.list`,
-`tool.list`, `config.get|set`.
+`session.create|get|list|prompt|interrupt|compact|delete`,
+`agent.get|list`, `approval.get|list|reply`, `model.list`, `provider.list`,
+`permission.evaluate`, `plugin.list`, `skill.list`, `tool.list`,
+`config.get|set`.
 
-Designed but not callable yet: `agent.get`, `approval.get`,
-`artifact.get|list`, `permission.evaluate`, `workspace.get`. They are reported
+Designed but not callable yet: `artifact.get|list`, `workspace.get`. They are reported
 as `plannedOperations`, never as core.
 
 Transport-native method names keep working; the gateway resolves canonical

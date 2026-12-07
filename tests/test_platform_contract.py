@@ -214,8 +214,9 @@ def test_plugin_manifest_rejects_unsafe_or_unknown_values(mapping: dict) -> None
 
 def test_core_operations_are_explicit() -> None:
     assert is_core_operation("session.prompt")
-    assert not is_core_operation("permission.evaluate")
-    assert is_planned_operation("permission.evaluate")
+    assert is_core_operation("permission.evaluate")
+    assert not is_planned_operation("permission.evaluate")
+    assert is_planned_operation("artifact.list")
     assert not is_planned_operation("session.prompt")
     assert not is_core_operation("host.setup")
 
@@ -232,7 +233,8 @@ async def test_platform_gateway_reports_the_canonical_contract(monkeypatch) -> N
     assert payload["profile"]["name"] == "server"
     assert "session.prompt" in payload["coreOperations"]
     assert payload["coreOperationMethods"]["session.prompt"] == "prompt.submit"
-    assert "permission.evaluate" in payload["plannedOperations"]
+    assert payload["coreOperationMethods"]["permission.evaluate"] == "permissions.evaluate"
+    assert "artifact.list" in payload["plannedOperations"]
     assert "message.delta" in payload["events"]
     assert set(payload["profiles"]) == {LOCAL, SERVER}
 

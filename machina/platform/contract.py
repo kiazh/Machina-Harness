@@ -45,12 +45,15 @@ RESOURCE_KINDS = frozenset(
 #: instead of being advertised as core. Clients may call either name; the
 #: gateway resolves canonical names at the dispatch boundary.
 CORE_OPERATION_METHODS: dict[str, str] = {
+    "agent.get": "agents.get",
     "agent.list": "agents.list",
+    "approval.get": "approvals.get",
     "approval.list": "approvals.list",
     "approval.reply": "approvals.resolve",
     "config.get": "config.get",
     "config.set": "config.set",
     "model.list": "models.list",
+    "permission.evaluate": "permissions.evaluate",
     "plugin.list": "platform.plugins",
     "provider.list": "providers.list",
     "session.create": "session.create",
@@ -73,11 +76,8 @@ CORE_OPERATIONS = frozenset(CORE_OPERATION_METHODS)
 #: reported separately so clients can plan without mistaking them for live.
 PLANNED_OPERATIONS = frozenset(
     {
-        "agent.get",
-        "approval.get",
         "artifact.get",
         "artifact.list",
-        "permission.evaluate",
         "workspace.get",
     }
 )
