@@ -3,12 +3,14 @@
 ## Contract
 
 `machina/platform/contract.py` is the single source for the contract version,
-canonical resource kinds, core operations, event types, event envelopes, and
-error bodies. Validation rejects unknown events, missing session identity,
-non-positive sequence numbers, wrong versions, and non-object data.
+canonical resource kinds, core operations, the canonical-operation to live
+gateway-method map, event types, and error bodies. Event names and validation
+come from the live protocol schema in `machina/protocol/events.json`; there is
+no second event model.
 
 Transports keep their framing but must translate to these shapes. Adding a
-domain operation means adding it here first.
+domain operation means adding it here first, with a live method and a test
+that proves the method exists.
 
 ## Profiles
 

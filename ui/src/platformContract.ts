@@ -24,31 +24,52 @@ export const PLATFORM_RESOURCES = [
 export type PlatformResource = (typeof PLATFORM_RESOURCES)[number];
 
 export const PLATFORM_CORE_OPERATIONS = [
-  "agent.get",
   "agent.list",
-  "approval.get",
   "approval.list",
   "approval.reply",
-  "artifact.get",
-  "artifact.list",
   "config.get",
   "config.set",
   "model.list",
-  "permission.evaluate",
   "plugin.list",
   "provider.list",
-  "session.compact",
   "session.create",
   "session.delete",
-  "session.get",
   "session.interrupt",
   "session.list",
   "session.prompt",
-  "skill.list",
+  "skill.list"
+] as const;
+export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
+
+export const PLATFORM_CORE_OPERATION_METHODS = {
+  "agent.list": "agents.list",
+  "approval.list": "approvals.list",
+  "approval.reply": "approvals.resolve",
+  "config.get": "config.get",
+  "config.set": "config.set",
+  "model.list": "models.list",
+  "plugin.list": "platform.plugins",
+  "provider.list": "providers.list",
+  "session.create": "session.create",
+  "session.delete": "session.delete",
+  "session.interrupt": "prompt.cancel",
+  "session.list": "session.list",
+  "session.prompt": "prompt.submit",
+  "skill.list": "skills.list"
+} as const;
+
+export const PLATFORM_PLANNED_OPERATIONS = [
+  "agent.get",
+  "approval.get",
+  "artifact.get",
+  "artifact.list",
+  "permission.evaluate",
+  "session.compact",
+  "session.get",
   "tool.list",
   "workspace.get"
 ] as const;
-export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
+export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];
 
 export const PLATFORM_EVENT_TYPES = [
   "agent.child",

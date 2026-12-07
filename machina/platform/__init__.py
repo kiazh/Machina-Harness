@@ -2,13 +2,17 @@
 
 from machina.platform.contract import (
     CONTRACT_VERSION,
+    CORE_OPERATION_METHODS,
     CORE_OPERATIONS,
     EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
+    PLANNED_OPERATIONS,
     RESOURCE_KINDS,
     ContractError,
     ErrorBody,
     is_core_operation,
+    is_planned_operation,
+    resolve_operation,
 )
 from machina.platform.plugin_host import PluginDiscoveryError, discover_plugins, plugins_dir
 from machina.platform.plugins import (
@@ -31,10 +35,12 @@ from machina.platform.rules import Effect, PolicyDecision, PolicyRule, PolicySet
 
 __all__ = [
     "CONTRACT_VERSION",
+    "CORE_OPERATION_METHODS",
     "CORE_OPERATIONS",
     "EVENT_CONTRACT_VERSION",
     "EVENT_TYPES",
     "LOCAL",
+    "PLANNED_OPERATIONS",
     "PLUGIN_API_VERSION",
     "PROFILES",
     "RESOURCE_KINDS",
@@ -56,6 +62,8 @@ __all__ = [
     "capability_matrix",
     "discover_plugins",
     "is_core_operation",
+    "is_planned_operation",
     "plugins_dir",
     "profile",
+    "resolve_operation",
 ]
