@@ -32,9 +32,8 @@ from machina.platform.plugins import (
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOLS = 64
-MAX_MESSAGE_BYTES = 1_000_000
 MAX_TOOLS_PER_PLUGIN = 64
+MAX_MESSAGE_BYTES = 1_000_000
 TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 START_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
@@ -268,6 +267,8 @@ class PluginProcess:
                 line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
             except TimeoutError:
                 raise PluginRuntimeError(f"plugin timed out during {method}") from None
+            except (ValueError, asyncio.LimitOverrunError):
+                raise PluginRuntimeError("plugin message exceeds the size limit") from None
             if not line:
                 raise PluginRuntimeError(self._crash_message(f"plugin exited during {method}"))
             if len(line) > MAX_MESSAGE_BYTES:
@@ -331,6 +332,16 @@ class PluginProcess:
             self._stderr_task.cancel()
             self._stderr_task = None
 
+    def terminate_now(self) -> None:
+        """Synchronous last resort when the event loop that owned us is gone."""
+        process = self._process
+        self._process = None
+        if process is not None and process.returncode is None:
+            try:
+                process.terminate()
+            except (ProcessLookupError, OSError):
+                pass
+
 
 class PluginHost:
     """Lazily started plugin processes, keyed by manifest identity."""
@@ -344,6 +355,9 @@ class PluginHost:
         loop = asyncio.get_running_loop()
         if self._loop is not loop:
             # Locks bind to one loop; a new loop (tests, restart) starts clean.
+            # The old loop cannot await cleanup, so terminate synchronously.
+            for process in self._processes.values():
+                process.terminate_now()
             self._processes.clear()
             self._locks.clear()
             self._loop = loop

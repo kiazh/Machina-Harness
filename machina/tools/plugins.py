@@ -72,7 +72,10 @@ def plugin_list() -> str:
 )
 async def plugin_call(plugin_id: str, tool: str, arguments: dict[str, Any] | None = None) -> str:
     """Invoke one plugin tool and return explicitly untrusted output."""
-    entry = plugin_entry(plugin_id)
+    try:
+        entry = plugin_entry(plugin_id)
+    except ValueError as error:
+        raise ToolError(f"plugin discovery failed: {error}") from None
     if entry is None:
         raise ToolError(f"unknown plugin: {plugin_id}")
     manifest, directory = entry
