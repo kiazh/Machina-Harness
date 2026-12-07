@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 from machina.core.exceptions import ToolError
-from machina.core.session_recall import SessionRecall
 from machina.tools.agents import active_agent_scope
 from machina.tools.base import registry
 
@@ -32,6 +31,8 @@ async def _owner_scope() -> tuple[str, uuid.UUID]:
 )
 async def session_recall(query: str) -> str:
     """Return matching live and archived transcript chunks from other chats."""
+    from machina.core.session_recall import SessionRecall
+
     agent_id, current_session_id = await _owner_scope()
     try:
         hits = await SessionRecall().discover(
@@ -68,6 +69,8 @@ async def session_recall(query: str) -> str:
 )
 async def session_recall_window(session_id: str, chunk_id: str) -> str:
     """Return a small chronological window around a matching chunk."""
+    from machina.core.session_recall import SessionRecall
+
     agent_id = await _owner_agent()
     try:
         target_session_id = uuid.UUID(session_id)

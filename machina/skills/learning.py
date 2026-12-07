@@ -21,7 +21,6 @@ from typing import Any
 
 from machina.core.config import config
 from machina.core.exceptions import UsageBudgetExceededError
-from machina.core.usage import usage_store
 from machina.db.connection import db
 from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
@@ -370,6 +369,8 @@ class LearningReviewer:
             names = [str(call.get("tool", ""))[:60] for call in tool_calls[:8]]
             prompt += f"Tools used: {', '.join(names)}\n"
         try:
+            from machina.core.usage import usage_store
+
             completion = await asyncio.wait_for(
                 usage_store.complete_call(
                     provider,
