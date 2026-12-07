@@ -61,6 +61,7 @@ def _add_file(tar: tarfile.TarFile, source: Path, name: str, *, mode: int = 0o64
     info.uid = info.gid = 0
     info.uname = info.gname = ""
     info.mtime = _FIXED_MTIME
+    info.pax_headers = {}
     # Never derive the mode from the local checkout: git does not preserve
     # executable bits consistently across platforms, which would make the
     # published hash differ from CI's rebuild.
@@ -82,6 +83,7 @@ def _add_tree(tar: tarfile.TarFile, root: Path, directory: Path, prefix: str) ->
         info.uid = info.gid = 0
         info.uname = info.gname = ""
         info.mtime = _FIXED_MTIME
+        info.pax_headers = {}
         tar.addfile(info)
         for name in sorted(files):
             if name in SKIP_PARTS or name.endswith(SKIP_SUFFIXES):
@@ -96,7 +98,9 @@ def _gzip_tar(build) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as tar:
         build(tar)
-    return gzip.compress(buffer.getvalue(), compresslevel=9, mtime=0)
+    # Level 0 emits stored deflate blocks: every zlib build produces the same
+    # bytes, unlike level 9 whose output can differ between macOS and Linux.
+    return gzip.compress(buffer.getvalue(), compresslevel=0, mtime=0)
 
 
 def build_setup_source(root: Path) -> tuple[bytes, str]:
@@ -110,6 +114,7 @@ def build_setup_source(root: Path) -> tuple[bytes, str]:
         info.uid = info.gid = 0
         info.uname = info.gname = ""
         info.mtime = _FIXED_MTIME
+        info.pax_headers = {}
         tar.addfile(info)
         for name in SOURCE_FILES:
             source = root / name
