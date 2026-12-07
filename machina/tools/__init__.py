@@ -30,6 +30,7 @@ _TOOL_MODULES = (
     "plan",  # create and index an OpenSpec change
     "opencli",  # allowlisted logged-in Chrome via the opencli CLI
     "mcp",  # lazy connector catalogs and exact remote calls
+    "plugins",  # installed plugin manifests and out-of-process tool calls
     "memory",  # remember, recall
     "rsi_propose",  # propose_improvement (human-gated self-improvement)
     "questions",  # ask_user (interactive multiple-choice pause)

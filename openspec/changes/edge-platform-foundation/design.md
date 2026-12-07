@@ -46,5 +46,10 @@ relative entrypoint, API version, description, and declared capabilities
 (agents, commands, filesystem, hooks, network, providers, storage, tools, UI).
 
 Unknown capabilities, path traversal, non-slug ids, non-semver versions, and
-wrong API versions fail closed. The host grants only declared capabilities;
-third-party plugins are expected to run outside the core process.
+wrong API versions fail closed. The host runs plugins outside the core process
+over line-delimited JSON-RPC (`initialize`, `tools/call`, `shutdown`), passes an
+allowlisted environment with no provider keys or OAuth tokens, validates the
+tools and capabilities a plugin returns, and bounds responses and call time.
+The `plugin_call` agent tool declares `exec`/`net` effects, so every call enters
+the digest-bound approval and claim boundary. This is a capability envelope,
+not an OS sandbox; installed code runs as the user.

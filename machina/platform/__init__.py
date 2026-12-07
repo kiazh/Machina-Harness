@@ -15,6 +15,14 @@ from machina.platform.contract import (
     resolve_operation,
 )
 from machina.platform.plugin_host import PluginDiscoveryError, discover_plugins, plugins_dir
+from machina.platform.plugin_runtime import (
+    PluginCallResult,
+    PluginHost,
+    PluginProcess,
+    PluginRuntimeError,
+    PluginTool,
+    plugin_host,
+)
 from machina.platform.plugins import (
     PLUGIN_API_VERSION,
     PluginCapability,
@@ -53,9 +61,14 @@ __all__ = [
     "Effect",
     "ErrorBody",
     "PluginCapability",
+    "PluginCallResult",
     "PluginDiscoveryError",
+    "PluginHost",
     "PluginManifest",
     "PluginManifestError",
+    "PluginProcess",
+    "PluginRuntimeError",
+    "PluginTool",
     "PolicyDecision",
     "PolicyRule",
     "PolicySet",
@@ -66,6 +79,7 @@ __all__ = [
     "discover_plugins",
     "is_core_operation",
     "is_planned_operation",
+    "plugin_host",
     "plugins_dir",
     "profile",
     "profile_for_database",

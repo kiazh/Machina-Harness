@@ -79,6 +79,8 @@ capabilities from: `agents`, `commands`, `filesystem`, `hooks`, `network`,
 
 Unknown capabilities, traversing entrypoints, malformed ids/versions, and
 mismatched API versions fail closed. Discovery is live through
-`platform.plugins`; it reads manifests only and never executes plugin code.
-The execution host is the next slice, and the design requires third-party
-plugins to run outside the core process with only declared capabilities.
+`platform.plugins`; execution is live through the `plugin_call` agent tool,
+which starts the plugin out of process and is approval-gated by the broker
+(`exec`/`net` effects, exact arguments in the digest). The host never passes
+provider keys or OAuth tokens to a plugin and accepts only `initialize`,
+`tools/call`, and `shutdown`. See `docs/platform/PLUGINS.md`.

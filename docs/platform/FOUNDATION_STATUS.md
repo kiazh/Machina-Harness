@@ -10,7 +10,8 @@ path. Do not present an item as shipped until its consumer is live.
 | Canonical operation aliases | yes | gateway dispatch, HTTP turn/control guards, generated TS | None; unknown names still fail closed |
 | Canonical event vocabulary | yes | `platform.contract` derives from the live protocol schema | None; no second event model |
 | Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
-| Plugin manifest validation | yes | `platform.plugins` discovery | Discovery only; no execution host |
+| Plugin manifest validation | yes | `platform.plugins` discovery + `/plugins` | None; manifests parse before execution |
+| Plugin execution host | yes | `plugin_call` agent tool + approval broker | Plugin runs as the installing user; capability envelope is not an OS sandbox |
 | `local` profile | yes | `platform.contract` topology detection | Needs a container runtime or external PostgreSQL on unsupported hosts |
 
 ## Hard rules for the next slices

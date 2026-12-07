@@ -128,6 +128,20 @@ export interface PolicyListResult {
 	count: number;
 }
 
+export interface PluginInfo {
+	apiVersion: string;
+	id: string;
+	version: string;
+	entrypoint: string;
+	description: string;
+	capabilities: string[];
+}
+
+export interface PluginsResult {
+	directory: string;
+	plugins: PluginInfo[];
+}
+
 export interface EffectiveCredentialState {
 	effectiveSet?: boolean | null;
 	effectiveSource?: string;

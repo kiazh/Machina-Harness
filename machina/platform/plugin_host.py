@@ -23,15 +23,18 @@ def plugins_dir() -> Path:
     return Path(override).expanduser() if override else Path.home() / ".machina" / "plugins"
 
 
-def discover_plugins(directory: Path | None = None) -> list[PluginManifest]:
+def discover_plugin_entries(
+    directory: Path | None = None,
+) -> list[tuple[PluginManifest, Path]]:
+    """Return validated manifests paired with the directory that owns them."""
     root = (directory or plugins_dir()).expanduser()
     if not root.exists():
         return []
     if not root.is_dir():
         raise PluginDiscoveryError(f"plugin directory is not a directory: {root}")
-    manifests: dict[str, PluginManifest] = {}
+    entries: dict[str, tuple[PluginManifest, Path]] = {}
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
-        if len(manifests) >= MAX_PLUGINS:
+        if len(entries) >= MAX_PLUGINS:
             raise PluginDiscoveryError(f"plugin directory exceeds {MAX_PLUGINS} entries")
         if entry.is_symlink() or not entry.is_dir():
             continue
@@ -49,10 +52,24 @@ def discover_plugins(directory: Path | None = None) -> list[PluginManifest]:
             raise PluginDiscoveryError(
                 f"invalid plugin manifest {manifest_path}: {error}"
             ) from error
-        if manifest.id in manifests:
+        if manifest.id in entries:
             raise PluginDiscoveryError(f"duplicate plugin id: {manifest.id}")
-        manifests[manifest.id] = manifest
-    return [manifests[key] for key in sorted(manifests)]
+        entries[manifest.id] = (manifest, entry)
+    return [entries[key] for key in sorted(entries)]
+
+
+def discover_plugins(directory: Path | None = None) -> list[PluginManifest]:
+    return [manifest for manifest, _dir in discover_plugin_entries(directory)]
+
+
+def plugin_entry(
+    plugin_id: str, directory: Path | None = None
+) -> tuple[PluginManifest, Path] | None:
+    wanted = str(plugin_id or "").strip()
+    for manifest, entry in discover_plugin_entries(directory):
+        if manifest.id == wanted:
+            return manifest, entry
+    return None
 
 
 async def platform_plugins(_gw: Any, params: dict[str, Any]) -> dict[str, Any]:
