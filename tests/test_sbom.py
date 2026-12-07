@@ -104,3 +104,24 @@ dependencies = ["rich==13.9.4"]
         {"name": "machina:resolution", "value": "pyproject"}
     ]
     assert [c["name"] for c in document["components"]] == ["rich"]
+
+
+def test_sbom_labels_an_empty_lock_fallback_as_pyproject(tmp_path: Path) -> None:
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        """
+[project]
+name = "demo"
+version = "1.2.3"
+dependencies = ["rich==13.9.4"]
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+
+    document = build_sbom(project)
+
+    assert document["metadata"]["properties"] == [
+        {"name": "machina:resolution", "value": "pyproject"}
+    ]
+    assert [c["name"] for c in document["components"]] == ["rich"]

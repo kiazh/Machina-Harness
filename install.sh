@@ -33,7 +33,7 @@
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/kiazh/Machina-Harness.git}"
-REPO_REF="${MACHINA_INSTALL_REF:-v2.5.0}"
+REPO_REF="${MACHINA_INSTALL_REF:-v2.5.1}"
 INSTALL_DIR="${MACHINA_INSTALL_DIR:-}"
 DO_DEV=0
 DO_UI=1

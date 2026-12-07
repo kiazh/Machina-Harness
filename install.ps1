@@ -17,7 +17,7 @@
 
 $ErrorActionPreference = "Stop"
 $RepoUrl = if ($env:REPO_URL) { $env:REPO_URL } else { "https://github.com/kiazh/Machina-Harness.git" }
-$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "v2.5.0" }
+$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "v2.5.1" }
 $InstallDir = if ($env:MACHINA_INSTALL_DIR) { $env:MACHINA_INSTALL_DIR } else { Join-Path (Get-Location) "machina" }
 $NoUI = ($env:MACHINA_NO_UI -eq "1")
 $Dev = ($env:MACHINA_DEV -eq "1")

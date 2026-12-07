@@ -132,8 +132,10 @@ def build_sbom(project_file: Path, lock_file: Path | None = None) -> dict[str, A
         candidate = project_file.with_name("uv.lock")
         lock_file = candidate if candidate.is_file() else None
     components: dict[tuple[str, str], dict[str, Any]] = {}
+    used_lock = False
     if lock_file is not None:
         components = _locked_components(lock_file)
+        used_lock = bool(components)
     if not components:
         components = _declared_components(project)
     name = str(project.get("name") or "machina")
@@ -152,7 +154,7 @@ def build_sbom(project_file: Path, lock_file: Path | None = None) -> dict[str, A
             "properties": [
                 {
                     "name": "machina:resolution",
-                    "value": "uv.lock" if lock_file is not None and components else "pyproject",
+                    "value": "uv.lock" if used_lock else "pyproject",
                 }
             ],
         },
