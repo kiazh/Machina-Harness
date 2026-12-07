@@ -29,7 +29,7 @@ preserve the previous live setting. Configure only trusted backend endpoints.
 | Extensions | `vector`, `pg_trgm`; install with an administrative role before using a restricted runtime role. |
 | Test isolation | `MACHINA_TEST_DATABASE_URL` must name a separate test database. Never point it at production. |
 | Provider | `MACHINA_PROVIDER`, `MACHINA_MODEL`, matching provider key, or operator-configured Ollama service. |
-| HTTP authorization | `MACHINA_API_KEY`; terminate TLS at a trusted edge. `/health` and `/ready` are public; `/metrics` requires authentication. |
+| HTTP authorization | `MACHINA_API_KEY`; terminate TLS at a trusted edge. `/health` and `/ready` are public; `/metrics` requires authentication. When OIDC is enabled, `MACHINA_OIDC_ALLOWED_SUBJECTS` must list the operator subjects; an empty allowlist fails closed. Host mutation over `/rpc` remains on the local API key unless `MACHINA_OIDC_ALLOW_HOST=1` is explicitly set for remote setup. |
 | Local gateway | `MACHINA_GATEWAY_TOKEN`; TUI launcher provisions its own token. Do not publish unauthenticated stdio transport. |
 | Provenance | `MACHINA_PROVENANCE_KEY`, distinct from API/provider keys. |
 | MCP OAuth | `MACHINA_OAUTH_MASTER_KEY` (base64 of exactly 32 bytes) on headless/Docker hosts with no allowlisted OS keyring; without it OAuth reports `storage_unavailable`. State lives under `~/.machina/oauth/` (directory 0700, files 0600) or the OS keyring (`Machina/MCP-OAuth`). |

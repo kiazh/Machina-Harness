@@ -37,6 +37,16 @@ def test_oidc_is_off_unless_issuer_and_audience_are_both_set(monkeypatch) -> Non
     assert oidc.configured() is False
 
 
+def test_oidc_without_an_operator_allowlist_fails_closed(monkeypatch) -> None:
+    monkeypatch.setattr(auth, "configured_key", lambda: None)
+    monkeypatch.setenv(oidc.OIDC_ISSUER_ENV, "https://issuer.example")
+    monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
+    monkeypatch.delenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, raising=False)
+    with pytest.raises(HTTPException) as raised:
+        _run(auth.require_principal("Bearer alice", None))
+    assert raised.value.status_code == 503
+
+
 def test_principal_accepts_the_local_api_key(monkeypatch) -> None:
     monkeypatch.setattr(auth, "configured_key", lambda: "local-key")
     monkeypatch.delenv(oidc.OIDC_ISSUER_ENV, raising=False)
@@ -60,6 +70,7 @@ def test_principal_uses_oidc_when_the_local_key_is_absent(monkeypatch) -> None:
     monkeypatch.setattr(auth, "configured_key", lambda: None)
     monkeypatch.setenv(oidc.OIDC_ISSUER_ENV, "https://issuer.example")
     monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
+    monkeypatch.setenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, "alice")
     monkeypatch.setattr(oidc, "verify_token", lambda token: f"oidc:{token}")
     assert _run(auth.require_principal("Bearer alice", None)) == "oidc:alice"
     with pytest.raises(HTTPException) as raised:
@@ -74,6 +85,7 @@ def test_oidc_verifies_signature_audience_issuer_and_returns_subject(monkeypatch
     monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
     monkeypatch.setenv(oidc.OIDC_JWKS_ENV, "https://issuer.example/jwks.json")
     monkeypatch.setenv(oidc.OIDC_SUBJECT_ENV, "sub")
+    monkeypatch.setenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, "user-123")
     oidc.reset_cache()
     monkeypatch.setattr(
         oidc,
@@ -96,6 +108,36 @@ def test_oidc_verifies_signature_audience_issuer_and_returns_subject(monkeypatch
     assert oidc.verify_token(token) == "oidc:user-123"
 
 
+def test_oidc_rejects_a_subject_outside_the_operator_allowlist(monkeypatch) -> None:
+    jwt = pytest.importorskip("jwt")
+    private, _, public = _keypair()
+    monkeypatch.setenv(oidc.OIDC_ISSUER_ENV, "https://issuer.example")
+    monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
+    monkeypatch.setenv(oidc.OIDC_JWKS_ENV, "https://issuer.example/jwks.json")
+    monkeypatch.setenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, "someone-else")
+    oidc.reset_cache()
+    monkeypatch.setattr(
+        oidc,
+        "_jwk_client",
+        lambda _url: SimpleNamespace(
+            get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=public)
+        ),
+    )
+    token = jwt.encode(
+        {
+            "sub": "user-123",
+            "iss": "https://issuer.example",
+            "aud": "machina-api",
+            "exp": int(time.time()) + 60,
+        },
+        private,
+        algorithm="RS256",
+        headers={"kid": "test"},
+    )
+    with pytest.raises(oidc.OIDCError, match="not an authorized operator"):
+        oidc.verify_token(token)
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
@@ -110,6 +152,7 @@ def test_oidc_rejects_bad_claims(monkeypatch, overrides, message) -> None:
     monkeypatch.setenv(oidc.OIDC_ISSUER_ENV, "https://issuer.example")
     monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
     monkeypatch.setenv(oidc.OIDC_JWKS_ENV, "https://issuer.example/jwks.json")
+    monkeypatch.setenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, "user-123")
     oidc.reset_cache()
     monkeypatch.setattr(
         oidc,

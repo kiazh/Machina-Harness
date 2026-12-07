@@ -22,6 +22,7 @@ OIDC_AUDIENCE_ENV = "MACHINA_OIDC_AUDIENCE"
 OIDC_JWKS_ENV = "MACHINA_OIDC_JWKS_URL"
 OIDC_ALGORITHMS_ENV = "MACHINA_OIDC_ALGORITHMS"
 OIDC_SUBJECT_ENV = "MACHINA_OIDC_SUBJECT_CLAIM"
+OIDC_ALLOWED_SUBJECTS_ENV = "MACHINA_OIDC_ALLOWED_SUBJECTS"
 
 
 class OIDCError(ValueError):
@@ -35,6 +36,7 @@ class OIDCSettings:
     jwks_url: str = ""
     algorithms: tuple[str, ...] = ("RS256",)
     subject_claim: str = "sub"
+    allowed_subjects: tuple[str, ...] = ()
 
 
 def settings() -> OIDCSettings | None:
@@ -47,17 +49,28 @@ def settings() -> OIDCSettings | None:
         for part in os.environ.get(OIDC_ALGORITHMS_ENV, "RS256").split(",")
         if part.strip()
     )
+    allowed = tuple(
+        part
+        for part in os.environ.get(OIDC_ALLOWED_SUBJECTS_ENV, "").replace(",", " ").split()
+        if part
+    )
     return OIDCSettings(
         issuer=issuer,
         audience=audience,
         jwks_url=os.environ.get(OIDC_JWKS_ENV, "").strip(),
         algorithms=algorithms or ("RS256",),
         subject_claim=os.environ.get(OIDC_SUBJECT_ENV, "sub").strip() or "sub",
+        allowed_subjects=allowed,
     )
 
 
 def configured() -> bool:
     return settings() is not None
+
+
+def allowed_subjects() -> tuple[str, ...]:
+    config = settings()
+    return config.allowed_subjects if config is not None else ()
 
 
 _ASYMMETRIC_ALGORITHMS = frozenset(
@@ -138,7 +151,14 @@ def verify_token(token: str) -> str:
     subject = claims.get(config.subject_claim)
     if not isinstance(subject, str) or not subject.strip():
         raise OIDCError(f"token has no {config.subject_claim} claim")
-    return f"oidc:{subject.strip()[:200]}"
+    subject = subject.strip()[:200]
+    if not config.allowed_subjects:
+        raise OIDCError(
+            f"OIDC operator allowlist is not configured; set {OIDC_ALLOWED_SUBJECTS_ENV}"
+        )
+    if subject not in config.allowed_subjects:
+        raise OIDCError("OIDC subject is not an authorized operator")
+    return f"oidc:{subject}"
 
 
 def reset_cache() -> None:

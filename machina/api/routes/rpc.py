@@ -9,11 +9,12 @@ JSON-RPC frames.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from machina.api.auth import require_rpc_auth
+from machina.api.auth import AuthContext, require_rpc_auth
 from machina.api.routes.models import RpcRequest
 from machina.api.routes.shared import _redact_value, _rpc_http_status
 from machina.gateway.errors import RpcError
@@ -22,9 +23,41 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+_OIDC_ALLOW_HOST_ENV = "MACHINA_OIDC_ALLOW_HOST"
 
-@router.post("/rpc", dependencies=[Depends(require_rpc_auth)])
-async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
+
+def oidc_host_allowed() -> bool:
+    """Explicit opt-in for host mutation from an OIDC-authenticated HTTP client."""
+    return os.environ.get(_OIDC_ALLOW_HOST_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def reject_oidc_host(auth: AuthContext, method: str) -> None:
+    """Keep host setup/key mutation off the OIDC surface.
+
+    The local API key remains the operator credential for host work. An OIDC
+    identity may use chat/session/approval methods, but it must not install an
+    SSH key, enable SSH/Tailscale, or open host URLs unless the operator
+    explicitly opts in for a remote-setup deployment.
+    """
+    if auth.method == "oidc" and method.startswith("host.") and not oidc_host_allowed():
+        raise HTTPException(
+            403,
+            "host methods require the local operator API key; "
+            f"set {_OIDC_ALLOW_HOST_ENV}=1 only for an explicitly remote setup",
+        )
+
+
+@router.post("/rpc")
+async def rpc_dispatch(
+    req: RpcRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_rpc_auth),
+) -> dict[str, Any]:
     """Generic JSON-RPC dispatch to any gateway feature method.
 
     NOTE: the gateway is shared across HTTP requests. ``session.create``
@@ -39,6 +72,7 @@ async def rpc_dispatch(req: RpcRequest, request: Request) -> dict[str, Any]:
         # Re-running the stdio handshake would mutate shared model/provider/
         # protocol state and the process-global config for every caller.
         raise HTTPException(400, "the HTTP gateway is initialized at startup")
+    reject_oidc_host(auth, req.method)
     gw = getattr(request.app.state, "gateway", None)
     if gw is None:
         raise HTTPException(503, "RPC gateway not initialized")
