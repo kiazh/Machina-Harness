@@ -65,6 +65,7 @@ CORE_OPERATION_METHODS: dict[str, str] = {
     "session.compact": "context.compress",
     "skill.list": "skills.list",
     "tool.list": "tools.list",
+    "workspace.get": "workspace.get",
 }
 
 #: Core operations every client may rely on. This is exactly the set that
@@ -78,7 +79,6 @@ PLANNED_OPERATIONS = frozenset(
     {
         "artifact.get",
         "artifact.list",
-        "workspace.get",
     }
 )
 

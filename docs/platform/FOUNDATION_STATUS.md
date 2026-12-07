@@ -33,7 +33,7 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Implement planned operations in contract order: artifact reads and `workspace.get`.
+1. Implement planned artifact operations: `artifact.get|list`.
 2. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
 3. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
 4. OpenCode-compatible client/plugin adapter only after the contract is live.

@@ -351,6 +351,15 @@ async def workspace_open(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     return identity.as_dict()
 
 
+async def workspace_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return truth-only facts for the open workspace (never file contents)."""
+    service = _require(gw, params)
+    facts = service.status_facts()
+    if facts is None:
+        raise RpcError(NOT_FOUND, "workspace is not open")
+    return {"workspace": facts}
+
+
 async def workspace_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     service = _require(gw, params)
     path = _raw_str(params, "path", required=False, max_len=MAX_PATH_CHARS)

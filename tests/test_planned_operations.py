@@ -45,6 +45,26 @@ async def test_agent_get_returns_one_definition(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_workspace_get_returns_truth_only_facts(monkeypatch) -> None:
+    from machina.gateway.features import workspace as workspace_feature
+
+    class _Service:
+        workspace_id = "ws-1"
+
+        def status_facts(self):
+            return {"root": "repo", "trust": "trusted", "openFiles": 2}
+
+    monkeypatch.setattr(workspace_feature, "_service", lambda _gw: _Service())
+
+    payload = await workspace_feature.workspace_get(_Gateway(), {"workspaceId": "ws-1"})
+    assert payload["workspace"]["root"] == "repo"
+    assert "content" not in payload["workspace"]
+
+    with pytest.raises(RpcError, match="not open"):
+        await workspace_feature.workspace_get(_Gateway(), {"workspaceId": "wrong"})
+
+
+@pytest.mark.asyncio
 async def test_approval_get_scopes_the_card_to_its_session(monkeypatch) -> None:
     from machina.gateway.features.mode import approval_get
     from machina.permissions import store

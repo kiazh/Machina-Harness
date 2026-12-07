@@ -57,7 +57,8 @@ run out of process behind the approval broker.
    dispatch, and the HTTP bridge resolves them before its turn/control guards.
    `permission.evaluate` is a side-effect-free dry-run of the broker's risk
    decision and rules; `approval.get` is session-scoped; `agent.get` returns
-   one definition. Only artifact reads and `workspace.get` remain planned.
+   one definition, and `workspace.get` exposes truth-only workspace facts.
+   Only artifact reads remain planned.
 5. **Plugins execute, not just parse.** A bounded stdio JSON-RPC host starts
    plugins out of process, passes an allowlisted environment with no provider
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
@@ -79,9 +80,8 @@ run out of process behind the approval broker.
 4. **Zero-ops on hosts without Docker.** The local profile still depends on a
    container runtime or a preinstalled PostgreSQL. Native provisioning (or a
    signed embedded runtime) is the remaining installer gap.
-5. **Workspace/artifact first-class operations.** `artifact.get|list` and
-   `workspace.get` are designed and reported as planned; they need handlers
-   and conformance tests.
+5. **Artifact first-class operations.** `artifact.get|list` are designed and
+   reported as planned; they need session-scoped handlers and tests.
 6. **Token benchmark.** Run a fixed task suite against both harnesses and
    publish per-task tokens and success. Until then, token efficiency is
    unproven, not claimed.
