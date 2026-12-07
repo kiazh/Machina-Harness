@@ -190,6 +190,47 @@ async def session_context_window(session: Session) -> int:
     return context_window_for(model, provider)
 
 
+def _checkpoint_for_session(session: Session) -> dict[str, Any] | None:
+    """Build the structured anchor automatic compaction must preserve.
+
+    The free-form LLM summary is lossy. Constraints, read-only scope, and the
+    objective are security state, so they travel as a validated checkpoint and
+    are rendered verbatim beside the summary. A malformed state never blocks
+    compaction; it only skips the anchor.
+    """
+    from machina.core.checkpoint import build_checkpoint
+
+    state = session.state if isinstance(session.state, dict) else {}
+    raw_constraints = state.get("constraints")
+    constraints = (
+        [str(value) for value in raw_constraints if str(value).strip()][:16]
+        if isinstance(raw_constraints, list)
+        else []
+    )
+    raw_questions = state.get("unresolved_questions")
+    questions = (
+        [str(value) for value in raw_questions if str(value).strip()][:8]
+        if isinstance(raw_questions, list)
+        else []
+    )
+    objective = str(session.goal or "").strip() or "Continue the current task"
+    try:
+        return build_checkpoint(
+            objective=objective,
+            expected_artifact=str(
+                state.get("expected_artifact") or "A verified result for the current objective"
+            )[:500],
+            constraints=constraints,
+            read_only_scope=str(state.get("read_only_scope") or "")[:500],
+            findings=[],
+            unresolved_questions=questions,
+            next_action=objective[:1000],
+        )
+    except (TypeError, ValueError) as error:
+        record_failure("services.compaction_checkpoint", error)
+        return None
+
+
 async def compress_session_with_status(
     session: Session,
     *,
@@ -256,6 +297,7 @@ async def compress_session_with_status(
             session_id=session.id,
             agent_id=session.agent_id,
             llm_provider=llm_provider,
+            checkpoint=_checkpoint_for_session(session),
         )
         if result.original_count == 0:
             return CompressOutcome(status="no_op", result=result)
