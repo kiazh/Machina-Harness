@@ -32,6 +32,7 @@ def test_planned_operations_are_not_advertised_as_core() -> None:
 
 def test_resolve_operation_maps_canonical_names_and_passes_unknowns() -> None:
     assert resolve_operation("session.prompt") == "prompt.submit"
+    assert resolve_operation("session.compact") == "context.compress"
     assert resolve_operation("approval.reply") == "approvals.resolve"
     assert resolve_operation("prompt.submit") == "prompt.submit"
     assert resolve_operation("made.up") == "made.up"

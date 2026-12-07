@@ -32,6 +32,7 @@ export const PLATFORM_CORE_OPERATIONS = [
   "model.list",
   "plugin.list",
   "provider.list",
+  "session.compact",
   "session.create",
   "session.delete",
   "session.get",
@@ -52,6 +53,7 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "model.list": "models.list",
   "plugin.list": "platform.plugins",
   "provider.list": "providers.list",
+  "session.compact": "context.compress",
   "session.create": "session.create",
   "session.delete": "session.delete",
   "session.get": "session.get",
@@ -68,7 +70,6 @@ export const PLATFORM_PLANNED_OPERATIONS = [
   "artifact.get",
   "artifact.list",
   "permission.evaluate",
-  "session.compact",
   "workspace.get"
 ] as const;
 export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];

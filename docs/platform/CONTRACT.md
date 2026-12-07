@@ -14,11 +14,11 @@ Every surface adapts to this contract; transports do not own domain logic.
 
 Callable through the gateway under their canonical names; `platform.contract`
 reports the exact method each resolves to (`coreOperationMethods`):
-`session.create|get|list|prompt|interrupt|delete`, `approval.list|reply`,
+`session.create|get|list|prompt|interrupt|compact|delete`, `approval.list|reply`,
 `agent.list`, `model.list`, `provider.list`, `plugin.list`, `skill.list`,
 `tool.list`, `config.get|set`.
 
-Designed but not callable yet: `session.compact`, `agent.get`, `approval.get`,
+Designed but not callable yet: `agent.get`, `approval.get`,
 `artifact.get|list`, `permission.evaluate`, `workspace.get`. They are reported
 as `plannedOperations`, never as core.
 
