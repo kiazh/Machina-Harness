@@ -204,11 +204,11 @@ test("slash commands work against the real gateway and database", { skip: heavyE
 		assert.match(await run("/memory stats"), /Stored/);
 
 		assert.match(await run("/context"), /Tokens/);
-		assert.match(await run("/compress"), /Nothing to compress/);
+		assert.match(await run("/compact"), /Nothing to compress/);
 		assert.match(await run("/status"), /PostgreSQL/);
-		assert.match(await run("/config"), /turn_timeout/);
+		assert.match(await run("/settings"), /turn_timeout/);
 		assert.match(await run("/theme dracula"), /Skin: dracula/);
-		assert.match(await run("/config theme"), /dracula/);
+		assert.match(await run("/settings theme"), /dracula/);
 		assert.match(await run("/skills"), /Name|No skills/);
 		assert.match(await run("/mcp"), /No MCP servers registered yet/);
 		assert.match(await run("/mcp list"), /No MCP servers registered in this harness/);

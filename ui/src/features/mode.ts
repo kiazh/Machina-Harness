@@ -1,4 +1,4 @@
-// Mode + approvals commands: /mode, /approvals.
+// Permission, approvals, and grants commands: /permission, /approvals, /grants.
 
 import { shortId, markdownTable } from "../format.ts";
 import { splitSub } from "../commands.ts";
@@ -25,9 +25,9 @@ async function refreshMode(host: FeatureHost): Promise<string> {
 	return mode;
 }
 
-export const modeCommand: Command = {
-	name: "mode",
-	description: "Show or set execution mode (ask|workspace|sandbox|full)",
+export const permissionCommand: Command = {
+	name: "permission",
+	description: "Show or set execution permission (ask|workspace|sandbox|full)",
 	argumentHint: "[ask|workspace|sandbox|full]",
 	getArgumentCompletions: options([
 		["ask", "Ask for risky actions (default)"],
@@ -39,11 +39,11 @@ export const modeCommand: Command = {
 		const [sub] = splitSub(args);
 		if (!sub) {
 			const mode = await refreshMode(host);
-			host.print(`Mode: ${mode}\n${MODE_HELP}`, "plain");
+			host.print(`Permission: ${mode}\n${MODE_HELP}`, "plain");
 			return;
 		}
 		if (!["ask", "workspace", "sandbox", "full"].includes(sub)) {
-			throw new Error(`Unknown mode "${sub}". Use ask|workspace|sandbox|full.`);
+			throw new Error(`Unknown permission "${sub}". Use ask|workspace|sandbox|full.`);
 		}
 		const params: Record<string, unknown> = { mode: sub };
 		const session = host.session();
@@ -54,7 +54,7 @@ export const modeCommand: Command = {
 				{ label: "Cancel", value: "cancel" },
 			]);
 			if (!choice || choice.value === "cancel") {
-				host.print("Full mode not activated.", "plain");
+				host.print("Full permission not activated.", "plain");
 				return;
 			}
 			params.scope = "session";
@@ -62,8 +62,8 @@ export const modeCommand: Command = {
 		const result = await host.request<ModeResult>("mode.set", params);
 		host.print(
 			sub === "full"
-				? `FULL HOST active for this session: host operations proceed without further approval, including credential access, elevation, and destructive system ops. This session only. /approvals revoke to leave.`
-				: `Mode: ${result.mode} (backend: ${result.backend})`,
+				? `FULL HOST active for this session: host operations proceed without further approval, including credential access, elevation, and destructive system ops. This session only. /grants revoke to leave.`
+				: `Permission: ${result.mode} (backend: ${result.backend})`,
 			sub === "full" ? "warning" : "success",
 		);
 	},
@@ -72,12 +72,11 @@ export const modeCommand: Command = {
 export const approvalsCommand: Command = {
 	name: "approvals",
 	description: "List pending approvals, or allow/deny one",
-	argumentHint: "[list|allow <id>|deny <id>|revoke]",
+	argumentHint: "[list|allow <id>|deny <id>]",
 	getArgumentCompletions: options([
 		["list", "Pending approvals"],
 		["allow", "Approve a pending request <id>"],
 		["deny", "Deny a pending request <id>"],
-		["revoke", "Revoke session grants"],
 	]),
 	async run(args, host) {
 		const session = requireSession(host);
@@ -106,12 +105,7 @@ export const approvalsCommand: Command = {
 			host.print(`Approval ${sub}ed: ${match.operation} ${match.target}`, "success");
 			return;
 		}
-		if (sub === "revoke") {
-			await host.request("mode.revoke", { sessionId: session.id });
-			host.print("Grants revoked; back to ask mode.", "success");
-			return;
-		}
-		if (sub && sub !== "list") throw new Error(`Unknown /approvals option "${sub}". Try: list, allow, deny, revoke.`);
+		if (sub && sub !== "list") throw new Error(`Unknown /approvals option "${sub}". Try: list, allow, deny.`);
 		const { approvals } = await host.request<ApprovalsListResult>("approvals.list", {
 			sessionId: session.id,
 		});
@@ -127,5 +121,24 @@ export const approvalsCommand: Command = {
 			)}\n\nUse /approvals allow <id> or /approvals deny <id>.`,
 			"plain",
 		);
+	},
+};
+
+export const grantsCommand: Command = {
+	name: "grants",
+	description: "Revoke reusable session grants",
+	argumentHint: "[revoke]",
+	getArgumentCompletions: options([["revoke", "Revoke session grants"]]),
+	async run(args, host) {
+		const session = requireSession(host);
+		const [sub] = splitSub(args);
+		if (sub === "revoke") {
+			await host.request("mode.revoke", { sessionId: session.id });
+			host.print("Grants revoked; back to ask permission.", "success");
+			return;
+		}
+		if (sub) throw new Error(`Unknown /grants option "${sub}". Try: revoke.`);
+		const mode = await refreshMode(host);
+		host.print(`Permission: ${mode}. Reusable grants are active; /grants revoke to clear them.`, "plain");
 	},
 };

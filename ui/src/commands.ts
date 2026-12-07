@@ -3,20 +3,6 @@
 
 import type { SlashCommand } from "@earendil-works/pi-tui";
 
-const ALIASES: Record<string, string> = {
-	quit: "exit",
-	q: "exit",
-	h: "help",
-	"?": "help",
-	ls: "sessions",
-	mem: "memory",
-	skill: "skills",
-	settings: "config",
-	set: "config",
-	compact: "compress",
-	model: "models",
-	providers: "provider",
-};
 
 export interface ParsedCommand {
 	name: string;
@@ -31,7 +17,7 @@ export function parseCommand(text: string): ParsedCommand | undefined {
 	const space = body.search(/\s/);
 	const head = (space === -1 ? body : body.slice(0, space)).toLowerCase();
 	if (!head) return undefined;
-	return { name: ALIASES[head] ?? head, args: space === -1 ? "" : body.slice(space).trim() };
+	return { name: head, args: space === -1 ? "" : body.slice(space).trim() };
 }
 
 /** Split `"sub rest of args"` into `["sub", "rest of args"]` (sub lowercased). */

@@ -1,0 +1,168 @@
+"""Foundation contracts for the one-service, two-profile platform."""
+
+from __future__ import annotations
+
+import pytest
+
+from machina.platform.contract import (
+    CONTRACT_VERSION,
+    ContractError,
+    ErrorBody,
+    event_envelope,
+    is_core_operation,
+    validate_event,
+)
+from machina.platform.plugins import (
+    PluginCapability,
+    PluginManifest,
+    PluginManifestError,
+)
+from machina.platform.profiles import (
+    LOCAL,
+    SERVER,
+    Capability,
+    CapabilityError,
+    capability_matrix,
+    profile,
+)
+from machina.platform.rules import Effect, PolicyRule, PolicySet, RuleError
+
+
+def test_event_envelope_is_versioned_and_validated() -> None:
+    wire = event_envelope(
+        "session.text.delta",
+        "session-1",
+        seq=1,
+        data={"text": "hello"},
+        turn_id="turn-1",
+    )
+
+    assert wire["version"] == CONTRACT_VERSION
+    assert wire["type"] == "session.text.delta"
+    assert wire["seq"] == 1
+    assert wire["data"] == {"text": "hello"}
+    validate_event(wire)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"version": CONTRACT_VERSION, "type": "nope", "sessionId": "s", "seq": 1},
+        {"version": "0.1", "type": "session.idle", "sessionId": "s", "seq": 1},
+        {"version": CONTRACT_VERSION, "type": "session.idle", "sessionId": "", "seq": 1},
+        {"version": CONTRACT_VERSION, "type": "session.idle", "sessionId": "s", "seq": 0},
+        {
+            "version": CONTRACT_VERSION,
+            "type": "session.idle",
+            "sessionId": "s",
+            "seq": 1,
+            "data": [],
+        },
+    ],
+)
+def test_invalid_events_are_rejected(event: dict) -> None:
+    with pytest.raises(ContractError):
+        validate_event(event)
+
+
+def test_error_body_keeps_machine_and_human_fields() -> None:
+    body = ErrorBody("approval.expired", "request a fresh review", retryable=False).to_wire()
+
+    assert body["error"]["code"] == "approval.expired"
+    assert body["error"]["message"] == "request a fresh review"
+    assert body["error"]["retryable"] is False
+
+
+def test_profiles_make_durability_explicit() -> None:
+    local = profile(LOCAL)
+    server = profile(SERVER)
+
+    assert local.supports(Capability.SESSIONS)
+    assert not local.supports(Capability.MULTI_WORKER)
+    with pytest.raises(CapabilityError, match="server profile"):
+        local.require(Capability.MULTI_WORKER)
+    server.require(Capability.MULTI_WORKER)
+    server.require(Capability.OIDC)
+    assert set(capability_matrix()) == {LOCAL, SERVER}
+
+
+def test_unknown_profile_fails_closed() -> None:
+    with pytest.raises(CapabilityError):
+        profile("edge-database")
+
+
+def test_policy_last_match_wins_and_wildcards_match_paths() -> None:
+    policy = PolicySet(
+        (
+            PolicyRule("shell", "*", Effect.DENY),
+            PolicyRule("shell", "git status *", Effect.ALLOW),
+            PolicyRule("edit", "*.env", Effect.DENY),
+        )
+    )
+
+    assert policy.evaluate("shell", ["git status --short"]).effect is Effect.ALLOW
+    assert policy.evaluate("shell", ["rm -rf /"]).effect is Effect.DENY
+    assert policy.evaluate("edit", ["src/main.py"]).effect is Effect.ASK
+    assert policy.evaluate("edit", ["config/production.env"]).effect is Effect.DENY
+
+
+def test_policy_deny_wins_across_multiple_resources() -> None:
+    policy = PolicySet(
+        (
+            PolicyRule("edit", "*", Effect.ALLOW),
+            PolicyRule("edit", "secrets/*", Effect.DENY),
+        )
+    )
+
+    decision = policy.evaluate("edit", ["src/main.py", "secrets/token"])
+    assert decision.effect is Effect.DENY
+
+
+def test_policy_from_mappings_rejects_unknown_effect() -> None:
+    with pytest.raises(RuleError):
+        PolicySet.from_mappings([{"action": "edit", "resource": "*", "effect": "maybe"}])
+
+
+def test_plugin_manifest_requires_explicit_capabilities() -> None:
+    manifest = PluginManifest.from_mapping(
+        {
+            "id": "acme.reviewer",
+            "version": "1.2.0",
+            "entrypoint": "acme_reviewer/index.js",
+            "capabilities": ["tools", "hooks"],
+        }
+    )
+
+    assert manifest.allows(PluginCapability.TOOLS)
+    assert not manifest.allows(PluginCapability.NETWORK)
+    assert manifest.to_dict()["capabilities"] == ["hooks", "tools"]
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"id": "Bad ID", "version": "1.0.0", "entrypoint": "index.js"},
+        {"id": "acme", "version": "one", "entrypoint": "index.js"},
+        {"id": "acme", "version": "1.0.0", "entrypoint": "../escape.js"},
+        {
+            "id": "acme",
+            "version": "1.0.0",
+            "entrypoint": "index.js",
+            "capabilities": ["root"],
+        },
+        {
+            "id": "acme",
+            "version": "1.0.0",
+            "entrypoint": "index.js",
+            "apiVersion": "99",
+        },
+    ],
+)
+def test_plugin_manifest_rejects_unsafe_or_unknown_values(mapping: dict) -> None:
+    with pytest.raises(PluginManifestError):
+        PluginManifest.from_mapping(mapping)
+
+
+def test_core_operations_are_explicit() -> None:
+    assert is_core_operation("session.prompt")
+    assert not is_core_operation("host.setup")

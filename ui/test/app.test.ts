@@ -1590,7 +1590,7 @@ test("interop.run without a reply still stops waiting on the client clock (H22)"
 	assert.match((error as Error).message, /interop\.run/);
 });
 
-for (const command of ["/settings", "/config"]) {
+for (const command of ["/settings", "/settings"]) {
 	test(`${command} cannot change gateway defaults until the active turn stops`, async () => {
 		const { app, client } = makeApp(SESSION_A);
 		client.responses.set("prompt.cancel", {});

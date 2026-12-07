@@ -1,4 +1,4 @@
-// Context commands: context (show what the agent remembers) and compress.
+// Context commands: context (show what the agent remembers) and compact.
 
 import { keyValues, markdownTable, when } from "../format.ts";
 import type { CompressResult, ContextResult } from "../protocol.ts";
@@ -25,11 +25,11 @@ export const contextCommands: Command[] = [
 		},
 	},
 	{
-		name: "compress",
+		name: "compact",
 		description: "Summarize older context to free up tokens",
 		async run(_args, host) {
 			const current = requireSession(host);
-			host.print("Compressing context…", "plain");
+			host.print("Compacting context…", "plain");
 			const r = await host.request<CompressResult>("context.compress", { sessionId: current.id });
 			if (!r.compressed) host.print("Nothing to compress yet.", "plain");
 			else

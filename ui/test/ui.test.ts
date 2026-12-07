@@ -97,10 +97,10 @@ test("reduced motion keeps learning feedback static and clears it without animat
 	assert.equal(coordinator.timerCount, 0, "no repeating frame timer in reduced motion");
 });
 
-test("parseCommand recognizes commands, aliases and plain prompts", () => {
+test("parseCommand recognizes canonical commands and plain prompts", () => {
 	assert.deepEqual(parseCommand("/new  My title "), { name: "new", args: "My title" });
-	assert.deepEqual(parseCommand("/quit"), { name: "exit", args: "" });
-	assert.deepEqual(parseCommand("/MODEL openai/gpt-4o"), { name: "models", args: "openai/gpt-4o" });
+	assert.deepEqual(parseCommand("/quit"), { name: "quit", args: "" });
+	assert.deepEqual(parseCommand("/MODELS openai/gpt-4o"), { name: "models", args: "openai/gpt-4o" });
 	assert.equal(parseCommand("explain /etc/hosts"), undefined);
 	assert.equal(parseCommand("//not a command"), undefined);
 	assert.equal(parseCommand("/"), undefined);
@@ -110,7 +110,6 @@ test("every registered command parses back to itself", () => {
 	for (const command of SLASH_COMMANDS) {
 		assert.deepEqual(parseCommand(`/${command.name}`), { name: command.name, args: "" }, command.name);
 	}
-	assert.deepEqual(parseCommand("/settings"), { name: "config", args: "" }, "settings is the documented config alias");
 });
 
 test("help lists every command", () => {

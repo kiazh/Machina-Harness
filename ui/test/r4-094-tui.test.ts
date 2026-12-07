@@ -9,7 +9,7 @@
 //      mouse clicks through the window start;
 //  (d) Ctrl+S must match under the Kitty keyboard protocol, not only \x13;
 //  (e) selected rows keep >= 4.5:1 contrast on cobalt2/solarized (tokens);
-//  (f) the FULL HOST notice points at the real /approvals revoke command;
+//  (f) the FULL HOST notice points at the real /grants revoke command;
 //  (g) the /delegate client timeout outlasts the gateway delegation budget;
 //  (h) /keys suggestions match the gateway's accepted secret allowlist;
 //  (i) job prefix resolution is honest about the capped listing;
@@ -295,16 +295,16 @@ test("R4-094(e) selected rows keep >= 4.5:1 contrast on every skin (cobalt2/sola
 	}
 });
 
-// ─── (f) /mode FULL HOST copy ──────────────────────────────────────────────
+// ─── (f) /permission FULL HOST copy ──────────────────────────────────────────────
 
-test("R4-094(f) the FULL HOST notice points at /approvals revoke", async () => {
-	const { modeCommand } = await import("../src/features/mode.ts");
+test("R4-094(f) the FULL HOST notice points at /grants revoke", async () => {
+	const { permissionCommand } = await import("../src/features/mode.ts");
 	const host = new MiniHost();
 	host.responses["mode.set"] = { mode: "full", backend: "docker" };
 	host.picks.push("session");
-	await modeCommand.run("full", host as unknown as FeatureHost);
+	await permissionCommand.run("full", host as unknown as FeatureHost);
 	const out = host.printed.join("\n");
-	assert.match(out, /\/approvals revoke/, "points at the command that revokes grants");
+	assert.match(out, /\/grants revoke/, "points at the command that revokes grants");
 	assert.doesNotMatch(out, /\/mode revoke/, "the nonexistent /mode revoke copy is gone");
 });
 

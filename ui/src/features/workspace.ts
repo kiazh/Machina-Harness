@@ -332,8 +332,8 @@ const problemsCommand: Command = {
 };
 
 const quickOpenCommand: Command = {
-	name: "quickopen",
-	description: "Open Quick Open (also Ctrl+P)",
+	name: "find",
+	description: "Find a file (also Ctrl+P)",
 	async run(_args, host) {
 		const surface = requireWorkspace(host);
 		if (!surface) return;

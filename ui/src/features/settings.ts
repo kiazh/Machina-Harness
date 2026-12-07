@@ -1,4 +1,4 @@
-// Settings commands: config, settings, profile, status, model, provider.
+// Settings commands: settings, profile, status, model, provider.
 
 import type { SelectItem } from "@earendil-works/pi-tui";
 import { keyValues, markdownTable } from "../format.ts";
@@ -365,7 +365,7 @@ async function openPersonaMenu(host: FeatureHost): Promise<void> {
 	else if (choice.value === "reset") await personaReset(host, current);
 }
 
-/** The historical text dump (bare `/config` before the menu; `/config list`). */
+/** The historical text dump (bare `/settings` before the menu; `/settings list`). */
 function printConfigDump(host: FeatureHost, config: Record<string, unknown>, secrets: string[]): void {
 	const keys = Object.keys(config).sort();
 	host.print(
@@ -381,7 +381,7 @@ function printConfigDump(host: FeatureHost, config: Record<string, unknown>, sec
 
 // ─── /settings menu (closing pass) ──────────────────────────────────────────
 //
-// Bare `/config` and `/settings` open the same menu. Categories are fixed (the
+// Bare `/settings` and `/settings` open the same menu. Categories are fixed (the
 // closing-pass spec): Workspace & Layout, Editor, Appearance, Language servers,
 // Chat & Agent. Every item's description shows the CURRENT value; each
 // category loops back to itself until "← Back"; Cancelling any picker exits the
@@ -687,7 +687,7 @@ async function settingsChatCategory(host: FeatureHost): Promise<SettingsFlow> {
 }
 
 /**
- * The `/settings` menu (also bare `/config`). One category picker loops until
+ * The `/settings` menu (also bare `/settings`). One category picker loops until
  * cancelled or closed from within; each category loops until "← Back".
  */
 export async function openSettingsMenu(host: FeatureHost): Promise<void> {
@@ -858,15 +858,15 @@ export const settingsCommands: Command[] = [
 		},
 	},
 	{
-		name: "config",
+		name: "settings",
 		description: "Settings menu, or get/set one key (--save to keep it)",
 		argumentHint: "[list|<key> [value] [--save]]",
 		async run(args, host) {
 			const persist = /(^|\s)--save(\s|$)/.test(args);
 			const [key, value] = splitSub(args.replace(/(^|\s)--save(?=\s|$)/, " "));
 			if (!key) {
-				// Closing pass: bare /config opens the settings menu; the old
-				// text dump stays reachable as `/config list`.
+				// Closing pass: bare /settings opens the settings menu; the old
+				// text dump stays reachable as `/settings list`.
 				await openSettingsMenu(host);
 				return;
 			}
@@ -882,12 +882,34 @@ export const settingsCommands: Command[] = [
 	},
 	{
 		name: "profile",
-		description: "View, create, or switch your profile (menu when empty)",
-		argumentHint: "[key value]",
+		description: "View, list, create, or switch profiles",
+		argumentHint: "[list|use <id>|key value]",
 		async run(args, host) {
 			const [key, value] = splitSub(args);
 			if (!key) {
 				await openProfileMenu(host);
+				return;
+			}
+			if (key === "list") {
+				const { profiles } = await host.request<ProfileListResult>("profile.list", { limit: 50 });
+				if (!profiles.length) {
+					host.print("No profiles found.", "plain");
+					return;
+				}
+				const current = host.profileId();
+				host.print(
+					markdownTable(
+						["Profile", "Name", "Active"],
+						profiles.map((p) => [p.userId, p.displayName ?? "", p.userId === current ? "yes" : ""]),
+						40,
+					),
+					"plain",
+				);
+				return;
+			}
+			if (key === "use") {
+				if (!value) throw new Error("Usage: /profile use <id>");
+				await switchProfile(host, value);
 				return;
 			}
 			if (!value) throw new Error("Usage: /profile <key> <value>");
@@ -915,30 +937,7 @@ export const settingsCommands: Command[] = [
 			);
 		},
 	},
-	{
-		name: "profiles",
-		description: "List all user profiles",
-		async run(_args, host) {
-			const { profiles } = await host.request<ProfileListResult>("profile.list", { limit: 50 });
-			if (!profiles.length) {
-				host.print("No profiles found.", "plain");
-				return;
-			}
-			const current = host.profileId();
-			host.print(
-				markdownTable(
-					["User", "Interactions", "Top topics"],
-					profiles.map((p) => [
-						`${p.userId}${p.userId === current ? " (current)" : ""}`,
-						String(p.interactionCount),
-						p.topTopics.map((t) => `${t.topic} (${t.count})`).join(", ") || "—",
-					]),
-					60,
-				) + "\n\nUse /profile to view, create, or switch.",
-				"plain",
-				);
-		},
-	},
+
 	{
 		name: "usage",
 		description: "Token activity, models, and skills",

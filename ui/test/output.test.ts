@@ -1,6 +1,6 @@
 // Retained output inspection (O01): bounded store, honest eviction and
 // truncation, viewer keyboard interaction through the real overlay path,
-// and the /output command contract.
+// and the /artifacts command contract.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -133,9 +133,9 @@ test("O01 viewer keyboard scrolls through the real overlay and Esc closes", () =
 	}
 });
 
-test("O01 /output command routes bare and explicit forms without re-execution", async () => {
+test("O01 /artifacts command routes bare and explicit forms without re-execution", async () => {
 	const { outputCommand } = await import("../src/features/output.ts");
-	assert.equal(outputCommand.name, "output");
+	assert.equal(outputCommand.name, "artifacts");
 	const inspected: Array<string | undefined> = [];
 	const calls: string[] = [];
 	const host = {
@@ -152,6 +152,6 @@ test("O01 /output command routes bare and explicit forms without re-execution", 
 	assert.deepEqual(inspected, [undefined, "abcd1234"]);
 	assert.deepEqual(calls, [], "inspection never touches the backend");
 	const { SLASH_COMMANDS } = await import("../src/features/index.ts");
-	assert.ok(SLASH_COMMANDS.some((c) => c.name === "output"), "/output is registered");
-	assert.ok((SLASH_COMMANDS.find((c) => c.name === "output")?.description ?? "").length);
+	assert.ok(SLASH_COMMANDS.some((c) => c.name === "artifacts"), "/artifacts is registered");
+	assert.ok((SLASH_COMMANDS.find((c) => c.name === "artifacts")?.description ?? "").length);
 });
