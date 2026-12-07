@@ -278,7 +278,26 @@ async def _cancel(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     gateway = getattr(request.app.state, "gateway", None)
     if gateway is None:
         raise RuntimeError("A2A gateway not initialized")
-    await gateway.call("prompt.cancel", {"sessionId": str(session_id)})
+    result = await gateway.call("prompt.cancel", {"sessionId": str(session_id)})
+    cancelled = bool(result.get("cancelled")) if isinstance(result, dict) else False
+    if cancelled:
+        # Cancellation is a durable-claim transition; give a cooperative turn
+        # a moment to observe it before reporting a terminal state.
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and await turn_active(session_id):
+            await asyncio.sleep(0.05)
+    if await turn_active(session_id):
+        # Another worker owns the turn, or cancellation did not take effect.
+        # Never report "canceled" while the durable claim is still live.
+        raise RpcError(
+            -32002,
+            "task is still working; cancellation was not confirmed",
+        )
+    if not cancelled:
+        # The turn was already terminal; report its real state, not a
+        # fabricated cancel.
+        state, marker = await _task_state(session_id)
+        return _task_payload(session_id, state, marker, await _history(session_id))
     await _update_marker(session_id, "canceled")
     state, marker = await _task_state(session_id)
     return _task_payload(session_id, "canceled", marker, await _history(session_id))
