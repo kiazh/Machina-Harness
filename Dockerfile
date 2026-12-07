@@ -4,8 +4,12 @@
 # (.github/dependabot.yml) opens the digest-bump PRs. Do not replace with a
 # moving tag.
 
+# Python version is also the site-packages path component below. Keep the
+# digest paired with the version; Dependabot bumps both together.
+ARG PYTHON_VERSION=3.13
+
 # ─── Build stage ────────────────────────────────────────────────────────────
-FROM python:3.11-slim@sha256:e88e9763f943ec1834f992a4b51e0f24500486803e8bc534e5767af9ea65f6ce AS builder
+FROM python:${PYTHON_VERSION}-slim@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f AS builder
 
 WORKDIR /app
 
@@ -29,7 +33,8 @@ RUN pip install --no-cache-dir --upgrade pip "uv==0.11.7" \
     && pip install --no-cache-dir --no-deps .
 
 # ─── Runtime stage ───────────────────────────────────────────────────────────
-FROM python:3.11-slim@sha256:e88e9763f943ec1834f992a4b51e0f24500486803e8bc534e5767af9ea65f6ce AS runtime
+FROM python:${PYTHON_VERSION}-slim@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f AS runtime
+ARG PYTHON_VERSION
 
 WORKDIR /app
 
@@ -42,8 +47,9 @@ RUN groupadd -r appuser && useradd -r -g appuser appuser \
     && mkdir -p /home/appuser/.machina /opt/host-machina \
     && chown -R appuser:appuser /home/appuser
 
-# Copy installed packages from builder
-COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+# Copy installed packages from builder. The path follows PYTHON_VERSION so a
+# base-image bump does not silently copy the wrong interpreter's packages.
+COPY --from=builder /usr/local/lib/python${PYTHON_VERSION}/site-packages /usr/local/lib/python${PYTHON_VERSION}/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
 # Copy application code
