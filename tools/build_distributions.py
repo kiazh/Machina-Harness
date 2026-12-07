@@ -56,12 +56,15 @@ def _version(root: Path) -> str:
     return str(project["project"]["version"])
 
 
-def _add_file(tar: tarfile.TarFile, source: Path, name: str) -> None:
+def _add_file(tar: tarfile.TarFile, source: Path, name: str, *, mode: int = 0o644) -> None:
     info = tar.gettarinfo(str(source), arcname=name)
     info.uid = info.gid = 0
     info.uname = info.gname = ""
     info.mtime = _FIXED_MTIME
-    info.mode = 0o755 if os.access(source, os.X_OK) else 0o644
+    # Never derive the mode from the local checkout: git does not preserve
+    # executable bits consistently across platforms, which would make the
+    # published hash differ from CI's rebuild.
+    info.mode = mode
     with source.open("rb") as handle:
         tar.addfile(info, handle)
 
@@ -127,7 +130,12 @@ def build_npm_launcher(root: Path) -> tuple[bytes, str]:
     def build(tar: tarfile.TarFile) -> None:
         for name in ("package.json", "source.json"):
             _add_file(tar, package_dir / name, f"package/{name}")
-        _add_file(tar, package_dir / "bin" / "machina.cjs", "package/bin/machina.cjs")
+        _add_file(
+            tar,
+            package_dir / "bin" / "machina.cjs",
+            "package/bin/machina.cjs",
+            mode=0o755,
+        )
 
     payload = _gzip_tar(build)
     return payload, hashlib.sha256(payload).hexdigest()
