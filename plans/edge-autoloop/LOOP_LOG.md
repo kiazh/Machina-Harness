@@ -116,7 +116,7 @@ Metrics: no prompt or memory change; canonical aliases add no model tokens.
 Old path deleted: the fictional core-operation list; planned operations are no
 longer advertised as callable.
 
-CI: <pending>. Merged: `<pending>`.
+CI: green. Merged: `2cdf9a01`.
 
 Next: plugin execution host.
 
