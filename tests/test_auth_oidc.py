@@ -71,6 +71,28 @@ def test_oidc_endpoint_policy_allows_public_and_loopback(monkeypatch) -> None:
     assert oidc._safe_endpoint("http://127.0.0.1:8080/oidc") is True
 
 
+def test_oidc_refuses_multiple_operators_without_explicit_opt_in(monkeypatch) -> None:
+    monkeypatch.delenv(oidc.OIDC_MULTI_OPERATOR_ENV, raising=False)
+    with pytest.raises(oidc.OIDCError, match="no per-user isolation"):
+        oidc.validate_operator_scope(("alice", "bob"))
+    oidc.validate_operator_scope(("alice",))
+
+    monkeypatch.setenv(oidc.OIDC_MULTI_OPERATOR_ENV, "1")
+    oidc.validate_operator_scope(("alice", "bob"))
+
+
+def test_multi_operator_startup_refusal_is_actionable(monkeypatch) -> None:
+    from machina.api.app import create_app
+
+    monkeypatch.setattr(auth, "configured_key", lambda: "local-key")
+    monkeypatch.setenv(oidc.OIDC_ISSUER_ENV, "https://issuer.example")
+    monkeypatch.setenv(oidc.OIDC_AUDIENCE_ENV, "machina-api")
+    monkeypatch.setenv(oidc.OIDC_ALLOWED_SUBJECTS_ENV, "alice,bob")
+    monkeypatch.delenv(oidc.OIDC_MULTI_OPERATOR_ENV, raising=False)
+    with pytest.raises(RuntimeError, match="MACHINA_OIDC_MULTI_OPERATOR=1"):
+        create_app()
+
+
 def test_oidc_discovery_never_requests_a_metadata_issuer(monkeypatch) -> None:
     calls: list[str] = []
 

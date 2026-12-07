@@ -282,6 +282,13 @@ def create_app() -> FastAPI:
             "MACHINA_API_KEY is still the .env.example placeholder; set a real "
             "random key (e.g. `machina setup` or openssl rand -hex 32)."
         )
+    from machina.api import oidc
+
+    if oidc.configured():
+        try:
+            oidc.validate_operator_scope(oidc.allowed_subjects())
+        except oidc.OIDCError as error:
+            raise RuntimeError(str(error)) from error
     app = FastAPI(
         title="Machina API",
         version=__version__,

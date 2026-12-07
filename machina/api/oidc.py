@@ -25,6 +25,7 @@ OIDC_ALGORITHMS_ENV = "MACHINA_OIDC_ALGORITHMS"
 OIDC_SUBJECT_ENV = "MACHINA_OIDC_SUBJECT_CLAIM"
 OIDC_ALLOWED_SUBJECTS_ENV = "MACHINA_OIDC_ALLOWED_SUBJECTS"
 OIDC_ALLOW_PRIVATE_ENV = "MACHINA_OIDC_ALLOW_PRIVATE_ENDPOINTS"
+OIDC_MULTI_OPERATOR_ENV = "MACHINA_OIDC_MULTI_OPERATOR"
 _MAX_DISCOVERY_BYTES = 1_000_000
 _BLOCKED_HOSTNAMES = frozenset(
     {
@@ -83,6 +84,32 @@ def configured() -> bool:
 def allowed_subjects() -> tuple[str, ...]:
     config = settings()
     return config.allowed_subjects if config is not None else ()
+
+
+def multi_operator_enabled() -> bool:
+    return os.environ.get(OIDC_MULTI_OPERATOR_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def validate_operator_scope(subjects: tuple[str, ...] | list[str]) -> None:
+    """Refuse the vulnerable multi-principal configuration by default.
+
+    Machina has no per-principal session/approval isolation. Every allowlisted
+    OIDC subject (and every holder of the shared API key) therefore acts as
+    the same operator. A multi-subject allowlist is only accepted when the
+    operator explicitly acknowledges that shared workspace by setting
+    ``MACHINA_OIDC_MULTI_OPERATOR=1``.
+    """
+    distinct = {subject for subject in subjects if subject}
+    if len(distinct) > 1 and not multi_operator_enabled():
+        raise OIDCError(
+            "MACHINA_OIDC_ALLOWED_SUBJECTS names multiple operators, but Machina "
+            "has no per-user isolation; list one operator, or set "
+            f"{OIDC_MULTI_OPERATOR_ENV}=1 to accept a shared workspace"
+        )
 
 
 _ASYMMETRIC_ALGORITHMS = frozenset(
@@ -207,6 +234,7 @@ def verify_token(token: str) -> str:
         )
     if subject not in config.allowed_subjects:
         raise OIDCError("OIDC subject is not an authorized operator")
+    validate_operator_scope(config.allowed_subjects)
     return f"oidc:{subject}"
 
 
