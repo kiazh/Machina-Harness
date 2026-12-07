@@ -26,10 +26,14 @@ from machina.observability.diagnostics import record_failure
 from machina.observability.instrumentation import instrument, instrumented, log_event
 from machina.permissions import store as _store
 from machina.permissions.policy import (
+    CONFIRM_OPERATIONS,
+    DESKTOP_OPERATIONS,
     ActionRequest,
     Decision,
     decide,
 )
+from machina.platform.rules import Effect as RuleEffect
+from machina.platform.rules import PolicySet
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +110,104 @@ def get_current_turn() -> str:
 def get_current_principal() -> str:
     """Return the transport principal for the current execution context."""
     return _principal.get()
+
+
+# Operator-facing rule vocabulary. Canonical operations stay authoritative;
+# these aliases let a rule read like the tool family it governs (shell/edit),
+# matching the vocabulary operators already know from other harnesses.
+_RULE_ACTION_ALIASES: dict[str, tuple[str, ...]] = {
+    "process.exec": ("shell", "bash"),
+    "file.write": ("edit", "write"),
+    "file.read": ("read",),
+    "network.fetch": ("webfetch", "web"),
+}
+
+
+def _configured_policy() -> PolicySet:
+    """Build the live ordered rule set from user configuration.
+
+    Rules are user/global configuration only (project configuration cannot
+    grant authority). Parse failures are raised so the caller can fail closed.
+    """
+    from machina.core.config import config
+
+    raw = config.get("policy_rules") or ()
+    return PolicySet.from_mappings(raw)
+
+
+def _policy_actions(req: ActionRequest) -> list[str]:
+    """Action identities a rule may name: operation, aliases, concrete tool."""
+    values = [req.operation]
+    values.extend(_RULE_ACTION_ALIASES.get(req.operation, ()))
+    if req.tool:
+        values.append(req.tool)
+    return list(dict.fromkeys(value for value in values if value))
+
+
+def _policy_resources(req: ActionRequest) -> list[str]:
+    """Resources a rule may name: the command, exact targets, and URLs.
+
+    File targets are matched both absolutely and workspace-relative so a rule
+    such as ``src/*`` behaves the way an operator reads it. The command string
+    is what a shell rule sees (``git status --short``), never a reshaped argv.
+    """
+    values: list[str] = []
+    if req.operation == "process.exec":
+        command = (req.shell_payload or " ".join(req.argv)).strip()
+        if command:
+            values.append(command)
+    values.extend(req.targets)
+    values.extend(req.network)
+    root = Path(req.workspace_root or req.cwd or ".").resolve()
+    for target in req.targets:
+        path = Path(target)
+        if not path.is_absolute():
+            path = root / path
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            continue
+        if str(relative) not in (".", ""):
+            values.append(relative.as_posix())
+    if not values:
+        values.append(req.tool or req.operation)
+    return list(dict.fromkeys(value for value in values if value))
+
+
+def _rule_can_upgrade(
+    req: ActionRequest, decision: Decision, policy: PolicySet, resources: list[str]
+) -> bool:
+    """Whether an allow rule may turn this pending action into an execution.
+
+    The exact digest and claim boundary is untouched: allow rules only skip
+    the card for actions that would otherwise ask. Irreversible sends, desktop
+    control, full-mode activation, backend changes, and every derived risk
+    capability keep their explicit human or capability-rule decision.
+    """
+    if decision.verdict != "pending":
+        return False
+    if req.operation in CONFIRM_OPERATIONS or req.operation in DESKTOP_OPERATIONS:
+        return False
+    capabilities = set(req.capabilities or ())
+    if capabilities & {"opencli-send", "private-browser-send"}:
+        return False
+    if req.operation == "tool.mcp_call" and "mcp_external_review" in capabilities:
+        return False
+    if req.mode == "full":
+        # Rules never activate full authority; that needs /permission full.
+        return False
+    if req.mode == "sandbox" and req.operation == "process.exec" and req.backend != "sandbox":
+        return False
+    # Every risk class the policy derived needs its own EXPLICIT capability
+    # rule. A wildcard action ("*") or an operation alias must never cover a
+    # credential/destructive/opaque risk class implicitly.
+    for capability in decision.sensitive:
+        risk = policy.resolve([capability], resources)
+        if risk is None or risk.effect is not RuleEffect.ALLOW or risk.matched is None:
+            return False
+        if risk.matched.action.strip().lower() != str(capability).strip().lower():
+            return False
+    return True
 
 
 @contextmanager
@@ -223,6 +325,30 @@ class PermissionBroker:
             logger.error("parent authority evaluation failed (%s)", type(error).__name__)
             audit_permission_verdict("denied", req, reason="parent authority unavailable")
             raise ApprovalDenied("parent authority unavailable") from None
+        # Ordered operator rules: evaluated before any resume so a deny is a
+        # hard block, but they can never mint an approval or a claim. A
+        # malformed rule set fails closed instead of silently allowing.
+        try:
+            policy = _configured_policy()
+            policy_resources = _policy_resources(req)
+            rule_decision = policy.resolve(_policy_actions(req), policy_resources)
+        except Exception as error:
+            logger.error("policy rule evaluation failed (%s)", type(error).__name__)
+            audit_permission_verdict("denied", req, reason="policy configuration unavailable")
+            raise ApprovalDenied("policy configuration unavailable") from None
+        if rule_decision is not None:
+            log_event(
+                "permissions.policy",
+                operation=req.operation,
+                effect=rule_decision.effect.value,
+                rule_action=rule_decision.matched.action if rule_decision.matched else None,
+                rule_resource=rule_decision.matched.resource if rule_decision.matched else None,
+                rule_source=rule_decision.matched.source if rule_decision.matched else None,
+                session_id=req.session_id or None,
+            )
+            if rule_decision.effect is RuleEffect.DENY:
+                audit_permission_verdict("denied", req, reason=rule_decision.reason)
+                raise ApprovalDenied(f"denied by policy: {rule_decision.reason}")
         resume_id = resume_approval_var.get()
         if resume_id:
             from machina.core.approval_resume import matches_approval
@@ -250,6 +376,31 @@ class PermissionBroker:
             logger.exception("grant lookup failed; denying by default")
             raise ApprovalDenied("grant store unavailable") from None
         decision: Decision = decide(req, grants)
+        if decision.sensitive:
+            for capability in decision.sensitive:
+                risk = policy.resolve([capability], policy_resources)
+                if risk is not None and risk.effect is RuleEffect.DENY:
+                    audit_permission_verdict("denied", req, reason=risk.reason)
+                    raise ApprovalDenied(f"denied by policy: {risk.reason}")
+        if rule_decision is not None:
+            if rule_decision.effect is RuleEffect.ASK and decision.verdict == "allowed":
+                decision = Decision(
+                    "pending",
+                    f"policy requires review: {rule_decision.reason}",
+                    req,
+                    sensitive=decision.sensitive,
+                )
+            elif (
+                rule_decision.effect is RuleEffect.ALLOW
+                and decision.verdict == "pending"
+                and _rule_can_upgrade(req, decision, policy, policy_resources)
+            ):
+                decision = Decision(
+                    "allowed",
+                    f"policy allows: {rule_decision.reason}",
+                    req,
+                    sensitive=decision.sensitive,
+                )
         log_event(
             "permissions.guard",
             operation=req.operation,

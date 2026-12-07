@@ -3,7 +3,7 @@
 import { shortId, markdownTable } from "../format.ts";
 import { splitSub } from "../commands.ts";
 import { options, requireSession, type Command, type FeatureHost } from "./types.ts";
-import type { ApprovalsListResult, ModeResult } from "../protocol.ts";
+import type { ApprovalsListResult, ModeResult, PolicyListResult } from "../protocol.ts";
 
 const MODE_HELP = [
 	"ask — routine project tools proceed; risky actions ask (default)",
@@ -27,23 +27,51 @@ async function refreshMode(host: FeatureHost): Promise<string> {
 
 export const permissionCommand: Command = {
 	name: "permission",
-	description: "Show or set execution permission (ask|workspace|sandbox|full)",
-	argumentHint: "[ask|workspace|sandbox|full]",
+	description: "Show or set execution permission (ask|workspace|sandbox|full) or list rules",
+	argumentHint: "[ask|workspace|sandbox|full|rules]",
 	getArgumentCompletions: options([
 		["ask", "Ask for risky actions (default)"],
 		["workspace", "Project operation"],
 		["sandbox", "Isolated container"],
 		["full", "Explicit full-host access"],
+		["rules", "List ordered policy rules"],
 	]),
 	async run(args, host) {
 		const [sub] = splitSub(args);
+		if (sub === "rules") {
+			const { rules } = await host.request<PolicyListResult>("policy.list", {});
+			if (!rules.length) {
+				host.print(
+					"No policy rules configured. Add policy_rules to ~/.machina/config.yaml.",
+					"plain",
+				);
+				return;
+			}
+			host.print(
+				`${markdownTable(
+					["#", "Action", "Resource", "Effect", "Source"],
+					rules.map((rule, index) => [
+						String(index + 1),
+						rule.action,
+						rule.resource,
+						rule.effect,
+						rule.source || "config",
+					]),
+					40,
+				)}\n\nLast matching rule wins each action/resource pair; the strictest result wins overall. Deny and ask always win. An allow can skip a card, but never an irreversible send or a derived risk capability without its own rule.`,
+				"plain",
+			);
+			return;
+		}
 		if (!sub) {
 			const mode = await refreshMode(host);
 			host.print(`Permission: ${mode}\n${MODE_HELP}`, "plain");
 			return;
 		}
 		if (!["ask", "workspace", "sandbox", "full"].includes(sub)) {
-			throw new Error(`Unknown permission "${sub}". Use ask|workspace|sandbox|full.`);
+			throw new Error(
+				`Unknown permission "${sub}". Use ask|workspace|sandbox|full|rules.`,
+			);
 		}
 		const params: Record<string, unknown> = { mode: sub };
 		const session = host.session();

@@ -99,6 +99,10 @@ class Decision:
     verdict: str  # allowed | pending | denied
     reason: str = ""
     request: ActionRequest | None = None
+    # Risk capabilities derived for this request, carried so the broker's
+    # ordered-rule layer can require an explicit capability allow without
+    # classifying the same command twice.
+    sensitive: tuple[str, ...] = ()
 
 
 DIGEST_VERSION = "v3"
@@ -1172,7 +1176,10 @@ def decide(req: ActionRequest, grants: list[dict] | None = None) -> Decision:
         if needed.issubset(covered):
             return Decision("allowed", f"scoped grant covers {','.join(sorted(needed))}", req)
         return Decision(
-            "pending", f"sensitive capability requires explicit approval: {','.join(sens)}", req
+            "pending",
+            f"sensitive capability requires explicit approval: {','.join(sens)}",
+            req,
+            sensitive=tuple(sens),
         )
     # In-process, side-effect-free operations are always allowed: the broker
     # governs filesystem/process/network, not pure computation or reads.

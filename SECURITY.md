@@ -48,10 +48,19 @@ operations proceed without further approval — including credential access,
 privilege escalation, security settings, destructive system actions, and
 untrusted MCP remote tool calls without per-call review. Routing
 mode alone authorizes nothing; the grant is bound to that session and ends when
-the session leaves `full` mode or `/approvals revoke` runs. Grant `full` only
+the session leaves `full` mode or `/grants revoke` runs. Grant `full` only
 to a session whose operator explicitly consents to no-approval host authority.
 Agent requests cannot grant themselves human authority or widen delegated
 authority inherited from a parent.
+
+Ordered `policy_rules` can make an otherwise-asking action run without a card,
+but they are evaluated as operator intent, not as authorization: the exact
+digest still binds every execution, `deny` and `ask` always win, an `allow`
+never bypasses an irreversible send or full-mode activation, and a derived risk
+capability (credential access, destructive system, opaque execution, and the
+others in `REVIEW_CAPABILITIES`) additionally needs its own explicit capability
+rule. Rules live in user configuration only; project configuration cannot grant
+execution authority.
 
 ## Exact approvals and execution
 

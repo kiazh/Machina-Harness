@@ -61,6 +61,33 @@ async def mode_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     return {"mode": config.get("execution_mode"), "backend": _backend()}
 
 
+async def policy_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Return the ordered operator rules that gate pending actions.
+
+    Read-only and side-effect free: the broker evaluates the same config list
+    on every guard. A malformed list is reported instead of guessed at, which
+    is also why the broker fails closed when parsing raises.
+    """
+    from machina.platform.rules import PolicySet, RuleError
+
+    try:
+        policy = PolicySet.from_mappings(config.get("policy_rules") or ())
+    except RuleError as error:
+        raise RpcError(INVALID_PARAMS, f"policy_rules is invalid: {error}") from error
+    return {
+        "rules": [
+            {
+                "action": rule.action,
+                "resource": rule.resource,
+                "effect": rule.effect.value,
+                "source": rule.source,
+            }
+            for rule in policy.rules
+        ],
+        "count": len(policy.rules),
+    }
+
+
 async def mode_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Explicit mode activation (AH-AUDIT-001).
 

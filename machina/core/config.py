@@ -496,6 +496,13 @@ DEFAULTS: dict[str, Any] = {
     # ask is risk-based: routine project tools proceed; risky actions ask.
     # Execution modes: ask | workspace | sandbox | full.
     "execution_mode": "ask",
+    # Ordered permission rules evaluated before a pending action becomes a
+    # card. Each rule is {action, resource, effect}; the last matching rule
+    # wins each identity and the strictest effect wins overall. An allow can
+    # upgrade a pending action, but irreversible sends and derived risk
+    # capabilities additionally need an explicit capability rule, and deny/ask
+    # always win. Rules never replace the digest-bound approval and claim.
+    "policy_rules": [],
     "workspace_root": "",
     # Per-turn file snapshots for explicit diff/undo. The store lives outside
     # the workspace; opaque child-process edits are outside this guarantee.
@@ -708,6 +715,8 @@ def _validate_value(key: str, value: Any) -> Any:
         if mode not in ("auto", "always", "never"):
             raise ValueError("desktop_confirmation must be auto, always, or never")
         return mode
+    if key == "policy_rules":
+        return _validate_policy_rules(value)
     if key not in DEFAULTS:
         return value
     default_value = DEFAULTS[key]
@@ -740,6 +749,47 @@ def _validate_value(key: str, value: Any) -> Any:
         raise ValueError(f"{key} must be {type(default_value).__name__}, got {value!r}") from e
     except (TypeError, AttributeError) as e:
         raise ValueError(f"{key} must be {type(default_value).__name__}, got {value!r}") from e
+
+
+def _validate_policy_rules(value: Any) -> list[dict[str, str]]:
+    """Validate the ordered permission-rule list (``policy_rules``).
+
+    Accepts a YAML list or a JSON list string (the ``MACHINA_POLICY_RULES``
+    environment form). Each rule is normalized to exactly the three wire
+    fields plus an optional bounded source label; malformed input is refused
+    whole rather than partially applied.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            value = json.loads(text)
+        except ValueError as error:
+            raise ValueError("policy_rules must be a JSON list of rules") from error
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("policy_rules must be a list of rules")
+    if len(value) > 128:
+        raise ValueError("policy_rules may contain at most 128 rules")
+    rules: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("policy_rules entries must be mappings with action/resource/effect")
+        action = str(item.get("action") or "").strip()
+        resource = str(item.get("resource") or "").strip()
+        effect = str(item.get("effect") or "ask").strip().lower()
+        if not action or len(action) > 200:
+            raise ValueError("policy_rules action must be 1-200 characters")
+        if not resource or len(resource) > 500:
+            raise ValueError("policy_rules resource must be 1-500 characters")
+        if effect not in ("allow", "ask", "deny"):
+            raise ValueError("policy_rules effect must be allow, ask, or deny")
+        rule = {"action": action, "resource": resource, "effect": effect}
+        source = str(item.get("source") or "").strip()
+        if source:
+            rule["source"] = source[:100]
+        rules.append(rule)
+    return rules
 
 
 def validate_value(key: str, value: Any) -> Any:
@@ -992,6 +1042,7 @@ class Config:
     pricing_table_json: str = ""
     # Execution modes (Phase 5)
     execution_mode: str = "ask"
+    policy_rules: list[dict[str, str]] = field(default_factory=list)
     workspace_root: str = ""
     snapshots_enabled: bool = True
     formatter: str = "off"

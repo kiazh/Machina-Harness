@@ -120,6 +120,29 @@ def test_policy_deny_wins_across_multiple_resources() -> None:
     assert decision.effect is Effect.DENY
 
 
+def test_policy_resolve_is_none_when_no_rule_matches() -> None:
+    policy = PolicySet((PolicyRule("edit", "*.env", Effect.DENY),))
+
+    assert policy.resolve(["edit"], ["src/main.py"]) is None
+    assert policy.resolve([], ["src/main.py"]) is None
+    assert policy.allows("edit", ["src/main.py"]) is False
+
+
+def test_policy_resolve_accepts_multiple_action_identities() -> None:
+    policy = PolicySet(
+        (
+            PolicyRule("shell", "*", Effect.DENY),
+            PolicyRule("process.exec", "git status *", Effect.ALLOW),
+        )
+    )
+
+    # The canonical allow cannot erase a deny stated for the alias family:
+    # strictest effect across every identity wins.
+    decision = policy.resolve(["process.exec", "shell"], ["git status --short"])
+    assert decision is not None
+    assert decision.effect is Effect.DENY
+
+
 def test_policy_from_mappings_rejects_unknown_effect() -> None:
     with pytest.raises(RuleError):
         PolicySet.from_mappings([{"action": "edit", "resource": "*", "effect": "maybe"}])

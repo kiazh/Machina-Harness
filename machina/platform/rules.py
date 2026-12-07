@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any
 
 
@@ -24,6 +25,7 @@ class RuleError(ValueError):
     """A policy rule is malformed."""
 
 
+@lru_cache(maxsize=2048)
 def _pattern(pattern: str) -> re.Pattern[str]:
     pieces = []
     for char in pattern:
@@ -95,27 +97,48 @@ class PolicySet:
         )
         return PolicySet(self.rules + appended)
 
-    def evaluate(self, action: str, resources: Iterable[str]) -> PolicyDecision:
-        values = [str(resource) for resource in resources] or [""]
-        matched: PolicyRule | None = None
-        worst = Effect.ALLOW
+    def resolve(self, actions: Iterable[str], resources: Iterable[str]) -> PolicyDecision | None:
+        """Evaluate every action/resource identity, or None when nothing matches.
+
+        The last matching rule decides each pair; the strictest effect across
+        all pairs wins. ``None`` is distinct from ``ask``: callers keep their
+        existing default when the operator configured no matching rule.
+        """
+        action_values = [str(action) for action in actions if str(action or "")]
+        if not action_values:
+            return None
+        resource_values = [str(resource) for resource in resources] or [""]
         rank = {Effect.ALLOW: 0, Effect.ASK: 1, Effect.DENY: 2}
-        for resource in values:
-            selected = None
-            for rule in self.rules:
-                if rule.matches(action, resource):
-                    selected = rule
-            if selected is None:
-                selected = PolicyRule(action, resource, Effect.ASK, "default")
-            if rank[selected.effect] > rank[worst]:
-                worst = selected.effect
-            if matched is None or selected.effect is not Effect.ALLOW:
-                matched = selected
-        reason = (
-            "no rule matched; default ask"
-            if matched is not None and matched.source == "default"
-            else f"{worst.value} from {matched.action} {matched.resource}"
-            if matched is not None
-            else "no rule matched"
+        matched: PolicyRule | None = None
+        worst: Effect | None = None
+        for action in action_values:
+            for resource in resource_values:
+                selected = None
+                for rule in self.rules:
+                    if rule.matches(action, resource):
+                        selected = rule
+                if selected is None:
+                    continue
+                if worst is None or rank[selected.effect] > rank[worst]:
+                    worst = selected.effect
+                    matched = selected
+        if worst is None or matched is None:
+            return None
+        source = matched.source or "policy"
+        return PolicyDecision(
+            worst, matched, f"{worst.value} from {source}: {matched.action} {matched.resource}"
         )
-        return PolicyDecision(worst, matched, reason)
+
+    def allows(self, action: str, resources: Iterable[str]) -> bool:
+        """True only when the last matching rule for *action* is an allow."""
+        decision = self.resolve([action], resources)
+        return decision is not None and decision.effect is Effect.ALLOW
+
+    def evaluate(self, action: str, resources: Iterable[str]) -> PolicyDecision:
+        """Evaluate one action, defaulting to ask when no rule matches."""
+        values = [str(resource) for resource in resources] or [""]
+        decision = self.resolve([action], values)
+        if decision is not None:
+            return decision
+        fallback = PolicyRule(action, values[0], Effect.ASK, "default")
+        return PolicyDecision(Effect.ASK, fallback, "no rule matched; default ask")
