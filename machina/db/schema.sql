@@ -876,7 +876,8 @@ CREATE TABLE IF NOT EXISTS permission_approvals (
         CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'cancelled')),
     consumed BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    resolved_at TIMESTAMPTZ
+    resolved_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_permission_approvals_session ON permission_approvals(session_id, status);
 
@@ -897,6 +898,13 @@ ALTER TABLE permission_grants ADD COLUMN IF NOT EXISTS grant_kind TEXT NOT NULL 
 -- reconstructed from guesses.
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS proposal JSONB;
 ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS display TEXT;
+-- A resolved approval is executable only until this timestamp. Legacy rows
+-- have no expiry and therefore fail closed (fresh review) in the resume and
+-- claim paths.
+ALTER TABLE permission_approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_permission_approvals_resume
+    ON permission_approvals(session_id, digest, agent_id, created_at DESC)
+    WHERE status = 'approved' AND consumed = FALSE;
 
 -- ─── Remote / mobile clients ───────────────────────────────────────────────
 -- Keep in sync with remote_schema.sql (applied to existing databases).
