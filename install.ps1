@@ -490,14 +490,50 @@ if (-not (Test-Path $venvPython)) {
         Fail "Could not create .venv. Run 'py -3.12 -m venv .venv' and retry; Python must include venv/ensurepip support."
     }
 }
+function Install-ProjectDependencies($VenvPython, $PythonPackage) {
+    # Match the shell installer: install the release-tested resolution from
+    # uv.lock (with hashes), then add the editable project without letting pip
+    # re-resolve the locked dependencies.
+    $requirements = Join-Path $env:TEMP ("machina-requirements-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $uvCommand = @()
+    $uv = Get-Command uv -ErrorAction SilentlyContinue
+    if ($uv) {
+        $uvCommand = @($uv.Source)
+    } else {
+        & $VenvPython -m pip install --quiet "uv==0.11.7" 2>$null
+        if ($LASTEXITCODE -eq 0) { $uvCommand = @($VenvPython, "-m", "uv") }
+    }
+    if ($uvCommand.Count -gt 0 -and (Test-Path "uv.lock")) {
+        $uvArgs = @("export", "--locked", "--no-emit-project", "--extra", "browser")
+        if ($Dev) { $uvArgs += @("--extra", "dev") }
+        $uvArgs += @("-o", $requirements)
+        $head = $uvCommand[0]
+        $tail = @()
+        if ($uvCommand.Count -gt 1) { $tail = $uvCommand[1..($uvCommand.Count - 1)] }
+        & $head @tail @uvArgs 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            & $VenvPython -m pip install --quiet --require-hashes -r $requirements
+            $locked = ($LASTEXITCODE -eq 0)
+            Remove-Item $requirements -Force -ErrorAction SilentlyContinue
+            if ($locked) {
+                & $VenvPython -m pip install --quiet --no-deps -e $PythonPackage
+                return ($LASTEXITCODE -eq 0)
+            }
+        }
+        Remove-Item $requirements -Force -ErrorAction SilentlyContinue
+    }
+    Write-Warn "uv.lock unavailable; falling back to a resolved pip install"
+    & $VenvPython -m pip install -e $PythonPackage
+    return ($LASTEXITCODE -eq 0)
+}
+
 Write-Step "Installing Machina"
 & $venvPython -m pip install --quiet --upgrade pip
 if ($LASTEXITCODE -ne 0) { Fail "pip upgrade failed" }
 $extras = @("browser")
 if ($Dev) { $extras += "dev" }
 $pythonPackage = ".[$($extras -join ',')]"
-& $venvPython -m pip install -e $pythonPackage
-if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed" }
+if (-not (Install-ProjectDependencies $venvPython $pythonPackage)) { Fail "Machina dependency installation failed" }
 
 # A previous interrupted install can leave a partial package in site-packages
 # (for example asyncpg without its exceptions module). Verify the imports the
@@ -508,8 +544,7 @@ if ($LASTEXITCODE -ne 0) {
     Remove-Item -Recurse -Force $venv
     & $python -m venv $venv
     & $venvPython -m pip install --quiet --upgrade pip
-    & $venvPython -m pip install -e $pythonPackage
-    if ($LASTEXITCODE -ne 0) { Fail "Machina dependency installation failed after rebuilding .venv" }
+    if (-not (Install-ProjectDependencies $venvPython $pythonPackage)) { Fail "Machina dependency installation failed after rebuilding .venv" }
     & $venvPython -c "import typer, asyncpg, fastapi" 2>$null
     if ($LASTEXITCODE -ne 0) { Fail "Python packages are still broken after rebuilding .venv; check antivirus/Python 3.12 installation and retry." }
 }

@@ -515,10 +515,10 @@ if [ -f "$APP_DIR/uv.lock" ]; then
   fi
   REQ_FILE="$(mktemp "${TMPDIR:-/tmp}/machina-requirements.XXXXXX")" || REQ_FILE=""
   if [ -n "$REQ_FILE" ]; then
-    UV_ARGS=(export --frozen --no-hashes --no-emit-project --extra browser)
+    UV_ARGS=(export --locked --no-emit-project --extra browser)
     if [ "$DO_DEV" = "1" ]; then UV_ARGS+=(--extra dev); fi
     if "${UV_CMD[@]}" "${UV_ARGS[@]}" -o "$REQ_FILE" >/dev/null 2>&1; then
-      if run_animated "Installing Machina dependencies" "$VENV_PY" -m pip install --quiet -r "$REQ_FILE"; then
+      if run_animated "Installing Machina dependencies" "$VENV_PY" -m pip install --quiet --require-hashes -r "$REQ_FILE"; then
         INSTALL_LOCKED=1
       fi
     fi

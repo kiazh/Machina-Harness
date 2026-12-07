@@ -110,11 +110,15 @@ def test_installer_provisions_the_private_browser_and_optional_opencli() -> None
     assert 'PYTHON_EXTRAS="browser"' in shell
     assert "MACHINA_NO_OPENCLI" in shell
     assert "npm install -g @jackwener/opencli" in shell
+    assert "UV_ARGS=(export --locked" in shell
+    assert "--require-hashes" in shell
 
     assert "machina.browser_setup" in powershell
     assert '$extras = @("browser")' in powershell
     assert "npm.cmd" in powershell
     assert "install -g @jackwener/opencli" in powershell
+    assert '"export", "--locked"' in powershell
+    assert "--require-hashes" in powershell
 
 
 def test_release_workflow_checks_the_tag_and_runs_tests() -> None:
