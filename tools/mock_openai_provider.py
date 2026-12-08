@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Loopback-only OpenAI-compatible mock provider for harness benchmarks.
 
-The server implements just enough of the OpenAPI chat-completions surface for
+The server implements just enough of the OpenAI chat-completions surface for
 Machina and OpenCode to complete their first model step:
 
 * ``POST /v1/chat/completions`` with ``stream: false`` returns one fixed
@@ -166,22 +166,10 @@ class _Handler(BaseHTTPRequestHandler):
             path=path, body=body, body_text=body_text, headers=dict(self.headers)
         )
         model = str(body.get("model") or record["request_id"])
-        prompt_chars = len(
-            _message_text(
-                next(
-                    (
-                        message.get("content")
-                        for message in body.get("messages", [])
-                        if isinstance(message, dict) and message.get("role") == "system"
-                    ),
-                    "",
-                )
-            )
-        )
-        prompt_chars += sum(
+        prompt_chars = sum(
             len(_message_text(message.get("content")))
             for message in body.get("messages", [])
-            if isinstance(message, dict) and message.get("role") != "system"
+            if isinstance(message, dict)
         )
         usage = _usage_for(self._mock().text, prompt_chars)
         created = int(time.time())
