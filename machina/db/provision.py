@@ -11,6 +11,8 @@ import getpass
 import os
 from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
+import asyncpg
+
 
 def database_name(dsn: str) -> str:
     """Return the database name the DSN selects.
@@ -59,8 +61,6 @@ async def ensure_database(dsn: str, *, timeout: float = 15.0) -> str:
     original asyncpg error when the server is unreachable, the credentials
     cannot create a database, or pgvector is not installed.
     """
-    import asyncpg
-
     parts = urlsplit(dsn)
     name = database_name(dsn)
     target_url = database_url(dsn, name)
