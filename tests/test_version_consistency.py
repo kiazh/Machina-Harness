@@ -37,15 +37,19 @@ def test_distribution_manifests_pin_the_published_release() -> None:
     assert "class Machina < Formula" in formula
 
 
-def test_installers_and_readme_pin_the_current_release() -> None:
+def test_source_installers_track_main_for_everyone() -> None:
     shell = (ROOT / "install.sh").read_text(encoding="utf-8")
     powershell = (ROOT / "install.ps1").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert f"MACHINA_INSTALL_REF:-v{__version__}" in shell
-    assert f'else {{ "v{__version__}" }}' in powershell
-    assert f"Machina-Harness/v{__version__}/install.sh" in readme
-    assert f"Machina-Harness/v{__version__}/install.ps1" in readme
+    assert 'MACHINA_INSTALL_REF:-main' in shell
+    assert 'else { "main" }' in powershell
+    assert "Machina-Harness/main/install.sh" in readme
+    assert "Machina-Harness/main/install.ps1" in readme
+    # Main installs must not keep a stale release pin, or launch-time
+    # auto-update would refuse every new commit.
+    assert "MACHINA_UPDATE_ALLOW_UNPINNED" in shell
+    assert "MACHINA_UPDATE_ALLOW_UNPINNED" in powershell
 
 
 def test_done_event_preserves_a_cancelled_terminal() -> None:
