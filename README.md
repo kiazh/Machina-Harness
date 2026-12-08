@@ -21,11 +21,13 @@ irm https://raw.githubusercontent.com/kiazh/Machina-Harness/v2.5.1/install.ps1 |
 **Homebrew**
 
 ```bash
-brew tap kiazh/machina
-# Homebrew 7+ requires trust for third-party formulas.
-brew trust --formula kiazh/machina/machina-harness
-brew install kiazh/machina/machina-harness
+# Homebrew auto-taps the formula; no separate tap step.
+brew install kiazh/machina/machina
 machina
+
+# After tapping, the short form works too:
+#   brew tap kiazh/machina && brew install machina
+# Bare `brew install machina` without a tap requires a homebrew-core formula.
 ```
 
 **npm**
@@ -33,6 +35,10 @@ machina
 ```bash
 npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/machina-harness-2.5.1.tgz
 machina
+
+# The registry package is `machina-harness` (the name `machina` belongs to
+# an unrelated package). `npm install -g machina-harness` becomes available
+# once npm publishing is restored; the direct tarball above works now.
 ```
 
 **Bun** (requires Node.js 22.19+)
@@ -42,7 +48,7 @@ bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/mac
 machina
 ```
 
-With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install also applies Setup automatically and launches `machina` when a terminal is available; with no terminal it prints the one command to run. On a terminal, `machina setup --wizard` asks for the database mode, provider/auth, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer finishes by pointing you at `machina setup` and `machina`. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
+With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install also applies Setup automatically and launches `machina` when a terminal is available; with no terminal it prints the one command to run. On a terminal, `machina setup --wizard` asks for the database mode, provider/auth, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer also runs Setup, verifies with doctor, and launches the TUI on a desktop install. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
 
