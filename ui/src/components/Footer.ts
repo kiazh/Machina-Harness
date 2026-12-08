@@ -46,6 +46,8 @@ export class Footer implements Component {
 	private currentStatus: FooterStatus = "ready";
 	/** Compact single-row mode for short viewports (hints hide first). */
 	compact = false;
+	/** The chat-only context rail owns context/subagent/model metadata. */
+	sidebarVisible = false;
 
 	private readonly activity: AnimationCoordinator;
 	private lastGrowthPulse = -Infinity;
@@ -97,6 +99,7 @@ export class Footer implements Component {
 	};
 
 	chatStatusRows(): number {
+		if (this.sidebarVisible) return 0;
 		if (this.compact && this.status === "awaiting_approval") return 0;
 		return 1;
 	}
@@ -155,7 +158,7 @@ export class Footer implements Component {
 	}
 
 	private renderChatStatus(width: number): string[] {
-		if (width <= 0 || this.chatStatusRows() === 0) return [];
+		if (this.sidebarVisible || width <= 0 || this.chatStatusRows() === 0) return [];
 		const inset = width >= 20 ? bodyIndent(width) : 0;
 		const rightGap = width >= 4 ? "  " : "";
 		const fit = Math.max(0, width - inset - rightGap.length);
@@ -198,14 +201,16 @@ export class Footer implements Component {
 			: this.status === "awaiting_approval" ? theme.warning("awaiting approval")
 			: this.status === "cleanup_pending" ? theme.warning("cleanup pending")
 			: this.status === "stopping" ? theme.warning("stopping") : theme.muted("ready");
-		const agents = this.subagents > 0
+		const agents = !this.sidebarVisible && this.subagents > 0
 			? theme.muted(` · ${this.subagents} subagent${this.subagents === 1 ? "" : "s"}`)
 			: "";
 		const tail = `${status}${agents}`;
-		const metadata = [this.model, this.branch, this.mode]
-			.map((part, index) => part ? [theme.muted, theme.dim, theme.muted][index]!(sanitizeLabelText(part)) : "")
-			.filter(Boolean)
-			.join(theme.dim(" · "));
+		const metadata = this.sidebarVisible
+			? ""
+			: [this.model, this.branch, this.mode]
+				.map((part, index) => part ? [theme.muted, theme.dim, theme.muted][index]!(sanitizeLabelText(part)) : "")
+				.filter(Boolean)
+				.join(theme.dim(" · "));
 		const core = metadata ? `${metadata} ${theme.dim("·")} ${tail}` : tail;
 		const hint = this.keyHint ? theme.accent(sanitizeLabelText(this.keyHint)) : theme.dim("? shortcuts · / commands");
 		const fit = chromeInner(width);

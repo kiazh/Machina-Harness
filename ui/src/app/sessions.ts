@@ -37,6 +37,15 @@ export class SessionController {
 	/** Family (agent family) state and actions; App owns rendering and keys. */
 	private readonly family: FamilyStore;
 
+	/** A finished child has handed its result to the parent: drop its tab. */
+	pruneCompletedChild(sessionId: string): void {
+		const current = this.host.current();
+		if (!current || sessionId === current.id) return;
+		const row = this.familyRows().find((member) => member.session.id === sessionId);
+		if (!row || row.main) return;
+		this.family.dismiss(sessionId);
+	}
+
 	constructor(host: SessionHost) {
 		this.host = host;
 		this.family = new FamilyStore({

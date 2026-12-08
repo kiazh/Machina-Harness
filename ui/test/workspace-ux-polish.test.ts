@@ -161,7 +161,7 @@ test("gutter right-padding is 2 cells and the caret column math agrees (finding 
 	assert.deepEqual(view.cursorDisplayPosition(), { line: 1, column: 6 });
 });
 
-test("problems section rule spans the pane width (finding 9)", () => {
+test("problems section uses a surface band, not a rule (finding 9)", () => {
 	const store = new EditorStore();
 	const doc = openDoc(store, "hello\n", "file:///w/a.py");
 	const pane = paneWith(store, doc.id, [doc.id]);
@@ -175,9 +175,8 @@ test("problems section rule spans the pane width (finding 9)", () => {
 	pane.setProblems(new ProblemsPane({ model, rowBudget: 3 }));
 	pane.layout(8);
 	const rows = plain(pane.render(24));
-	const ruleIndex = rows.findIndex((row) => row.trimEnd() === "─".repeat(24));
-	assert.equal(ruleIndex, 4, `the rule sits directly above the section: ${rows.map((r) => r.trimEnd()).join(" | ")}`);
-	assert.match(rows[ruleIndex + 1] ?? "", /✗ 1/);
+	assert.equal(rows[4]?.trim(), "", `the band sits directly above the section: ${rows.map((r) => r.trimEnd()).join(" | ")}`);
+	assert.match(rows[5] ?? "", /✗ 1/);
 });
 
 test("ProblemsModel dedupes visually identical rows across producers (finding 4)", () => {

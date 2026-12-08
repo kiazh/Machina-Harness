@@ -21,6 +21,7 @@ import { DEFAULT_MENU_VISIBLE_ROWS, Menu } from "./components/Menu.ts";
 import { OAuthProgress } from "./components/OAuthProgress.ts";
 import { AppShell } from "./components/AppShell.ts";
 import { AgentTabBar } from "./components/AgentTabBar.ts";
+import { SessionSidebar } from "./components/SessionSidebar.ts";
 import { ActivityBar, ActivityStore } from "./activity.ts";
 import { StatusPage } from "./components/StatusPage.ts";
 import { ChangesPage } from "./components/ChangesPage.ts";
@@ -327,7 +328,25 @@ export class App implements FeatureHost {
 			},
 		);
 		this.shell.setNavBar(this.navBar);
-		this.shell.setPinnedBar(this.nowPlayingBar);
+		this.shell.setSidebar(new SessionSidebar(() => {
+			const status = this.status.sidebarState();
+			return {
+				title: this.current?.title || "New session",
+				model: this.footer.model,
+				mode: this.footer.mode,
+				branch: this.footer.branch,
+				contextTokens: this.footer.contextTokens,
+				contextPercent: this.footer.contextPercent,
+				family: this.familyRows().map((row) => ({
+					title: row.session.title || row.session.id,
+					running: row.running,
+					main: row.main,
+				})),
+				mcp: status.mcp,
+				queued: status.queued,
+				approvals: status.approvals,
+			};
+		}));
 		this.shell.setAgentBar(new AgentTabBar(
 			() => this.familyRows(),
 			() => this.current?.id,
@@ -698,6 +717,7 @@ export class App implements FeatureHost {
 			setHarnessJob: (job) => this.status.setHarnessJob(job),
 			refreshFamily: () => this.refreshFamily(),
 			isFamilyMember: (sessionId) => this.isFamilyMember(sessionId),
+			pruneCompletedChild: (sessionId) => this.sessions.pruneCompletedChild(sessionId),
 			noteUnknownSession: (sessionId) => this.noteUnknownSession(sessionId),
 			queueQuestion: (event) => this.approvals.park(event),
 			promptQuestion: (event) => this.promptQuestion(event),
@@ -1200,7 +1220,7 @@ export class App implements FeatureHost {
 	}
 
 	switchTo(session: SessionInfo, history: HistoryEntry[]): void {
-		this.sessions.switchTo(session, history);
+		this.sessions.switchTo(session, history); this.status.refreshSidebar();
 	}
 
 	updateSession(session: SessionInfo): void {

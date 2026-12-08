@@ -195,11 +195,16 @@ export class Transcript {
 		this.hideSpinner();
 	}
 
+	/** System-authored worker prompts are evidence for the parent, not chat. */
+	private static readonly INTERNAL_WORKER_REPORT = "[internal:worker-report]";
+
 	addUser(text: string): void {
+		if (text.startsWith(Transcript.INTERNAL_WORKER_REPORT)) return;
 		this.retain(new UserTurn(text));
 	}
 
 	addNotice(text: string, kind: NoticeKind = "info"): void {
+		if (text.startsWith(Transcript.INTERNAL_WORKER_REPORT)) return;
 		this.retain(new Notice(text, kind));
 	}
 

@@ -81,6 +81,8 @@ export class AppShell {
 	private page: Component | undefined;
 	/** Persistent brand/tabs/state strip above every screen. */
 	private navBar: (Component & { rows?: () => number }) | undefined;
+	/** Optional right-hand context rail, shown only in chat-only mode. */
+	private sidebar: Component | undefined;
 
 	constructor(tui: TUI, transcript: Component, composer: Component & ComposerBudget, footer: Footer) {
 		this.tui = tui;
@@ -146,6 +148,13 @@ export class AppShell {
 		this.navBar = nav;
 		this.invalidateChrome();
 		this.syncPageRows();
+		this.rebuild();
+	}
+
+	/** Chat-only context rail. Split/editor modes keep the full width. */
+	setSidebar(sidebar?: Component): void {
+		this.sidebar = sidebar;
+		this.invalidateChrome();
 		this.rebuild();
 	}
 
@@ -216,6 +225,7 @@ export class AppShell {
 	 */
 	chromeRows(): number {
 		if (this.page) return 0;
+		this.footer.sidebarVisible = this.sidebarShown();
 		const width = this.liveColumns();
 		const activity = this.activityBar;
 		const split = this.hasSplitComposer();
@@ -378,7 +388,9 @@ export class AppShell {
 				{ component: this.page, basis: 0, grow: 1 },
 			], { gap: 0 });
 		}
-		const topRow = this.workspaceRow() ?? this.chatColumn();
+		const workspaceTop = this.workspaceRow();
+		const topRow = workspaceTop ?? this.chatWithSidebar();
+		this.footer.sidebarVisible = this.sidebarShown() && !workspaceTop;
 		const activity = this.activityBar;
 		const split = this.hasSplitComposer();
 		return new VStack([
@@ -390,6 +402,28 @@ export class AppShell {
 			{ component: this.bottomSpacer, shrink: 0 },
 			{ component: this.footer, shrink: 0 },
 		]);
+	}
+
+	/** True when the chat-only rail has enough room and no editor split owns the row. */
+	private sidebarShown(): boolean {
+		if (!this.sidebar) return false;
+		if (this.liveColumns() < 110 || this.liveRows() < 20) return false;
+		const workspace = this.workspace;
+		const result = workspace?.layout;
+		const editorOwnsRow = Boolean(workspace?.editor && result && result.effectiveMode !== "chat");
+		return !editorOwnsRow;
+	}
+
+	/** Chat column plus the quiet context rail; no rule between them. */
+	private chatWithSidebar(): Component {
+		if (!this.sidebar || !this.sidebarShown()) return this.chatColumn();
+		return new HStack(
+			[
+				{ component: this.chatColumn(), basis: 0, grow: 1 },
+				{ component: this.sidebar, basis: 32, shrink: 0 },
+			],
+			{ gap: 1 },
+		);
 	}
 
 	private composerDock() {

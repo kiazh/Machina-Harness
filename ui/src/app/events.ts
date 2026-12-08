@@ -70,6 +70,8 @@ export interface EventHost {
 	readonly transcript: Pick<Transcript, "apply" | "addNotice" | "addUser" | "suspend">;
 	readonly outputStore: Pick<OutputStore, "put">;
 
+	/** Retire a completed delegated child after its result reached the parent. */
+	pruneCompletedChild(sessionId: string): void;
 	/** True once exit/gateway loss has begun; no frame may mutate state. */
 	isExiting(): boolean;
 	/** The visible chat, or undefined before the first session exists. */
@@ -215,6 +217,11 @@ export class EventRouter {
 			host.tui.requestRender();
 			return;
 		}
+		// A completed delegated child may never have had a local in-flight
+		// binding; prune its tab before the unbound-frame gate.
+		if (event.type === "message.complete" && event.sessionId !== host.current()?.id) {
+			host.pruneCompletedChild(event.sessionId);
+		}
 		const approvalFrame = event.type === "needs_approval"
 			|| event.type === "permission.required"
 			|| event.type === "approval.resolved"
@@ -313,6 +320,7 @@ export class EventRouter {
 				host.turnSession.accountCompletion(event.sessionId, event.tokens);
 				host.turnSession.retireTurn(event.sessionId, event.turnId);
 				host.clearApprovals(event.sessionId);
+				host.pruneCompletedChild(event.sessionId);
 			}
 			// AH-032: never clear in-flight on "error" — the terminal
 			// message.complete still follows with final accounting and

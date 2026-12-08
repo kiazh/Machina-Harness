@@ -9,7 +9,7 @@ import { ACTIVITY_INTERVAL_MS, type ActivitySource } from "../design/motion.ts";
 import { chatColumnWidth, panelInset } from "../design/spacing.ts";
 import { sanitizeLabelText, shapePreview, truncateUtf8ByBytes } from "../design/text.ts";
 import { toolCallDisplayName } from "../mcpNames.ts";
-import { isOpaqueBackground, repairFill, theme } from "../theme.ts";
+import { theme } from "../theme.ts";
 import { styleDiffLine } from "./DiffBlock.ts";
 
 export type ToolOutcome =
@@ -242,19 +242,9 @@ export class ToolTurn implements Component {
 		if (this.result.backendTruncated && this.outcome !== "running") {
 			lines.push(theme.dim("  server output truncated"));
 		}
-		const opaque = isOpaqueBackground();
-		// Tool outcomes carry their own surface: success is green-tinted, failure
-		// is red-tinted, and neutral/running work keeps the quiet tool fill. This
-		// lets the transcript separate results by colour without adding rules.
-		const fill = this.outcome === "success"
-			? "toolOkBg"
-			: this.outcome === "error" || this.outcome === "denied"
-				? "toolErrBg"
-				: "toolBg";
-		const rows = lines.map((line) => {
-			const padded = truncateToWidth(line, room, "", opaque);
-			return truncateToWidth(`${indent}${opaque ? repairFill(fill, padded) : padded}`, total, "");
-		});
+		// Tool work stays on the canvas. The marker and status text carry the
+		// outcome; a full surface per call is what made the transcript loud.
+		const rows = lines.map((line) => truncateToWidth(`${indent}${line}`, total, ""));
 		if (this.leadingGap) rows.unshift("");
 		if (this.outcome !== "running") {
 			if (this.cached.size >= 4) this.cached.clear();
