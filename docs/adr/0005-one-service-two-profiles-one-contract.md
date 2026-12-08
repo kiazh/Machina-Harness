@@ -31,7 +31,7 @@ Adopt one canonical platform contract and treat every transport as an adapter.
    PostgreSQL automatically; the `server` profile points at an external
    database and adds multi-worker execution and OIDC. A profile changes
    topology and guarantees, never the API shape or the data model.
-3. **One contract.** Canonical resources, operations, and error bodies live in
+3. **One contract.** Canonical resources and operations live in
    `machina/platform/contract.py`; the canonical event vocabulary is the live
    protocol schema in `machina/protocol/events.json`. HTTP/SSE is the primary
    surface; JSON-RPC, MCP, ACP, and CLI are adapters. Clients are generated or

@@ -8,10 +8,9 @@ import pytest
 
 from machina.platform.contract import (
     CONTRACT_VERSION,
+    CORE_OPERATIONS,
     EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
-    ErrorBody,
-    is_core_operation,
 )
 from machina.platform.plugins import (
     PluginCapability,
@@ -62,14 +61,6 @@ def test_http_stream_events_validate_against_the_shared_schema() -> None:
         assert wire["type"] in EVENT_TYPES
 
 
-def test_error_body_keeps_machine_and_human_fields() -> None:
-    body = ErrorBody("approval.expired", "request a fresh review", retryable=False).to_wire()
-
-    assert body["error"]["code"] == "approval.expired"
-    assert body["error"]["message"] == "request a fresh review"
-    assert body["error"]["retryable"] is False
-
-
 def test_profiles_make_durability_explicit() -> None:
     local = profile(LOCAL)
     server = profile(SERVER)
@@ -77,14 +68,12 @@ def test_profiles_make_durability_explicit() -> None:
     assert local.supports(Capability.SESSIONS)
     # Both profiles use PostgreSQL: vector retrieval and fenced claims are
     # real guarantees locally, not server-only promises.
-    local.require(Capability.VECTOR_SEARCH)
-    local.require(Capability.FENCED_CLAIMS)
+    assert local.supports(Capability.VECTOR_SEARCH)
+    assert local.supports(Capability.FENCED_CLAIMS)
     assert not local.supports(Capability.MULTI_WORKER)
     assert not local.supports(Capability.OIDC)
-    with pytest.raises(CapabilityError, match="server profile"):
-        local.require(Capability.MULTI_WORKER)
-    server.require(Capability.MULTI_WORKER)
-    server.require(Capability.OIDC)
+    assert server.supports(Capability.MULTI_WORKER)
+    assert server.supports(Capability.OIDC)
     assert set(capability_matrix()) == {LOCAL, SERVER}
 
 
@@ -212,10 +201,10 @@ def test_plugin_manifest_rejects_unsafe_or_unknown_values(mapping: dict) -> None
 
 
 def test_core_operations_are_explicit() -> None:
-    assert is_core_operation("session.prompt")
-    assert is_core_operation("permission.evaluate")
-    assert is_core_operation("artifact.list")
-    assert not is_core_operation("host.setup")
+    assert "session.prompt" in CORE_OPERATIONS
+    assert "permission.evaluate" in CORE_OPERATIONS
+    assert "artifact.list" in CORE_OPERATIONS
+    assert "host.setup" not in CORE_OPERATIONS
 
 
 @pytest.mark.asyncio

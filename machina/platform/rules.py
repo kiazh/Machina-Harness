@@ -90,13 +90,6 @@ class PolicySet:
     def from_mappings(cls, values: Iterable[Mapping[str, Any]], *, source: str = "") -> PolicySet:
         return cls(tuple(PolicyRule.from_mapping(value, source=source) for value in values))
 
-    def extended(self, rules: Iterable[PolicyRule], *, source: str = "") -> PolicySet:
-        appended = tuple(
-            PolicyRule(rule.action, rule.resource, rule.effect, rule.source or source)
-            for rule in rules
-        )
-        return PolicySet(self.rules + appended)
-
     def resolve(self, actions: Iterable[str], resources: Iterable[str]) -> PolicyDecision | None:
         """Evaluate every action/resource identity, or None when nothing matches.
 
