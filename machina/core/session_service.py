@@ -34,6 +34,8 @@ __all__ = [
     "SessionCreateError",
     "SessionCreateSpec",
     "SessionService",
+    "SessionUpdateError",
+    "SessionUpdateSpec",
     "session_service",
 ]
 
@@ -66,6 +68,20 @@ class SessionContextView:
     goal: str | None
 
 
+@dataclass(frozen=True)
+class SessionUpdateSpec:
+    """Transport-neutral session edit.
+
+    ``None`` leaves a field unchanged. ``update_emotion`` is the explicit
+    "emotion was supplied" flag because an empty string clears the field.
+    """
+
+    title: str | None = None
+    goal: str | None = None
+    emotion: str | None = None
+    update_emotion: bool = False
+
+
 class SessionCreateError(ValueError):
     """A session-creation request rejected by shared validation.
 
@@ -73,6 +89,15 @@ class SessionCreateError(ValueError):
     final user-facing text (the same text both transports returned before the
     shared seam existed).
     """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class SessionUpdateError(ValueError):
+    """A session edit rejected by shared validation (e.g. unknown emotion)."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -179,6 +204,35 @@ class SessionService:
             context_budget=config.get("context_budget"),
             state=_initial_state(spec),
         )
+
+    async def update(self, session_id: uuid.UUID, spec: SessionUpdateSpec) -> Session | None:
+        """Apply one session edit under the shared mutation claim.
+
+        Field order matches the HTTP route that used to own the sequence:
+        emotion, title, goal. Emotion validation happens after the claim so a
+        busy session still rejects before an unknown-emotion error.
+        """
+        from machina.core.turns import mutation_scope
+
+        async with mutation_scope(session_id) as token:
+            if token is None:
+                raise SessionBusyError
+            if spec.update_emotion:
+                if spec.emotion:
+                    from machina.memory.persona import EmotionTopology
+
+                    if spec.emotion not in EmotionTopology.EMOTION_PROFILES:
+                        raise SessionUpdateError(UNKNOWN_EMOTION, "unknown emotion")
+                # AH-AUDIT-018: transactional field merge — concurrent
+                # compaction/watermark writes are preserved, never clobbered.
+                await session_manager.update_state_fields(
+                    session_id, {"emotion": spec.emotion or None}
+                )
+            if spec.title is not None:
+                await session_manager.set_title(session_id, spec.title)
+            if spec.goal is not None:
+                await session_manager.set_goal(session_id, spec.goal)
+            return await session_manager.get(session_id)
 
     async def delete(self, session_id: uuid.UUID) -> bool:
         """Delete one session under the shared mutation claim.

@@ -8,7 +8,11 @@ from machina import services
 from machina.core.provider import PROVIDERS
 from machina.core.session import session_manager
 from machina.core.session_recall import SessionRecall
-from machina.core.session_service import SessionBusyError, session_service
+from machina.core.session_service import (
+    SessionBusyError,
+    SessionUpdateSpec,
+    session_service,
+)
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
 from machina.gateway.serializers import (
     context_chunk_to_dict,
@@ -53,26 +57,28 @@ async def session_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Rename a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    from machina.core.turns import mutation_scope
-
-    async with mutation_scope(session.id) as token:
-        if token is None:
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before changing this session")
-        await session_manager.set_title(session.id, _str(params, "title", max_len=80))
-        return {"session": session_to_dict(await session_manager.get(session.id))}
+    title = _str(params, "title", max_len=80)
+    try:
+        updated = await session_service.update(session.id, SessionUpdateSpec(title=title))
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before changing this session"
+        ) from None
+    return {"session": session_to_dict(updated)}
 
 
 async def session_set_goal(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Set the goal for a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    from machina.core.turns import mutation_scope
-
-    async with mutation_scope(session.id) as token:
-        if token is None:
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before changing this session")
-        await session_manager.set_goal(session.id, _str(params, "goal", max_len=2000))
-        return {"goal": (await session_manager.get(session.id)).goal}
+    goal = _str(params, "goal", max_len=2000)
+    try:
+        updated = await session_service.update(session.id, SessionUpdateSpec(goal=goal))
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before changing this session"
+        ) from None
+    return {"goal": updated.goal}
 
 
 async def session_set_model(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
