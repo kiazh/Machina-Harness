@@ -329,6 +329,15 @@ export class SessionController {
 		this.family.dismiss(sessionId);
 	}
 
+	/** A finished child has handed its result to the parent: drop its tab. */
+	pruneCompletedChild(sessionId: string): void {
+		const current = this.host.current();
+		if (!current || sessionId === current.id) return;
+		const row = this.familyRows().find((member) => member.session.id === sessionId);
+		if (!row || row.main) return;
+		this.family.dismiss(sessionId);
+	}
+
 	async queueSteering(text: string, fromDraft = true): Promise<boolean> {
 		const session = this.host.current();
 		if (!session || this.host.turnSession.isSteeringBusy(session.id)) return false;

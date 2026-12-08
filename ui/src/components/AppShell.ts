@@ -408,7 +408,10 @@ export class AppShell {
 	private sidebarShown(): boolean {
 		if (!this.sidebar) return false;
 		if (this.liveColumns() < 110 || this.liveRows() < 20) return false;
-		return this.workspaceRow() === undefined;
+		const workspace = this.workspace;
+		const result = workspace?.layout;
+		const editorOwnsRow = Boolean(workspace?.editor && result && result.effectiveMode !== "chat");
+		return !editorOwnsRow;
 	}
 
 	/** Chat column plus the quiet context rail; no rule between them. */

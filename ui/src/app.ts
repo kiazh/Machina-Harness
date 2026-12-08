@@ -329,7 +329,7 @@ export class App implements FeatureHost {
 		);
 		this.shell.setNavBar(this.navBar);
 		this.shell.setSidebar(new SessionSidebar(() => {
-			const status = this.status.snapshot();
+			const status = this.status.sidebarState();
 			return {
 				title: this.current?.title || "New session",
 				model: this.footer.model,
@@ -347,7 +347,6 @@ export class App implements FeatureHost {
 				approvals: status.approvals,
 			};
 		}));
-		this.shell.setPinnedBar(this.nowPlayingBar);
 		this.shell.setAgentBar(new AgentTabBar(
 			() => this.familyRows(),
 			() => this.current?.id,
@@ -718,6 +717,7 @@ export class App implements FeatureHost {
 			setHarnessJob: (job) => this.status.setHarnessJob(job),
 			refreshFamily: () => this.refreshFamily(),
 			isFamilyMember: (sessionId) => this.isFamilyMember(sessionId),
+			pruneCompletedChild: (sessionId) => this.sessions.pruneCompletedChild(sessionId),
 			noteUnknownSession: (sessionId) => this.noteUnknownSession(sessionId),
 			queueQuestion: (event) => this.approvals.park(event),
 			promptQuestion: (event) => this.promptQuestion(event),

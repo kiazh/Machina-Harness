@@ -157,6 +157,15 @@ export class StatusController {
 		};
 	}
 
+	/** The small slice the chat rail renders each frame. */
+	sidebarState(): { mcp: StatusRow[]; queued: number; approvals: number } {
+		return {
+			mcp: this.mcp,
+			queued: this.host.activity.queuedCount(),
+			approvals: this.host.turnSession.approvalDialogCount(),
+		};
+	}
+
 	/** Slow data for the chat rail; never steals the status page's refresh. */
 	refreshSidebar(): void {
 		if (this.host.screen() !== "chat" || this.refreshing) return;

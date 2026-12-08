@@ -293,6 +293,11 @@ test("(b) buffered tail over fetched history has no duplicates", async (t) => {
 	t.after(() => app.exit());
 	await settle();
 
+	// Inspect the child while it runs; a completed non-visible child is now
+	// pruned (the result belongs to the parent), so switch first.
+	type("\x1bj");
+	await settle();
+	assert.equal(app.session()?.id, CHILD.id);
 	client.emit(CHILD.id, "c2", { type: "message.start" });
 	client.emit(CHILD.id, "c2", { type: "message.delta", text: "child " });
 	client.emit(CHILD.id, "c2", { type: "tool.start", id: "tool-2", name: "terminal", args: {} });
@@ -305,9 +310,7 @@ test("(b) buffered tail over fetched history has no duplicates", async (t) => {
 		toolCalls: 1,
 		cancelled: false,
 	});
-	type("\x1bj");
 	await settle();
-	assert.equal(app.session()?.id, CHILD.id);
 	tui.renderNow(true);
 	const screen = screenOf(tui);
 	assert.equal((screen.match(/child answer/g) ?? []).length, 1, "assistant text renders exactly once");
@@ -482,6 +485,27 @@ test("(f) session switching preserves in-flight guards and token totals", async 
 	});
 	assert.equal(state.footer.tokens, 50, "the completed hidden-time turn still accounts once");
 	assert.equal(state.inFlight.has(MAIN.id), false);
+});
+
+test("a completed child is pruned from the family strip", async (t) => {
+	const { app, tui, client } = await boot({ sessions: [MAIN, CHILD] });
+	t.after(() => app.exit());
+	await settle();
+	tui.renderNow(true);
+	assert.match(screenOf(tui), /researcher/, "the child starts as a tab");
+
+	client.emit(CHILD.id, "c-done", {
+		type: "message.complete",
+		text: "result delivered",
+		tokens: 2,
+		iterations: 1,
+		toolCalls: 0,
+		cancelled: false,
+	});
+	await settle();
+	tui.renderNow(true);
+	assert.equal(app.familySessions().length, 1, "only the main session remains");
+	assert.doesNotMatch(screenOf(tui), /researcher/, "the finished child tab is gone");
 });
 
 // ─── lazy discovery + /agents sessions menu ────────────────────────────────

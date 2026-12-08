@@ -116,6 +116,7 @@ function fixture() {
 		setHarnessJob: (job) => harnessJobs.push(job),
 		refreshFamily: () => { familyRefreshes += 1; },
 		isFamilyMember: (sessionId) => family.has(sessionId),
+		pruneCompletedChild: () => {},
 		noteUnknownSession: (sessionId) => unknownSessions.push(sessionId),
 		queueQuestion: (event) => queuedQuestions.push(event),
 		promptQuestion: (event) => promptedQuestions.push(event),
