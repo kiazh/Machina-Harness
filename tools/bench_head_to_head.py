@@ -924,6 +924,15 @@ def render_markdown(report: dict[str, Any], *, json_path: Path, markdown_path: P
         "",
         f"Status: **{report['status']}**. Generated {report['generated_at']}.",
         "",
+        "For a multi-step suite that records task success, total tokens, request "
+        "count, and wall time, see "
+        '[HEAD_TO_HEAD_SUITE.md](HEAD_TO_HEAD_SUITE.md). In that suite, "success" '
+        "means only that the harness executed the expected scripted tool call, "
+        "surfaced the expected tool result or workspace change, and printed the "
+        "expected final-answer marker. It is a harness/tool-loop fidelity check, "
+        "**not** a measure of model quality, answer quality, general cost savings, "
+        "or a win/loss ranking.",
+        "",
         "## Task and method",
         "",
         f"- Prompt: `{report['task']['prompt']}`",
@@ -1051,6 +1060,9 @@ def render_markdown(report: dict[str, Any], *, json_path: Path, markdown_path: P
         "",
         "- Model quality, answer correctness, task success, tool-call accuracy, "
         "latency, throughput, cost, or conversation quality.",
+        "- The multi-step suite's success column as evidence of model quality. It "
+        "is a harness/tool-loop fidelity check against a scripted mock, not a model "
+        "or product ranking.",
         "- Later-turn behavior, compaction, retries, cache hits, or tool-result "
         "tokens; only the first request is in scope.",
         "- Native provider token accounting. `cl100k_base` is a stable shared proxy; "

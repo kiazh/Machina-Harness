@@ -363,6 +363,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 ## Measured results
 
 - **First-request overhead.** On the same task and one-file workspace with a loopback mock provider, Machina's first model request was **4,226 input tokens** against OpenCode's **6,361** (`cl100k_base` proxy). The benchmark measures request size only, not task success or total cost. [Method and limits](docs/platform/HEAD_TO_HEAD.md)
+- **Scripted tool-loop suite.** Three fixed tasks (read, create, shell) passed **3/3** in both harnesses; Machina used **31,787 input tokens** against OpenCode's **38,665**, including Machina's three auxiliary memory-extraction requests. Success is harness/tool-loop fidelity, not model quality. [Method and limits](docs/platform/HEAD_TO_HEAD_SUITE.md)
 - **Long-session retrieval.** On 1,977 scored LoCoMo evidence questions, keyword recall at five rose from **42.5% to 50.6%** while retrieved excerpts fell from **208 to 192 estimated tokens** per question. The benchmark scores evidence retrieval. [Method and results](openspec/changes/rsi-token-economy/design.md)
 - **Request preparation.** With 32 retained tool artifacts, batching reduced database calls from **64 to one** and median preparation time from **77–78 ms to about 21 ms**. The before and after requests matched. [Replay details](openspec/changes/rsi-token-economy/design.md)
 
