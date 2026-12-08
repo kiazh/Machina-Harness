@@ -177,7 +177,7 @@ test("pane renders tab strip, breadcrumb, viewport and status within its allocat
 	}
 });
 
-test("the tab strip is a real bar and the status row stays on the plain surface", () => {
+test("the tab strip and status row share the editor surface", () => {
 	const harness = setup("hello");
 	harness.pane.layout(8);
 	const rows = harness.pane.render(80);
@@ -185,7 +185,7 @@ test("the tab strip is a real bar and the status row stays on the plain surface"
 	const fill = /\x1b\[48;[^m]*m/.exec(surfaceLine("x", 4))?.[0] ?? "";
 	assert.ok(fill.length > 0, "the theme still exposes a tool surface background");
 	assert.ok(rows[0]!.includes(fill), "the tab strip owns a bar surface");
-	assert.ok(!rows[7]!.includes(fill), "the status row is not filled");
+	assert.ok(rows[7]!.includes(fill), "the status row shares the editor surface");
 	for (const row of plain(rows)) assert.ok(visibleWidth(row) <= 80);
 	assert.ok(harness.store.insertText(harness.doc.id, "!").ok);
 	const dirty = harness.pane.render(80);
