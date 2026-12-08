@@ -630,8 +630,8 @@ esac
 # choice must happen before provisioning; provider/MCP choices happen in
 # `machina setup --wizard` after the schema is ready.
 WIZARD_SETUP=0
-if [ "$ASSUME_YES" = "0" ] && [ "$SKIP_INIT" = "0" ] && [ -e /dev/tty ] \
-  && { [ -t 0 ] || [ "$INTERACTIVE" = "1" ]; }; then
+if [ "$ASSUME_YES" = "0" ] && [ "$SKIP_INIT" = "0" ] \
+  && ( : < /dev/tty ) 2>/dev/null; then
   WIZARD_SETUP=1
 fi
 if [ "$WIZARD_SETUP" = "1" ] && [ "$DB_AUTO" = "yes" ] && [ "$DOCKER_DB" = "auto" ]; then
