@@ -472,8 +472,7 @@ def test_installer_autoconfigure_uses_the_wizard_when_requested(tmp_path) -> Non
     )
     assert ok.returncode == 0, ok.stderr
     assert (
-        calls.read_text().strip()
-        == "setup --wizard --skip-init --interop none --db-backend native"
+        calls.read_text().strip() == "setup --wizard --skip-init --interop none --db-backend native"
     )
 
 
