@@ -57,9 +57,11 @@ async def session_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Rename a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    title = _str(params, "title", max_len=80)
     try:
-        updated = await session_service.update(session.id, SessionUpdateSpec(title=title))
+        updated = await session_service.update(
+            session.id,
+            lambda: SessionUpdateSpec(title=_str(params, "title", max_len=80)),
+        )
     except SessionBusyError:
         raise RpcError(
             TURN_IN_PROGRESS, "stop the running reply before changing this session"
@@ -71,9 +73,11 @@ async def session_set_goal(gw: Gateway, params: dict[str, Any]) -> dict[str, Any
     """Set the goal for a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    goal = _str(params, "goal", max_len=2000)
     try:
-        updated = await session_service.update(session.id, SessionUpdateSpec(goal=goal))
+        updated = await session_service.update(
+            session.id,
+            lambda: SessionUpdateSpec(goal=_str(params, "goal", max_len=2000)),
+        )
     except SessionBusyError:
         raise RpcError(
             TURN_IN_PROGRESS, "stop the running reply before changing this session"

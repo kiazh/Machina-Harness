@@ -14,7 +14,7 @@ import machina.core.turns as turns
 from machina.api.routes.models import UpdateSessionRequest
 from machina.api.routes.sessions import update_session
 from machina.core.models import Session
-from machina.gateway.errors import TURN_IN_PROGRESS, RpcError
+from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
 from machina.gateway.features.sessions import session_rename, session_set_goal
 
 
@@ -121,6 +121,22 @@ async def test_live_turn_keeps_each_transports_conflict_envelope(manager, mutati
         == goal_error.value.message
         == "stop the running reply before changing this session"
     )
+    assert manager.calls == []
+
+
+@pytest.mark.asyncio
+async def test_gateway_payload_validation_keeps_its_position_after_the_claim(
+    manager, mutation
+) -> None:
+    mutation.token = None
+    with pytest.raises(RpcError) as busy:
+        await session_rename(_Gateway(manager.session), {"title": ""})
+    assert busy.value.code == TURN_IN_PROGRESS
+
+    mutation.token = "mutation-token"
+    with pytest.raises(RpcError) as invalid:
+        await session_rename(_Gateway(manager.session), {"title": ""})
+    assert invalid.value.code == INVALID_PARAMS
     assert manager.calls == []
 
 

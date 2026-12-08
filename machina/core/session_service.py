@@ -11,6 +11,7 @@ the final user-facing message so a caller can map them without rewriting text.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -205,33 +206,39 @@ class SessionService:
             state=_initial_state(spec),
         )
 
-    async def update(self, session_id: uuid.UUID, spec: SessionUpdateSpec) -> Session | None:
+    async def update(
+        self,
+        session_id: uuid.UUID,
+        spec: SessionUpdateSpec | Callable[[], SessionUpdateSpec],
+    ) -> Session | None:
         """Apply one session edit under the shared mutation claim.
 
         Field order matches the HTTP route that used to own the sequence:
-        emotion, title, goal. Emotion validation happens after the claim so a
-        busy session still rejects before an unknown-emotion error.
+        emotion, title, goal. A callable spec runs after the claim is acquired,
+        letting the gateway keep its payload validation in the same position
+        without duplicating claim handling.
         """
         from machina.core.turns import mutation_scope
 
         async with mutation_scope(session_id) as token:
             if token is None:
                 raise SessionBusyError
-            if spec.update_emotion:
-                if spec.emotion:
+            resolved = spec if isinstance(spec, SessionUpdateSpec) else spec()
+            if resolved.update_emotion:
+                if resolved.emotion:
                     from machina.memory.persona import EmotionTopology
 
-                    if spec.emotion not in EmotionTopology.EMOTION_PROFILES:
+                    if resolved.emotion not in EmotionTopology.EMOTION_PROFILES:
                         raise SessionUpdateError(UNKNOWN_EMOTION, "unknown emotion")
                 # AH-AUDIT-018: transactional field merge — concurrent
                 # compaction/watermark writes are preserved, never clobbered.
                 await session_manager.update_state_fields(
-                    session_id, {"emotion": spec.emotion or None}
+                    session_id, {"emotion": resolved.emotion or None}
                 )
-            if spec.title is not None:
-                await session_manager.set_title(session_id, spec.title)
-            if spec.goal is not None:
-                await session_manager.set_goal(session_id, spec.goal)
+            if resolved.title is not None:
+                await session_manager.set_title(session_id, resolved.title)
+            if resolved.goal is not None:
+                await session_manager.set_goal(session_id, resolved.goal)
             return await session_manager.get(session_id)
 
     async def delete(self, session_id: uuid.UUID) -> bool:
