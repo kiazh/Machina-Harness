@@ -152,9 +152,7 @@ def test_mcp_gateway_choice_validates_shape_and_persists_endpoint(tmp_path) -> N
     gateway = "https://api.arcade.dev/mcp/gw_account123"
     choice = connector_choice(entry, gateway_url=gateway)
     store = ConnectorStore(tmp_path / "mcp.json")
-    messages = persist_connector_choices(
-        [choice], env_target=tmp_path / ".env", store=store
-    )
+    messages = persist_connector_choices([choice], env_target=tmp_path / ".env", store=store)
 
     _generation, configs = store.load()
     arcade = next(config for config in configs if config.id == "arcade")
@@ -166,9 +164,7 @@ def test_oauth_starter_is_saved_and_reports_authorize_later(tmp_path) -> None:
     store = ConnectorStore(tmp_path / "mcp.json")
     choice = connector_choice(_catalog_entry("composio"))
 
-    messages = persist_connector_choices(
-        [choice], env_target=tmp_path / ".env", store=store
-    )
+    messages = persist_connector_choices([choice], env_target=tmp_path / ".env", store=store)
 
     _generation, configs = store.load()
     composio = next(config for config in configs if config.id == "composio")
@@ -183,9 +179,7 @@ def test_blank_secret_does_not_persist_a_fake_connection(tmp_path) -> None:
     store = ConnectorStore(tmp_path / "mcp.json")
     choice = connector_choice(_catalog_entry("github"), secret="")
 
-    messages = persist_connector_choices(
-        [choice], env_target=tmp_path / ".env", store=store
-    )
+    messages = persist_connector_choices([choice], env_target=tmp_path / ".env", store=store)
 
     assert "not configured" in messages[0]
     assert store.load() == (0, [])
@@ -241,9 +235,7 @@ def test_summary_lines_never_include_a_secret() -> None:
 def test_database_url_rejects_non_postgres_urls() -> None:
     with pytest.raises(ValueError, match="postgresql"):
         normalize_database_url("mysql://localhost/machina")
-    assert normalize_database_url("postgresql://localhost:5432/machina").startswith(
-        "postgresql://"
-    )
+    assert normalize_database_url("postgresql://localhost:5432/machina").startswith("postgresql://")
 
 
 def test_cli_wizard_prompts_for_only_the_three_decisions(tmp_path, monkeypatch) -> None:

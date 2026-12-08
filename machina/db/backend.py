@@ -41,9 +41,7 @@ def normalize_db_backend(value: str | None, *, default: str = "auto") -> str:
     if not normalized:
         return default
     if normalized not in DB_BACKENDS:
-        raise ValueError(
-            f"invalid database backend {value!r}; use {'|'.join(DB_BACKENDS)}"
-        )
+        raise ValueError(f"invalid database backend {value!r}; use {'|'.join(DB_BACKENDS)}")
     return normalized
 
 

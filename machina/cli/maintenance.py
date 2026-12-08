@@ -625,9 +625,7 @@ def setup(
         known_providers = tuple(provider_names())
         try:
             current_provider = (
-                provider
-                or existing.get("MACHINA_PROVIDER", "").strip()
-                or "openrouter"
+                provider or existing.get("MACHINA_PROVIDER", "").strip() or "openrouter"
             )
             while True:
                 if provider is not None:
@@ -653,11 +651,7 @@ def setup(
                 console.print(
                     "[dim]Tip: set MACHINA_MODEL to a model id served by that provider.[/dim]"
                 )
-            current_model = (
-                model
-                or existing.get("MACHINA_MODEL", "").strip()
-                or "openrouter/free"
-            )
+            current_model = model or existing.get("MACHINA_MODEL", "").strip() or "openrouter/free"
             if model is not None:
                 model_answer = model
             else:
@@ -786,9 +780,7 @@ def setup(
     if wizard_plan is not None and wizard_plan.connectors:
         from machina.cli.setup_wizard import persist_connector_choices
 
-        wizard_messages.extend(
-            persist_connector_choices(wizard_plan.connectors, env_target=target)
-        )
+        wizard_messages.extend(persist_connector_choices(wizard_plan.connectors, env_target=target))
 
     if updates or overwriting or wizard_plan is not None:
         try:

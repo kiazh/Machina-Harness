@@ -420,8 +420,7 @@ def persist_connector_choices(
                 set_env_values({choice.secret_key: choice.secret_value}, env_target)
             except (OSError, ValueError):
                 messages.append(
-                    f"{choice.display_name}: not configured (could not save "
-                    f"{choice.secret_key})."
+                    f"{choice.display_name}: not configured (could not save {choice.secret_key})."
                 )
                 continue
         try:
@@ -497,9 +496,7 @@ def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple
                 "Database", f"existing URL kept ({display_database_url(current_url)})", "success"
             )
             return backend, ""
-        default_url = current_url or (
-            MANAGED_DATABASE_URL if backend == "native" else ""
-        )
+        default_url = current_url or (MANAGED_DATABASE_URL if backend == "native" else "")
         while True:
             answer = typer.prompt(
                 "DATABASE_URL (PostgreSQL connection string)",
@@ -548,15 +545,15 @@ def _ask_provider(
             except ValueError as error:
                 console.print(f"[red]{error}[/red]")
 
-    retained = existing.get("MACHINA_MODEL", "") if selected == existing.get("MACHINA_PROVIDER") else ""
+    retained = (
+        existing.get("MACHINA_MODEL", "") if selected == existing.get("MACHINA_PROVIDER") else ""
+    )
     default_model = default_model_for(selected, keep=retained)
     if model is not None:
         selected_model = str(model).strip() or default_model
     else:
         while True:
-            answer = typer.prompt(
-                "Model id", default=default_model, show_default=True
-            ).strip()
+            answer = typer.prompt("Model id", default=default_model, show_default=True).strip()
             if answer:
                 selected_model = answer
                 break
@@ -583,9 +580,7 @@ def _ask_api_key(provider: str, existing: Mapping[str, str]) -> tuple[str, str]:
     ).strip()
     key = answer or current
     if not key:
-        output.muted(
-            f"No {key_env} saved; add it later with `machina setup` or the /keys menu."
-        )
+        output.muted(f"No {key_env} saved; add it later with `machina setup` or the /keys menu.")
     return key_env, key
 
 
@@ -623,9 +618,7 @@ def _ask_auth(
         signed_in = subscription_signed_in(provider)
         default = "subscription" if signed_in else "api-key"
         while True:
-            answer = typer.prompt(
-                f"Authentication ({'|'.join(modes)})", default=default
-            ).strip()
+            answer = typer.prompt(f"Authentication ({'|'.join(modes)})", default=default).strip()
             try:
                 mode = normalize_auth_mode(answer, provider)
                 break
@@ -715,9 +708,7 @@ def non_interactive_plan(
         if selected_provider == existing.get("MACHINA_PROVIDER")
         else ""
     )
-    selected_model = (model or "").strip() or default_model_for(
-        selected_provider, keep=retained
-    )
+    selected_model = (model or "").strip() or default_model_for(selected_provider, keep=retained)
 
     existing_url = existing.get("DATABASE_URL", "").strip()
     if backend == "docker":
@@ -752,17 +743,11 @@ def collect_wizard_plan(
 ) -> WizardPlan:
     """Ask the three setup questions (or return prompt-free defaults)."""
     if non_interactive:
-        return non_interactive_plan(
-            existing, db_backend=db_backend, provider=provider, model=model
-        )
+        return non_interactive_plan(existing, db_backend=db_backend, provider=provider, model=model)
 
     selected_backend, database_url = _ask_database(existing, selected=db_backend)
-    selected_provider, selected_model = _ask_provider(
-        existing, provider=provider, model=model
-    )
-    selected_auth, key_env, key = _ask_auth(
-        selected_provider, existing, requested=auth_mode
-    )
+    selected_provider, selected_model = _ask_provider(existing, provider=provider, model=model)
+    selected_auth, key_env, key = _ask_auth(selected_provider, existing, requested=auth_mode)
     if catalog is None:
         from machina.connectors.catalog import connector_catalog
 
