@@ -1,9 +1,24 @@
-# Token budget
+# Token budget and regression gate
 
 This page records Machina's deterministic, offline token measurements and the
 regression gate that keeps them from drifting silently. It measures the
 surfaces Machina pays for on every turn plus the fixed compaction path. It is
 not a head-to-head benchmark against another harness.
+
+## What the budget is — and is not
+
+This is **not a cap on the model's output, the context window, or user spend**.
+It is a CI regression ceiling for the text Machina itself sends: the system
+prompt, capability index, tool schemas, deterministic compaction path, and
+memory digest. Each ceiling is the measured baseline plus about 3% headroom.
+
+A breach means a code change made every turn more expensive, or crowded more
+tool/instruction text into the same context. That costs context window, latency,
+and money, and it can reduce task quality by displacing task evidence. The gate
+exists so those costs are a deliberate, reviewed change instead of silent drift.
+
+Provider chat templates, special tokens, output reservations, skills, project
+instructions, RAG evidence, and model quality are outside this measurement.
 
 Owners: platform/core. The checked-in budget is
 [`tools/token_budget.json`](../../tools/token_budget.json); the benchmark is
