@@ -21,8 +21,8 @@
 #      and generates random API/provenance/OAuth-master keys (never prompts
 #      when piped unless --interactive and a terminal is available)
 #   6. Tries `machina init`; on failure auto-provisions Postgres (docker, then
-#      Homebrew on macOS unless --with-docker-db pinned it to Docker) and
-#      retries. OS-aware: macos | windows | linux.
+#      native PostgreSQL via Homebrew/apt/dnf/pacman unless --with-docker-db
+#      pinned it to Docker) and retries. OS-aware: macos | windows | linux.
 #   7. Installs an `machina` shim in ~/.local/bin, persists it to the shell rc
 #      (~/.zshrc / ~/.bash_profile / ~/.bashrc), and on Windows registers the
 #      venv in the user Path for PowerShell — so `machina` works in new shells.
@@ -41,7 +41,7 @@ INTERACTIVE=0
 ASSUME_YES=0
 SKIP_INIT=0
 DOCKER_DB="auto" # auto | yes | no
-DB_AUTO="yes" # provision a local Postgres (docker, then Homebrew on macOS) when machina init fails
+DB_AUTO="yes" # provision a local Postgres (docker, then native) when machina init fails
 SHELL_RC="yes" # append ~/.local/bin to PATH in the shell rc file (opt out with --no-shell-rc)
 INTEROP_MODE="${MACHINA_INTEROP:-auto}" # auto | all | none (external harness MCP registration)
 PYTHON_BIN=""
@@ -76,8 +76,10 @@ Options:
   -y, --yes, --non-interactive
                    Never prompt; generate defaults and finish (default when piped)
   --with-docker-db Force auto-start of local Postgres via docker on init failure
-  --no-docker-db   Never use docker for the DB
-  --no-auto-db     Never auto-provision Postgres (docker or Homebrew); just warn
+                   (never falls back to a native/package-manager install)
+  --no-docker-db   Never use docker for the DB; native PostgreSQL provisioning
+                   (Homebrew/apt/dnf/pacman) is still attempted
+  --no-auto-db     Never auto-provision Postgres (docker or native); just warn
   --no-shell-rc    Don't touch shell rc files (~/.zshrc etc.); print PATH hint only
   --skip-init      Skip automatic `machina init` (DB schema creation)
   --interop MODE   External harness MCP registration: auto (default — prompt
@@ -668,10 +670,11 @@ if [ "$SKIP_INIT" = "1" ]; then
 else
   log "Running machina init automatically"
   # DOCKER_DB_RC contract (INFRA-I1): start_docker_db returns 0 when a
-  # container was started/reused safely, 1 when docker is unusable (Homebrew
-  # may still help), and 2 when the existing machina-db container conflicts
-  # with DATABASE_URL — auto-provisioning must stop there: retrying init for
-  # 60 s and then installing Homebrew Postgres cannot repair a custom URL.
+  # container was started/reused safely, 1 when docker is unusable (native
+  # provisioning may still help), and 2 when the existing machina-db
+  # container conflicts with DATABASE_URL — auto-provisioning must stop
+  # there: retrying init for 60 s and then installing a native PostgreSQL
+  # cannot repair a custom URL.
   DOCKER_DB_RC=1
   if INIT_OUTPUT="$(try_init 2>&1)"; then
     INIT_STATE="ready"
@@ -688,38 +691,34 @@ else
     if [ "$DOCKER_DB_RC" = "2" ]; then
       printf '%s\n' "$INIT_OUTPUT" >&2
       warn "\`machina init\` failed and the existing machina-db container conflicts with DATABASE_URL."
-      warn "Stopping auto-provisioning: Homebrew cannot repair a custom DATABASE_URL, so no brew install is attempted."
-    elif [ "$DOCKER_DB_RC" = "0" ] && INIT_OUTPUT="$(wait_for_init 2>&1)"; then
-      INIT_STATE="ready"
-      log "Schema ready (via auto-started docker Postgres)"
+      warn "Stopping auto-provisioning: a native install cannot repair a custom DATABASE_URL, so no package install is attempted."
+    elif [ "$DOCKER_DB_RC" = "0" ]; then
+      # A container was started/reused. If init still fails, do not fall back
+      # to a host package install: it would fight the running container for
+      # port 5432 and could replace the container's credentials.
+      if INIT_OUTPUT="$(wait_for_init 2>&1)"; then
+        INIT_STATE="ready"
+        log "Schema ready (via auto-started docker Postgres)"
+      else
+        printf '%s\n' "$INIT_OUTPUT" >&2
+        warn "\`machina init\` failed after Docker Postgres started."
+        warn "One action: inspect machina-db/DATABASE_URL (\"docker inspect machina-db\"), fix them, then run: machina init"
+      fi
     elif [ "$DOCKER_DB" = "yes" ]; then
       # F-06: --with-docker-db is a hard constraint. Never install/start a
-      # host Homebrew Postgres when the operator explicitly pinned Docker.
+      # host PostgreSQL when the operator explicitly pinned Docker.
       printf '%s\n' "$INIT_OUTPUT" >&2
       warn "\`machina init\` failed and Docker Postgres was requested (--with-docker-db)."
-      warn "Not falling back to Homebrew: start Docker (or fix machina-db/DATABASE_URL), then re-run: machina init"
-    elif start_brew_db && INIT_OUTPUT="$(wait_for_init 2>&1)"; then
+      warn "One action: start Docker (or fix machina-db/DATABASE_URL), then re-run: machina init"
+    elif start_native_db && INIT_OUTPUT="$(wait_for_init 2>&1)"; then
       INIT_STATE="ready"
-      log "Schema ready (via Homebrew Postgres)"
+      log "Schema ready (via native PostgreSQL provisioned by Setup)"
     else
+      # start_native_db prints its own one-action failure reason. Do not add
+      # a second prescription here; keep the remaining decision singular.
       printf '%s\n' "$INIT_OUTPUT" >&2
-      warn "\`machina init\` failed. Pick one, then re-run: machina init"
-      case "$OS_FAMILY" in
-        macos)
-          warn "  docker:  docker run -d --name machina-db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=<generated> -e POSTGRES_DB=machina -p 127.0.0.1:5432:5432 pgvector/pgvector:pg16"
-          warn "           (then set DATABASE_URL=postgresql://postgres:<generated>@127.0.0.1:5432/machina in .env, mode 0600)"
-          warn "  brew:    brew install postgresql@16 pgvector && brew services start postgresql@16"
-          warn "           createuser -s machina && createdb -O machina machina && psql -U machina -d machina -c 'CREATE EXTENSION vector;'"
-          ;;
-        windows)
-          warn "  docker (Docker Desktop): same docker run line as above"
-          warn "  native:  winget install -e --id PostgreSQL.16 (then add pgvector via StackBuilder), create the machina DB, set DATABASE_URL in .env"
-          ;;
-        *)
-          warn "  docker:  docker run -d --name machina-db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=<generated> -e POSTGRES_DB=machina -p 127.0.0.1:5432:5432 pgvector/pgvector:pg16"
-          warn "  apt:     sudo apt-get install -y postgresql postgresql-contrib (plus pgvector for your PG major), create the machina DB, set DATABASE_URL in .env"
-          ;;
-      esac
+      warn "\`machina init\` failed and native PostgreSQL provisioning did not complete."
+      warn "See the native-db error above for the single next action."
     fi
   fi
 fi
@@ -734,7 +733,7 @@ log "Checking setup (machina doctor; DB/key warnings are OK, see hints above)"
 if [ "$INIT_STATE" = "failed" ]; then
   printf '\n' >&2
   warn "Machina files are installed, but the database schema was NOT created."
-  warn "Fix the database problem shown above, then run: machina init"
+  warn "One action: apply the database fix printed above, then re-run this installer (safe to re-run)."
   warn "Re-running this installer is safe and will retry provisioning."
   exit 1
 fi
