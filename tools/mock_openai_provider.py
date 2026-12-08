@@ -218,6 +218,8 @@ class MockProviderServer:
         model: str = DEFAULT_MODEL,
         text: str = DEFAULT_TEXT,
     ) -> None:
+        if host != "127.0.0.1":
+            raise ValueError("the mock provider binds loopback only")
         self.log_path = Path(log_path)
         self.host = host
         self.model = model
@@ -236,8 +238,7 @@ class MockProviderServer:
 
     @property
     def base_url(self) -> str:
-        host = "127.0.0.1" if self.host in ("0.0.0.0", "") else self.host
-        return f"http://{host}:{self.port}"
+        return f"http://{self.host}:{self.port}"
 
     def start(self) -> MockProviderServer:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
