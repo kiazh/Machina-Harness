@@ -454,6 +454,35 @@ def test_installer_native_fallback_finishes_after_init_retry(tmp_path) -> None:
     assert "machina" in one_command
 
 
+def test_installer_autoconfigure_uses_the_wizard_when_requested(tmp_path) -> None:
+    fake = tmp_path / "machina"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$SETUP_CALLS"\nexit 0\n')
+    fake.chmod(0o755)
+    calls = tmp_path / "calls"
+
+    ok = _run_helper_snippet(
+        tmp_path,
+        "installer_autoconfigure\n",
+        {
+            "MACHINA_BIN": str(fake),
+            "SETUP_CALLS": str(calls),
+            "WIZARD_SETUP": "1",
+            "MACHINA_DB_BACKEND": "native",
+        },
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert (
+        calls.read_text().strip()
+        == "setup --wizard --skip-init --interop none --db-backend native"
+    )
+
+
+def test_installer_choose_db_defaults_to_auto_without_a_terminal(tmp_path) -> None:
+    result = _run_helper_snippet(tmp_path, "installer_choose_db\n", {})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "auto"
+
+
 def test_installer_provisions_the_private_browser_and_optional_opencli() -> None:
     shell = (ROOT / "install.sh").read_text(encoding="utf-8")
     powershell = (ROOT / "install.ps1").read_text(encoding="utf-8")

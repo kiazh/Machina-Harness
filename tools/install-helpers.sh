@@ -98,11 +98,41 @@ installer_next_steps() {
 # preserved by setup's non-interactive branch (covered by tests).
 installer_autoconfigure() {
   local output
-  if output="$("$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
-    return 0
+  local args=(setup --wizard --skip-init --interop none)
+  if [ "${WIZARD_SETUP:-0}" = "1" ]; then
+    if [ -n "${MACHINA_DB_BACKEND:-}" ]; then
+      args+=(--db-backend "$MACHINA_DB_BACKEND")
+    fi
+    if ( : < /dev/tty ) 2>/dev/null; then
+      if output="$("$MACHINA_BIN" "${args[@]}" < /dev/tty 2>&1)"; then
+        return 0
+      fi
+    elif output="$("$MACHINA_BIN" "${args[@]}" 2>&1)"; then
+      return 0
+    fi
+  else
+    args=(setup --non-interactive --skip-init --interop none)
+    if output="$("$MACHINA_BIN" "${args[@]}" 2>&1)"; then
+      return 0
+    fi
   fi
   printf '%s\n' "$output" >&2
   return 1
+}
+
+# installer_choose_db — one terminal question for database ownership.
+# Prints auto|docker|native|existing; defaults to auto on EOF/no terminal.
+installer_choose_db() {
+  [ -r /dev/tty ] || { printf 'auto\n'; return 0; }
+  printf '\nDatabase: [1] Auto (Docker first)  [2] Docker  [3] Native PostgreSQL  [4] Existing DATABASE_URL\nChoice [1]: ' > /dev/tty
+  local answer=""
+  IFS= read -r answer < /dev/tty || answer=""
+  case "${answer:-1}" in
+    2|docker|Docker) printf 'docker\n' ;;
+    3|native|Native) printf 'native\n' ;;
+    4|existing|Existing) printf 'existing\n' ;;
+    *) printf 'auto\n' ;;
+  esac
 }
 
 # installer_should_launch <assume_yes> <skip_init> <stdin_tty> <stdout_tty> <dev_tty>
