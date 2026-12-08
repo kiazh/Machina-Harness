@@ -21,6 +21,7 @@ from machina.gateway.features.agents import (
     agents_run,
     agents_save,
 )
+from machina.gateway.features.artifacts import artifact_get, artifact_list
 from machina.gateway.features.auth_chatgpt import (
     auth_chatgpt_import_codex,
     auth_chatgpt_login,
@@ -406,6 +407,8 @@ METHODS: dict[str, Handler] = {
     "platform.plugins": platform_plugins,
     "agents.list": agents_list,
     "agents.get": agent_get,
+    "artifacts.list": artifact_list,
+    "artifacts.get": artifact_get,
     "agents.save": agents_save,
     "agents.delete": agents_delete,
     "agents.run": agents_run,
