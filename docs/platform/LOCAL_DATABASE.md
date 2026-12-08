@@ -127,3 +127,6 @@ python -m machina.db.native_provision plan --json   # read-only detection/plan
 `plan` never installs anything. It reports the detected host, package manager,
 whether PostgreSQL/pgvector are present, the exact commands `ensure` would run,
 and whether the configured target is reusable or must not be touched.
+
+The live macOS acceptance run, its output, and the remaining fresh-Linux gaps
+are recorded in [NATIVE_PG_ACCEPTANCE.md](NATIVE_PG_ACCEPTANCE.md).
