@@ -23,12 +23,15 @@
 #   6. Tries `machina init`; on failure auto-provisions Postgres (docker, then
 #      native PostgreSQL via Homebrew/apt/dnf/pacman unless --with-docker-db
 #      pinned it to Docker) and retries. OS-aware: macos | windows | linux.
-#   7. Installs an `machina` shim in ~/.local/bin, persists it to the shell rc
+#   7. Applies `machina setup --non-interactive --skip-init` (preserving
+#      existing .env values) and runs `machina doctor`.
+#   8. Installs an `machina` shim in ~/.local/bin, persists it to the shell rc
 #      (~/.zshrc / ~/.bash_profile / ~/.bashrc), and on Windows registers the
 #      venv in the user Path for PowerShell — so `machina` works in new shells.
-#   8. Detects external agent harnesses (OpenCode, Codex, Hermes) and registers
+#   9. Detects external agent harnesses (OpenCode, Codex, Hermes) and registers
 #      Machina's MCP server with the chosen ones (--interop auto|all|none).
-#   9. Tells the user to run `machina setup` before opening the UI, chat, or server.
+#  10. Launches the terminal UI when an interactive terminal is available,
+#      otherwise prints exactly one command: `machina`.
 #
 set -euo pipefail
 
@@ -723,18 +726,37 @@ else
   fi
 fi
 
+# --- Auto-setup: apply non-interactive defaults -------------------------------
+# Setup runs only after the schema is ready. It must preserve every existing
+# .env value (verified by tests) and never re-run init; the real schema health
+# check below stays `machina init` + `machina doctor`.
+SETUP_STATE="not-run"
+if [ "$INIT_STATE" = "ready" ]; then
+  log "Applying setup defaults (non-interactive)"
+  if installer_autoconfigure; then
+    SETUP_STATE="ready"
+  else
+    SETUP_STATE="failed"
+  fi
+elif [ "$INIT_STATE" = "skipped" ]; then
+  SETUP_STATE="skipped"
+else
+  SETUP_STATE="failed"
+fi
+
 log "Checking setup (machina doctor; DB/key warnings are OK, see hints above)"
 "$MACHINA_BIN" doctor || true
 
-# The install is not complete until the database schema actually exists.
-# Previously this script warned about a failed `machina init` and still
-# printed a success banner with exit 0, which contradicted the one-click
-# contract: a reported success must have passed its own health check.
-if [ "$INIT_STATE" = "failed" ]; then
+# The install is not complete until the database schema exists and setup has
+# finished. A reported success must have passed both health checks.
+if [ "$INIT_STATE" = "failed" ] || [ "$SETUP_STATE" = "failed" ]; then
   printf '\n' >&2
-  warn "Machina files are installed, but the database schema was NOT created."
-  warn "One action: apply the database fix printed above, then re-run this installer (safe to re-run)."
-  warn "Re-running this installer is safe and will retry provisioning."
+  if [ "$INIT_STATE" = "failed" ]; then
+    warn "Machina files are installed, but the database schema was NOT created."
+  else
+    warn "Machina files are installed, but non-interactive setup did not finish."
+  fi
+  installer_next_steps failed "$(pwd)/README.md"
   exit 1
 fi
 
@@ -912,32 +934,12 @@ else
 fi
 register_windows_path
 
-# A piped `curl | bash` cannot export PATH into the caller's shell, and the
-# rc-file note scrolls by mid-install — so repeat the exact fix here, in the
-# final block the user actually reads. This is the macOS `command not found`
-# case: ~/.zshrc was updated but this terminal hasn't reloaded it yet.
+# The final success block prints the PATH fix only when this shell truly
+# cannot resolve `machina`; TTY launches use the absolute venv binary.
 case ":$PATH:" in
   *":$SHIM_DIR:"*) PATH_NOW=1 ;;
   *) PATH_NOW=0 ;;
 esac
-if [ "$PATH_NOW" = "0" ] && [ "$PATH_STATE" != "shim-failed" ] && [ -f "$SHIM_DIR/machina" ]; then
-  cat <<EOF
-
-[action needed] \`machina\` is installed but not on PATH in THIS shell yet.
-Run this one line now (new terminals pick it up automatically):
-  export PATH="\$HOME/.local/bin:\$PATH"
-EOF
-  case "$PATH_STATE" in
-    added:*|already:*) printf 'Persisted in %s — or just restart your terminal.\n' "${PATH_STATE#*:}" ;;
-  esac
-  echo ""
-fi
-
-if [ "$PATH_STATE" = "shim-failed" ]; then
-  warn "No \`machina\` shim was installed; use the venv directly:"
-  warn "  source \"$(pwd)/.venv/bin/activate\" && machina"
-  echo ""
-fi
 
 # --- Interop: register Machina's MCP server with detected harnesses -----------
 # Runs after the shim step (so the `machina` CLI exists) and is failure-tolerant
@@ -956,4 +958,22 @@ elif [ ! -e /dev/tty ]; then
 fi
 installer_interop_setup "$INTEROP_MODE" "$INTEROP_PROMPT"
 
-installer_next_steps "$INIT_STATE" "$(pwd)/README.md"
+# --- Finish: launch once, or print one command --------------------------------
+# Skipped init stays incomplete: one actionable line, no automatic launch.
+if [ "$INIT_STATE" != "ready" ] || [ "$SETUP_STATE" != "ready" ]; then
+  installer_path_note "$PATH_NOW" "$SHIM_DIR"
+  installer_next_steps "$INIT_STATE" "$(pwd)/README.md"
+  exit 0
+fi
+
+STDIN_TTY=0
+[ -t 0 ] && STDIN_TTY=1
+STDOUT_TTY=0
+[ -t 1 ] && STDOUT_TTY=1
+DEV_TTY=0
+if [ -r /dev/tty ] && [ -w /dev/tty ]; then
+  DEV_TTY=1
+fi
+installer_finish_ready \
+  "$ASSUME_YES" "$SKIP_INIT" "$STDIN_TTY" "$STDOUT_TTY" "$DEV_TTY" \
+  "$PATH_NOW" "$SHIM_DIR" "$VENV_MACHINA"

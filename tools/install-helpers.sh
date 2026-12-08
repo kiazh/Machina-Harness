@@ -75,35 +75,80 @@ run_animated() (
 )
 
 installer_next_steps() {
-  local state="$1" docs="$2" step=2
-  if [ "$state" = "ready" ]; then
-    printf '\nMachina installed. Next, in this order:\n'
-  else
-    printf '\nMachina files installed. Next, in this order:\n'
-  fi
-  printf '  1. machina setup            Configure your provider and database before opening the UI, chat, or server.\n'
+  # Only incomplete installs reach this function. Keep each state to one
+  # actionable line; a successful install launches or prints `machina` itself.
+  local state="$1"
   case "$state" in
-    ready)
-      printf '  Database schema initialized automatically.\n'
-      printf '  If setup changes DATABASE_URL, run machina init again.\n'
-      ;;
     skipped)
-      printf '  Database schema was skipped (--skip-init).\n'
-      printf '  2. machina init             Create the schema after setup.\n'
-      step=3
+      printf '\nNext action: run `machina init` to create the schema, then `machina` to start.\n'
+      ;;
+    failed)
+      printf '\nNext action: fix the error above, then re-run this installer (safe to re-run).\n'
       ;;
     *)
-      printf '  Database schema is not ready.\n'
-      printf '  2. machina init             Create the schema after fixing DATABASE_URL/PostgreSQL in setup.\n'
-      step=3
+      printf '\nMachina is ready. Start it with:\n  machina\n'
       ;;
   esac
-  printf '  %s. machina doctor           Check your configuration.\n' "$step"
-  step=$((step + 1))
-  printf '  %s. machina              Open the terminal UI.\n' "$step"
-  printf '     machina chat "Hello"     Run a one-shot chat after setup.\n'
-  printf '     machina serve            Start the HTTP API after setup.\n'
-  printf '\nDocs: %s\n' "$docs"
+}
+
+# installer_autoconfigure — apply non-interactive setup defaults after the
+# schema is ready. `--skip-init` keeps this idempotent and leaves the real
+# schema health check to `machina init`; `--interop none` leaves harness
+# registration to installer_interop_setup below. Existing .env values are
+# preserved by setup's non-interactive branch (covered by tests).
+installer_autoconfigure() {
+  local output
+  if output="$("$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
+    return 0
+  fi
+  printf '%s\n' "$output" >&2
+  return 1
+}
+
+# installer_should_launch <assume_yes> <skip_init> <stdin_tty> <stdout_tty> <dev_tty>
+# Launch only for a normal interactive install with a usable terminal. The
+# caller already guarantees the schema/setup are ready.
+installer_should_launch() {
+  [ "${1:-0}" = "0" ] || return 1
+  [ "${2:-0}" = "0" ] || return 1
+  if [ "${3:-0}" = "1" ] && [ "${4:-0}" = "1" ]; then
+    return 0
+  fi
+  [ "${5:-0}" = "1" ]
+}
+
+# installer_path_note <path_active> <shim_dir> — one PATH fix only when this
+# shell cannot resolve `machina`.
+installer_path_note() {
+  local path_active="$1" shim_dir="$2"
+  [ "$path_active" = "1" ] && return 0
+  if [ -f "$shim_dir/machina" ]; then
+    printf '\nAdd `machina` to this shell once:\n  export PATH="%s:$PATH"\n' "$shim_dir"
+  fi
+}
+
+# installer_finish_ready <assume_yes> <skip_init> <stdin_tty> <stdout_tty>
+#                       <dev_tty> <path_active> <shim_dir> <venv_machina>
+# Normal success: exec the TUI when Setup may own the terminal. Otherwise
+# print exactly one start command (plus a PATH note only when needed).
+installer_finish_ready() {
+  local assume_yes="$1" skip_init="$2" stdin_tty="$3" stdout_tty="$4"
+  local dev_tty="$5" path_active="$6" shim_dir="$7" venv_machina="$8"
+  if installer_should_launch "$assume_yes" "$skip_init" "$stdin_tty" "$stdout_tty" "$dev_tty"; then
+    printf '\nMachina is ready. Launching the terminal UI...\n'
+    if [ "$stdin_tty" = "1" ] && [ "$stdout_tty" = "1" ]; then
+      exec "$venv_machina"
+    fi
+    exec "$venv_machina" < /dev/tty > /dev/tty 2>&1
+  fi
+  printf '\nMachina is ready. Start it with:\n'
+  if [ "$path_active" = "1" ]; then
+    printf '  machina\n'
+  elif [ -f "$shim_dir/machina" ]; then
+    printf '  export PATH="%s:$PATH"\n  machina\n' "$shim_dir"
+  else
+    printf '  %s\n' "$venv_machina"
+  fi
 }
 
 # installer_interop_setup <mode> [prompt|no-prompt] — best-effort registration

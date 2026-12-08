@@ -42,7 +42,7 @@ bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/mac
 machina
 ```
 
-With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. After a curl or PowerShell install, run `machina setup` to connect a model provider, then run `machina`. Use `machina doctor` to check installation health.
+With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install also applies Setup automatically and launches `machina` when a terminal is available; with no terminal it prints the one command to run. The PowerShell installer finishes by pointing you at `machina setup` and `machina`. Use `machina doctor` to check installation health.
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md).
 

@@ -24,6 +24,11 @@ available, what is automated, and which cases still need a human decision.
    Setup action** and exits non-zero. Files can be installed, but the install
    is not reported as successful until the schema health check passes.
 
+After the schema is ready, the installer applies
+`machina setup --non-interactive --skip-init`, runs `machina doctor`, and
+launches the terminal UI when a terminal is available. With no terminal it
+prints exactly one start command: `machina`.
+
 `--with-docker-db` pins the DB step to Docker and disables the native fallback.
 `--no-docker-db` skips Docker but still allows native provisioning.
 `--no-auto-db` disables both and expects an operator-managed server.
