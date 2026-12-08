@@ -1,8 +1,8 @@
 # README asset provenance
 
-The **terminal TUI is the product**. Maki is the agent surface over the same
-engine. There is no browser or desktop app; the old light browser-UI evidence
-has been removed.
+The **terminal TUI is the product** on this branch. Maki is the agent surface
+over the same engine on a separate branch. This branch has no browser or
+desktop app; the old light browser-UI evidence has been removed.
 
 ## Captures
 
