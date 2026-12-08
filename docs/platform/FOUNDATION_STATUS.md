@@ -12,7 +12,12 @@ path. Do not present an item as shipped until its consumer is live.
 | Policy-rule engine | yes | broker `guard` + `/permission rules` + `policy.list` | None; deny/ask/allow are live |
 | Plugin manifest validation | yes | `platform.plugins` discovery + `/plugins` | None; manifests parse before execution |
 | Plugin execution host | yes | `plugin_call` agent tool + approval broker | Plugin runs as the installing user; capability envelope is not an OS sandbox |
-| `local` profile | yes | `platform.contract` topology detection | Needs a container runtime or external PostgreSQL on unsupported hosts |
+| `local` profile | yes | `platform.contract` topology detection | Docker/native PostgreSQL requires a supported host or an existing server |
+| Generated HTTP/SSE client | yes | `packages/contracts/src/client.ts`, `ui/test/http-sdk.test.ts`, generator `--check` | Regenerate when the contract changes |
+| Setup wizard | yes | `machina setup --wizard`, Unix/PowerShell installers | OAuth still requires human consent |
+| Native PostgreSQL provisioning | yes | installer + `machina.db.native_provision` | Live apt/dnf/pacman paths need fresh-host acceptance |
+| Token budget gate | yes | `tools/bench_token_budget.py`, `tests/test_token_bench.py` | Measures text surfaces, not provider templates |
+| TypeScript plugin SDK + hooks | yes | `examples/plugins/sdk/typescript`, `tests/test_plugin_runtime.py` | Observational hooks only |
 
 ## Hard rules for the next slices
 
@@ -33,7 +38,8 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
-2. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
-3. Plugin lifecycle hooks and a TypeScript SDK.
-4. Fixed head-to-head token/success benchmark.
+1. Fresh-host acceptance for native PostgreSQL and both installers without Docker.
+2. One REST surface over the canonical service (REST/RPC overlap remains).
+3. Plugin transforms/tool-schema promotion and ecosystem breadth.
+4. Native-provider compaction checkpoints.
+5. Fixed head-to-head token/success benchmark.
