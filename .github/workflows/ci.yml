@@ -102,6 +102,9 @@ jobs:
       - name: Check generated instrumentation seams
         run: python tools/generate_instrumentation_seams.py --check
 
+      - name: Check generated platform client is current
+        run: python tools/generate_platform_client.py --check
+
       - name: Type-check hardened Python seams
         # Ratchet, not a repo-wide claim: these modules are fully annotated
         # and must stay that way. Imported modules are not type-checked here.

@@ -8,7 +8,8 @@
     "./events": "./src/events.ts",
     "./workspace": "./src/workspace.ts",
     "./workspace-gateway": "./src/workspace-gateway.ts",
-    "./rpc-methods": "./src/rpc-methods.ts"
+    "./rpc-methods": "./src/rpc-methods.ts",
+    "./client": "./src/client.ts"
   },
   "scripts": {"test": "node --test test/*.test.ts"}
 }
