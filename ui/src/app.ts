@@ -734,7 +734,10 @@ export class App implements FeatureHost {
 	}
 
 	async start(): Promise<void> {
-		return this.bootstrap.start();
+		await this.bootstrap.start();
+		// Load the rail's MCP slice before the first frame so the sidebar is
+		// deterministic instead of resolving a promise after paint.
+		await this.status.refreshSidebar();
 	}
 
 	private workspaceSurfaceHost(): WorkspaceSurfaceHost {
@@ -1214,7 +1217,7 @@ export class App implements FeatureHost {
 	}
 
 	switchTo(session: SessionInfo, history: HistoryEntry[]): void {
-		this.sessions.switchTo(session, history); this.status.refreshSidebar();
+		this.sessions.switchTo(session, history);
 	}
 
 	updateSession(session: SessionInfo): void {
