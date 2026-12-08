@@ -935,7 +935,9 @@ def run_suite(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Path]
             ),
             "streaming": "SSE when the harness requests it; non-streaming otherwise",
             "approvals": (
-                "Machina --mode full and OpenCode --auto, inside a throwaway isolated workspace"
+                "Machina --mode full and OpenCode --auto keeps the scripted calls "
+                "unblocked; approval behavior is not tested and the script touches "
+                "only the isolated task workspace"
             ),
             "tokenizer": tokenizer_basis,
             "success_definition": SUCCESS_DEFINITION,
@@ -1108,7 +1110,9 @@ def render_markdown(report: dict[str, Any], *, json_path: Path, markdown_path: P
         "- Streaming: SSE when the harness requests it; a normal JSON completion "
         "otherwise. Both paths carry the same scripted tool calls.",
         "- Approvals: Machina runs with `--mode full`; OpenCode runs with `--auto`. "
-        "Both operate only inside the isolated throwaway task workspace.",
+        "This keeps the scripted tool calls unblocked; the suite does not test "
+        "approval behavior, and both are scripted to touch only the isolated task "
+        "workspace.",
         "- Success checks per harness/task: clean process exit, exact script "
         "consumption, expected tool call observed in history and served by the "
         "mock, expected tool result present, expected workspace bytes, and expected "
