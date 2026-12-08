@@ -70,6 +70,8 @@ export interface EventHost {
 	readonly transcript: Pick<Transcript, "apply" | "addNotice" | "addUser" | "suspend">;
 	readonly outputStore: Pick<OutputStore, "put">;
 
+	/** Retire a completed delegated child after its result reached the parent. */
+	pruneCompletedChild(sessionId: string): void;
 	/** True once exit/gateway loss has begun; no frame may mutate state. */
 	isExiting(): boolean;
 	/** The visible chat, or undefined before the first session exists. */
@@ -84,8 +86,6 @@ export interface EventHost {
 
 	refreshFamily(): void;
 	isFamilyMember(sessionId: string): boolean;
-	/** Retire a completed delegated child after its result reached the parent. */
-	pruneCompletedChild(sessionId: string): void;
 	noteUnknownSession(sessionId: string): void;
 
 	/** Queue a question for a hidden session; App owns the pending map. */

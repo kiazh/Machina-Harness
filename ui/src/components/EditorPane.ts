@@ -47,7 +47,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { normalizeWidth, truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "../editor/display.ts";
-import { isOpaqueBackground, selectionBar, surfaceLine, chromeLine, theme } from "../design/theme.ts";
+import { isOpaqueBackground, repairFill, selectionBar, surfaceLine, chromeLine, theme } from "../design/theme.ts";
 import type { DocumentRecord } from "../editor/model.ts";
 import type { EditorStore } from "../editor/model.ts";
 import type { TabModel } from "../editor/tabs.ts";
@@ -534,14 +534,18 @@ export class EditorPane implements Component, Focusable {
 		}
 		if (problemsDivider > 0) lines.push(surfaceLine("", safeWidth));
 		lines.push(...problemLines);
+		const opaque = isOpaqueBackground();
 		return lines.slice(0, this.allocatedRows).map((line) => {
 			if (safeWidth === 0) return "";
 			const cells = visibleWidth(line);
 			// Most editor rows already fit. Avoid re-slicing their ANSI and
 			// grapheme runs on every frame, including when only chat changes.
-			return cells <= safeWidth
+			const padded = cells <= safeWidth
 				? line + " ".repeat(safeWidth - cells)
 				: truncateToWidth(line, safeWidth, "...", true);
+			// A slightly raised editor surface keeps the code pane distinct
+			// from the chat canvas without a divider rule.
+			return opaque ? repairFill("toolBg", padded) : padded;
 		});
 	}
 
