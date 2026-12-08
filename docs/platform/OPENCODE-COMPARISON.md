@@ -10,8 +10,9 @@ counted as shipped.
 durable execution, approval security, memory depth, auditability, multi-agent
 ownership, and plugin isolation. OpenCode is still ahead in plugin ecosystem
 breadth, native-provider compaction, and workspace API breadth. Machina now
-measures lower first-request input overhead on one fixed task, but there is no
-task-success or total-cost benchmark.
+measures lower first-request input overhead on one fixed task
+([method and limits](HEAD_TO_HEAD.md)), but there is no task-success or
+total-cost benchmark.
 
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
 live, one event schema is live, every canonical operation resolves to a real
