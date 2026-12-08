@@ -5,7 +5,7 @@
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { sanitizeLabelText } from "../design/text.ts";
 import type { StatusRow } from "./StatusPage.ts";
-import { theme } from "../theme.ts";
+import { surfaceLine, theme } from "../theme.ts";
 
 export interface SidebarFamilyRow {
 	title: string;
@@ -41,27 +41,34 @@ function connected(state: string | undefined): "ok" | "warn" | "off" {
 
 export class SessionSidebar implements Component {
 	private readonly snapshot: () => SessionSidebarSnapshot;
+	private rows = 0;
 
 	constructor(snapshot: () => SessionSidebarSnapshot) {
 		this.snapshot = snapshot;
 	}
 
+	/** The shell tells the rail how many rows to paint so its surface fills the column. */
+	setRows(rows: number): void {
+		this.rows = Math.max(0, Math.floor(rows));
+	}
+
 	render(width: number): string[] {
 		const total = Math.max(0, width);
 		if (total < 8) return [];
-		const inner = Math.max(1, total - 1);
-		const row = (text: string): string => truncateToWidth(` ${text}`, total, "…");
+		const inner = Math.max(1, total - 2);
+		const row = (text: string): string =>
+			surfaceLine(truncateToWidth(`  ${text}`, total, "…"), total, true);
 		const section = (label: string): string => row(theme.dim(label));
 		const snap = this.snapshot();
 		const title = sanitizeLabelText(snap.title || "New session");
 		const out: string[] = [row(theme.bold(theme.text(title)))];
-		out.push("");
+		out.push(row(""));
 
 		const tokens = compactTokens(snap.contextTokens);
 		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;
 		out.push(section("Context"));
 		out.push(row(`${theme.text(`${tokens} tokens`)} ${theme.muted(`· ${percent} used`)}`));
-		out.push("");
+		out.push(row(""));
 
 		const family = snap.family.filter((member) => !member.main);
 		const running = family.filter((member) => member.running).length;
@@ -76,7 +83,7 @@ export class SessionSidebar implements Component {
 		}
 		if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
 		if (family.length === 0) out.push(row(theme.dim("none")));
-		out.push("");
+		out.push(row(""));
 
 		out.push(section("MCP"));
 		if (snap.mcp.length === 0) {
@@ -92,12 +99,16 @@ export class SessionSidebar implements Component {
 			}
 			if (snap.mcp.length > 6) out.push(row(theme.dim(`+${snap.mcp.length - 6} more`)));
 		}
-		out.push("");
+		out.push(row(""));
 
 		const queue = snap.queued > 0 ? ` · ${snap.queued} queued` : "";
 		const approval = snap.approvals > 0 ? ` · ${snap.approvals} approvals` : "";
 		out.push(row(theme.muted(`${sanitizeLabelText(snap.model || "model")} · ${snap.mode}${queue}${approval}`)));
 		if (snap.branch) out.push(row(theme.dim(sanitizeLabelText(snap.branch))));
+		if (this.rows > 0) {
+			while (out.length < this.rows) out.push(row(""));
+			if (out.length > this.rows) out.length = this.rows;
+		}
 		return out;
 	}
 

@@ -310,24 +310,6 @@ export class App implements FeatureHost {
 		// App remains the state owner; this adapter exposes only the keyboard seam.
 		this.keyboard = new KeyboardRouter(this.keyboardHost());
 		this.commands = new CommandController(this.commandHost());
-		this.events = new EventRouter(this.eventHost());
-		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
-		this.editor.setAutocompleteMaxVisible(8);
-		this.editor.onSubmit = (text) => void this.submit(text);
-		this.bootstrap = new AppBootstrap(this.bootstrapHost());
-	}
-
-	private configureShellSurfaces(): void {
-		this.navBar = new NavBar(
-			() => this.navSnapshot(),
-			(view) => this.selectNav(view),
-			() => this.tui.terminal.rows,
-			() => {
-				if (!this.dialogs.length && !this.workspaceCoordinator.quickOpenActive()
-					&& (this.view !== "chat" || !this.turnSession.approvalDialogCount())) this.openShortcutReference();
-			},
-		);
-		this.shell.setNavBar(this.navBar);
 		this.shell.setSidebar(new SessionSidebar(() => {
 			const status = this.status.sidebarState();
 			return {
@@ -347,6 +329,24 @@ export class App implements FeatureHost {
 				approvals: status.approvals,
 			};
 		}));
+		this.events = new EventRouter(this.eventHost());
+		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
+		this.editor.setAutocompleteMaxVisible(8);
+		this.editor.onSubmit = (text) => void this.submit(text);
+		this.bootstrap = new AppBootstrap(this.bootstrapHost());
+	}
+
+	private configureShellSurfaces(): void {
+		this.navBar = new NavBar(
+			() => this.navSnapshot(),
+			(view) => this.selectNav(view),
+			() => this.tui.terminal.rows,
+			() => {
+				if (!this.dialogs.length && !this.workspaceCoordinator.quickOpenActive()
+					&& (this.view !== "chat" || !this.turnSession.approvalDialogCount())) this.openShortcutReference();
+			},
+		);
+		this.shell.setNavBar(this.navBar);
 		this.shell.setAgentBar(new AgentTabBar(
 			() => this.familyRows(),
 			() => this.current?.id,

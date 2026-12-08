@@ -9,7 +9,7 @@ import { Markdown, truncateToWidth, type Component } from "@earendil-works/pi-tu
 import { ACTIVITY_INTERVAL_MS, type ActivitySource } from "../design/motion.ts";
 import { ICONS } from "../design/icons.ts";
 import type { ResponseGeometry } from "../design/responseLayout.ts";
-import { chatColumnWidth, transcriptInset } from "../design/spacing.ts";
+import { readableColumnWidth, transcriptInset } from "../design/spacing.ts";
 import { sanitizeDisplay, sanitizeLabelText } from "../design/text.ts";
 import { BLOCK_GAP } from "../design/tokens.ts";
 import { markdownTheme, theme } from "../theme.ts";
@@ -248,7 +248,7 @@ export class AssistantTurn implements Component {
 			return cached.geometry;
 		}
 		const indent = transcriptInset(width);
-		const contentWidth = Math.max(1, chatColumnWidth(width) - 2);
+		const contentWidth = Math.max(1, readableColumnWidth(width) - 2);
 		const geometry: ResponseGeometry = {
 			paneWidth: width,
 			widthClass: "full",

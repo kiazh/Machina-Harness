@@ -22,7 +22,7 @@ test("assistant prose is frameless and uses the pane width", () => {
 	const geometry = turn.responseGeometry(160);
 	assert.equal(geometry.widthClass, "full");
 	assert.equal(geometry.framed, false);
-	assert.equal(geometry.contentWidth, 154, "the prose column fills the pane minus its gutter");
+	assert.equal(geometry.contentWidth, 106, "the prose column keeps a readable measure on wide panes");
 	const lines = plainLines(turn, 160);
 	const text = lines.join("\n");
 	assert.match(text, /hello/);
@@ -70,9 +70,9 @@ test("streaming text is exact and the marker disappears on canonical text", () =
 	for (const frame of ICONS.workingFrames) assert.ok(!text.includes(frame), `no ${frame} marker remains after completion`);
 });
 
-test("the measure follows the pane and fills it", () => {
+test("the measure follows the pane up to the readable cap", () => {
 	const turn = new AssistantTurn(LONG);
-	assert.equal(turn.responseGeometry(240).contentWidth, 234);
+	assert.equal(turn.responseGeometry(240).contentWidth, 106);
 	assert.ok(turn.responseGeometry(80).contentWidth < 96);
 	assert.equal(turn.responseGeometry(80).contentWidth, 74);
 	for (const line of turn.render(240)) assert.ok(visibleWidth(line) <= 240);

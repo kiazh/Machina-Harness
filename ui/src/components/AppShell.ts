@@ -200,6 +200,10 @@ export class AppShell {
 		const changed = density !== this.density;
 		this.density = density;
 		this.applyBudgets();
+		if (this.sidebar && this.sidebarShown()) {
+			const topRows = Math.max(0, this.lastRows - this.chromeRows());
+			(this.sidebar as Component & { setRows?: (rows: number) => void }).setRows?.(topRows);
+		}
 		this.syncWorkspace(cols, rows);
 		this.syncPageRows();
 		if (changed || !this.currentRoot) this.rebuild();
@@ -417,10 +421,12 @@ export class AppShell {
 	/** Chat column plus the quiet context rail; no rule between them. */
 	private chatWithSidebar(): Component {
 		if (!this.sidebar || !this.sidebarShown()) return this.chatColumn();
+		const rows = Math.max(0, this.lastRows - this.chromeRows());
+		(this.sidebar as Component & { setRows?: (rows: number) => void }).setRows?.(rows);
 		return new HStack(
 			[
 				{ component: this.chatColumn(), basis: 0, grow: 1 },
-				{ component: this.sidebar, basis: 32, shrink: 0 },
+				{ component: this.sidebar, basis: 34, shrink: 0 },
 			],
 			{ gap: 1 },
 		);
