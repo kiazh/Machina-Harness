@@ -6,6 +6,10 @@ ask the host for filesystem, network, or secret access it did not declare, and
 it never receives Machina's environment or credentials. This is a capability
 envelope, not an OS sandbox: the process still runs as the user, so destructive
 code can only be installed by an operator who chose to install it.
+
+Plugins that declare the ``hooks`` capability may also subscribe to a fixed set
+of observational lifecycle events. Hooks are one-way notifications: they grant
+no tools, no approval authority, and the session never waits for a hook.
 """
 
 from __future__ import annotations
@@ -39,6 +43,18 @@ START_TIMEOUT = 15.0
 CALL_TIMEOUT = 60.0
 SHUTDOWN_TIMEOUT = 3.0
 MAX_STDERR_LINES = 200
+
+#: Observational lifecycle events a plugin may subscribe to. The allowlist is
+#: fixed in the host: a plugin cannot invent event names or ask for a hook that
+#: would carry approval or execution authority.
+HOOK_SESSION_START = "session.start"
+HOOK_SESSION_END = "session.end"
+HOOK_EVENTS = frozenset({HOOK_SESSION_START, HOOK_SESSION_END})
+HOOK_NOTIFICATION = "hook"
+MAX_HOOKS_PER_PLUGIN = 16
+MAX_HOOK_PAYLOAD_BYTES = 64_000
+MAX_PENDING_HOOKS = 128
+HOOK_TIMEOUT = 1.0
 
 #: Process environment is allowlisted: a plugin never inherits provider keys,
 #: OAuth tokens, or arbitrary Machina configuration.
@@ -169,6 +185,31 @@ def _validate_capabilities(manifest: PluginManifest, raw: Any) -> None:
             raise PluginRuntimeError(f"plugin used an undeclared capability: {capability.value}")
 
 
+def _validate_hooks(manifest: PluginManifest, raw: Any) -> frozenset[str]:
+    """Return the validated subscriptions, refusing undeclared or unknown hooks."""
+    if raw is None:
+        return frozenset()
+    if not isinstance(raw, list):
+        raise PluginRuntimeError("plugin hook subscriptions must be a list")
+    if not raw:
+        return frozenset()
+    if not manifest.allows(PluginCapability.HOOKS):
+        raise PluginRuntimeError(
+            "plugin subscribed to hooks without declaring the hooks capability"
+        )
+    if len(raw) > MAX_HOOKS_PER_PLUGIN:
+        raise PluginRuntimeError(f"plugin subscribes to more than {MAX_HOOKS_PER_PLUGIN} hooks")
+    hooks: set[str] = set()
+    for item in raw:
+        name = str(item or "").strip()
+        if name not in HOOK_EVENTS:
+            raise PluginRuntimeError(f"unknown plugin hook: {name!r}")
+        if name in hooks:
+            raise PluginRuntimeError(f"duplicate plugin hook: {name}")
+        hooks.add(name)
+    return frozenset(hooks)
+
+
 class PluginProcess:
     """One live plugin process. Calls are serialized by the owning host."""
 
@@ -176,8 +217,10 @@ class PluginProcess:
         self.manifest = manifest
         self.directory = directory
         self.tools: tuple[PluginTool, ...] = ()
+        self.hooks: frozenset[str] = frozenset()
         self._process: asyncio.subprocess.Process | None = None
         self._next_id = 0
+        self._write_lock = asyncio.Lock()
         self._stderr: deque[str] = deque(maxlen=MAX_STDERR_LINES)
         self._stderr_task: asyncio.Task[None] | None = None
 
@@ -220,6 +263,7 @@ class PluginProcess:
                 raise PluginRuntimeError("plugin initialize result must be an object")
             _validate_capabilities(self.manifest, result.get("capabilities"))
             self.tools = _validate_tools(self.manifest, result.get("tools") or [])
+            self.hooks = _validate_hooks(self.manifest, result.get("hooks"))
         except Exception:
             await self.stop()
             raise
@@ -254,8 +298,9 @@ class PluginProcess:
             ensure_ascii=False,
         )
         try:
-            process.stdin.write((payload + "\n").encode("utf-8"))
-            await process.stdin.drain()
+            async with self._write_lock:
+                process.stdin.write((payload + "\n").encode("utf-8"))
+                await process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError, OSError, RuntimeError) as error:
             raise PluginRuntimeError(
                 self._crash_message("plugin stopped accepting input")
@@ -294,6 +339,39 @@ class PluginProcess:
                 raise PluginRuntimeError("plugin call failed")
             return message.get("result")
         raise PluginRuntimeError(f"plugin did not answer {method} within the message bound")
+
+    async def notify(self, event: str, payload: Mapping[str, Any]) -> bool:
+        """Send one observational hook notification; never waits for a reply."""
+        process = self._process
+        if event not in self.hooks or process is None or process.returncode is not None:
+            return False
+        if process.stdin is None:
+            return False
+        payload_json = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": HOOK_NOTIFICATION,
+                "params": {"event": event, "payload": dict(payload)},
+            },
+            ensure_ascii=False,
+        )
+        data = (payload_json + "\n").encode("utf-8")
+        if len(data) > MAX_HOOK_PAYLOAD_BYTES:
+            logger.warning(
+                "plugin %s hook %s payload exceeds %d bytes; dropped",
+                self.manifest.id,
+                event,
+                MAX_HOOK_PAYLOAD_BYTES,
+            )
+            return False
+        try:
+            async with self._write_lock:
+                process.stdin.write(data)
+                await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError, OSError, RuntimeError) as error:
+            logger.warning("plugin %s did not accept hook %s: %s", self.manifest.id, event, error)
+            return False
+        return True
 
     async def _drain_stderr(self) -> None:
         process = self._process
@@ -352,6 +430,7 @@ class PluginHost:
     def __init__(self) -> None:
         self._processes: dict[str, PluginProcess] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._hook_tasks: set[asyncio.Task[None]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _lock(self, plugin_id: str) -> asyncio.Lock:
@@ -363,6 +442,13 @@ class PluginHost:
                 process.terminate_now()
             self._processes.clear()
             self._locks.clear()
+            for task in self._hook_tasks:
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    # The owning loop is already closed; there is nothing to stop.
+                    pass
+            self._hook_tasks.clear()
             self._loop = loop
         return self._locks.setdefault(plugin_id, asyncio.Lock())
 
@@ -398,10 +484,101 @@ class PluginHost:
             self._processes[manifest.id] = existing
         return existing
 
+    async def activate_hooks(self, directory: Path | None = None) -> tuple[str, ...]:
+        """Start installed plugins that declared the hooks capability.
+
+        Activation is best-effort: a malformed or crashing hook plugin is
+        logged and skipped, never allowed to fail startup. Only plugins whose
+        initialize result advertised at least one subscription are reported.
+        """
+        from machina.platform.plugin_host import discover_plugin_entries
+
+        try:
+            entries = discover_plugin_entries(directory)
+        except Exception as error:
+            logger.warning("plugin hook discovery failed: %s", error)
+            return ()
+        active: list[str] = []
+        for manifest, plugin_directory in entries:
+            if not manifest.allows(PluginCapability.HOOKS):
+                continue
+            try:
+                async with self._lock(manifest.id):
+                    process = self._process_for(manifest, plugin_directory)
+                    await process.start()
+                    if process.hooks:
+                        active.append(manifest.id)
+            except Exception as error:
+                logger.warning("plugin %s hooks unavailable: %s", manifest.id, error)
+        return tuple(active)
+
+    def emit(self, event: str, payload: Mapping[str, Any]) -> int:
+        """Schedule an observational hook for every subscribed live plugin.
+
+        Fire-and-forget: the caller never waits for a plugin, and notification
+        failures are logged by the background task. Returns the number of
+        plugin processes the event was scheduled for.
+        """
+        if event not in HOOK_EVENTS:
+            raise ValueError(f"unknown plugin hook: {event!r}")
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return 0
+        candidates = [
+            process
+            for process in self._processes.values()
+            if process.alive and event in process.hooks
+        ]
+        room = max(0, MAX_PENDING_HOOKS - len(self._hook_tasks))
+        targets = candidates[:room]
+        if len(candidates) > room:
+            logger.warning(
+                "plugin hook backlog is full (%d); dropped %s for %d plugin(s)",
+                MAX_PENDING_HOOKS,
+                event,
+                len(candidates) - room,
+            )
+        for process in targets:
+            task = loop.create_task(self._notify_hook(process, event, dict(payload)))
+            self._hook_tasks.add(task)
+            task.add_done_callback(self._hook_tasks.discard)
+        return len(targets)
+
+    async def _notify_hook(
+        self, process: PluginProcess, event: str, payload: Mapping[str, Any]
+    ) -> None:
+        try:
+            await asyncio.wait_for(process.notify(event, payload), timeout=HOOK_TIMEOUT)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning("plugin %s hook %s failed: %s", process.manifest.id, event, error)
+
+    async def wait_for_hooks(self, timeout: float = 5.0) -> None:
+        """Wait for pending hook notifications in tests and orderly shutdown."""
+        tasks = list(self._hook_tasks)
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
+
     async def close(self) -> None:
+        for task in list(self._hook_tasks):
+            task.cancel()
+        if self._hook_tasks:
+            await asyncio.gather(*list(self._hook_tasks), return_exceptions=True)
+        self._hook_tasks.clear()
         for process in list(self._processes.values()):
             await process.stop()
         self._processes.clear()
 
 
 plugin_host = PluginHost()
+
+
+def emit_plugin_hook(event: str, payload: Mapping[str, Any]) -> int:
+    """Emit a lifecycle hook without ever letting plugin observability raise."""
+    try:
+        return plugin_host.emit(event, payload)
+    except Exception as error:  # hooks are observational, never part of the operation
+        logger.warning("plugin hook %s could not be emitted: %s", event, error)
+        return 0

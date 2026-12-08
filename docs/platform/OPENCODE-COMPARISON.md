@@ -21,7 +21,7 @@ run out of process behind the approval broker.
 | Dimension | OpenCode | Machina now | Winner |
 |---|---|---|---|
 | One service / API | One background service, generated HTTP API/client/SDK | One gateway registry; canonical operations resolve to live methods; REST/RPC adapters still overlap | OpenCode |
-| Plugin platform | Typed in-process TS plugins, hooks, transforms, TUI/UI plugins | Out-of-process JSON-RPC host, manifest capabilities, env scrub, approval-gated tool calls, sample plugin; no TS SDK/hooks yet | OpenCode overall (Machina safer) |
+| Plugin platform | Typed in-process TS plugins, hooks, transforms, TUI/UI plugins | Out-of-process JSON-RPC host, manifest capabilities, env scrub, approval-gated tool calls, Node/TS SDK, observational session hooks | OpenCode overall (Machina safer) |
 | Permissions | Ordered rules, saved approvals, managed policies | Ordered rules live in broker; deny/ask win; explicit risk-capability rules; digest + claim + TTL authority | Machina |
 | Durable execution | Session lifecycle | Fenced claims, turn ownership, crash recovery, exact execution claims | Machina |
 | Compaction | Background summaries, native provider checkpoints | LLM summary + deterministic checkpoint/archive + background auto-compaction; no native provider checkpoint | OpenCode narrowly |
@@ -65,8 +65,11 @@ run out of process behind the approval broker.
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
    calls. `plugin_list` reads manifests; `plugin_call` is approval-gated with
    `exec`/`net` effects and exact arguments in the digest. `/plugins` lists
-   installed plugins. A stdlib-only Python SDK (`machina.plugin_sdk`) handles
-   the JSON-RPC loop; the sample plugin uses it.
+   installed plugins. A stdlib-only Python SDK (`machina.plugin_sdk`) and a
+   dependency-free Node/TypeScript SDK handle the JSON-RPC loop; the samples
+   use them. Plugins declaring `hooks` may subscribe to the fixed observational
+   `session.start` / `session.end` events; hooks never grant tools or approval
+   authority.
 
 ## Remaining gaps, in priority order
 

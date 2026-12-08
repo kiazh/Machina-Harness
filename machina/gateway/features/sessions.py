@@ -46,7 +46,15 @@ async def session_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     try:
         if await turn_active(session.id):
             raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
-        return {"deleted": await session_manager.delete(session.id)}
+        deleted = await session_manager.delete(session.id)
+        if deleted:
+            from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
+
+            emit_plugin_hook(
+                HOOK_SESSION_END,
+                {"sessionId": str(session.id), "deleted": True},
+            )
+        return {"deleted": deleted}
     finally:
         await end_mutation(session.id, token)
 
