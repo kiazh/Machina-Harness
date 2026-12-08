@@ -92,8 +92,8 @@ export class NavBar implements Component {
 			return { tab, plain, styled };
 		});
 		const brandPlain = showBrand ? " MACHINA " : "";
-		const head = showBrand ? `${brand} ${theme.border("│")} ` : "";
-		const headPlain = showBrand ? `${brandPlain} │ ` : "";
+		const head = showBrand ? `${brand}  ` : "";
+		const headPlain = showBrand ? `${brandPlain}  ` : "";
 		const keys = this.onKeys && total >= 76 ? "  Keys ? " : "";
 		const left = `${head}${tabParts.map(part => part.styled).join(" ")}${theme.secondary(keys)}`;
 		const leftPlain = `${headPlain}${tabParts.map(part => part.plain).join(" ")}${keys}`;

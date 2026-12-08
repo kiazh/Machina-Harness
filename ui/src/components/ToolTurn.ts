@@ -243,9 +243,17 @@ export class ToolTurn implements Component {
 			lines.push(theme.dim("  server output truncated"));
 		}
 		const opaque = isOpaqueBackground();
+		// Tool outcomes carry their own surface: success is green-tinted, failure
+		// is red-tinted, and neutral/running work keeps the quiet tool fill. This
+		// lets the transcript separate results by colour without adding rules.
+		const fill = this.outcome === "success"
+			? "toolOkBg"
+			: this.outcome === "error" || this.outcome === "denied"
+				? "toolErrBg"
+				: "toolBg";
 		const rows = lines.map((line) => {
 			const padded = truncateToWidth(line, room, "", opaque);
-			return truncateToWidth(`${indent}${opaque ? repairFill("toolBg", padded) : padded}`, total, "");
+			return truncateToWidth(`${indent}${opaque ? repairFill(fill, padded) : padded}`, total, "");
 		});
 		if (this.leadingGap) rows.unshift("");
 		if (this.outcome !== "running") {

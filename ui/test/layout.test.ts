@@ -389,11 +389,11 @@ test("the pinned music bar stays at row 0 while the transcript grows", () => {
 		let screen = plain(tui.getScreenLines());
 		assert.match(screen[0] ?? "", /Example track title/, "bar pinned at row 0");
 		assert.match(screen[0] ?? "", /Example artist/, "the one-line bar keeps the artist");
-		assert.match(screen[1] ?? "", /^─+$/, "a hairline separates the bar from the transcript");
+		assert.equal(screen[1]?.trim(), "", "a surface band separates the bar from the transcript");
 		assert.equal(
 			screen.findIndex((line) => line.includes("history row 0")),
 			2,
-			"transcript starts below the bar and its hairline",
+			"transcript starts below the bar and its surface band",
 		);
 
 		for (let i = 4; i < 60; i++) transcript.addChild(new Text(`history row ${i}`, 0, 0));

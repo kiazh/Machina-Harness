@@ -12,7 +12,7 @@
 
 import { HStack, isViewportTUI, ScrollView, VStack, type Component, type TUI } from "@earendil-works/pi-tui";
 import { LIMITS } from "../design/tokens.ts";
-import { theme } from "../theme.ts";
+import { surfaceLine } from "../theme.ts";
 import type { LayoutInput } from "../workspace/state.ts";
 import type { Footer } from "./Footer.ts";
 import { WorkspaceShell } from "./WorkspaceShell.ts";
@@ -58,7 +58,7 @@ export class AppShell {
 	/** Pinned top bar above the transcript (music); hidden rows collapse. */
 	private pinnedBar: PinnedBarSlot | undefined;
 	private readonly pinnedRule: Component = {
-		render: (width: number): string[] => [theme.border("─".repeat(Math.max(0, width)))],
+		render: (width: number): string[] => [surfaceLine("", Math.max(0, width))],
 		invalidate: (): void => {},
 	};
 	/** Space between the composer and the footer so the input reads as raised. */
