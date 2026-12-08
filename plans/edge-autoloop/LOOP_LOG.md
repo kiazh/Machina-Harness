@@ -271,3 +271,20 @@ Full repo suite: 1790 passed, 116 skipped. CI: green. Merged: `f68f7c40`.
 Next: live native-provisioning acceptance on fresh Linux/macOS hosts, REST
 surface unification, plugin ecosystem transforms, native-provider compaction,
 and a real head-to-head token/success benchmark.
+
+## Iteration 13 — 2026-12-08 — remove the empty planning surface
+
+Slice: with every advertised core operation live, delete `PLANNED_OPERATIONS`,
+`is_planned_operation`, `plannedOperations`, and the test-only
+`PolicySet.evaluate`. No consumer remained.
+
+Full repo suite: 1790 passed, 116 skipped; UI 1457/0 fail. CI: green.
+Merged: `a1eed6dc`.
+
+## Iteration 14 — 2026-12-08 — Windows one-action finish
+
+Slice: PowerShell installer runs setup automatically after the schema is ready
+(wizard on an interactive desktop, non-interactive otherwise), then doctor,
+then launches the TUI. Skipped-init keeps one actionable line.
+
+CI: <pending>. Merged: <pending>.
