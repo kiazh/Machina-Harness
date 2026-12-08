@@ -9,10 +9,6 @@ data does not fork per transport.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Any
-
 from machina.protocol import PROTOCOL_VERSION, SCHEMA
 
 CONTRACT_VERSION = "1.0"
@@ -91,10 +87,6 @@ def canonical_operation(name: str) -> str:
     return value
 
 
-def is_core_operation(name: str) -> bool:
-    return canonical_operation(name) in CORE_OPERATIONS
-
-
 def resolve_operation(name: str) -> str:
     """Resolve a canonical operation name to its live gateway method.
 
@@ -103,21 +95,3 @@ def resolve_operation(name: str) -> str:
     """
     value = canonical_operation(name)
     return CORE_OPERATION_METHODS.get(value, value)
-
-
-@dataclass(frozen=True)
-class ErrorBody:
-    code: str
-    message: str
-    retryable: bool = False
-    details: Mapping[str, Any] = field(default_factory=dict)
-
-    def to_wire(self) -> dict[str, Any]:
-        return {
-            "error": {
-                "code": self.code,
-                "message": self.message,
-                "retryable": self.retryable,
-                "details": dict(self.details),
-            }
-        }

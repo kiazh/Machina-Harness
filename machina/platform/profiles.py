@@ -50,13 +50,6 @@ class Profile:
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
 
-    def require(self, capability: Capability) -> None:
-        if not self.supports(capability):
-            raise CapabilityError(
-                f"{capability.value} is not available in the {self.name} profile; "
-                "run the server profile for durable multi-worker guarantees"
-            )
-
     def as_dict(self) -> dict[str, object]:
         return {
             "name": self.name,
