@@ -17,7 +17,7 @@
 
 $ErrorActionPreference = "Stop"
 $RepoUrl = if ($env:REPO_URL) { $env:REPO_URL } else { "https://github.com/kiazh/Machina-Harness.git" }
-$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "v2.5.1" }
+$RepoRef = if ($env:MACHINA_INSTALL_REF) { $env:MACHINA_INSTALL_REF } else { "main" }
 $InstallDir = if ($env:MACHINA_INSTALL_DIR) { $env:MACHINA_INSTALL_DIR } else { Join-Path (Get-Location) "machina" }
 $NoUI = ($env:MACHINA_NO_UI -eq "1")
 $Dev = ($env:MACHINA_DEV -eq "1")
@@ -53,6 +53,7 @@ function Sync-Checkout($AppDir) {
         return
     }
     $tagRef = "refs/tags/$RepoRef"
+    $detached = $true
     & git -C $AppDir fetch --depth 1 --quiet origin "+${tagRef}:${tagRef}" 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) {
         $target = $tagRef
@@ -63,16 +64,26 @@ function Sync-Checkout($AppDir) {
             return
         }
         $target = "refs/remotes/origin/$RepoRef"
+        $detached = $false
     }
     $head = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
     $targetSha = (& git -C $AppDir rev-parse $target 2>$null | Select-Object -First 1)
     if ($targetSha -and $head -ne $targetSha) {
-        & git -C $AppDir checkout --detach --quiet $target 2>$null | Out-Null
+        if ($detached) {
+            & git -C $AppDir checkout --detach --quiet $target 2>$null | Out-Null
+        } else {
+            & git -C $AppDir checkout -B $RepoRef --quiet $target 2>$null | Out-Null
+        }
         if ($LASTEXITCODE -ne 0) {
             Write-Warn "Could not check out $RepoRef; using the checkout on disk."
             return
         }
         Write-Step "Checkout moved to $RepoRef ($($targetSha.Substring(0, [Math]::Min(12, $targetSha.Length))))"
+    } elseif (-not $detached -and $branch -ne $RepoRef) {
+        & git -C $AppDir checkout -B $RepoRef --quiet $target 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Step "Checkout attached to $RepoRef ($($targetSha.Substring(0, [Math]::Min(12, $targetSha.Length))))"
+        }
     }
 }
 
@@ -601,7 +612,12 @@ if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABA
 $installCommit = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
 $pin = Get-EnvValue $envFile "MACHINA_UPDATE_PIN"
 $pinManaged = Get-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED"
-if ($installCommit -and (-not $pin -or $pinManaged -eq "1" -or ($PreviousHead -and $pin -eq $PreviousHead))) {
+if ($RepoRef -eq "main") {
+    Set-EnvValue $envFile "MACHINA_UPDATE_PIN" ""
+    Set-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED" "0"
+    Set-EnvValue $envFile "MACHINA_UPDATE_ALLOW_UNPINNED" "1"
+    Write-Step "Tracking main for auto-update"
+} elseif ($installCommit -and (-not $pin -or $pinManaged -eq "1" -or ($PreviousHead -and $pin -eq $PreviousHead))) {
     Set-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED" "1"
     Set-EnvValue $envFile "MACHINA_UPDATE_PIN" $installCommit
     Write-Step "Pinned auto-update to installed commit $($installCommit.Substring(0, [Math]::Min(12, $installCommit.Length)))"

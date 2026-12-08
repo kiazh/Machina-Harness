@@ -36,7 +36,7 @@
 set -euo pipefail
 
 REPO_URL="${REPO_URL:-https://github.com/kiazh/Machina-Harness.git}"
-REPO_REF="${MACHINA_INSTALL_REF:-v2.5.1}"
+REPO_REF="${MACHINA_INSTALL_REF:-main}"
 INSTALL_DIR="${MACHINA_INSTALL_DIR:-}"
 DO_DEV=0
 DO_UI=1
@@ -90,7 +90,8 @@ Options:
                    (register every detected OpenCode/Codex/Hermes), none (skip)
   -h, --help       Show this help
 
-Env: REPO_URL, MACHINA_INSTALL_DIR, MACHINA_INTEROP (=--interop MODE)
+Env: REPO_URL, MACHINA_INSTALL_DIR, MACHINA_INSTALL_REF (default: main),
+     MACHINA_INTEROP (=--interop MODE)
 EOF
 }
 
@@ -233,12 +234,14 @@ sync_checkout_to_ref() {
     return 1
   fi
   head="$(git -C "$app" rev-parse HEAD 2>/dev/null || true)"
+  detached=1
   if git -C "$app" rev-parse --verify --quiet "refs/tags/$ref" >/dev/null 2>&1; then
     target="refs/tags/$ref"
   elif git -C "$app" fetch --depth 1 --quiet origin "+refs/tags/$ref:refs/tags/$ref" 2>/dev/null; then
     target="refs/tags/$ref"
   elif git -C "$app" fetch --depth 1 --quiet origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>/dev/null; then
     target="refs/remotes/origin/$ref"
+    detached=0
   else
     warn "Could not fetch ref $ref from origin."
     return 1
@@ -246,8 +249,17 @@ sync_checkout_to_ref() {
   target_sha="$(git -C "$app" rev-parse "$target" 2>/dev/null || true)"
   [ -n "$target_sha" ] || return 1
   if [ "$head" != "$target_sha" ]; then
-    git -C "$app" checkout --detach --quiet "$target" || return 1
+    if [ "$detached" = "1" ]; then
+      git -C "$app" checkout --detach --quiet "$target" || return 1
+    else
+      # Keep branch installs on a real local branch so launch-time
+      # auto-update can fast-forward instead of pulling a detached HEAD.
+      git -C "$app" checkout -B "$ref" --quiet "$target" || return 1
+    fi
     log "Checkout moved to $ref (${target_sha:0:12})"
+  elif [ "$detached" = "0" ] && [ "$(git -C "$app" symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$ref" ]; then
+    git -C "$app" checkout -B "$ref" --quiet "$target" || return 1
+    log "Checkout attached to $ref (${target_sha:0:12})"
   fi
   return 0
 }
@@ -580,14 +592,19 @@ else
   chmod 600 "$ENV_FILE" 2>/dev/null || warn "could not restrict $ENV_FILE to mode 600; verify its permissions"
 fi
 
-# Pin the installed release commit so auto-update compares against a known
-# revision instead of silently following origin/main. Refresh the pin when
-# this installer managed it or when it still names the pre-update checkout;
-# preserve an operator's explicit different pin.
+# Pin a tag/release install so auto-update compares against a known revision.
+# A main install tracks main instead: clear any old pin and allow the launch
+# checker to fast-forward. An operator's explicit pin still wins on a tag.
 INSTALL_COMMIT="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
 PIN_VALUE="$(env_get MACHINA_UPDATE_PIN "$ENV_FILE" 2>/dev/null || true)"
 PIN_MANAGED="$(env_get MACHINA_INSTALL_PIN_MANAGED "$ENV_FILE" 2>/dev/null || true)"
-if [ -n "$INSTALL_COMMIT" ] && { [ -z "$PIN_VALUE" ] || [ "$PIN_MANAGED" = "1" ] || { [ -n "${PREVIOUS_HEAD:-}" ] && [ "$PIN_VALUE" = "$PREVIOUS_HEAD" ]; }; }; then
+if [ "$REPO_REF" = "main" ]; then
+  if env_set MACHINA_UPDATE_PIN "" "$ENV_FILE" 2>/dev/null     && env_set MACHINA_INSTALL_PIN_MANAGED "0" "$ENV_FILE" 2>/dev/null     && env_set MACHINA_UPDATE_ALLOW_UNPINNED "1" "$ENV_FILE" 2>/dev/null; then
+    log "Tracking main for auto-update"
+  else
+    warn "Could not enable main auto-update; run: MACHINA_UPDATE_ALLOW_UNPINNED=1 machina update"
+  fi
+elif [ -n "$INSTALL_COMMIT" ] && { [ -z "$PIN_VALUE" ] || [ "$PIN_MANAGED" = "1" ] || { [ -n "${PREVIOUS_HEAD:-}" ] && [ "$PIN_VALUE" = "$PREVIOUS_HEAD" ]; }; }; then
   if env_set MACHINA_INSTALL_PIN_MANAGED "1" "$ENV_FILE" 2>/dev/null && env_set MACHINA_UPDATE_PIN "$INSTALL_COMMIT" "$ENV_FILE" 2>/dev/null; then
     log "Pinned auto-update to installed commit ${INSTALL_COMMIT:0:12}"
   else
