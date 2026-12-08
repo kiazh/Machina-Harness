@@ -119,6 +119,9 @@ def plugin_environment(manifest: PluginManifest) -> dict[str, str]:
             "MACHINA_PLUGIN_CAPABILITIES": ",".join(
                 sorted(capability.value for capability in manifest.capabilities)
             ),
+            # The SDK lives with this installation; make exactly that package
+            # root importable instead of inheriting the caller's PYTHONPATH.
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
         }
     )
     return env

@@ -27,7 +27,30 @@ containing `plugin.json` and the entrypoint:
 }
 ```
 
-A complete sample lives in `examples/plugins/echo/`.
+A complete sample lives in `examples/plugins/echo/`. Python plugins can use the
+stdlib-only SDK instead of handling JSON-RPC:
+
+```python
+from machina.plugin_sdk import Plugin, main
+
+plugin = Plugin()
+
+@plugin.tool("echo", "Return the supplied text.", {
+    "type": "object",
+    "properties": {"text": {"type": "string"}},
+    "required": ["text"],
+})
+def echo(text: str) -> str:
+    return text
+
+if __name__ == "__main__":
+    raise SystemExit(main(plugin))
+```
+
+The SDK handles `initialize`, `tools/call`, `shutdown`, argument errors, and
+exceptions without terminating the loop. The host makes only the Machina
+installation root importable (a scrubbed `PYTHONPATH`), not the caller's full
+Python path.
 
 Supported entrypoints: `.py` (current Python), `.js`/`.mjs`/`.cjs` (Node), `.sh`
 on POSIX, or an executable file. The process runs with its plugin directory as
