@@ -82,6 +82,12 @@ async def delete_session(session_id: uuid.UUID) -> dict[str, bool]:
             raise HTTPException(409, "a turn is already running for this session")
         if not await session_manager.delete(session_id):
             raise HTTPException(404, "session not found")
+        from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
+
+        emit_plugin_hook(
+            HOOK_SESSION_END,
+            {"sessionId": str(session_id), "deleted": True},
+        )
         return {"deleted": True}
     finally:
         await end_mutation(session_id, token)
@@ -112,6 +118,16 @@ async def create_session(req: CreateSessionRequest) -> dict[str, Any]:
     except Exception as _boundary_error:
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("app.create_app", _boundary_error)
+    from machina.platform.plugin_runtime import HOOK_SESSION_START, emit_plugin_hook
+
+    emit_plugin_hook(
+        HOOK_SESSION_START,
+        {
+            "sessionId": str(session.id),
+            "agentId": session.agent_id,
+            "title": session.title or "",
+        },
+    )
     return {"session": session_to_dict(session)}
 
 

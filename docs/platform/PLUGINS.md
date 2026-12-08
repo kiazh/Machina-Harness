@@ -160,8 +160,8 @@ facts; they are not an execution, approval, or mutation channel.
 
 | Event | Payload | Emitted by |
 |---|---|---|
-| `session.start` | `{ "sessionId": string, "agentId": string, "title": string }` | Gateway `session.create`, after the session is persisted |
-| `session.end` | `{ "sessionId": string, "deleted": true }` | Gateway `session.delete`, after deletion succeeds |
+| `session.start` | `{ "sessionId": string, "agentId": string, "title": string }` | Gateway `session.create` and HTTP `POST /api/v1/sessions`, after the session is persisted |
+| `session.end` | `{ "sessionId": string, "deleted": true }` | Gateway `session.delete` and HTTP `DELETE /api/v1/sessions/{id}`, after deletion succeeds |
 
 The host starts installed plugins that declare `hooks` in the background during
 gateway `initialize`; restart the gateway after installing one. `emit(event,
@@ -181,8 +181,8 @@ Rules enforced by the host:
   authority only from `tools`.
 - Hooks cannot resolve approvals, satisfy an approval digest, call host tools,
   or change the prompt/context pipeline. There is no approval bypass.
-- The HTTP REST session routes do not emit hooks in this version; wiring is on
-  the gateway session operations only.
+- HTTP session operations use the same payloads and best-effort emission as the
+  gateway; a missing or failing plugin host never changes the HTTP response.
 
 ## Agent surface
 
