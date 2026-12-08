@@ -65,16 +65,17 @@ run out of process behind the approval broker.
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
    calls. `plugin_list` reads manifests; `plugin_call` is approval-gated with
    `exec`/`net` effects and exact arguments in the digest. `/plugins` lists
-   installed plugins.
+   installed plugins. A stdlib-only Python SDK (`machina.plugin_sdk`) handles
+   the JSON-RPC loop; the sample plugin uses it.
 
 ## Remaining gaps, in priority order
 
 1. **One HTTP service surface.** Generate the HTTP/OpenAPI client from the
    canonical operation map and move the remaining REST domain logic behind the
    same service. Today the gateway is shared, but REST and RPC still overlap.
-2. **Plugin SDK and hooks.** The host protocol is stable enough for a small
-   Python/TypeScript SDK, tool schema promotion, and declared lifecycle hooks.
-   Capability enforcement is present; ecosystem ergonomics are not.
+2. **Plugin hooks and TypeScript SDK.** A Python SDK exists; lifecycle hooks,
+   tool schema promotion, and a TypeScript SDK are still missing. Capability
+   enforcement is present; ecosystem breadth is not.
 3. **Native-provider compaction checkpoints.** Machina has deterministic
    checkpoint/archive and LLM summaries; provider-native continuation remains
    unported.

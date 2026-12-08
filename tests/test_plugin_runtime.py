@@ -92,6 +92,38 @@ def _write_plugin(
 
 
 @pytest.mark.asyncio
+async def test_shipped_sample_plugin_runs_through_the_host() -> None:
+    import pathlib
+
+    sample = pathlib.Path(__file__).resolve().parents[1] / "examples" / "plugins"
+    manifest, directory = next(
+        entry for entry in discover_plugin_entries(sample) if entry[0].id == "example.echo"
+    )
+    host = PluginHost()
+
+    tools = await host.tools(manifest, directory)
+    assert [tool.name for tool in tools] == ["echo"]
+    result = await host.call(manifest, directory, "echo", {"text": "from the sdk"})
+    assert result.content == "from the sdk"
+    await host.close()
+
+
+@pytest.mark.asyncio
+async def test_sdk_reports_invalid_arguments_without_dying() -> None:
+    import pathlib
+
+    sample = pathlib.Path(__file__).resolve().parents[1] / "examples" / "plugins"
+    manifest, directory = next(
+        entry for entry in discover_plugin_entries(sample) if entry[0].id == "example.echo"
+    )
+    host = PluginHost()
+
+    with pytest.raises(PluginRuntimeError, match="invalid arguments"):
+        await host.call(manifest, directory, "echo", {})
+    await host.close()
+
+
+@pytest.mark.asyncio
 async def test_host_initializes_calls_and_stops_a_plugin(tmp_path) -> None:
     _write_plugin(tmp_path)
     manifest, directory = discover_plugin_entries(tmp_path)[0]

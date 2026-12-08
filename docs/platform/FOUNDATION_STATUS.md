@@ -35,5 +35,5 @@ path. Do not present an item as shipped until its consumer is live.
 
 1. Native PostgreSQL provisioning for hosts without Docker (installer fallback).
 2. One canonical HTTP service surface for TUI/desktop/web/SDK adapters.
-3. Plugin SDK and lifecycle hooks.
+3. Plugin lifecycle hooks and a TypeScript SDK.
 4. Fixed head-to-head token/success benchmark.
