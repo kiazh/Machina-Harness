@@ -4,9 +4,16 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AssistantTurn } from "../src/components/AssistantTurn.ts";
-import { ToolTurn } from "../src/components/ToolTurn.ts";
-import { getSkin, setOpaqueBackground, setSkin, theme } from "../src/theme.ts";
+import { resetCapabilitiesCache, setCapabilityOverrides } from "@earendil-works/pi-tui";
+
+// Pin truecolor before the theme module reads the terminal capability. The
+// production fallback keeps 256-colour terminals readable, but the item-band
+// values are designed and asserted in truecolor.
+setCapabilityOverrides({ trueColor: true });
+resetCapabilitiesCache();
+const { AssistantTurn } = await import("../src/components/AssistantTurn.ts");
+const { ToolTurn } = await import("../src/components/ToolTurn.ts");
+const { getSkin, setOpaqueBackground, setSkin, theme } = await import("../src/theme.ts");
 
 const ACTIVITY = { frame: (frames: readonly string[]) => frames[0] ?? "" };
 
