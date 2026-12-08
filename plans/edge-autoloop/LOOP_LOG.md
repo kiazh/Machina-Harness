@@ -195,3 +195,30 @@ CI: green. Merged: workspace `263044b1`; artifacts `0fca514f`.
 
 Next: native PostgreSQL provisioning, HTTP SDK generation, plugin SDK/hooks,
 token benchmark.
+
+## Iteration 8 — 2026-12-08 — Python plugin SDK and external conformance
+
+Slice: stdlib-only `Plugin` SDK for out-of-process Python plugins; the shipped
+echo plugin uses it; the host makes only the Machina installation root
+importable to plugin processes; DevTools pins the complete core-operation map
+and the SDK sample end to end.
+
+User outcome: plugin authors declare tools with a decorator instead of
+hand-writing JSON-RPC, while capability checks and approval gating stay in the
+host.
+
+Live consumer: `example.echo` sample; `plugin_call`; DevTools conformance.
+
+Tests added: SDK sample through the host, invalid-argument recovery, every core
+operation resolves to a live gateway method. Full repo suite: 1670 passed, 116
+skipped. External suite: DevTools `714c6981`.
+
+Metrics: no prompt/compaction/memory change; the SDK is external-plugin code
+and adds no core import.
+
+Old path deleted: the hand-written sample JSON-RPC loop.
+
+CI: green. Merged: `9911cfe7`; CI pin `a710a42c`.
+
+Next: native PostgreSQL provisioning, generated HTTP/client SDK, plugin hooks
+and TypeScript SDK, fixed token benchmark.
