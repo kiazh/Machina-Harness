@@ -17,7 +17,7 @@ from machina.core.compression import CompressionConfig, CompressionResult, Conte
 from machina.core.config import config, is_configured_secret
 from machina.core.context import context_manager
 from machina.core.metrics import metrics
-from machina.core.models import Session
+from machina.core.models import ContextChunk, Session
 from machina.core.session import session_manager
 from machina.db.connection import db
 from machina.observability.diagnostics import record_failure
@@ -31,6 +31,8 @@ __all__ = [
     "export_markdown",
     "format_status_lines",
     "learn_skill",
+    "session_context_view",
+    "SessionContextView",
     "status_summary",
 ]
 
@@ -166,6 +168,35 @@ async def _effective_session_route(
 
     return resolve_provider_model(
         session, definition, provider_override=provider, model_override=model
+    )
+
+
+@dataclass(frozen=True)
+class SessionContextView:
+    """Transport-neutral context read model; chunks are newest first."""
+
+    chunks: list[ContextChunk]
+    total_tokens: int
+    budget: int
+    goal: str | None
+
+
+async def session_context_view(session: Session, *, limit: int) -> SessionContextView:
+    """Read bounded context plus token totals for one session.
+
+    Both transports render this view; each keeps its native chunk ``id``
+    field and goal-redaction policy.
+    """
+    chunks = (
+        await context_manager.get_chunks(session.id, limit=limit, include_embedding=False)
+        if limit
+        else []
+    )
+    return SessionContextView(
+        chunks=chunks,
+        total_tokens=await context_manager.get_token_usage(session.id),
+        budget=await session_context_window(session),
+        goal=session.goal,
     )
 
 

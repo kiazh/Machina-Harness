@@ -47,14 +47,14 @@ def _chunk(session_id: uuid.UUID, content: str, tokens: int) -> ContextChunk:
 @pytest.fixture
 def context_read(monkeypatch):
     import machina.api.routes.sessions as sessions_route
-    import machina.core.session_service as session_service_module
+    import machina.services as services_module
 
     session_id = uuid.uuid4()
     session = _session(session_id, f"ship it {SECRET}")
     chunks = [_chunk(session_id, f"reply with {SECRET}", 12), _chunk(session_id, "older", 3)]
     read_chunks = AsyncMock(return_value=chunks)
     monkeypatch.setattr(
-        session_service_module,
+        services_module,
         "context_manager",
         SimpleNamespace(
             get_chunks=read_chunks,
@@ -62,7 +62,7 @@ def context_read(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        session_service_module,
+        services_module,
         "session_context_window",
         AsyncMock(return_value=128_000),
     )

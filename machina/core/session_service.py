@@ -18,11 +18,9 @@ from typing import Any
 from machina.core.agent_def import agent_registry
 from machina.core.agent_factory import resolve_provider_model
 from machina.core.config import config
-from machina.core.context import context_manager
-from machina.core.models import ContextChunk, Session
+from machina.core.models import Session
 from machina.core.provider import PROVIDERS
 from machina.core.session import session_manager
-from machina.services import session_context_window
 
 __all__ = [
     "INVALID_MODEL",
@@ -31,7 +29,6 @@ __all__ = [
     "UNKNOWN_EMOTION",
     "UNKNOWN_PROVIDER",
     "SessionBusyError",
-    "SessionContextView",
     "SessionCreateError",
     "SessionCreateSpec",
     "SessionService",
@@ -57,16 +54,6 @@ class SessionBusyError(RuntimeError):
     """
 
     code = SESSION_BUSY
-
-
-@dataclass(frozen=True)
-class SessionContextView:
-    """Transport-neutral context read model; chunks are newest first."""
-
-    chunks: list[ContextChunk]
-    total_tokens: int
-    budget: int
-    goal: str | None
 
 
 @dataclass(frozen=True)
@@ -272,24 +259,6 @@ class SessionService:
             return deleted
         finally:
             await end_mutation(session_id, token)
-
-    async def context_view(self, session: Session, *, limit: int) -> SessionContextView:
-        """Read bounded context plus token totals for one session.
-
-        Both transports render this view; each keeps its native chunk ``id``
-        field and goal-redaction policy.
-        """
-        chunks = (
-            await context_manager.get_chunks(session.id, limit=limit, include_embedding=False)
-            if limit
-            else []
-        )
-        return SessionContextView(
-            chunks=chunks,
-            total_tokens=await context_manager.get_token_usage(session.id),
-            budget=await session_context_window(session),
-            goal=session.goal,
-        )
 
 
 session_service = SessionService()

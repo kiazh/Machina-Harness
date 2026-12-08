@@ -195,7 +195,7 @@ async def context_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     gw.require_db()
     session = await gw.get_session(params)
     limit = _int(params, "limit", 20, 0, 1000)
-    view = await session_service.context_view(session, limit=limit)
+    view = await services.session_context_view(session, limit=limit)
     return {
         "chunks": [context_chunk_to_dict(chunk) for chunk in view.chunks],
         "totalTokens": view.total_tokens,

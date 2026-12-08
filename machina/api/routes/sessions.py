@@ -30,6 +30,7 @@ from machina.gateway.serializers import (
 )
 from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
+from machina.services import session_context_view
 
 router = APIRouter()
 
@@ -183,7 +184,7 @@ async def get_context(session_id: str, limit: int = Query(50, ge=1, le=500)) -> 
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")
-    view = await session_service.context_view(session, limit=limit)
+    view = await session_context_view(session, limit=limit)
     return {
         "chunks": [context_chunk_to_dict(chunk, include_id=True) for chunk in view.chunks],
         "totalTokens": view.total_tokens,
