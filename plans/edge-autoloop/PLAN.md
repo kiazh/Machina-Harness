@@ -189,16 +189,16 @@ if the feature is absent.
 
 ## Current state
 
-- `main`: `a710a42c` (policy, local profile, event schema, every core
-  operation, plugin host, Python plugin SDK, and the external conformance pin
-  merged).
-- Wired: policy rules in the broker, local profile on the PostgreSQL store,
-  one live event schema, canonical operation-to-method dispatch, every core
-  operation, out-of-process plugin host, `/plugins`, and a Python plugin SDK.
-- Removed: the unwired canonical event adapter, the unused seq envelope, and
-  the planned-operation backlog; no dormant adapter merged.
-- Not wired: generated HTTP/client SDK, plugin hooks and TypeScript SDK,
-  native provider checkpoints, native PostgreSQL provisioning, token benchmark.
+- `main`: `f68f7c40` (guided setup wizard merged).
+- Wired: policy rules, PostgreSQL local/native profiles, one event schema,
+  every canonical operation, generated HTTP/SSE client, out-of-process plugins
+  with Python/TypeScript SDKs and hooks, token budget gate, and one-action
+  installer that provisions, verifies, and launches.
+- Removed: the duplicate event vocabulary, planned-operation backlog, and
+  dormant adapters.
+- Remaining: live native-provisioning acceptance, REST surface unification,
+  plugin transforms/ecosystem breadth, native-provider compaction, and a real
+  head-to-head token/success benchmark.
 - Guard: platform metadata is forbidden in prompt/compaction/memory paths.
 
 ## Loop log template
