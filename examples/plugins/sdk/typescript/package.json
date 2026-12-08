@@ -1,0 +1,22 @@
+{
+  "name": "@machina/plugin-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal Node/TypeScript SDK for out-of-process Machina plugins.",
+  "license": "MIT",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "files": ["index.js", "index.d.ts"]
+}

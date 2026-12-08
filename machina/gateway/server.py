@@ -341,6 +341,7 @@ class Gateway:
         self._skill_reconcile_task = None
         self._hermes_task = None
         self._connector_autoconnect_task = None
+        self._plugin_hooks_task = None
         self._turns: dict[str, asyncio.Task[None]] = {}
         self._starting_turns: dict[str, str] = {}
         from machina.gateway.operations import Operations
@@ -649,6 +650,13 @@ class Gateway:
             except (asyncio.CancelledError, Exception):
                 pass
             self._connector_autoconnect_task = None
+        if self._plugin_hooks_task is not None:
+            self._plugin_hooks_task.cancel()
+            try:
+                await self._plugin_hooks_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._plugin_hooks_task = None
         from machina.core.optimization.shadow import drain_shadow_tasks
 
         await drain_shadow_tasks()
@@ -866,6 +874,12 @@ class Gateway:
         from machina.plugins.loader import load_plugins
 
         load_plugins()
+        # Observational plugin hooks start off the handshake path. A crashing
+        # or slow hook plugin never delays initialize and never fails startup.
+        if self._plugin_hooks_task is None or self._plugin_hooks_task.done():
+            self._plugin_hooks_task = asyncio.create_task(
+                self._activate_plugin_hooks(), name="plugin-hook-activation"
+            )
         async with self._config_lock:
             if params.get("model"):
                 self._set_model(params["model"])
@@ -1035,6 +1049,19 @@ class Gateway:
         except Exception as error:
             record_failure("server.connector_autoconnect", error)
 
+    async def _activate_plugin_hooks(self) -> None:
+        """Start installed hook plugins without letting them affect startup."""
+        try:
+            from machina.platform.plugin_runtime import plugin_host
+
+            active = await plugin_host.activate_hooks()
+            if active:
+                logger.info("plugin hooks active: %s", ", ".join(active))
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            record_failure("server.plugin_hooks", error)
+
     async def _session_create(self, params: dict[str, Any]) -> dict[str, Any]:
         """Create and select a session using the agent definition and gateway routing defaults."""
         self.require_db()
@@ -1062,6 +1089,16 @@ class Gateway:
         except Exception as _boundary_error:
             # Optional fallback preserves the primary outcome; report no payload.
             record_failure("server._session_create", _boundary_error)
+        from machina.platform.plugin_runtime import HOOK_SESSION_START, emit_plugin_hook
+
+        emit_plugin_hook(
+            HOOK_SESSION_START,
+            {
+                "sessionId": str(session.id),
+                "agentId": session.agent_id,
+                "title": session.title or "",
+            },
+        )
         return {"session": session_to_dict(session)}
 
     async def _drain_rsi_proposals(self) -> None:
