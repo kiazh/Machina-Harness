@@ -1,6 +1,6 @@
-// Live consumer for the generated HTTP/JSON-RPC client. The transport is
-// mocked: this test proves the generated methods exist, post canonical
-// operation names (not gateway implementation names), and return results.
+// Live consumer for the generated HTTP client. JSON-RPC operations are mocked
+// at /api/v1/rpc; the two transport-specific operations are mocked at their
+// real REST/SSE routes.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,12 +11,14 @@ import {
   type PlatformClientOperation,
   type PlatformFetch,
   type PlatformFetchInit,
+  type PlatformFetchResponse,
+  type PlatformJsonRpcOperation,
 } from "../src/platformClient.ts";
 
 interface RecordedCall {
   url: string;
   init: PlatformFetchInit;
-  body: { method: string; params: Record<string, unknown> };
+  body: Record<string, unknown>;
 }
 
 function recordingFetch(
@@ -24,29 +26,46 @@ function recordingFetch(
   calls: RecordedCall[],
 ): PlatformFetch {
   return async (url, init = {}) => {
-    const body = JSON.parse(init.body ?? "{}") as {
-      method: string;
-      params: Record<string, unknown>;
-    };
+    const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
     calls.push({ url, init, body });
-    assert.ok(body.method in results, `unexpected operation ${body.method}`);
+    const method = String(body.method);
+    assert.ok(method in results, `unexpected operation ${method}`);
     return {
       ok: true,
       status: 200,
       async text() {
-        return JSON.stringify({ result: results[body.method] });
+        return JSON.stringify({ result: results[method] });
       },
     };
   };
 }
 
-test("generated client posts exact canonical operations and returns results", async () => {
+function streamResponse(chunks: readonly string[]): PlatformFetchResponse {
+  const encoder = new TextEncoder();
+  return {
+    ok: true,
+    status: 200,
+    async text() {
+      return "";
+    },
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(encoder.encode(chunk));
+        }
+        controller.close();
+      },
+    }),
+  };
+}
+
+test("JSON-RPC methods post exact canonical operations and return results", async () => {
   const calls: RecordedCall[] = [];
   const results = {
-    "session.prompt": { sessionId: "session-a", turnId: "turn-a", accepted: true },
     "permission.evaluate": { effect: "allow", reason: "read-only tool" },
     "tool.list": { tools: [{ name: "read_file", description: "Read a file" }] },
     "plugin.list": { directory: "/tmp/plugins", plugins: [{ id: "acme.reviewer" }] },
+    "session.list": { sessions: [{ id: "session-a" }] },
   };
   const client = createPlatformClient({
     baseUrl: "http://127.0.0.1:8765/",
@@ -54,28 +73,28 @@ test("generated client posts exact canonical operations and returns results", as
     fetch: recordingFetch(results, calls),
   });
 
-  const prompt = await client.sessionPrompt({ sessionId: "session-a", prompt: "hello" });
   const permission = await client.permissionEvaluate({
     operation: "tool.list",
     target: "read_file",
   });
   const tools = await client.toolList();
   const plugins = await client.pluginList({ sessionId: "session-a" });
+  const sessions = await client.sessionList({ limit: 10 });
 
-  assert.deepEqual(prompt, results["session.prompt"]);
   assert.deepEqual(permission, results["permission.evaluate"]);
   assert.deepEqual(tools, results["tool.list"]);
   assert.deepEqual(plugins, results["plugin.list"]);
+  assert.deepEqual(sessions, results["session.list"]);
 
   assert.deepEqual(
     calls.map((call) => call.body.method),
-    ["session.prompt", "permission.evaluate", "tool.list", "plugin.list"],
+    ["permission.evaluate", "tool.list", "plugin.list", "session.list"],
   );
   for (const implementationName of [
-    "prompt.submit",
     "permissions.evaluate",
     "tools.list",
     "platform.plugins",
+    "sessions.list",
   ]) {
     assert.ok(
       !calls.some((call) => call.body.method === implementationName),
@@ -87,10 +106,11 @@ test("generated client posts exact canonical operations and returns results", as
     calls.map((call) => call.url),
     Array.from({ length: 4 }, () => "http://127.0.0.1:8765/api/v1/rpc"),
   );
-  assert.equal(calls[0]!.body.params.sessionId, "session-a");
-  assert.equal(calls[0]!.body.params.prompt, "hello");
-  assert.equal(calls[1]!.body.params.operation, "tool.list");
-  assert.deepEqual(calls[3]!.body.params, { sessionId: "session-a" });
+  assert.deepEqual(calls[0]!.body.params, {
+    operation: "tool.list",
+    target: "read_file",
+  });
+  assert.deepEqual(calls[3]!.body.params, { limit: 10 });
 
   for (const call of calls) {
     assert.equal(call.init.method, "POST");
@@ -99,15 +119,106 @@ test("generated client posts exact canonical operations and returns results", as
   }
 });
 
+test("sessionInterrupt uses the dedicated authenticated cancel route", async () => {
+  const calls: RecordedCall[] = [];
+  const client = createPlatformClient({
+    baseUrl: "http://127.0.0.1:8765",
+    token: "test-token",
+    fetch: async (url, init = {}) => {
+      calls.push({
+        url,
+        init,
+        body: JSON.parse(init.body ?? "{}") as Record<string, unknown>,
+      });
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ cancelled: true });
+        },
+      };
+    },
+  });
+
+  const result = await client.sessionInterrupt("session-a");
+
+  assert.deepEqual(result, { cancelled: true });
+  assert.equal(calls[0]!.url, "http://127.0.0.1:8765/api/v1/sessions/session-a/cancel");
+  assert.equal(calls[0]!.init.method, "POST");
+  assert.deepEqual(calls[0]!.body, {});
+  assert.equal(calls[0]!.init.headers?.["content-type"], "application/json");
+  assert.equal(calls[0]!.init.headers?.authorization, "Bearer test-token");
+});
+
+test("sessionPrompt streams parsed SSE events from the prompt route", async () => {
+  const calls: RecordedCall[] = [];
+  const chunks = [
+    ": keepalive\n\n",
+    'data: {"type":"text","content":"hel',
+    'lo"}\n\n',
+    "event: token_usage\n",
+    'data: {"type":"token_usage","tokens":3}\n\n',
+    'data: {"type":"done","content":"hello","tokens":3}\n\n',
+    "data: [DONE]\n\n",
+  ];
+  const client = createPlatformClient({
+    baseUrl: "http://127.0.0.1:8765",
+    token: "sse-token",
+    fetch: async (url, init = {}) => {
+      calls.push({
+        url,
+        init,
+        body: JSON.parse(init.body ?? "{}") as Record<string, unknown>,
+      });
+      return streamResponse(chunks);
+    },
+  });
+
+  const events: Array<Record<string, unknown>> = [];
+  for await (const event of client.sessionPrompt("session-a", {
+    text: "hello",
+    eventFormat: "native",
+  })) {
+    events.push(event);
+  }
+
+  assert.deepEqual(events, [
+    { type: "text", content: "hello" },
+    { type: "token_usage", tokens: 3 },
+    { type: "done", content: "hello", tokens: 3 },
+  ]);
+  assert.equal(calls[0]!.url, "http://127.0.0.1:8765/api/v1/sessions/session-a/prompt");
+  assert.equal(calls[0]!.init.method, "POST");
+  assert.equal(calls[0]!.body.method, undefined, "prompt params are not a JSON-RPC envelope");
+  assert.deepEqual(calls[0]!.body, { text: "hello", eventFormat: "native" });
+  assert.equal(calls[0]!.init.headers?.accept, "text/event-stream");
+  assert.equal(calls[0]!.init.headers?.authorization, "Bearer sse-token");
+});
+
+test("sessionPrompt reports a clear error when the body is not streamable", async () => {
+  const client = createPlatformClient({
+    baseUrl: "http://127.0.0.1:8765",
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      async text() {
+        return "";
+      },
+    }),
+  });
+
+  await assert.rejects(
+    client.sessionPrompt("session-a", { text: "hello" })[Symbol.asyncIterator]().next(),
+    /body is not streamable/,
+  );
+});
+
 test("every canonical core operation has a client method", async () => {
   const calls: RecordedCall[] = [];
   const client = createPlatformClient({
     baseUrl: "https://gateway.example",
     fetch: async (url, init = {}) => {
-      const body = JSON.parse(init.body ?? "{}") as {
-        method: string;
-        params: Record<string, unknown>;
-      };
+      const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
       calls.push({ url, init, body });
       return {
         ok: true,
@@ -121,15 +232,26 @@ test("every canonical core operation has a client method", async () => {
 
   const operations = Object.keys(PLATFORM_CLIENT_METHODS) as PlatformClientOperation[];
   for (const operation of operations) {
+    assert.equal(
+      typeof client[PLATFORM_CLIENT_METHODS[operation]],
+      "function",
+      `${operation} -> ${PLATFORM_CLIENT_METHODS[operation]}`,
+    );
+  }
+
+  const rpcOperations = operations.filter(
+    (operation): operation is PlatformJsonRpcOperation =>
+      operation !== "session.prompt" && operation !== "session.interrupt",
+  );
+  for (const operation of rpcOperations) {
     const method = PLATFORM_CLIENT_METHODS[operation];
-    assert.equal(typeof client[method], "function", `${operation} -> ${method}`);
     const result = await client[method]();
     assert.deepEqual(result, { echoed: operation });
   }
 
   assert.deepEqual(
     calls.map((call) => call.body.method),
-    operations,
+    rpcOperations,
   );
 });
 

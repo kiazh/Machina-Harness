@@ -9,8 +9,11 @@ from pathlib import Path
 
 from machina.platform.contract import CORE_OPERATION_METHODS
 from tools.generate_platform_client import (
+    CANCEL_OPERATION,
     DEFAULT_OUTPUT,
     ROOT,
+    SSE_OPERATION,
+    TRANSPORT_SPECIFIC_OPERATIONS,
     client_methods,
     method_name,
     render,
@@ -51,11 +54,30 @@ def test_every_core_operation_has_exactly_one_client_method() -> None:
 def test_client_methods_send_canonical_names_not_implementation_names() -> None:
     rendered = render()
     for operation, implementation in CORE_OPERATION_METHODS.items():
+        if operation in TRANSPORT_SPECIFIC_OPERATIONS:
+            assert f'request<T>("{operation}",' not in rendered
+            continue
         assert f'request<T>("{operation}",' in rendered
         if implementation != operation:
             assert implementation not in rendered, (
                 f"{operation} must send its canonical name, not {implementation}"
             )
+
+
+def test_transport_specific_operations_use_dedicated_routes() -> None:
+    rendered = render()
+    assert f'request<T>("{SSE_OPERATION}",' not in rendered
+    assert f'request<T>("{CANCEL_OPERATION}",' not in rendered
+    assert "api/v1/sessions/${encodeURIComponent(sessionId)}/prompt`" in rendered
+    assert "api/v1/sessions/${encodeURIComponent(sessionId)}/cancel`" in rendered
+    assert "AsyncIterable<PlatformEvent>" in rendered
+    assert "Promise<PlatformCancelResult>" in rendered
+    assert "yield* readSseEvents(response);" in rendered
+    assert "readonly body?: PlatformReadableStream | null;" in rendered
+    assert (
+        f'Exclude<\n  PlatformClientOperation,\n  "{CANCEL_OPERATION}" | "{SSE_OPERATION}"\n>'
+        in rendered
+    )
 
 
 def test_generated_client_stays_dependency_free() -> None:

@@ -5,12 +5,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from machina.api.auth import require_api_key
 from machina.api.routes.models import CreateSessionRequest, PromptRequest, UpdateSessionRequest
-from machina.api.routes.shared import _redact_value
+from machina.api.routes.shared import _redact_value, _rpc_http_status
 from machina.api.routes.streaming import _stream_session
 from machina.core.context import context_manager
 from machina.core.session import session_manager
@@ -19,6 +19,7 @@ from machina.core.session_service import (
     SessionCreateSpec,
     session_service,
 )
+from machina.gateway.errors import RpcError
 from machina.gateway.serializers import chunk_preview, history_from_chunks, session_to_dict
 from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
@@ -140,6 +141,22 @@ async def get_session(session_id: str) -> dict[str, Any]:
         "session": session_to_dict(session),
         "history": [_redact_value(h) for h in history_from_chunks(chunks)],
     }
+
+
+@router.post("/api/v1/sessions/{session_id}/cancel", dependencies=[Depends(require_api_key)])
+async def cancel_session(session_id: str, request: Request) -> dict[str, Any]:
+    """Cancel the session's active turn through the gateway's prompt cancel seam."""
+    gateway = getattr(request.app.state, "gateway", None)
+    if gateway is None:
+        raise HTTPException(503, "RPC gateway not initialized")
+    try:
+        result = await gateway.call("prompt.cancel", {"sessionId": session_id})
+    except RpcError as error:
+        status = _rpc_http_status(error.code)
+        raise HTTPException(
+            status, error.message if status != 500 else "RPC dispatch failed"
+        ) from None
+    return result if isinstance(result, dict) else {"cancelled": bool(result)}
 
 
 @router.post("/api/v1/sessions/{session_id}/chat", dependencies=[Depends(require_api_key)])

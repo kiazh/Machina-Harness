@@ -34,6 +34,12 @@ export const PLATFORM_CLIENT_OPERATIONS = [
 ] as const;
 export type PlatformClientOperation = (typeof PLATFORM_CLIENT_OPERATIONS)[number];
 
+/** Operations dispatched through POST /api/v1/rpc. */
+export type PlatformJsonRpcOperation = Exclude<
+  PlatformClientOperation,
+  "session.interrupt" | "session.prompt"
+>;
+
 /** Canonical operation name -> generated client method. */
 export const PLATFORM_CLIENT_METHODS = {
   "agent.get": "agentGet",
@@ -65,11 +71,39 @@ export type PlatformClientMethod = (typeof PLATFORM_CLIENT_METHODS)[PlatformClie
 /** Parameters forwarded to the gateway. Domain shapes live in the contract types. */
 export type PlatformParams = Record<string, unknown>;
 
-/** The only part of the fetch response this client reads. */
+/** One parsed JSON object from an SSE `data:` frame. */
+export type PlatformEvent = Record<string, unknown>;
+
+/** Result of cancelling the active turn for one session. */
+export interface PlatformCancelResult {
+  cancelled: boolean;
+}
+
+/** One read from an injectable byte stream. */
+export interface PlatformStreamReadResult {
+  done: boolean;
+  value?: Uint8Array;
+}
+
+/** Minimal reader shape satisfied by `ReadableStreamDefaultReader<Uint8Array>`. */
+export interface PlatformStreamReader {
+  read(): Promise<PlatformStreamReadResult>;
+  cancel?(reason?: unknown): Promise<void>;
+  releaseLock?(): void;
+}
+
+/** Minimal byte-stream shape satisfied by the standard `ReadableStream`. */
+export interface PlatformReadableStream {
+  getReader(): PlatformStreamReader;
+}
+
+/** The only parts of the fetch response this client reads. */
 export interface PlatformFetchResponse {
   readonly ok: boolean;
   readonly status: number;
   text(): Promise<string>;
+  /** Present for SSE responses; `sessionPrompt` requires it. */
+  readonly body?: PlatformReadableStream | null;
 }
 
 /** Request shape used by the injectable transport. */
@@ -104,7 +138,7 @@ export interface PlatformClientOptions extends PlatformRequestOptions {
   fetch?: PlatformFetch;
 }
 
-/** A non-2xx response from the HTTP/JSON-RPC bridge. */
+/** A non-2xx response from the HTTP API or JSON-RPC bridge. */
 export class PlatformRpcError extends Error {
   readonly status: number;
   readonly detail: unknown;
@@ -120,59 +154,59 @@ export class PlatformRpcError extends Error {
 export interface PlatformClient {
   /** Normalized gateway origin (no trailing slash). */
   readonly baseUrl: string;
-  /** Absolute RPC endpoint: `{baseUrl}/api/v1/rpc`. */
+  /** Absolute JSON-RPC endpoint: `{baseUrl}/api/v1/rpc`. */
   readonly endpoint: string;
-  /** Call any canonical operation by name. */
+  /** Call a JSON-RPC operation by canonical name. */
   request<T = unknown>(
-    operation: PlatformClientOperation,
+    operation: PlatformJsonRpcOperation,
     params?: PlatformParams,
     options?: PlatformRequestOptions,
   ): Promise<T>;
-  /** Calls canonical `agent.get`. */
+  /** Calls canonical `agent.get` over POST /api/v1/rpc. */
   agentGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `agent.list`. */
+  /** Calls canonical `agent.list` over POST /api/v1/rpc. */
   agentList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `approval.get`. */
+  /** Calls canonical `approval.get` over POST /api/v1/rpc. */
   approvalGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `approval.list`. */
+  /** Calls canonical `approval.list` over POST /api/v1/rpc. */
   approvalList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `approval.reply`. */
+  /** Calls canonical `approval.reply` over POST /api/v1/rpc. */
   approvalReply<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `artifact.get`. */
+  /** Calls canonical `artifact.get` over POST /api/v1/rpc. */
   artifactGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `artifact.list`. */
+  /** Calls canonical `artifact.list` over POST /api/v1/rpc. */
   artifactList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `config.get`. */
+  /** Calls canonical `config.get` over POST /api/v1/rpc. */
   configGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `config.set`. */
+  /** Calls canonical `config.set` over POST /api/v1/rpc. */
   configSet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `model.list`. */
+  /** Calls canonical `model.list` over POST /api/v1/rpc. */
   modelList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `permission.evaluate`. */
+  /** Calls canonical `permission.evaluate` over POST /api/v1/rpc. */
   permissionEvaluate<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `plugin.list`. */
+  /** Calls canonical `plugin.list` over POST /api/v1/rpc. */
   pluginList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `provider.list`. */
+  /** Calls canonical `provider.list` over POST /api/v1/rpc. */
   providerList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.compact`. */
+  /** Calls canonical `session.compact` over POST /api/v1/rpc. */
   sessionCompact<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.create`. */
+  /** Calls canonical `session.create` over POST /api/v1/rpc. */
   sessionCreate<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.delete`. */
+  /** Calls canonical `session.delete` over POST /api/v1/rpc. */
   sessionDelete<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.get`. */
+  /** Calls canonical `session.get` over POST /api/v1/rpc. */
   sessionGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.interrupt`. */
-  sessionInterrupt<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.list`. */
+  /** Calls canonical `session.interrupt` through the session cancel route. */
+  sessionInterrupt(sessionId: string, options?: PlatformRequestOptions): Promise<PlatformCancelResult>;
+  /** Calls canonical `session.list` over POST /api/v1/rpc. */
   sessionList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `session.prompt`. */
-  sessionPrompt<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `skill.list`. */
+  /** Streams canonical `session.prompt` as parsed SSE events. */
+  sessionPrompt(sessionId: string, promptParams: PlatformParams, options?: PlatformRequestOptions): AsyncIterable<PlatformEvent>;
+  /** Calls canonical `skill.list` over POST /api/v1/rpc. */
   skillList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `tool.list`. */
+  /** Calls canonical `tool.list` over POST /api/v1/rpc. */
   toolList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
-  /** Calls canonical `workspace.get`. */
+  /** Calls canonical `workspace.get` over POST /api/v1/rpc. */
   workspaceGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
 }
 
@@ -180,12 +214,137 @@ function asRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+async function readPayload(response: PlatformFetchResponse): Promise<unknown> {
+  const raw = await response.text();
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function platformError(status: number, payload: unknown): PlatformRpcError {
+  const detail = asRecord(payload) && "detail" in payload ? payload.detail : payload;
+  const message =
+    typeof detail === "string" && detail
+      ? detail
+      : `platform request failed with HTTP ${status}`;
+  return new PlatformRpcError(status, message, detail);
+}
+
+async function readJson(response: PlatformFetchResponse): Promise<unknown> {
+  const payload = await readPayload(response);
+  if (!response.ok) {
+    throw platformError(response.status, payload);
+  }
+  return payload;
+}
+
+function takeSseFrame(buffer: string): { frame: string; rest: string } | null {
+  const match = /\r?\n\r?\n/.exec(buffer);
+  if (!match) {
+    return null;
+  }
+  return {
+    frame: buffer.slice(0, match.index),
+    rest: buffer.slice(match.index + match[0].length),
+  };
+}
+
+function sseData(frame: string): string | null {
+  const values: string[] = [];
+  for (const line of frame.split(/\r?\n/)) {
+    if (!line || line.startsWith(":")) {
+      continue;
+    }
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    if (field !== "data") {
+      continue;
+    }
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    values.push(value);
+  }
+  return values.length ? values.join("\n") : null;
+}
+
+function parseSseEvent(payload: string): PlatformEvent {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    throw new Error(`invalid SSE JSON: ${payload.slice(0, 200)}`);
+  }
+  if (!asRecord(parsed)) {
+    throw new Error("SSE data must be a JSON object");
+  }
+  return parsed;
+}
+
+async function* readSseEvents(
+  response: PlatformFetchResponse,
+): AsyncGenerator<PlatformEvent> {
+  const body = response.body;
+  if (!body || typeof body.getReader !== "function") {
+    throw new Error(
+      "platform SSE response body is not streamable; enable streaming fetch for sessionPrompt",
+    );
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+      }
+      let part = takeSseFrame(buffer);
+      while (part) {
+        buffer = part.rest;
+        const payload = sseData(part.frame);
+        if (payload !== null) {
+          if (payload.trim() === "[DONE]") {
+            return;
+          }
+          yield parseSseEvent(payload);
+        }
+        part = takeSseFrame(buffer);
+      }
+      if (done) {
+        break;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const payload = sseData(buffer);
+      if (payload !== null && payload.trim() !== "[DONE]") {
+        yield parseSseEvent(payload);
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel?.();
+    } catch {
+      // The consumer already stopped; cancellation is best-effort.
+    }
+    reader.releaseLock?.();
+  }
+}
+
 /**
  * Build a client for the canonical core operations.
  *
- * Every generated method posts `{method: canonicalName, params}` to
- * `/api/v1/rpc`. The optional bearer token is sent as `Authorization` only when
- * present. Non-2xx responses become `PlatformRpcError`.
+ * JSON-RPC methods post `{method: canonicalName, params}` to `/api/v1/rpc`.
+ * `sessionInterrupt` uses the session cancel route, and `sessionPrompt` consumes
+ * SSE from the session prompt route. The optional bearer token is sent as
+ * `Authorization` only when present.
  */
 export function createPlatformClient(options: PlatformClientOptions = {}): PlatformClient {
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
@@ -199,14 +358,16 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
     throw new Error("createPlatformClient requires a fetch implementation");
   }
 
-  const request = async <T = unknown>(
-    operation: PlatformClientOperation,
-    params: PlatformParams = {},
-    requestOptions: PlatformRequestOptions = {},
-  ): Promise<T> => {
+  const send = async (
+    url: string,
+    body: unknown,
+    requestOptions: PlatformRequestOptions,
+    accept?: string,
+  ): Promise<PlatformFetchResponse> => {
     const token = requestOptions.token === undefined ? clientToken : requestOptions.token;
     const headers: Record<string, string> = {
       "content-type": "application/json",
+      ...(accept ? { accept } : {}),
       ...clientHeaders,
       ...requestOptions.headers,
     };
@@ -214,32 +375,22 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
       headers.authorization = `Bearer ${token}`;
     }
     const signal = requestOptions.signal ?? clientSignal;
-    const response = await transport(endpoint, {
+    return transport(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ method: operation, params }),
+      body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     });
+  };
 
-    const raw = await response.text();
-    let payload: unknown = raw;
-    if (raw) {
-      try {
-        payload = JSON.parse(raw);
-      } catch {
-        payload = raw;
-      }
-    }
-
-    if (!response.ok) {
-      const detail = asRecord(payload) && "detail" in payload ? payload.detail : payload;
-      const message =
-        typeof detail === "string" && detail
-          ? detail
-          : `platform RPC failed with HTTP ${response.status}`;
-      throw new PlatformRpcError(response.status, message, detail);
-    }
-
+  const request = async <T = unknown>(
+    operation: PlatformJsonRpcOperation,
+    params: PlatformParams = {},
+    requestOptions: PlatformRequestOptions = {},
+  ): Promise<T> => {
+    const payload = await readJson(
+      await send(endpoint, { method: operation, params }, requestOptions),
+    );
     if (asRecord(payload) && "result" in payload) {
       return payload.result as T;
     }
@@ -318,18 +469,37 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("session.get", params, callOptions),
-    sessionInterrupt: <T = unknown>(
-      params: PlatformParams = {},
+    sessionInterrupt: async (
+      sessionId: string,
       callOptions: PlatformRequestOptions = {},
-    ) => request<T>("session.interrupt", params, callOptions),
+    ): Promise<PlatformCancelResult> => {
+      const response = await send(
+        `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/cancel`,
+        {},
+        callOptions,
+      );
+      return (await readJson(response)) as PlatformCancelResult;
+    },
     sessionList: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("session.list", params, callOptions),
-    sessionPrompt: <T = unknown>(
-      params: PlatformParams = {},
+    sessionPrompt: async function* (
+      sessionId: string,
+      promptParams: PlatformParams,
       callOptions: PlatformRequestOptions = {},
-    ) => request<T>("session.prompt", params, callOptions),
+    ): AsyncGenerator<PlatformEvent> {
+      const response = await send(
+        `${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/prompt`,
+        promptParams,
+        callOptions,
+        "text/event-stream",
+      );
+      if (!response.ok) {
+        throw platformError(response.status, await readPayload(response));
+      }
+      yield* readSseEvents(response);
+    },
     skillList: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
