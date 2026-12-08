@@ -1314,10 +1314,30 @@ export function semanticPalette(name: string): SemanticPalette | undefined {
 	};
 }
 
+/**
+ * Pick a fill that survives 256-colour quantization. Nearby truecolor values
+ * collapse to the same palette entry, so step toward the role colour until the
+ * emitted index is unused for this skin.
+ */
+function indexedFill(base: Color, color: Color, amount: number, taken: Set<string>): Color {
+	let candidate = mixColors(base, color, amount);
+	let code = backgroundAnsi(candidate, "256color");
+	for (let step = amount + 0.04; taken.has(code) && step < 0.9; step += 0.04) {
+		candidate = mixColors(base, color, step);
+		code = backgroundAnsi(candidate, "256color");
+	}
+	taken.add(code);
+	return candidate;
+}
+
 const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntries(
 	Object.entries(SKINS).map(([name, def]) => {
 		const neutral = parseColor(def.base.neutral);
 		const text = parseColor(def.base.text);
+		// 256-colour terminals collapse nearby truecolor values to the same
+		// palette entry. Widen the item bands there so user, assistant and tool
+		// blocks stay distinct instead of turning into one flat surface.
+		const indexed = getTerminalColorMode() === "256color";
 		const full: Record<PaletteName, Color> = {
 			text,
 			muted: parseColor(def.base.muted),
@@ -1330,12 +1350,12 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			info: parseColor(def.base.info),
 			border: mixColors(neutral, text, 0.20),
 			userBg: mixColors(neutral, text, 0.1),
-			assistantBg: mixColors(neutral, parseColor(def.base.accent), 0.10),
+			assistantBg: mixColors(neutral, parseColor(def.base.accent), indexed ? 0.14 : 0.10),
 			toolBg: mixColors(neutral, text, 0.09),
-			toolOkBg: mixColors(neutral, parseColor(def.base.success), 0.13),
-			toolErrBg: mixColors(neutral, parseColor(def.base.error), 0.13),
+			toolOkBg: mixColors(neutral, parseColor(def.base.success), indexed ? 0.22 : 0.13),
+			toolErrBg: mixColors(neutral, parseColor(def.base.error), indexed ? 0.22 : 0.13),
 			background: neutral,
-			promptBg: mixColors(neutral, parseColor(def.base.accent), 0.16),
+			promptBg: mixColors(neutral, parseColor(def.base.accent), indexed ? 0.22 : 0.16),
 			promptInk: text,
 		};
 		if (name === "moonstone") {
@@ -1343,22 +1363,46 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			const raised = parseColor(MOONSTONE.raisedSurface);
 			full.border = parseColor(MOONSTONE.border);
 			full.toolBg = surface;
-			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), 0.10);
+			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), indexed ? 0.14 : 0.10);
 			full.userBg = raised;
-			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
+			full.promptBg = mixColors(neutral, parseColor(def.base.accent), indexed ? 0.22 : 0.16);
 		}
 		if (name === "codex") {
 			const surface = parseColor(CODEX_SEMANTIC_START.surface);
 			const raised = parseColor(CODEX_SEMANTIC_START.raisedSurface);
 			full.border = parseColor(CODEX_SEMANTIC_START.border);
 			full.toolBg = surface;
-			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), 0.10);
+			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), indexed ? 0.14 : 0.10);
 			full.userBg = raised;
-			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
+			full.promptBg = mixColors(neutral, parseColor(def.base.accent), indexed ? 0.22 : 0.16);
+		}
+		if (indexed) {
+			// toolBg and userBg are fixed chrome levels; keep them first, then
+			// choose the four item fills so no two share a 256-colour entry.
+			const taken = new Set<string>();
+			taken.add(backgroundAnsi(full.toolBg, "256color"));
+			const userCode = backgroundAnsi(full.userBg, "256color");
+			if (taken.has(userCode)) {
+				full.userBg = indexedFill(neutral, text, 0.10, taken);
+			} else {
+				taken.add(userCode);
+			}
+			full.assistantBg = indexedFill(neutral, parseColor(def.base.accent), 0.10, taken);
+			full.promptBg = indexedFill(neutral, parseColor(def.base.accent), 0.16, taken);
+			full.toolOkBg = indexedFill(neutral, parseColor(def.base.success), 0.13, taken);
+			full.toolErrBg = indexedFill(neutral, parseColor(def.base.error), 0.13, taken);
 		}
 		// Keep readable roles legible on canvas, overlays and tinted cards.
 		// Accent hue is retained; adjust lightness only when contrast needs it.
-		const surfaces = [neutral, full.userBg, full.assistantBg, full.toolBg, full.promptBg];
+		const surfaces = [
+			neutral,
+			full.userBg,
+			full.assistantBg,
+			full.toolBg,
+			full.toolOkBg,
+			full.toolErrBg,
+			full.promptBg,
+		];
 		for (const role of ["text", "muted", "dim", "accent", "secondary", "success", "warning", "error", "info"] as const) {
 			full[role] = readableInk(full[role], surfaces);
 		}
