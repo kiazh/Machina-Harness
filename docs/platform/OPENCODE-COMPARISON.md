@@ -6,32 +6,34 @@ counted as shipped.
 
 ## Verdict
 
-**Machina is not yet better than OpenCode overall.** It is now better in
+**Machina is not yet proven better than OpenCode overall.** It is better in
 durable execution, approval security, memory depth, auditability, multi-agent
-ownership, and plugin isolation. OpenCode is still better in generated
-API/client coherence, plugin ecosystem breadth, native-provider compaction,
-zero-ops installation, and workspace API uniformity.
+ownership, and plugin isolation. OpenCode is still ahead in plugin ecosystem
+breadth, native-provider compaction, workspace API uniformity, and a measured
+head-to-head token result.
 
-The gap narrowed materially: local mode exists, policy rules are live, one
-event schema is live, canonical operations resolve to real methods, and plugins
-run out of process behind the approval broker.
+The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
+live, one event schema is live, every canonical operation resolves to a real
+method, plugins run out of process with Python/TypeScript SDKs, token budgets
+are gated, and Setup is one guided action that provisions PostgreSQL and
+launches the app.
 
 ## Scorecard
 
 | Dimension | OpenCode | Machina now | Winner |
 |---|---|---|---|
-| One service / API | One background service, generated HTTP API/client/SDK | One gateway registry; canonical operations resolve to live methods; REST/RPC adapters still overlap | OpenCode |
+| One service / API | One background service, generated HTTP API/client/SDK | Canonical operations resolve to live methods; generated HTTP/SSE client; REST/RPC adapters still overlap | OpenCode (breadth) |
 | Plugin platform | Typed in-process TS plugins, hooks, transforms, TUI/UI plugins | Out-of-process JSON-RPC host, manifest capabilities, env scrub, approval-gated tool calls, Node/TS SDK, observational session hooks | OpenCode overall (Machina safer) |
 | Permissions | Ordered rules, saved approvals, managed policies | Ordered rules live in broker; deny/ask win; explicit risk-capability rules; digest + claim + TTL authority | Machina |
 | Durable execution | Session lifecycle | Fenced claims, turn ownership, crash recovery, exact execution claims | Machina |
 | Compaction | Background summaries, native provider checkpoints | LLM summary + deterministic checkpoint/archive + background auto-compaction; no native provider checkpoint | OpenCode narrowly |
 | Memory / RAG | Basic session context | Provenance, quarantine, consolidation, graph retrieval, hybrid RAG | Machina |
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
-| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are now canonical | OpenCode (breadth) |
-| Local / zero-ops | No database; single binary | `local` profile with automatically managed PostgreSQL; still needs Docker or PostgreSQL on the host | OpenCode |
+| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are canonical | OpenCode (breadth) |
+| Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch | OpenCode (simplicity), Machina (guided setup) |
 | Token efficiency | Mature | Deterministic resident-prompt, capability, tool-schema, compaction, and memory-digest budgets with a CI gate; no head-to-head benchmark | Unproven |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
-| Onboarding | One binary, no services | Installer auto-provisions Docker/Homebrew PostgreSQL and verifies setup; container fallback remains | OpenCode |
+| Onboarding | One binary, no services | One action: asks DB/provider/MCP choices, provisions, verifies, launches | Parity on supported hosts |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
 
 ## What changed in this pass
@@ -73,18 +75,18 @@ run out of process behind the approval broker.
 
 ## Remaining gaps, in priority order
 
-1. **One HTTP service surface.** Generate the HTTP/OpenAPI client from the
-   canonical operation map and move the remaining REST domain logic behind the
-   same service. Today the gateway is shared, but REST and RPC still overlap.
-2. **Plugin hooks and TypeScript SDK.** A Python SDK exists; lifecycle hooks,
-   tool schema promotion, and a TypeScript SDK are still missing. Capability
-   enforcement is present; ecosystem breadth is not.
+1. **One HTTP service surface.** The generated client exists; move the
+   remaining REST domain logic behind the same service so REST and RPC no
+   longer overlap.
+2. **Plugin ecosystem breadth.** Python/TypeScript SDKs and observational
+   hooks exist; tool schema promotion, transforms, and third-party ecosystem
+   breadth are still behind OpenCode.
 3. **Native-provider compaction checkpoints.** Machina has deterministic
    checkpoint/archive and LLM summaries; provider-native continuation remains
    unported.
-4. **Zero-ops on hosts without Docker.** The local profile still depends on a
-   container runtime or a preinstalled PostgreSQL. Native provisioning (or a
-   signed embedded runtime) is the remaining installer gap.
+4. **Validate native provisioning on live distros.** The planner and installer
+   tests pass; real apt/dnf/pacman/service paths still need a fresh-machine
+   acceptance run.
 5. **Head-to-head token benchmark.** A deterministic internal budget now pins
    the resident prompt, capability index/catalog, default tool schemas, a fixed
    50-turn compaction, and a memory digest, with a CI gate

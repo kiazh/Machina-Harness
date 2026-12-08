@@ -222,3 +222,52 @@ CI: green. Merged: `9911cfe7`; CI pin `a710a42c`.
 
 Next: native PostgreSQL provisioning, generated HTTP/client SDK, plugin hooks
 and TypeScript SDK, fixed token benchmark.
+
+## Iteration 9 — 2026-12-08 — generated HTTP/SSE client
+
+Slice: generated TypeScript client for every canonical operation, JSON-RPC for
+normal methods, a real session cancel route, SSE consumption for
+`session.prompt`, generator `--check`, and a mocked-fetch consumer test.
+
+User outcome: clients can use one generated surface instead of hand-writing
+transport calls.
+
+Live consumer: `ui/test/http-sdk.test.ts`; generated contract freshness in CI.
+Full repo suite: 1790 passed, 116 skipped; UI 1455/0 fail.
+
+CI: green. Merged: `2d22ba81`; external route table pinned in DevTools
+`9064f6b4`.
+
+## Iteration 10 — 2026-12-08 — token budget gate
+
+Slice: deterministic offline benchmark for the resident prompt, capability
+index/catalog, tool schemas, compaction, and memory digest; pinned ceilings and
+pytest regression gate.
+
+User outcome: token efficiency is measurable and cannot drift silently.
+
+Full repo suite: 1790 passed, 116 skipped. CI: green. Merged: `87e7f240`.
+
+## Iteration 11 — 2026-12-08 — native PostgreSQL + one-action install
+
+Slice: native PostgreSQL fallback (Homebrew/apt/dnf/pacman), package planning
+tests, pgvector verification, 0600 DATABASE_URL, setup auto-run, doctor gate,
+and TTY launch. No SQLite or second data model.
+
+Live consumer: `install.sh`; `machina.db.native_provision`; installer tests.
+CI: green. Merged: `213f4691`; external installer tests pinned in DevTools
+`88424ef4`.
+
+## Iteration 12 — 2026-12-08 — setup wizard choices
+
+Slice: `machina setup --wizard` asks database mode, provider/model plus API key
+or subscription login, and starter MCP/connector selection including Composio
+and Airtable. Non-interactive mode preserves values and never prompts. Installer
+asks the DB choice early and runs the wizard when a terminal is available.
+
+Live consumer: `machina setup`; installer; lifecycle `MACHINA_DB_BACKEND`.
+Full repo suite: 1790 passed, 116 skipped. CI: green. Merged: `f68f7c40`.
+
+Next: live native-provisioning acceptance on fresh Linux/macOS hosts, REST
+surface unification, plugin ecosystem transforms, native-provider compaction,
+and a real head-to-head token/success benchmark.
