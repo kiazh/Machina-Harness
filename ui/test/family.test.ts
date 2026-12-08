@@ -126,7 +126,7 @@ test("agent tab clicks open the selected child", () => {
 	assert.deepEqual(opened, [CHILD.id]);
 });
 
-function terminal(columns = 100, rows = 30) {
+function terminal(columns = 96, rows = 30) {
 	let input: (data: string) => void = () => {};
 	const term: Terminal & { columns: number; rows: number } = {
 		columns,

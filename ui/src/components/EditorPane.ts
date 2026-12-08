@@ -532,7 +532,7 @@ export class EditorPane implements Component, Focusable {
 			lines.push(...popupShown);
 			lines.push(this.statusRow(safeWidth));
 		}
-		if (problemsDivider > 0) lines.push(theme.border("─".repeat(safeWidth)));
+		if (problemsDivider > 0) lines.push(surfaceLine("", safeWidth));
 		lines.push(...problemLines);
 		return lines.slice(0, this.allocatedRows).map((line) => {
 			if (safeWidth === 0) return "";

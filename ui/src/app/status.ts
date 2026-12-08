@@ -157,8 +157,15 @@ export class StatusController {
 		};
 	}
 
-	async refresh(): Promise<void> {
-		if (this.host.screen() !== "status" || this.refreshing) return;
+	/** Slow data for the chat rail; never steals the status page's refresh. */
+	refreshSidebar(): void {
+		if (this.host.screen() !== "chat" || this.refreshing) return;
+		void this.refresh(true);
+	}
+
+	async refresh(allowChat = false): Promise<void> {
+		const screen = this.host.screen();
+		if ((screen !== "status" && !(allowChat && screen === "chat")) || this.refreshing) return;
 		this.refreshing = true;
 		const sessionId = this.host.current()?.id;
 		const slow = Date.now() - this.slowRefreshAt >= 15_000;
@@ -188,7 +195,7 @@ export class StatusController {
 					}>("growth.proposals", { sessionId })
 					: Promise.resolve(null),
 			]);
-			if (this.host.screen() !== "status") return;
+			if (this.host.screen() !== "status" && !(allowChat && this.host.screen() === "chat")) return;
 			if (sessionId) {
 				if (jobs.status === "fulfilled") {
 					for (const job of jobs.value.jobs ?? []) this.host.activity.setJob(sessionId, job);

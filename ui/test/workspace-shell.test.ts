@@ -191,7 +191,7 @@ test("160x48 split composes chat | divider | editor | grip, composer docked in c
 		const topRow = paneAreaRows(h) - h.shell.chromeRows();
 		assert.ok(topRow > 0, "the panes area keeps rows");
 		for (const row of [0, 11, Math.max(0, topRow - 2)]) {
-			assert.equal(screen[row]!.charAt(dividerX), "│", `divider rule on row ${row}`);
+			assert.equal(screen[row]!.charAt(dividerX), " ", `divider gutter on row ${row}`);
 		}
 		assert.ok(screen[0]!.startsWith("chat transcript row"), "chat pane starts at column 0");
 		assert.ok(screen[0]!.slice(0, dividerX).includes("chat transcript row"), "chat pane keeps its columns");
@@ -246,7 +246,7 @@ test("88 columns falls back to a single chat pane and restores the split on resi
 		assert.equal(PaneStub.constructions, constructions, "the editor was never recreated");
 		const restored = plain(h.tui.getScreenLines());
 		const geometry = computeLayout(h.state);
-		assert.equal(restored[0]!.charAt(geometry.chat!.columns), "│", "divider is back");
+		assert.equal(restored[0]!.charAt(geometry.chat!.columns), " ", "divider gutter is back");
 		assert.ok(restored[0]!.includes("SAME-EDITOR"), "the retained editor instance renders its mutated state");
 	} finally {
 		teardown(h);
@@ -308,7 +308,7 @@ test("divider drag maps screen columns to clamped ratios without zero-width pane
 		assert.equal(dragged.chat!.columns, 40, "the divider lands on the pointer column");
 		assert.ok(dragged.editor!.columns >= 48);
 		h.tui.renderNow(true);
-		assert.equal(plain(h.tui.getScreenLines())[0]!.charAt(40), "│", "the rule moved with the drag");
+		assert.equal(plain(h.tui.getScreenLines())[0]!.charAt(40), " ", "the gutter moved with the drag");
 		// Drag beyond the left edge clamps to the persisted minimum.
 		inject(sgr(0, 40, 5));
 		inject(sgr(32, 0, 5));
@@ -504,7 +504,7 @@ test("chatSide right mirrors the pane order without recreating components", () =
 		assert.equal(geometry.editor.x, 0, "the editor leads");
 		const screen = plain(h.tui.getScreenLines());
 		assert.ok(screen[0]!.startsWith("EDITOR"), "editor pane starts at column 0 on the right-side chat");
-		assert.equal(screen[0]!.charAt(geometry.editor.columns), "│", "divider after the editor");
+		assert.equal(screen[0]!.charAt(geometry.editor.columns), " ", "divider gutter after the editor");
 		assert.ok(
 			screen[0]!.slice(geometry.chat.x).includes("chat row 12"),
 			"chat transcript sits right of the divider at its retained scroll anchor",
@@ -530,7 +530,7 @@ test("a docked explorer takes its column off the editor, not the chat", () => {
 		assert.equal(geometry.chat!.columns, base.chat!.columns, "chat unchanged by the explorer");
 		assert.equal(geometry.editor!.columns, base.editor!.columns - geometry.explorer.columns, "editor pays the budget");
 		const screen = plain(h.tui.getScreenLines());
-		assert.equal(screen[0]!.charAt(geometry.chat!.columns), "│");
+		assert.equal(screen[0]!.charAt(geometry.chat!.columns), " ");
 		assert.equal(
 			screen[0]!.slice(geometry.editor!.x, geometry.editor!.x + geometry.editor!.columns),
 			"EDITOR".padEnd(geometry.editor!.columns, "·"),

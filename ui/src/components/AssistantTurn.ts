@@ -12,7 +12,7 @@ import type { ResponseGeometry } from "../design/responseLayout.ts";
 import { chatColumnWidth, transcriptInset } from "../design/spacing.ts";
 import { sanitizeDisplay, sanitizeLabelText } from "../design/text.ts";
 import { BLOCK_GAP } from "../design/tokens.ts";
-import { isOpaqueBackground, markdownTheme, repairFill, theme } from "../theme.ts";
+import { markdownTheme, theme } from "../theme.ts";
 
 /** Per-frame delta coalescing: one sanitize/Markdown update per animation frame. */
 const STREAM_FLUSH_MS = 16;
@@ -269,16 +269,6 @@ export class AssistantTurn implements Component {
 		const geometry = this.responseGeometry(width);
 		if (geometry.span <= 0) return [...BLOCK_GAP];
 		const pad = " ".repeat(geometry.indent);
-		const room = Math.max(1, Math.min(chatColumnWidth(width), width - geometry.indent));
-		const opaque = isOpaqueBackground();
-		// Assistant prose gets its own quiet surface, so user, assistant and tool
-		// blocks are separated by colour bands instead of rules.
-		const paint = (row: string): string => {
-			if (!opaque) return row;
-			const content = row.startsWith(pad) ? row.slice(pad.length) : row;
-			const filled = truncateToWidth(content, room, "", true);
-			return `${pad}${repairFill("assistantBg", filled)}`;
-		};
 		// Degenerate widths can be narrower than gutter + marker + prose.
 		const bodyFits = geometry.indent + 2 + geometry.contentWidth <= width;
 		const marker = this.streaming
@@ -291,7 +281,7 @@ export class AssistantTurn implements Component {
 				// The body column was measured to fit `width` (see responseGeometry),
 				// so only the caller-supplied label can need truncation.
 				const first = `${pad}${marker} ${cached.firstBody}`;
-				cached.rows[cached.firstBodyIndex] = paint(bodyFits ? first : truncateToWidth(first, width));
+				cached.rows[cached.firstBodyIndex] = bodyFits ? first : truncateToWidth(first, width);
 			}
 			cached.marker = marker;
 			cached.streaming = this.streaming;
@@ -300,14 +290,14 @@ export class AssistantTurn implements Component {
 		const rows = this.md.render(geometry.contentWidth);
 		const output = [...BLOCK_GAP];
 		const label = this.label && this.label !== "assistant" ? theme.secondary(this.label) : "";
-		if (label) output.push(paint(truncateToWidth(`${pad}${label}`, width)));
+		if (label) output.push(truncateToWidth(`${pad}${label}`, width));
 		const firstBodyIndex = output.length;
 		rows.forEach((line, index) => {
 			// `chatColumnWidth` and the two-cell gutter guarantee the assembled
 			// body is at most `width` cells wide; skipping a second ANSI-aware
 			// truncation per row roughly halves large-answer render time.
 			const body = `${pad}${index === 0 ? marker : " "} ${line}`;
-			output.push(paint(bodyFits ? body : truncateToWidth(body, width)));
+			output.push(bodyFits ? body : truncateToWidth(body, width));
 		});
 		if (this.cachedRows.size >= 4) this.cachedRows.clear();
 		this.cachedRows.set(width, { rows: output, marker, streaming: this.streaming, firstBody: rows[0], firstBodyIndex });

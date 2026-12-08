@@ -36,7 +36,9 @@ export class UserTurn implements Component {
 			const prefix = index === 0 ? theme.accentBold("❯ ") : "  ";
 			return `${roomy ? "  " : ""}${prefix}${ink(line)}`;
 		});
-		const bodyRows = roomy ? ["", ...rows, ""] : rows;
+		// Keep the prompt block tight: padding rows would paint empty bands of
+		// a second colour, which is visual noise rather than separation.
+		const bodyRows = rows;
 		const paintedRows = bodyRows.map((line) => {
 			const padded = truncateToWidth(line, column, "", opaque);
 			const painted = opaque ? repairFill("promptBg", padded) : padded;

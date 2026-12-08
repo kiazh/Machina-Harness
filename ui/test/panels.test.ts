@@ -45,7 +45,7 @@ for (const trueColor of [true, false]) {
 		assert.match(assistant, /^ {2}·\s+I’ll inspect/, "assistant prose uses a quiet text glyph");
 		assert.doesNotMatch(assistant, /[┌┐└┘│]/, "assistant prose has no frame");
 		assert.equal(plain[topRow]!.indexOf("✔"), assistant.indexOf("·"), "tool marker aligns with the assistant marker column");
-		assert.equal(plain[topRow - 1]?.trim(), "", "space outside the panel");
+		assert.equal(plain[topRow - 1]?.slice(0, 60).trim(), "", "space outside the panel in the chat column");
 		const evidenceTop = plain.findIndex(row => /^ {2}╭─ Approval evidence/.test(row));
 		assert.ok(evidenceTop >= 0, "approval evidence has a bounded card");
 		const edge = luminance(color(screen[evidenceTop]!));
@@ -53,6 +53,6 @@ for (const trueColor of [true, false]) {
 		const backdrop = luminance([8, 9, 11]);
 		assert.ok((edge + 0.05) / (fill + 0.05) >= 2.5, "approval card edge remains visible against its fill");
 		assert.ok((fill + 0.05) / (backdrop + 0.05) >= 1.1, "approval fill differs visibly from the transcript background");
-		assert.match(plain[evidenceTop]!, /^ {2}╭.*╮\s*$/);
+		assert.match(plain[evidenceTop]!, /^ {2}╭.*╮/);
 	});
 }

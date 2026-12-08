@@ -15,7 +15,7 @@ import {
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { theme } from "../design/theme.ts";
+import { isOpaqueBackground, theme } from "../design/theme.ts";
 import { chatIsRight, clampSplitRatio, computeLayout } from "../workspace/layout.ts";
 import { LAYOUT_BUDGETS, type LayoutInput, type LayoutResult, type Rect } from "../workspace/state.ts";
 
@@ -163,8 +163,10 @@ export class WorkspaceDivider implements Component {
 		// The HStack clips the column to its real height after the footer and
 		// gap rows are taken; rendering the full viewport height paints the rule
 		// to the last row without duplicating the shell's row math.
-		const rule = theme.border("│");
-		return Array.from({ length: rows }, () => rule);
+		// Opaque canvases get a quiet colour gutter; transparent terminals keep
+		// the one-cell edge because there is no fill to separate the panes.
+		const gutter = isOpaqueBackground() ? theme.toolBg(" ") : theme.border("│");
+		return Array.from({ length: rows }, () => gutter);
 	}
 
 	invalidate(): void {}

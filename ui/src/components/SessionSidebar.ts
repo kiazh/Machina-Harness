@@ -1,0 +1,105 @@
+// Right-hand context rail for chat-only mode. Deliberately plain: one canvas
+// background, section labels, and status dots. No borders, no fills, no
+// per-row rules; the transcript owns the colour, this rail owns the facts.
+
+import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { sanitizeLabelText } from "../design/text.ts";
+import type { StatusRow } from "./StatusPage.ts";
+import { theme } from "../theme.ts";
+
+export interface SidebarFamilyRow {
+	title: string;
+	running: boolean;
+	main?: boolean;
+}
+
+export interface SessionSidebarSnapshot {
+	title: string;
+	model: string;
+	mode: string;
+	branch: string;
+	contextTokens: number;
+	contextPercent: number | null;
+	family: SidebarFamilyRow[];
+	mcp: StatusRow[];
+	queued: number;
+	approvals: number;
+}
+
+function compactTokens(value: number): string {
+	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+	if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+	return String(value);
+}
+
+function connected(state: string | undefined): "ok" | "warn" | "off" {
+	const value = (state ?? "").toLowerCase();
+	if (/(connected|ready|running|ok|active|live)/.test(value)) return "ok";
+	if (/(error|failed|denied|disconnected|offline)/.test(value)) return "warn";
+	return "off";
+}
+
+export class SessionSidebar implements Component {
+	private readonly snapshot: () => SessionSidebarSnapshot;
+
+	constructor(snapshot: () => SessionSidebarSnapshot) {
+		this.snapshot = snapshot;
+	}
+
+	render(width: number): string[] {
+		const total = Math.max(0, width);
+		if (total < 8) return [];
+		const inner = Math.max(1, total - 1);
+		const row = (text: string): string => truncateToWidth(` ${text}`, total, "…");
+		const section = (label: string): string => row(theme.dim(label));
+		const snap = this.snapshot();
+		const title = sanitizeLabelText(snap.title || "New session");
+		const out: string[] = [row(theme.bold(theme.text(title)))];
+		out.push("");
+
+		const tokens = compactTokens(snap.contextTokens);
+		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;
+		out.push(section("Context"));
+		out.push(row(`${theme.text(`${tokens} tokens`)} ${theme.muted(`· ${percent} used`)}`));
+		out.push("");
+
+		const family = snap.family.filter((member) => !member.main);
+		const running = family.filter((member) => member.running).length;
+		out.push(section("Subagents"));
+		out.push(row(theme.muted(`${running} running · ${family.length} total`)));
+		for (const member of family.slice(0, 6)) {
+			const dot = member.running ? theme.success("●") : theme.dim("○");
+			const name = sanitizeLabelText(member.title || "worker");
+			const status = member.running ? theme.muted("running") : theme.dim("idle");
+			const room = Math.max(4, inner - 4 - visibleWidth(status));
+			out.push(row(`${dot} ${theme.text(truncateToWidth(name, room, "…"))} ${status}`));
+		}
+		if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
+		if (family.length === 0) out.push(row(theme.dim("none")));
+		out.push("");
+
+		out.push(section("MCP"));
+		if (snap.mcp.length === 0) {
+			out.push(row(theme.dim("open Activity to load")));
+		} else {
+			for (const server of snap.mcp.slice(0, 6)) {
+				const state = connected(server.state);
+				const dot = state === "ok" ? theme.success("●") : state === "warn" ? theme.warning("●") : theme.dim("○");
+				const label = sanitizeLabelText(server.label || server.id || "mcp");
+				const detail = sanitizeLabelText(server.state || "unknown");
+				const room = Math.max(4, inner - 4 - visibleWidth(detail));
+				out.push(row(`${dot} ${theme.text(truncateToWidth(label, room, "…"))} ${theme.dim(detail)}`));
+			}
+			if (snap.mcp.length > 6) out.push(row(theme.dim(`+${snap.mcp.length - 6} more`)));
+		}
+		out.push("");
+
+		const queue = snap.queued > 0 ? ` · ${snap.queued} queued` : "";
+		const approval = snap.approvals > 0 ? ` · ${snap.approvals} approvals` : "";
+		out.push(row(theme.muted(`${sanitizeLabelText(snap.model || "model")} · ${snap.mode}${queue}${approval}`)));
+		if (snap.branch) out.push(row(theme.dim(sanitizeLabelText(snap.branch))));
+		return out;
+	}
+
+	invalidate(): void {}
+}
