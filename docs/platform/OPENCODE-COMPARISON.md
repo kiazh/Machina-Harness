@@ -68,8 +68,9 @@ guided action that provisions PostgreSQL and launches the app.
 5. **Approvals and session lifecycle share services.** REST and gateway
    approvals delegate to `ApprovalService` for ownership, verdict/grant
    validation, the session-grant transaction, and durable resolution. Session
-   delete, edits, and context reads delegate to `SessionService` for the
-   mutation claim, field order, chunk serialization, and token/budget totals.
+   delete and edits delegate to `SessionService` for the mutation claim and
+   field order; context reads delegate to `services.session_context_view` for
+   chunk serialization and token/budget totals.
    HTTP/RPC envelopes, auth, replay events, and wake/notify behavior are
    unchanged.
 6. **Native provisioning has a live acceptance run.** A disposable macOS
