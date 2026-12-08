@@ -1,0 +1,198 @@
+# Token budget
+
+This page records Machina's deterministic, offline token measurements and the
+regression gate that keeps them from drifting silently. It measures the
+surfaces Machina pays for on every turn plus the fixed compaction path. It is
+not a head-to-head benchmark against another harness.
+
+Owners: platform/core. The checked-in budget is
+[`tools/token_budget.json`](../../tools/token_budget.json); the benchmark is
+[`tools/bench_token_budget.py`](../../tools/bench_token_budget.py); the gate is
+[`tests/test_token_bench.py`](../../tests/test_token_bench.py).
+
+## How to run
+
+From the repository root:
+
+```sh
+python tools/bench_token_budget.py                     # JSON + Markdown
+python tools/bench_token_budget.py --format json       # machine-readable
+python tools/bench_token_budget.py --check             # CI gate
+python tools/bench_token_budget.py --write-budget      # deliberate update
+```
+
+The script adds the checkout root to `sys.path`; `PYTHONPATH=.` is optional.
+It requires no database, provider, API key, keyring access, or network call.
+
+`--check` exits nonzero when a measurement exceeds its ceiling, when the metric
+set and the budget file disagree, or when the tokenizer basis differs from the
+checked-in basis. Baseline drift under a ceiling is reported but not failed;
+the pytest gate pins the exact baseline so every change is deliberate.
+
+## Counting basis
+
+Every measurement uses `machina.core.assembler.get_token_count`, the same
+counter the harness uses for budgeting, truncation, compaction, and accounting.
+Its canonical basis is `tiktoken.get_encoding("cl100k_base")`. When tiktoken is
+unavailable or rejects literal special-token text, the counter falls back to its
+documented deterministic heuristic. `--check` rejects a fallback run because a
+budget written on one basis must not be compared with the other.
+
+`cl100k_base` is a stable proxy, not every provider's native tokenizer. Treat
+the numbers as comparable to each other over time, and as an approximate wire
+cost for providers that tokenize differently.
+
+## Baseline
+
+Measured when this gate was introduced, with tiktoken `cl100k_base` and the
+default-install configuration snapshot described below.
+
+| Metric | Tokens | Ceiling | What it is |
+|---|---:|---:|---|
+| `core_system_prompt` | 1,150 | 1,185 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
+| `capability_compact` | 692 | 713 | `compact_capability_context` at default flags |
+| `capability_index_full` | 876 | 903 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 3,727 | 3,839 | `catalog("all")` as compact wire JSON |
+| `tool_schema_default` | 1,613 | 1,662 | default agent's active tool schema surface (9 tools) |
+| `tool_schema_full` | 8,537 | 8,794 | every registered tool, compacted for the wire (65 tools) |
+| `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
+| `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
+| `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
+
+Derived details (not separate ceilings):
+
+- Resident prefix, `core_system_prompt + capability_compact`: **1,842** tokens.
+- 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
+  checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
+- Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
+- Default agent surface: 9 tool schemas; full registry surface: 65.
+- Capability catalog: 17,464 characters; full capability index: 3,721.
+
+Ceilings are `baseline + max(4, ceil(3%))`, computed by `--write-budget`.
+The pytest gate additionally requires every ceiling to stay within 5% (or 16
+tokens, whichever is larger) of its baseline, so a ceiling cannot quietly
+become a broad allowance.
+
+## What is measured
+
+1. **Core system prompt.** The default ReAct base prompt constant. This is the
+   stable instruction block, before any persona resolution, project
+   instructions, skills, or dynamic tail.
+2. **Compact capability context.** The real
+   `machina.core.self_knowledge.compact_capability_context` text with every
+   registered tool offered. Configuration-derived flags are pinned to the
+   default-install snapshot (memory/growth/RSI/persona lenses/RAG/compaction
+   on, no persona, no workspace, no MCP connectors) so a developer's local
+   config cannot change the baseline. The default install has no connectors.
+3. **Full capability index and catalog.** `capability_index(offered=all)` and
+   `catalog("all")` serialized with the same compact JSON separators the
+   `harness_catalog` tool uses.
+4. **Tool schema surface.** The provider-facing JSON produced by
+   `_tools_payload` after `compact_tool_definitions`. `tool_schema_default`
+   mirrors the default non-delegated `harness` agent with dynamic tool loading:
+   the core surface plus `tool_load`, with `peer_message` hidden. The full
+   metric measures every registered tool.
+5. **50-turn transcript compaction.** A fixed 50-turn synthetic transcript with
+   user, assistant, tool-call/result pair, and memory chunks, deterministic
+   UUIDs and timestamps. It runs through the production
+   `ContextCompressor(config=CompressionConfig(llm_summarize=False))` path with a
+   validated structured checkpoint. `before` is the stored chunk-token total;
+   `after` is `CompressionResult.compressed_tokens`, which includes the
+   checkpoint chunk and the preserved recent turns. This is the deterministic
+   truncation path used when no LLM provider is available, not the LLM
+   summarization path.
+6. **Memory digest sample.** A fixed eight-fact candidate set with a fixed
+   query through `build_memory_digest` (6 facts, 1,200 chars, dates on). It
+   measures rendering cost only; retrieval behavior is untouched.
+
+All inputs are constants in the benchmark script. There are no timestamps in
+the output, no random IDs, and no reading of live sessions or transcripts.
+
+## What is not measured
+
+- **Per-request envelope.** Role wrappers, provider chat templates, special
+  tokens, `request_context_tokens`'s `16 + 8 * len(messages)` allowance, the
+  output-token reservation, and native provider content blocks are outside the
+  metric.
+- **Task-dependent prompt pieces.** Automatic skill context, skill pages,
+  project `AGENTS.md` instructions, SoulSpec/persona rendering, retrieved RAG
+  evidence, the goal, recent-activity text, and the current query are not part
+  of the resident numbers. They vary by task and are already bounded by their
+  own budgets.
+- **LLM compaction.** The summarization path needs a provider; the benchmark
+  only exercises the deterministic truncation + checkpoint path. A provider's
+  summary quality and size are not pinned here.
+- **Provider-side costs.** Prompt-cache discounts, cache hit rates, reasoning
+  tokens, retries, and billed usage are not modeled.
+- **Native tokenizers.** `cl100k_base` is used for every provider. Anthropic,
+  Gemini, and other tokenizers will differ by some margin.
+- **Memory/RAG quality.** The memory digest sample measures text size, not
+  recall or ranking. No memory or RAG retrieval code is changed or exercised.
+- **A live install.** No database, provider, session, keyring, network, or
+  user configuration is read. The configuration snapshot is pinned in the
+  script.
+- **OpenCode or any other harness.** See the optional hook below. There is no
+  measured head-to-head result.
+
+The benchmark points `MACHINA_HOME` and `MACHINA_ENV_FILE` at an empty temporary
+directory and clears `MACHINA_SECRET_BACKEND`/Vault/AWS selectors while it
+imports Machina, so a developer's config file, `.env`, or external secret
+backend cannot influence the numbers or be contacted.
+
+One implementation note: the canonical counter loads the `cl100k_base` BPE
+table through tiktoken on first use. If that table is not already cached on the
+machine, tiktoken itself may fetch it once. That is the repository's existing
+counter behavior; the benchmark performs no other external I/O and the budget
+gate refuses to run on the fallback basis.
+
+## Updating the budget deliberately
+
+1. Run the benchmark and inspect the JSON and Markdown diff:
+
+   ```sh
+   python tools/bench_token_budget.py
+   ```
+
+2. Confirm every change is intended. A raised metric is a regression unless
+   the same change buys a documented capability; write down why in the commit.
+3. Regenerate the baselines and ceilings:
+
+   ```sh
+   python tools/bench_token_budget.py --write-budget
+   ```
+
+   The writer refuses to run without the canonical tiktoken basis.
+4. Update the Baseline table and derived details in this file to match.
+5. Run the gates:
+
+   ```sh
+   python -m pytest tests/test_token_bench.py tests/test_capability_catalog.py
+   ```
+
+6. Commit `tools/token_budget.json`, this document, and the prompt/catalog/tool
+   change together. A budget-only commit is valid only when the sole intent is
+   to re-baseline after a reviewed change.
+
+Do not hand-edit a ceiling downward to make a failing build pass, and do not
+add a metric to the report without adding it to the budget and this table.
+
+## Optional OpenCode comparison hook
+
+The benchmark can attach an external harness figure without making that
+harness, network access, or any extra dependency part of the test suite:
+
+```sh
+python tools/bench_token_budget.py --external-json path/to/result.json
+python tools/bench_token_budget.py --external-command './my-opencode-bench --json'
+```
+
+The JSON object must contain an integer `total_tokens`, `tokens`,
+`prompt_tokens`, or `input_tokens`; optional `harness`/`label` names the source.
+The report labels the figure `comparable: false` with an explicit note, and
+`--check` ignores it. The command is split with `shlex` and run without a shell;
+it executes only when the flag is passed and is never invoked by pytest.
+
+This hook records a number; it does not make the runs comparable. A real
+head-to-head still needs the same fixed task suite, the same success criteria,
+and both harnesses' reported usage for each task. Until that exists, Machina's
+token efficiency is bounded internally, not proven against OpenCode.

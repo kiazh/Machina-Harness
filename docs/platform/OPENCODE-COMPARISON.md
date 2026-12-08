@@ -29,7 +29,7 @@ run out of process behind the approval broker.
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are now canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | `local` profile with automatically managed PostgreSQL; still needs Docker or PostgreSQL on the host | OpenCode |
-| Token efficiency | Mature | No prompt/compaction/memory regression; plugin tools add two catalog names; no head-to-head benchmark | Unproven |
+| Token efficiency | Mature | Deterministic resident-prompt, capability, tool-schema, compaction, and memory-digest budgets with a CI gate; no head-to-head benchmark | Unproven |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | Installer auto-provisions Docker/Homebrew PostgreSQL and verifies setup; container fallback remains | OpenCode |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
@@ -82,9 +82,12 @@ run out of process behind the approval broker.
 4. **Zero-ops on hosts without Docker.** The local profile still depends on a
    container runtime or a preinstalled PostgreSQL. Native provisioning (or a
    signed embedded runtime) is the remaining installer gap.
-5. **Token benchmark.** Run a fixed task suite against both harnesses and
-   publish per-task tokens and success. Until then, token efficiency is
-   unproven, not claimed.
+5. **Head-to-head token benchmark.** A deterministic internal budget now pins
+   the resident prompt, capability index/catalog, default tool schemas, a fixed
+   50-turn compaction, and a memory digest, with a CI gate
+   (`docs/platform/TOKEN_BUDGET.md`). Running a fixed task suite against both
+   harnesses and publishing per-task tokens and success is still missing; token
+   efficiency remains unproven head-to-head.
 
 ## Non-negotiable invariants
 

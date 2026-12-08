@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "tokenizer": "tiktoken:cl100k_base",
+  "headroom_ratio": 0.03,
+  "metrics": {
+    "core_system_prompt": {
+      "baseline": 1150,
+      "ceiling": 1185
+    },
+    "capability_compact": {
+      "baseline": 692,
+      "ceiling": 713
+    },
+    "capability_index_full": {
+      "baseline": 876,
+      "ceiling": 903
+    },
+    "capability_catalog_all": {
+      "baseline": 3727,
+      "ceiling": 3839
+    },
+    "tool_schema_default": {
+      "baseline": 1613,
+      "ceiling": 1662
+    },
+    "tool_schema_full": {
+      "baseline": 8537,
+      "ceiling": 8794
+    },
+    "transcript_50_before": {
+      "baseline": 2310,
+      "ceiling": 2380
+    },
+    "transcript_50_after": {
+      "baseline": 1316,
+      "ceiling": 1356
+    },
+    "memory_digest_sample": {
+      "baseline": 148,
+      "ceiling": 153
+    }
+  }
+}
