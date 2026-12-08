@@ -20,7 +20,6 @@ import { NavBar, type NavSnapshot, type NavView } from "./components/NavBar.ts";
 import { DEFAULT_MENU_VISIBLE_ROWS, Menu } from "./components/Menu.ts";
 import { OAuthProgress } from "./components/OAuthProgress.ts";
 import { AppShell } from "./components/AppShell.ts";
-import { AgentTabBar } from "./components/AgentTabBar.ts";
 import { SessionSidebar } from "./components/SessionSidebar.ts";
 import { ActivityBar, ActivityStore } from "./activity.ts";
 import { StatusPage } from "./components/StatusPage.ts";
@@ -347,11 +346,6 @@ export class App implements FeatureHost {
 			},
 		);
 		this.shell.setNavBar(this.navBar);
-		this.shell.setAgentBar(new AgentTabBar(
-			() => this.familyRows(),
-			() => this.current?.id,
-			(sessionId) => { void this.sessions.openFamily(sessionId); },
-		));
 		this.shell.setActivityBar(new ActivityBar(() => this.activitySummary(), () => { void this.inspectActivity(); }, () => this.commandActions()));
 		this.statusPage = new StatusPage(this.tui, () => this.status.snapshot(), (row) => {
 			const id = row.id ?? "";

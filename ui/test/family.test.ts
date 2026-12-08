@@ -14,9 +14,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stripTerminalSequences, TuiAltScreen, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, TuiAltScreen, type Terminal } from "@earendil-works/pi-tui";
 import { App } from "../src/app.ts";
-import { AgentTabBar } from "../src/components/AgentTabBar.ts";
 import { parseCommand } from "../src/commands.ts";
 import { runCommand } from "../src/features/index.ts";
 import { familyRootOf, isFamilySession, listFamilySessions } from "../src/family.ts";
@@ -93,37 +92,6 @@ test("a user-created fork starts a separate family", () => {
 	const fork: SessionInfo = { ...CHILD, isFork: true };
 	assert.equal(familyRootOf(fork), fork.id);
 	assert.equal(isFamilySession(fork, MAIN.id), false);
-});
-
-test("the agent tab bar snapshots the family once per render", () => {
-	let calls = 0;
-	const rows = [
-		{ session: MAIN, main: true, running: false },
-		{ session: CHILD, main: false, running: true },
-	];
-	const bar = new AgentTabBar(
-		() => {
-			calls += 1;
-			return rows;
-		},
-		() => MAIN.id,
-		() => {},
-	);
-	bar.render(80);
-	assert.equal(calls, 1);
-});
-
-test("agent tab clicks open the selected child", () => {
-	const opened: string[] = [];
-	const bar = new AgentTabBar(
-		() => [{ session: MAIN, main: true, running: false }, { session: CHILD, main: false, running: true }],
-		() => MAIN.id,
-		(id) => opened.push(id),
-	);
-	assert.equal(bar.visible, true);
-	bar.render(80);
-	bar.handleMouse({ type: "click", button: "left", x: 10, y: 0 } as TuiMouseEvent);
-	assert.deepEqual(opened, [CHILD.id]);
 });
 
 function terminal(columns = 96, rows = 30) {
@@ -492,7 +460,8 @@ test("a completed child is pruned from the family strip", async (t) => {
 	t.after(() => app.exit());
 	await settle();
 	tui.renderNow(true);
-	assert.match(screenOf(tui), /researcher/, "the child starts as a tab");
+	assert.equal(app.familySessions().length, 2, "the child starts in the family");
+	assert.match(screenOf(tui), /1 subagent/, "the footer carries the count");
 
 	client.emit(CHILD.id, "c-done", {
 		type: "message.complete",
@@ -505,7 +474,7 @@ test("a completed child is pruned from the family strip", async (t) => {
 	await settle();
 	tui.renderNow(true);
 	assert.equal(app.familySessions().length, 1, "only the main session remains");
-	assert.doesNotMatch(screenOf(tui), /researcher/, "the finished child tab is gone");
+	assert.doesNotMatch(screenOf(tui), /subagent/, "the finished child count is gone");
 });
 
 // ─── lazy discovery + /agents sessions menu ────────────────────────────────
@@ -560,7 +529,7 @@ test("a live child appears as a running tab and streams into its inspection view
 	await settle();
 	tui.renderNow(true);
 	assert.equal(app.session()?.id, MAIN.id, "the main agent keeps focus");
-	assert.match(screenOf(tui), /researcher/, "the child tab is visible while running");
+	assert.match(screenOf(tui), /1 subagent/, "the footer shows the running child");
 	assert.equal(app.familySessions().find((row) => row.session.id === CHILD.id)?.running, true);
 	const familyReads = client.requests.filter((request) => request.method === "session.family").length;
 	client.emit(MAIN.id, "parent-turn", {
