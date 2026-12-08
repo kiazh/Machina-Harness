@@ -447,6 +447,22 @@ def setup(
     non_interactive: bool = typer.Option(
         False, "--non-interactive", help="Create a blank .env without prompting"
     ),
+    wizard: bool = typer.Option(
+        False,
+        "--wizard",
+        help="Ask only for database mode, provider authentication, and starter connectors",
+    ),
+    db_backend: str | None = typer.Option(
+        None,
+        "--db-backend",
+        help="Database ownership: auto|docker|native|existing",
+    ),
+    provider: str | None = typer.Option(
+        None, "--provider", help="Default LLM provider (skips the provider prompt)"
+    ),
+    model: str | None = typer.Option(
+        None, "--model", help="Default model id (skips the model prompt)"
+    ),
     interop_mode: str = typer.Option(
         "auto",
         "--interop",
@@ -467,10 +483,36 @@ def setup(
     Enter; ``--force`` starts over. Setup then runs the same managed-database
     provisioning as ``machina init`` and fails if the schema is not ready.
     On supported Macs, Setup also installs and verifies the native companion.
-    It detects
-    external agent harnesses (OpenCode, Codex, Hermes) and offers to register
-    Machina's MCP server with them (``--interop auto|all|none``).
+
+    ``--wizard`` asks only for decisions Machina cannot infer: database mode
+    (``auto|docker|native|existing``), provider/model plus API key or existing
+    subscription login, and optional starter connectors. The non-interactive
+    path stays prompt-free: ``auto`` database, existing environment keys, and
+    no connector changes.
+
+    It detects external agent harnesses (OpenCode, Codex, Hermes) and offers
+    to register Machina's MCP server with them (``--interop auto|all|none``).
     """
+    # Direct/programmatic calls can omit Typer options; normalize the
+    # OptionInfo sentinel to the documented defaults instead of treating it as
+    # a truthy wizard flag or a backend string.
+    if not isinstance(force, bool):
+        force = False
+    if not isinstance(non_interactive, bool):
+        non_interactive = False
+    if not isinstance(wizard, bool):
+        wizard = False
+    if not isinstance(skip_init, bool):
+        skip_init = False
+    if not isinstance(db_backend, str):
+        db_backend = None
+    if not isinstance(provider, str):
+        provider = None
+    if not isinstance(model, str):
+        model = None
+    if not isinstance(interop_mode, str):
+        interop_mode = "auto"
+
     import secrets as _secrets
 
     from machina.security.env_file import (
@@ -507,6 +549,31 @@ def setup(
         console.print(f"[bold]Creating new .env:[/bold] {escape(str(target))}")
         existing = {}
 
+    from machina.db.backend import DB_BACKEND_ENV, normalize_db_backend
+
+    selected_backend: str | None = None
+    if db_backend is not None:
+        try:
+            selected_backend = normalize_db_backend(db_backend)
+        except ValueError as error:
+            output.error(str(error))
+            raise typer.Exit(1) from None
+    if provider is not None:
+        from machina.cli.setup_wizard import normalize_provider
+
+        try:
+            provider = normalize_provider(provider)
+        except ValueError as error:
+            output.error(str(error))
+            raise typer.Exit(1) from None
+
+    effective_backend = selected_backend
+    if effective_backend is None:
+        try:
+            effective_backend = normalize_db_backend(existing.get(DB_BACKEND_ENV))
+        except ValueError:
+            effective_backend = "auto"
+
     prompts: list[tuple[str, str, str, bool]] = [
         (
             "DATABASE_URL",
@@ -522,15 +589,48 @@ def setup(
     ]
 
     updates: dict[str, str] = {}
-    if not non_interactive:
+    wizard_plan = None
+    wizard_messages: list[str] = []
+    if wizard:
+        from machina.cli.setup_wizard import (
+            collect_wizard_plan,
+            generated_secret_updates,
+            summary_lines,
+        )
+
+        try:
+            wizard_plan = collect_wizard_plan(
+                existing,
+                non_interactive=non_interactive,
+                db_backend=selected_backend,
+                provider=provider,
+                model=model,
+            )
+        except (typer.Abort, KeyboardInterrupt):
+            console.print("\n[dim]Setup cancelled.[/dim]")
+            raise typer.Exit(1) from None
+        except ValueError as error:
+            output.error(str(error))
+            raise typer.Exit(1) from None
+        updates = wizard_plan.environment_updates(existing)
+        if not non_interactive:
+            for key, value in generated_secret_updates(existing).items():
+                updates.setdefault(key, value)
+        wizard_messages = summary_lines(wizard_plan)
+    elif not non_interactive:
         # Default provider + model (non-secret .env values, applied to every
         # turn until /provider or /model overrides them for the session).
         # provider_names() covers built-ins plus any user-added named
         # providers (machina providers add ...), so setup accepts them too.
         known_providers = tuple(provider_names())
         try:
-            current_provider = existing.get("MACHINA_PROVIDER", "").strip() or "openrouter"
+            current_provider = (
+                provider or existing.get("MACHINA_PROVIDER", "").strip() or "openrouter"
+            )
             while True:
+                if provider is not None:
+                    provider_answer = provider
+                    break
                 provider_answer = (
                     typer.prompt(
                         "MACHINA_PROVIDER (default LLM provider)",
@@ -551,13 +651,16 @@ def setup(
                 console.print(
                     "[dim]Tip: set MACHINA_MODEL to a model id served by that provider.[/dim]"
                 )
-            current_model = existing.get("MACHINA_MODEL", "").strip() or "openrouter/free"
-            model_answer = typer.prompt(
-                "MACHINA_MODEL (default model id)",
-                default=current_model,
-                hide_input=False,
-                show_default=True,
-            ).strip()
+            current_model = model or existing.get("MACHINA_MODEL", "").strip() or "openrouter/free"
+            if model is not None:
+                model_answer = model
+            else:
+                model_answer = typer.prompt(
+                    "MACHINA_MODEL (default model id)",
+                    default=current_model,
+                    hide_input=False,
+                    show_default=True,
+                ).strip()
             if model_answer and model_answer != existing.get("MACHINA_MODEL", "").strip():
                 updates["MACHINA_MODEL"] = model_answer
         except (typer.Abort, KeyboardInterrupt):
@@ -595,6 +698,18 @@ def setup(
                 console.print(f"  Generated random {key}.")
             if answer != current:
                 updates[key] = answer
+        if selected_backend is not None:
+            updates[DB_BACKEND_ENV] = selected_backend
+    elif effective_backend in ("native", "existing"):
+        # The installer supplied a database Machina does not own. Never seed
+        # the managed default over it; the schema step reports a missing URL.
+        updates = {}
+        if selected_backend is not None or not existing.get(DB_BACKEND_ENV, "").strip():
+            updates[DB_BACKEND_ENV] = effective_backend
+        if not existing.get("DATABASE_URL", "").strip():
+            output.muted(
+                "No DATABASE_URL is set; native/existing mode needs one before `machina init`."
+            )
     else:
         # Blank file: seed connection defaults, leave provider keys for the /keys menu.
         updates = {
@@ -604,6 +719,15 @@ def setup(
         }
         if "DATABASE_URL" in existing:
             updates = {}
+        if selected_backend is not None:
+            updates[DB_BACKEND_ENV] = selected_backend
+        elif not existing:
+            updates[DB_BACKEND_ENV] = "auto"
+    if not wizard and non_interactive:
+        if provider is not None:
+            updates["MACHINA_PROVIDER"] = provider
+        if model is not None:
+            updates["MACHINA_MODEL"] = model
 
     if overwriting:
         # F10: --force must REPLACE the file, not merge. Build a fresh seed
@@ -653,7 +777,12 @@ def setup(
     else:
         console.print("\n[dim]No changes written.[/dim]")
 
-    if updates or overwriting:
+    if wizard_plan is not None and wizard_plan.connectors:
+        from machina.cli.setup_wizard import persist_connector_choices
+
+        wizard_messages.extend(persist_connector_choices(wizard_plan.connectors, env_target=target))
+
+    if updates or overwriting or wizard_plan is not None:
         try:
             reload_environment_file(target)
         except (OSError, ValueError) as error:
@@ -668,7 +797,8 @@ def setup(
         console.print(f"  {key}: {mark}")
 
     # Best-effort interop step: register Machina's MCP server where chosen.
-    interop_lines = _setup_interop(mode, non_interactive=non_interactive)
+    # The wizard never turns an unrelated harness question into another prompt.
+    interop_lines = _setup_interop(mode, non_interactive=non_interactive or wizard)
 
     if not skip_init:
         console.print()
@@ -688,6 +818,8 @@ def setup(
         output.muted("Skipped schema creation (--skip-init). Run `machina init` when ready.")
 
     console.print()
+    for line in wizard_messages:
+        output.muted(line)
     if skip_init:
         output.muted("Next: run `machina init`, then start the UI with `machina`.")
     else:
