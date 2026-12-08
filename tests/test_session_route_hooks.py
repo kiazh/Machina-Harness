@@ -114,13 +114,13 @@ async def test_http_session_create_survives_hook_failure(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_http_session_delete_emits_session_end_once(monkeypatch) -> None:
-    import machina.api.routes.sessions as sessions_route
+    import machina.core.session_service as session_service_module
     import machina.core.turns as turns
 
     session_id = uuid.uuid4()
     delete = AsyncMock(return_value=True)
     monkeypatch.setattr(
-        sessions_route,
+        session_service_module,
         "session_manager",
         SimpleNamespace(delete=delete),
     )
@@ -138,12 +138,12 @@ async def test_http_session_delete_emits_session_end_once(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_http_session_delete_survives_hook_failure(monkeypatch) -> None:
-    import machina.api.routes.sessions as sessions_route
+    import machina.core.session_service as session_service_module
     import machina.core.turns as turns
 
     session_id = uuid.uuid4()
     monkeypatch.setattr(
-        sessions_route,
+        session_service_module,
         "session_manager",
         SimpleNamespace(delete=AsyncMock(return_value=True)),
     )

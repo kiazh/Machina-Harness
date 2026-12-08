@@ -15,6 +15,7 @@ from machina.api.routes.streaming import _stream_session
 from machina.core.context import context_manager
 from machina.core.session import session_manager
 from machina.core.session_service import (
+    SessionBusyError,
     SessionCreateError,
     SessionCreateSpec,
     session_service,
@@ -70,27 +71,13 @@ async def update_session(session_id: uuid.UUID, req: UpdateSessionRequest) -> di
 @router.delete("/api/v1/sessions/{session_id}", dependencies=[Depends(require_api_key)])
 async def delete_session(session_id: uuid.UUID) -> dict[str, bool]:
     """Delete a session by ID (mutation claim; live turns reject first)."""
-    from machina.core.turns import begin_mutation, end_mutation, turn_active
-
-    if await turn_active(session_id):
-        raise HTTPException(409, "a turn is already running for this session")
-    token = await begin_mutation(session_id)
-    if not token:
-        raise HTTPException(409, "a turn is already running for this session")
     try:
-        if await turn_active(session_id):
-            raise HTTPException(409, "a turn is already running for this session")
-        if not await session_manager.delete(session_id):
-            raise HTTPException(404, "session not found")
-        from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
-
-        emit_plugin_hook(
-            HOOK_SESSION_END,
-            {"sessionId": str(session_id), "deleted": True},
-        )
-        return {"deleted": True}
-    finally:
-        await end_mutation(session_id, token)
+        deleted = await session_service.delete(session_id)
+    except SessionBusyError:
+        raise HTTPException(409, "a turn is already running for this session") from None
+    if not deleted:
+        raise HTTPException(404, "session not found")
+    return {"deleted": True}
 
 
 @router.post("/api/v1/sessions", dependencies=[Depends(require_api_key)])

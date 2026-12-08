@@ -9,6 +9,7 @@ from machina.core.context import context_manager
 from machina.core.provider import PROVIDERS
 from machina.core.session import session_manager
 from machina.core.session_recall import SessionRecall
+from machina.core.session_service import SessionBusyError, session_service
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
 from machina.gateway.serializers import chunk_preview, json_safe_payload, session_to_dict
 
@@ -34,29 +35,15 @@ async def session_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 async def session_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Delete a session (mutation claim; live turns reject first)."""
-    from machina.core.turns import begin_mutation, end_mutation, turn_active
-
     gw.require_db()
     session = await gw.get_session(params)
-    if await turn_active(session.id):
-        raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
-    token = await begin_mutation(session.id)
-    if not token:
-        raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
     try:
-        if await turn_active(session.id):
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
-        deleted = await session_manager.delete(session.id)
-        if deleted:
-            from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
-
-            emit_plugin_hook(
-                HOOK_SESSION_END,
-                {"sessionId": str(session.id), "deleted": True},
-            )
-        return {"deleted": deleted}
-    finally:
-        await end_mutation(session.id, token)
+        deleted = await session_service.delete(session.id)
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before deleting this session"
+        ) from None
+    return {"deleted": deleted}
 
 
 async def session_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
