@@ -17,15 +17,15 @@ total-cost benchmark.
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
 live, one event schema is live, every canonical operation resolves to a real
 method, plugins run out of process with Python/TypeScript SDKs, token budgets
-are gated, REST approvals share the gateway service, native PostgreSQL has a
-live macOS acceptance run, and Setup is one guided action that provisions
-PostgreSQL and launches the app.
+are gated, REST approvals and session mutations/reads share gateway core
+services, native PostgreSQL has a live macOS acceptance run, and Setup is one
+guided action that provisions PostgreSQL and launches the app.
 
 ## Scorecard
 
 | Dimension | OpenCode | Machina now | Winner |
 |---|---|---|---|
-| One service / API | One background service, generated HTTP API/client/SDK | Canonical operations resolve to live methods; generated HTTP/SSE client; REST approvals share the gateway service, but session/context routes still overlap | OpenCode (breadth) |
+| One service / API | One background service, generated HTTP API/client/SDK | Canonical operations resolve to live methods; generated HTTP/SSE client; REST approvals, session delete/edit, and context reads share gateway core services; session read/history and approval resume remain REST-local | OpenCode (breadth) |
 | Plugin platform | Typed in-process TS plugins, hooks, transforms, TUI/UI plugins | Out-of-process JSON-RPC host, manifest capabilities, env scrub, approval-gated tool calls, Node/TS SDK, observational session hooks | OpenCode overall (Machina safer) |
 | Permissions | Ordered rules, saved approvals, managed policies | Ordered rules live in broker; deny/ask win; explicit risk-capability rules; digest + claim + TTL authority | Machina |
 | Durable execution | Session lifecycle | Fenced claims, turn ownership, crash recovery, exact execution claims | Machina |
@@ -65,10 +65,13 @@ PostgreSQL and launches the app.
    one definition, `artifact.get|list` expose session-scoped metadata, and
    `workspace.get` exposes truth-only workspace facts. Every core operation is
    now callable.
-5. **Approvals share one service.** REST and gateway approvals now delegate to
-   `ApprovalService` for ownership, verdict/grant validation, the session-grant
-   transaction, and durable resolution. HTTP/RPC envelopes, auth, replay events,
-   and wake/notify behavior are unchanged.
+5. **Approvals and session lifecycle share services.** REST and gateway
+   approvals delegate to `ApprovalService` for ownership, verdict/grant
+   validation, the session-grant transaction, and durable resolution. Session
+   delete, edits, and context reads delegate to `SessionService` for the
+   mutation claim, field order, chunk serialization, and token/budget totals.
+   HTTP/RPC envelopes, auth, replay events, and wake/notify behavior are
+   unchanged.
 6. **Native provisioning has a live acceptance run.** A disposable macOS
    PostgreSQL 16.15 cluster with pgvector 0.8.7 exercised reuse, extension
    install, and teardown. The run exposed and fixed effective-database
@@ -90,9 +93,12 @@ PostgreSQL and launches the app.
 
 ## Remaining gaps, in priority order
 
-1. **One HTTP service surface.** The generated client exists and REST
-   approvals are unified; session delete/history, approvals resume, and context
-   REST handlers still carry local logic.
+1. **One HTTP service surface.** The generated client exists; REST approvals,
+   session delete/edit, and context reads are unified. REST session read/history
+   still differs from gateway `session.resume` (history source, bound, and
+   redaction), and REST approval resume has no gateway continuation endpoint.
+   Both are recorded in `FOUNDATION_STATUS.md` rather than forced into a shared
+   shape that would change a response body.
 2. **Plugin ecosystem breadth.** Python/TypeScript SDKs and observational
    hooks exist; tool schema promotion, transforms, and third-party ecosystem
    breadth are still behind OpenCode.
