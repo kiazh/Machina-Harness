@@ -2,7 +2,7 @@
 
 **A self-hosted agent harness for work that has to survive the turn.**
 
-Machina keeps sessions, context, memory, approvals, usage, and retained artifacts in PostgreSQL, then gives each model call a bounded projection of that state. A turn is an owned transaction, not a message in a chat log.
+Machina keeps sessions, context, memory, approvals, usage, and retained artifacts in PostgreSQL, then gives each model call a bounded projection of that state. A turn is an owned operation over durable state, not a message in a chat log.
 
 ## Why this exists
 
@@ -58,7 +58,7 @@ bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/mac
 machina
 ```
 
-With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install runs Setup automatically and launches `machina` when a terminal is available; otherwise it prints the one command to run. The wizard asks for database mode, provider/model/auth, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer runs the same Setup, verifies with doctor, and launches the TUI on a desktop install. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
+With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install runs Setup automatically and launches `machina` when a terminal is available; otherwise it prints the one command to run. The wizard asks for database mode, provider, model, authentication, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer runs the same Setup, verifies with doctor, and launches the TUI on a desktop install. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md). The terminal UI is the main interface; [Maki](https://github.com/kiazh/Machina-Harness/tree/maki) is the agent surface on the same engine.
 
@@ -88,7 +88,7 @@ Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [T
 | Plugins | In-process plugins or shell hooks | Out-of-process plugins with manifest capabilities and scrubbed env |
 | Plugin ecosystem | Broad and mature | Smaller; isolation is the priority |
 | Context | Provider thread or summary compaction | Deterministic archive + bounded projection + optional summary |
-| Recovery | Best effort | Fenced claims, resumable approvals, crash reconciliation |
+| Recovery | Resume the transcript; execution state is best effort | Fenced claims, resumable approvals, crash reconciliation |
 
 Machina is not the simplest harness to install, and its plugin ecosystem is smaller. It is the one that keeps the exact reviewed action, the durable turn, and the recoverable evidence tied together.
 
@@ -111,7 +111,7 @@ Machina is not the simplest harness to install, and its plugin ecosystem is smal
 The model still makes mistakes, providers still receive what you send them, and local execution still uses your privileges. Those limits are listed [below](#safety-and-limits).
 
 <p align="center">
-  <img src="docs/assets/readme/section-loop.svg" width="100%" alt="A turn is a transaction. Claim, project, act, settle, release.">
+  <img src="docs/assets/readme/section-loop.svg" width="100%" alt="A turn is an owned operation. Claim, project, act, settle, release.">
 </p>
 
 ## How the agent works

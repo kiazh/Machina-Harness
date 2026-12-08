@@ -19,7 +19,7 @@ database and a broad plugin marketplace.
 
 ## The three outliers
 
-### 1. A turn is an owned transaction
+### 1. A turn is an owned operation
 
 Sessions, context chunks, memory, approvals, usage, goals, and retained
 artifacts are PostgreSQL rows. A turn holds a fenced claim in
@@ -27,7 +27,7 @@ artifacts are PostgreSQL rows. A turn holds a fenced claim in
 from the request path. A crash leaves committed state and an expiring claim
 that another turn can safely take over, not a lost chat.
 
-Evidence: `machina/core/turn_lifecycle.py`, `machina/core/sessions.py`,
+Evidence: `machina/core/turn_lifecycle.py`, `machina/core/turns.py`,
 `machina/core/context.py`, `machina/db/schema.sql`.
 
 ### 2. Approval is an execution claim, not a tool-name rule
@@ -85,8 +85,9 @@ Evidence: `machina/core/request_gate.py`, `machina/core/projection.py`,
 
 ## Claims to avoid
 
-- **"Better than OpenCode overall."** Not proven. The current head-to-head
-  measures first-request input size, not task success or total cost.
+- **"Better than OpenCode overall."** Not proven. The current
+  [head-to-head](HEAD_TO_HEAD.md) measures first-request input size
+  (4,226 vs 6,361 tokens on one fixed task), not task success or total cost.
 - **"Cheaper" or "faster" without the benchmark scope.** The measured result is
   one fixed task with a mock provider and a shared tokenizer proxy.
 - **"Sandboxed plugins."** Plugins run out of process with a manifest

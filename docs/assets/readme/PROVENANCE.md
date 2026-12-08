@@ -59,7 +59,7 @@ Pure SVG, 1200×140. No remote fonts, images, `foreignObject`, or scripts.
 | Asset | Heading |
 | --- | --- |
 | `section-why.svg` | Where the work lives. |
-| `section-loop.svg` | A turn is a transaction. |
+| `section-loop.svg` | A turn is an owned operation. |
 | `section-workbench.svg` | The terminal workbench. |
 | `section-notch.svg` | The agent surface. |
 | `section-proof.svg` | Real captures. Real limits. |
