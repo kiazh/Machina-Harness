@@ -391,7 +391,7 @@ OpenSpec is a reviewed plan layer over the harness, not an external runner.
 - `plan.publish` creates GitHub issues or a draft PR only after an explicit confirmation. It uses fixed `gh` argv in the plan workspace, never a shell, and stores the returned links. A PR requires a clean feature branch.
 - Archive requires every task done, applies deltas to `openspec/specs/`, and moves the change under `openspec/changes/archive/`. `machina plan archive-completed` backfills completed changes; the repository currently has 15 baseline specs.
 - The TUI exposes `/plan list|show|approve|start|done|cancel|retry|archive|publish|clear|sync`; the CLI exposes `machina plan list` and `machina plan archive-completed`.
-- Settings → Connections lists configured MCP servers and a curated remote catalog (Composio, Vercel, Hugging Face, Postman, Netlify, Cloudflare, Dropbox, Intercom, PayPal, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon, Atlassian, Airtable, Canva, Railway). Added OAuth presets go straight into the browser flow; GitHub stays in `/mcp` because it needs a personal access token. Connected and needs-attention counts are separate, and a failed launch never shows as connected.
+- Settings → Connections lists configured MCP servers and the curated starters in `machina/connectors/catalog.py` (Composio, Airtable, Arcade, GitHub, Firecrawl, Vercel). Added OAuth presets go straight into the browser flow; GitHub stays in `/mcp` because it needs a personal access token. Connected and needs-attention counts are separate, and a failed launch never shows as connected.
 - Direct fixes can stay in the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
 The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py); issue/PR publication is [`machina/plan/publish.py`](../machina/plan/publish.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication is operator-confirmed, never automatic.
@@ -473,7 +473,7 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - The pinned static fetch path validates resolved public addresses, pins the connection, revalidates redirects, and bounds size and deadlines.
 - Browser and connector targets are validated before send and rechecked at execution.
 - Tool results are redacted before persistence; audit and diagnostic surfaces are sanitized.
-- Plugins run in-process with host privileges. Local-first is not local-only: providers receive sent prompts and tool results.
+- Plugins run out of process with a manifest capability envelope and a scrubbed environment; they still run as your OS user. Local-first is not local-only: providers receive sent prompts and tool results.
 - Review findings are advisory. They do not grant authority and do not apply edits.
 
 ### Performance notes

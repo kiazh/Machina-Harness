@@ -1,6 +1,16 @@
 # Machina
 
-**A self-hosted agent harness where PostgreSQL owns the work and the model sees a bounded projection of it.**
+**A self-hosted agent harness for work that has to survive the turn.**
+
+Machina keeps sessions, context, memory, approvals, usage, and retained artifacts in PostgreSQL, then gives each model call a bounded projection of that state. A turn is an owned transaction, not a message in a chat log.
+
+## Why this exists
+
+- **Durable by construction.** A crash, restart, or unloaded session leaves committed state, an expiring turn claim, and a resumable transcript — not a lost chat.
+- **Reviewed execution.** Policy rules decide intent; a digest-bound approval and one-time execution claim still authorize the exact action. A changed file revision needs fresh review.
+- **One guided install.** Setup chooses Docker/native/existing PostgreSQL, asks for provider authentication and optional MCPs, verifies the schema, and launches the workbench.
+
+Machina asks more of your machine than a single-binary harness: it needs PostgreSQL and a supported install path. That is the trade for durable state and exact approvals.
 
 ## Get started
 
@@ -90,6 +100,18 @@ Machina tracks each turn as an owned operation over durable state. Each prompt c
 - **Delegation with a ledger.** Child sessions have their own turns and claims; the parent keeps `agent_messages`, team events, and subtree usage. See [`orchestrator.py`](machina/core/orchestrator.py).
 - **Memory and RSI.** Reviewable claims, retrieval with provenance, correction/forgetting, and bounded strategy/skill adaptation. See [memory and RSI](#memory-rsi-and-growth).
 - **Shared conversation runtime.** Terminal, CLI chat, HTTP streaming, and ACP use the shared turn lifecycle. The MCP server exposes tools to external clients. See [one system](#one-system-many-surfaces).
+
+| Constraint | Typical coding harness | Machina |
+| --- | --- | --- |
+| Conversation state | JSON/session file or provider thread | PostgreSQL claim-backed sessions and context |
+| Approvals | Tool-name allow rules | Ordered policy + digest-bound approval + execution claim |
+| Local setup | One binary or one runtime, little to configure | Guided Setup provisions PostgreSQL; heavier, but durable |
+| Plugin model | In-process TypeScript plugins with host authority | Out-of-process plugins with manifest capabilities and scrubbed env |
+| Plugin ecosystem | Broad and mature | Smaller; isolation is the priority |
+| Context strategy | Provider thread or summary compaction | Deterministic archive + bounded projection + optional summary |
+| Failure recovery | Best effort | Fenced claims, resumable approvals, crash reconciliation |
+
+Machina is not the simplest harness to install, and its plugin ecosystem is smaller. It is the one that keeps the exact reviewed action, the durable turn, and the recoverable evidence tied together.
 
 The model still makes mistakes, providers still receive what you send them, and local execution still uses your privileges. Those limits are listed [below](#safety-and-limits).
 
@@ -239,6 +261,8 @@ flowchart TB
   AGENT --> PROVIDER["Model providers"]
   AGENT --> DB[("PostgreSQL and pgvector")]
   AGENT --> TOOLS["Authorized tools"]
+  TOOLS -->|plugin_call| PLUGINS["Out-of-process plugin host"]
+  PLUGINS -->|declared tools| TOOLS
   MCP["External MCP client"] --> EXPORT["Machina MCP server"]
   EXPORT -->|headless chat| CORE
   EXPORT -->|delegation tools| WORKERS["Worker orchestrator"]
@@ -303,7 +327,7 @@ OpenSpec is integrated as a reviewed plan layer, not an autonomous runner:
 - Archiving requires every task to be done, applies the delta specs to `openspec/specs/`, and moves the change into `openspec/changes/archive/`. Archived changes remain available in that directory.
 - Issue publication is a confirmed Work action: it creates one GitHub issue per open task from fixed `gh` arguments and stores the links. Draft PR creation is also confirmed and refuses the default branch or a dirty tree.
 - The terminal surface has `/plan` and `machina plan list|archive-completed`. **Clear all** removes plan rows from Work only; OpenSpec files stay on disk.
-- Settings → Connections is a curated MCP menu: GitHub, Notion, Linear, Sentry, Stripe, Supabase, Context7, Neon, plus every configured server. It shows connection state, starts the server's own OAuth/credential flow, disconnects, and removes.
+- Settings → Connections is a curated MCP menu: Composio, Airtable, Arcade, GitHub, Firecrawl, Vercel, plus every configured server. It shows connection state, starts the server's own OAuth/credential flow, disconnects, and removes.
 - Small fixes can still use the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
 It is **not** an autonomous OpenSpec runner. It does not create branches or publish issues without an explicit confirmation, and `plan_write` cannot write outside the change folder. The human/agent workflow lives in [`machina/core/openspec_workflow.md`](machina/core/openspec_workflow.md), [the shared workflow](docs/agents/domain.md), and [the issue tracker guide](docs/agents/issue-tracker.md).
@@ -333,7 +357,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 
 | Area | Status | Evidence | Honest limit |
 | --- | --- | --- | --- |
-| Durable database state | Implemented | [`machina/db/schema.sql`](machina/db/schema.sql), [`schema audit tests`](tests/test_db_schema_audit_fixes.py) | Durability depends on PostgreSQL; DB-less mode is single-process only |
+| Durable database state | Implemented | [`machina/db/schema.sql`](machina/db/schema.sql), [`schema audit tests`](tests/test_db_schema_audit_fixes.py) | Requires PostgreSQL; the local profile manages a loopback instance |
 | Bounded context projection | Implemented | [`request_gate.py`](machina/core/request_gate.py), [`projection.py`](machina/core/projection.py), [`test_request_projection_threading.py`](tests/test_request_projection_threading.py) | The gate can refuse a request that cannot fit protected material |
 | Memory, retrieval, forgetting | Implemented, evidence-dependent | [`memory/`](machina/memory), [`test_post_turn_memory.py`](tests/test_post_turn_memory.py), [`test_memory_forgetting.py`](tests/test_memory_forgetting.py) | Extraction can be wrong; approval is opt-in |
 | RSI / growth | Implemented, bounded | [`memory/rsi.py`](machina/memory/rsi.py), [`growth_schema.sql`](machina/db/growth_schema.sql), [`test_experience_brief.py`](tests/test_experience_brief.py) | Strategy/skill weighting only; no model or permission rewrite |
@@ -342,7 +366,9 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 | Workbench editor and Problems | Implemented | [`ui/src/features/workspace.ts`](ui/src/features/workspace.ts), [`editor-problems.test.ts`](ui/test/editor-problems.test.ts) | TUI workspace; not a general IDE extension host |
 | Change review and diff | Implemented | [`workspace/reviews.py`](machina/workspace/reviews.py), [`snapshots.py`](machina/workspace/snapshots.py), [`test_review_model.py`](tests/test_review_model.py) | Per-prompt snapshots; review does not auto-apply |
 | OpenSpec plan graph | Implemented | [`plan/`](machina/plan), [`tools/plan.py`](machina/tools/plan.py), [`tools/openspec.py`](machina/tools/openspec.py), [`test_plan.py`](tests/test_plan.py) | Reviewed writes, Work tasks, worker links, archive; issue publication is separate |
-| Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md), [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | No hosted service or SLA; TLS edge is yours |
+| Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | No hosted service or SLA; TLS edge is yours |
+| Plugins and hooks | Implemented | [`machina/platform/plugin_runtime.py`](machina/platform/plugin_runtime.py), [`tests/test_plugin_runtime.py`](tests/test_plugin_runtime.py) | Out of process, but not an OS sandbox; ecosystem is small |
+| Guided Setup | Implemented | [`install.sh`](install.sh), [`machina/db/native_provision.py`](machina/db/native_provision.py), [`machina/cli/setup_wizard.py`](machina/cli/setup_wizard.py) | Native Linux package paths still need fresh-host acceptance |
 | CodeRabbit | Research only | [`RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) | Not installed, not hosted, not a shipped integration |
 
 ## Measured results
@@ -360,7 +386,7 @@ Machina is an authorization and state-management system, not a host sandbox by d
 | Provider data | Providers receive the prompts and tool results sent to them. |
 | Approval | Digest-bound, one-shot, revalidated before execution; a changed file revision needs fresh review. |
 | Local authority | HTTP `/rpc` refuses host credentials and interop execution; keep PostgreSQL and Docker sockets off untrusted networks. |
-| Plugins and connectors | Plugins run in-process with host privileges; connector actions follow the permission policy and reviewed scopes. |
+| Plugins and connectors | Plugins run out of process with a manifest capability envelope and a scrubbed environment; they still run as your OS user, so install only code you trust. Connector actions follow the permission policy and reviewed scopes. |
 | Failure semantics | Cancellation cannot reverse an external side effect; a crash cannot prove whether an effect completed. |
 | Review | A finding is a review result, not an applied patch or a guarantee that the code is correct. |
 
