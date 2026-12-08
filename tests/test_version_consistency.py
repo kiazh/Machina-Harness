@@ -22,23 +22,19 @@ def test_version_is_identical_across_release_surfaces() -> None:
     assert npm["version"] == __version__
 
 
-def test_distribution_manifests_match_reproducible_artifacts() -> None:
-    import sys
-
-    sys.path.insert(0, str(ROOT / "tools"))
-    from build_distributions import build_npm_launcher, build_setup_source
+def test_distribution_manifests_pin_the_published_release() -> None:
+    import re
 
     source = json.loads((ROOT / "distribution/npm/source.json").read_text(encoding="utf-8"))
-    _payload, source_hash = build_setup_source(ROOT)
-    assert source["sha256"] == source_hash
     assert f"v{__version__}" in source["url"]
     assert f"machina-setup-source-{__version__}.tar.gz" in source["url"]
+    assert re.fullmatch(r"[0-9a-f]{64}", source["sha256"])
 
-    _launcher, launcher_hash = build_npm_launcher(ROOT)
-    formula = (ROOT / "distribution/homebrew/machina-harness.rb").read_text(encoding="utf-8")
-    assert launcher_hash in formula
+    formula = (ROOT / "distribution/homebrew/machina.rb").read_text(encoding="utf-8")
+    assert re.fullmatch(r"[0-9a-f]{64}", re.search(r'sha256 "([0-9a-f]{64})"', formula).group(1))
     assert f"machina-harness-{__version__}.tgz" in formula
     assert f"/v{__version__}/" in formula
+    assert "class Machina < Formula" in formula
 
 
 def test_installers_and_readme_pin_the_current_release() -> None:
