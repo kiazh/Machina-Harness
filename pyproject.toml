@@ -57,7 +57,7 @@ browser = ["playwright>=1.50"]
 workflow-trial = ["langgraph>=1.2.14", "langgraph-checkpoint-postgres>=3.1.2", "psycopg[binary]>=3.1"]
 dev = [
     "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.3",
     "hypothesis>=6.0.0",
