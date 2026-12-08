@@ -136,11 +136,17 @@ def _configured_policy() -> PolicySet:
 
 
 def _policy_actions(req: ActionRequest) -> list[str]:
-    """Action identities a rule may name: operation, aliases, concrete tool."""
+    """Action identities a rule may name: operation, aliases, tool, risk class.
+
+    Capabilities are included so a rule can explicitly deny an irreversible
+    send (`opencli-send`, `private-browser-send`) before the confirmation
+    path. They are still intent only: the digest and claim authorize execution.
+    """
     values = [req.operation]
     values.extend(_RULE_ACTION_ALIASES.get(req.operation, ()))
     if req.tool:
         values.append(req.tool)
+    values.extend(req.capabilities or ())
     return list(dict.fromkeys(value for value in values if value))
 
 
