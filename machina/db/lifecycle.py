@@ -10,6 +10,8 @@ started, created, or stopped.
 
 Set ``MACHINA_DB_MANAGE=0`` to opt out. ``auto`` (default) only manages a
 loopback ``machina`` database backed by the ``machina-db`` container.
+``MACHINA_DB_BACKEND=native|existing`` disables management entirely; an
+explicit ``MACHINA_DB_BACKEND=docker`` selects the managed container.
 """
 
 from __future__ import annotations
@@ -78,9 +80,19 @@ def _database_url() -> str:
 
 
 def _managed_container() -> str | None:
-    mode = os.environ.get("MACHINA_DB_MANAGE", "auto").strip().lower()
-    if mode in ("0", "false", "no", "off"):
+    from machina.db.backend import configured_db_backend
+
+    backend = configured_db_backend()
+    if backend in ("native", "existing"):
+        # The human chose a database Machina does not own. Never start,
+        # create, align, or stop Docker for it.
         return None
+    if backend != "docker":
+        # ``auto`` keeps the legacy opt-out; an explicit ``docker`` choice is
+        # the current, deliberate preference and wins over an old flag.
+        mode = os.environ.get("MACHINA_DB_MANAGE", "auto").strip().lower()
+        if mode in ("0", "false", "no", "off"):
+            return None
     if not shutil.which("docker"):
         return None
     try:
