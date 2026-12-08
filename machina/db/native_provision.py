@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from machina.db.provision import database_name
+
 # The installer-owned placeholder (kept in sync with tools/install-helpers.sh).
 INSTALLER_DEFAULT_DB_URL = "postgresql://postgres:postgres@localhost:5432/machina"
 DEFAULT_DATABASE = "machina"
@@ -230,12 +232,12 @@ def classify_target(dsn: str) -> str:
     try:
         parts = urlsplit(value)
         port = parts.port or DEFAULT_PORT
+        database = database_name(value)
     except ValueError:
         return "custom"
     if parts.scheme not in {"postgres", "postgresql"}:
         return "custom"
     host = (parts.hostname or "").lower()
-    database = (parts.path or "").lstrip("/") or DEFAULT_DATABASE
     if host not in LOOPBACK_HOSTS or port != DEFAULT_PORT or database != DEFAULT_DATABASE:
         return "custom"
     user = parts.username or ""
@@ -1027,8 +1029,8 @@ async def _prepare(dsn: str) -> None:
             await admin.close()
         if not available:
             raise _PgvectorUnavailable
-        await ensure_database(dsn)
-        connection = await asyncpg.connect(dsn, timeout=10)
+        target_url = await ensure_database(dsn)
+        connection = await asyncpg.connect(target_url, timeout=10)
         try:
             rows = await connection.fetch(
                 "SELECT extname FROM pg_extension WHERE extname = ANY($1::text[])",
@@ -1182,7 +1184,7 @@ def _display_dsn(dsn: str) -> str:
     parts = urlsplit(dsn)
     host = parts.hostname or "localhost"
     port = parts.port or DEFAULT_PORT
-    database = (parts.path or "").lstrip("/") or DEFAULT_DATABASE
+    database = database_name(dsn)
     return f"{host}:{port}/{database}"
 
 
