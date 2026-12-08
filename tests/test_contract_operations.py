@@ -7,7 +7,6 @@ import pytest
 from machina.platform.contract import (
     CORE_OPERATION_METHODS,
     CORE_OPERATIONS,
-    PLANNED_OPERATIONS,
     resolve_operation,
 )
 from tools.contracts.export_contracts import registered_methods
@@ -25,11 +24,9 @@ def test_every_core_operation_resolves_to_a_live_gateway_method() -> None:
     assert not missing, f"core operations point at absent methods: {missing}"
 
 
-def test_planned_operations_are_not_advertised_as_core() -> None:
-    assert not (CORE_OPERATIONS & PLANNED_OPERATIONS)
+def test_core_operations_are_all_live() -> None:
     assert "permission.evaluate" in CORE_OPERATIONS
     assert "artifact.list" in CORE_OPERATIONS
-    assert not PLANNED_OPERATIONS
 
 
 def test_resolve_operation_maps_canonical_names_and_passes_unknowns() -> None:

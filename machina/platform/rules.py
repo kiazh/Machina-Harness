@@ -133,12 +133,3 @@ class PolicySet:
         """True only when the last matching rule for *action* is an allow."""
         decision = self.resolve([action], resources)
         return decision is not None and decision.effect is Effect.ALLOW
-
-    def evaluate(self, action: str, resources: Iterable[str]) -> PolicyDecision:
-        """Evaluate one action, defaulting to ask when no rule matches."""
-        values = [str(resource) for resource in resources] or [""]
-        decision = self.resolve([action], values)
-        if decision is not None:
-            return decision
-        fallback = PolicyRule(action, values[0], Effect.ASK, "default")
-        return PolicyDecision(Effect.ASK, fallback, "no rule matched; default ask")

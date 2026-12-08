@@ -76,9 +76,6 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "workspace.get": "workspace.get"
 } as const;
 
-export const PLATFORM_PLANNED_OPERATIONS = [] as const;
-export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];
-
 export const PLATFORM_EVENT_TYPES = [
   "agent.child",
   "approval.resolved",

@@ -6,12 +6,10 @@ from machina.platform.contract import (
     CORE_OPERATIONS,
     EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
-    PLANNED_OPERATIONS,
     RESOURCE_KINDS,
     ContractError,
     ErrorBody,
     is_core_operation,
-    is_planned_operation,
     resolve_operation,
 )
 from machina.platform.plugin_host import PluginDiscoveryError, discover_plugins, plugins_dir
@@ -50,7 +48,6 @@ __all__ = [
     "EVENT_CONTRACT_VERSION",
     "EVENT_TYPES",
     "LOCAL",
-    "PLANNED_OPERATIONS",
     "PLUGIN_API_VERSION",
     "PROFILES",
     "RESOURCE_KINDS",
@@ -78,7 +75,6 @@ __all__ = [
     "capability_matrix",
     "discover_plugins",
     "is_core_operation",
-    "is_planned_operation",
     "plugin_host",
     "plugins_dir",
     "profile",
