@@ -450,7 +450,8 @@ def test_installer_native_fallback_finishes_after_init_retry(tmp_path) -> None:
     assert "machina doctor           Check" not in result.stdout
     assert "machina chat" not in result.stdout
     assert "Machina is ready. Start it with:" in result.stdout
-    assert "  machina" in result.stdout
+    one_command = result.stdout.split("Start it with:", 1)[1]
+    assert "machina" in one_command
 
 
 def test_installer_provisions_the_private_browser_and_optional_opencli() -> None:
