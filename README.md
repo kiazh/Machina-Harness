@@ -31,13 +31,8 @@ irm https://raw.githubusercontent.com/kiazh/Machina-Harness/v2.5.1/install.ps1 |
 **Homebrew**
 
 ```bash
-# Homebrew auto-taps the formula; no separate tap step.
 brew install kiazh/machina/machina
 machina
-
-# After tapping, the short form works too:
-#   brew tap kiazh/machina && brew install machina
-# Bare `brew install machina` without a tap requires a homebrew-core formula.
 ```
 
 **npm**
@@ -45,10 +40,6 @@ machina
 ```bash
 npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/machina-harness-2.5.1.tgz
 machina
-
-# The registry package is `machina-harness` (the name `machina` belongs to
-# an unrelated package). `npm install -g machina-harness` becomes available
-# once npm publishing is restored; the direct tarball above works now.
 ```
 
 **Bun** (requires Node.js 22.19+)
