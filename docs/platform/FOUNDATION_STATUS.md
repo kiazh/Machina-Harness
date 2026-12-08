@@ -36,14 +36,27 @@ path. Do not present an item as shipped until its consumer is live.
 6. **Delete the old path in the same change that completes the new one.** No
    indefinitely dual-wired REST/RPC/SSE/MCP paths.
 
+## Remaining REST/RPC overlap
+
+- REST `GET /sessions/{id}` builds a bounded `get_chunks` history and redacts
+  every entry. Gateway `session.resume` reads the transcript store with a
+  different bound and does not apply per-entry redaction. The shapes differ
+  materially today, so forcing one serializer would change a public body.
+- REST `POST /approvals/{id}/resume` has no gateway continuation method. The
+  gateway resolves an approval and the waiting in-process turn continues;
+  HTTP must validate and start a streaming continuation itself. The shared
+  seam is the durable approval record and digest claim, not a second endpoint.
+
 ## Next integration order
 
 1. Fresh-host acceptance for both installers without Docker. Native PostgreSQL
    now has a live macOS acceptance run; Linux package-manager and service paths
    remain.
-2. One REST surface over the canonical service (approvals list/resolve now
-   share the gateway's service; session delete/history, approvals resume, and
-   context overlap remain).
+2. One REST surface over the canonical service. Approvals list/resolve,
+   session delete, session edits, and context reads now share the gateway's
+   services. Remaining overlap: REST session read/history uses a bounded
+   `get_chunks` view while gateway `session.resume` uses the transcript reader,
+   and REST approval resume has no gateway continuation equivalent to share.
 3. Plugin transforms/tool-schema promotion and ecosystem breadth.
 4. Native-provider compaction checkpoints.
 5. Head-to-head task suite. A first-request token benchmark is published;

@@ -5,12 +5,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from machina import services
-from machina.core.context import context_manager
 from machina.core.provider import PROVIDERS
 from machina.core.session import session_manager
 from machina.core.session_recall import SessionRecall
+from machina.core.session_service import (
+    SessionBusyError,
+    SessionUpdateSpec,
+    session_service,
+)
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
-from machina.gateway.serializers import chunk_preview, json_safe_payload, session_to_dict
+from machina.gateway.serializers import (
+    context_chunk_to_dict,
+    json_safe_payload,
+    session_to_dict,
+)
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -34,55 +42,47 @@ async def session_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 async def session_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Delete a session (mutation claim; live turns reject first)."""
-    from machina.core.turns import begin_mutation, end_mutation, turn_active
-
     gw.require_db()
     session = await gw.get_session(params)
-    if await turn_active(session.id):
-        raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
-    token = await begin_mutation(session.id)
-    if not token:
-        raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
     try:
-        if await turn_active(session.id):
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before deleting this session")
-        deleted = await session_manager.delete(session.id)
-        if deleted:
-            from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
-
-            emit_plugin_hook(
-                HOOK_SESSION_END,
-                {"sessionId": str(session.id), "deleted": True},
-            )
-        return {"deleted": deleted}
-    finally:
-        await end_mutation(session.id, token)
+        deleted = await session_service.delete(session.id)
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before deleting this session"
+        ) from None
+    return {"deleted": deleted}
 
 
 async def session_rename(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Rename a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    from machina.core.turns import mutation_scope
-
-    async with mutation_scope(session.id) as token:
-        if token is None:
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before changing this session")
-        await session_manager.set_title(session.id, _str(params, "title", max_len=80))
-        return {"session": session_to_dict(await session_manager.get(session.id))}
+    try:
+        updated = await session_service.update(
+            session.id,
+            lambda: SessionUpdateSpec(title=_str(params, "title", max_len=80)),
+        )
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before changing this session"
+        ) from None
+    return {"session": session_to_dict(updated)}
 
 
 async def session_set_goal(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Set the goal for a session."""
     gw.require_db()
     session = await gw.get_session(params)
-    from machina.core.turns import mutation_scope
-
-    async with mutation_scope(session.id) as token:
-        if token is None:
-            raise RpcError(TURN_IN_PROGRESS, "stop the running reply before changing this session")
-        await session_manager.set_goal(session.id, _str(params, "goal", max_len=2000))
-        return {"goal": (await session_manager.get(session.id)).goal}
+    try:
+        updated = await session_service.update(
+            session.id,
+            lambda: SessionUpdateSpec(goal=_str(params, "goal", max_len=2000)),
+        )
+    except SessionBusyError:
+        raise RpcError(
+            TURN_IN_PROGRESS, "stop the running reply before changing this session"
+        ) from None
+    return {"goal": updated.goal}
 
 
 async def session_set_model(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -192,30 +192,15 @@ async def session_export(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 async def context_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Get context chunks for a session (previews redacted, AH-002)."""
-    from machina.memory.redaction import redact_secrets as _redact
-
     gw.require_db()
     session = await gw.get_session(params)
     limit = _int(params, "limit", 20, 0, 1000)
-    chunks = (
-        await context_manager.get_chunks(session.id, limit=limit, include_embedding=False)
-        if limit
-        else []
-    )
+    view = await services.session_context_view(session, limit=limit)
     return {
-        "chunks": [
-            {
-                "type": c.chunk_type,
-                "agent": c.agent_id,
-                "tokens": c.token_count,
-                "createdAt": c.created_at.isoformat() if c.created_at else None,
-                "preview": _redact(chunk_preview(c)).text,
-            }
-            for c in chunks
-        ],
-        "totalTokens": await context_manager.get_token_usage(session.id),
-        "budget": await services.session_context_window(session),
-        "goal": session.goal,
+        "chunks": [context_chunk_to_dict(chunk) for chunk in view.chunks],
+        "totalTokens": view.total_tokens,
+        "budget": view.budget,
+        "goal": view.goal,
     }
 
 

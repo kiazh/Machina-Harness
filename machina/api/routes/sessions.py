@@ -15,15 +15,22 @@ from machina.api.routes.streaming import _stream_session
 from machina.core.context import context_manager
 from machina.core.session import session_manager
 from machina.core.session_service import (
+    SessionBusyError,
     SessionCreateError,
     SessionCreateSpec,
+    SessionUpdateError,
+    SessionUpdateSpec,
     session_service,
 )
 from machina.gateway.errors import RpcError
-from machina.gateway.serializers import chunk_preview, history_from_chunks, session_to_dict
+from machina.gateway.serializers import (
+    context_chunk_to_dict,
+    history_from_chunks,
+    session_to_dict,
+)
 from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
-from machina.services import session_context_window
+from machina.services import session_context_view
 
 router = APIRouter()
 
@@ -47,50 +54,33 @@ async def update_session(session_id: uuid.UUID, req: UpdateSessionRequest) -> di
     session = await session_manager.get(session_id)
     if session is None:
         raise HTTPException(404, "session not found")
-    from machina.core.turns import mutation_scope
-
-    async with mutation_scope(session_id) as token:
-        if token is None:
-            raise HTTPException(409, "stop the running reply before changing this session")
-        if req.emotion is not None:
-            from machina.memory.persona import EmotionTopology
-
-            if req.emotion and req.emotion not in EmotionTopology.EMOTION_PROFILES:
-                raise HTTPException(400, "unknown emotion")
-            # AH-AUDIT-018: transactional field merge — concurrent
-            # compaction/watermark writes are preserved, never clobbered.
-            await session_manager.update_state_fields(session_id, {"emotion": req.emotion or None})
-        if req.title is not None:
-            await session_manager.set_title(session_id, req.title)
-        if req.goal is not None:
-            await session_manager.set_goal(session_id, req.goal)
-        return {"session": session_to_dict(await session_manager.get(session_id))}
+    try:
+        updated = await session_service.update(
+            session_id,
+            SessionUpdateSpec(
+                title=req.title,
+                goal=req.goal,
+                emotion=req.emotion,
+                update_emotion=req.emotion is not None,
+            ),
+        )
+    except SessionBusyError:
+        raise HTTPException(409, "stop the running reply before changing this session") from None
+    except SessionUpdateError as error:
+        raise HTTPException(400, error.message) from None
+    return {"session": session_to_dict(updated)}
 
 
 @router.delete("/api/v1/sessions/{session_id}", dependencies=[Depends(require_api_key)])
 async def delete_session(session_id: uuid.UUID) -> dict[str, bool]:
     """Delete a session by ID (mutation claim; live turns reject first)."""
-    from machina.core.turns import begin_mutation, end_mutation, turn_active
-
-    if await turn_active(session_id):
-        raise HTTPException(409, "a turn is already running for this session")
-    token = await begin_mutation(session_id)
-    if not token:
-        raise HTTPException(409, "a turn is already running for this session")
     try:
-        if await turn_active(session_id):
-            raise HTTPException(409, "a turn is already running for this session")
-        if not await session_manager.delete(session_id):
-            raise HTTPException(404, "session not found")
-        from machina.platform.plugin_runtime import HOOK_SESSION_END, emit_plugin_hook
-
-        emit_plugin_hook(
-            HOOK_SESSION_END,
-            {"sessionId": str(session_id), "deleted": True},
-        )
-        return {"deleted": True}
-    finally:
-        await end_mutation(session_id, token)
+        deleted = await session_service.delete(session_id)
+    except SessionBusyError:
+        raise HTTPException(409, "a turn is already running for this session") from None
+    if not deleted:
+        raise HTTPException(404, "session not found")
+    return {"deleted": True}
 
 
 @router.post("/api/v1/sessions", dependencies=[Depends(require_api_key)])
@@ -194,20 +184,10 @@ async def get_context(session_id: str, limit: int = Query(50, ge=1, le=500)) -> 
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")
-    chunks = await context_manager.get_chunks(sid, limit=limit, include_embedding=False)
+    view = await session_context_view(session, limit=limit)
     return {
-        "chunks": [
-            {
-                "id": str(c.id),
-                "type": c.chunk_type,
-                "agent": c.agent_id,
-                "tokens": c.token_count,
-                "createdAt": c.created_at.isoformat() if c.created_at else None,
-                "preview": redact_secrets(chunk_preview(c)).text,
-            }
-            for c in chunks
-        ],
-        "totalTokens": await context_manager.get_token_usage(sid),
-        "budget": await session_context_window(session),
-        "goal": redact_secrets(session.goal or "").text,
+        "chunks": [context_chunk_to_dict(chunk, include_id=True) for chunk in view.chunks],
+        "totalTokens": view.total_tokens,
+        "budget": view.budget,
+        "goal": redact_secrets(view.goal or "").text,
     }

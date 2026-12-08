@@ -534,6 +534,7 @@ async def test_session_end_hook_fires_on_gateway_session_delete(tmp_path, monkey
         output=output,
     )
     host = PluginHost()
+    import machina.core.session_service as session_service_module
     import machina.core.turns as turns
     import machina.gateway.features.sessions as sessions_feature
     import machina.platform.plugin_runtime as plugin_runtime
@@ -545,7 +546,7 @@ async def test_session_end_hook_fires_on_gateway_session_delete(tmp_path, monkey
     monkeypatch.setattr(turns, "begin_mutation", AsyncMock(return_value="token"))
     monkeypatch.setattr(turns, "end_mutation", AsyncMock(return_value=None))
     monkeypatch.setattr(
-        sessions_feature,
+        session_service_module,
         "session_manager",
         SimpleNamespace(delete=AsyncMock(return_value=True)),
     )
