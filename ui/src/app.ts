@@ -1220,8 +1220,7 @@ export class App implements FeatureHost {
 	}
 
 	switchTo(session: SessionInfo, history: HistoryEntry[]): void {
-		this.sessions.switchTo(session, history);
-		this.status.refreshSidebar();
+		this.sessions.switchTo(session, history); this.status.refreshSidebar();
 	}
 
 	updateSession(session: SessionInfo): void {
