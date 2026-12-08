@@ -75,35 +75,80 @@ run_animated() (
 )
 
 installer_next_steps() {
-  local state="$1" docs="$2" step=2
-  if [ "$state" = "ready" ]; then
-    printf '\nMachina installed. Next, in this order:\n'
-  else
-    printf '\nMachina files installed. Next, in this order:\n'
-  fi
-  printf '  1. machina setup            Configure your provider and database before opening the UI, chat, or server.\n'
+  # Only incomplete installs reach this function. Keep each state to one
+  # actionable line; a successful install launches or prints `machina` itself.
+  local state="$1"
   case "$state" in
-    ready)
-      printf '  Database schema initialized automatically.\n'
-      printf '  If setup changes DATABASE_URL, run machina init again.\n'
-      ;;
     skipped)
-      printf '  Database schema was skipped (--skip-init).\n'
-      printf '  2. machina init             Create the schema after setup.\n'
-      step=3
+      printf '\nNext action: run `machina init` to create the schema, then `machina` to start.\n'
+      ;;
+    failed)
+      printf '\nNext action: fix the error above, then re-run this installer (safe to re-run).\n'
       ;;
     *)
-      printf '  Database schema is not ready.\n'
-      printf '  2. machina init             Create the schema after fixing DATABASE_URL/PostgreSQL in setup.\n'
-      step=3
+      printf '\nMachina is ready. Start it with:\n  machina\n'
       ;;
   esac
-  printf '  %s. machina doctor           Check your configuration.\n' "$step"
-  step=$((step + 1))
-  printf '  %s. machina              Open the terminal UI.\n' "$step"
-  printf '     machina chat "Hello"     Run a one-shot chat after setup.\n'
-  printf '     machina serve            Start the HTTP API after setup.\n'
-  printf '\nDocs: %s\n' "$docs"
+}
+
+# installer_autoconfigure — apply non-interactive setup defaults after the
+# schema is ready. `--skip-init` keeps this idempotent and leaves the real
+# schema health check to `machina init`; `--interop none` leaves harness
+# registration to installer_interop_setup below. Existing .env values are
+# preserved by setup's non-interactive branch (covered by tests).
+installer_autoconfigure() {
+  local output
+  if output="$("$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
+    return 0
+  fi
+  printf '%s\n' "$output" >&2
+  return 1
+}
+
+# installer_should_launch <assume_yes> <skip_init> <stdin_tty> <stdout_tty> <dev_tty>
+# Launch only for a normal interactive install with a usable terminal. The
+# caller already guarantees the schema/setup are ready.
+installer_should_launch() {
+  [ "${1:-0}" = "0" ] || return 1
+  [ "${2:-0}" = "0" ] || return 1
+  if [ "${3:-0}" = "1" ] && [ "${4:-0}" = "1" ]; then
+    return 0
+  fi
+  [ "${5:-0}" = "1" ]
+}
+
+# installer_path_note <path_active> <shim_dir> — one PATH fix only when this
+# shell cannot resolve `machina`.
+installer_path_note() {
+  local path_active="$1" shim_dir="$2"
+  [ "$path_active" = "1" ] && return 0
+  if [ -f "$shim_dir/machina" ]; then
+    printf '\nAdd `machina` to this shell once:\n  export PATH="%s:$PATH"\n' "$shim_dir"
+  fi
+}
+
+# installer_finish_ready <assume_yes> <skip_init> <stdin_tty> <stdout_tty>
+#                       <dev_tty> <path_active> <shim_dir> <venv_machina>
+# Normal success: exec the TUI when Setup may own the terminal. Otherwise
+# print exactly one start command (plus a PATH note only when needed).
+installer_finish_ready() {
+  local assume_yes="$1" skip_init="$2" stdin_tty="$3" stdout_tty="$4"
+  local dev_tty="$5" path_active="$6" shim_dir="$7" venv_machina="$8"
+  if installer_should_launch "$assume_yes" "$skip_init" "$stdin_tty" "$stdout_tty" "$dev_tty"; then
+    printf '\nMachina is ready. Launching the terminal UI...\n'
+    if [ "$stdin_tty" = "1" ] && [ "$stdout_tty" = "1" ]; then
+      exec "$venv_machina"
+    fi
+    exec "$venv_machina" < /dev/tty > /dev/tty 2>&1
+  fi
+  printf '\nMachina is ready. Start it with:\n'
+  if [ "$path_active" = "1" ]; then
+    printf '  machina\n'
+  elif [ -f "$shim_dir/machina" ]; then
+    printf '  export PATH="%s:$PATH"\n  machina\n' "$shim_dir"
+  else
+    printf '  %s\n' "$venv_machina"
+  fi
 }
 
 # installer_interop_setup <mode> [prompt|no-prompt] — best-effort registration
@@ -287,11 +332,12 @@ docker_db_set_password() {
 # start_docker_db — provision/reuse the local machina-db container.
 # Return codes (consumed by install.sh):
 #   0 = a container is running and safe to init against
-#   1 = docker unavailable/failed; the caller may still fall back to Homebrew
+#   1 = docker unavailable/failed; the caller may still fall back to native
+#       PostgreSQL provisioning via the Python helper
 #   2 = an existing machina-db conflicts with DATABASE_URL; guidance was
-#       printed and the caller must NOT retry init or install Homebrew, which
-#       cannot repair a custom DATABASE_URL (the 60 s retry + rogue brew
-#       install INFRA-I1 flagged).
+#       printed and the caller must NOT retry init or install native
+#       PostgreSQL, which cannot repair a custom DATABASE_URL (the 60 s retry
+#       + rogue brew install INFRA-I1 flagged).
 ensure_docker_daemon() {
   docker info >/dev/null 2>&1 && return 0
   case "${OS_FAMILY:-}" in
@@ -334,7 +380,7 @@ start_docker_db() {
   if [ -n "$container_state" ]; then
     # INFRA-I1: never blindly reuse the named container. A password that
     # differs from DATABASE_URL would make `machina init` retry for 60 s and
-    # then trigger a Homebrew install that cannot fix a custom URL. Reconcile
+    # then trigger a native install that cannot fix a custom URL. Reconcile
     # only when the URL is the installer-owned default; otherwise refuse.
     container_password="$(docker_db_container_password machina-db)"
     if [ -z "$container_password" ]; then
@@ -352,7 +398,7 @@ start_docker_db() {
       env_url="$(env_get DATABASE_URL "$ENV_FILE")" || return 2
       if [ "$env_url" != "$container_url" ]; then
         warn "machina-db is $container_state but its password differs from DATABASE_URL in $ENV_FILE."
-        warn "Refusing to reuse it: init would retry for 60s and Homebrew cannot repair a custom DATABASE_URL."
+        warn "Refusing to reuse it: init would retry for 60s and native provisioning cannot repair a custom DATABASE_URL."
         warn "  Do not delete the container: it may hold your only database copy."
         warn "  Set DATABASE_URL in $ENV_FILE to the container's POSTGRES_PASSWORD:"
         warn "    docker inspect machina-db"
@@ -402,93 +448,34 @@ start_docker_db() {
   return 0
 }
 
-start_brew_db() {
-  # macOS fallback when docker is unavailable: Homebrew PostgreSQL + pgvector.
-  # Best-effort — if any step fails we return 1 and the caller prints manual fixes.
-  # stdin is /dev/null so nothing here can block waiting on a piped install.
-  [ "$OS_FAMILY" = "macos" ] || return 1
-  command -v brew >/dev/null 2>&1 || return 1
-  log "Installing PostgreSQL + pgvector via Homebrew (takes a few minutes)"
-  brew install postgresql@16 pgvector < /dev/null || return 1
-  brew services start postgresql@16 < /dev/null || return 1
-  local pg_bin pg_user i extdir
-  pg_bin="$(brew --prefix postgresql@16 2>/dev/null)/bin"
-  [ -x "$pg_bin/pg_isready" ] || return 1
-  log "Postgres: $("$pg_bin/pg_config" --version 2>/dev/null || echo unknown)"
-  # The bottled pgvector is built against Homebrew's *unversioned* postgres —
-  # whenever that major differs from @16, the extension files land in the
-  # wrong tree and CREATE EXTENSION can never succeed. Detect it up front and
-  # go straight to a source build instead of failing minutes later.
-  extdir="$("$pg_bin/pg_config" --sharedir 2>/dev/null)/extension"
-  if [ ! -f "$extdir/vector.control" ]; then
-    warn "Brew pgvector wasn't built for postgresql@16; building pgvector from source"
-    brew_vector_from_source "$pg_bin" || return 1
+# start_native_db — provision/reuse native PostgreSQL when Docker is not the
+# path. Detection/planning lives in machina.db.native_provision so the
+# installer, tests, and operators share one policy:
+#   * prefer an already-reachable DATABASE_URL and only ensure the database
+#     and required extensions;
+#   * otherwise install/start the official package (Homebrew, apt, dnf, or
+#     pacman), create the machina role/database, and persist DATABASE_URL
+#     atomically at mode 0600;
+#   * refuse to touch a custom or external DATABASE_URL.
+# Returns 0 only after the Python helper verified vector + pg_trgm. The caller
+# still runs `machina init` as the real schema health check.
+start_native_db() {
+  case "${OS_FAMILY:-}" in
+    macos | linux | wsl) ;;
+    *)
+      warn "Native PostgreSQL provisioning is not supported on ${OS_FAMILY:-this host}; install Docker Desktop and re-run Setup."
+      return 1
+      ;;
+  esac
+  local py="${VENV_PY:-${PYTHON_BIN:-python3}}"
+  [ -n "$py" ] || return 1
+  if ! "$py" -m machina.db.native_provision ensure --env-file "${ENV_FILE:-.env}"; then
+    return 1
   fi
-  for i in $(seq 1 30); do
-    if "$pg_bin/pg_isready" -h localhost -p 5432 >/dev/null 2>&1; then break; fi
-    [ "$i" = "30" ] && return 1
-    sleep 2
-  done
-  pg_user="${USER:-$(whoami 2>/dev/null || echo postgres)}"
-  # AH-AUDIT-040a: never reset an existing role's password as an automatic
-  # repair — that would weaken credentials and break unrelated apps. Only a
-  # role created here gets a generated password; pre-existing roles and
-  # custom DATABASE_URL values are preserved untouched.
-  CREATED_POSTGRES=0
-  if ! "$pg_bin/psql" -h localhost -U "$pg_user" -d postgres -tc \
-    "SELECT 1 FROM pg_roles WHERE rolname='machina'" 2>/dev/null | grep -q 1; then
-    "$pg_bin/createuser" -h localhost -U "$pg_user" -s machina < /dev/null || return 1
-    CREATED_POSTGRES=1
-  fi
-  if [ "$CREATED_POSTGRES" = "1" ]; then
-    BREW_DB_PASS="$(rand_hex | cut -c1-32)"
-    "$pg_bin/psql" -h localhost -U "$pg_user" -d postgres \
-      -c "ALTER USER machina PASSWORD '${BREW_DB_PASS}';" >/dev/null 2>&1 || return 1
-    # Unlike the pre-fix code, a custom DATABASE_URL is preserved even when
-    # the role is new: generated credentials replace only an unset URL or
-    # the documented installer-owned placeholder.
-    maybe_write_db_url \
-      "postgresql://machina:${BREW_DB_PASS}@localhost:5432/machina" \
-      "$ENV_FILE" || return 1
-  else
-    warn "Reusing existing machina role; existing credentials preserved (set DATABASE_URL if init fails)"
-  fi
-  if ! "$pg_bin/psql" -h localhost -U "$pg_user" -d postgres -tc \
-    "SELECT 1 FROM pg_database WHERE datname='machina'" 2>/dev/null | grep -q 1; then
-    "$pg_bin/createdb" -h localhost -U "$pg_user" -O machina machina < /dev/null || return 1
-  fi
-  if ! "$pg_bin/psql" -h localhost -U machina -d machina \
-    -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>&1; then
-    warn "Brew pgvector doesn't fit postgresql@16; building pgvector from source"
-    brew_vector_from_source "$pg_bin" || return 1
-    "$pg_bin/psql" -h localhost -U machina -d machina \
-      -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>&1 || return 1
-  fi
-  return 0
-}
-
-brew_vector_from_source() {
-  # Compile pgvector against postgresql@16's pg_config when the bottle was
-  # built for another PG major. Needs Xcode CLT (present if brew works) + git.
-  local pg_bin="$1" build_dir
-  command -v git >/dev/null 2>&1 || return 1
-  command -v make >/dev/null 2>&1 || return 1
-  build_dir="$(mktemp -d 2>/dev/null || echo /tmp/pgvector-build-$$)"
-  # INFRA-M2 (infra audit): pin the release tag AND verify the commit SHA —
-  # this path clones and builds code on the user's machine, so an unpinned
-  # default-branch build was the installer's only unpinned code-execution
-  # path. Bump both values together when upgrading.
-  local pgvector_tag="v0.8.7"
-  local pgvector_sha="f37c13f68b57d2c3472b2214fbcff699d6d34876"
-  (
-    cd "$build_dir" \
-      && git clone --branch "$pgvector_tag" --depth 1 https://github.com/pgvector/pgvector.git < /dev/null \
-      && [ "$(git -C pgvector rev-parse HEAD)" = "$pgvector_sha" ] \
-      && cd pgvector \
-      && make PG_CONFIG="$pg_bin/pg_config" < /dev/null \
-      && make PG_CONFIG="$pg_bin/pg_config" install < /dev/null
-  ) || { rm -rf "$build_dir"; return 1; }
-  rm -rf "$build_dir"
+  # Native PostgreSQL is not a Docker-managed database. Keep the lifecycle
+  # helper from trying to create/start machina-db for the init/doctor calls
+  # that follow; an external/custom URL is never touched either way.
+  export MACHINA_DB_MANAGE=0
   return 0
 }
 
