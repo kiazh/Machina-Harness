@@ -1,0 +1,237 @@
+{
+  "schema": "machina.head_to_head.first_request.v1",
+  "status": "ok",
+  "generated_at": "2026-12-08T06:10:36.746849+00:00",
+  "duration_seconds": 5.705,
+  "task": {
+    "prompt": "Read README.md and reply with its first heading",
+    "workspace_file": "README.md",
+    "workspace_file_sha256": "7fe2b24d04bab5c927b4937c53b9603e793230f86b3662dd78e90c04202ed915",
+    "workspace_files": [
+      "README.md"
+    ]
+  },
+  "method": {
+    "scope": "first main model request only",
+    "provider": "local OpenAI-compatible mock (loopback only)",
+    "fixed_response": "# Head-to-Head Benchmark Fixture",
+    "streaming": "SSE when the harness requests it",
+    "tokenizer": "tiktoken:cl100k_base",
+    "request_selection": "first chat request carrying tools and the task prompt",
+    "database": "throwaway PostgreSQL database per run"
+  },
+  "environment": {
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "python": "3.12.13",
+    "machina_version": "2.5.1",
+    "machina_git_head": "11de0c86",
+    "machina_git_revision": "v2.5.1-91-g11de0c86",
+    "machina_git_dirty": true,
+    "opencode_version": "opencode v2.4.2",
+    "opencode_binary": "/Users/shadow/.opencode/bin/opencode",
+    "mock_provider_url": "http://127.0.0.1:62346",
+    "workspace": "/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-gis3eaz5/workspace",
+    "database": {
+      "mode": "throwaway",
+      "created": true,
+      "name": "machina_h2h_91891_5f03cae7",
+      "init_seconds": 0.577,
+      "ok": true,
+      "error": null
+    }
+  },
+  "harnesses": {
+    "machina": {
+      "status": "measured",
+      "measured": true,
+      "selection_reason": "first chat request carrying tools and the task prompt",
+      "command": [
+        "/Users/shadow/machina/.worktrees/split-maki/.venv/bin/python",
+        "-m",
+        "machina",
+        "chat",
+        "--provider",
+        "custom",
+        "--model",
+        "mock",
+        "--quiet",
+        "Read README.md and reply with its first heading"
+      ],
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_seconds": 2.122,
+      "requests_observed": 2,
+      "requests": [
+        {
+          "sequence": 1,
+          "stream": true,
+          "model": "mock",
+          "message_count": 3,
+          "tool_count": 9,
+          "contains_task_prompt": true,
+          "input_tokens": 4226,
+          "selected": true
+        },
+        {
+          "sequence": 2,
+          "stream": false,
+          "model": "mock",
+          "message_count": 2,
+          "tool_count": 0,
+          "contains_task_prompt": true,
+          "input_tokens": 373,
+          "selected": false
+        }
+      ],
+      "selected_request": {
+        "sequence": 1,
+        "request_id": "chatcmpl-mock-1",
+        "stream": true,
+        "model": "mock",
+        "message_count": 3,
+        "system_message_count": 2,
+        "roles": {
+          "system": 2,
+          "user": 1
+        },
+        "tool_count": 9,
+        "tool_names": [
+          "search_files",
+          "read_file",
+          "write_file",
+          "list_files",
+          "ask_user",
+          "computer",
+          "terminal_job",
+          "terminal",
+          "tool_load"
+        ],
+        "contains_task_prompt": true,
+        "input_tokens": 4226,
+        "breakdown": {
+          "system_tokens": 2467,
+          "tools_tokens": 1613,
+          "messages_tokens": 28,
+          "envelope_tokens": 118,
+          "additive": true
+        },
+        "system_chars": 11929,
+        "messages_chars": 132,
+        "tools_chars": 7441,
+        "request_bytes": 19812,
+        "request_sha256": "c4cb87fb9c209139babd4012eb23d04d3298f0f8759fe57ef5702c166e33cf2f"
+      },
+      "stdout_tail": "New session: 9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\n\n# Head-to-Head Benchmark Fixture\n",
+      "stderr_tail": "2026-12-08 01:10:38,691 [AUDIT] {\"timestamp\": 1796710238.6911318, \"event\": \"chat.start\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"transport\": \"cli\", \"mode\": \"ask\", \"turn_id\": \"c80de45d9c16\"}\n2026-12-08 01:10:39,188 [AUDIT] {\"timestamp\": 1796710239.1886258, \"event\": \"agent_run_stream_start\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"agent_id\": \"harness\"}\n2026-12-08 01:10:40,040 [AUDIT] {\"timestamp\": 1796710240.040278, \"event\": \"rag_search_start\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"top_k\": 5}\nno embedder configured, keyword-only search\n2026-12-08 01:10:40,041 [AUDIT] {\"timestamp\": 1796710240.041298, \"event\": \"rag_search_complete\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"results_returned\": 0}\n2026-12-08 01:10:40,345 [AUDIT] {\"timestamp\": 1796710240.3456619, \"event\": \"request_projection_decision\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 21034, \"effective_budget_tokens\": 32000, \"request_tokens\": 21034, \"passes\": 1, \"projected\": true}\n2026-12-08 01:10:40,361 [AUDIT] {\"timestamp\": 1796710240.361006, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-08 01:10:40,389 [AUDIT] {\"timestamp\": 1796710240.389654, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-08 01:10:40,408 [AUDIT] {\"timestamp\": 1796710240.408444, \"event\": \"agent_run_complete\", \"session_id\": \"9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\", \"iterations\": 1, \"total_tokens\": 5470, \"tool_calls_count\": 0}\nSession ID: 9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\n2026-12-08 01:10:40,427 [AUDIT] {\"timestamp\": 1796710240.427531, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\n2026-12-08 01:10:40,431 [AUDIT] {\"timestamp\": 1796710240.431267, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 352, \"completion_tokens\": 8, \"total_tokens\": 360, \"tool_calls\": 0}\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/head2head/machina/memory/consolidator.py:896 (_extract_memories)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:346 (loads)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:338 (decode)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:356 (raw_decode)\nMemory extraction failed for session 9c411a19-6bc5-4eb2-a0f5-dd2ba35b3921\nRuntimeError\n/Users/shadow/machina/.worktrees/head2head/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/head2head/machina/memory/consolidator.py:949 (_extract_memories)\n",
+      "notes": {
+        "provider": "custom",
+        "model": "mock"
+      }
+    },
+    "opencode": {
+      "status": "measured",
+      "measured": true,
+      "selection_reason": "first chat request carrying tools and the task prompt",
+      "command": [
+        "/Users/shadow/.opencode/bin/opencode",
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--model",
+        "mock/mock",
+        "--title",
+        "Head-to-head benchmark",
+        "--log-level",
+        "warn",
+        "Read README.md and reply with its first heading"
+      ],
+      "exit_code": 0,
+      "timed_out": false,
+      "wall_seconds": 1.517,
+      "requests_observed": 1,
+      "requests": [
+        {
+          "sequence": 3,
+          "stream": true,
+          "model": "mock",
+          "message_count": 2,
+          "tool_count": 12,
+          "contains_task_prompt": true,
+          "input_tokens": 6361,
+          "selected": true
+        }
+      ],
+      "selected_request": {
+        "sequence": 3,
+        "request_id": "chatcmpl-mock-3",
+        "stream": true,
+        "model": "mock",
+        "message_count": 2,
+        "system_message_count": 1,
+        "roles": {
+          "system": 1,
+          "user": 1
+        },
+        "tool_count": 12,
+        "tool_names": [
+          "edit",
+          "glob",
+          "grep",
+          "question",
+          "read",
+          "shell",
+          "skill",
+          "subagent",
+          "webfetch",
+          "websearch",
+          "write",
+          "execute"
+        ],
+        "contains_task_prompt": true,
+        "input_tokens": 6361,
+        "breakdown": {
+          "system_tokens": 3164,
+          "tools_tokens": 2815,
+          "messages_tokens": 9,
+          "envelope_tokens": 373,
+          "additive": true
+        },
+        "system_chars": 12799,
+        "messages_chars": 47,
+        "tools_chars": 13664,
+        "request_bytes": 27062,
+        "request_sha256": "44e61bcb5636239dc4fef4a7bc61710c63156aa81abeabf2b22c65654403b691"
+      },
+      "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796710241954,\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"part\":{\"id\":\"prt_2544696a2001YaP5SYoKVyxqmb\",\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"messageID\":\"msg_2544696980014uwuFVcv3mM5e3\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796710241959,\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"part\":{\"id\":\"prt_2544696a5001dC7JZA6TL7Fg0w\",\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"messageID\":\"msg_2544696980014uwuFVcv3mM5e3\",\"type\":\"text\",\"text\":\"# Head-to-Head Benchmark Fixture\",\"time\":{\"start\":1796710241957,\"end\":1796710241959}}}\n{\"type\":\"step_finish\",\"timestamp\":1796710241961,\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"part\":{\"id\":\"prt_2544696a9001vhOyR3mvYJ39tb\",\"sessionID\":\"ses_dabb96a8fffeOa1FnNrUWE1Txy\",\"messageID\":\"msg_2544696980014uwuFVcv3mM5e3\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3211,\"output\":8,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+      "stderr_tail": "",
+      "notes": {
+        "provider": "mock",
+        "model": "mock"
+      }
+    }
+  },
+  "comparison": {
+    "input_tokens_delta_machina_minus_opencode": -2135,
+    "input_tokens_ratio_machina_to_opencode": 0.6644,
+    "system_tokens_delta": -697,
+    "tools_tokens_delta": -1202,
+    "tool_count_delta": -3,
+    "interpretation": "descriptive only; not a quality or success score"
+  },
+  "caveats": [
+    "Only the first model request is measured; later steps, tool results, retries, and completions are out of scope.",
+    "The mock returns the same fixed assistant message to both harnesses, so this says nothing about model quality, task success, or tool use.",
+    "Token counts use cl100k_base as a shared proxy, not either provider's native tokenizer.",
+    "Harness system prompts, tool schemas, built-in skills, and runtime metadata are part of the measured surface by design.",
+    "The random temp workspace path and runtime identifiers differ per run, so absolute counts can move by a few tokens; compare rows within one report."
+  ],
+  "artifacts": {
+    "temp_root": null,
+    "request_log": null,
+    "database_cleanup": {
+      "dropped": true,
+      "reason": null
+    }
+  }
+}
