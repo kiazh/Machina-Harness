@@ -16,7 +16,6 @@ from machina.platform.contract import (
     CORE_OPERATIONS,
     EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
-    PLANNED_OPERATIONS,
     RESOURCE_KINDS,
 )
 from machina.platform.plugins import PluginCapability
@@ -27,7 +26,6 @@ def render() -> str:
     resources = json.dumps(sorted(RESOURCE_KINDS), indent=2)
     operations = json.dumps(sorted(CORE_OPERATIONS), indent=2)
     operation_methods = json.dumps(dict(sorted(CORE_OPERATION_METHODS.items())), indent=2)
-    planned_operations = json.dumps(sorted(PLANNED_OPERATIONS), indent=2)
     events = json.dumps(sorted(EVENT_TYPES), indent=2)
     capabilities = json.dumps(sorted(item.value for item in Capability), indent=2)
     plugin_capabilities = json.dumps(sorted(item.value for item in PluginCapability), indent=2)
@@ -43,9 +41,6 @@ export const PLATFORM_CORE_OPERATIONS = {operations} as const;
 export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
 
 export const PLATFORM_CORE_OPERATION_METHODS = {operation_methods} as const;
-
-export const PLATFORM_PLANNED_OPERATIONS = {planned_operations} as const;
-export type PlatformPlannedOperation = (typeof PLATFORM_PLANNED_OPERATIONS)[number];
 
 export const PLATFORM_EVENT_TYPES = {events} as const;
 export type PlatformEventType = (typeof PLATFORM_EVENT_TYPES)[number];

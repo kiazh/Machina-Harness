@@ -54,9 +54,9 @@ launches the app.
    and the UI already consumes. The parallel `session.*` vocabulary and the
    unused seq envelope were deleted.
 4. **Canonical operations are callable.** `coreOperations` is exactly the set
-   with a live gateway method and an operation-to-method map; unimplemented
-   operations are reported as `plannedOperations`. Canonical names resolve at
-   dispatch, and the HTTP bridge resolves them before its turn/control guards.
+   with a live gateway method and an operation-to-method map. Canonical names
+   resolve at dispatch, and the HTTP bridge resolves them before its turn and
+   control guards.
    `permission.evaluate` is a side-effect-free dry-run of the broker's risk
    decision and rules; `approval.get` is session-scoped; `agent.get` returns
    one definition, `artifact.get|list` expose session-scoped metadata, and

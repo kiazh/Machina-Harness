@@ -40,10 +40,9 @@ RESOURCE_KINDS = frozenset(
     }
 )
 
-#: Canonical public operation -> live gateway method. Every entry is a real
-#: callable operation; anything not here is listed in ``PLANNED_OPERATIONS``
-#: instead of being advertised as core. Clients may call either name; the
-#: gateway resolves canonical names at the dispatch boundary.
+#: Canonical public operation -> live gateway method. Every entry is a real,
+#: callable operation. Clients may call either name; the gateway resolves
+#: canonical names at the dispatch boundary.
 CORE_OPERATION_METHODS: dict[str, str] = {
     "agent.get": "agents.get",
     "agent.list": "agents.list",
@@ -75,10 +74,6 @@ CORE_OPERATION_METHODS: dict[str, str] = {
 #: that returns METHOD_NOT_FOUND.
 CORE_OPERATIONS = frozenset(CORE_OPERATION_METHODS)
 
-#: Canonical operations that are designed but not yet callable. They are
-#: reported separately so clients can plan without mistaking them for live.
-PLANNED_OPERATIONS = frozenset()
-
 #: The canonical event vocabulary is the live protocol schema. Keeping one
 #: source means `platform.contract` can never advertise event names the SSE
 #: stream does not emit or the clients cannot parse.
@@ -98,10 +93,6 @@ def canonical_operation(name: str) -> str:
 
 def is_core_operation(name: str) -> bool:
     return canonical_operation(name) in CORE_OPERATIONS
-
-
-def is_planned_operation(name: str) -> bool:
-    return canonical_operation(name) in PLANNED_OPERATIONS
 
 
 def resolve_operation(name: str) -> str:

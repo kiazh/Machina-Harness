@@ -12,7 +12,6 @@ from machina.platform.contract import (
     EVENT_TYPES,
     ErrorBody,
     is_core_operation,
-    is_planned_operation,
 )
 from machina.platform.plugins import (
     PluginCapability,
@@ -126,10 +125,10 @@ def test_policy_last_match_wins_and_wildcards_match_paths() -> None:
         )
     )
 
-    assert policy.evaluate("shell", ["git status --short"]).effect is Effect.ALLOW
-    assert policy.evaluate("shell", ["rm -rf /"]).effect is Effect.DENY
-    assert policy.evaluate("edit", ["src/main.py"]).effect is Effect.ASK
-    assert policy.evaluate("edit", ["config/production.env"]).effect is Effect.DENY
+    assert policy.resolve(["shell"], ["git status --short"]).effect is Effect.ALLOW
+    assert policy.resolve(["shell"], ["rm -rf /"]).effect is Effect.DENY
+    assert policy.resolve(["edit"], ["src/main.py"]) is None
+    assert policy.resolve(["edit"], ["config/production.env"]).effect is Effect.DENY
 
 
 def test_policy_deny_wins_across_multiple_resources() -> None:
@@ -140,8 +139,8 @@ def test_policy_deny_wins_across_multiple_resources() -> None:
         )
     )
 
-    decision = policy.evaluate("edit", ["src/main.py", "secrets/token"])
-    assert decision.effect is Effect.DENY
+    decision = policy.resolve(["edit"], ["src/main.py", "secrets/token"])
+    assert decision is not None and decision.effect is Effect.DENY
 
 
 def test_policy_resolve_is_none_when_no_rule_matches() -> None:
@@ -215,10 +214,7 @@ def test_plugin_manifest_rejects_unsafe_or_unknown_values(mapping: dict) -> None
 def test_core_operations_are_explicit() -> None:
     assert is_core_operation("session.prompt")
     assert is_core_operation("permission.evaluate")
-    assert not is_planned_operation("permission.evaluate")
     assert is_core_operation("artifact.list")
-    assert not is_planned_operation("artifact.list")
-    assert not is_planned_operation("session.prompt")
     assert not is_core_operation("host.setup")
 
 
@@ -236,7 +232,6 @@ async def test_platform_gateway_reports_the_canonical_contract(monkeypatch) -> N
     assert payload["coreOperationMethods"]["session.prompt"] == "prompt.submit"
     assert payload["coreOperationMethods"]["permission.evaluate"] == "permissions.evaluate"
     assert "artifact.list" in payload["coreOperations"]
-    assert payload["plannedOperations"] == []
     assert "message.delta" in payload["events"]
     assert set(payload["profiles"]) == {LOCAL, SERVER}
 

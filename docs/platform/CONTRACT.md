@@ -19,8 +19,7 @@ reports the exact method each resolves to (`coreOperationMethods`):
 `permission.evaluate`, `plugin.list`, `skill.list`, `tool.list`,
 `artifact.get|list`, `workspace.get`, `config.get|set`.
 
-Every canonical operation now resolves to a live gateway method;
-`plannedOperations` is empty.
+Every canonical operation resolves to a live gateway method.
 
 Transport-native method names keep working; the gateway resolves canonical
 names at dispatch. An unknown name still fails with `METHOD_NOT_FOUND`.

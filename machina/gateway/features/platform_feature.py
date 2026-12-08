@@ -10,7 +10,6 @@ from machina.platform.contract import (
     CORE_OPERATIONS,
     EVENT_CONTRACT_VERSION,
     EVENT_TYPES,
-    PLANNED_OPERATIONS,
     RESOURCE_KINDS,
 )
 from machina.platform.profiles import active_profile, capability_matrix
@@ -30,6 +29,5 @@ async def platform_contract(_gw: Any, _params: dict[str, Any]) -> dict[str, Any]
         "resources": sorted(RESOURCE_KINDS),
         "coreOperations": sorted(CORE_OPERATIONS),
         "coreOperationMethods": dict(sorted(CORE_OPERATION_METHODS.items())),
-        "plannedOperations": sorted(PLANNED_OPERATIONS),
         "events": sorted(EVENT_TYPES),
     }
