@@ -9,20 +9,22 @@ counted as shipped.
 **Machina is not yet proven better than OpenCode overall.** It is better in
 durable execution, approval security, memory depth, auditability, multi-agent
 ownership, and plugin isolation. OpenCode is still ahead in plugin ecosystem
-breadth, native-provider compaction, workspace API uniformity, and a measured
-head-to-head token result.
+breadth, native-provider compaction, and workspace API breadth. Machina now
+measures lower first-request input overhead on one fixed task, but there is no
+task-success or total-cost benchmark.
 
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
 live, one event schema is live, every canonical operation resolves to a real
 method, plugins run out of process with Python/TypeScript SDKs, token budgets
-are gated, and Setup is one guided action that provisions PostgreSQL and
-launches the app.
+are gated, REST approvals share the gateway service, native PostgreSQL has a
+live macOS acceptance run, and Setup is one guided action that provisions
+PostgreSQL and launches the app.
 
 ## Scorecard
 
 | Dimension | OpenCode | Machina now | Winner |
 |---|---|---|---|
-| One service / API | One background service, generated HTTP API/client/SDK | Canonical operations resolve to live methods; generated HTTP/SSE client; REST/RPC adapters still overlap | OpenCode (breadth) |
+| One service / API | One background service, generated HTTP API/client/SDK | Canonical operations resolve to live methods; generated HTTP/SSE client; REST approvals share the gateway service, but session/context routes still overlap | OpenCode (breadth) |
 | Plugin platform | Typed in-process TS plugins, hooks, transforms, TUI/UI plugins | Out-of-process JSON-RPC host, manifest capabilities, env scrub, approval-gated tool calls, Node/TS SDK, observational session hooks | OpenCode overall (Machina safer) |
 | Permissions | Ordered rules, saved approvals, managed policies | Ordered rules live in broker; deny/ask win; explicit risk-capability rules; digest + claim + TTL authority | Machina |
 | Durable execution | Session lifecycle | Fenced claims, turn ownership, crash recovery, exact execution claims | Machina |
@@ -30,8 +32,8 @@ launches the app.
 | Memory / RAG | Basic session context | Provenance, quarantine, consolidation, graph retrieval, hybrid RAG | Machina |
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are canonical | OpenCode (breadth) |
-| Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch | OpenCode (simplicity), Machina (guided setup) |
-| Token efficiency | Mature | Deterministic resident-prompt, capability, tool-schema, compaction, and memory-digest budgets with a CI gate; no head-to-head benchmark | Unproven |
+| Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch; macOS native acceptance passed | OpenCode (simplicity), Machina (guided setup) |
+| Token efficiency | Mature | First-request benchmark: 4,226 vs 6,361 input tokens on one fixed task; deterministic prompt/tool/compaction budgets with a CI gate; no task-success or total-cost benchmark | Unproven overall; Machina lower first-request input |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | One action: asks DB/provider/MCP choices, provisions, verifies, launches | Parity on supported hosts |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
@@ -62,7 +64,19 @@ launches the app.
    one definition, `artifact.get|list` expose session-scoped metadata, and
    `workspace.get` exposes truth-only workspace facts. Every core operation is
    now callable.
-5. **Plugins execute, not just parse.** A bounded stdio JSON-RPC host starts
+5. **Approvals share one service.** REST and gateway approvals now delegate to
+   `ApprovalService` for ownership, verdict/grant validation, the session-grant
+   transaction, and durable resolution. HTTP/RPC envelopes, auth, replay events,
+   and wake/notify behavior are unchanged.
+6. **Native provisioning has a live acceptance run.** A disposable macOS
+   PostgreSQL 16.15 cluster with pgvector 0.8.7 exercised reuse, extension
+   install, and teardown. The run exposed and fixed effective-database
+   resolution for DSNs without a path or with percent-encoded names.
+7. **First-request overhead is measured.** On one fixed task, workspace, and
+   loopback mock provider, Machina's first model request was 4,226 input tokens
+   against OpenCode's 6,361 (`cl100k_base` proxy). This measures request size,
+   not success or total cost.
+8. **Plugins execute, not just parse.** A bounded stdio JSON-RPC host starts
    plugins out of process, passes an allowlisted environment with no provider
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
    calls. `plugin_list` reads manifests; `plugin_call` is approval-gated with
@@ -75,24 +89,24 @@ launches the app.
 
 ## Remaining gaps, in priority order
 
-1. **One HTTP service surface.** The generated client exists; move the
-   remaining REST domain logic behind the same service so REST and RPC no
-   longer overlap.
+1. **One HTTP service surface.** The generated client exists and REST
+   approvals are unified; session delete/history, approvals resume, and context
+   REST handlers still carry local logic.
 2. **Plugin ecosystem breadth.** Python/TypeScript SDKs and observational
    hooks exist; tool schema promotion, transforms, and third-party ecosystem
    breadth are still behind OpenCode.
 3. **Native-provider compaction checkpoints.** Machina has deterministic
    checkpoint/archive and LLM summaries; provider-native continuation remains
    unported.
-4. **Validate native provisioning on live distros.** The planner and installer
-   tests pass; real apt/dnf/pacman/service paths still need a fresh-machine
-   acceptance run.
-5. **Head-to-head token benchmark.** A deterministic internal budget now pins
-   the resident prompt, capability index/catalog, default tool schemas, a fixed
-   50-turn compaction, and a memory digest, with a CI gate
-   (`docs/platform/TOKEN_BUDGET.md`). Running a fixed task suite against both
-   harnesses and publishing per-task tokens and success is still missing; token
-   efficiency remains unproven head-to-head.
+4. **Validate native provisioning on live distros.** macOS scratch-cluster
+   acceptance passes; real apt/dnf/pacman/systemd paths still need a
+   fresh-machine run.
+5. **Head-to-head benchmark suite.** First-request overhead is measured. A
+   fixed task suite that reports success, total tokens, and cost is still
+   missing; token efficiency remains unproven overall.
+
+See [Positioning notes](POSITIONING.md) for the verified outliers, launch hooks,
+and claims to avoid.
 
 ## Non-negotiable invariants
 
