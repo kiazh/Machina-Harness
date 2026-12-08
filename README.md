@@ -104,7 +104,7 @@ Machina is not the simplest harness to install, and its plugin ecosystem is smal
 
 - **Recoverable context.** Earlier evidence can be retrieved from the transcript or archive. The request gate can refuse a request when its protected material cannot fit. See [`request_gate.py`](machina/core/request_gate.py).
 - **A workbench, not just a prompt box.** Editor, LSP intelligence, Problems, per-prompt diffs, review findings, and live session/agent/shell/tool status. See [the workbench section](#a-real-workbench-not-just-chat).
-- **Delegation with a ledger.** Child sessions have their own turns and claims; the parent keeps `agent_messages`, team events, and subtree usage. See [`orchestrator.py`](machina/core/orchestrator.py).
+- **Delegation with a ledger.** Child sessions have their own turns and claims; the parent keeps `agent_messages`, team events, and per-child token usage. See [`orchestrator.py`](machina/core/orchestrator.py).
 - **Memory and RSI.** Reviewable claims, retrieval with provenance, correction/forgetting, and bounded strategy/skill adaptation. See [memory and RSI](#memory-rsi-and-growth).
 - **Shared conversation runtime.** Terminal, CLI chat, HTTP streaming, and ACP use the shared turn lifecycle. The MCP server exposes tools to external clients. See [one system](#one-system-many-surfaces).
 
@@ -213,7 +213,7 @@ flowchart TB
   A -->|peer message| MAIL[("Peer mailbox")]
   MAIL -->|receive| B
   B -->|blocking question| PARENT
-  A --> TEAM[("Team events and subtree usage")]
+  A --> TEAM[("Team events and child token usage")]
   B --> TEAM
   A -->|task outcome| LEDGER
   B -->|task outcome| LEDGER
