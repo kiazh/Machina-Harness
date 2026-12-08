@@ -90,7 +90,8 @@ Options:
                    (register every detected OpenCode/Codex/Hermes), none (skip)
   -h, --help       Show this help
 
-Env: REPO_URL, MACHINA_INSTALL_DIR, MACHINA_INTEROP (=--interop MODE)
+Env: REPO_URL, MACHINA_INSTALL_DIR, MACHINA_INSTALL_REF (default: main),
+     MACHINA_INTEROP (=--interop MODE)
 EOF
 }
 

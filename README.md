@@ -49,7 +49,7 @@ bun add -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/mac
 machina
 ```
 
-With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. A curl install runs Setup automatically and launches `machina` when a terminal is available; otherwise it prints the one command to run. The wizard asks for database mode, provider, model, authentication, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer runs the same Setup, verifies with doctor, and launches the TUI on a desktop install. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
+With Homebrew, npm, or Bun, the first `machina` launch verifies the pinned release and runs Setup. The curl and PowerShell installers track `main` and auto-update on launch. A curl install runs Setup automatically and launches `machina` when a terminal is available; otherwise it prints the one command to run. The wizard asks for database mode, provider, model, authentication, and optional starter connectors; non-interactive installs use safe defaults. The PowerShell installer runs the same Setup, verifies with doctor, and launches the TUI on a desktop install. Use `machina doctor` to check installation health. See [Setup](docs/SETUP.md).
 
 Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [Technical README](docs/TECHNICAL.md). The terminal UI is the main interface; [Maki](https://github.com/kiazh/Machina-Harness/tree/maki) is the agent surface on the same engine.
 
