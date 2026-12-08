@@ -91,3 +91,23 @@ def chunk_preview(chunk: ContextChunk) -> str:
     if payload.get("tool"):
         return f"{payload['tool']}({payload.get('args', {})})"[:200]
     return str(payload)[:200]
+
+
+def context_chunk_to_dict(chunk: ContextChunk, *, include_id: bool = False) -> dict[str, Any]:
+    """Serialize one context chunk for a read-only preview.
+
+    The gateway omits the internal chunk id; the REST route keeps it. The
+    preview is always redacted before it leaves the process (AH-002).
+    """
+    from machina.memory.redaction import redact_secrets
+
+    serialized = {
+        "type": chunk.chunk_type,
+        "agent": chunk.agent_id,
+        "tokens": chunk.token_count,
+        "createdAt": chunk.created_at.isoformat() if chunk.created_at else None,
+        "preview": redact_secrets(chunk_preview(chunk)).text,
+    }
+    if include_id:
+        return {"id": str(chunk.id), **serialized}
+    return serialized

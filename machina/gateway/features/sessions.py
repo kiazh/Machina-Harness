@@ -5,13 +5,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from machina import services
-from machina.core.context import context_manager
 from machina.core.provider import PROVIDERS
 from machina.core.session import session_manager
 from machina.core.session_recall import SessionRecall
 from machina.core.session_service import SessionBusyError, session_service
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
-from machina.gateway.serializers import chunk_preview, json_safe_payload, session_to_dict
+from machina.gateway.serializers import (
+    context_chunk_to_dict,
+    json_safe_payload,
+    session_to_dict,
+)
 
 if TYPE_CHECKING:
     from machina.gateway.server import Gateway
@@ -179,30 +182,15 @@ async def session_export(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 async def context_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Get context chunks for a session (previews redacted, AH-002)."""
-    from machina.memory.redaction import redact_secrets as _redact
-
     gw.require_db()
     session = await gw.get_session(params)
     limit = _int(params, "limit", 20, 0, 1000)
-    chunks = (
-        await context_manager.get_chunks(session.id, limit=limit, include_embedding=False)
-        if limit
-        else []
-    )
+    view = await session_service.context_view(session, limit=limit)
     return {
-        "chunks": [
-            {
-                "type": c.chunk_type,
-                "agent": c.agent_id,
-                "tokens": c.token_count,
-                "createdAt": c.created_at.isoformat() if c.created_at else None,
-                "preview": _redact(chunk_preview(c)).text,
-            }
-            for c in chunks
-        ],
-        "totalTokens": await context_manager.get_token_usage(session.id),
-        "budget": await services.session_context_window(session),
-        "goal": session.goal,
+        "chunks": [context_chunk_to_dict(chunk) for chunk in view.chunks],
+        "totalTokens": view.total_tokens,
+        "budget": view.budget,
+        "goal": view.goal,
     }
 
 

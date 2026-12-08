@@ -21,10 +21,13 @@ from machina.core.session_service import (
     session_service,
 )
 from machina.gateway.errors import RpcError
-from machina.gateway.serializers import chunk_preview, history_from_chunks, session_to_dict
+from machina.gateway.serializers import (
+    context_chunk_to_dict,
+    history_from_chunks,
+    session_to_dict,
+)
 from machina.memory.redaction import redact_secrets
 from machina.observability.diagnostics import record_failure
-from machina.services import session_context_window
 
 router = APIRouter()
 
@@ -181,20 +184,10 @@ async def get_context(session_id: str, limit: int = Query(50, ge=1, le=500)) -> 
     session = await session_manager.get(sid)
     if session is None:
         raise HTTPException(404, "session not found")
-    chunks = await context_manager.get_chunks(sid, limit=limit, include_embedding=False)
+    view = await session_service.context_view(session, limit=limit)
     return {
-        "chunks": [
-            {
-                "id": str(c.id),
-                "type": c.chunk_type,
-                "agent": c.agent_id,
-                "tokens": c.token_count,
-                "createdAt": c.created_at.isoformat() if c.created_at else None,
-                "preview": redact_secrets(chunk_preview(c)).text,
-            }
-            for c in chunks
-        ],
-        "totalTokens": await context_manager.get_token_usage(sid),
-        "budget": await session_context_window(session),
-        "goal": redact_secrets(session.goal or "").text,
+        "chunks": [context_chunk_to_dict(chunk, include_id=True) for chunk in view.chunks],
+        "totalTokens": view.total_tokens,
+        "budget": view.budget,
+        "goal": redact_secrets(view.goal or "").text,
     }
