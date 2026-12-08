@@ -366,7 +366,7 @@ Status is about this checkout, not a roadmap. "Partial" means the capability exi
 | OpenSpec plan graph | Implemented | [`plan/`](machina/plan), [`tools/plan.py`](machina/tools/plan.py), [`tools/openspec.py`](machina/tools/openspec.py), [`test_plan.py`](tests/test_plan.py) | Reviewed writes, Work tasks, worker links, archive; issue publication is separate |
 | Hosting and remote | Implemented, operator-run | [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | No hosted service or SLA; TLS edge is yours |
 | Plugins and hooks | Implemented | [`machina/platform/plugin_runtime.py`](machina/platform/plugin_runtime.py), [`tests/test_plugin_runtime.py`](tests/test_plugin_runtime.py) | Out of process, but not an OS sandbox; ecosystem is small |
-| Guided Setup | Implemented | [`install.sh`](install.sh), [`machina/db/native_provision.py`](machina/db/native_provision.py), [`machina/cli/setup_wizard.py`](machina/cli/setup_wizard.py) | Native Linux package paths still need fresh-host acceptance |
+| Guided Setup | Implemented | [`install.sh`](install.sh), [`machina/db/native_provision.py`](machina/db/native_provision.py), [`machina/cli/setup_wizard.py`](machina/cli/setup_wizard.py) | macOS native acceptance passed; Linux package-manager paths still need a fresh host |
 | CodeRabbit | Research only | [`RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) | Not installed, not hosted, not a shipped integration |
 
 ## Measured results
