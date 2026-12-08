@@ -625,12 +625,42 @@ case "$OAUTH_KEY" in
     ;;
 esac
 
-# Prompt for the LLM key only when we have a real TTY (or --interactive), never
-# blocking a `curl | bash` run. Reads from /dev/tty so the pipe isn't consumed.
+# --- First-run choices --------------------------------------------------------
+# A normal terminal install asks only what Machina cannot infer. The database
+# choice must happen before provisioning; provider/MCP choices happen in
+# `machina setup --wizard` after the schema is ready.
+WIZARD_SETUP=0
+if [ "$ASSUME_YES" = "0" ] && [ "$SKIP_INIT" = "0" ] \
+  && ( : < /dev/tty ) 2>/dev/null; then
+  WIZARD_SETUP=1
+fi
+if [ "$WIZARD_SETUP" = "1" ] && [ "$DB_AUTO" = "yes" ] && [ "$DOCKER_DB" = "auto" ]; then
+  DB_CHOICE="$(installer_choose_db)"
+  case "$DB_CHOICE" in
+    docker)
+      DOCKER_DB="yes"
+      export MACHINA_DB_BACKEND="docker"
+      ;;
+    native)
+      DOCKER_DB="no"
+      export MACHINA_DB_BACKEND="native"
+      ;;
+    existing)
+      DB_AUTO="no"
+      export MACHINA_DB_BACKEND="existing"
+      ;;
+    *)
+      export MACHINA_DB_BACKEND="auto"
+      ;;
+  esac
+fi
+
+# Prompt for the LLM key only when the wizard will not ask for a provider.
+# Reads from /dev/tty so the pipe isn't consumed.
 # AH-AUDIT-040b: typed secrets must not echo. prompt_secret_hidden fails
 # unless hidden input is fully established — there is no visible-typing
 # fallback; a failure skips with secure instructions instead.
-if [ "$ASSUME_YES" = "0" ] && { [ -t 0 ] || [ "$INTERACTIVE" = "1" ]; } && [ -e /dev/tty ]; then
+if [ "$WIZARD_SETUP" = "0" ] && [ "$ASSUME_YES" = "0" ] && { [ -t 0 ] || [ "$INTERACTIVE" = "1" ]; } && [ -e /dev/tty ]; then
   CUR="$(env_get OPENROUTER_API_KEY "$ENV_FILE")" || die "Cannot read $ENV_FILE"
   case "$CUR" in
     ""|"sk-or-...")
@@ -732,7 +762,11 @@ fi
 # check below stays `machina init` + `machina doctor`.
 SETUP_STATE="not-run"
 if [ "$INIT_STATE" = "ready" ]; then
-  log "Applying setup defaults (non-interactive)"
+  if [ "$WIZARD_SETUP" = "1" ]; then
+    log "Applying setup choices (wizard)"
+  else
+    log "Applying setup defaults (non-interactive)"
+  fi
   if installer_autoconfigure; then
     SETUP_STATE="ready"
   else

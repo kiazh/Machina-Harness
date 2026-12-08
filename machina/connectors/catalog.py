@@ -43,6 +43,34 @@ def connector_catalog() -> list[dict[str, Any]]:
             },
         },
         {
+            "id": "airtable",
+            "displayName": "Airtable",
+            "kind": "connector",
+            "category": "Productivity",
+            "provider": "Airtable",
+            "description": "Read and update Airtable bases through Airtable's official MCP server.",
+            "docsUrl": "https://support.airtable.com/docs/airtable-mcp-server",
+            "setup": {
+                "type": "oauth",
+                "instructions": [
+                    "Authorize Airtable's MCP server in the browser. Airtable handles "
+                    "OAuth and token refresh for the account you choose.",
+                    "Grant only the bases and scopes the agent needs; Airtable shows "
+                    "the requested access during authorization.",
+                    "Airtable is a third-party service and receives the access you "
+                    "grant. Review its scopes and retention policy before using "
+                    "sensitive records.",
+                ],
+            },
+            "config": {
+                "id": "airtable",
+                "display_name": "Airtable",
+                "transport": "streamable_http",
+                "endpoint": "https://mcp.airtable.com/mcp",
+                "oauth": {"client_mode": "auto"},
+            },
+        },
+        {
             # The gateway slug is account-specific. The UI asks for it at add
             # time; it must never be committed as a shared starter endpoint.
             "id": "arcade",

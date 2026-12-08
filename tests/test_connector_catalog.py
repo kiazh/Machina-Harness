@@ -38,6 +38,7 @@ async def test_catalog_is_available_without_initializing_a_runtime_or_session():
     entries = result["entries"]
     assert {entry["id"] for entry in entries} == {
         "composio",
+        "airtable",
         "arcade",
         "github",
         "firecrawl",

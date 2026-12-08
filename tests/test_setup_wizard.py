@@ -204,7 +204,8 @@ def test_selection_and_persistence_need_no_network_database_or_keyring(
     monkeypatch.setattr(keyring, "get_password", blocked)
 
     entries = connector_catalog()
-    selected = parse_connector_selection("1,3", entries)
+    by_id = {entry["id"]: entry for entry in entries}
+    selected = [by_id["composio"], by_id["github"]]
     choices = [
         connector_choice(selected[0]),
         connector_choice(selected[1], secret="github_pat_test"),
