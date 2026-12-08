@@ -42,7 +42,7 @@ def test_source_installers_track_main_for_everyone() -> None:
     powershell = (ROOT / "install.ps1").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert 'MACHINA_INSTALL_REF:-main' in shell
+    assert "MACHINA_INSTALL_REF:-main" in shell
     assert 'else { "main" }' in powershell
     assert "Machina-Harness/main/install.sh" in readme
     assert "Machina-Harness/main/install.ps1" in readme
