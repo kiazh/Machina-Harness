@@ -1343,7 +1343,7 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			const raised = parseColor(MOONSTONE.raisedSurface);
 			full.border = parseColor(MOONSTONE.border);
 			full.toolBg = surface;
-			full.assistantBg = mixColors(neutral, text, 0.06);
+			full.assistantBg = mixColors(neutral, text, 0.08);
 			full.userBg = raised;
 			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
 		}
@@ -1352,7 +1352,7 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			const raised = parseColor(CODEX_SEMANTIC_START.raisedSurface);
 			full.border = parseColor(CODEX_SEMANTIC_START.border);
 			full.toolBg = surface;
-			full.assistantBg = mixColors(neutral, text, 0.06);
+			full.assistantBg = mixColors(neutral, text, 0.08);
 			full.userBg = raised;
 			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
 		}
