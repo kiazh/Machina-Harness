@@ -12,100 +12,75 @@ from fastapi.responses import StreamingResponse
 from machina.api.auth import require_api_key, require_principal
 from machina.api.routes.models import PromptRequest, ResolveApprovalRequest, ResumeApprovalRequest
 from machina.api.routes.streaming import _stream_session
+from machina.core.approval_service import (
+    ALREADY_RESOLVED,
+    INVALID_GRANT,
+    INVALID_VERDICT,
+    NOT_FOUND,
+    OWNERSHIP_MISMATCH,
+    OWNERSHIP_REQUIRED,
+    ApprovalError,
+    approval_service,
+)
 from machina.core.session import session_manager
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
-async def list_approvals(sessionId: uuid.UUID) -> dict[str, Any]:
-    """List pending human approvals for a session (poll-based recovery)."""
-    from machina.permissions import store as _store
-
-    session = await session_manager.get(sessionId)
-    if session is None:
-        raise HTTPException(404, "session not found")
-    return {"approvals": await _store.list_pending(str(sessionId))}
-
-
-async def apply_approval_decision(
-    request_id: str,
-    *,
-    session_id: uuid.UUID | str | None,
-    verdict: str,
-    grant: str,
-    principal: str,
-) -> dict[str, Any]:
-    """Apply one human decision with the shared, exact approval semantics.
-
-    Shared by the operator route and the mobile facade so a phone can never
-    get a looser interpretation of approval ownership, verdicts, or grants.
-    """
-    from machina.permissions import store as _store
-
-    rec = await _store.get_approval(request_id)
-    if rec is None:
-        raise HTTPException(404, "approval not found")
-    # C4: ownership is proven, never assumed. An omitted sessionId used to
-    # skip this check, letting any request_id holder resolve another
-    # session's approval. Require the caller to name the binding and compare
-    # it unconditionally (fail closed when the record has no session).
-    if session_id is None:
-        raise HTTPException(
+def _http_approval_error(error: ApprovalError) -> HTTPException:
+    """Map a shared approval rejection onto the REST error envelope."""
+    if error.code == NOT_FOUND:
+        return HTTPException(404, "approval not found")
+    if error.code == OWNERSHIP_REQUIRED:
+        return HTTPException(
             400,
             {
                 "type": "approval.ownership_required",
-                "message": "sessionId is required to prove approval ownership",
+                "message": error.message,
             },
         )
-    if str(rec.get("session_id") or "") != str(session_id):
-        raise HTTPException(403, "approval does not belong to this session")
-    verdict = verdict.lower()
-    if verdict not in ("approved", "denied", "cancelled", "expired"):
-        raise HTTPException(400, "verdict must be approved|denied|cancelled|expired")
-    grant = (grant or "once").lower()
-    if grant not in ("once", "session"):
-        raise HTTPException(400, "grant must be once|session")
+    if error.code == OWNERSHIP_MISMATCH:
+        return HTTPException(403, "approval does not belong to this session")
+    if error.code in (INVALID_VERDICT, INVALID_GRANT):
+        return HTTPException(400, error.message)
+    if error.code == ALREADY_RESOLVED:
+        return HTTPException(409, "approval already consumed or not permitted")
+    return HTTPException(500, "approval decision failed")
 
-    # Authenticated human principal (never an agent: prefix).
-    async def _grant_in_transaction(conn: Any, raw: dict[str, Any]) -> None:
-        targets = [t for t in str(raw.get("target", "")).split("|") if t]
-        await _store.save_grant(
-            {
-                "session_id": str(raw.get("session_id") or ""),
-                "agent_id": raw.get("agent_id", ""),
-                "mode": "ask",
-                # Exact reviewed capability set (declared + policy-derived
-                # sensitive identities + operation), never the bare operation.
-                "capability": _store.grant_capability(raw),
-                "scope_path": targets[0] if targets else None,
-                "scope_type": "file",
-                "grant_kind": "session",
-                "digest": raw.get("digest", ""),
-            },
-            connection=conn,
-            memory_only=conn is None,
+
+@router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
+async def list_approvals(sessionId: uuid.UUID) -> dict[str, Any]:
+    """List pending human approvals for a session (poll-based recovery)."""
+    session = await session_manager.get(sessionId)
+    if session is None:
+        raise HTTPException(404, "session not found")
+    return {"approvals": await approval_service.list_pending(sessionId)}
+
+
+@router.post("/api/v1/approvals/{request_id}/resolve")
+async def resolve_approval(
+    request_id: str,
+    req: ResolveApprovalRequest,
+    principal: str = Depends(require_principal),
+) -> dict[str, Any]:
+    """Resolve a pending approval. Ownership enforced via stored session binding."""
+    try:
+        decision = await approval_service.resolve(
+            request_id,
+            session_id=req.sessionId,
+            verdict=req.verdict,
+            grant=req.grant,
+            principal=principal,
         )
-
-    resolved = await _store.resolve_decision(
-        request_id,
-        verdict,
-        principal=principal,
-        **(
-            {"authorize": _grant_in_transaction}
-            if verdict == "approved" and grant == "session"
-            else {}
-        ),
-    )
-    if resolved is None:
-        raise HTTPException(409, "approval already consumed or not permitted")
+    except ApprovalError as error:
+        raise _http_approval_error(error) from None
     event = {
         "type": "approval.resolved",
         "requestId": request_id,
-        "sessionId": rec.get("session_id"),
-        "turnId": rec.get("turn_id") or "",
-        "status": verdict,
+        "sessionId": decision.record.get("session_id"),
+        "turnId": decision.record.get("turn_id") or "",
+        "status": decision.verdict,
     }
     # Replay/visibility only: the decision is already durable. A replay write
     # failure must not turn into a failed decision, but F6 says it is never
@@ -114,8 +89,8 @@ async def apply_approval_decision(
         from machina.core import turn_events
 
         await turn_events.append(
-            str(rec.get("session_id") or session_id),
-            str(rec.get("turn_id") or ""),
+            str(decision.record.get("session_id") or req.sessionId),
+            str(decision.record.get("turn_id") or ""),
             "approval.resolved",
             event,
         )
@@ -130,26 +105,12 @@ async def apply_approval_decision(
             type(error).__name__,
         )
     return {
-        "approval": {"requestId": request_id, "status": verdict},
+        "approval": {"requestId": request_id, "status": decision.verdict},
         "event": event,
-        "continuation": f"/api/v1/approvals/{request_id}/resume" if verdict == "approved" else None,
+        "continuation": (
+            f"/api/v1/approvals/{request_id}/resume" if decision.verdict == "approved" else None
+        ),
     }
-
-
-@router.post("/api/v1/approvals/{request_id}/resolve")
-async def resolve_approval(
-    request_id: str,
-    req: ResolveApprovalRequest,
-    principal: str = Depends(require_principal),
-) -> dict[str, Any]:
-    """Resolve a pending approval. Ownership enforced via stored session binding."""
-    return await apply_approval_decision(
-        request_id,
-        session_id=req.sessionId,
-        verdict=req.verdict,
-        grant=req.grant,
-        principal=principal,
-    )
 
 
 @router.post("/api/v1/approvals/{request_id}/resume", dependencies=[Depends(require_api_key)])

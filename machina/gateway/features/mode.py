@@ -5,6 +5,16 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from machina.core.approval_service import (
+    ALREADY_RESOLVED,
+    INVALID_GRANT,
+    INVALID_VERDICT,
+    NOT_FOUND,
+    OWNERSHIP_MISMATCH,
+    OWNERSHIP_REQUIRED,
+    ApprovalError,
+    approval_service,
+)
 from machina.core.config import config
 from machina.gateway.errors import INVALID_PARAMS, TURN_IN_PROGRESS, RpcError
 
@@ -311,28 +321,36 @@ async def mode_revoke(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 
 async def approvals_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     gw.require_db()
-    from machina.permissions import store as _store
 
     session = await gw.get_session(params)
-    return {"approvals": await _store.list_pending(str(session.id))}
+    return {"approvals": await approval_service.list_pending(session.id)}
 
 
 async def approval_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Return one approval card, scoped to its owning session."""
     gw.require_db()
-    from machina.permissions import store as _store
     from machina.protocol import approval_fields
 
     request_id = _str(params, "requestId", max_len=64)
-    record = await _store.get_approval(request_id)
-    if record is None:
-        raise RpcError(INVALID_PARAMS, "unknown approval")
-    bound_session = params.get("sessionId", params.get("session_id"))
-    if bound_session is None or not str(bound_session).strip():
-        raise RpcError(INVALID_PARAMS, "sessionId is required to prove approval ownership")
-    if str(bound_session) != str(record.get("session_id") or ""):
-        raise RpcError(INVALID_PARAMS, "approval does not belong to this session")
+    try:
+        record = await approval_service.get_owned(
+            request_id,
+            session_id=params.get("sessionId", params.get("session_id")),
+        )
+    except ApprovalError as error:
+        raise _rpc_approval_error(error) from error
     return {"approval": approval_fields(record)}
+
+
+def _rpc_approval_error(error: ApprovalError) -> RpcError:
+    """Map a shared approval rejection onto the gateway error envelope."""
+    if error.code == NOT_FOUND:
+        return RpcError(INVALID_PARAMS, "unknown approval")
+    if error.code in (OWNERSHIP_REQUIRED, OWNERSHIP_MISMATCH, INVALID_VERDICT, INVALID_GRANT):
+        return RpcError(INVALID_PARAMS, error.message)
+    if error.code == ALREADY_RESOLVED:
+        return RpcError(INVALID_PARAMS, "approval already consumed or not permitted")
+    return RpcError(INVALID_PARAMS, "approval decision failed")
 
 
 async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -343,73 +361,35 @@ async def approvals_resolve(gw: Gateway, params: dict[str, Any]) -> dict[str, An
     changes still re-approve). Saved immediately and durably on explicit choice.
     """
     gw.require_db()
-    from machina.permissions import store as _store
 
     request_id = _str(params, "requestId", max_len=64)
     verdict = _str(params, "verdict", max_len=16).lower()
-    if verdict not in ("approved", "denied", "cancelled", "expired"):
-        raise RpcError(INVALID_PARAMS, "verdict must be approved|denied|cancelled|expired")
     grant = str(params.get("grant") or "once").lower()
-    if grant not in ("once", "session"):
-        raise RpcError(INVALID_PARAMS, "grant must be once|session")
-    rec = await _store.get_approval(request_id)
-    if rec is None:
-        raise RpcError(INVALID_PARAMS, "unknown approval")
-    # C4: the stored binding must be proven. A missing sessionId used to skip
-    # the comparison entirely, so any request_id holder could resolve another
-    # session's approval. Requiring it keeps HTTP and gateway transports equal.
-    bound_session = params.get("sessionId", params.get("session_id"))
-    if bound_session is None or not str(bound_session).strip():
-        raise RpcError(INVALID_PARAMS, "sessionId is required to prove approval ownership")
-    if str(bound_session) != str(rec.get("session_id") or ""):
-        raise RpcError(INVALID_PARAMS, "approval does not belong to this session")
-
-    # Authenticated principal: gateway token holder (human transport), never agent.
-    async def _grant_in_transaction(conn: Any, raw: dict[str, Any]) -> None:
-        # Explicit reusable authority (LP-03): exact reviewed capability set
-        # (declared + policy-derived sensitive identities + operation) bound
-        # to scope, with the exact digest so changed content re-approves.
-        targets = [t for t in str(raw.get("target", "")).split("|") if t]
-        await _store.save_grant(
-            {
-                "session_id": str(raw.get("session_id") or ""),
-                "agent_id": raw.get("agent_id", ""),
-                "mode": "ask",
-                "capability": _store.grant_capability(raw),
-                "scope_path": targets[0] if targets else None,
-                "scope_type": "file",
-                "grant_kind": "session",
-                "digest": raw.get("digest", ""),
-            },
-            connection=conn,
-            memory_only=conn is None,
+    try:
+        decision = await approval_service.resolve(
+            request_id,
+            session_id=params.get("sessionId", params.get("session_id")),
+            verdict=verdict,
+            grant=grant,
+            # Authenticated principal: gateway token holder (human transport),
+            # never agent.
+            principal="tui",
         )
-
-    resolved = await _store.resolve_decision(
-        request_id,
-        verdict,
-        principal="tui",
-        **(
-            {"authorize": _grant_in_transaction}
-            if verdict == "approved" and grant == "session"
-            else {}
-        ),
-    )
-    if resolved is None:
-        raise RpcError(INVALID_PARAMS, "approval already consumed or not permitted")
+    except ApprovalError as error:
+        raise _rpc_approval_error(error) from error
     # Wake the awaiting turn (same process) and notify the UI.
     from machina.gateway.features._common import notify_approval_resolved
 
     notify_approval_resolved(
         gw,
         request_id,
-        verdict,
-        session_id=str(rec.get("session_id") or ""),
-        turn_id=str(rec.get("turn_id") or ""),
+        decision.verdict,
+        session_id=str(decision.record.get("session_id") or ""),
+        turn_id=str(decision.record.get("turn_id") or ""),
         wake_label="mode.approvals_resolve",
         notify_label="mode.approvals_resolve",
     )
-    return {"approval": {"requestId": request_id, "status": verdict}}
+    return {"approval": {"requestId": request_id, "status": decision.verdict}}
 
 
 def _backend(session_id: str | None = None) -> str:
