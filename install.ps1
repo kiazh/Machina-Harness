@@ -638,6 +638,20 @@ if (-not $SkipInit) {
     Write-Step "Skipping database initialization"
 }
 
+$wizardSetup = (-not $SkipInit) -and (-not $NoUI) -and [Environment]::UserInteractive
+if ((-not $SkipInit) -and ($databaseReady -eq $true)) {
+    if ($wizardSetup) {
+        Write-Step "Applying setup choices"
+        & $machina setup --wizard --db-backend auto --skip-init --interop none
+    } else {
+        Write-Step "Applying setup defaults"
+        & $machina setup --non-interactive --db-backend auto --skip-init --interop none
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Fail "Machina files were installed, but setup did not finish. Re-run: `"$machina`" setup"
+    }
+}
+
 if ($SkipInit) {
     # Doctor can provision the managed database unless lifecycle management is disabled.
     $previousDbManage = $env:MACHINA_DB_MANAGE
@@ -657,12 +671,17 @@ if ($databaseReady -eq $false) {
 Write-Host ""
 if ($SkipInit) {
     Write-Host "Machina files installed. Database initialization skipped."
+    Write-Host "Next: machina init, then machina"
 } else {
-    Write-Host "Machina is installed." -ForegroundColor Green
+    Write-Host "Machina is ready." -ForegroundColor Green
+    if ($wizardSetup) {
+        Write-Host "Launching the terminal UI..."
+        & $machina
+        exit $LASTEXITCODE
+    }
+    Write-Host "Start it with:"
+    Write-Host "  machina"
 }
-Write-Host "Next:"
-Write-Host "  machina setup"
-Write-Host "  machina"
 Write-Host ""
 Write-Host "If this PowerShell window does not know 'machina' yet, open a new terminal."
 Write-Host "Docs: https://github.com/kiazh/Machina-Harness#get-started"
