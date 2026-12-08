@@ -2,13 +2,15 @@
 
 This page records a reproducible, zero-cost comparison of the **first model request** each harness sends for one short task. Both harnesses run in an identical fresh workspace against the same local OpenAI-compatible mock provider. The mock returns a fixed assistant message; no paid provider is contacted.
 
-Status: **ok**. Generated 2026-12-08T06:12:24.281434+00:00.
+Status: **ok**. Generated 2026-12-08T07:36:07.508580+00:00.
+
+For a multi-step suite that records task success, total tokens, request count, and wall time, see [HEAD_TO_HEAD_SUITE.md](HEAD_TO_HEAD_SUITE.md). In that suite, "success" means only that the harness executed the expected scripted tool call, surfaced the expected tool result or workspace change, and printed the expected final-answer marker. It is a harness/tool-loop fidelity check, **not** a measure of model quality, answer quality, general cost savings, or a win/loss ranking.
 
 ## Task and method
 
 - Prompt: `Read README.md and reply with its first heading`
 - Workspace: one file, `README.md`, identical bytes for both runs.
-- Provider: loopback-only mock at `http://127.0.0.1:62540`; both harnesses use model id `mock`.
+- Provider: loopback-only mock at `http://127.0.0.1:65083`; both harnesses use model id `mock`.
 - Fixed assistant reply: `# Head-to-Head Benchmark Fixture`.
 - Selection: the first chat-completions request that carries tools and the task prompt. Auxiliary calls (for example, session-title or memory-extraction requests) are ignored and listed separately.
 - Token basis: `tiktoken:cl100k_base` via `machina.core.assembler.get_token_count`; this is a shared proxy, not a native tokenizer for either provider.
@@ -19,7 +21,7 @@ Status: **ok**. Generated 2026-12-08T06:12:24.281434+00:00.
 | --- | --- |
 | Platform | macOS-26.5.1-arm64-arm-64bit |
 | Python | 3.12.13 |
-| Machina | 2.5.1 (git `v2.5.1-94-g29decec8`) |
+| Machina | 2.5.1 (git `v2.5.1-120-g065d26d9`) |
 | OpenCode | opencode v2.4.2 |
 | OpenCode binary | `/Users/shadow/.opencode/bin/opencode` |
 | Isolated database | throwaway |
@@ -73,6 +75,7 @@ Comparable:
 Not comparable (and not claimed):
 
 - Model quality, answer correctness, task success, tool-call accuracy, latency, throughput, cost, or conversation quality.
+- The multi-step suite's success column as evidence of model quality. It is a harness/tool-loop fidelity check against a scripted mock, not a model or product ranking.
 - Later-turn behavior, compaction, retries, cache hits, or tool-result tokens; only the first request is in scope.
 - Native provider token accounting. `cl100k_base` is a stable shared proxy; a real provider may tokenize the same bytes differently.
 - Different OpenCode or Machina versions, user configurations, installed skills/plugins/MCP servers, or a repository workspace with `AGENTS.md` or project instructions. Each of those changes the measured surface.

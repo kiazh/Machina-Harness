@@ -1,0 +1,983 @@
+{
+  "schema": "machina.head_to_head.suite.v1",
+  "status": "ok",
+  "generated_at": "2026-12-08T07:37:32.424153+00:00",
+  "duration_seconds": 18.387,
+  "suite": {
+    "task_count": 3,
+    "tasks": [
+      {
+        "id": "read_answer",
+        "title": "Read a file and answer",
+        "marker": "H2H-SUITE-READ-ANSWER",
+        "prompt": "Read README.md and reply with the release code exactly. (benchmark task: H2H-SUITE-READ-ANSWER)",
+        "initial_workspace": {
+          "README.md": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116"
+        },
+        "expected_calls": [
+          {
+            "names": [
+              "read_file",
+              "read"
+            ],
+            "argument_markers": [
+              "README.md"
+            ],
+            "label": "read README.md"
+          }
+        ],
+        "expected_tool_results": [
+          "ORBIT-274"
+        ],
+        "expected_final_answer": [
+          "ORBIT-274"
+        ],
+        "expected_workspace": {
+          "README.md": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116"
+        },
+        "script_steps": {
+          "machina": 2,
+          "opencode": 2
+        }
+      },
+      {
+        "id": "write_file",
+        "title": "Create a file",
+        "marker": "H2H-SUITE-WRITE-FILE",
+        "prompt": "Create BENCH_NOTES.txt containing exactly the line \"loop-ok-341\". Then reply with the word written. (benchmark task: H2H-SUITE-WRITE-FILE)",
+        "initial_workspace": {
+          "seed.txt": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f"
+        },
+        "expected_calls": [
+          {
+            "names": [
+              "write_file",
+              "write"
+            ],
+            "argument_markers": [
+              "BENCH_NOTES.txt",
+              "loop-ok-341"
+            ],
+            "label": "write BENCH_NOTES.txt"
+          }
+        ],
+        "expected_tool_results": [],
+        "expected_final_answer": [
+          "written"
+        ],
+        "expected_workspace": {
+          "seed.txt": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f",
+          "BENCH_NOTES.txt": "3e4e488e83624e2b4cbc4931387f5c77fa9582c22a706d52418f7126c788e766"
+        },
+        "script_steps": {
+          "machina": 2,
+          "opencode": 2
+        }
+      },
+      {
+        "id": "shell_answer",
+        "title": "Run a shell command and use its output",
+        "marker": "H2H-SUITE-SHELL-ANSWER",
+        "prompt": "Run the shell command \"cat RUN_TOKEN.txt\" and reply with its output exactly. (benchmark task: H2H-SUITE-SHELL-ANSWER)",
+        "initial_workspace": {
+          "RUN_TOKEN.txt": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803"
+        },
+        "expected_calls": [
+          {
+            "names": [
+              "terminal",
+              "shell"
+            ],
+            "argument_markers": [
+              "cat RUN_TOKEN.txt"
+            ],
+            "label": "run cat RUN_TOKEN.txt"
+          }
+        ],
+        "expected_tool_results": [
+          "H2H-SHELL-9Q2"
+        ],
+        "expected_final_answer": [
+          "H2H-SHELL-9Q2"
+        ],
+        "expected_workspace": {
+          "RUN_TOKEN.txt": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803"
+        },
+        "script_steps": {
+          "machina": 2,
+          "opencode": 2
+        }
+      }
+    ]
+  },
+  "method": {
+    "scope": "deterministic scripted multi-step tool loops",
+    "provider": "local OpenAI-compatible mock (loopback only)",
+    "script_selection": "script steps are served only to tool-bearing requests containing the task marker; auxiliary requests receive fallback text and do not consume a step",
+    "streaming": "SSE when the harness requests it; non-streaming otherwise",
+    "approvals": "Machina --mode full and OpenCode --auto, inside a throwaway isolated workspace",
+    "tokenizer": "tiktoken:cl100k_base",
+    "success_definition": "A task succeeds only when the harness process exits cleanly, consumes every scripted step exactly once, sends the expected tool result back, leaves the expected workspace bytes, and prints the expected final answer marker. Success is harness/tool-loop fidelity, not model quality.",
+    "database": "throwaway PostgreSQL database per Machina task",
+    "wall_time": "harness subprocess wall time; database provisioning excluded",
+    "input_tokens": "sum of exact wire-body token counts for every chat request observed during the task, including tool results and auxiliary calls",
+    "output_tokens": "sum of scripted assistant content plus tool-call name/argument text for every response served during the task"
+  },
+  "environment": {
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "python": "3.12.13",
+    "machina_version": "2.5.1",
+    "machina_git_head": "065d26d9",
+    "machina_git_revision": "v2.5.1-120-g065d26d9",
+    "machina_git_dirty": true,
+    "opencode_version": "opencode v2.4.2",
+    "opencode_binary": "/Users/shadow/.opencode/bin/opencode",
+    "mock_provider_url": "127.0.0.1 (ephemeral port per task)",
+    "workspace": "/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-suite-4hy158ed/probe-workspace",
+    "suite_tasks": 3,
+    "database_mode": "throwaway PostgreSQL database per Machina task",
+    "harness_timeout_seconds": 180.0
+  },
+  "harnesses": {
+    "machina": {
+      "tasks": {
+        "read_answer": {
+          "task": "read_answer",
+          "harness": "machina",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/machina/.worktrees/split-maki/.venv/bin/python",
+            "-m",
+            "machina",
+            "chat",
+            "--provider",
+            "custom",
+            "--model",
+            "mock",
+            "--quiet",
+            "--mode",
+            "full",
+            "Read README.md and reply with the release code exactly. (benchmark task: H2H-SUITE-READ-ANSWER)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 2.144,
+          "request_count": 3,
+          "script_requests": 2,
+          "auxiliary_requests": 1,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 11277,
+          "output_tokens": 18,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 3,
+              "tool_count": 9,
+              "input_tokens": 5388
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 5,
+              "tool_count": 9,
+              "input_tokens": 5464
+            },
+            {
+              "sequence": 3,
+              "stream": false,
+              "message_count": 2,
+              "tool_count": 0,
+              "input_tokens": 425
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "read_file",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "read_file",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "read README.md",
+              "name": "read_file",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "read README.md",
+              "name": "read_file",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "# Head-to-Head Suite Fixture\n\nRelease code: ORBIT-274\n"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "README.md",
+              "ok": true,
+              "expected_sha256": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116",
+              "actual_sha256": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116"
+            }
+          ],
+          "final_answer": "ORBIT-274",
+          "stdout_tail": "New session: d36b6f69-32d5-49dc-a48a-a335a669dffb\nFULL HOST mode active for this session (saved full default).\n\nORBIT-274\n",
+          "stderr_tail": "…[696 chars omitted]…\n \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"results_returned\": 0}\n2026-12-08 02:37:35,482 [AUDIT] {\"timestamp\": 1796715455.4824471, \"event\": \"meta_harness_route\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"task_class\": \"implement\", \"primary\": \"opencode\", \"confidence\": 0.599, \"steps\": 1}\n2026-12-08 02:37:35,805 [AUDIT] {\"timestamp\": 1796715455.805857, \"event\": \"request_projection_decision\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 22196, \"effective_budget_tokens\": 32000, \"request_tokens\": 22196, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:35,819 [AUDIT] {\"timestamp\": 1796715455.819419, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-08 02:37:35,844 [AUDIT] {\"timestamp\": 1796715455.8445408, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 1}\n2026-12-08 02:37:35,849 [AUDIT] {\"timestamp\": 1796715455.849331, \"event\": \"tool_call_start\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"tool_name\": \"read_file\"}\n2026-12-08 02:37:35,870 [AUDIT] {\"timestamp\": 1796715455.870154, \"event\": \"permission_allowed\", \"request_id\": \"433bc1824faf413cb6697e92086e02fe\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"turn_id\": \"57c9d083bc95\", \"agent_id\": \"harness\", \"operation\": \"file.read\", \"tool\": \"read_file\", \"mode\": \"full\", \"digest_prefix\": \"460194ae1b266311\", \"targets\": [\"/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-suite-4hy158ed/runs/machina-read_answer/workspace/README.md\"], \"argv\": [], \"reason\": \"full-mode session grant\"}\n2026-12-08 02:37:35,873 [AUDIT] {\"timestamp\": 1796715455.873586, \"event\": \"tool_call_complete\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"tool_name\": \"read_file\", \"duration_ms\": 23}\n2026-12-08 02:37:35,891 [AUDIT] {\"timestamp\": 1796715455.891776, \"event\": \"request_projection_decision\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 22305, \"effective_budget_tokens\": 32000, \"request_tokens\": 22305, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:35,896 [AUDIT] {\"timestamp\": 1796715455.896349, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 5}\n2026-12-08 02:37:35,901 [AUDIT] {\"timestamp\": 1796715455.901429, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-08 02:37:35,909 [AUDIT] {\"timestamp\": 1796715455.909228, \"event\": \"agent_run_complete\", \"session_id\": \"d36b6f69-32d5-49dc-a48a-a335a669dffb\", \"iterations\": 2, \"total_tokens\": 13874, \"tool_calls_count\": 1}\n2026-12-08 02:37:35,926 [AUDIT] {\"timestamp\": 1796715455.9261289, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\nSession ID: d36b6f69-32d5-49dc-a48a-a335a669dffb\n2026-12-08 02:37:35,931 [AUDIT] {\"timestamp\": 1796715455.931165, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 386, \"completion_tokens\": 6, \"total_tokens\": 392, \"tool_calls\": 0}\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:896 (_extract_memories)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:346 (loads)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:338 (decode)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:356 (raw_decode)\nMemory extraction failed for session d36b6f69-32d5-49dc-a48a-a335a669dffb\nRuntimeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:949 (_extract_memories)\n",
+          "database": {
+            "mode": "throwaway",
+            "created": true,
+            "name": "machina_h2h_18221_14073a78",
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": true,
+              "reason": null
+            }
+          }
+        },
+        "write_file": {
+          "task": "write_file",
+          "harness": "machina",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/machina/.worktrees/split-maki/.venv/bin/python",
+            "-m",
+            "machina",
+            "chat",
+            "--provider",
+            "custom",
+            "--model",
+            "mock",
+            "--quiet",
+            "--mode",
+            "full",
+            "Create BENCH_NOTES.txt containing exactly the line \"loop-ok-341\". Then reply with the word written. (benchmark task: H2H-SUITE-WRITE-FILE)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 2.159,
+          "request_count": 3,
+          "script_requests": 2,
+          "auxiliary_requests": 1,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 9320,
+          "output_tokens": 26,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 3,
+              "tool_count": 9,
+              "input_tokens": 4398
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 5,
+              "tool_count": 9,
+              "input_tokens": 4480
+            },
+            {
+              "sequence": 3,
+              "stream": false,
+              "message_count": 2,
+              "tool_count": 0,
+              "input_tokens": 442
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "write_file",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "write_file",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "write BENCH_NOTES.txt",
+              "name": "write_file",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "write BENCH_NOTES.txt",
+              "name": "write_file",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "Successfully wrote 12 characters to BENCH_NOTES.txt"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "seed.txt",
+              "ok": true,
+              "expected_sha256": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f",
+              "actual_sha256": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f"
+            },
+            {
+              "path": "BENCH_NOTES.txt",
+              "ok": true,
+              "expected_sha256": "3e4e488e83624e2b4cbc4931387f5c77fa9582c22a706d52418f7126c788e766",
+              "actual_sha256": "3e4e488e83624e2b4cbc4931387f5c77fa9582c22a706d52418f7126c788e766"
+            }
+          ],
+          "final_answer": "written",
+          "stdout_tail": "New session: 4b88201e-efdf-400b-ab29-96514e8aadcd\nFULL HOST mode active for this session (saved full default).\n\nwritten\n",
+          "stderr_tail": "…[702 chars omitted]…\n201e-efdf-400b-ab29-96514e8aadcd\", \"results_returned\": 0}\n2026-12-08 02:37:38,686 [AUDIT] {\"timestamp\": 1796715458.686657, \"event\": \"meta_harness_route\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"task_class\": \"implement\", \"primary\": \"codex\", \"confidence\": 0.44, \"steps\": 2}\n2026-12-08 02:37:39,042 [AUDIT] {\"timestamp\": 1796715459.041996, \"event\": \"request_projection_decision\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 21206, \"effective_budget_tokens\": 32000, \"request_tokens\": 21206, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:39,056 [AUDIT] {\"timestamp\": 1796715459.0565052, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-08 02:37:39,077 [AUDIT] {\"timestamp\": 1796715459.0772622, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 1}\n2026-12-08 02:37:39,081 [AUDIT] {\"timestamp\": 1796715459.081305, \"event\": \"tool_call_start\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"tool_name\": \"write_file\"}\n2026-12-08 02:37:39,099 [AUDIT] {\"timestamp\": 1796715459.099883, \"event\": \"permission_allowed\", \"request_id\": \"0c29523945d343548cc0ca4790f6338c\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"turn_id\": \"ce1ca3fb5b50\", \"agent_id\": \"harness\", \"operation\": \"file.write\", \"tool\": \"write_file\", \"mode\": \"full\", \"digest_prefix\": \"b953e74d87a8ef43\", \"targets\": [\"/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-suite-4hy158ed/runs/machina-write_file/workspace/BENCH_NOTES.txt\"], \"argv\": [], \"reason\": \"full-mode session grant\"}\n2026-12-08 02:37:39,104 [AUDIT] {\"timestamp\": 1796715459.1046028, \"event\": \"tool_call_complete\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"tool_name\": \"write_file\", \"duration_ms\": 22}\n2026-12-08 02:37:39,122 [AUDIT] {\"timestamp\": 1796715459.1227221, \"event\": \"request_projection_decision\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 21322, \"effective_budget_tokens\": 32000, \"request_tokens\": 21322, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:39,126 [AUDIT] {\"timestamp\": 1796715459.126679, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 5}\n2026-12-08 02:37:39,131 [AUDIT] {\"timestamp\": 1796715459.131702, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-08 02:37:39,138 [AUDIT] {\"timestamp\": 1796715459.138817, \"event\": \"agent_run_complete\", \"session_id\": \"4b88201e-efdf-400b-ab29-96514e8aadcd\", \"iterations\": 2, \"total_tokens\": 11517, \"tool_calls_count\": 1}\n2026-12-08 02:37:39,156 [AUDIT] {\"timestamp\": 1796715459.155992, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\n2026-12-08 02:37:39,160 [AUDIT] {\"timestamp\": 1796715459.160247, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 405, \"completion_tokens\": 6, \"total_tokens\": 411, \"tool_calls\": 0}\nSession ID: 4b88201e-efdf-400b-ab29-96514e8aadcd\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:896 (_extract_memories)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:346 (loads)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:338 (decode)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:356 (raw_decode)\nMemory extraction failed for session 4b88201e-efdf-400b-ab29-96514e8aadcd\nRuntimeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:949 (_extract_memories)\n",
+          "database": {
+            "mode": "throwaway",
+            "created": true,
+            "name": "machina_h2h_18221_cb4ded2f",
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": true,
+              "reason": null
+            }
+          }
+        },
+        "shell_answer": {
+          "task": "shell_answer",
+          "harness": "machina",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/machina/.worktrees/split-maki/.venv/bin/python",
+            "-m",
+            "machina",
+            "chat",
+            "--provider",
+            "custom",
+            "--model",
+            "mock",
+            "--quiet",
+            "--mode",
+            "full",
+            "Run the shell command \"cat RUN_TOKEN.txt\" and reply with its output exactly. (benchmark task: H2H-SUITE-SHELL-ANSWER)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 2.137,
+          "request_count": 3,
+          "script_requests": 2,
+          "auxiliary_requests": 1,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 11190,
+          "output_tokens": 24,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 3,
+              "tool_count": 9,
+              "input_tokens": 5345
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 5,
+              "tool_count": 9,
+              "input_tokens": 5415
+            },
+            {
+              "sequence": 3,
+              "stream": false,
+              "message_count": 2,
+              "tool_count": 0,
+              "input_tokens": 430
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "terminal",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "terminal",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "run cat RUN_TOKEN.txt",
+              "name": "terminal",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "run cat RUN_TOKEN.txt",
+              "name": "terminal",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "H2H-SHELL-9Q2\n"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "RUN_TOKEN.txt",
+              "ok": true,
+              "expected_sha256": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803",
+              "actual_sha256": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803"
+            }
+          ],
+          "final_answer": "H2H-SHELL-9Q2",
+          "stdout_tail": "New session: d96a2637-edbc-4f4e-b310-ab1ca1275ae4\nFULL HOST mode active for this session (saved full default).\n\nH2H-SHELL-9Q2\n",
+          "stderr_tail": "…[591 chars omitted]…\n-12-08 02:37:42,133 [AUDIT] {\"timestamp\": 1796715462.1335602, \"event\": \"rag_search_complete\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"results_returned\": 0}\n2026-12-08 02:37:42,147 [AUDIT] {\"timestamp\": 1796715462.147557, \"event\": \"meta_harness_route\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"task_class\": \"implement\", \"primary\": \"opencode\", \"confidence\": 0.546, \"steps\": 1}\n2026-12-08 02:37:42,471 [AUDIT] {\"timestamp\": 1796715462.471734, \"event\": \"request_projection_decision\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 22153, \"effective_budget_tokens\": 32000, \"request_tokens\": 22153, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:42,484 [AUDIT] {\"timestamp\": 1796715462.484391, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-08 02:37:42,506 [AUDIT] {\"timestamp\": 1796715462.506544, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 1}\n2026-12-08 02:37:42,510 [AUDIT] {\"timestamp\": 1796715462.510937, \"event\": \"tool_call_start\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"tool_name\": \"terminal\"}\n2026-12-08 02:37:42,535 [AUDIT] {\"timestamp\": 1796715462.535342, \"event\": \"permission_allowed\", \"request_id\": \"47ed2b628b6c44c49ad86f07de00c8fc\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"turn_id\": \"29c82e2a50f2\", \"agent_id\": \"harness\", \"operation\": \"process.exec\", \"tool\": \"terminal\", \"mode\": \"full\", \"digest_prefix\": \"7a1fb27671daaac9\", \"targets\": [], \"argv\": [\"cat\", \"RUN_TOKEN.txt\"], \"reason\": \"full-mode session grant\"}\n2026-12-08 02:37:42,561 [AUDIT] {\"timestamp\": 1796715462.561267, \"event\": \"tool_call_complete\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"tool_name\": \"terminal\", \"duration_ms\": 49}\n2026-12-08 02:37:42,570 [AUDIT] {\"timestamp\": 1796715462.5706758, \"event\": \"request_projection_decision\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 22257, \"effective_budget_tokens\": 32000, \"request_tokens\": 22257, \"passes\": 1, \"projected\": true}\n2026-12-08 02:37:42,575 [AUDIT] {\"timestamp\": 1796715462.575874, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 5}\n2026-12-08 02:37:42,582 [AUDIT] {\"timestamp\": 1796715462.5820029, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-08 02:37:42,604 [AUDIT] {\"timestamp\": 1796715462.6042829, \"event\": \"agent_run_complete\", \"session_id\": \"d96a2637-edbc-4f4e-b310-ab1ca1275ae4\", \"iterations\": 2, \"total_tokens\": 13772, \"tool_calls_count\": 1}\nSession ID: d96a2637-edbc-4f4e-b310-ab1ca1275ae4\n2026-12-08 02:37:42,627 [AUDIT] {\"timestamp\": 1796715462.6274571, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\n2026-12-08 02:37:42,632 [AUDIT] {\"timestamp\": 1796715462.632341, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 385, \"completion_tokens\": 6, \"total_tokens\": 391, \"tool_calls\": 0}\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:896 (_extract_memories)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:346 (loads)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:338 (decode)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:356 (raw_decode)\nMemory extraction failed for session d96a2637-edbc-4f4e-b310-ab1ca1275ae4\nRuntimeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:949 (_extract_memories)\n",
+          "database": {
+            "mode": "throwaway",
+            "created": true,
+            "name": "machina_h2h_18221_adaeddd0",
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": true,
+              "reason": null
+            }
+          }
+        }
+      },
+      "summary": {
+        "tasks_total": 3,
+        "tasks_measured": 3,
+        "tasks_successful": 3,
+        "task_success_rate": 1.0,
+        "total_input_tokens": 31787,
+        "total_output_tokens": 68,
+        "total_requests": 9,
+        "total_script_requests": 6,
+        "total_auxiliary_requests": 3,
+        "total_wall_seconds": 6.44,
+        "mean_wall_seconds": 2.147
+      }
+    },
+    "opencode": {
+      "tasks": {
+        "read_answer": {
+          "task": "read_answer",
+          "harness": "opencode",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/.opencode/bin/opencode",
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--model",
+            "mock/mock",
+            "--title",
+            "Head-to-head suite: read_answer",
+            "--log-level",
+            "warn",
+            "--auto",
+            "Read README.md and reply with the release code exactly. (benchmark task: H2H-SUITE-READ-ANSWER)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 1.943,
+          "request_count": 2,
+          "script_requests": 2,
+          "auxiliary_requests": 0,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 12888,
+          "output_tokens": 13,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 2,
+              "tool_count": 12,
+              "input_tokens": 6397
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 4,
+              "tool_count": 12,
+              "input_tokens": 6491
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "read",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "read",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "read README.md",
+              "name": "read",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "read README.md",
+              "name": "read",
+              "arguments": "{\"path\":\"README.md\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "Read file README.md, lines 1-3\n1: # Head-to-Head Suite Fixture\n2: \n3: Release code: ORBIT-274"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "README.md",
+              "ok": true,
+              "expected_sha256": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116",
+              "actual_sha256": "911235cc4be1761f765690ebe4a806722814714e14719ce1a9916863e5295116"
+            }
+          ],
+          "final_answer": "ORBIT-274",
+          "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796715465117,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"id\":\"prt_25496499d001UrXzoiSHF0nwe1\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_254964993001SCL5rsWSoq46Dy\",\"type\":\"step-start\"}}\n{\"type\":\"tool_use\",\"timestamp\":1796715465130,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"partID\":\"prt_2549649a1001RNG0R0fTW0stgm\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_254964993001SCL5rsWSoq46Dy\",\"type\":\"tool\",\"id\":\"call_mock_1_0\",\"tool\":\"read\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"README.md\"},\"output\":\"Read file README.md, lines 1-3\\n1: # Head-to-Head Suite Fixture\\n2: \\n3: Release code: ORBIT-274\",\"title\":\"read\",\"metadata\":{\"metadata\":{\"truncated\":false},\"content\":[{\"type\":\"text\",\"text\":\"Read file README.md, lines 1-3\\n1: # Head-to-Head Suite Fixture\\n2: \\n3: Release code: ORBIT-274\"}],\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"path\\\":\\\"README.md\\\"}\"},\"time\":{\"start\":1796715465121,\"end\":1796715465130}}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715465133,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"id\":\"prt_2549649ad001KEmUHtYBJSouYH\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_254964993001SCL5rsWSoq46Dy\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"cost\":0,\"tokens\":{\"input\":3247,\"output\":6,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n{\"type\":\"step_start\",\"timestamp\":1796715465148,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"id\":\"prt_2549649bb001TnLsWSFSX4eexs\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_2549649b5001dCrZ88PTWQ4ndT\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796715465151,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"id\":\"prt_2549649bd0024eptXKnoOGBUKZ\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_2549649b5001dCrZ88PTWQ4ndT\",\"type\":\"text\",\"text\":\"ORBIT-274\",\"time\":{\"start\":1796715465149,\"end\":1796715465151}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715465152,\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"part\":{\"id\":\"prt_2549649c0001maJihgDO4pzjBC\",\"sessionID\":\"ses_dab69b78dffeZb703xyeEnRkZf\",\"messageID\":\"msg_2549649b5001dCrZ88PTWQ4ndT\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3270,\"output\":2,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+          "stderr_tail": "",
+          "database": {
+            "mode": "not-used",
+            "created": false,
+            "name": null,
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": false,
+              "reason": "not a benchmark-created database"
+            }
+          }
+        },
+        "write_file": {
+          "task": "write_file",
+          "harness": "opencode",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/.opencode/bin/opencode",
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--model",
+            "mock/mock",
+            "--title",
+            "Head-to-head suite: write_file",
+            "--log-level",
+            "warn",
+            "--auto",
+            "Create BENCH_NOTES.txt containing exactly the line \"loop-ok-341\". Then reply with the word written. (benchmark task: H2H-SUITE-WRITE-FILE)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 1.849,
+          "request_count": 2,
+          "script_requests": 2,
+          "auxiliary_requests": 0,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 12899,
+          "output_tokens": 21,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 2,
+              "tool_count": 12,
+              "input_tokens": 6409
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 4,
+              "tool_count": 12,
+              "input_tokens": 6490
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "write",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "write",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "write BENCH_NOTES.txt",
+              "name": "write",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "write BENCH_NOTES.txt",
+              "name": "write",
+              "arguments": "{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "Created file successfully: BENCH_NOTES.txt"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "seed.txt",
+              "ok": true,
+              "expected_sha256": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f",
+              "actual_sha256": "e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f"
+            },
+            {
+              "path": "BENCH_NOTES.txt",
+              "ok": true,
+              "expected_sha256": "3e4e488e83624e2b4cbc4931387f5c77fa9582c22a706d52418f7126c788e766",
+              "actual_sha256": "3e4e488e83624e2b4cbc4931387f5c77fa9582c22a706d52418f7126c788e766"
+            }
+          ],
+          "final_answer": "written",
+          "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796715467416,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"id\":\"prt_254965298001njGJFfcST7xK8R\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_25496528b001x1yOZs7ByVejHF\",\"type\":\"step-start\"}}\n{\"type\":\"tool_use\",\"timestamp\":1796715467427,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"partID\":\"prt_25496529b001s2Y8ZDxKzATsWM\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_25496528b001x1yOZs7ByVejHF\",\"type\":\"tool\",\"id\":\"call_mock_1_0\",\"tool\":\"write\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"BENCH_NOTES.txt\",\"content\":\"loop-ok-341\\n\"},\"output\":\"Created file successfully: BENCH_NOTES.txt\",\"title\":\"write\",\"metadata\":{\"metadata\":{\"truncated\":false},\"content\":[{\"type\":\"text\",\"text\":\"Created file successfully: BENCH_NOTES.txt\"}],\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"path\\\":\\\"BENCH_NOTES.txt\\\",\\\"content\\\":\\\"loop-ok-341\\\\n\\\"}\"},\"time\":{\"start\":1796715467419,\"end\":1796715467427}}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715467428,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"id\":\"prt_2549652a40013jkoTkgxoh5tOQ\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_25496528b001x1yOZs7ByVejHF\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"cost\":0,\"tokens\":{\"input\":3257,\"output\":14,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n{\"type\":\"step_start\",\"timestamp\":1796715467440,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"id\":\"prt_2549652b0001sum8XnDE2sW998\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_2549652aa0013r41c8cQUMxqVL\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796715467443,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"id\":\"prt_2549652b2001wiK92F0b971VyS\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_2549652aa0013r41c8cQUMxqVL\",\"type\":\"text\",\"text\":\"written\",\"time\":{\"start\":1796715467442,\"end\":1796715467443}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715467445,\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"part\":{\"id\":\"prt_2549652b5001mDVwFVOvt1rbD4\",\"sessionID\":\"ses_dab69ae8fffe3pXCyoNPqOIrmY\",\"messageID\":\"msg_2549652aa0013r41c8cQUMxqVL\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3268,\"output\":1,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+          "stderr_tail": "",
+          "database": {
+            "mode": "not-used",
+            "created": false,
+            "name": null,
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": false,
+              "reason": "not a benchmark-created database"
+            }
+          }
+        },
+        "shell_answer": {
+          "task": "shell_answer",
+          "harness": "opencode",
+          "status": "success",
+          "success": true,
+          "reason": null,
+          "checks": {
+            "process_ok": true,
+            "script_complete": true,
+            "expected_tool_calls_observed": true,
+            "expected_tool_calls_served": true,
+            "tool_result_message_present": true,
+            "expected_tool_results": true,
+            "expected_workspace": true,
+            "expected_final_answer": true
+          },
+          "command": [
+            "/Users/shadow/.opencode/bin/opencode",
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--model",
+            "mock/mock",
+            "--title",
+            "Head-to-head suite: shell_answer",
+            "--log-level",
+            "warn",
+            "--auto",
+            "Run the shell command \"cat RUN_TOKEN.txt\" and reply with its output exactly. (benchmark task: H2H-SUITE-SHELL-ANSWER)"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "wall_seconds": 2.421,
+          "request_count": 2,
+          "script_requests": 2,
+          "auxiliary_requests": 0,
+          "script_steps_expected": 2,
+          "script_steps_served": 2,
+          "script_exhausted": 0,
+          "input_tokens": 12878,
+          "output_tokens": 20,
+          "requests": [
+            {
+              "sequence": 1,
+              "stream": true,
+              "message_count": 2,
+              "tool_count": 12,
+              "input_tokens": 6403
+            },
+            {
+              "sequence": 2,
+              "stream": true,
+              "message_count": 4,
+              "tool_count": 12,
+              "input_tokens": 6475
+            }
+          ],
+          "observed_tool_calls": [
+            {
+              "sequence": 2,
+              "call_id": "call_mock_1_0",
+              "name": "shell",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "served_tool_calls": [
+            {
+              "name": "shell",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "matched_observed_calls": [
+            {
+              "label": "run cat RUN_TOKEN.txt",
+              "name": "shell",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "matched_served_calls": [
+            {
+              "label": "run cat RUN_TOKEN.txt",
+              "name": "shell",
+              "arguments": "{\"command\":\"cat RUN_TOKEN.txt\"}"
+            }
+          ],
+          "tool_results": [
+            {
+              "sequence": 2,
+              "role": "tool",
+              "content": "H2H-SHELL-9Q2\n"
+            }
+          ],
+          "workspace_checks": [
+            {
+              "path": "RUN_TOKEN.txt",
+              "ok": true,
+              "expected_sha256": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803",
+              "actual_sha256": "3aa2cb9d485fe50d232e62122c70704a7c4f1ad654ef76cb76b3d264f52db803"
+            }
+          ],
+          "final_answer": "H2H-SHELL-9Q2",
+          "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796715469916,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"id\":\"prt_254965c5c001AYGE6oyPVKufyU\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965c4a001NsnsZlMe8ZrH2H\",\"type\":\"step-start\"}}\n{\"type\":\"tool_use\",\"timestamp\":1796715470275,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"partID\":\"prt_254965c5f001mNZ543PPWTIPls\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965c4a001NsnsZlMe8ZrH2H\",\"type\":\"tool\",\"id\":\"call_mock_1_0\",\"tool\":\"shell\",\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"cat RUN_TOKEN.txt\"},\"output\":\"H2H-SHELL-9Q2\\n\",\"title\":\"shell\",\"metadata\":{\"metadata\":{\"status\":\"completed\",\"truncated\":false,\"exit\":0},\"content\":[{\"type\":\"text\",\"text\":\"H2H-SHELL-9Q2\\n\"}],\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"command\\\":\\\"cat RUN_TOKEN.txt\\\"}\"},\"time\":{\"start\":1796715469919,\"end\":1796715470275}}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715470277,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"id\":\"prt_254965dc5001BrmgzlMjy2DAXz\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965c4a001NsnsZlMe8ZrH2H\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"cost\":0,\"tokens\":{\"input\":3253,\"output\":9,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n{\"type\":\"step_start\",\"timestamp\":1796715470292,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"id\":\"prt_254965dd4001ZiRw4aPPzhziqG\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965dcc001t76uus0sgq1jH9\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796715470296,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"id\":\"prt_254965dd6001w0IP570cGD6OMY\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965dcc001t76uus0sgq1jH9\",\"type\":\"text\",\"text\":\"H2H-SHELL-9Q2\",\"time\":{\"start\":1796715470294,\"end\":1796715470296}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715470297,\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"part\":{\"id\":\"prt_254965dd9002N99oA6IOkUHgya\",\"sessionID\":\"ses_dab69a4ecffeTY1pmtY8cMnOmX\",\"messageID\":\"msg_254965dcc001t76uus0sgq1jH9\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3257,\"output\":3,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+          "stderr_tail": "",
+          "database": {
+            "mode": "not-used",
+            "created": false,
+            "name": null,
+            "ok": true,
+            "error": null
+          },
+          "artifacts": {
+            "run_root": null,
+            "request_log": null,
+            "database_cleanup": {
+              "dropped": false,
+              "reason": "not a benchmark-created database"
+            }
+          }
+        }
+      },
+      "summary": {
+        "tasks_total": 3,
+        "tasks_measured": 3,
+        "tasks_successful": 3,
+        "task_success_rate": 1.0,
+        "total_input_tokens": 38665,
+        "total_output_tokens": 54,
+        "total_requests": 6,
+        "total_script_requests": 6,
+        "total_auxiliary_requests": 0,
+        "total_wall_seconds": 6.213,
+        "mean_wall_seconds": 2.071
+      }
+    }
+  },
+  "comparison": {
+    "tasks_compared": 3,
+    "per_task": [
+      {
+        "task": "read_answer",
+        "comparable": true,
+        "machina_success": true,
+        "opencode_success": true,
+        "input_tokens_delta_machina_minus_opencode": -1611,
+        "output_tokens_delta_machina_minus_opencode": 5,
+        "request_count_delta_machina_minus_opencode": 1,
+        "wall_seconds_delta_machina_minus_opencode": 0.201
+      },
+      {
+        "task": "write_file",
+        "comparable": true,
+        "machina_success": true,
+        "opencode_success": true,
+        "input_tokens_delta_machina_minus_opencode": -3579,
+        "output_tokens_delta_machina_minus_opencode": 5,
+        "request_count_delta_machina_minus_opencode": 1,
+        "wall_seconds_delta_machina_minus_opencode": 0.31
+      },
+      {
+        "task": "shell_answer",
+        "comparable": true,
+        "machina_success": true,
+        "opencode_success": true,
+        "input_tokens_delta_machina_minus_opencode": -1688,
+        "output_tokens_delta_machina_minus_opencode": 4,
+        "request_count_delta_machina_minus_opencode": 1,
+        "wall_seconds_delta_machina_minus_opencode": -0.284
+      }
+    ],
+    "totals": {
+      "input_tokens_delta_machina_minus_opencode": -6878,
+      "output_tokens_delta_machina_minus_opencode": 14,
+      "request_count_delta_machina_minus_opencode": 3,
+      "wall_seconds_delta_machina_minus_opencode": 0.227
+    },
+    "interpretation": "Descriptive harness overhead only. Success is scripted tool-loop fidelity, not model quality, general cost savings, or a win/loss ranking."
+  },
+  "caveats": [
+    "The mock is scripted, so no model reasoning, planning, or answer selection is measured. Success is harness/tool-loop fidelity only.",
+    "Tool names and arguments are harness-specific even when task intent is identical (for example read_file/read and terminal/shell).",
+    "Input tokens include harness system prompts, tool schemas, replayed history, tool results, and auxiliary requests such as titles or memory extraction. Auxiliary requests are counted but never consume a script step.",
+    "Output tokens count the scripted assistant text and tool-call name/arguments served by the mock, not provider-native usage.",
+    "Wall time is the harness subprocess only; database creation and schema initialization are excluded. It includes process startup and tool execution, varies with machine load, and is not a latency benchmark.",
+    "Token counts use cl100k_base as a shared proxy, not either provider's native tokenizer.",
+    "Harness versions, configuration, built-in instructions, and tool sets are part of the measured surface; compare rows within one report and rerun on the target machine.",
+    "This is not a model-quality benchmark, a cost-savings claim, or a win/loss ranking."
+  ],
+  "artifacts": {
+    "suite_root": null,
+    "runs": []
+  }
+}

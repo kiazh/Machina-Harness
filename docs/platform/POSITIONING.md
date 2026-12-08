@@ -87,7 +87,9 @@ Evidence: `machina/core/request_gate.py`, `machina/core/projection.py`,
 
 - **"Better than OpenCode overall."** Not proven. The current
   [head-to-head](HEAD_TO_HEAD.md) measures first-request input size
-  (4,226 vs 6,361 tokens on one fixed task), not task success or total cost.
+  (4,226 vs 6,361 tokens on one fixed task), not model task success or total
+  cost. The [scripted suite](HEAD_TO_HEAD_SUITE.md) checks only that both
+  harnesses execute and carry forward the expected tool calls.
 - **"Cheaper" or "faster" without the benchmark scope.** The measured result is
   one fixed task with a mock provider and a shared tokenizer proxy.
 - **"Sandboxed plugins."** Plugins run out of process with a manifest

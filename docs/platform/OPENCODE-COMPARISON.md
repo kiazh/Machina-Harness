@@ -11,7 +11,9 @@ durable execution, approval security, memory depth, auditability, multi-agent
 ownership, and plugin isolation. OpenCode is still ahead in plugin ecosystem
 breadth, native-provider compaction, and workspace API breadth. Machina now
 measures lower first-request input overhead on one fixed task
-([method and limits](HEAD_TO_HEAD.md)), but there is no task-success or
+([method and limits](HEAD_TO_HEAD.md)). A separate scripted suite checks
+harness/tool-loop fidelity ([method](HEAD_TO_HEAD_SUITE.md)); it does not
+measure model quality. There is still no model-quality task-success or
 total-cost benchmark.
 
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
@@ -34,7 +36,7 @@ guided action that provisions PostgreSQL and launches the app.
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get`, `artifact.list`, and `workspace.get` are canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch; macOS native acceptance passed | OpenCode (simplicity), Machina (guided setup) |
-| Token efficiency | Mature | First-request benchmark: 4,226 vs 6,361 input tokens on one fixed task; deterministic prompt/tool/compaction budgets with a CI gate; no task-success or total-cost benchmark | Unproven overall; Machina lower first-request input |
+| Token efficiency | Mature | First-request benchmark: 4,226 vs 6,361 input tokens on one fixed task; scripted tool-loop fidelity suite passes for both harnesses; deterministic prompt/tool/compaction budgets with a CI gate; no model-quality or total-cost benchmark | Unproven overall; Machina lower first-request input |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | One action: asks DB/provider/MCP choices, provisions, verifies, launches | Parity on supported hosts |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
