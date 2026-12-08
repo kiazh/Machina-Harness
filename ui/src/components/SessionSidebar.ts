@@ -60,9 +60,9 @@ export class SessionSidebar implements Component {
 			surfaceLine(truncateToWidth(`  ${text}`, total, "…"), total, true);
 		const section = (label: string): string => row(theme.dim(label));
 		const snap = this.snapshot();
-		const title = sanitizeLabelText(snap.title || "New session");
-		const out: string[] = [row(theme.bold(theme.text(title)))];
-		out.push(row(""));
+		// The command bar already carries the session title. Start one row
+		// below it and let Context lead, so "Buddy" is not printed twice.
+		const out: string[] = [row("")];
 
 		const tokens = compactTokens(snap.contextTokens);
 		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;
