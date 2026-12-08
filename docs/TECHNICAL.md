@@ -394,7 +394,7 @@ OpenSpec is a reviewed plan layer over the harness, not an external runner.
 - Settings → Connections lists configured MCP servers and the curated starters in `machina/connectors/catalog.py` (Composio, Airtable, Arcade, GitHub, Firecrawl, Vercel). Added OAuth presets go straight into the browser flow; GitHub stays in `/mcp` because it needs a personal access token. Connected and needs-attention counts are separate, and a failed launch never shows as connected.
 - Direct fixes can stay in the normal edit-and-test flow. The plan path is for behavior changes, ambiguous requirements, and delegated work.
 
-The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py); issue/PR publication is [`machina/plan/publish.py`](../machina/plan/publish.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md), [the shared domain workflow](agents/domain.md), and [the issue tracker guide](agents/issue-tracker.md). Publication is operator-confirmed, never automatic.
+The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/openspec.py); plan file rules live in [`machina/plan/core.py`](../machina/plan/core.py); issue/PR publication is [`machina/plan/publish.py`](../machina/plan/publish.py). The workflow is in [`machina/core/openspec_workflow.md`](../machina/core/openspec_workflow.md) and [the issue tracker guide](agents/issue-tracker.md). Publication is operator-confirmed, never automatic.
 
 ## 5. Gateway, API, and SSE
 
