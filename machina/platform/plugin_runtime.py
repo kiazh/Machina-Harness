@@ -256,7 +256,7 @@ class PluginProcess:
         try:
             process.stdin.write((payload + "\n").encode("utf-8"))
             await process.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError, OSError) as error:
+        except (BrokenPipeError, ConnectionResetError, OSError, RuntimeError) as error:
             raise PluginRuntimeError(
                 self._crash_message("plugin stopped accepting input")
             ) from error

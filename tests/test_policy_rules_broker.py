@@ -234,3 +234,22 @@ def test_policy_rules_accept_a_json_environment_value() -> None:
 def test_policy_rules_refuse_malformed_config(value) -> None:
     with pytest.raises(ValueError):
         validate_value("policy_rules", value)
+
+
+@pytest.mark.asyncio
+async def test_capability_deny_blocks_an_irreversible_send(tmp_path, monkeypatch) -> None:
+    _rules(monkeypatch, [{"action": "opencli-send", "resource": "*", "effect": "deny"}])
+    request = _request(
+        tmp_path,
+        operation="tool.opencli",
+        argv=[],
+        capabilities=["opencli-send"],
+        content='{"site":"example"}',
+    )
+
+    with pytest.raises(ApprovalDenied, match="denied by policy"):
+        await permission_broker.guard(request)
+
+    decision = await permission_broker.preview(request)
+    assert decision.verdict == "denied"
+    assert "denied by policy" in decision.reason
