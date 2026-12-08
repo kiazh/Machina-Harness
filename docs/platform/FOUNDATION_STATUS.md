@@ -38,10 +38,13 @@ path. Do not present an item as shipped until its consumer is live.
 
 ## Next integration order
 
-1. Fresh-host acceptance for native PostgreSQL and both installers without Docker.
+1. Fresh-host acceptance for both installers without Docker. Native PostgreSQL
+   now has a live macOS acceptance run; Linux package-manager and service paths
+   remain.
 2. One REST surface over the canonical service (approvals list/resolve now
    share the gateway's service; session delete/history, approvals resume, and
    context overlap remain).
 3. Plugin transforms/tool-schema promotion and ecosystem breadth.
 4. Native-provider compaction checkpoints.
-5. Fixed head-to-head token/success benchmark.
+5. Head-to-head task suite. A first-request token benchmark is published;
+   task success, total tokens, and cost remain unmeasured.
