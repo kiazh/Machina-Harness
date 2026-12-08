@@ -167,9 +167,9 @@ export class StatusController {
 	}
 
 	/** Slow data for the chat rail; never steals the status page's refresh. */
-	refreshSidebar(): void {
+	async refreshSidebar(): Promise<void> {
 		if (this.host.screen() !== "chat" || this.refreshing) return;
-		void this.refresh(true);
+		await this.refresh(true);
 	}
 
 	async refresh(allowChat = false): Promise<void> {

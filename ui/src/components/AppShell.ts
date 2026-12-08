@@ -71,7 +71,6 @@ export class AppShell {
 		render: (): string[] => this.composerGapRows() > 0 ? [""] : [],
 		invalidate: (): void => {},
 	};
-	private agentBar: (Component & { visible: boolean }) | undefined;
 	private activityBar: (Component & { visible: boolean }) | undefined;
 	/** Cached chrome row budget; invalidated by composer/dock changes. */
 	private chromeCache: { key: string; rows: number } | undefined;
@@ -121,11 +120,6 @@ export class AppShell {
 	setPinnedBar(bar?: PinnedBarSlot): void {
 		this.pinnedBar = bar;
 		this.applyBudgets();
-		this.rebuild();
-	}
-
-	setAgentBar(bar: Component & { visible: boolean }): void {
-		this.agentBar = bar;
 		this.rebuild();
 	}
 
@@ -200,6 +194,10 @@ export class AppShell {
 		const changed = density !== this.density;
 		this.density = density;
 		this.applyBudgets();
+		if (this.sidebar && this.sidebarShown()) {
+			const topRows = Math.max(0, this.lastRows - this.chromeRows());
+			(this.sidebar as Component & { setRows?: (rows: number) => void }).setRows?.(topRows);
+		}
 		this.syncWorkspace(cols, rows);
 		this.syncPageRows();
 		if (changed || !this.currentRoot) this.rebuild();
@@ -417,10 +415,12 @@ export class AppShell {
 	/** Chat column plus the quiet context rail; no rule between them. */
 	private chatWithSidebar(): Component {
 		if (!this.sidebar || !this.sidebarShown()) return this.chatColumn();
+		const rows = Math.max(0, this.lastRows - this.chromeRows());
+		(this.sidebar as Component & { setRows?: (rows: number) => void }).setRows?.(rows);
 		return new HStack(
 			[
 				{ component: this.chatColumn(), basis: 0, grow: 1 },
-				{ component: this.sidebar, basis: 32, shrink: 0 },
+				{ component: this.sidebar, basis: 34, shrink: 0 },
 			],
 			{ gap: 1 },
 		);
@@ -471,10 +471,9 @@ export class AppShell {
 	 */
 	private chatColumn(split = false): Component {
 		const bar = this.pinnedBar;
-		const agentBar = this.agentBar;
 		const dock = this.dockInChatColumn() ? this.dock : undefined;
 		const activity = this.activityBar;
-		if (!bar && !agentBar && !dock && !split) return this.transcriptScroll;
+		if (!bar && !dock && !split) return this.transcriptScroll;
 		return new VStack(
 			[
 				...(bar ? [{
@@ -489,7 +488,6 @@ export class AppShell {
 					shrink: 0,
 					visible: () => bar.visible && this.pinnedBarRows() > 0,
 				}] : []),
-				...(agentBar ? [{ component: agentBar, shrink: 0, visible: () => agentBar.visible }] : []),
 				{ component: this.transcriptScroll, basis: 0, grow: 1, minSize: dock && this.lastRows < 12 ? 0 : 1 },
 				...(split && activity ? [{ component: activity, shrink: 0, visible: () => activity.visible }] : []),
 				...(dock ? [{ component: dock, shrink: 0 }] : []),

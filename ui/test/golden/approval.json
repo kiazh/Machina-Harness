@@ -3,7 +3,7 @@
 		"step": "waiting",
 		"view": "chat",
 		"selection": "› Allow once  Only this exact action",
-		"evidence": "Approval required · needs approval                                request: demo-7f2a",
+		"evidence": "Approval required · needs approval                              request: demo-7f2a",
 		"decisions": []
 	},
 	{
@@ -16,7 +16,7 @@
 	{
 		"step": "decided",
 		"view": "chat",
-		"selection": "❯ Fix the installer so it preserves my custom database URL.",
+		"selection": "❯ Fix the installer so it preserves my custom database URL.                         Context",
 		"evidence": "❯ Queue a message · after the current step",
 		"decisions": [
 			{

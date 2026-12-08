@@ -20,7 +20,6 @@ import { NavBar, type NavSnapshot, type NavView } from "./components/NavBar.ts";
 import { DEFAULT_MENU_VISIBLE_ROWS, Menu } from "./components/Menu.ts";
 import { OAuthProgress } from "./components/OAuthProgress.ts";
 import { AppShell } from "./components/AppShell.ts";
-import { AgentTabBar } from "./components/AgentTabBar.ts";
 import { SessionSidebar } from "./components/SessionSidebar.ts";
 import { ActivityBar, ActivityStore } from "./activity.ts";
 import { StatusPage } from "./components/StatusPage.ts";
@@ -310,24 +309,6 @@ export class App implements FeatureHost {
 		// App remains the state owner; this adapter exposes only the keyboard seam.
 		this.keyboard = new KeyboardRouter(this.keyboardHost());
 		this.commands = new CommandController(this.commandHost());
-		this.events = new EventRouter(this.eventHost());
-		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
-		this.editor.setAutocompleteMaxVisible(8);
-		this.editor.onSubmit = (text) => void this.submit(text);
-		this.bootstrap = new AppBootstrap(this.bootstrapHost());
-	}
-
-	private configureShellSurfaces(): void {
-		this.navBar = new NavBar(
-			() => this.navSnapshot(),
-			(view) => this.selectNav(view),
-			() => this.tui.terminal.rows,
-			() => {
-				if (!this.dialogs.length && !this.workspaceCoordinator.quickOpenActive()
-					&& (this.view !== "chat" || !this.turnSession.approvalDialogCount())) this.openShortcutReference();
-			},
-		);
-		this.shell.setNavBar(this.navBar);
 		this.shell.setSidebar(new SessionSidebar(() => {
 			const status = this.status.sidebarState();
 			return {
@@ -347,11 +328,24 @@ export class App implements FeatureHost {
 				approvals: status.approvals,
 			};
 		}));
-		this.shell.setAgentBar(new AgentTabBar(
-			() => this.familyRows(),
-			() => this.current?.id,
-			(sessionId) => { void this.sessions.openFamily(sessionId); },
-		));
+		this.events = new EventRouter(this.eventHost());
+		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
+		this.editor.setAutocompleteMaxVisible(8);
+		this.editor.onSubmit = (text) => void this.submit(text);
+		this.bootstrap = new AppBootstrap(this.bootstrapHost());
+	}
+
+	private configureShellSurfaces(): void {
+		this.navBar = new NavBar(
+			() => this.navSnapshot(),
+			(view) => this.selectNav(view),
+			() => this.tui.terminal.rows,
+			() => {
+				if (!this.dialogs.length && !this.workspaceCoordinator.quickOpenActive()
+					&& (this.view !== "chat" || !this.turnSession.approvalDialogCount())) this.openShortcutReference();
+			},
+		);
+		this.shell.setNavBar(this.navBar);
 		this.shell.setActivityBar(new ActivityBar(() => this.activitySummary(), () => { void this.inspectActivity(); }, () => this.commandActions()));
 		this.statusPage = new StatusPage(this.tui, () => this.status.snapshot(), (row) => {
 			const id = row.id ?? "";
@@ -740,7 +734,10 @@ export class App implements FeatureHost {
 	}
 
 	async start(): Promise<void> {
-		return this.bootstrap.start();
+		await this.bootstrap.start();
+		// Load the rail's MCP slice before the first frame so the sidebar is
+		// deterministic instead of resolving a promise after paint.
+		await this.status.refreshSidebar();
 	}
 
 	private workspaceSurfaceHost(): WorkspaceSurfaceHost {
@@ -1220,7 +1217,7 @@ export class App implements FeatureHost {
 	}
 
 	switchTo(session: SessionInfo, history: HistoryEntry[]): void {
-		this.sessions.switchTo(session, history); this.status.refreshSidebar();
+		this.sessions.switchTo(session, history);
 	}
 
 	updateSession(session: SessionInfo): void {
