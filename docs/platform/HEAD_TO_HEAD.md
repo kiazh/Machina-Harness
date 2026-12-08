@@ -2,13 +2,13 @@
 
 This page records a reproducible, zero-cost comparison of the **first model request** each harness sends for one short task. Both harnesses run in an identical fresh workspace against the same local OpenAI-compatible mock provider. The mock returns a fixed assistant message; no paid provider is contacted.
 
-Status: **ok**. Generated 2026-12-08T06:10:36.746849+00:00.
+Status: **ok**. Generated 2026-12-08T06:12:24.281434+00:00.
 
 ## Task and method
 
 - Prompt: `Read README.md and reply with its first heading`
 - Workspace: one file, `README.md`, identical bytes for both runs.
-- Provider: loopback-only mock at `http://127.0.0.1:62346`; both harnesses use model id `mock`.
+- Provider: loopback-only mock at `http://127.0.0.1:62540`; both harnesses use model id `mock`.
 - Fixed assistant reply: `# Head-to-Head Benchmark Fixture`.
 - Selection: the first chat-completions request that carries tools and the task prompt. Auxiliary calls (for example, session-title or memory-extraction requests) are ignored and listed separately.
 - Token basis: `tiktoken:cl100k_base` via `machina.core.assembler.get_token_count`; this is a shared proxy, not a native tokenizer for either provider.
@@ -19,7 +19,7 @@ Status: **ok**. Generated 2026-12-08T06:10:36.746849+00:00.
 | --- | --- |
 | Platform | macOS-26.5.1-arm64-arm-64bit |
 | Python | 3.12.13 |
-| Machina | 2.5.1 (git `v2.5.1-91-g11de0c86`) |
+| Machina | 2.5.1 (git `v2.5.1-94-g29decec8`) |
 | OpenCode | opencode v2.4.2 |
 | OpenCode binary | `/Users/shadow/.opencode/bin/opencode` |
 | Isolated database | throwaway |
@@ -54,7 +54,7 @@ Tool names in the selected request:
 
 ## Observed requests
 
-Harnesses may make more than one model request. The table shows every chat request observed during the run; only the selected one is measured.
+Harnesses may make more than one model request. The table shows every chat request observed during the run; only the selected one is measured. Sequence numbers are global to the shared mock log across both harnesses.
 
 | Harness | Sequence | Stream | Model | Messages | Tools | Prompt present | Input tokens | Selected |
 | --- | ---: | --- | --- | ---: | ---: | --- | ---: | --- |
