@@ -69,7 +69,7 @@
 		"preview · main · ask · working         □"
 	],
 	"chat-80x8": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?       machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?        machina · main   ● working",
 		"",
 		"  ✶ The proposed change preserves the existing URL. Review the file-write",
 		"    evidence below; approval options are docked above the composer.",
@@ -79,7 +79,7 @@
 		"preview · main · ask · working                                                 □"
 	],
 	"chat-80x15": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?       machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?        machina · main   ● working",
 		"",
 		"  · I’ll inspect the fallback and prepare a targeted change.",
 		"",
@@ -96,7 +96,7 @@
 		"preview · main · ask · working                       ? shortcuts · / commands  □"
 	],
 	"chat-80x40": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?       machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?        machina · main   ● working",
 		"",
 		"",
 		"    ❯ Fix the installer so it preserves my custom database URL.",
@@ -138,7 +138,7 @@
 		"preview · main · ask · working                       ? shortcuts · / commands  □"
 	],
 	"chat-120x8": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                                      Preview   machina · main   ● working",
 		"",
 		"  ✶ The proposed change preserves the existing URL. Review the file-write evidence below; approval options are docked",
 		"    above the composer.",
@@ -148,7 +148,7 @@
 		"preview · main · ask · working                                                                                         □"
 	],
 	"chat-120x15": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                                      Preview   machina · main   ● working",
 		"",
 		"  · I’ll inspect the fallback and prepare a targeted change.",
 		"",
@@ -165,7 +165,7 @@
 		"preview · main · ask · working                                                               ? shortcuts · / commands  □"
 	],
 	"chat-120x40": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                                      Preview   machina · main   ● working",
 		"",
 		"",
 		"    ❯ Fix the installer so it preserves my custom database URL.",
@@ -276,7 +276,7 @@
 		"preview · main ... / awaiting approval □"
 	],
 	"approval-80x8": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?    Preview   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?     Preview   ● awaiting approval",
 		" Allow write_file · install.sh?",
 		" › Allow once",
 		"   Allow for this session",
@@ -286,7 +286,7 @@
 		"preview · main · ask · awaiting approval                                       □"
 	],
 	"approval-80x15": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?    Preview   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?     Preview   ● awaiting approval",
 		"  │ Evidence 1–4/16 · PgUp/PgDn                                              │",
 		"  ╰──────────────────────────────────────────────────────────────────────────╯",
 		" Approval required · needs approval                         request: demo-7f2a",
@@ -303,7 +303,7 @@
 		"preview · main · ask · awaiting approval                                       □"
 	],
 	"approval-80x40": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?    Preview   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?     Preview   ● awaiting approval",
 		"",
 		"  ✔ Read file install.sh ▸  done",
 		"    ⎿ Example inspection · Homebrew fallback configuration",
@@ -345,7 +345,7 @@
 		"preview · main · ask · awaiting approval             ? shortcuts · / commands  □"
 	],
 	"approval-120x8": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                           Preview   machina · main   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                            Preview   machina · main   ● awaiting approval",
 		" Allow write_file · install.sh?",
 		" › Allow once",
 		"   Allow for this session",
@@ -355,7 +355,7 @@
 		"preview · main · ask · awaiting approval                                                                               □"
 	],
 	"approval-120x15": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                           Preview   machina · main   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                            Preview   machina · main   ● awaiting approval",
 		"  │ Evidence 1–4/16 · PgUp/PgDn                                                                                      │",
 		"  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
 		" Approval required · needs approval                                                                 request: demo-7f2a",
@@ -372,7 +372,7 @@
 		"preview · main · ask · awaiting approval                                                                               □"
 	],
 	"approval-120x40": [
-		" MACHINA  │  Activity  [Chat]  Changes   Keys ?                           Preview   machina · main   ● awaiting approval",
+		" MACHINA    Activity  [Chat]  Changes   Keys ?                            Preview   machina · main   ● awaiting approval",
 		"",
 		"  ✔ Read file install.sh ▸  done",
 		"    ⎿ Example inspection · Homebrew fallback configuration",
@@ -483,7 +483,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn R"
 	],
 	"activity-80x8": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?        machina · main   ● working",
 		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1   8 RSI   9 Versions",
@@ -493,7 +493,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-80x15": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?        machina · main   ● working",
 		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1   8 RSI   9 Versions",
@@ -510,7 +510,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-80x40": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?       machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?        machina · main   ● working",
 		"  Recent work  ·  w Show workers                              Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1",
 		"  7 Harnesses 1   8 RSI   9 Versions",
@@ -552,7 +552,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x8": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?                                      Preview   machina · main   ● working",
 		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1   8 RSI   9 Versions",
 		"  ❯ Main · Preview                                                                                             running",
@@ -562,7 +562,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x15": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?                                      Preview   machina · main   ● working",
 		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1   8 RSI   9 Versions",
 		"",
@@ -579,7 +579,7 @@
 		"  ↑↓ Select   Space Output   PgUp/PgDn Read   w Workers   ? Keys"
 	],
 	"activity-120x40": [
-		" MACHINA  │ [Activity]  Chat   Changes   Keys ?                                     Preview   machina · main   ● working",
+		" MACHINA   [Activity]  Chat   Changes   Keys ?                                      Preview   machina · main   ● working",
 		"  Recent work  ·  w Show workers                                                                      Updated <time>",
 		" [1 All 5]  2 Sessions   3 Agents 1   4 Shells 1   5 Tools 1   6 MCP 1   7 Harnesses 1   8 RSI   9 Versions",
 		"",
@@ -690,7 +690,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full pro…"
 	],
 	"changes-80x8": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?     machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?      machina · main   ● working",
 		"  Changes in this chat                                               2 prompts",
 		"  ❯ 01  Fix the parser and explain the failure",
 		"  [1 Files 2]  2 Diff   3 Review 2",
@@ -700,7 +700,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full prompt   ? Keys"
 	],
 	"changes-80x15": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?     machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?      machina · main   ● working",
 		"  Changes in this chat                                               2 prompts",
 		"",
 		"  ❯ 01  Fix the parser and explain the failure",
@@ -717,7 +717,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full prompt   ? Keys"
 	],
 	"changes-80x40": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?     machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?      machina · main   ● working",
 		"  Changes in this chat                                               2 prompts",
 		"",
 		"  ❯ 01  Fix the parser and explain the failure",
@@ -759,7 +759,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full prompt   ? Keys"
 	],
 	"changes-120x8": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?                                   Preview   machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?                                    Preview   machina · main   ● working",
 		"  Changes in this chat                                                                                       2 prompts",
 		"  ❯ 01  Fix the parser and explain the failure",
 		"  [1 Files 2]  2 Diff   3 Review 2",
@@ -769,7 +769,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full prompt   ? Keys"
 	],
 	"changes-120x15": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?                                   Preview   machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?                                    Preview   machina · main   ● working",
 		"  Changes in this chat                                                                                       2 prompts",
 		"",
 		"   Prompts  1/2                          │ [1 Files 2]  2 Diff   3 Review 2",
@@ -786,7 +786,7 @@
 		"  ↑↓ Prompt   [ ] File   Space Full prompt   ? Keys"
 	],
 	"changes-120x40": [
-		" MACHINA  │  Activity   Chat  [Changes 2]  Keys ?                                   Preview   machina · main   ● working",
+		" MACHINA    Activity   Chat  [Changes 2]  Keys ?                                    Preview   machina · main   ● working",
 		"  Changes in this chat                                                                                       2 prompts",
 		"",
 		"   Prompts  1/2                          │ [1 Files 2]  2 Diff   3 Review 2",

@@ -1330,31 +1330,35 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			info: parseColor(def.base.info),
 			border: mixColors(neutral, text, 0.20),
 			userBg: mixColors(neutral, text, 0.1),
-			assistantBg: mixColors(neutral, text, 0.06),
+			assistantBg: mixColors(neutral, parseColor(def.base.accent), 0.10),
 			toolBg: mixColors(neutral, text, 0.09),
 			toolOkBg: mixColors(neutral, parseColor(def.base.success), 0.13),
 			toolErrBg: mixColors(neutral, parseColor(def.base.error), 0.13),
 			background: neutral,
-			promptBg: mixColors(neutral, text, 0.1),
+			promptBg: mixColors(neutral, parseColor(def.base.accent), 0.16),
 			promptInk: text,
 		};
 		if (name === "moonstone") {
 			const surface = parseColor(MOONSTONE.surface);
 			const raised = parseColor(MOONSTONE.raisedSurface);
 			full.border = parseColor(MOONSTONE.border);
-			full.assistantBg = full.toolBg = surface;
-			full.userBg = full.promptBg = raised;
+			full.toolBg = surface;
+			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), 0.10);
+			full.userBg = raised;
+			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
 		}
 		if (name === "codex") {
 			const surface = parseColor(CODEX_SEMANTIC_START.surface);
 			const raised = parseColor(CODEX_SEMANTIC_START.raisedSurface);
 			full.border = parseColor(CODEX_SEMANTIC_START.border);
-			full.assistantBg = full.toolBg = surface;
-			full.userBg = full.promptBg = raised;
+			full.toolBg = surface;
+			full.assistantBg = mixColors(neutral, parseColor(def.base.accent), 0.10);
+			full.userBg = raised;
+			full.promptBg = mixColors(neutral, parseColor(def.base.accent), 0.16);
 		}
 		// Keep readable roles legible on canvas, overlays and tinted cards.
 		// Accent hue is retained; adjust lightness only when contrast needs it.
-		const surfaces = [neutral, full.userBg, full.assistantBg, full.toolBg];
+		const surfaces = [neutral, full.userBg, full.assistantBg, full.toolBg, full.promptBg];
 		for (const role of ["text", "muted", "dim", "accent", "secondary", "success", "warning", "error", "info"] as const) {
 			full[role] = readableInk(full[role], surfaces);
 		}
