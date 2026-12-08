@@ -1,8 +1,8 @@
 # README asset provenance
 
-The **terminal TUI is the product**. Maki is the agent surface over the same
-engine. There is no browser or desktop app; the old light browser-UI evidence
-has been removed.
+The **terminal TUI is the product** on this branch. Maki is the agent surface
+over the same engine on a separate branch. This branch has no browser or
+desktop app; the old light browser-UI evidence has been removed.
 
 ## Captures
 
@@ -59,7 +59,7 @@ Pure SVG, 1200×140. No remote fonts, images, `foreignObject`, or scripts.
 | Asset | Heading |
 | --- | --- |
 | `section-why.svg` | Where the work lives. |
-| `section-loop.svg` | A turn is a transaction. |
+| `section-loop.svg` | A turn is an owned operation. |
 | `section-workbench.svg` | The terminal workbench. |
 | `section-notch.svg` | The agent surface. |
 | `section-proof.svg` | Real captures. Real limits. |
