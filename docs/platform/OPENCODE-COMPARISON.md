@@ -32,7 +32,7 @@ PostgreSQL and launches the app.
 | Compaction | Background summaries, native provider checkpoints | LLM summary + deterministic checkpoint/archive + background auto-compaction; no native provider checkpoint | OpenCode narrowly |
 | Memory / RAG | Basic session context | Provenance, quarantine, consolidation, graph retrieval, hybrid RAG | Machina |
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
-| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get|list`, and `workspace.get` are canonical | OpenCode (breadth) |
+| Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get`, `artifact.list`, and `workspace.get` are canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch; macOS native acceptance passed | OpenCode (simplicity), Machina (guided setup) |
 | Token efficiency | Mature | First-request benchmark: 4,226 vs 6,361 input tokens on one fixed task; deterministic prompt/tool/compaction budgets with a CI gate; no task-success or total-cost benchmark | Unproven overall; Machina lower first-request input |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
