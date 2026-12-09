@@ -64,8 +64,7 @@ async def prune_expired(*, config: Any | None = None) -> dict[str, int]:
             rows = await db.fetch(
                 """
                 SELECT id FROM sessions
-                WHERE parent_session_id IS NULL
-                  AND claim_owner IS NULL
+                WHERE claim_owner IS NULL
                   AND last_activity < now() - ($1 * interval '1 day')
                 """,
                 days,

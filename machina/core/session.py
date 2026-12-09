@@ -415,19 +415,11 @@ class SessionManager:
                     claim_token,
                 ):
                     return False
-                rows = await conn.fetch(
-                    """
-                    WITH RECURSIVE doomed AS (
-                        SELECT id FROM sessions WHERE id = $1
-                        UNION ALL
-                        SELECT child.id FROM sessions AS child
-                        JOIN doomed AS parent ON child.parent_session_id = parent.id
-                    )
-                    SELECT id FROM doomed
-                    """,
-                    session_id,
-                )
-                ids = [row["id"] for row in rows] or [session_id]
+                # Child sessions are independent resumable runs. They keep
+                # their own transcript and budgets when a parent is deleted
+                # (sessions.parent_session_id becomes null); only the requested
+                # session's rows are removed here.
+                ids = [session_id]
                 await conn.execute("DELETE FROM llm_usage WHERE session_id = ANY($1::uuid[])", ids)
                 await conn.execute(
                     "DELETE FROM optimization_shadow_events WHERE session_id = ANY($1::uuid[])",
@@ -456,12 +448,11 @@ class SessionManager:
                     """,
                     ids,
                 )
+                # The parent's delegation ledger is history, not the child
+                # chat: keep the task/result row when a finished child is
+                # deleted. Parent deletion is covered by the sessions cascade.
                 await conn.execute(
-                    """
-                    DELETE FROM agent_messages
-                    WHERE session_id = ANY($1::uuid[]) OR child_session_id = ANY($1::uuid[])
-                    """,
-                    ids,
+                    "DELETE FROM agent_messages WHERE session_id = ANY($1::uuid[])", ids
                 )
                 await conn.execute(
                     "DELETE FROM context_archive WHERE session_id = ANY($1::uuid[])", ids

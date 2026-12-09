@@ -67,7 +67,7 @@ async def test_optimization_shadow_rows_follow_their_retention(monkeypatch):
 async def test_optional_session_retention_deletes_inactive_roots(monkeypatch):
     class _SessionDb(_Db):
         async def fetch(self, sql, days):
-            assert "parent_session_id IS NULL" in sql
+            assert "last_activity" in sql
             assert days == 30
             return [{"id": object()}]
 

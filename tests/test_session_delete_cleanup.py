@@ -26,8 +26,7 @@ class _Conn:
     async def fetchval(self, _sql: str, *_args):
         return 1
 
-    async def fetch(self, sql: str, *_args):
-        assert "WITH RECURSIVE" in sql
+    async def fetch(self, _sql: str, *_args):
         return [{"id": session_id} for session_id in self.ids]
 
     async def execute(self, sql: str, *args):
@@ -80,8 +79,9 @@ async def test_delete_reclaims_descendants_and_non_fk_tables(monkeypatch) -> Non
     ):
         assert any(table in statement for statement in sql), table
     assert not any("memory_provenance" in statement for statement in sql)
+    assert not any("child_session_id" in statement for statement in sql)
     assert not any("rsi_" in statement for statement in sql)
     assert not any("growth_" in statement for statement in sql)
 
     assert conn.calls[-1][0].startswith("DELETE FROM sessions")
-    assert conn.calls[-1][1][0] == [root, child]
+    assert conn.calls[-1][1][0] == [root]
