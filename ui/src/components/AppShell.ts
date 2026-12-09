@@ -387,8 +387,11 @@ export class AppShell {
 			], { gap: 0 });
 		}
 		const workspaceTop = this.workspaceRow();
-		const topRow = workspaceTop ?? this.chatWithSidebar();
 		this.footer.sidebarVisible = this.sidebarShown() && !workspaceTop;
+		if (!workspaceTop && this.sidebarShown()) {
+			return this.fullRailTree(navEntries);
+		}
+		const topRow = workspaceTop ?? this.chatColumn();
 		const activity = this.activityBar;
 		const split = this.hasSplitComposer();
 		return new VStack([
@@ -412,17 +415,44 @@ export class AppShell {
 		return !editorOwnsRow;
 	}
 
-	/** Chat column plus the quiet context rail; no rule between them. */
-	private chatWithSidebar(): Component {
-		if (!this.sidebar || !this.sidebarShown()) return this.chatColumn();
-		const rows = Math.max(0, this.lastRows - this.chromeRows());
+	/**
+	 * Chat-only composition with the rail running the full content height,
+	 * beside the composer rather than stopping above it. The command bar and
+	 * footer stay full width.
+	 */
+	private fullRailTree(navEntries: Array<{ component: Component; shrink: number }>): VStack {
+		const activity = this.activityBar;
+		const dock = this.dock && !this.dockInChatColumn() ? this.dock : undefined;
+		const dockRows = dock ? dock.render(this.liveColumns()).length : 0;
+		const rows = Math.max(0, this.lastRows - this.navRows() - 1 - dockRows);
 		(this.sidebar as Component & { setRows?: (rows: number) => void }).setRows?.(rows);
-		return new HStack(
+		const left = new VStack(
 			[
 				{ component: this.chatColumn(), basis: 0, grow: 1 },
-				{ component: this.sidebar, basis: 36, shrink: 0 },
+				...(activity ? [{ component: activity, shrink: 0, visible: () => activity.visible }] : []),
+				...this.composerDock(),
+				{ component: this.bottomSpacer, shrink: 0 },
 			],
-			{ gap: 1 },
+			{ gap: 0 },
+		);
+		return new VStack(
+			[
+				...navEntries,
+				{
+					component: new HStack(
+						[
+							{ component: left, basis: 0, grow: 1 },
+							{ component: this.sidebar!, basis: 36, shrink: 0 },
+						],
+						{ gap: 1 },
+					),
+					basis: 0,
+					grow: 1,
+				},
+				...(dock ? [{ component: dock, shrink: 0 }] : []),
+				{ component: this.footer, shrink: 0 },
+			],
+			{ gap: 0 },
 		);
 	}
 
