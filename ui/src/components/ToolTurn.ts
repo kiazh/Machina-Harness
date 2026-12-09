@@ -6,7 +6,7 @@ import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent } fro
 import { ICONS, TOOL_MARKERS } from "../design/icons.ts";
 import { uiLog } from "../debug.ts";
 import { ACTIVITY_INTERVAL_MS, type ActivitySource } from "../design/motion.ts";
-import { panelInset, readableColumnWidth } from "../design/spacing.ts";
+import { chatColumnWidth, panelInset } from "../design/spacing.ts";
 import { sanitizeLabelText, shapePreview, truncateUtf8ByBytes } from "../design/text.ts";
 import { toolCallDisplayName } from "../mcpNames.ts";
 import { theme } from "../theme.ts";
@@ -194,7 +194,7 @@ export class ToolTurn implements Component {
 		if (this.outcome !== "running" && cached) return cached;
 		const total = Math.max(0, width);
 		const indent = " ".repeat(panelInset(width));
-		const room = Math.max(1, Math.min(readableColumnWidth(total), total - indent.length));
+		const room = Math.max(1, Math.min(chatColumnWidth(total), total - indent.length));
 		const marker = this.outcome === "running" && !this.paused
 			? theme.accent(this.activity.frame([...ICONS.toolActiveFrames], ACTIVITY_INTERVAL_MS, this.startedAt))
 			: styleMarker(this.outcome, markerFor(this.outcome));
