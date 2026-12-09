@@ -67,7 +67,6 @@ async def test_delete_reclaims_descendants_and_non_fk_tables(monkeypatch) -> Non
 
     sql = [statement for statement, _args in conn.calls]
     for table in (
-        "llm_usage",
         "optimization_shadow_events",
         "semantic_cache_entries",
         "pending_memories",
@@ -78,6 +77,7 @@ async def test_delete_reclaims_descendants_and_non_fk_tables(monkeypatch) -> Non
         "sessions",
     ):
         assert any(table in statement for statement in sql), table
+    assert not any("llm_usage" in statement for statement in sql)
     assert not any("memory_provenance" in statement for statement in sql)
     assert not any("child_session_id" in statement for statement in sql)
     assert not any("rsi_" in statement for statement in sql)

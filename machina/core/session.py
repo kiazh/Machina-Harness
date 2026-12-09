@@ -418,9 +418,10 @@ class SessionManager:
                 # Child sessions are independent resumable runs. They keep
                 # their own transcript and budgets when a parent is deleted
                 # (sessions.parent_session_id becomes null); only the requested
-                # session's rows are removed here.
+                # session's rows are removed here. Usage rows stay: they carry
+                # ancestor budget accounting even after the session row is
+                # gone, and the age-based usage pruner bounds them.
                 ids = [session_id]
-                await conn.execute("DELETE FROM llm_usage WHERE session_id = ANY($1::uuid[])", ids)
                 await conn.execute(
                     "DELETE FROM optimization_shadow_events WHERE session_id = ANY($1::uuid[])",
                     ids,

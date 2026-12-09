@@ -167,8 +167,9 @@ subagents are deleted as soon as they hand off their result. Memory facts, RSI,
 growth evidence, and other learned improvements are kept.
 
 Deleting a chat manually removes that session's transcript chunks and archive,
-artifacts, usage, approvals, jobs, steering, cache, pending memories, and
-delegation/session metadata. A live or resumable child session is an independent
+artifacts, approvals, jobs, steering, cache, pending memories, and
+delegation/session metadata. The usage ledger stays for ancestor/child budget
+accounting and is bounded by `usage_retention_days`. A live or resumable child session is an independent
 run and keeps its own transcript and budgets when its parent is deleted; the
 parent link is cleared. Approved memories and RSI/growth evidence survive. PostgreSQL vacuum,
 Prometheus retention, and backups remain operator policy. Restrict log readers and verify redaction with synthetic
