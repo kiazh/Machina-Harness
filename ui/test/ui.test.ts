@@ -328,9 +328,10 @@ test("a long turn collapses its work and leaves the final answer visible", () =>
 test("a thought row expands and collapses on click", async () => {
 	const { AssistantTurn } = await import("../src/components/AssistantTurn.ts");
 	const { ThoughtTurn } = await import("../src/components/ThoughtTurn.ts");
-	const thought = new ThoughtTurn(new AssistantTurn("I should inspect the installer."), 1250);
+	const thought = new ThoughtTurn(new AssistantTurn("I should inspect the installer."));
 	const expanded = plain(thought, 80);
-	assert.match(expanded, /Thought · 1\.3s/);
+	assert.match(expanded, /Thought/);
+	assert.doesNotMatch(expanded, /Thought ·/);
 	assert.match(expanded, /I should inspect the installer\./);
 	assert.equal(thought.handleMouse({ type: "click", button: "left", x: 0, y: 0 } as never)?.handled, true);
 	const collapsed = plain(thought, 80);

@@ -111,7 +111,6 @@ export class Transcript {
 	private readonly spinner: Component & { start(): void; stop(): void; setMessage?(message: string): void };
 	private readonly coordinator: AnimationCoordinator | undefined;
 	private current: AssistantTurn | undefined;
-	private currentStartedAt = 0;
 	private wroteText = false;
 	/** True while the current block is still marked streaming. */
 	private assistantStreaming = false;
@@ -264,7 +263,6 @@ export class Transcript {
 		this.stopTools();
 		this.container.clear();
 		this.current = undefined;
-		this.currentStartedAt = 0;
 		this.resetDisplayed();
 		this.wroteText = false;
 		this.trimNotice = undefined;
@@ -335,7 +333,7 @@ export class Transcript {
 					if (cursor === finalIndex) continue;
 					const item = segment[cursor]!;
 					if (item.role === "assistant") {
-						group.add(new ThoughtTurn(new AssistantTurn(item.content), 0, true), "thought");
+						group.add(new ThoughtTurn(new AssistantTurn(item.content), true), "thought");
 					} else if (item.role === "tool") {
 						group.add(addTool(item), "tool", item.tool ?? "tool");
 					} else {
@@ -370,8 +368,7 @@ export class Transcript {
 		case "message.start":
 			this.stopAssistant();
 			this.current = undefined;
-			this.currentStartedAt = 0;
-			this.work = undefined;
+				this.work = undefined;
 			this.wroteText = false;
 			this.resetDisplayed();
 			this.lastCompletedTurn = undefined;
@@ -387,7 +384,6 @@ export class Transcript {
 			}
 			if (!this.current) {
 				this.current = new AssistantTurn("", this.activity);
-				this.currentStartedAt = Date.now();
 				this.current.setStreaming(true);
 				this.assistantStreaming = true;
 				this.retainWork(this.current, "thought");
@@ -408,7 +404,7 @@ export class Transcript {
 				return undefined;
 			}
 			if (this.current && this.work) {
-				const thought = new ThoughtTurn(this.current, Date.now() - this.currentStartedAt);
+				const thought = new ThoughtTurn(this.current);
 				this.work.replace(this.current, thought);
 			}
 			this.current = undefined; // text after the tool starts a new block
