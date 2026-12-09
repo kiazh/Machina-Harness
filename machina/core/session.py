@@ -440,13 +440,11 @@ class SessionManager:
                     """,
                     ids,
                 )
+                # Team events are append-only audit of a delegation tree. A
+                # child deletion keeps them (the test fixture and operators use
+                # them after the chat is gone); deleting the root clears the tree.
                 await conn.execute(
-                    """
-                    DELETE FROM delegation_team_events
-                    WHERE root_session_id = ANY($1::uuid[])
-                       OR session_id = ANY($1::uuid[])
-                       OR recipient_session_id = ANY($1::uuid[])
-                    """,
+                    "DELETE FROM delegation_team_events WHERE root_session_id = ANY($1::uuid[])",
                     ids,
                 )
                 # The parent's delegation ledger is history, not the child
