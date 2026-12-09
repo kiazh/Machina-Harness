@@ -27,7 +27,7 @@
 		{
 			"step": "chat",
 			"view": "chat",
-			"selection": "❯ Fix the installer so it preserves my custom database URL.                       Context",
+			"selection": "❯ Fix the installer so it preserves my custom database URL.                       0 tokens",
 			"evidence": "❯ unsent draft"
 		}
 	],
@@ -65,7 +65,7 @@
 		{
 			"step": "chat",
 			"view": "chat",
-			"selection": "❯ Fix the installer so it preserves my custom database URL.                       Context",
+			"selection": "❯ Fix the installer so it preserves my custom database URL.                       0 tokens",
 			"evidence": "❯ unsent draft"
 		}
 	]
