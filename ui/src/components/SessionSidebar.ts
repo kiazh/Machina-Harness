@@ -39,6 +39,13 @@ function connected(state: string | undefined): "ok" | "warn" | "off" {
 	return "off";
 }
 
+function between(left: string, right: string, width: number): string {
+	const room = Math.max(0, width - visibleWidth(right) - 1);
+	const first = truncateToWidth(left, room, "…");
+	const gap = Math.max(1, width - visibleWidth(first) - visibleWidth(right));
+	return `${first}${" ".repeat(gap)}${right}`;
+}
+
 export class SessionSidebar implements Component {
 	private readonly snapshot: () => SessionSidebarSnapshot;
 	private rows = 0;
@@ -67,7 +74,8 @@ export class SessionSidebar implements Component {
 		const tokens = compactTokens(snap.contextTokens);
 		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;
 		out.push(section("Context"));
-		out.push(row(`${theme.text(`${tokens} tokens`)} ${theme.muted(`· ${percent} used`)}`));
+		out.push(row(theme.text(`${tokens} tokens`)));
+		out.push(row(theme.muted(`${percent} used`)));
 		out.push(row(""));
 
 		const family = snap.family.filter((member) => !member.main);
@@ -78,24 +86,25 @@ export class SessionSidebar implements Component {
 			const dot = member.running ? theme.success("●") : theme.dim("○");
 			const name = sanitizeLabelText(member.title || "worker");
 			const status = member.running ? theme.muted("running") : theme.dim("idle");
-			const room = Math.max(4, inner - 4 - visibleWidth(status));
-			out.push(row(`${dot} ${theme.text(truncateToWidth(name, room, "…"))} ${status}`));
+			const left = `${dot} ${theme.text(name)}`;
+			const line = between(left, status, inner);
+			out.push(row(line));
 		}
 		if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
 		if (family.length === 0) out.push(row(theme.dim("none")));
 		out.push(row(""));
 
-		out.push(section("MCP"));
+		out.push(row(`${theme.dim("▾")} ${theme.dim("MCP")}`));
 		if (snap.mcp.length === 0) {
-			out.push(row(theme.dim("open Activity to load")));
+			out.push(row(theme.dim("none")));
 		} else {
 			for (const server of snap.mcp.slice(0, 6)) {
 				const state = connected(server.state);
 				const dot = state === "ok" ? theme.success("●") : state === "warn" ? theme.warning("●") : theme.dim("○");
 				const label = sanitizeLabelText(server.label || server.id || "mcp");
 				const detail = sanitizeLabelText(server.state || "unknown");
-				const room = Math.max(4, inner - 4 - visibleWidth(detail));
-				out.push(row(`${dot} ${theme.text(truncateToWidth(label, room, "…"))} ${theme.dim(detail)}`));
+				const left = `${dot} ${theme.text(label)}`;
+				out.push(row(between(left, theme.dim(detail), inner)));
 			}
 			if (snap.mcp.length > 6) out.push(row(theme.dim(`+${snap.mcp.length - 6} more`)));
 		}

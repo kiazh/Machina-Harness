@@ -35,7 +35,8 @@ test("the rail carries context, subagents and MCP without rules or fills", () =>
 	assert.ok(raw.includes("\x1b[48;"), "the rail owns a surface distinct from the chat");
 	const plain = text(new SessionSidebar(() => snapshot()));
 	assert.doesNotMatch(plain, /Housing shortlist/, "the top bar owns the title");
-	assert.match(plain, /522\.4K tokens · 52% used/);
+	assert.match(plain, /522\.4K tokens/);
+	assert.match(plain, /52% used/);
 	assert.match(plain, /1 running · 2 total/);
 	assert.match(plain, /researcher: compar/);
 	assert.match(plain, /machina/);

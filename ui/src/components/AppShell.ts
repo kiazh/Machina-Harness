@@ -420,7 +420,7 @@ export class AppShell {
 		return new HStack(
 			[
 				{ component: this.chatColumn(), basis: 0, grow: 1 },
-				{ component: this.sidebar, basis: 34, shrink: 0 },
+				{ component: this.sidebar, basis: 36, shrink: 0 },
 			],
 			{ gap: 1 },
 		);
