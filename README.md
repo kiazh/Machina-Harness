@@ -291,7 +291,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | Editor and files | Split editor, tabs, explorer, save-as, conflict handling, quick open | [`ui/src/app/workspace.ts`](ui/src/app/workspace.ts), [`ui/test/editor-workspace-edits.test.ts`](ui/test/editor-workspace-edits.test.ts) | TUI workspace, not a VS Code extension |
 | LSP and diagnostics | Document intelligence, navigation, completion, diagnostics, bounded Problems pane | [`ui/src/editor/intelligence.ts`](ui/src/editor/intelligence.ts), [`ui/test/editor-problems.test.ts`](ui/test/editor-problems.test.ts) | Only servers you configure; diagnostics are version/freshness-checked |
-| Change review | Per-prompt snapshots, diff, rules review, read-only model review, handled findings, Fix in Chat | [`machina/workspace/reviews.py`](machina/workspace/reviews.py), [`ui/src/app/changes.ts`](ui/src/app/changes.ts) | Model review sees the diff, up to 80k chars; it does not apply edits |
+| Change review | Per-prompt snapshots, diff, rules review, read-only model review, handled findings, Fix in Chat | [`machina/workspace/reviews.py`](machina/workspace/reviews.py), [`ui/src/app/changes.ts`](ui/src/app/changes.ts) | Model review sees the diff plus bounded read-only repo tools; it does not apply edits |
 | Status | Live sessions, agents, shells, tools, MCP, harness jobs, queued steering | [`ui/src/app/status.ts`](ui/src/app/status.ts), [`ui/src/app/statusRows.ts`](ui/src/app/statusRows.ts) | Bounded lists, not an audit log |
 | Commands | Slash commands, pickers, quick open, workspace controls | [`ui/src/commands.ts`](ui/src/commands.ts), [`ui/src/features/workspace.ts`](ui/src/features/workspace.ts) | Feature availability depends on gateway capabilities |
 | Hosting and remote | Loopback gateway, HTTP/SSE, optional TLS edge | [`machina/gateway/`](machina/gateway), [`docs/REMOTE_HOST.md`](docs/REMOTE_HOST.md) | You run the edge; no hosted SLA |
@@ -328,7 +328,7 @@ The Changes screen is prompt-centric, not commit-centric. At the start of a turn
 Two review engines share one record shape:
 
 - **Rules**: deterministic checks over the diff (secrets, dangerous permissions, bare exceptions, unsafe deserialization, SQL construction, and similar patterns).
-- **Model**: a read-only reviewer that receives the stable diff and returns severity-ranked findings; findings that cite lines outside the diff are omitted, and truncated diffs are disclosed.
+- **Model**: a read-only reviewer that receives the stable diff and may call bounded `read_file`, `read_diff`, `search_repo`, and `find_files` tools to understand it. It runs a second pass for additional findings, anchors comments by snippet when a line is uncertain, and omits findings it cannot tie to the reviewed diff. Truncated diffs are disclosed.
 
 Findings are stored per snapshot. **Fix in Chat** queues a normal steering message through the shared turn engine; it does not silently apply a patch. Any model edit still passes the ordinary permission broker, including digest-bound approval when the policy asks for it. This is the permissioned apply path.
 
