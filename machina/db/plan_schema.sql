@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS plan_changes (
     status TEXT NOT NULL DEFAULT 'draft'
         CHECK (status IN ('draft', 'approved', 'active', 'done', 'archived')),
     created_by TEXT NOT NULL DEFAULT '',
+    session_id UUID,
     approved_at TIMESTAMPTZ,
     archived_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -20,6 +21,9 @@ CREATE TABLE IF NOT EXISTS plan_changes (
 );
 CREATE INDEX IF NOT EXISTS idx_plan_changes_workspace_status
     ON plan_changes(workspace_root, status, updated_at DESC);
+ALTER TABLE plan_changes ADD COLUMN IF NOT EXISTS session_id UUID;
+CREATE INDEX IF NOT EXISTS idx_plan_changes_session_status
+    ON plan_changes(session_id, status, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS plan_tasks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -102,7 +102,18 @@ async def plan_write(
     skip_specs: bool = False,
 ) -> str:
     from machina.core.exceptions import ToolError
+    from machina.tools.agents import current_session_id
 
+    session_id = current_session_id.get()
+    if session_id is not None:
+        try:
+            from machina.core.team_mesh import root_session
+
+            session_id = await root_session(session_id)
+        except Exception:
+            # A fork or a run without a readable session still owns its plan;
+            # the current id remains the best available scope.
+            pass
     try:
         result = await service.write_change(
             change_id,
@@ -114,6 +125,7 @@ async def plan_write(
             tasks=tasks or [],
             skip_specs=skip_specs,
             created_by="agent",
+            session_id=session_id,
         )
     except ValueError as error:
         raise ToolError(str(error)) from error
