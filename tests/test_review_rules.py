@@ -62,6 +62,11 @@ def test_clean_lines_are_not_flagged(line: str) -> None:
     assert _rules(line.splitlines()) == set()
 
 
+def test_specific_shell_rules_do_not_duplicate_dynamic_execution() -> None:
+    assert _rules(["child_process.exec(userCommand)"]) == {"node-shell-exec"}
+    assert _rules(["Runtime.getRuntime().exec(command)"]) == {"java-process-exec"}
+
+
 def test_debug_prints_skip_test_paths() -> None:
     assert "debug-print" not in _rules(["print(debug)"], "tests/test_app.py")
     assert "debug-print" in _rules(["print(debug)"], "src/app.py")

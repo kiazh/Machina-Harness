@@ -426,7 +426,9 @@ def findings_from_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "World-writable permissions added",
                         "Grant the narrowest permissions the process actually needs.",
                     )
-                if _EVAL_RE.search(stripped):
+                node_exec = _CHILD_PROCESS_RE.search(stripped)
+                java_exec = _JAVA_PROCESS_RE.search(stripped)
+                if _EVAL_RE.search(stripped) and not (node_exec or java_exec):
                     add(
                         shown_path,
                         line_number,
@@ -444,7 +446,7 @@ def findings_from_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "Shell command execution added",
                         "Pass an argument list to subprocess without a shell, or prove every interpolated value is trusted.",
                     )
-                if _CHILD_PROCESS_RE.search(stripped):
+                if node_exec:
                     add(
                         shown_path,
                         line_number,
@@ -453,7 +455,7 @@ def findings_from_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "Node shell execution added",
                         "Use execFile/spawn with an argument list; exec runs a shell and interpolates input.",
                     )
-                if _JAVA_PROCESS_RE.search(stripped):
+                if java_exec:
                     add(
                         shown_path,
                         line_number,
