@@ -37,9 +37,9 @@ test("the rail carries context, subagents and MCP without rules or fills", () =>
 	assert.doesNotMatch(plain, /Housing shortlist/, "the top bar owns the title");
 	assert.match(plain, /522\.4K tokens/);
 	assert.match(plain, /52% used/);
-	assert.match(plain, /1 running/);
+	assert.match(plain, /1 running · 2 total/);
 	assert.match(plain, /researcher: compar/);
-	assert.doesNotMatch(plain, /coder: parser fix/, "idle subagents are hidden");
+	assert.match(plain, /coder: parser fix/, "idle subagents stay visible");
 	assert.match(plain, /machina/);
 	assert.match(plain, /connected/);
 	assert.doesNotMatch(plain, /[│─╭╮╰╯]/);

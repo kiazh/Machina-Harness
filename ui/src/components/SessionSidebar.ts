@@ -79,15 +79,16 @@ export class SessionSidebar implements Component {
 		out.push(row(theme.muted(`${percent} used`)));
 		out.push(row(""));
 
-		const family = snap.family.filter((member) => !member.main && member.running);
+		const family = snap.family.filter((member) => !member.main);
 		if (family.length > 0) {
+			const running = family.filter((member) => member.running).length;
 			out.push(section("Subagents"));
-			out.push(row(theme.muted(`${family.length} running`)));
+			out.push(row(theme.muted(`${running} running · ${family.length} total`)));
 			for (const member of family.slice(0, 6)) {
-				const dot = theme.success("●");
+				const dot = member.running ? theme.success("●") : theme.dim("○");
 				const name = sanitizeLabelText(member.title || "worker");
-				const left = `${dot} ${theme.text(name)}`;
-				out.push(row(between(left, theme.muted("running"), inner)));
+				const status = member.running ? theme.muted("running") : theme.dim("idle");
+				out.push(row(between(`${dot} ${theme.text(name)}`, status, inner)));
 			}
 			if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
 			out.push(row(""));
