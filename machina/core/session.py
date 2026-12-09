@@ -396,7 +396,13 @@ class SessionManager:
         await self._cache_invalidate(session_id)
 
     async def delete(self, session_id: uuid.UUID, *, claim_token: str | None = None) -> bool:
-        """Permanently delete a session and its active and archived context."""
+        """Permanently delete a session, its descendants, and their context.
+
+        PostgreSQL cascades cover most session tables, but usage, optimization,
+        delegation, and pending-memory rows have no session FK. They are deleted
+        explicitly so deleting a chat actually reclaims storage. Memory facts
+        and RSI/growth evidence stay: the user asked to keep lessons learned.
+        """
         async with db.acquire() as conn:
             async with conn.transaction():
                 if claim_token is not None and not await conn.fetchval(
@@ -409,8 +415,58 @@ class SessionManager:
                     claim_token,
                 ):
                     return False
-                await conn.execute("DELETE FROM context_archive WHERE session_id = $1", session_id)
-                result = await conn.execute("DELETE FROM sessions WHERE id = $1", session_id)
+                rows = await conn.fetch(
+                    """
+                    WITH RECURSIVE doomed AS (
+                        SELECT id FROM sessions WHERE id = $1
+                        UNION ALL
+                        SELECT child.id FROM sessions AS child
+                        JOIN doomed AS parent ON child.parent_session_id = parent.id
+                    )
+                    SELECT id FROM doomed
+                    """,
+                    session_id,
+                )
+                ids = [row["id"] for row in rows] or [session_id]
+                await conn.execute("DELETE FROM llm_usage WHERE session_id = ANY($1::uuid[])", ids)
+                await conn.execute(
+                    "DELETE FROM optimization_shadow_events WHERE session_id = ANY($1::uuid[])",
+                    ids,
+                )
+                await conn.execute(
+                    "DELETE FROM semantic_cache_entries WHERE session_id = ANY($1::uuid[])",
+                    ids,
+                )
+                await conn.execute(
+                    "DELETE FROM pending_memories WHERE session_id = ANY($1::uuid[])", ids
+                )
+                await conn.execute(
+                    """
+                    DELETE FROM delegation_peer_messages
+                    WHERE sender_session_id = ANY($1::uuid[]) OR recipient_session_id = ANY($1::uuid[])
+                    """,
+                    ids,
+                )
+                await conn.execute(
+                    """
+                    DELETE FROM delegation_team_events
+                    WHERE root_session_id = ANY($1::uuid[])
+                       OR session_id = ANY($1::uuid[])
+                       OR recipient_session_id = ANY($1::uuid[])
+                    """,
+                    ids,
+                )
+                await conn.execute(
+                    """
+                    DELETE FROM agent_messages
+                    WHERE session_id = ANY($1::uuid[]) OR child_session_id = ANY($1::uuid[])
+                    """,
+                    ids,
+                )
+                await conn.execute(
+                    "DELETE FROM context_archive WHERE session_id = ANY($1::uuid[])", ids
+                )
+                result = await conn.execute("DELETE FROM sessions WHERE id = ANY($1::uuid[])", ids)
         await self._cache_invalidate(session_id)
 
         # Session deletion is also a semantic-cache invalidation boundary:

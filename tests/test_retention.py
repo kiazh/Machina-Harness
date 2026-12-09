@@ -51,6 +51,45 @@ async def test_prunes_each_configured_table(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_optimization_shadow_rows_follow_their_retention(monkeypatch):
+    fake = _Db()
+    monkeypatch.setattr(retention, "db", fake)
+
+    removed = await retention.prune_expired(
+        config=_Settings({"optimization_shadow_retention_days": 30})
+    )
+
+    assert removed == {"optimization_shadow_events": 2}
+    assert fake.calls == [("optimization_shadow_events", 30)]
+
+
+@pytest.mark.asyncio
+async def test_optional_session_retention_deletes_inactive_roots(monkeypatch):
+    class _SessionDb(_Db):
+        async def fetch(self, sql, days):
+            assert "parent_session_id IS NULL" in sql
+            assert days == 30
+            return [{"id": object()}]
+
+    fake = _SessionDb()
+    deleted: list[object] = []
+    monkeypatch.setattr(retention, "db", fake)
+
+    from machina.core import session as session_module
+
+    async def delete(session_id, **_kwargs):
+        deleted.append(session_id)
+        return True
+
+    monkeypatch.setattr(session_module.session_manager, "delete", delete)
+
+    removed = await retention.prune_expired(config=_Settings({"session_retention_days": 30}))
+
+    assert removed == {"sessions": 1}
+    assert len(deleted) == 1
+
+
+@pytest.mark.asyncio
 async def test_zero_disables_the_pruner(monkeypatch):
     fake = _Db()
     monkeypatch.setattr(retention, "db", fake)

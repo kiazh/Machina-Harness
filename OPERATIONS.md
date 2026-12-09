@@ -157,11 +157,18 @@ still written once. If the file cannot be written, the old metrics/log-only
 behavior applies. Include the spill file in log shipping/retention and alert on
 `audit.spill.failed`, which means an event may exist only in process logs.
 The scheduler prunes operational rows hourly according to
-`audit_retention_days` (default 365), `usage_retention_days` (730), and
-`artifact_retention_days` (30); set any of them to `0` to keep that table
-forever. Transcripts, archives, memories, approvals, and jobs are never pruned
-automatically. PostgreSQL vacuum, Prometheus retention, and backups remain
-operator policy. Restrict log readers and verify redaction with synthetic
+`audit_retention_days` (default 365), `usage_retention_days` (730),
+`optimization_shadow_retention_days` (30), and `artifact_retention_days` (30);
+set any of them to `0` to keep that table forever. Transcripts, archives,
+memories, approvals, and jobs are durable by default. Setting
+`session_retention_days` above `0` opts into deleting inactive root sessions
+after that age, including their descendant subagent sessions and their context;
+memory facts, RSI, growth evidence, and other learned improvements are kept.
+Deleting a chat manually uses the same cleanup: session rows, descendants,
+transcript chunks and archive, artifacts, usage, approvals, jobs, steering,
+cache, pending memories, and delegation/session metadata are removed, while
+approved memories and RSI/growth evidence survive. PostgreSQL vacuum,
+Prometheus retention, and backups remain operator policy. Restrict log readers and verify redaction with synthetic
 credentials before enabling external log shipping.
 
 ## Incident recovery
