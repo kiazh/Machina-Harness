@@ -554,6 +554,9 @@ DEFAULTS: dict[str, Any] = {
     # memories, approvals, and jobs are product state and are never pruned.
     "audit_retention_days": 365,
     "usage_retention_days": 730,
+    # 0 keeps sessions and transcripts forever. Set >0 to prune inactive
+    # sessions (and their context) after that many days.
+    "session_retention_days": 0,
     "auto_compaction_enabled": True,
     "eviction_max_tokens": 0,
     # Versioned workspace UI state (plan §21): one JSON string document
@@ -822,6 +825,7 @@ def _check_int_bounds(key: str, val: int) -> None:
         "memory_max_per_agent": (0, None),
         "audit_retention_days": (0, 3650),
         "usage_retention_days": (0, 3650),
+        "session_retention_days": (0, 3650),
         "max_worker_routes": (1, 8),
         "delegate_inline_wait_seconds": (0, 3600),
         # 0 disables throttling (AsyncTokenBucket.acquire short-circuits);
@@ -1065,6 +1069,7 @@ class Config:
     memory_rerank_enabled: bool = False
     audit_retention_days: int = 365
     usage_retention_days: int = 730
+    session_retention_days: int = 0
     auto_compaction_enabled: bool = True
     eviction_max_tokens: int = 0
     # Pinned now-playing bar: show what is playing on this computer.

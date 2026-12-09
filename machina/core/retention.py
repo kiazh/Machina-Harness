@@ -31,6 +31,7 @@ async def prune_expired(*, config: Any | None = None) -> dict[str, int]:
     plan: tuple[tuple[str, str, str], ...] = (
         ("audit_events", "created_at", "audit_retention_days"),
         ("llm_usage", "created_at", "usage_retention_days"),
+        ("optimization_shadow_events", "created_at", "optimization_shadow_retention_days"),
         ("tool_artifacts", "expires_at", "artifact_retention_days"),
     )
     removed: dict[str, int] = {}
@@ -52,4 +53,27 @@ async def prune_expired(*, config: Any | None = None) -> dict[str, int]:
             removed[table] = parse_command_count(result)
         except Exception as error:
             record_failure(f"retention.{table}", error)
+    try:
+        days = int(settings.get("session_retention_days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    if days > 0:
+        try:
+            from machina.core.session import session_manager
+
+            rows = await db.fetch(
+                """
+                SELECT id FROM sessions
+                WHERE claim_owner IS NULL
+                  AND last_activity < now() - ($1 * interval '1 day')
+                """,
+                days,
+            )
+            deleted = 0
+            for row in rows:
+                if await session_manager.delete(row["id"]):
+                    deleted += 1
+            removed["sessions"] = deleted
+        except Exception as error:
+            record_failure("retention.sessions", error)
     return removed

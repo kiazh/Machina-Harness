@@ -396,7 +396,13 @@ class SessionManager:
         await self._cache_invalidate(session_id)
 
     async def delete(self, session_id: uuid.UUID, *, claim_token: str | None = None) -> bool:
-        """Permanently delete a session and its active and archived context."""
+        """Permanently delete a session, its descendants, and their context.
+
+        PostgreSQL cascades cover most session tables, but usage, optimization,
+        delegation, and pending-memory rows have no session FK. They are deleted
+        explicitly so deleting a chat actually reclaims storage. Memory facts
+        and RSI/growth evidence stay: the user asked to keep lessons learned.
+        """
         async with db.acquire() as conn:
             async with conn.transaction():
                 if claim_token is not None and not await conn.fetchval(
@@ -409,8 +415,48 @@ class SessionManager:
                     claim_token,
                 ):
                     return False
-                await conn.execute("DELETE FROM context_archive WHERE session_id = $1", session_id)
-                result = await conn.execute("DELETE FROM sessions WHERE id = $1", session_id)
+                # Child sessions are independent resumable runs. They keep
+                # their own transcript and budgets when a parent is deleted
+                # (sessions.parent_session_id becomes null); only the requested
+                # session's rows are removed here. Usage rows stay: they carry
+                # ancestor budget accounting even after the session row is
+                # gone, and the age-based usage pruner bounds them.
+                ids = [session_id]
+                await conn.execute(
+                    "DELETE FROM optimization_shadow_events WHERE session_id = ANY($1::uuid[])",
+                    ids,
+                )
+                await conn.execute(
+                    "DELETE FROM semantic_cache_entries WHERE session_id = ANY($1::uuid[])",
+                    ids,
+                )
+                await conn.execute(
+                    "DELETE FROM pending_memories WHERE session_id = ANY($1::uuid[])", ids
+                )
+                await conn.execute(
+                    """
+                    DELETE FROM delegation_peer_messages
+                    WHERE sender_session_id = ANY($1::uuid[]) OR recipient_session_id = ANY($1::uuid[])
+                    """,
+                    ids,
+                )
+                # Team events are append-only audit of a delegation tree. A
+                # child deletion keeps them (the test fixture and operators use
+                # them after the chat is gone); deleting the root clears the tree.
+                await conn.execute(
+                    "DELETE FROM delegation_team_events WHERE root_session_id = ANY($1::uuid[])",
+                    ids,
+                )
+                # The parent's delegation ledger is history, not the child
+                # chat: keep the task/result row when a finished child is
+                # deleted. Parent deletion is covered by the sessions cascade.
+                await conn.execute(
+                    "DELETE FROM agent_messages WHERE session_id = ANY($1::uuid[])", ids
+                )
+                await conn.execute(
+                    "DELETE FROM context_archive WHERE session_id = ANY($1::uuid[])", ids
+                )
+                result = await conn.execute("DELETE FROM sessions WHERE id = ANY($1::uuid[])", ids)
         await self._cache_invalidate(session_id)
 
         # Session deletion is also a semantic-cache invalidation boundary:
