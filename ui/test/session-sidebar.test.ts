@@ -37,8 +37,9 @@ test("the rail carries context, subagents and MCP without rules or fills", () =>
 	assert.doesNotMatch(plain, /Housing shortlist/, "the top bar owns the title");
 	assert.match(plain, /522\.4K tokens/);
 	assert.match(plain, /52% used/);
-	assert.match(plain, /1 running · 2 total/);
+	assert.match(plain, /1 running/);
 	assert.match(plain, /researcher: compar/);
+	assert.doesNotMatch(plain, /coder: parser fix/, "idle subagents are hidden");
 	assert.match(plain, /machina/);
 	assert.match(plain, /connected/);
 	assert.doesNotMatch(plain, /[│─╭╮╰╯]/);
@@ -47,7 +48,7 @@ test("the rail carries context, subagents and MCP without rules or fills", () =>
 test("the rail stays bounded and hides the main row", () => {
 	const family = [
 		{ title: "main", main: true, running: false },
-		...Array.from({ length: 9 }, (_, index) => ({ title: `worker ${index}`, running: index === 0 })),
+		...Array.from({ length: 9 }, (_, index) => ({ title: `worker ${index}`, running: true })),
 	];
 	const plain = text(new SessionSidebar(() => snapshot({ family })));
 	assert.doesNotMatch(plain, /○ main\b/);

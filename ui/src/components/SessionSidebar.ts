@@ -69,7 +69,8 @@ export class SessionSidebar implements Component {
 		const snap = this.snapshot();
 		// The command bar already carries the session title. Start one row
 		// below it and let Context lead, so "Buddy" is not printed twice.
-		const out: string[] = [row("")];
+		// One unfilled row keeps the rail from touching the command bar.
+		const out: string[] = [""];
 
 		const tokens = compactTokens(snap.contextTokens);
 		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;
@@ -78,21 +79,19 @@ export class SessionSidebar implements Component {
 		out.push(row(theme.muted(`${percent} used`)));
 		out.push(row(""));
 
-		const family = snap.family.filter((member) => !member.main);
-		const running = family.filter((member) => member.running).length;
-		out.push(section("Subagents"));
-		out.push(row(theme.muted(`${running} running · ${family.length} total`)));
-		for (const member of family.slice(0, 6)) {
-			const dot = member.running ? theme.success("●") : theme.dim("○");
-			const name = sanitizeLabelText(member.title || "worker");
-			const status = member.running ? theme.muted("running") : theme.dim("idle");
-			const left = `${dot} ${theme.text(name)}`;
-			const line = between(left, status, inner);
-			out.push(row(line));
+		const family = snap.family.filter((member) => !member.main && member.running);
+		if (family.length > 0) {
+			out.push(section("Subagents"));
+			out.push(row(theme.muted(`${family.length} running`)));
+			for (const member of family.slice(0, 6)) {
+				const dot = theme.success("●");
+				const name = sanitizeLabelText(member.title || "worker");
+				const left = `${dot} ${theme.text(name)}`;
+				out.push(row(between(left, theme.muted("running"), inner)));
+			}
+			if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
+			out.push(row(""));
 		}
-		if (family.length > 6) out.push(row(theme.dim(`+${family.length - 6} more`)));
-		if (family.length === 0) out.push(row(theme.dim("none")));
-		out.push(row(""));
 
 		out.push(row(`${theme.dim("▾")} ${theme.dim("MCP")}`));
 		if (snap.mcp.length === 0) {
