@@ -24,6 +24,10 @@ def _rules(lines: list[str], path: str = "src/app.py") -> set[str]:
         ('AWS_KEY = "AKIAABCDEFGHIJKLMNOP"', "hardcoded-secret"),
         ('password = "hunter2hunter2"', "hardcoded-secret"),
         ("subprocess.run(cmd, shell=True)", "shell-true"),
+        ("os.system(user_command)", "os-system"),
+        ("child_process.exec(userCommand)", "node-shell-exec"),
+        ("Runtime.getRuntime().exec(command)", "java-process-exec"),
+        ("ObjectInputStream in = new ObjectInputStream(stream);", "java-deserialization"),
         ("requests.get(url, verify=False)", "tls-verify-disabled"),
         ("os.chmod(path, 0o777)", "world-writable"),
         ("result = eval(user_input)", "dynamic-execution"),
@@ -56,6 +60,11 @@ def test_rules_catch_their_hazard(line: str, rule: str) -> None:
 )
 def test_clean_lines_are_not_flagged(line: str) -> None:
     assert _rules(line.splitlines()) == set()
+
+
+def test_specific_shell_rules_do_not_duplicate_dynamic_execution() -> None:
+    assert _rules(["child_process.exec(userCommand)"]) == {"node-shell-exec"}
+    assert _rules(["Runtime.getRuntime().exec(command)"]) == {"java-process-exec"}
 
 
 def test_debug_prints_skip_test_paths() -> None:
