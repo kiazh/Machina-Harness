@@ -20,7 +20,14 @@ export class ThoughtTurn implements Component {
 	}
 
 	render(width: number): string[] {
-		const label = this.elapsedMs > 0 ? `Thought · ${duration(this.elapsedMs)}` : "Thought";
+		// The collapsed row is canonical: a timer that closed on a later tick
+		// must not change its width or the rail alignment. Timing is detail,
+		// so it belongs to the expanded view only.
+		const label = this.collapsed
+			? "Thought"
+			: this.elapsedMs > 0
+				? `Thought · ${duration(this.elapsedMs)}`
+				: "Thought";
 		const header = truncateToWidth(
 			`${this.collapsed ? "+" : "-"} ${label}`,
 			Math.max(0, width),
