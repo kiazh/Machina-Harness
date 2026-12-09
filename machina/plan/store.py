@@ -21,6 +21,12 @@ def workspace_key(workspace: str | Any) -> str:
     return str(Path(workspace).expanduser().resolve())
 
 
+def _uuid_or_none(value: str | uuid.UUID | None) -> uuid.UUID | None:
+    if value is None or value == "":
+        return None
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
@@ -49,14 +55,17 @@ async def ensure_change(
     summary: str,
     *,
     created_by: str = "",
+    session_id: str | uuid.UUID | None = None,
 ) -> dict[str, Any]:
     row = await db.fetchrow(
         """
-        INSERT INTO plan_changes (workspace_root, change_id, title, summary, created_by)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO plan_changes
+            (workspace_root, change_id, title, summary, created_by, session_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (workspace_root, change_id) DO UPDATE
         SET title = EXCLUDED.title,
             summary = EXCLUDED.summary,
+            session_id = COALESCE(plan_changes.session_id, EXCLUDED.session_id),
             updated_at = CASE
                 WHEN plan_changes.title IS DISTINCT FROM EXCLUDED.title
                   OR plan_changes.summary IS DISTINCT FROM EXCLUDED.summary
@@ -70,6 +79,7 @@ async def ensure_change(
         title,
         summary,
         created_by,
+        _uuid_or_none(session_id),
     )
     if row is None:  # pragma: no cover
         raise ValueError("plan change write failed")
@@ -136,7 +146,11 @@ _CHANGE_COUNTS = """
 
 
 async def list_changes(
-    workspace: str | None, *, include_archived: bool = False, limit: int = 50
+    workspace: str | None,
+    *,
+    session_id: str | uuid.UUID | None = None,
+    include_archived: bool = False,
+    limit: int = 50,
 ) -> list[dict[str, Any]]:
     rows = await db.fetch(
         f"""
@@ -146,18 +160,22 @@ async def list_changes(
         FROM plan_changes c
         {_CHANGE_COUNTS}
         WHERE ($1::text IS NULL OR c.workspace_root = $1)
-          AND ($2 OR c.status <> 'archived')
+          AND ($2::uuid IS NULL OR c.session_id = $2)
+          AND ($3 OR c.status <> 'archived')
         ORDER BY c.updated_at DESC
-        LIMIT $3
+        LIMIT $4
         """,
         workspace_key(workspace) if workspace else None,
+        _uuid_or_none(session_id),
         include_archived,
         max(1, min(int(limit), 200)),
     )
     return [_row(row) for row in rows]
 
 
-async def find_change(change_id: str) -> dict[str, Any] | None:
+async def find_change(
+    change_id: str, *, session_id: str | uuid.UUID | None = None
+) -> dict[str, Any] | None:
     row = await db.fetchrow(
         f"""
         SELECT c.*, coalesce(counts.task_count, 0) AS task_count,
@@ -166,10 +184,12 @@ async def find_change(change_id: str) -> dict[str, Any] | None:
         FROM plan_changes c
         {_CHANGE_COUNTS}
         WHERE c.change_id = $1
+          AND ($2::uuid IS NULL OR c.session_id = $2)
         ORDER BY c.updated_at DESC
         LIMIT 1
         """,
         change_id,
+        _uuid_or_none(session_id),
     )
     return _row(row) if row else None
 

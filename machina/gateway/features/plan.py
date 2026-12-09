@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from machina.gateway.errors import INVALID_PARAMS, RpcError
@@ -13,6 +14,16 @@ def _error(error: Exception) -> RpcError:
     return RpcError(INVALID_PARAMS, str(error))
 
 
+def _session_id(params: dict[str, Any]) -> uuid.UUID | None:
+    value = _str(params, "sessionId", required=False, max_len=64)
+    if not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise RpcError(INVALID_PARAMS, "sessionId must be a UUID") from None
+
+
 async def plan_list(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "plan.list")
     gw.require_db()
@@ -20,7 +31,9 @@ async def plan_list(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
         changes = await service.list_changes(
-            include_archived=include_archived, workspace_root=workspace_root
+            include_archived=include_archived,
+            workspace_root=workspace_root,
+            session_id=_session_id(params),
         )
     except ValueError as error:
         raise _error(error) from error
@@ -33,7 +46,11 @@ async def plan_detail(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     change_id = _str(params, "changeId", max_len=80)
     workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
-        return {"change": await service.detail(change_id, workspace_root)}
+        return {
+            "change": await service.detail(
+                change_id, workspace_root, session_id=_session_id(params)
+            )
+        }
     except ValueError as error:
         raise _error(error) from error
 
@@ -54,7 +71,11 @@ async def plan_approve(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     change_id = _str(params, "changeId", max_len=80)
     workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     try:
-        return {"change": await service.approve(change_id, workspace_root)}
+        return {
+            "change": await service.approve(
+                change_id, workspace_root, session_id=_session_id(params)
+            )
+        }
     except ValueError as error:
         raise _error(error) from error
 
@@ -139,6 +160,11 @@ async def plan_archive(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
     workspace_root = _str(params, "workspaceRoot", required=False, max_len=500) or None
     confirm = _bool(params, "confirm", default=False)
     try:
-        return await service.archive(change_id, confirm=confirm, workspace_root=workspace_root)
+        return await service.archive(
+            change_id,
+            confirm=confirm,
+            workspace_root=workspace_root,
+            session_id=_session_id(params),
+        )
     except ValueError as error:
         raise _error(error) from error

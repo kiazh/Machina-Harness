@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -169,6 +170,43 @@ def test_apply_delta_creates_a_baseline_when_none_exists():
     assert "## Requirements" in merged
     assert "Requirement: Retain a draft" in merged
     assert "The editor SHALL retain the draft." in merged
+
+
+@pytest.mark.asyncio
+async def test_plan_list_is_scoped_to_the_chat(disposable_postgres, tmp_path, monkeypatch):
+    from machina.plan import store
+
+    monkeypatch.setattr(store, "db", disposable_postgres)
+    mine = uuid4()
+    other = uuid4()
+    await store.ensure_change(str(tmp_path), "mine", "Mine", "", session_id=mine)
+    await store.ensure_change(str(tmp_path), "other", "Other", "", session_id=other)
+    await store.ensure_change(str(tmp_path), "shared", "Shared", "")
+
+    listed = await store.list_changes(str(tmp_path), session_id=mine)
+    assert [change["change_id"] for change in listed] == ["mine"]
+    assert len(await store.list_changes(str(tmp_path))) == 3
+
+
+@pytest.mark.asyncio
+async def test_plan_write_scopes_the_change_to_the_current_chat(workspace, monkeypatch):
+    from machina.tools import plan as plan_tool
+    from machina.tools.agents import current_session_id
+
+    captured: dict[str, object] = {}
+
+    async def write_change(*_args, **kwargs):
+        captured.update(kwargs)
+        return {"change_id": "plan-work-graph"}
+
+    monkeypatch.setattr(plan_tool.service, "write_change", write_change)
+    session_id = uuid4()
+    token = current_session_id.set(session_id)
+    try:
+        await plan_tool.plan_write("plan-work-graph", "Plan work graph", "## Why\nWork.")
+    finally:
+        current_session_id.reset(token)
+    assert captured["session_id"] == session_id
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -67,6 +68,18 @@ async def test_plan_methods_are_registered_and_return_shapes(monkeypatch):
         "change_id": "demo",
         "applied": [],
     }
+
+
+@pytest.mark.asyncio
+async def test_plan_list_passes_the_chat_scope(monkeypatch):
+    session_id = uuid4()
+    list_changes = AsyncMock(return_value=[])
+    monkeypatch.setattr(feature.service, "list_changes", list_changes)
+    assert await feature.plan_list(_Gateway(), {"sessionId": str(session_id)}) == {"changes": []}
+    assert list_changes.await_args.kwargs["session_id"] == session_id
+
+    with pytest.raises(RpcError, match="sessionId must be a UUID"):
+        await feature.plan_list(_Gateway(), {"sessionId": "not-a-uuid"})
 
 
 @pytest.mark.asyncio

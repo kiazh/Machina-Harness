@@ -8,6 +8,7 @@ between the source files and the durable task index.
 from __future__ import annotations
 
 import shutil
+import uuid
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -113,6 +114,7 @@ async def write_change(
     tasks: list[object] | None = None,
     skip_specs: bool = False,
     created_by: str = "",
+    session_id: str | uuid.UUID | None = None,
 ) -> dict[str, Any]:
     change_id = str(change_id or "").strip()
     if not core.is_change_id(change_id):
@@ -182,7 +184,7 @@ async def write_change(
     }
     try:
         if store.db.connected:
-            await _index_change_async(change_id, created_by=created_by)
+            await _index_change_async(change_id, created_by=created_by, session_id=session_id)
             result["indexed"] = True
     except Exception as error:
         # The file change is still valid and reviewable; the Work index can be
@@ -193,7 +195,11 @@ async def write_change(
 
 
 async def _index_change_async(
-    change_id: str, *, created_by: str = "", workspace_root: str | Path | None = None
+    change_id: str,
+    *,
+    created_by: str = "",
+    session_id: str | uuid.UUID | None = None,
+    workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
     change_dir = _change_dir(change_id, workspace_root)
     proposal_path = change_dir / "proposal.md"
@@ -201,7 +207,12 @@ async def _index_change_async(
     title = core.proposal_title(proposal, change_id)
     summary = core.proposal_summary(proposal)
     row = await store.ensure_change(
-        str(_root(workspace_root)), change_id, title, summary, created_by=created_by
+        str(_root(workspace_root)),
+        change_id,
+        title,
+        summary,
+        created_by=created_by,
+        session_id=session_id,
     )
     tasks_path = change_dir / "tasks.md"
     items = (
@@ -239,11 +250,15 @@ async def sync_workspace(
 
 
 async def list_changes(
-    *, include_archived: bool = False, workspace_root: str | Path | None = None
+    *,
+    include_archived: bool = False,
+    workspace_root: str | Path | None = None,
+    session_id: str | uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
     await sync_workspace(workspace_root=workspace_root)
     return await store.list_changes(
         str(_root(workspace_root)) if workspace_root else None,
+        session_id=session_id,
         include_archived=include_archived,
     )
 
@@ -255,12 +270,18 @@ def _read_optional(path: Path, *, limit: int = 32_768, workspace_root: Any = Non
         return ""
 
 
-async def _locate(change_id: str, workspace_root: str | Path | None = None):
+async def _locate(
+    change_id: str,
+    workspace_root: str | Path | None = None,
+    *,
+    session_id: str | uuid.UUID | None = None,
+):
+    sid = str(session_id) if session_id else None
     row = None
     if workspace_root is not None:
         row = await store.get_change(str(_root(workspace_root)), change_id)
     else:
-        row = await store.find_change(change_id)
+        row = await store.find_change(change_id, session_id=sid)
         if row is not None:
             workspace_root = row["workspace_root"]
     root = _root(workspace_root)
@@ -272,11 +293,18 @@ async def _locate(change_id: str, workspace_root: str | Path | None = None):
         row = await store.get_change(str(root), change_id)
     if row is None:
         raise ValueError("plan change not found")
+    if sid and str(row.get("session_id") or "") != sid:
+        raise ValueError("plan change not found in this chat")
     return row, root
 
 
-async def detail(change_id: str, workspace_root: str | Path | None = None) -> dict[str, Any]:
-    row, root = await _locate(change_id, workspace_root)
+async def detail(
+    change_id: str,
+    workspace_root: str | Path | None = None,
+    *,
+    session_id: str | uuid.UUID | None = None,
+) -> dict[str, Any]:
+    row, root = await _locate(change_id, workspace_root, session_id=session_id)
     change_dir = _change_dir(change_id, root)
     proposal = redact_secrets(_read_optional(change_dir / "proposal.md", workspace_root=root)).text
     design = redact_secrets(_read_optional(change_dir / "design.md", workspace_root=root)).text
@@ -301,14 +329,19 @@ async def detail(change_id: str, workspace_root: str | Path | None = None) -> di
     return row
 
 
-async def approve(change_id: str, workspace_root: str | Path | None = None) -> dict[str, Any]:
-    row, root = await _locate(change_id, workspace_root)
+async def approve(
+    change_id: str,
+    workspace_root: str | Path | None = None,
+    *,
+    session_id: str | uuid.UUID | None = None,
+) -> dict[str, Any]:
+    row, root = await _locate(change_id, workspace_root, session_id=session_id)
     if row["status"] == "archived":
         raise ValueError("an archived plan cannot be approved")
     approved = await store.approve(row["id"])
     if approved is None:
         raise ValueError("plan cannot be approved in its current state")
-    return await detail(change_id, root)
+    return await detail(change_id, root, session_id=session_id)
 
 
 async def clear_changes(
@@ -408,11 +441,15 @@ def _delta_files(change_dir: Path) -> list[tuple[str, Path]]:
 
 
 async def archive(
-    change_id: str, *, confirm: bool = False, workspace_root: str | Path | None = None
+    change_id: str,
+    *,
+    confirm: bool = False,
+    workspace_root: str | Path | None = None,
+    session_id: str | uuid.UUID | None = None,
 ) -> dict[str, Any]:
     if not confirm:
         raise ValueError("archive requires explicit confirmation")
-    row, root = await _locate(change_id, workspace_root)
+    row, root = await _locate(change_id, workspace_root, session_id=session_id)
     if row["status"] == "archived":
         return {"archived": True, "change_id": change_id, "applied": []}
     if row["status"] not in ("approved", "active", "done"):
