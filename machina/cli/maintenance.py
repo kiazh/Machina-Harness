@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import typer
@@ -1242,15 +1243,17 @@ def uninstall():
                     maintenance_dsn, dbname = split
                 break
 
-    console.print(
-        Panel(
-            "[bold]Machina uninstall[/bold]\n"
-            "[dim]Nothing is deleted until you confirm the plan. Data and the checkout default to keep.[/dim]",
-            border_style="red",
-            box=box.ROUNDED,
-            padding=(0, 2),
+    interactive = sys.stdin.isatty()
+    if interactive:
+        console.print(
+            Panel(
+                "[bold]Machina uninstall[/bold]\n"
+                "[dim]Nothing is deleted until you confirm the plan. Data and the checkout default to keep.[/dim]",
+                border_style="red",
+                box=box.ROUNDED,
+                padding=(0, 2),
+            )
         )
-    )
     inventory = Table(
         box=box.SIMPLE_HEAD,
         header_style="bold cyan",
@@ -1278,16 +1281,21 @@ def uninstall():
         str(app_root),
         "yes" if _is_source_checkout(app_root) else "no",
     )
-    console.print(inventory)
-    console.print(
-        "[bold]Uninstall mode[/bold]  [cyan]everything[/cyan] = remove every present item  ·  "
-        "[cyan]choose[/cyan] = answer one by one  ·  [cyan]cancel[/cyan]"
-    )
-    uninstall_mode = typer.prompt("Mode", default="choose").strip().lower()
-    if uninstall_mode in {"cancel", "c", "q", "quit", "no"}:
-        console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
-        raise typer.Exit(0)
-    everything = uninstall_mode in {"everything", "all", "delete", "1", "yes", "y"}
+    if interactive:
+        console.print(inventory)
+        console.print(
+            "[bold]Uninstall mode[/bold]  [cyan]everything[/cyan] = remove every present item  ·  "
+            "[cyan]choose[/cyan] = answer one by one  ·  [cyan]cancel[/cyan]"
+        )
+        uninstall_mode = typer.prompt("Mode", default="choose").strip().lower()
+        if uninstall_mode in {"cancel", "c", "q", "quit", "no"}:
+            console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+            raise typer.Exit(0)
+        everything = uninstall_mode in {"everything", "all", "delete", "1", "yes", "y"}
+    else:
+        # Piped/non-TTY callers keep the historical per-item flow and never
+        # receive an unanswerable mode prompt.
+        everything = False
 
     if everything:
         remove_path = True
@@ -1372,18 +1380,19 @@ def uninstall():
     console.print("[bold]Uninstall plan:[/bold]")
     for item in plan:
         console.print(f"  • {escape(item)}")
-    if everything:
-        confirmation = typer.prompt(
-            f"Type DELETE to confirm {len(plan)} item(s); anything else cancels",
-            default="",
-            show_default=False,
-        ).strip()
-        if confirmation != "DELETE":
+    if interactive:
+        if everything:
+            confirmation = typer.prompt(
+                f"Type DELETE to confirm {len(plan)} item(s); anything else cancels",
+                default="",
+                show_default=False,
+            ).strip()
+            if confirmation != "DELETE":
+                console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+                raise typer.Exit(0)
+        elif not typer.confirm(f"Proceed with {len(plan)} item(s)?", default=False):
             console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
             raise typer.Exit(0)
-    elif not typer.confirm(f"Proceed with {len(plan)} item(s)?", default=False):
-        console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
-        raise typer.Exit(0)
 
     # 1. PATH: Windows registry + shim file (created by install.sh).
     if remove_path:

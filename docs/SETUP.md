@@ -149,5 +149,7 @@ configured but not connected until the human authorizes it there.
 - `cancel` — exits without deleting anything.
 
 Nothing is removed until the final confirmation. `everything` requires typing
-`DELETE`; `choose` uses a final yes/no confirmation. A pip install directory
-is never treated as a source checkout, so it is not deleted wholesale.
+`DELETE`; `choose` uses a final yes/no confirmation. Piped/non-TTY callers
+keep the historical per-item prompts without the interactive mode menu. A pip
+install directory is never treated as a source checkout, so it is not deleted
+wholesale.
