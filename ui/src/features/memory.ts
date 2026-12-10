@@ -3,7 +3,7 @@
 import { keyValues, resolvePrefix, shortId, markdownTable } from "../format.ts";
 import type { MemoryInfo, PendingMemoryInfo } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
-import { options, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
+import { options, rejectChoice, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
 
 const MEMORY_CATEGORIES = ["preference", "decision", "fact", "event", "transient"];
 
@@ -56,7 +56,7 @@ async function resolvePending(host: FeatureHost, idOrPrefix: string): Promise<st
 
 export const memoryCommand: Command = {
 	name: "memory",
-	description: "Long-term memory: list, search, add, forget, share, pending, approve, reject, stats",
+	description: "Long-term memory: search, add, review, and stats",
 	argumentHint: "[list|search|add|forget|share|pending|approve|reject|stats]",
 	getArgumentCompletions: options([
 		["list", "Recent memories [category]"],
@@ -84,13 +84,34 @@ export const memoryCommand: Command = {
 				return;
 			}
 			case "search": {
-				const query = requireArgs(rest, "/memory search <query>");
+				let query = rest.trim();
+				if (!query) {
+					const answer = await host.askText({
+						title: "Search memory",
+						description: "Find durable facts, preferences, and decisions.",
+						placeholder: "deployment target",
+					});
+					if (answer === undefined) return;
+					query = answer.trim();
+				}
+				query = requireArgs(query, "/memory search <query>");
 				const { results } = await host.request<{ results: MemoryInfo[] }>("memory.search", { sessionId: host.session()?.id, query, limit: 10 });
 				host.print(results.length ? memoryTable(results, true) : `Nothing found for "${query}".`, "plain");
 				return;
 			}
 			case "add": {
-				let text = requireArgs(rest, "/memory add [category:] <text>");
+				let text = rest.trim();
+				if (!text) {
+					const answer = await host.askText({
+						title: "Remember something",
+						description: "Stored as long-term memory. Prefix with fact:, preference:, or decision:.",
+						placeholder: "decision: deploy from main only",
+						maxLength: 4000,
+					});
+					if (answer === undefined) return;
+					text = answer.trim();
+				}
+				text = requireArgs(text, "/memory add [category:] <text>");
 				let category = "fact";
 				const match = /^(\w+):\s*(.+)$/s.exec(text);
 				if (match && MEMORY_CATEGORIES.includes(match[1]!.toLowerCase())) {
@@ -215,7 +236,14 @@ export const memoryCommand: Command = {
 				return;
 			}
 			default:
-				throw new Error(`Unknown /memory option "${sub}". Try: list, search, add, forget, share, pending, approve, reject, stats.`);
+				rejectChoice(
+					host,
+					"memory",
+					sub,
+					["list", "search", "add", "forget", "share", "pending", "approve", "reject", "stats"],
+					"/memory [list|search|add|forget|share|pending|approve|reject|stats]",
+				);
+				return;
 		}
 	},
 };

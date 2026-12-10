@@ -1,7 +1,7 @@
 // `/host`: set up and manage the persistent remote Machina shell.
 import type { HostPlanResult, HostSetupStatus, HostStatusView } from "../protocol.ts";
 import { sanitizeDisplay } from "../design/text.ts";
-import { confirm, options, type Command, type FeatureHost } from "./types.ts";
+import { confirm, options, rejectChoice, type Command, type FeatureHost } from "./types.ts";
 
 type ClientKind = "macos" | "windows" | "linux" | "all";
 
@@ -368,7 +368,7 @@ async function openMenu(host: FeatureHost): Promise<void> {
 export const hostCommand: Command = {
 	name: "host",
 	description: "Set up and manage remote access to this Machina host",
-	argumentHint: "[status | setup | advanced | resume | add-key | access | clients | credentials | start [current|new] | stop | restart]",
+	argumentHint: "[status|setup|advanced|resume|add-key|access|clients|credentials|start|stop|restart]",
 	getArgumentCompletions: options([
 		["status", "Show host state and access paths"],
 		["setup", "Install or repair the host runtime"],
@@ -398,7 +398,13 @@ export const hostCommand: Command = {
 			else await startFlow(host);
 		}
 		else if (sub === "stop" || sub === "restart") await runLifecycle(host, `host.${sub}`);
-		else if (sub) host.print("Usage: /host [status | setup | advanced | resume | add-key | access | clients | credentials | start [current|new] | stop | restart]", "warning");
+		else if (sub) rejectChoice(
+			host,
+			"host",
+			sub,
+			["status", "setup", "advanced", "resume", "add-key", "access", "clients", "credentials", "start", "stop", "restart"],
+			"/host [status|setup|advanced|resume|add-key|access|clients|credentials|start|stop|restart]",
+		);
 		else await openMenu(host);
 	},
 };

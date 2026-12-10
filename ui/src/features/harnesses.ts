@@ -236,8 +236,8 @@ async function openMenu(host: FeatureHost): Promise<void> {
 
 export const harnessesCommand: Command = {
 	name: "harnesses",
-	description: "List external agent harnesses; register, unregister or run a task",
-	argumentHint: "[<harness>]",
+	description: "List external harnesses; register, unregister, or run",
+	argumentHint: "[harness]",
 	async run(args, host) {
 		const key = args.trim().toLowerCase();
 		if (!key) {

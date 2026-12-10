@@ -526,9 +526,24 @@ test("/jobs off resolves an id prefix and disables the job", async () => {
 	assert.equal(call.params.sessionId, SESSION.id);
 });
 
+test("/jobs off picks a job when no id is given", async () => {
+	const host = new FakeHost();
+	host.responses["jobs.list"] = {
+		jobs: [{ id: "job-abcdef01", prompt: "check the queue", intervalSeconds: 60, enabled: true, kind: "interval", runCount: 0, nextRunAt: null }],
+	};
+	host.responses["jobs.setEnabled"] = {};
+	host.picks.push("job-abcdef01");
+	await run("/jobs off", host);
+	assert.equal(host.calls.at(-1)?.params.id, "job-abcdef01");
+	assert.equal(host.calls.at(-1)?.params.enabled, false);
+});
+
 test("every command has a description and unique name", () => {
 	const names = SLASH_COMMANDS.map((c) => c.name);
 	assert.equal(new Set(names).size, names.length);
+	const aliases = SLASH_COMMANDS.flatMap((c) => (c as { aliases?: string[] }).aliases ?? []);
+	assert.equal(new Set(aliases).size, aliases.length);
+	for (const alias of aliases) assert.ok(!names.includes(alias), `alias ${alias} duplicates a command`);
 	for (const c of SLASH_COMMANDS) assert.ok(c.description, c.name);
 	for (const required of ["memory", "skills", "context", "compact", "export", "fork", "delete", "settings", "status", "permission", "mode", "approvals", "grants", "route"]) {
 		assert.ok(names.includes(required), required);
@@ -540,7 +555,69 @@ test("/quit is an alias for /exit and /help shows it", async () => {
 	await run("/quit", host);
 	assert.equal(host.exited, true);
 	const { helpText } = await import("../src/commands.ts");
-	assert.match(helpText(SLASH_COMMANDS, "exit"), /Aliases: \/quit/);
+	assert.match(helpText(SLASH_COMMANDS, "exit"), /aliases:.*\/quit/);
+});
+
+test("/help <command> lists its options; aliases resolve", async () => {
+	const { helpText } = await import("../src/commands.ts");
+	const models = helpText(SLASH_COMMANDS, "model");
+	assert.match(models, /^\/models /m);
+	assert.match(models, /aliases: \/model/);
+	assert.match(models, /Options:/);
+	assert.match(models, /search/);
+});
+
+test("/<command> help prints the same detail without running the command", async () => {
+	const host = new FakeHost();
+	await run("/models help", host);
+	assert.match(host.last().text, /^\/models /);
+	assert.match(host.last().text, /Options:/);
+	assert.equal(host.calls.length, 0, "help must not open a model picker");
+	assert.equal(host.pickTitles.length, 0);
+});
+
+test("unknown command names suggest the closest command", async () => {
+	const host = new FakeHost();
+	await run("/modles", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /Did you mean \/models\?/);
+});
+
+test("bare /rename opens a title prompt instead of failing", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("Release 2.0");
+	host.responses["session.rename"] = { session: { ...SESSION, title: "Release 2.0" } };
+	await run("/rename", host);
+	assert.equal(host.asked.at(-1)?.title, "Rename this session");
+	assert.deepEqual(host.calls.at(-1), {
+		method: "session.rename",
+		params: { sessionId: SESSION.id, title: "Release 2.0" },
+	});
+	assert.match(host.last().text, /Renamed to "Release 2.0"/);
+});
+
+test("bare /search and /recall prompt for words", async () => {
+	const search = new FakeHost();
+	search.textQueue.push("auth refactor");
+	search.responses["session.search"] = { sessions: [] };
+	await run("/search", search);
+	assert.equal(search.calls.at(-1)?.params.query, "auth refactor");
+
+	const recall = new FakeHost();
+	recall.textQueue.push("migration plan");
+	recall.responses["session.recall"] = { hits: [] };
+	await run("/recall", recall);
+	assert.equal(recall.calls.at(-1)?.params.query, "migration plan");
+});
+
+test("/context accepts a bounded count", async () => {
+	const host = new FakeHost();
+	host.responses["context.get"] = { totalTokens: 0, budget: 1000, goal: "", chunks: [] };
+	await run("/context 5", host);
+	assert.equal(host.calls.at(-1)?.params.limit, 5);
+	await run("/context nope", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /Usage: \/context/);
 });
 
 test("unknown commands and subcommands are reported, not thrown", async () => {
@@ -774,6 +851,23 @@ test("/agents list and show render agent definitions", async () => {
 	await run("/agents show coder", host);
 	assert.match(host.last().text, /edits code/);
 	assert.match(host.last().text, /read_file, write_file/);
+});
+
+test("/agents show and delete pick an agent when no name is given", async () => {
+	const host = new FakeHost();
+	host.responses["agents.list"] = {
+		agents: [
+			{ name: "coder", description: "Writes code", systemPrompt: "", tools: [], model: null, provider: null, source: "builtin" },
+			{ name: "helper", description: "Helps", systemPrompt: "", tools: [], model: null, provider: null, source: "custom" },
+		],
+	};
+	host.responses["agents.delete"] = {};
+	host.picks.push("coder");
+	await run("/agents show", host);
+	assert.match(host.last().text, /coder/);
+	host.picks.push("helper", "yes");
+	await run("/agents delete", host);
+	assert.deepEqual(host.calls.at(-1), { method: "agents.delete", params: { name: "helper" } });
 });
 
 test("/agents save uses the first token as name and the remainder as description", async () => {
@@ -1402,6 +1496,14 @@ test("/routing <prompt> still explains a route without switching modes", async (
 	]);
 	assert.equal(host.last().text, "planner=deepseek-v4-flash");
 	assert.equal(host.pickTitles.length, 0);
+});
+
+test("bare /route prompts for the prompt", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("refactor auth");
+	host.responses["model.route"] = { explanation: "worker=deepseek" };
+	await run("/route", host);
+	assert.deepEqual(host.calls.at(-1)?.params, { prompt: "refactor auth", sessionId: SESSION.id });
 });
 
 test("/models reuses the warm provider groups without another RPC", async () => {
@@ -2033,6 +2135,19 @@ test("/theme switches skin and persists it", async () => {
 	}
 });
 
+test("/sessions <words> searches instead of ignoring the words", async () => {
+	const host = new FakeHost();
+	host.responses["session.search"] = {
+		sessions: [{ ...SESSION, id: "session-auth", title: "Auth refactor" }],
+	};
+	await run("/sessions auth", host);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "session.search",
+		params: { query: "auth", limit: 30 },
+	});
+	assert.equal(host.pickTitles.at(-1), 'Sessions matching "auth"');
+});
+
 test("read-only reports use non-error kinds", async () => {
 	const host = new FakeHost();
 	host.responses["session.list"] = { sessions: [] };
@@ -2048,7 +2163,7 @@ test("unknown modes and keys fail as errors, not warnings", async () => {
 	const modeHost = new FakeHost();
 	await run("/mode bogus", modeHost);
 	assert.equal(modeHost.last().kind, "error");
-	assert.match(modeHost.last().text, /Unknown mode/);
+	assert.match(modeHost.last().text, /Unknown \/mode option/);
 	assert.equal(modeHost.calls.length, 0);
 
 	const keysHost = new FakeHost();
@@ -2092,11 +2207,10 @@ test("/approvals allow refuses empty and ambiguous ids, and binds the resolved s
 	const resolves = () => host.calls.filter((c) => c.method === "approvals.resolve");
 	host.responses["approvals.resolve"] = {};
 
-	// Empty id: refuse before dispatching anything.
+	// Empty id: open the picker, never approve the first request silently.
 	await run("/approvals allow", host);
-	assert.equal(host.last().kind, "error");
-	assert.match(host.last().text, /Usage: \/approvals allow/);
-	assert.equal(resolves().length, 0, "empty id must not approve the first request");
+	assert.match(host.pickTitles.at(-1) ?? "", /Approve which request/);
+	assert.equal(resolves().length, 0, "an unanswered picker must not approve");
 
 	// Ambiguous prefix: list the candidates and refuse.
 	await run("/approvals allow aa", host);
@@ -2114,6 +2228,26 @@ test("/approvals allow refuses empty and ambiguous ids, and binds the resolved s
 		sessionId: SESSION.id,
 	});
 	assert.match(host.last().text, /Approval allowed: terminal cmd-1/);
+});
+
+test("/approvals allow picks a request when no id is given", async () => {
+	const host = new FakeHost();
+	host.responses["approvals.list"] = {
+		approvals: [
+			{ request_id: "aaaaaaaa-1111-4000-a000-000000000001", operation: "terminal", target: "cmd-1", agent_id: "harness", status: "pending" },
+		],
+	};
+	host.responses["approvals.resolve"] = {};
+	host.picks.push("aaaaaaaa-1111-4000-a000-000000000001");
+	await run("/approvals allow", host);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "approvals.resolve",
+		params: {
+			requestId: "aaaaaaaa-1111-4000-a000-000000000001",
+			verdict: "approved",
+			sessionId: SESSION.id,
+		},
+	});
 });
 
 test("/growth forget reports a miss as a warning", async () => {

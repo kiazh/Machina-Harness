@@ -26,6 +26,7 @@ import {
 	confirm,
 	formatValue,
 	options,
+	rejectChoice,
 	PROFILE_ID_RE,
 	type Command,
 	type FeatureHost,
@@ -859,6 +860,7 @@ export const settingsCommands: Command[] = [
 	},
 	{
 		name: "settings",
+		aliases: ["config"],
 		description: "Settings menu, or get/set one key (--save to keep it)",
 		argumentHint: "[list|<key> [value] [--save]]",
 		async run(args, host) {
@@ -884,6 +886,10 @@ export const settingsCommands: Command[] = [
 		name: "profile",
 		description: "View, list, create, or switch profiles",
 		argumentHint: "[list|use <id>|key value]",
+		getArgumentCompletions: options([
+			["list", "All profiles"],
+			["use", "Switch to a profile <id>"],
+		]),
 		async run(args, host) {
 			const [key, value] = splitSub(args);
 			if (!key) {
@@ -941,10 +947,18 @@ export const settingsCommands: Command[] = [
 	{
 		name: "usage",
 		description: "Token activity, models, and skills",
-		argumentHint: "[session]",
+		argumentHint: "[session|details]",
+		getArgumentCompletions: options([
+			["session", "Text breakdown for this chat"],
+			["details", "Same breakdown with cache and limits"],
+		]),
 		async run(args, host) {
 			const sub = args.trim().toLowerCase();
-			if (sub !== "session" && sub !== "details") {
+			if (sub && sub !== "session" && sub !== "details") {
+				rejectChoice(host, "usage", sub, ["session", "details"], "/usage [session|details]");
+				return;
+			}
+			if (!sub) {
 				if (host.openUsage) {
 					host.openUsage();
 					return;

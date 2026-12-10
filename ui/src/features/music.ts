@@ -7,7 +7,7 @@
 
 import type { Command, FeatureHost, MusicHost } from "./types.ts";
 import { formatClock, nowPlayingProblem } from "../components/NowPlayingBar.ts";
-import { options } from "./types.ts";
+import { options, rejectChoice } from "./types.ts";
 
 function requireMusic(host: FeatureHost): MusicHost {
 	const music = host.music?.();
@@ -51,7 +51,7 @@ const MUSIC_ACTIONS: Array<[string, string]> = [
 export const musicCommand: Command = {
 	name: "music",
 	description: "Show and control what's playing on this computer",
-	argumentHint: "[toggle|next|prev|status|on|off]",
+	argumentHint: "[toggle|play|pause|next|prev|status|on|off]",
 	getArgumentCompletions: options(MUSIC_ACTIONS),
 	async run(args, host) {
 		const music = requireMusic(host);
@@ -114,9 +114,14 @@ export const musicCommand: Command = {
 			case "":
 				break;
 			default:
-				throw new Error(
-					`Unknown music action "${action}". Try: ${MUSIC_ACTIONS.map(([name]) => name).join(", ")}.`,
+				rejectChoice(
+					host,
+					"music",
+					action,
+					MUSIC_ACTIONS.map(([name]) => name),
+					"/music [toggle|play|pause|next|prev|status|on|off]",
 				);
+				return;
 		}
 
 		const status = music.status();

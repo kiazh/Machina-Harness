@@ -863,8 +863,8 @@ async function dispatch(host: FeatureHost, provider: Provider, sub: string): Pro
 
 export const authCommand: Command = {
 	name: "login",
-	description: "Sign in to ChatGPT, Grok, Copilot, or OpenCode Go — or set up Kiro/Hermes",
-	argumentHint: "[chatgpt|grok|copilot|opencode|kiro|hermes] [status|sign-in|setup|start|stop]",
+	description: "Sign in to a provider, or manage its credentials",
+	argumentHint: "[provider] [action]",
 	getArgumentCompletions: options(SUBCOMMANDS),
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);

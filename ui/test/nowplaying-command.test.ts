@@ -114,11 +114,13 @@ test("on/off persist and surface unsaved sessions honestly", async () => {
 	assert.ok(printed.some((entry) => entry.kind === "warning" && /could not save/.test(entry.text)));
 });
 
-test("unknown actions fail with the available list", async () => {
-	await assert.rejects(
-		() => musicCommand.run("waltz", fakeHost(new FakeMusic()).host),
-		/Unknown music action "waltz"/,
-	);
+test("unknown actions report the available list", async () => {
+	const { host, printed } = fakeHost(new FakeMusic());
+	await musicCommand.run("waltz", host);
+	const last = printed.at(-1)!;
+	assert.equal(last.kind, "error");
+	assert.match(last.text, /Unknown \/music option "waltz"/);
+	assert.match(last.text, /toggle/);
 });
 
 test("bare /music opens the menu; toggle flows through", async () => {

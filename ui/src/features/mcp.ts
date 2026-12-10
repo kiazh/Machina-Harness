@@ -422,7 +422,7 @@ async function askOAuthSettings(host: FeatureHost, existing?: MCPOAuthSettings):
 export const mcpCommand: Command = {
  name: "mcp",
  description: "Providers, cached tools, and external MCP servers",
- argumentHint: "[<url> | add [<url>] | list | status <id>]",
+ argumentHint: "[url|add [url]|list|status <id>]",
  getArgumentCompletions: options([["add", "Add and connect from a pasted MCP link"], ["list", "List configured harness servers"], ["status", "Inspect a server by ID"]]),
  async run(args, host) {
   const words = args.trim().split(/\s+/).filter(Boolean);

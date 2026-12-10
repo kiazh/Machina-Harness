@@ -8,9 +8,16 @@ export const contextCommands: Command[] = [
 	{
 		name: "context",
 		description: "Show what the agent remembers in this session",
-		async run(_args, host) {
+		argumentHint: "[count]",
+		async run(args, host) {
 			const current = requireSession(host);
-			const ctx = await host.request<ContextResult>("context.get", { sessionId: current.id, limit: 15 });
+			const raw = args.trim();
+			const limit = raw ? Number.parseInt(raw, 10) : 15;
+			if (raw && (!Number.isFinite(limit) || limit < 1 || limit > 100)) {
+				host.print("Usage: /context [count] — count is 1-100 (default 15).", "warning");
+				return;
+			}
+			const ctx = await host.request<ContextResult>("context.get", { sessionId: current.id, limit });
 			const header = keyValues([
 				["Tokens", `${ctx.totalTokens.toLocaleString("en-US")} / ${ctx.budget.toLocaleString("en-US")} budget`],
 				["Goal", ctx.goal],
@@ -26,6 +33,7 @@ export const contextCommands: Command[] = [
 	},
 	{
 		name: "compact",
+		aliases: ["compress"],
 		description: "Summarize older context to free up tokens",
 		async run(_args, host) {
 			const current = requireSession(host);

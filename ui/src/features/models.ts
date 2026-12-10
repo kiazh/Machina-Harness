@@ -504,6 +504,7 @@ async function printCatalog(host: FeatureHost): Promise<void> {
 
 export const modelsCommand: Command = {
 	name: "models",
+	aliases: ["model"],
 	description: "Pick a concrete model by provider",
 	argumentHint: "[search|catalog]",
 	getArgumentCompletions: (prefix: string) => {

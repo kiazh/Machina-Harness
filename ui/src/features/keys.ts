@@ -129,7 +129,7 @@ export function redactSecret(secret: string, text: string): string {
 export const keysCommand: Command = {
 	name: "keys",
 	description: "Manage API keys: list, set or clear (menu when empty)",
-	argumentHint: "[list|set KEY VALUE [--no-save]|clear KEY]",
+	argumentHint: "[list|set|clear]",
 	getArgumentCompletions: (prefix: string) => {
 		const typed = prefix.trimStart();
 		const subcommands = options([["list", "Show all keys"], ["set", "Set a key"], ["clear", "Remove a key"]]);

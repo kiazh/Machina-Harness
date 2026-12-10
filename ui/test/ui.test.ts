@@ -118,13 +118,16 @@ test("help lists every command by category", () => {
 	assert.match(help, /^Chat$/m);
 	assert.match(help, /^Sessions$/m);
 	assert.ok(help.length < 2500, `help is too long: ${help.length} chars`);
+	assert.doesNotMatch(help, /^Other$/m, "every command has a category");
 });
 
-test("help <command> returns usage and the full description", () => {
-	const help = helpText(SLASH_COMMANDS, "models");
+test("help <command> returns usage, aliases, description, and options", () => {
+	const help = helpText(SLASH_COMMANDS, "model");
 	assert.match(help, /^\/models /m);
 	assert.match(help, /Models/);
+	assert.match(help, /aliases: \/model/);
 	assert.match(help, /Pick a concrete model/);
+	assert.match(help, /Options:/);
 });
 
 test("a streamed turn renders text, a tool card and a final summary", () => {

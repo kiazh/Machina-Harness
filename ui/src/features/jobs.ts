@@ -3,7 +3,7 @@
 import { resolvePrefix, shortId, markdownTable, when } from "../format.ts";
 import type { JobInfo } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
-import { options, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
+import { options, rejectChoice, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
 
 /**
  * Upper bound on the listing window used to resolve a prefix: the gateway's
@@ -56,9 +56,30 @@ function pinnedPrompt(value: string): { prompt: string; model?: string; provider
 	return { prompt: words.join(" "), ...pins };
 }
 
+async function pickJobId(
+	host: FeatureHost,
+	sessionId: string,
+	title: string,
+): Promise<string | undefined> {
+	const { jobs } = await host.request<{ jobs: JobInfo[] }>("jobs.list", { sessionId });
+	if (!jobs.length) {
+		host.print("No scheduled jobs. Add one with /jobs add <seconds> <prompt>.", "plain");
+		return undefined;
+	}
+	const choice = await host.pick(
+		title,
+		jobs.map((job) => ({
+			value: job.id,
+			label: `${shortId(job.id)} · ${job.noAgent ? "script" : job.kind} · ${job.enabled ? "on" : "off"}`,
+			description: (job.noAgent ? job.scriptPath : job.prompt) || "no prompt",
+		})),
+	);
+	return choice?.value;
+}
+
 export const jobsCommand: Command = {
 	name: "jobs",
-	description: "Scheduled jobs: list, add, script, heartbeat, cron, on, off, delete",
+	description: "Scheduled jobs: list, add, and control them",
 	argumentHint: "[list|add|script|heartbeat|cron|on|off|delete]",
 	getArgumentCompletions: options([
 		["list", "Jobs for this session"],
@@ -154,19 +175,32 @@ export const jobsCommand: Command = {
 			}
 			case "on":
 			case "off": {
-				const id = await resolveJobId(host, current.id, requireArgs(rest, `/jobs ${sub} <id>`));
+				const id = rest.trim()
+					? await resolveJobId(host, current.id, requireArgs(rest, `/jobs ${sub} <id>`))
+					: await pickJobId(host, current.id, `${sub === "on" ? "Enable" : "Disable"} which job?`);
+				if (!id) return;
 				await host.request("jobs.setEnabled", { sessionId: current.id, id, enabled: sub === "on" });
 				host.print(`Job ${shortId(id)} ${sub === "on" ? "enabled" : "disabled"}.`, "success");
 				return;
 			}
 			case "delete": {
-				const id = await resolveJobId(host, current.id, requireArgs(rest, "/jobs delete <id>"));
+				const id = rest.trim()
+					? await resolveJobId(host, current.id, requireArgs(rest, "/jobs delete <id>"))
+					: await pickJobId(host, current.id, "Delete which job?");
+				if (!id) return;
 				await host.request("jobs.delete", { sessionId: current.id, id });
 				host.print(`Deleted job ${shortId(id)}.`, "success");
 				return;
 			}
 			default:
-				throw new Error(`Unknown /jobs option "${sub}". Try: list, add, script, heartbeat, cron, on, off, delete.`);
+				rejectChoice(
+					host,
+					"jobs",
+					sub,
+					["list", "add", "script", "heartbeat", "cron", "on", "off", "delete"],
+					"/jobs [list|add|script|heartbeat|cron|on|off|delete]",
+				);
+				return;
 		}
 	},
 };

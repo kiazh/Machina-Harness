@@ -163,7 +163,7 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
 }
 
 HUMAN_SURFACES: dict[str, str] = {
-    "slash commands": "/help lists the terminal UI command registry; typing / filters it",
+    "slash commands": "/help lists the terminal UI command registry; /help <command> shows usage and options; typing / filters it",
     "CLI": "`machina --help` and `<command> --help` list the command surface",
 }
 

@@ -2,7 +2,7 @@
 
 import { shortId, markdownTable } from "../format.ts";
 import { splitSub } from "../commands.ts";
-import { options, requireSession, type Command, type FeatureHost } from "./types.ts";
+import { options, rejectChoice, requireSession, type Command, type FeatureHost } from "./types.ts";
 import type { ApprovalsListResult, ModeResult, PolicyListResult } from "../protocol.ts";
 
 const MODE_HELP = [
@@ -27,7 +27,7 @@ async function refreshMode(host: FeatureHost): Promise<string> {
 
 export const permissionCommand: Command = {
 	name: "permission",
-	description: "Show or set execution permission (ask|workspace|sandbox|full) or list rules",
+	description: "Show or set execution permission",
 	argumentHint: "[ask|workspace|sandbox|full|rules]",
 	getArgumentCompletions: options([
 		["ask", "Ask for risky actions (default)"],
@@ -69,9 +69,14 @@ export const permissionCommand: Command = {
 			return;
 		}
 		if (!["ask", "workspace", "sandbox", "full"].includes(sub)) {
-			throw new Error(
-				`Unknown permission "${sub}". Use ask|workspace|sandbox|full|rules.`,
+			rejectChoice(
+				host,
+				"permission",
+				sub,
+				["ask", "workspace", "sandbox", "full", "rules"],
+				"/permission [ask|workspace|sandbox|full|rules]",
 			);
+			return;
 		}
 		const params: Record<string, unknown> = { mode: sub };
 		const session = host.session();
@@ -110,21 +115,39 @@ export const approvalsCommand: Command = {
 		const session = requireSession(host);
 		const [sub, rest] = splitSub(args);
 		if (sub === "allow" || sub === "deny") {
-			if (!rest) throw new Error(`Usage: /approvals ${sub} <id>. Run /approvals to list pending ids.`);
 			const { approvals } = await host.request<ApprovalsListResult>("approvals.list", {
 				sessionId: session.id,
 			});
-			const matches = approvals.filter((a) => a.request_id.startsWith(rest));
-			if (!matches.length) throw new Error(`No pending approval starts with "${rest}".`);
-			if (matches.length > 1) {
-				const candidates = matches
-					.map((a) => `${shortId(a.request_id)} (${a.operation} ${a.target})`)
-					.join("\n");
-				throw new Error(
-					`"${rest}" matches ${matches.length} pending approvals; use a longer id:\n${candidates}`,
+			let match: (typeof approvals)[number] | undefined;
+			if (!rest) {
+				if (!approvals.length) {
+					host.print("No pending approvals.", "plain");
+					return;
+				}
+				const choice = await host.pick(
+					`${sub === "allow" ? "Approve" : "Deny"} which request?`,
+					approvals.map((approval) => ({
+						value: approval.request_id,
+						label: `${approval.operation} ${approval.target}`,
+						description: `${shortId(approval.request_id)}  ${approval.agent_id}`,
+					})),
 				);
+				if (!choice) return;
+				match = approvals.find((approval) => approval.request_id === choice.value);
+				if (!match) return;
+			} else {
+				const matches = approvals.filter((a) => a.request_id.startsWith(rest));
+				if (!matches.length) throw new Error(`No pending approval starts with "${rest}".`);
+				if (matches.length > 1) {
+					const candidates = matches
+						.map((a) => `${shortId(a.request_id)} (${a.operation} ${a.target})`)
+						.join("\n");
+					throw new Error(
+						`"${rest}" matches ${matches.length} pending approvals; use a longer id:\n${candidates}`,
+					);
+				}
+				match = matches[0]!;
 			}
-			const match = matches[0]!;
 			await host.request("approvals.resolve", {
 				requestId: match.request_id,
 				verdict: sub === "allow" ? "approved" : "denied",
@@ -133,7 +156,10 @@ export const approvalsCommand: Command = {
 			host.print(`Approval ${sub}ed: ${match.operation} ${match.target}`, "success");
 			return;
 		}
-		if (sub && sub !== "list") throw new Error(`Unknown /approvals option "${sub}". Try: list, allow, deny.`);
+		if (sub && sub !== "list") {
+			rejectChoice(host, "approvals", sub, ["list", "allow", "deny"], "/approvals [list|allow [id]|deny [id]]");
+			return;
+		}
 		const { approvals } = await host.request<ApprovalsListResult>("approvals.list", {
 			sessionId: session.id,
 		});
@@ -165,7 +191,10 @@ export const grantsCommand: Command = {
 			host.print("Grants revoked; back to ask permission.", "success");
 			return;
 		}
-		if (sub) throw new Error(`Unknown /grants option "${sub}". Try: revoke.`);
+		if (sub) {
+			rejectChoice(host, "grants", sub, ["revoke"], "/grants [revoke]");
+			return;
+		}
 		const mode = await refreshMode(host);
 		host.print(`Permission: ${mode}. Reusable grants are active; /grants revoke to clear them.`, "plain");
 	},

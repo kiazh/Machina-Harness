@@ -17,13 +17,41 @@ warm runs, median unless stated.
 | Tool projection | `compact_tool_definitions` | 0.696 ms | 0.013 ms | **-98.1%** |
 | Secret scan | env snapshot per call | 24–35 µs | 0.6–1.0 µs | **-97%** |
 | Capability context | prompt tokens | 692 | 116 | **-83.2%** |
-| Default tool schemas | wire tokens | 1,613 | 857 | **-46.9%** |
 | Token count cache | repeated 57 KB string | 3.7 ms | 0.04 ms | **-98.9%** |
+| Slash help output (UI text) | 57 commands with descriptions | 1,163 tokens | 173 | **-85.1%** |
+
+## Slash commands
+
+The TUI registry has 57 canonical commands, 10 categories, 8 aliases, and 30
+commands with argument completion. Every command with an argument vocabulary
+now also supports `/command help` from the same metadata.
+
+- `/help` is a names-only category index: **1,163 → 173 tokens** (-85.1%),
+  4,461 → 596 characters.
+- `/help <command>` includes usage, category, aliases, description, and up to
+  16 options with descriptions (39 tokens for models, 116 for plan, 132 for
+  jobs).
+- `parseCommand` costs **0.150 µs/op**; `findCommand` costs **0.843 µs/op**;
+  the help index renders in **11.5 µs** and a detail in **5.5 µs**. These are
+  terminal costs, not provider input.
+- Unknown commands and subcommands suggest the closest valid name; free-text
+  commands keep `help` as data.
+- Bare commands act: `/rename`, `/search`, `/recall`, `/memory add`,
+  `/memory search`, and `/route` prompt for the missing value; `/agents
+  show|delete` and `/jobs on|off|delete` and `/approvals allow|deny` open a
+  picker; `/sessions <words>` searches instead of ignoring the words;
+  `/editor` toggles the layout.
+- The full audit is in `docs/COMMAND_SURFACE.md`.
+
+This does not change the first-request token result: slash commands are UI
+actions, not prompt content. The saving is real on screen and in scrollback,
+not a claim about billed provider tokens.
 
 ## Improved but below 50%
 
 | Area | Metric | Before | After | Change | Why not 50% |
 |---|---|---:|---:|---:|---|
+| Default tool schemas | wire tokens | 1,613 | 857 | **-46.9%** | Remaining schemas are the minimum for correct calls |
 | Skill search CPU | 5 searches | 119 ms | 72 ms | **-39.5%** | Exact-name matching and registry signature checks remain |
 | Skill search wall | one query | 5.6 ms | 5.6 ms | ~0% | 2 ms is `_signature` freshness (3 stats per skill); removing it is unsafe |
 | Core prompt | tokens | 1,150 | 881 | -23.4% | Further cuts delete behavioral rules |

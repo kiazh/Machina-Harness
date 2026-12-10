@@ -20,6 +20,61 @@ export function parseCommand(text: string): ParsedCommand | undefined {
 	return { name: head, args: space === -1 ? "" : body.slice(space).trim() };
 }
 
+/** Find a canonical command by name or alias. */
+export function findCommand<T extends SlashCommand>(commands: T[], name: string): T | undefined {
+	const needle = name.trim().replace(/^\//, "").toLowerCase();
+	return commands.find(
+		(command) =>
+			command.name === needle ||
+			((command as { aliases?: string[] }).aliases ?? []).includes(needle),
+	);
+}
+
+/** Optimal string alignment distance: edits plus adjacent transpositions. */
+function editDistance(left: string, right: string): number {
+	const rows = left.length + 1;
+	const cols = right.length + 1;
+	const distance: number[][] = Array.from({ length: rows }, (_, row) => [
+		row,
+		...Array<number>(cols - 1).fill(0),
+	]);
+	for (let col = 1; col < cols; col++) distance[0]![col] = col;
+	for (let row = 1; row < rows; row++) {
+		for (let col = 1; col < cols; col++) {
+			const cost = left[row - 1] === right[col - 1] ? 0 : 1;
+			distance[row]![col] = Math.min(
+				distance[row - 1]![col]! + 1,
+				distance[row]![col - 1]! + 1,
+				distance[row - 1]![col - 1]! + cost,
+			);
+			if (
+				row > 1 &&
+				col > 1 &&
+				left[row - 1] === right[col - 2] &&
+				left[row - 2] === right[col - 1]
+			) {
+				distance[row]![col] = Math.min(distance[row]![col]!, distance[row - 2]![col - 2]! + 1);
+			}
+		}
+	}
+	return distance[rows - 1]![cols - 1]!;
+}
+
+/** Closest candidate within a small typo budget, or undefined. */
+export function closestName(value: string, candidates: string[]): string | undefined {
+	const needle = value.trim().toLowerCase();
+	let best: string | undefined;
+	let bestDistance = 3;
+	for (const candidate of candidates) {
+		const distance = editDistance(needle, candidate.toLowerCase());
+		if (distance < bestDistance) {
+			best = candidate;
+			bestDistance = distance;
+		}
+	}
+	return best;
+}
+
 /** Split `"sub rest of args"` into `["sub", "rest of args"]` (sub lowercased). */
 export function splitSub(args: string): [string, string] {
 	const trimmed = args.trim();
@@ -102,17 +157,38 @@ function usage(command: SlashCommand): string {
  * and `/help <command>` carries the detail. This keeps the common help call
  * near 200 tokens instead of repeating every description.
  */
+export function commandDetail(command: SlashCommand): string {
+	const category = COMMAND_CATEGORIES[command.name] ?? "Other";
+	const aliasList = (command as { aliases?: string[] }).aliases ?? [];
+	const lines = [
+		`/${usage(command)}`,
+		`${category}${aliasList.length ? `  ·  aliases: ${aliasList.map((alias) => `/${alias}`).join(" ")}` : ""}`,
+		command.description?.trim() || "No description.",
+	];
+	if (command.name !== "help" && command.getArgumentCompletions) {
+		const choices = command.getArgumentCompletions("") ?? [];
+		if (Array.isArray(choices) && choices.length) {
+			lines.push("", "Options:");
+			for (const choice of choices.slice(0, 16)) {
+				lines.push(`  ${choice.value}${choice.description ? ` — ${choice.description}` : ""}`);
+			}
+		}
+	}
+	return lines.join("\n");
+}
+
 export function helpText(commands: SlashCommand[], query = ""): string {
-	const needle = query.trim().replace(/^\//, "").toLowerCase();
+	const needle = query.trim();
 	if (needle) {
-		const command = commands.find((candidate) => candidate.name === needle);
-		if (!command) return `Unknown command /${needle}. Type /help for the list.`;
-		const category = COMMAND_CATEGORIES[command.name] ?? "Other";
-		const aliasList = (command as { aliases?: string[] }).aliases ?? [];
-		const aliases = aliasList.length
-			? `\nAliases: ${aliasList.map((alias) => `/${alias}`).join(", ")}`
-			: "";
-		return `/${usage(command)}\n${category}${aliases}\n${command.description?.trim() || "No description."}`;
+		const command = findCommand(commands, needle);
+		if (!command) {
+			const names = commands.map((candidate) => candidate.name);
+			const suggestion = closestName(needle.replace(/^\//, ""), names);
+			return suggestion
+				? `Unknown command ${needle.startsWith("/") ? needle : `/${needle}`}. Did you mean /${suggestion}? Type /help for the list.`
+				: `Unknown command ${needle.startsWith("/") ? needle : `/${needle}`}. Type /help for the list.`;
+		}
+		return commandDetail(command);
 	}
 	const groups = new Map<string, string[]>();
 	for (const command of commands) {

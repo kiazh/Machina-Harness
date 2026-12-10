@@ -6,7 +6,7 @@ import type { SelectItem } from "@earendil-works/pi-tui";
 import type { AgentInfo, AgentHistoryResult, AgentSaveResult, DelegationResult, ResumeResult, SessionInfo } from "../protocol.ts";
 import { familyRootOf, listFamilySessions } from "../family.ts";
 import { splitSub } from "../commands.ts";
-import { confirm, options, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
+import { confirm, options, rejectChoice, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
 
 /**
  * The family picker rows shared by `/agents sessions` and the composer's
@@ -26,9 +26,26 @@ export function agentSessionItems(
 	}));
 }
 
+async function pickAgentName(host: FeatureHost, title: string): Promise<string | undefined> {
+	const { agents } = await host.request<{ agents: AgentInfo[] }>("agents.list");
+	if (!agents.length) {
+		host.print("No agents available. Create one with /agents save <name>.", "plain");
+		return undefined;
+	}
+	const choice = await host.pick(
+		title,
+		agents.map((agent) => ({
+			value: agent.name,
+			label: agent.name,
+			description: agent.description || agent.source,
+		})),
+	);
+	return choice?.value;
+}
+
 export const agentsCommand: Command = {
 	name: "agents",
-	description: "Agents: list, show, save, history, delete · sessions switches subagents (↓ on empty input or Alt+J/K)",
+	description: "List agents; show, save, delete, or switch sessions",
 	argumentHint: "[list|show|save|history|delete|sessions|switch]",
 	getArgumentCompletions: options([
 		["list", "All available agents"],
@@ -78,7 +95,10 @@ export const agentsCommand: Command = {
 				return;
 			}
 			case "show": {
-				const name = requireArgs(rest, "/agents show <name>");
+				const name = rest.trim()
+					? requireArgs(rest, "/agents show <name>")
+					: await pickAgentName(host, "Show which agent?");
+				if (!name) return;
 				const { agents } = await host.request<{ agents: AgentInfo[] }>("agents.list");
 				const agent = agents.find((a) => a.name === name.toLowerCase());
 				if (!agent) throw new Error(`No agent named "${name}".`);
@@ -130,7 +150,10 @@ export const agentsCommand: Command = {
 				return;
 			}
 			case "delete": {
-				const name = requireArgs(rest, "/agents delete <name>");
+				const name = rest.trim()
+					? requireArgs(rest, "/agents delete <name>")
+					: await pickAgentName(host, "Delete which agent?");
+				if (!name) return;
 				if (!(await confirm(host, `Delete agent "${name}"?`, "Delete"))) {
 					host.print("Kept the agent.", "plain");
 					return;
@@ -140,7 +163,14 @@ export const agentsCommand: Command = {
 				return;
 			}
 			default:
-				throw new Error(`Unknown /agents option "${sub}". Try: list, show, save, history, delete, sessions.`);
+				rejectChoice(
+					host,
+					"agents",
+					sub,
+					["list", "show", "save", "history", "delete", "sessions", "switch"],
+					"/agents [list|show|save|history|delete|sessions]",
+				);
+				return;
 		}
 	},
 };
