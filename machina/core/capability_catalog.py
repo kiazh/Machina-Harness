@@ -21,7 +21,15 @@ from machina.core.routing.types import (
 )
 from machina.core.session_mode import MODES
 
-SECTIONS: tuple[str, ...] = ("summary", "tools", "providers", "vocabularies", "surfaces", "all")
+SECTIONS: tuple[str, ...] = (
+    "summary",
+    "tools",
+    "providers",
+    "vocabularies",
+    "surfaces",
+    "workflows",
+    "all",
+)
 
 SURFACES: tuple[str, ...] = (
     "terminal UI (chat, editor, explorer, approval cards)",
@@ -56,6 +64,43 @@ MECHANISMS: dict[str, str] = {
     "media": "inline images from the UI, pinned now-playing control",
     "observability": "audit events, traces, metrics, diagnostics, safe logging",
     "accounting": "normalized usage, cache categories, pricing provenance, budgets",
+}
+
+#: End-to-end recipes for the requests users actually make. These are
+#: on-demand catalog facts, not always-on prompt text.
+WORKFLOWS: dict[str, str] = {
+    "install_skill": (
+        "GitHub repo: repo_stage(url) -> show the digest -> human confirms -> "
+        "repo_activate(digest). Installed skills get schema-v2 metadata once. "
+        "Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. "
+        "Single skill file or URL: `machina learn <source>` (also generates metadata) "
+        "or /skills learn."
+    ),
+    "install_mcp": (
+        "HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). "
+        "A GitHub repo is not an endpoint: repo_stage reports config drafts; human reviews /mcp. "
+        "Approval is required; OAuth needs browser consent."
+    ),
+    "change_setting": (
+        "List: `machina config`. Set a non-secret key: "
+        "`machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. "
+        "Live values: harness_status. Never guess a key."
+    ),
+    "add_subagent": (
+        "Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with "
+        "name, description, system_prompt, tools[], optional model/provider, and "
+        "task_families[]. Repo agent docs are inventory only and are not auto-wired. "
+        "Auto-routing covers the 75 built-ins."
+    ),
+    "self_host": (
+        "/host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale "
+        "guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs "
+        "and consent are human steps; the agent cannot drive TUI overlays."
+    ),
+    "inspect_self": (
+        "harness_catalog for workflows, surfaces, mechanisms, tools and providers; "
+        "harness_status for live flags and learning state; /help for the UI command list."
+    ),
 }
 
 #: Every built-in tool, grouped for the prompt index. ``catalog`` also unions
@@ -236,7 +281,7 @@ def capability_index(*, offered: set[str] | None = None) -> str:
         f"Vocabularies: {vocab}.\n"
         f"Offered to this agent now: {offered_text}.\n"
         "Only offered tools are callable now. "
-        "Use harness_catalog for tool effects and descriptions. Help: /help and `machina --help`."
+        "Use harness_catalog for workflows, tool effects, and descriptions. Help: /help and `machina --help`."
     )
 
 
@@ -258,6 +303,8 @@ def catalog(section: str = "summary") -> dict[str, Any]:
         payload["surfaces"] = list(SURFACES)
         payload["mechanisms"] = dict(MECHANISMS)
         payload["human_surfaces"] = dict(HUMAN_SURFACES)
+    if section in {"summary", "workflows", "all"}:
+        payload["workflows"] = dict(WORKFLOWS)
     payload["counts"] = {
         "tools": len(tools),
         "providers": len(PROVIDERS),

@@ -8,23 +8,23 @@
       "ceiling": 908
     },
     "capability_compact": {
-      "baseline": 116,
+      "baseline": 118,
       "ceiling": 120
     },
     "capability_index_full": {
-      "baseline": 911,
+      "baseline": 914,
       "ceiling": 923
     },
     "capability_catalog_all": {
-      "baseline": 3947,
-      "ceiling": 3982
+      "baseline": 4287,
+      "ceiling": 4390
     },
     "tool_schema_default": {
       "baseline": 857,
       "ceiling": 883
     },
     "tool_schema_full": {
-      "baseline": 5416,
+      "baseline": 5419,
       "ceiling": 5579
     },
     "transcript_50_before": {

@@ -203,7 +203,7 @@ async def harness_features(refresh: bool = False) -> str:
 @registry.register(
     name="harness_catalog",
     description=(
-        "Return Machina's complete capability catalog: surfaces, mechanisms, every "
+        "Return Machina's complete capability catalog: workflows, surfaces, mechanisms, every "
         "built-in tool with effects, providers, modes, job types, approval states, "
         "route roles, transports, cost tiers, memory categories, and reducer formats. "
         "Read-only; no secrets. Use section=all for everything, or one section."
@@ -213,7 +213,15 @@ async def harness_features(refresh: bool = False) -> str:
         "properties": {
             "section": {
                 "type": "string",
-                "enum": ["summary", "tools", "providers", "vocabularies", "surfaces", "all"],
+                "enum": [
+                    "summary",
+                    "tools",
+                    "providers",
+                    "vocabularies",
+                    "surfaces",
+                    "workflows",
+                    "all",
+                ],
                 "description": "Catalog section to return (default summary)",
             }
         },

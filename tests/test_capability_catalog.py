@@ -31,6 +31,9 @@ def test_catalog_matches_live_registries() -> None:
     assert vocab["route_roles"] == list(ROLES)
     assert vocab["transports"] == list(TRANSPORTS)
     assert vocab["cost_tiers"] == list(COST_TIERS)
+    assert {"install_skill", "install_mcp", "change_setting", "add_subagent", "self_host"} <= set(
+        payload["workflows"]
+    )
 
 
 def test_capability_index_names_every_tool_and_provider() -> None:
@@ -80,11 +83,21 @@ def test_catalog_sections_are_present_and_bounded() -> None:
         "providers",
         "vocabularies",
         "surfaces",
+        "workflows",
         "all",
     }
     # Resident and plan tools add names; keep the generated catalog bounded.
     assert len(json.dumps(catalog_module.catalog("all"))) <= 21_500
     assert len(catalog_module.capability_index()) <= 3_100
+
+
+def test_catalog_summary_carries_the_workflow_recipes() -> None:
+    summary = catalog_module.catalog("summary")
+    assert {"install_skill", "install_mcp", "change_setting", "self_host"} <= set(
+        summary["workflows"]
+    )
+    assert "repo_stage" in summary["workflows"]["install_skill"]
+    assert "machina config-set" in summary["workflows"]["change_setting"]
 
 
 def test_catalog_rejects_unknown_sections() -> None:
