@@ -56,7 +56,6 @@ __all__ = [
     "build_capability_section",
     "build_skill_section",
     "build_system_prompt",
-    "swe_repair_protocol",
     "output_policy_section",
     "_output_policy_section",
     "assemble_turn_prompt",
@@ -408,18 +407,6 @@ _TRIAGE_HINTS: dict[str, str] = {
         "entry points, tests) before proposing or making changes."
     ),
 }
-
-
-# Compatibility alias for external harness tests; production uses task_playbook.
-# The harness owns the general engineering loop as a compact, deterministic
-# playbook. It is selected from the same task classification the rest of the
-# turn uses, so a code task pays for one short checklist instead of a long
-# issue-specific protocol that overlaps the skill workflow.
-def swe_repair_protocol(user_message: str) -> str:
-    """Backward-compatible alias for the harness task playbook."""
-    from machina.core.playbooks import task_playbook
-
-    return task_playbook(user_message)
 
 
 # Output policies (T6). "legacy" keeps the existing single brevity sentence
