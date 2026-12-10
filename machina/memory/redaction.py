@@ -105,16 +105,18 @@ _SECRET_HINTS = (
     "redis://",
     "key",
 )
-_DIGIT_RUN_RE = re.compile(r"\d(?:[ -]?\d){12}")
-_SSN_SHAPE_RE = re.compile(r"\d{3}-\d{2}-\d{4}")
-_B64_40_RE = re.compile(r"(?<![a-zA-Z0-9/+=])[a-zA-Z0-9/+=]{40}(?![a-zA-Z0-9/+=])")
+_GATE_DIGIT_RUN_RE = re.compile(r"\d(?:[ -]?\d){12}")
+_GATE_SSN_RE = re.compile(r"\d{3}-\d{2}-\d{4}")
+_GATE_B64_RE = re.compile(r"(?<![a-zA-Z0-9/+=])[a-zA-Z0-9/+=]{40}(?![a-zA-Z0-9/+=])")
 
 
 def _may_have_pattern_secret(text: str) -> bool:
     lowered = text.lower()
     if any(hint in lowered for hint in _SECRET_HINTS):
         return True
-    return bool(_DIGIT_RUN_RE.search(text) or _SSN_SHAPE_RE.search(text) or _B64_40_RE.search(text))
+    return bool(
+        _GATE_DIGIT_RUN_RE.search(text) or _GATE_SSN_RE.search(text) or _GATE_B64_RE.search(text)
+    )
 
 
 #: Minimum length for exact-value replacement of a configured secret (P0-2).
