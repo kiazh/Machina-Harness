@@ -41,7 +41,7 @@ options.
 
 The `/help` saving is terminal/UI text, not billed model input: slash commands
 are UI actions and are not injected into the provider prompt. The first-request
-token result (4,226 → 2,099) is separate and unchanged by this catalog.
+token result (4,226 → 2,101) is separate and unchanged by this catalog.
 
 ## Every command
 

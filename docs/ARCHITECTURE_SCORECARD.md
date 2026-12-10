@@ -12,7 +12,7 @@ warm runs, median unless stated.
 
 | Area | Metric | Before | After | Change |
 |---|---|---:|---:|---:|
-| First request | input tokens | 4,226 | 2,099 | **-50.33%** |
+| First request | input tokens | 4,226 | 2,101 | **-50.28%** |
 | Prompt assembly | large tail, warm | 90 ms | 3.1 ms | **-96.6%** |
 | Tool projection | `compact_tool_definitions` | 0.696 ms | 0.013 ms | **-98.1%** |
 | Secret scan | env snapshot per call | 24–35 µs | 0.6–1.0 µs | **-97%** |
@@ -101,7 +101,7 @@ provider tokens. The shared bundled-agent adaptation header also fell from
 
 ## What this means
 
-- The user-visible token target is met: **50.33% fewer first-request tokens**.
+- The user-visible token target is met: **50.28% fewer first-request tokens**.
 - The largest local hot paths are 50–98% faster.
 - The remaining time is dominated by things the harness does not control:
   provider inference, database round trips, and child model calls.

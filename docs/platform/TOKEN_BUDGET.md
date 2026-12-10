@@ -88,7 +88,7 @@ the resident prefix from 1,842 to 966 tokens, the default tool surface from
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **997** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **999** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.

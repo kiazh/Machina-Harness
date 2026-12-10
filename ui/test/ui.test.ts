@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { type Component, Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { helpText, parseCommand } from "../src/commands.ts";
 import { Footer, Notice, ToolTurn, UserTurn } from "../src/components.ts";
+import { TurnSummary } from "../src/components/TurnSummary.ts";
 import { styleDiffLine } from "../src/components/DiffBlock.ts";
 import { formatToolArgs } from "../src/components/ToolTurn.ts";
 import { AnimationCoordinator, type ActivitySource } from "../src/design/motion.ts";
@@ -350,6 +351,12 @@ test("a long turn collapses its work and leaves the final answer visible", () =>
 	assert.match(expanded, /Thought/);
 	assert.match(expanded, /Let me inspect first/);
 	assert.match(expanded, /Shell step-0/);
+});
+
+test("turn summary shows average tokens per second beside total tokens", () => {
+	const text = plain(new TurnSummary({ elapsedMs: 2000, tools: 1, tokens: 100, cancelled: false }), 80);
+	assert.match(text, /100 tokens/);
+	assert.match(text, /50 tok\/s/);
 });
 
 test("a thought row expands and collapses on click", async () => {

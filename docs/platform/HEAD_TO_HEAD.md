@@ -2,7 +2,7 @@
 
 This page records a reproducible, zero-cost comparison of the **first model request** each harness sends for one short task. Both harnesses run in an identical fresh workspace against the same local OpenAI-compatible mock provider. The mock returns a fixed assistant message; no paid provider is contacted.
 
-Status: **ok**. Generated 2026-12-10T11:36:24.417189+00:00.
+Status: **ok**. Generated 2026-12-10T17:37:26.157190+00:00.
 
 For a multi-step suite that records task success, total tokens, request count, and wall time, see [HEAD_TO_HEAD_SUITE.md](HEAD_TO_HEAD_SUITE.md). In that suite, "success" means only that the harness executed the expected scripted tool call, surfaced the expected tool result or workspace change, and printed the expected final-answer marker. It is a harness/tool-loop fidelity check, **not** a measure of model quality, answer quality, general cost savings, or a win/loss ranking.
 
@@ -10,7 +10,7 @@ For a multi-step suite that records task success, total tokens, request count, a
 
 - Prompt: `Read README.md and reply with its first heading`
 - Workspace: one file, `README.md`, identical bytes for both runs.
-- Provider: loopback-only mock at `http://127.0.0.1:60826`; both harnesses use model id `mock`.
+- Provider: loopback-only mock at `http://127.0.0.1:51768`; both harnesses use model id `mock`.
 - Fixed assistant reply: `# Head-to-Head Benchmark Fixture`.
 - Selection: the first chat-completions request that carries tools and the task prompt. Auxiliary calls (for example, session-title or memory-extraction requests) are ignored and listed separately.
 - Token basis: `tiktoken:cl100k_base` via `machina.core.assembler.get_token_count`; this is a shared proxy, not a native tokenizer for either provider.
@@ -21,7 +21,7 @@ For a multi-step suite that records task success, total tokens, request count, a
 | --- | --- |
 | Platform | macOS-26.5.1-arm64-arm-64bit-Mach-O |
 | Python | 3.14.5 |
-| Machina | 2.5.1 (git `v2.5.1-190-gb599e0db`) |
+| Machina | 2.5.1 (git `v2.5.1-213-g9442c5fc`) |
 | OpenCode | opencode v2.4.2 |
 | OpenCode binary | `/Users/shadow/.opencode/bin/opencode` |
 | Isolated database | throwaway |
@@ -30,15 +30,15 @@ For a multi-step suite that records task success, total tokens, request count, a
 
 | Harness | Input tokens | System | Tools | Messages | Envelope | Tools advertised | Request bytes | Status |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Machina | 2,099 | 1,135 | 857 | 28 | 79 | 9 | 9,769 | measured |
-| OpenCode | 6,346 | 3,149 | 2,815 | 9 | 373 | 12 | 27,059 | measured |
+| Machina | 2,101 | 1,137 | 857 | 28 | 79 | 9 | 9,780 | measured |
+| OpenCode | 6,361 | 3,164 | 2,815 | 9 | 373 | 12 | 27,062 | measured |
 
 `System`, `Tools`, and `Messages` are independently tokenized slices; `Envelope` is the residual (role keys, JSON punctuation, model id, stream flags, and escaping). They sum to the input total when `Envelope` is non-negative.
 
 ### Difference (descriptive only)
 
-- Machina's first request is **4,247 tokens smaller** than OpenCode's (0.33×).
-- Tool count difference: -3; tools-text difference: -1,958 tokens; system-prompt difference: -2,014 tokens.
+- Machina's first request is **4,260 tokens smaller** than OpenCode's (0.33×).
+- Tool count difference: -3; tools-text difference: -1,958 tokens; system-prompt difference: -2,027 tokens.
 
 This is an input-size measurement, not a ranking. A larger first request is not necessarily worse: it may carry more instructions or tools.
 
@@ -60,9 +60,9 @@ Harnesses may make more than one model request. The table shows every chat reque
 
 | Harness | Sequence | Stream | Model | Messages | Tools | Prompt present | Input tokens | Selected |
 | --- | ---: | --- | --- | ---: | ---: | --- | ---: | --- |
-| Machina | 1 | yes | `mock` | 3 | 9 | yes | 2,099 | yes |
+| Machina | 1 | yes | `mock` | 3 | 9 | yes | 2,101 | yes |
 | Machina | 2 | no | `mock` | 2 | 0 | yes | 373 | no |
-| OpenCode | 3 | yes | `mock` | 2 | 12 | yes | 6,346 | yes |
+| OpenCode | 3 | yes | `mock` | 2 | 12 | yes | 6,361 | yes |
 
 ## What is and is not comparable
 
