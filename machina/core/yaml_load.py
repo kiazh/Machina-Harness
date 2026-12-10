@@ -17,4 +17,5 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def safe_load(text: str) -> Any:
     """Parse YAML with the safe subset, preferring libyaml."""
-    return yaml.load(text, Loader=_LOADER)
+    # The loader is CSafeLoader/SafeLoader, never the unsafe default loader.
+    return yaml.load(text, Loader=_LOADER)  # nosec B506
