@@ -211,6 +211,7 @@ async function revisePlan(host: FeatureHost, change: PlanChange, request: string
 
 export const planCommand: Command = {
 	name: "plan",
+	argumentHint: "[list|show|approve|start|done|archive]",
 	description: "Plan this chat with OpenSpec",
 	getArgumentCompletions: () => [
 		...["list", "show", "approve", "start", "done", "archive"].map((value) => ({

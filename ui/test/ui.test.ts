@@ -112,9 +112,19 @@ test("every registered command parses back to itself", () => {
 	}
 });
 
-test("help lists every command", () => {
+test("help lists every command by category", () => {
 	const help = helpText(SLASH_COMMANDS);
 	for (const command of SLASH_COMMANDS) assert.match(help, new RegExp(`/${command.name}\\b`));
+	assert.match(help, /^Chat$/m);
+	assert.match(help, /^Sessions$/m);
+	assert.ok(help.length < 2500, `help is too long: ${help.length} chars`);
+});
+
+test("help <command> returns usage and the full description", () => {
+	const help = helpText(SLASH_COMMANDS, "models");
+	assert.match(help, /^\/models /m);
+	assert.match(help, /Models/);
+	assert.match(help, /Pick a concrete model/);
 });
 
 test("a streamed turn renders text, a tool card and a final summary", () => {

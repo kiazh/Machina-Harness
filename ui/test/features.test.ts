@@ -142,7 +142,10 @@ class FakeHost implements FeatureHost {
 	restyle() {
 		this.restyled++;
 	}
-	async exit() {}
+	exited = false;
+	async exit() {
+		this.exited = true;
+	}
 
 	last(): { text: string; kind: NoticeKind } {
 		return this.printed.at(-1)!;
@@ -530,6 +533,14 @@ test("every command has a description and unique name", () => {
 	for (const required of ["memory", "skills", "context", "compact", "export", "fork", "delete", "settings", "status", "permission", "mode", "approvals", "grants", "route"]) {
 		assert.ok(names.includes(required), required);
 	}
+});
+
+test("/quit is an alias for /exit and /help shows it", async () => {
+	const host = new FakeHost();
+	await run("/quit", host);
+	assert.equal(host.exited, true);
+	const { helpText } = await import("../src/commands.ts");
+	assert.match(helpText(SLASH_COMMANDS, "exit"), /Aliases: \/quit/);
 });
 
 test("unknown commands and subcommands are reported, not thrown", async () => {
@@ -1961,19 +1972,22 @@ test("legacy command names are not aliases", () => {
 	}
 });
 
-test("/help prints every command with its description", async () => {
+test("/help prints a compact category index; /help <command> carries detail", async () => {
 	const { helpText } = await import("../src/commands.ts");
 	const { SLASH_COMMANDS } = await import("../src/features/index.ts");
 	const help = stripTerminalSequences(helpText(SLASH_COMMANDS));
-	assert.doesNotMatch(help, /^Start$/m, "there is no category section");
+	assert.match(help, /^Chat$/m, "category sections are present");
+	for (const command of SLASH_COMMANDS) assert.ok(help.includes(`/${command.name}`), command.name);
 	for (const command of SLASH_COMMANDS) {
-		assert.ok(help.includes(`/${command.name}`), command.name);
-		assert.ok(help.includes(command.description ?? ""), `missing description for ${command.name}`);
+		assert.ok(!help.includes(command.description ?? ""), `index repeats ${command.name}'s description`);
 	}
 	const host = new FakeHost();
 	await run("/help", host);
 	assert.equal(host.last().kind, "plain");
 	assert.equal(host.last().text, helpText(SLASH_COMMANDS));
+	await run("/help models", host);
+	assert.match(stripTerminalSequences(host.last().text), /^\/models /m);
+	assert.match(host.last().text, /Pick a concrete model/);
 });
 
 test("/init scaffolds AGENTS.md", async () => {

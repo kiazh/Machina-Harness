@@ -875,7 +875,7 @@ export const settingsCommands: Command[] = [
 				printConfigDump(host, config, secrets);
 				return;
 			}
-			if (!(key in config)) throw new Error(`Unknown setting "${key}". Use /config list to list them.`);
+			if (!(key in config)) throw new Error(`Unknown setting "${key}". Use /settings list to list them.`);
 			if (!value) host.print(`${key} = ${secrets.includes(key) ? (config[key] ? "set (in .env)" : "not set") : formatValue(config[key])}`, "plain");
 			else await setConfig(host, key, value, persist);
 		},

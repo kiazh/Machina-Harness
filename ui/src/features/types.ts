@@ -185,6 +185,8 @@ export interface MusicHost {
 }
 
 export interface Command extends SlashCommand {
+	/** Extra names accepted by runCommand; canonical help stays compact. */
+	aliases?: string[];
 	run(args: string, host: FeatureHost): Promise<void>;
 }
 

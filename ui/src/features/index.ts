@@ -35,6 +35,7 @@ export type { WorkspaceHost } from "./types.ts";
 const appCommands: Command[] = [
 	{
 		name: "activity",
+		argumentHint: "[list]",
 		description: "Open the live status tab; use /activity list for actions",
 		async run(args, host) {
 			if (!args.trim() && host.openStatus) host.openStatus();
@@ -43,6 +44,7 @@ const appCommands: Command[] = [
 	},
 	{
 		name: "rsi",
+		argumentHint: "[versions]",
 		description: "Review self-improvement proposals; /rsi versions to roll back",
 		async run(args, host) {
 			const section = args.trim().toLowerCase() === "versions" ? "versions" : "rsi";
@@ -76,6 +78,7 @@ const appCommands: Command[] = [
 	},
 	{
 		name: "exit",
+		aliases: ["quit"],
 		description: "Quit Machina",
 		async run(_args, host) {
 			await host.exit();
@@ -85,9 +88,10 @@ const appCommands: Command[] = [
 
 const helpCommand: Command = {
 	name: "help",
-	description: "List every command with its description",
-	async run(_args, host) {
-		host.print(helpText(COMMANDS), "plain");
+	argumentHint: "[command]",
+	description: "List commands by category, or show one command's usage and description",
+	async run(args, host) {
+		host.print(helpText(COMMANDS, args), "plain");
 	},
 };
 
@@ -129,7 +133,7 @@ export const SLASH_COMMANDS: SlashCommand[] = COMMANDS;
 
 /** Run a parsed slash command. Errors are reported through the host. */
 export async function runCommand({ name, args }: ParsedCommand, host: FeatureHost): Promise<void> {
-	const command = COMMANDS.find((c) => c.name === name);
+	const command = COMMANDS.find((c) => c.name === name || c.aliases?.includes(name));
 	if (!command) {
 		host.print(`Unknown command /${name}. Type /help for the list.`, "warning");
 		return;
