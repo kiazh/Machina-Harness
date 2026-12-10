@@ -177,3 +177,30 @@ def _mcp_connector_summary(tool_names: set[str]) -> str:
         )
     except Exception:
         return ""
+
+
+# Compatibility surface for external harness tests and custom-agent callers.
+# Production uses compact_capability_context; this full brief stays available.
+def capability_context(session: Session, *, tool_names: set[str], growth_state: str) -> str:
+    """Always explain features, even with a custom prompt or failed growth store."""
+    from machina.core.capability_catalog import capability_index
+
+    facts = "\n".join(f"{name}: {description}" for name, description in FEATURES.items())
+    flags = {**configuration(session), "growth_turn": growth_state}
+    inspection = (
+        " Use harness_status only for requested live settings or learning state."
+        if "harness_status" in tool_names
+        else " Live inspection is unavailable to this agent; offer the relevant UI command."
+    )
+    return (
+        "\n\nHarness capabilities (implementation facts):\n"
+        + capability_index(offered=tool_names)
+        + "\n\nFeature details:\n"
+        + facts
+        + "\nCurrent configuration (enabled is not proof of successful learning): "
+        + json.dumps(flags, separators=(",", ":"))
+        + _mcp_connector_summary(tool_names)
+        + "\nAnswer feature questions directly from this brief. Do not infer features "
+        "from recalled chat or empty notes, claim unobserved improvement, or invent unavailable tools."
+        + inspection
+    )
