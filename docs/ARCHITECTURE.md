@@ -75,8 +75,10 @@ categories, estimated/unknown calls, and accepted completions separately.
 
 ## Workbench
 
-The terminal UI includes an editor, language servers, Problems, Quick Open,
-selection attachment, per-prompt diffs, review findings, and live
+A new workspace opens chat-only. Opening a file reveals the split editor;
+`/workspace chat|split|editor` switches modes explicitly. The terminal UI
+includes an editor, language servers, Problems, Quick Open, selection
+attachment, per-prompt diffs, review findings, and live
 session/agent/shell/tool status. A visible pane grants no edit, command, or file
 permission; unsaved content is shared only through `/attach`.
 

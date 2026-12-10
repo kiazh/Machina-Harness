@@ -92,6 +92,15 @@ test("serialize emits only whitelisted non-sensitive fields", () => {
 	assert.deepEqual(cursor, { offset: 10 });
 });
 
+test("new workspaces default to chat only", () => {
+	assert.equal(defaultWorkspacePersistedState().requestedMode, "chat");
+	assert.equal(
+		parseWorkspaceState(JSON.stringify({ version: 1, requestedMode: "unsupported" }))?.state.requestedMode,
+		"chat",
+		"invalid persisted intent falls back to the chat-only default",
+	);
+});
+
 test("parse never throws and rejects corrupt or unknown-version input", () => {
 	for (const raw of [
 		undefined,
@@ -108,7 +117,7 @@ test("parse never throws and rejects corrupt or unknown-version input", () => {
 		assert.equal(parseWorkspaceState(raw), undefined, `raw=${String(raw)}`);
 	}
 	// A versionless object at the wrong shape is rejected without throwing.
-	assert.equal(parseWorkspaceState(JSON.stringify({ version: 1, requestedMode: "nope" }))?.state.requestedMode, "split");
+	assert.equal(parseWorkspaceState(JSON.stringify({ version: 1, requestedMode: "nope" }))?.state.requestedMode, "chat");
 });
 
 test("parse normalizes hostile field values instead of propagating them", () => {
@@ -124,7 +133,7 @@ test("parse normalizes hostile field values instead of propagating them", () => 
 	});
 	const parsed = parseWorkspaceState(raw);
 	assert.ok(parsed);
-	assert.equal(parsed.state.requestedMode, "split");
+	assert.equal(parsed.state.requestedMode, "chat");
 	assert.equal(parsed.state.splitRatio, 0.75, "the layout clamp holds at the persisted boundary");
 	assert.equal(parsed.state.explorerRequested, false);
 	assert.equal(parsed.state.explorerWidth, undefined);

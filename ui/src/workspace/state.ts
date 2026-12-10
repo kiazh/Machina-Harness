@@ -105,7 +105,7 @@ export const WORKSPACE_STATE_VERSION = 1 as const;
 export function defaultWorkspacePersistedState(): WorkspacePersistedState {
 	return {
 		version: WORKSPACE_STATE_VERSION,
-		requestedMode: "split",
+		requestedMode: "chat",
 		splitRatio: LAYOUT_BUDGETS.defaultSplitRatio,
 		explorerRequested: false,
 		openUris: [],

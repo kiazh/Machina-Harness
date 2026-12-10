@@ -421,18 +421,18 @@ test("METHOD_NOT_FOUND disables the workspace quietly with one notice and never 
 
 // ─── successful open + geometry ─────────────────────────────────────────────
 
-test("a fresh workspace opens split before any file is opened", async () => {
+test("a fresh workspace opens chat-only before any file is opened", async () => {
 	const { app, client } = makeApp();
 	await app.start();
 	await waitForWorkspace(app);
 
 	const layout = internals(app).workspaceLayout;
-	assert.equal(layout?.effectiveMode, "split");
-	assert.ok(layout?.editor, "the editor is composed even with no open files");
+	assert.equal(layout?.effectiveMode, "chat", "the default is a single chat pane");
+	assert.equal(layout?.editor, undefined, "the editor stays hidden until a file is opened");
 	assert.equal(internals(app).integration?.controller.phase, "ready");
 	await internals(app).openWorkspacePath("src/a.ts");
 	const split = internals(app).workspaceLayout;
-	assert.equal(split?.effectiveMode, "split", "opening a file keeps the default layout");
+	assert.equal(split?.effectiveMode, "split", "opening a file reveals the editor");
 	assert.ok((split?.editor?.columns ?? 0) >= 48, "editor column keeps its minimum at 160 cols");
 	assert.ok((split?.chat?.columns ?? 0) >= 40, "chat column keeps its minimum");
 	const opens = client.requests.filter((entry) => entry.method === "workspace.open");
@@ -539,7 +539,7 @@ async function bootFramed(columns: number, rows: number): Promise<{
 	return { app, tui, term, client };
 }
 
-test("at 160x48 a fresh workspace shows the chat and empty editor", async () => {
+test("at 160x48 a fresh workspace shows chat only, then opens into split", async () => {
 	const { app, tui, client } = await bootFramed(160, 48);
 	try {
 		let screen = tui.getScreenLines().map(stripTerminalSequences);
@@ -547,8 +547,9 @@ test("at 160x48 a fresh workspace shows the chat and empty editor", async () => 
 		for (const line of screen) assert.ok(visibleWidth(line) <= 160);
 		let joined = screen.join("\n");
 		assert.match(joined, /Ask anything/, "chat composer visible");
-		assert.match(joined, /No open files/, "the editor is available before opening a file");
-		assert.equal(internals(app).workspaceLayout?.effectiveMode, "split");
+		assert.doesNotMatch(joined, /No open files/, "the empty editor is not shown by default");
+		assert.equal(internals(app).workspaceLayout?.effectiveMode, "chat");
+		assert.equal(internals(app).workspaceLayout?.editor, undefined);
 		await internals(app).openWorkspacePath("src/a.ts");
 		tui.renderNow(true);
 		screen = tui.getScreenLines().map(stripTerminalSequences);

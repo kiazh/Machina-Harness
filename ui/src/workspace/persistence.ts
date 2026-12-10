@@ -135,7 +135,7 @@ function sanitizeState(value: unknown): WorkspacePersistedState | undefined {
 	const requestedMode = value.requestedMode;
 	const state: WorkspacePersistedState = {
 		version: WORKSPACE_STATE_VERSION,
-		requestedMode: requestedMode === "chat" || requestedMode === "editor" ? requestedMode : "split",
+		requestedMode: requestedMode === "chat" || requestedMode === "editor" ? requestedMode : "chat",
 		splitRatio: clampSplitRatio(finiteNumber(value.splitRatio) ?? Number.NaN),
 		explorerRequested: value.explorerRequested === true,
 		openUris: sanitizeUriList(value.openUris),

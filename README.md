@@ -284,7 +284,7 @@ prints the next command. `machina doctor` checks health at any time.
 | **Memory** | Provenance-aware recall, hybrid retrieval, digest, correction and forgetting, personas, bounded RSI |
 | **Agents** | 75 roles, 71 curated specialist routes, custom YAML agents, child sessions, ledger, peer mailbox, team events |
 | **Skills** | Deterministic search, schema-v2 metadata, stage-aware pointers, review and approve and revert, repo staging, `skill_learn` |
-| **Workbench** | Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review findings, live status |
+| **Workbench** | Starts chat-only; opening a file reveals the split editor. Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review findings, live status |
 | **OpenSpec** | Reviewed plan graph, delta specs, ordered tasks, dependency blocking, evidence, archive |
 | **Providers** | Anthropic, OpenAI, OpenRouter, Google, xAI, DeepSeek, Mistral, Groq, Together, OpenCode Go, Kimi, Kiro, Hermes, Ollama, custom and named endpoints |
 | **MCP** | 20+ hosted presets including Google Workspace, Notion, Linear, Atlassian, Supabase, Neon, Sentry, Cloudflare, Stripe, Figma, and Canva; namespaced calls, stdio and HTTP, OAuth, trust and allowlists |

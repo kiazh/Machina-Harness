@@ -414,8 +414,8 @@ export class WorkspaceSurface {
 
 	/**
 	 * Background open. Failures notify once via the controller and leave the
-	 * shell chat-only. On success the restored layout (or the default split)
-	 * reaches the shell, remembered files reopen only when a stored state
+	 * shell chat-only. On success the restored layout (or the default chat-only
+	 * intent) reaches the shell, remembered files reopen only when a stored state
 	 * existed, cursors are re-applied, and the LSP/Problems feeds start.
 	 */
 	private async openBackground(root: string): Promise<void> {
@@ -451,7 +451,7 @@ export class WorkspaceSurface {
 		// MCH-012: restore can be slow; applying its layout/state after a
 		// supersede would publish a stale root into the live shell.
 		if (!this.isCurrent(gen)) return;
-		// The controller's default intent is already the split; only a stored
+		// The controller's default intent is already chat-only; only a stored
 		// state overrides it (and an explicit command issued during the open
 		// window is never clobbered).
 		if (restored) integration.controller.applyRestoredLayout(restored);
