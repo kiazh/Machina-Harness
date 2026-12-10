@@ -4,28 +4,28 @@
   "headroom_ratio": 0.03,
   "metrics": {
     "core_system_prompt": {
-      "baseline": 855,
-      "ceiling": 881
+      "baseline": 881,
+      "ceiling": 908
     },
     "capability_compact": {
       "baseline": 116,
       "ceiling": 120
     },
     "capability_index_full": {
-      "baseline": 884,
-      "ceiling": 911
+      "baseline": 896,
+      "ceiling": 923
     },
     "capability_catalog_all": {
-      "baseline": 3777,
-      "ceiling": 3891
+      "baseline": 3866,
+      "ceiling": 3982
     },
     "tool_schema_default": {
       "baseline": 857,
       "ceiling": 883
     },
     "tool_schema_full": {
-      "baseline": 5277,
-      "ceiling": 5436
+      "baseline": 5416,
+      "ceiling": 5579
     },
     "transcript_50_before": {
       "baseline": 2310,

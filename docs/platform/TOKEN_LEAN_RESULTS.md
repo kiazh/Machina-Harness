@@ -25,11 +25,11 @@ Prompt: `Read README.md and reply with its first heading`.
 
 | Surface | Baseline | After | Change |
 |---|---:|---:|---:|
-| System prompt | 2,467 | 1,098 | -55.5% |
+| System prompt | 2,467 | 1,135 | -54.0% |
 | Tool schemas (9 tools) | 1,613 | 857 | -46.9% |
 | Messages | 28 | 28 | 0% |
 | Envelope | 118 | 79 | -33.1% |
-| **Total input** | **4,226** | **2,062** | **-51.21%** |
+| **Total input** | **4,226** | **2,099** | **-50.33%** |
 
 The final capture is in [HEAD_TO_HEAD.json](HEAD_TO_HEAD.json). The same run
 measured OpenCode at 6,343 input tokens with 12 tools.
@@ -125,11 +125,11 @@ loads through `tool_load`, so it costs nothing until used.
 
 ## Verification
 
-- `python -m pytest -q tests`: **1,903 passed, 118 skipped** in 81.16 s.
+- `python -m pytest -q tests`: **1,907 passed, 118 skipped** in 81.71 s.
 - `python -m ruff check machina tests tools/bench_token_budget.py`: clean.
 - `python tools/architecture_report.py --check`: clean.
 - `python tools/bench_token_budget.py --check`: clean.
-- `python tools/bench_head_to_head.py`: ok, Machina 2,062 / OpenCode 6,346.
+- `python tools/bench_head_to_head.py`: ok, Machina 2,099 / OpenCode 6,346.
 
 ## Not claimed
 

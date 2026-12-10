@@ -23,6 +23,12 @@ For a normal coding session, ours is good. For a month-long single session
 with repeated compression and decompression, billion-context has the stronger
 design.
 
+Implemented on this branch: `context_search` finds a chunk in the current
+session's folded/archived history, and `context_read` restores that exact
+chunk. This is the useful half of billion-context's `search_context` /
+`decompress` pair without the proxy. Range-level restoration and model-driven
+`compress` are still open.
+
 ## Request and context flow
 
 One turn, in order:
@@ -76,9 +82,9 @@ This is proper compaction. It is not the same as billion-context:
 | Deterministic fallback | yes | not the same model |
 | Structured checkpoint | yes | summary blocks |
 | Verbatim recent turns | yes | configurable recent window |
-| Reversible `decompress` | no | yes |
+| Reversible read | partial: `context_read` restores one chunk | yes, range-level |
 | Model-facing `compress` | no | yes |
-| `search_context` over compressed ranges | no | yes |
+| Search over folded/archived ranges | yes: `context_search` | yes |
 | Incremental hierarchical summaries | no (single summary + checkpoint) | yes |
 | Prefix-cache-stable summary carrier | partial | explicit design |
 | Background pre-summary | no | yes |

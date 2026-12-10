@@ -1525,6 +1525,36 @@ class ContextManager:
             results.append((chunk, sim))
         return results
 
+    async def get_chunk(self, session_id: uuid.UUID, chunk_id: uuid.UUID) -> ContextChunk | None:
+        """Read one live or archived chunk, scoped to its session.
+
+        This is the read half of context recall: a search returns a chunk id,
+        and this restores the exact stored payload without resurrecting or
+        mutating archive state.
+        """
+        row = await db.fetchrow(
+            "SELECT id, session_id, agent_id, chunk_type, payload_msgpack, token_count, "
+            "embedding, created_at, accessed_at, document_source, event_seq "
+            "FROM context_chunks WHERE id = $1 AND session_id = $2",
+            chunk_id,
+            session_id,
+        )
+        if row is not None:
+            return self._row_to_chunk(row)
+        row = await db.fetchrow(
+            "SELECT chunk_id AS id, session_id, COALESCE(agent_id, 'harness') AS agent_id, "
+            "COALESCE(chunk_type, 'document') AS chunk_type, payload_msgpack, "
+            "COALESCE(token_count, 0) AS token_count, NULL::text AS embedding, "
+            "original_created_at AS created_at, NULL::timestamptz AS accessed_at, "
+            "NULL::text AS document_source, original_event_seq AS event_seq "
+            "FROM context_archive WHERE chunk_id = $1 AND session_id = $2",
+            chunk_id,
+            session_id,
+        )
+        if row is None:
+            return None
+        return self._row_to_chunk(row)
+
     async def search_archive_text(
         self, session_id: uuid.UUID, query: str, top_k: int = 3, *, boundary_id: str | None = None
     ) -> list[tuple[ContextChunk, float]]:

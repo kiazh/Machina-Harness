@@ -23,6 +23,7 @@ _TOOL_MODULES = (
     "web_browse",  # read-only public JavaScript-rendered pages
     "builtins",  # web_search, web_extract, search_files
     "code_intelligence",  # read-only workspace code intelligence
+    "context_recall",  # context_search, context_read (folded history)
     "design_extract",  # reverse-engineer a site's design DNA (zero model tokens)
     "file",  # read_file, write_file, list_files
     "harness",  # read-only feature/configuration/learning inspection
