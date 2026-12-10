@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from machina.core.yaml_load import safe_load as load_yaml
 from machina.observability.diagnostics import record_failure
 from machina.skills.ports import SkillSource
 
@@ -535,7 +536,7 @@ class SkillParser:
 
         # Parse YAML frontmatter with PyYAML
         try:
-            metadata: dict[str, Any] = yaml.safe_load(yaml_text) or {}
+            metadata: dict[str, Any] = load_yaml(yaml_text) or {}
         except yaml.YAMLError as exc:
             # Graceful fallback: log and use defaults
             logger.warning("Failed to parse YAML frontmatter in %s: %s", path, exc)
@@ -1453,7 +1454,7 @@ class SkillRegistry(SkillSource):
         if match:
             yaml_text, body = match.group(1), match.group(2)
             try:
-                frontmatter = yaml.safe_load(yaml_text) or {}
+                frontmatter = load_yaml(yaml_text) or {}
             except yaml.YAMLError:
                 frontmatter = {}
             if not isinstance(frontmatter, dict):

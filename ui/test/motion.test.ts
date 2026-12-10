@@ -19,9 +19,10 @@ test("the working pulse turns the snowflake through four forms", () => {
 	assert.equal(new Set(ICONS.workingFrames).size, 4, "four distinct forms animate");
 });
 
-test("streaming response frame animates on the shared timer and settles on completion", (t) => {
+test("streaming response renders at 50fps and settles on completion", (t) => {
 	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1000 });
-	const coordinator = new AnimationCoordinator(() => {}, false);
+	let renders = 0;
+	const coordinator = new AnimationCoordinator(() => { renders += 1; }, false);
 	const view = new Container();
 	const spinner = { start() {}, stop() {}, render: () => [], invalidate() {} };
 	const transcript = new Transcript(view, spinner, coordinator);
@@ -30,9 +31,13 @@ test("streaming response frame animates on the shared timer and settles on compl
 	transcript.apply(event({ type: "message.start" }));
 	transcript.apply(event({ type: "message.delta", text: "Hello" }));
 	assert.equal(coordinator.timerCount, 1);
+	t.mock.timers.tick(19);
+	assert.equal(renders, 0, "stream frames wait for the 20ms cadence");
+	t.mock.timers.tick(1);
+	assert.equal(renders, 1, "stream text repaints at 50fps");
 	const rawFirst = view.render(80).join("\n");
 	const first = stripTerminalSequences(rawFirst);
-	t.mock.timers.tick(200);
+	t.mock.timers.tick(50);
 	const second = stripTerminalSequences(view.render(80).join("\n"));
 	assert.notEqual(second, first, "the snowflake turns while text streams");
 	transcript.apply(event({ type: "message.complete", text: "Hello", tokens: 0, cancelled: false }));
@@ -144,21 +149,21 @@ test("working and learning share one timer, with static reduced motion", (t) => 
 	assert.equal(coordinator.size, 0);
 });
 
-test("default_activity_stays_one_cell_and_advances_every_200ms", (t) => {
+test("default_activity_stays_one_cell_and_advances_every_50ms", (t) => {
 	t.mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 1000 });
 	const { coordinator, renders } = coordinatorWithCounter();
 	t.after(() => coordinator.dispose());
 	const activity = coordinator.subscribe("thinking");
 	for (const frame of ICONS.toolActiveFrames) assert.equal(visibleWidth(frame), 1);
 	assert.equal(coordinator.frame(ICONS.toolActiveFrames), "·");
-	t.mock.timers.tick(199);
+	t.mock.timers.tick(49);
 	assert.equal(renders(), 0, "activity must not request an early frame");
 	assert.equal(coordinator.frame(ICONS.toolActiveFrames), "·");
 	t.mock.timers.tick(1);
 	assert.equal(renders(), 1);
 	assert.equal(coordinator.frame(ICONS.toolActiveFrames), "•");
 	for (const expected of ["●", "•", "·"]) {
-		t.mock.timers.tick(200);
+		t.mock.timers.tick(50);
 		assert.equal(coordinator.frame(ICONS.toolActiveFrames), expected);
 	}
 	activity.stop();
@@ -269,14 +274,14 @@ test("growth_pulse_expires_and_cooldown_coalesces", (t) => {
 	assert.equal(footer.pulseGrowth(), true);
 	const lit = footer.render(80)[0]!;
 	assert.notEqual(stripTerminalSequences(lit), idle);
-	t.mock.timers.tick(200);
+	t.mock.timers.tick(50);
 	const advanced = footer.render(80)[0]!;
 	assert.notEqual(advanced, lit, "learning square brightness must pulse");
 	assert.equal(stripTerminalSequences(advanced), stripTerminalSequences(lit), "square shape and footer positions stay fixed");
 	// A burst of 20 updates never restarts or queues the acknowledgment.
 	for (let i = 0; i < 20; i++) assert.equal(footer.pulseGrowth(), false);
 	assert.equal(footer.render(80)[0], advanced);
-	t.mock.timers.tick(600);
+	t.mock.timers.tick(750);
 	assert.equal(footer.render(80).map((line) => stripTerminalSequences(line)).join("\n"), idle);
 	const settled = renders;
 	t.mock.timers.tick(20000);

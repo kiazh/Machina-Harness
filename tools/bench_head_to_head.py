@@ -676,7 +676,11 @@ def run_benchmark(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, A
     (workspace / "README.md").write_text(README_TEXT, encoding="utf-8")
     readme_sha = hashlib.sha256(README_TEXT.encode("utf-8")).hexdigest()
 
-    mock = MockProviderServer(root / "requests.jsonl", model=MOCK_MODEL).start()
+    mock = MockProviderServer(
+        root / "requests.jsonl",
+        model=MOCK_MODEL,
+        delay_seconds=float(os.environ.get("MACHINA_PERF_MOCK_DELAY", "0") or 0),
+    ).start()
     base_env = _base_env(root, workspace)
     opencode_bin = Path(args.opencode_bin).expanduser()
     opencode_config = _write_opencode_config(root, mock.base_url)

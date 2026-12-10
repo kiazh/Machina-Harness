@@ -51,7 +51,7 @@ test("learning square stays at the right edge, pulses briefly and coalesces freq
 	const initialStyled = footer.render(80)[0];
 	const initial = plain(footer, 80);
 	assert.notEqual(initial, idle);
-	t.mock.timers.tick(200);
+	t.mock.timers.tick(50);
 	const advanced = plain(footer, 80);
 	assert.equal(advanced, initial, "learning square keeps the same shape and position");
 	assert.notEqual(footer.render(80)[0], initialStyled, "learning square brightness pulses");

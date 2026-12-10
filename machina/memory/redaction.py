@@ -70,6 +70,53 @@ def _luhn_valid(digits: str) -> bool:
 #: path). The R4-016 re-scan must never rewrite text already carrying one.
 _MARKER_RE = re.compile(r"\[REDACTED[A-Z_]*\]")
 
+#: Cheap gate before the full pattern set. Every regex pattern below is
+#: reachable from at least one hint; digit/SSN/base64 shapes cover the
+#: value-only patterns that have no keyword. This turns ordinary prose and
+#: code fragments into one substring scan instead of twenty regex scans.
+_SECRET_HINTS = (
+    "sk-",
+    "sk_",
+    "akia",
+    "aiza",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "ghu_",
+    "github_pat_",
+    "xox",
+    "bearer",
+    "password",
+    "passwd",
+    "pwd",
+    "api_key",
+    "apikey",
+    "access_key",
+    "secret",
+    "token",
+    "-----begin",
+    "eyj",
+    "ssn",
+    "social security",
+    "postgres://",
+    "postgresql://",
+    "mysql://",
+    "mongodb://",
+    "redis://",
+    "key",
+)
+_DIGIT_RUN_RE = re.compile(r"\d(?:[ -]?\d){12}")
+_SSN_SHAPE_RE = re.compile(r"\d{3}-\d{2}-\d{4}")
+_B64_40_RE = re.compile(r"(?<![a-zA-Z0-9/+=])[a-zA-Z0-9/+=]{40}(?![a-zA-Z0-9/+=])")
+
+
+def _may_have_pattern_secret(text: str) -> bool:
+    lowered = text.lower()
+    if any(hint in lowered for hint in _SECRET_HINTS):
+        return True
+    return bool(_DIGIT_RUN_RE.search(text) or _SSN_SHAPE_RE.search(text) or _B64_40_RE.search(text))
+
+
 #: Minimum length for exact-value replacement of a configured secret (P0-2).
 #: ``known_secret_values()`` returns *any* non-empty env value whose name ends
 #: in ``_API_KEY``/``_TOKEN``/``_PASSWORD`` and ``remember_secret_value()``
@@ -338,7 +385,11 @@ class SecretRedactor:
         # plus one re-scan of the output by the patterns that actually
         # replaced text, so a partial replacement can never leave a tail of
         # the value behind. The re-scan never rewrites text that already
-        # contains a replacement marker.
+        # contains a replacement marker. The cheap gate skips the whole
+        # pattern set for ordinary prose; known literal values were already
+        # handled above.
+        if not _may_have_pattern_secret(redacted):
+            return RedactionResult(text=redacted, redactions=redactions)
         redacted, names = self._apply_patterns(redacted)
         redactions.extend(names)
         if names:

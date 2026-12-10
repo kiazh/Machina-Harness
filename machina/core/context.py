@@ -461,6 +461,11 @@ class ContextManager:
         corrupt cache row is quarantined (deleted) and likewise falls back
         to legacy chunks, so one bad row cannot fail every turn.
         """
+        # A session that has already scanned its history and found no images
+        # carries no image context until an image-bearing write clears this
+        # mark. Skip the cache query entirely for those turns.
+        if (session_id, agent_id) in _NO_LEGACY_IMAGES:
+            return []
         try:
             row = await db.fetchrow(
                 "SELECT images_msgpack FROM session_image_context WHERE session_id=$1 AND agent_id=$2",
@@ -481,8 +486,6 @@ class ContextManager:
                 session_id, agent_id, allow_negative_mark=False
             )
         if row is None:
-            if (session_id, agent_id) in _NO_LEGACY_IMAGES:
-                return []
             return await self._get_legacy_images_and_seed(session_id, agent_id)
         try:
             return self._decode_image_context(row["images_msgpack"])

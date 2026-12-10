@@ -5,7 +5,14 @@
 // Key uniqueness + subscription ownership: starting one key twice replaces
 // the earlier subscription, and a stale stop() cannot delete the newer one.
 
-export const ACTIVITY_INTERVAL_MS = 200;
+export const ACTIVITY_INTERVAL_MS = 50;
+
+/**
+ * Streaming text repaints at 50 fps; the model deltas are coalesced at 16 ms
+ * in AssistantTurn, so this only controls the terminal frame demand, not the
+ * amount of work per delta.
+ */
+export const STREAM_RENDER_INTERVAL_MS = 20;
 
 /**
  * F-23: one shared reader for the reduced-motion environment. The primary

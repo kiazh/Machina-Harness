@@ -387,6 +387,7 @@ Machina is self-hosted. Redaction can miss transformed secrets. Read [SECURITY.m
 ## Go deeper
 
 - [Technical README](docs/TECHNICAL.md) — data model, lifecycle, authority, APIs, workbench, review, testing, and known limits
+- [Performance measurements](docs/PERFORMANCE.md) — local before/after timings, frame budgets, and the model-bound ceiling
 - [Product context](PRODUCT.md) and [design principles](DESIGN.md)
 - [Security model](SECURITY.md) and [operations](OPERATIONS.md)
 - [Turn ownership ADR](docs/adr/0001-harness-as-state-machine.md), [one core ADR](docs/adr/0002-single-core-many-surfaces.md), [approval ADR](docs/adr/0003-digest-bound-approvals.md)

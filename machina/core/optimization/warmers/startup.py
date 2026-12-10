@@ -70,8 +70,15 @@ async def _warm_prompt_hash() -> None:
     tool_schema_hash([])
 
 
+async def _warm_skills() -> None:
+    from machina.skills.registry import skill_registry
+
+    await asyncio.to_thread(skill_registry.load_all)
+
+
 _WARMERS: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
     ("tokenizer", _warm_tokenizer),
+    ("skills", _warm_skills),
     ("prompt_hash", _warm_prompt_hash),
     ("embedding", _warm_embedding),
 )

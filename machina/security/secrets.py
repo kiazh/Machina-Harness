@@ -170,22 +170,42 @@ def get_secret(name: str, *, env_names: tuple[str, ...] | None = None) -> str | 
     return value
 
 
+_env_redaction_values: tuple[str, ...] | None = None
+
+
+def _env_secret_values() -> tuple[str, ...]:
+    """Environment-derived redaction values, computed once per process.
+
+    ``redact_secrets`` is called once per prompt fragment, so re-copying and
+    re-sorting the whole environment for every fragment dominated context
+    preparation. Explicit secrets are remembered independently in
+    ``_redaction_values`` and are unioned on each call.
+    """
+    global _env_redaction_values
+    if _env_redaction_values is None:
+        values: set[str] = set()
+        for name, value in os.environ.items():
+            if value and (
+                name.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))
+                or name in {"MACHINA_API_KEY", "MACHINA_PROVENANCE_KEY"}
+            ):
+                values.add(value)
+        _env_redaction_values = tuple(sorted(values, key=len, reverse=True))
+    return _env_redaction_values
+
+
 def known_secret_values() -> tuple[str, ...]:
     """Snapshot credentials without backend access, logging, or file reads."""
     with _redaction_lock:
         values = set(_redaction_values)
-    for name, value in os.environ.copy().items():
-        if value and (
-            name.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))
-            or name in {"MACHINA_API_KEY", "MACHINA_PROVENANCE_KEY"}
-        ):
-            values.add(value)
+    values.update(_env_secret_values())
     return tuple(sorted(values, key=len, reverse=True))
 
 
 def invalidate_secret_cache() -> None:
     """Forget backend values after an administrator rotation."""
-    global _cache_generation
+    global _cache_generation, _env_redaction_values
     with _lock:
         _cache_generation += 1
         _cache.clear()
+    _env_redaction_values = None

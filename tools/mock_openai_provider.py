@@ -228,6 +228,8 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if self._mock().delay_seconds:
+            time.sleep(self._mock().delay_seconds)
         plan = self._mock().plan_for(body, body_text)
         record = self._mock().record_request(
             path=path, body=body, body_text=body_text, headers=dict(self.headers)
@@ -305,6 +307,7 @@ class MockProviderServer:
         script: list[ScriptedTurn] | tuple[ScriptedTurn, ...] | None = None,
         script_marker: str | None = None,
         fallback_text: str = DEFAULT_FALLBACK_TEXT,
+        delay_seconds: float = 0.0,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("the mock provider binds loopback only")
@@ -319,6 +322,7 @@ class MockProviderServer:
         self.script: tuple[ScriptedTurn, ...] | None = tuple(script) if script is not None else None
         self.script_marker = script_marker
         self.fallback_text = fallback_text
+        self.delay_seconds = max(0.0, float(delay_seconds))
         self.records: list[dict[str, Any]] = []
         self.responses: list[dict[str, Any]] = []
         self.script_exhausted = 0

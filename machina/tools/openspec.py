@@ -20,6 +20,7 @@ from machina.core.openspec import (
     tasks,
     validate_spec,
 )
+from machina.core.yaml_load import safe_load as load_yaml
 from machina.memory.redaction import redact_secrets
 from machina.tools.base import registry
 from machina.tools.file import _open_secure_read, resolve_path
@@ -132,7 +133,7 @@ def _inspect(change: str, capability: str, draft_offset: int = 0, issue_offset: 
         skip_specs = False
         if resolve_path(metadata, probe=False).exists():
             try:
-                settings = yaml.safe_load(_read(metadata))
+                settings = load_yaml(_read(metadata))
                 skip_specs = isinstance(settings, dict) and settings.get("skip_specs") is True
             except (OSError, ValueError, yaml.YAMLError, RecursionError):
                 report["errors"][metadata] = ["Invalid OpenSpec change metadata."]

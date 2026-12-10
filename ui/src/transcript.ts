@@ -11,7 +11,13 @@ import { ThoughtTurn } from "./components/ThoughtTurn.ts";
 import { TurnSummary as TurnSummaryLine } from "./components/TurnSummary.ts";
 import { UserTurn } from "./components/UserTurn.ts";
 import { WorkGroup } from "./components/WorkGroup.ts";
-import { ACTIVITY_INTERVAL_MS, type ActivitySource, type AnimationCoordinator, type AnimationSubscription } from "./design/motion.ts";
+import {
+	ACTIVITY_INTERVAL_MS,
+	STREAM_RENDER_INTERVAL_MS,
+	type ActivitySource,
+	type AnimationCoordinator,
+	type AnimationSubscription,
+} from "./design/motion.ts";
 import type { NoticeKind } from "./features/index.ts";
 import { uiLog } from "./debug.ts";
 import type { GatewayEvent, HistoryEntry } from "./protocol.ts";
@@ -394,7 +400,7 @@ export class Transcript {
 				this.current.setStreaming(true);
 				this.assistantStreaming = true;
 				this.retainWork(this.current, "thought");
-				this.assistantSub = this.coordinator?.subscribe("assistant:stream", ACTIVITY_INTERVAL_MS);
+				this.assistantSub = this.coordinator?.subscribe("assistant:stream", STREAM_RENDER_INTERVAL_MS);
 			}
 			this.current.append(event.text);
 			if (this.current.getText().length > Transcript.STREAM_ANIMATION_LIMIT && this.assistantStreaming) {

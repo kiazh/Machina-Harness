@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from machina.core.delegation_gate import RESEARCH_STANDARD
+from machina.core.yaml_load import safe_load as load_yaml
 from machina.db.connection import db
 from machina.observability.diagnostics import record_failure
 
@@ -225,7 +226,7 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
             raise ValueError(f"bundled ECC agent failed its manifest hash: {name}")
         raw = raw_bytes.decode("utf-8")
         _, header, body = raw.split("---", 2)
-        metadata = yaml.safe_load(header)
+        metadata = load_yaml(header)
         if metadata["name"] != name or not body.strip():
             raise ValueError(f"invalid bundled ECC agent: {name}")
         upstream = [tool.strip() for tool in metadata["tools"].split(",")]
@@ -288,7 +289,7 @@ class AgentRegistry:
         definitions: dict[str, AgentDef] = {}
         for path in sorted((*directory.glob("*.yaml"), *directory.glob("*.yml"))):
             try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                data = load_yaml(path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("expected a YAML mapping")
                 name = data.get("name", path.stem)
