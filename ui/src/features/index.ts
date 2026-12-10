@@ -102,7 +102,6 @@ const appCommands: Command[] = [
 
 const helpCommand: Command = {
 	name: "help",
-	aliases: ["h", "?"],
 	argumentHint: "[command]",
 	description: "List commands, or show one command's usage",
 	getArgumentCompletions(prefix) {
