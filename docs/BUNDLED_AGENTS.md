@@ -1,10 +1,10 @@
-# Bundled ECC subagents
+# Bundled subagents
 
 Machina ships all **71 canonical subagents** from
 [ECC's agents directory](https://github.com/affaan-m/ECC/tree/b92f181b3b748d1abbc2afd94af6aa7d8c8fca29/agents),
 pinned at `b92f181b3b748d1abbc2afd94af6aa7d8c8fca29`, alongside the three core
 agents (`harness`, `researcher`, `coder`). This import contains agent definitions
-only. It adds no ECC skills, hooks, commands, installations or MCP configuration.
+only. It adds no bundled skills, hooks, commands, installations or MCP configuration.
 
 ## Use
 
@@ -51,7 +51,7 @@ the ordinary permission broker still handles execution and approvals.
 Some upstream agents reference Context7 or Playwright MCP tools. Those tools
 are not registered by this import; the selected agent's integration note names
 unavailable tools and tells it to report missing capabilities. References to
-external ECC skills, slash commands or platform-specific paths are retained
+external skills, slash commands or platform-specific paths are retained
 in original prompts, but must be inspected rather than assumed installed.
 Importing an agent definition is not proof that every external workflow in its
 prompt can run on this machine.

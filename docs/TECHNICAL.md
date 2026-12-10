@@ -267,7 +267,7 @@ flowchart LR
 - `delegation_team_events` is append-only under one root session and can carry an optional directed recipient. It is team context, not authority.
 - Usage rows snapshot ancestor session/agent IDs so subtree spend survives deleting an intermediate worker.
 
-External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [ECC_AGENTS.md](ECC_AGENTS.md), and [ROUTING.md](ROUTING.md).
+External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [BUNDLED_AGENTS.md](BUNDLED_AGENTS.md), and [ROUTING.md](ROUTING.md).
 
 ## 5. Memory, RSI, and growth
 
@@ -435,7 +435,7 @@ Commands and examples are in [ROUTING.md](ROUTING.md). Provider-specific connect
 
 ## 5. Skills, agents, and extensibility
 
-Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled ECC skills and agents are documented in [ECC_SKILLS.md](ECC_SKILLS.md) and [ECC_AGENTS.md](ECC_AGENTS.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled skills and agents are documented in [BUNDLED_SKILLS.md](BUNDLED_SKILLS.md) and [BUNDLED_AGENTS.md](BUNDLED_AGENTS.md). Per-task token costs and routing roles are in [SKILL_MAP.md](SKILL_MAP.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 | Extension | Mechanism | Boundary |
 | --- | --- | --- |

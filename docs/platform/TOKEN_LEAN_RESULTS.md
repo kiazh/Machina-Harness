@@ -123,7 +123,7 @@ loads through `tool_load`, so it costs nothing until used.
 
 ## Verification
 
-- `python -m pytest -q tests`: **1,886 passed, 118 skipped** in 80.94 s.
+- `python -m pytest -q tests`: **1,889 passed, 118 skipped** in 81.07 s.
 - `python -m ruff check machina tests tools/bench_token_budget.py`: clean.
 - `python tools/architecture_report.py --check`: clean.
 - `python tools/bench_token_budget.py --check`: clean.

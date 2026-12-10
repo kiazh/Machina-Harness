@@ -44,7 +44,7 @@ Explicit policy — every point below is pinned by tests
   line number is 1-based within the parsed body content (``skill.content``),
   not the raw file.
 * **Sidecars** (spec §7.3). ``machina/skills/enrichment/<revision>.json``
-  holds local routing enrichment for bundled ECC content, keyed by skill id
+  holds local routing enrichment for bundled content, keyed by skill id
   and bound to the bundle revision. A mismatched revision/file name yields
   ``stale-enrichment`` and an unusable (unmetadata'd) skill. Sidecar entries accept only the
   closed v2 field set (no extensions); authority-shaped fields reject the
@@ -895,12 +895,12 @@ def _extensions(values: Mapping[str, Any], *, policy: str, warn: _Warn) -> dict[
     return extensions
 
 
-# ─── ECC enrichment sidecars (spec §7.3) ─────────────────────────────────────
+# ─── bundled enrichment sidecars (spec §7.3) ─────────────────────────────────────
 #
 # Storage: one JSON file per bundle revision at
 # ``machina/skills/enrichment/<revision>.json`` (override with
 # ``MACHINA_SKILL_ENRICHMENT_DIR``), where the file name and the body's
-# ``revision`` must both equal the ECC manifest revision the enrichment was
+# ``revision`` must both equal the bundle manifest revision the enrichment was
 # written against. Envelope:
 #
 #     {

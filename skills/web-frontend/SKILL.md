@@ -13,6 +13,14 @@ triggers:
 - css
 - responsive
 - homepage
+- react
+- vue
+- svelte
+- next.js
+- nextjs
+- angular
+- vite
+- tailwind
 version: 1.0.0
 schema_version: 2
 skill_id: web-frontend
@@ -40,7 +48,14 @@ stack:
   - css
   - javascript
   - typescript
-  frameworks: []
+  frameworks:
+  - react
+  - vue
+  - svelte
+  - nextjs
+  - angular
+  - vite
+  - tailwind
   independent: true
 preconditions:
 - A page or site goal and its primary audience

@@ -197,6 +197,8 @@ model call, no registry scan, and no per-turn skill body.
 
 The need gate costs **0.005–0.04 ms** and performs no ranking on ordinary
 turns. A turn that genuinely needs a skill pays **7–10 ms** once for ranking.
+Per-skill body costs, task families, and primary/deep-reference roles are in
+[SKILL_MAP](SKILL_MAP.md).
 
 Measured on the first request of the head-to-head benchmark: **4,226 to 2,051
 input tokens (51.47%)**, with the same default tool count. A bug-fix request

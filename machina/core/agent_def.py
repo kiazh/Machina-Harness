@@ -217,21 +217,21 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
     definitions = {}
     for name, entry in manifest["agents"].items():
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name in BUILTIN_AGENTS:
-            raise ValueError("invalid or conflicting bundled ECC agent name")
+            raise ValueError("invalid or conflicting bundled agent name")
         raw_bytes = (directory / f"{name}.md").read_bytes()
         expected = str(entry.get("sha256") or "")
         actual = hashlib.sha256(raw_bytes).hexdigest()
         if not expected or actual != expected:
-            raise ValueError(f"bundled ECC agent failed its manifest hash: {name}")
+            raise ValueError(f"bundled agent failed its manifest hash: {name}")
         raw = raw_bytes.decode("utf-8")
         _, header, body = raw.split("---", 2)
         metadata = yaml.safe_load(header)
         if metadata["name"] != name or not body.strip():
-            raise ValueError(f"invalid bundled ECC agent: {name}")
+            raise ValueError(f"invalid bundled agent: {name}")
         upstream = [tool.strip() for tool in metadata["tools"].split(",")]
         tools = list(dict.fromkeys(tool_names[tool] for tool in upstream if tool in tool_names))
         if not tools:
-            raise ValueError(f"bundled ECC agent has no supported tools: {name}")
+            raise ValueError(f"bundled agent has no supported tools: {name}")
         unavailable = [tool for tool in upstream if tool not in tool_names]
         adaptation = (
             "Machina integration: handle only the delegated task. Use the registered "
@@ -239,7 +239,7 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
             "Read=read_file; Grep=search_files; Glob=list_files; Write=write_file; "
             "Edit=edit_file; Bash=terminal; WebSearch=web_search; WebFetch=web_extract. "
             "Permission approval and inherited parent restrictions still apply. "
-            "Use the selected session model/provider. Referenced ECC skills, commands, "
+            "Use the selected session model/provider. Referenced bundled skills, commands, "
             "or platform-specific paths may not be installed; inspect before relying on them. "
         )
         if unavailable:

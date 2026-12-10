@@ -118,7 +118,7 @@ def skills_enrich(
         raise typer.Exit(1)
     skill_registry.load_all(refresh=True)
     if all_:
-        # Bundled ECC content is package data: metadata lives in its revision-
+        # Bundled content is package data: metadata lives in its revision-
         # keyed sidecar, not in a writable SKILL.md.
         targets = [
             skill
@@ -132,7 +132,7 @@ def skills_enrich(
             raise typer.Exit(1)
         if target.source_type == "builtin-ecc":
             output.error(
-                f"Skill '{name}' is bundled ECC content; its metadata comes from the "
+                f"Skill '{name}' is bundled content; its metadata comes from the "
                 "revision-keyed enrichment sidecar and cannot be backfilled here."
             )
             raise typer.Exit(1)

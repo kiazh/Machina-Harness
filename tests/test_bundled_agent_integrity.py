@@ -1,4 +1,4 @@
-"""Bundled ECC prompts are verified against the manifest at load."""
+"""Bundled agent prompts are verified against the manifest at load."""
 
 from __future__ import annotations
 

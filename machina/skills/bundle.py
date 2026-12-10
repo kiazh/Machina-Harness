@@ -1,4 +1,4 @@
-"""Pinned, offline ECC distribution; external skill text never grants authority."""
+"""Pinned, offline bundled skill distribution; external skill text grants no authority."""
 
 from __future__ import annotations
 
@@ -22,20 +22,20 @@ class ECCBundle:
         # digest describes repository (LF) bytes, so canonicalize only CRLF.
         payload = (self.root / "manifest.json").read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(payload).hexdigest() != MANIFEST_SHA256:
-            raise ValueError("ECC manifest integrity mismatch")
+            raise ValueError("bundle manifest integrity mismatch")
         self.manifest = json.loads(payload)
         if self.manifest["revision"] != PIN:
-            raise ValueError("Unexpected ECC revision")
+            raise ValueError("unexpected bundle revision")
         self._content: dict[str, tuple[int, int, str]] = {}
 
     def read_resource(self, relative: str) -> str:
         path = PurePosixPath(relative)
         if path.is_absolute() or ".." in path.parts or relative not in self.manifest["files"]:
-            raise ValueError("Resource must be a manifest-listed ECC path")
+            raise ValueError("resource must be a manifest-listed bundle path")
         target = self.root / relative
         resolved = target.resolve()
         if not resolved.is_relative_to(self.root.resolve()) or target.is_symlink():
-            raise ValueError("Resource escapes ECC bundle")
+            raise ValueError("resource escapes the bundle")
         stat = target.stat()
         fingerprint = (stat.st_mtime_ns, stat.st_size)
         cached = self._content.get(relative)
@@ -43,7 +43,7 @@ class ECCBundle:
             return cached[2]
         payload = target.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(payload).hexdigest() != self.manifest["files"][relative]:
-            raise ValueError(f"ECC resource integrity mismatch: {relative}")
+            raise ValueError(f"bundle resource integrity mismatch: {relative}")
         try:
             text = payload.decode("utf-8")
         except UnicodeDecodeError as exc:

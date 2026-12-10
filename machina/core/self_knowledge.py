@@ -37,7 +37,7 @@ FEATURES = {
     "sessions": "Sessions persist conversation, model and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename, /goal, /fork, /delete, /export manage the rest; CLI: `machina sessions`.",
     "context": "Turns select evidence, not replay; /context shows retained context, /compact and `machina compress` summarize older context, `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold.",
     "web": "web_search finds links; web_research/crawl save public pages to session RAG (crawl honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh read-only browser. computer is a desktop/browser tool: native AX snapshots and ref actions, logged-in Chrome via the OpenCLI backend. TUI: firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
-    "skills": "First-party and ECC skills activate by request, trigger or task evidence with bounded context; skill tools read more when offered. /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.",
+    "skills": "First-party and bundled skills activate by request, trigger or task evidence with bounded context; skill tools read more when offered. /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.",
     "agents": "Delegated subagents inherit parent authority and tools; /agents /delegate. max_delegate_concurrency bounds active workers (default 8, max 64); orchestration_mode single-model or multi-model; worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no new permissions.",
     "jobs": "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs pause, never self-grant.",
     "plan": "OpenSpec plans belong to the chat that created them. /plan starts a guided planning interview or shows this chat's plan; reply in plain language to revise it. /plan list|show|approve|start|done|archive review and execute it. Dependencies block starts; completion needs evidence; archive applies deltas and moves the change.",
@@ -177,28 +177,3 @@ def _mcp_connector_summary(tool_names: set[str]) -> str:
         )
     except Exception:
         return ""
-
-
-def capability_context(session: Session, *, tool_names: set[str], growth_state: str) -> str:
-    """Always explain features, even with a custom prompt or failed growth store."""
-    from machina.core.capability_catalog import capability_index
-
-    facts = "\n".join(f"{name}: {description}" for name, description in FEATURES.items())
-    flags = {**configuration(session), "growth_turn": growth_state}
-    inspection = (
-        " Use harness_status only for requested live settings or learning state."
-        if "harness_status" in tool_names
-        else " Live inspection is unavailable to this agent; offer the relevant UI command."
-    )
-    return (
-        "\n\nHarness capabilities (implementation facts):\n"
-        + capability_index(offered=tool_names)
-        + "\n\nFeature details:\n"
-        + facts
-        + "\nCurrent configuration (enabled is not proof of successful learning): "
-        + json.dumps(flags, separators=(",", ":"))
-        + _mcp_connector_summary(tool_names)
-        + "\nAnswer feature questions directly from this brief. Do not infer features "
-        "from recalled chat or empty notes, claim unobserved improvement, or invent unavailable tools."
-        + inspection
-    )

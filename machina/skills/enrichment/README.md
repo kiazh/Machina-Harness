@@ -1,11 +1,11 @@
-# ECC enrichment sidecars
+# Bundled skill enrichment sidecars
 
-Local, additive routing metadata for **bundled ECC skills** (spec §7.3).
+Local, additive routing metadata for **bundled skills** (spec §7.3).
 Sidecars improve matching without editing vendored instructions, and they can
 never change provenance/trust or grant permissions.
 
 One JSON file per bundle revision: `<revision>.json`, where `<revision>` is the
-ECC manifest revision (`machina/skills/bundle.py::PIN` / `manifest.json`). The
+bundle manifest revision (`machina/skills/bundle.py::PIN` / `manifest.json`). The
 file name and the body's `revision` must both equal the revision the
 enrichment was written against; a mismatch is reported as `stale-enrichment`
 and the loader falls back to baseline metadata (no offsets/sections are ever

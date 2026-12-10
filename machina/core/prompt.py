@@ -56,7 +56,6 @@ __all__ = [
     "build_capability_section",
     "build_skill_section",
     "build_system_prompt",
-    "swe_repair_protocol",
     "output_policy_section",
     "_output_policy_section",
     "assemble_turn_prompt",
@@ -78,7 +77,7 @@ _TOOL_RESULT_STALE_HEAD = TOOL_RESULT_STALE_HEAD
 _TOOL_RESULT_STALE_TAIL = TOOL_RESULT_STALE_TAIL
 _TOOL_RESULT_STALE_CAP = TOOL_RESULT_STALE_CAP
 # Positionally addressed skill pages must keep resolving their offsets.
-SKILL_PAGE_RE = re.compile(r"^(Skill \S+|ECC resource \S+) \[\d+:\d+/\d+\]:")
+SKILL_PAGE_RE = re.compile(r"^(Skill \S+|(?:ECC|Bundled) resource \S+) \[\d+:\d+/\d+\]:")
 _SKILL_PAGE_RE = SKILL_PAGE_RE
 # Reducer-produced views are already curated to a deliberate size with their
 # own omission/recovery disclosure; blind head+tail condensation would
@@ -242,7 +241,7 @@ def condense_history(
     skill pages up to 9000 chars), including every result in that batch.
     Heads preserve listings, tails preserve verdicts ("1 passed"); the
     marker points back at the tool for the full output. Positionally
-    addressed skill pages (``Skill name [o:e/n]`` / ``ECC resource``)
+    addressed skill pages (``Skill name [o:e/n]`` / ``Bundled resource``)
     are never condensed — offsets into them must keep resolving — and
     reducer-produced views (``[machina view:``) are left intact: they are
     already bounded and carry their own omission/recovery disclosure.
@@ -408,17 +407,6 @@ _TRIAGE_HINTS: dict[str, str] = {
         "entry points, tests) before proposing or making changes."
     ),
 }
-
-
-# The harness owns the general engineering loop as a compact, deterministic
-# playbook. It is selected from the same task classification the rest of the
-# turn uses, so a code task pays for one short checklist instead of a long
-# issue-specific protocol that overlaps the skill workflow.
-def swe_repair_protocol(user_message: str) -> str:
-    """Backward-compatible alias for the harness task playbook."""
-    from machina.core.playbooks import task_playbook
-
-    return task_playbook(user_message)
 
 
 # Output policies (T6). "legacy" keeps the existing single brevity sentence

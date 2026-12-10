@@ -72,6 +72,20 @@ def test_code_task_selects_a_skill() -> None:
     assert need.matches
 
 
+def test_generic_code_task_does_not_route_process_skills() -> None:
+    need = detect_skill_need("Fix the failing test in src/app.py")
+    assert need.needed is True
+    assert not (
+        set(need.matches) & {"ecc-search-first", "ecc-tdd-workflow", "ecc-verification-loop"}
+    )
+
+
+def test_explicit_process_skill_is_kept() -> None:
+    need = detect_skill_need("Use the ecc-tdd-workflow skill to fix this")
+    assert need.needed is True
+    assert "ecc-tdd-workflow" in need.matches
+
+
 def test_explicit_skill_request_selects_a_skill() -> None:
     need = detect_skill_need("use the docs-communication skill for this")
     assert need.needed is True
@@ -84,6 +98,19 @@ def test_research_request_selects_a_skill() -> None:
     assert need.needed is True
     assert need.reason in {"domain_match", "research_match"}
     assert need.matches
+
+
+def test_web_build_routes_to_frontend_not_search() -> None:
+    need = detect_skill_need("Build a website")
+    assert need.needed is True
+    assert "web-frontend" in need.matches
+    assert "web-search" not in need.matches
+
+
+def test_research_routes_away_from_web_build() -> None:
+    need = detect_skill_need("Research the best React library and cite sources")
+    assert need.needed is True
+    assert "web-frontend" not in need.matches
 
 
 def test_pointer_context_is_empty_without_a_need() -> None:

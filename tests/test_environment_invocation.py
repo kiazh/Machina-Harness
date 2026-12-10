@@ -1,113 +1,17 @@
-"""SWE issue-repair prompt protocol and project-environment preservation."""
+"""Child-process environment and terminal invocation across platforms."""
 
 from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 
 import pytest
 
 from machina.core import shell_jobs
-from machina.core.assembler import PromptAssembler
 from machina.core.child_process import sanitized_env
 from machina.core.config import config
-from machina.core.continuity import build_context_messages
-from machina.core.models import Session
-from machina.core.playbooks import PLAYBOOKS, task_playbook
-from machina.core.prompt import build_system_prompt
 from machina.permissions import shell as shell_parser
-from machina.soulspec.schema import SoulSpec
 from machina.tools import builtins
-
-
-def _soul_spec() -> SoulSpec:
-    return SoulSpec(
-        name="t",
-        persona=SoulSpec.Persona(name="t", system_prompt="CORE IDENTITY"),
-    )
-
-
-def _build(message: str) -> str:
-    session = Session(id=uuid.uuid4())
-    session.context_budget = 8000
-    return build_system_prompt(
-        _soul_spec(),
-        None,
-        session,
-        message,
-        [],
-        None,
-        "skipped",
-        {},
-        [],
-        set(),
-    )
-
-
-def test_bug_fix_playbook_is_selected_for_a_code_issue() -> None:
-    protocol = task_playbook("Fix the failing test in src/app.py")
-    assert "Harness playbook: bug fix" in protocol
-    assert "first wrong decision" in protocol
-    assert "smallest source change" in protocol
-    assert "evidence" in protocol
-    assert len(protocol) < 1200
-
-
-def test_playbooks_are_small_and_distinct() -> None:
-    assert all(text and len(text) < 1200 for text in PLAYBOOKS.values())
-    assert len(set(PLAYBOOKS.values())) == len(PLAYBOOKS)
-
-
-def test_no_playbook_for_greeting_or_plain_read() -> None:
-    assert task_playbook("hello") == ""
-    assert task_playbook("Read README.md and reply with its first heading") == ""
-
-
-def test_playbook_is_added_to_issue_prompts() -> None:
-    assert "Harness playbook: feature" in _build("pytest --collect-only needs a shortcut")
-    assert "Harness playbook: bug fix" in _build("Fix the traceback in src/app.py")
-
-
-def test_playbook_selection_is_deterministic() -> None:
-    assert "bug fix" in task_playbook("Fix the crash in app.py")
-    assert "feature" in task_playbook("Add a --json flag to export")
-    assert "refactor" in task_playbook("Refactor the session store")
-    assert "performance" in task_playbook("Make the export 50% faster")
-    assert "review" in task_playbook("Review this PR for correctness")
-    assert "research" in task_playbook("Research the best approach and cite sources")
-    assert "complex" in task_playbook("Plan a multi-phase migration across the codebase")
-
-
-def test_harness_playbook_tool_lists_and_returns_a_playbook() -> None:
-    from machina.tools.harness import harness_playbook
-    from machina.tools.tool_loader import tool_load
-
-    assert "harness_playbook" in tool_load()
-    listed = asyncio.run(harness_playbook())
-    assert "bug-fix:" in listed
-    text = asyncio.run(harness_playbook("bug-fix"))
-    assert "Harness playbook: bug fix" in text
-
-
-def test_playbook_survives_system_prompt_truncation() -> None:
-    protocol = task_playbook("Fix the failing test in src/app.py")
-    messages = build_context_messages(
-        "PERSONA " * 10000,
-        None,
-        [],
-        PromptAssembler(),
-        None,
-        [],
-        [],
-        "q",
-        0,
-        [],
-        8000,
-        required_tail=protocol,
-    )
-    assert "Harness playbook: bug fix" in messages[0]["content"]
-    assert "first wrong decision" in messages[0]["content"]
 
 
 def test_sanitized_env_preserves_project_pythonpath(monkeypatch) -> None:

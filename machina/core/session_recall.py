@@ -53,7 +53,7 @@ def _is_catalog_or_echo(preview: str, chunk_type: str | None) -> bool:
         return True
     if p.startswith("Skill ") and "[" in p and "]:" in p:
         return True
-    if p.startswith("ECC resource"):
+    if p.startswith(("ECC resource", "Bundled resource")):
         return True
     if "available agents" in pl or "no agents are available" in pl:
         return True

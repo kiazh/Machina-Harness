@@ -112,7 +112,7 @@ def _skill_read_impl(
     suffix = ""
     skill = skills.get(skill_name)
     if skill.source_type == "builtin-ecc" and end == len(content):
-        suffix = "\nUse skill_resource to list supporting files. ECC root: " + str(
+        suffix = "\nUse skill_resource to list supporting files. Bundle root: " + str(
             skills._ecc_bundle.root
         )
     return (
@@ -245,7 +245,7 @@ def _skill_resource_impl(
     skills.load_all()
     skill = skills.get(skill_name)
     if not skill or skill.source_type != "builtin-ecc":
-        return "Error: supporting resources require a bundled ECC skill"
+        return "Error: supporting resources require a bundled skill"
     if offset < 0 or not 1 <= limit <= 8000:
         return "Error: invalid offset or limit"
     bundle = skills._ecc_bundle
@@ -253,7 +253,7 @@ def _skill_resource_impl(
         paths = bundle.resource_paths(skill)
         text = (
             "\n".join(paths)
-            or "No skill-local resources. Shared files are readable by their ECC-root path (agents/, scripts/, rules/, docs/)."
+            or "No skill-local resources. Shared files are readable by their bundle-root path (agents/, scripts/, rules/, docs/)."
         )
     else:
         try:
@@ -267,12 +267,14 @@ def _skill_resource_impl(
     if offset >= len(text):
         return "Error: offset is outside the resource"
     end = min(len(text), offset + limit)
-    return f"ECC resource {path or skill_name} [{offset}:{end}/{len(text)}]:\n{text[offset:end]}"
+    return (
+        f"Bundled resource {path or skill_name} [{offset}:{end}/{len(text)}]:\n{text[offset:end]}"
+    )
 
 
 @registry.register(
     name="skill_resource",
-    description="List or read ECC supporting files. Empty path lists files; path accepts skill-relative references/scripts or ECC-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
+    description="List or read bundled supporting files. Empty path lists files; path accepts skill-relative references/scripts or bundle-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
 )
 async def skill_resource(
     skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
