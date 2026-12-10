@@ -344,14 +344,11 @@ DEFAULTS: dict[str, Any] = {
     # enabled (embedding_backend is "off" by default).
     "rrf_keyword_weight": 1.0,
     "rrf_dense_weight": 0.25,
-    # PILOT (default off): attach Anthropic-style ephemeral prompt-cache
-    # breakpoints to the two stable-prefix ends — the final system content
-    # block and the last tool schema entry. Provider-dependent: honored by
-    # AnthropicProvider and by OpenRouter requests routed to Anthropic
-    # ("anthropic" in the model id); Direct providers and Ollama ignore it.
-    # Expected saving is unmeasured and bounded by each model's minimum
-    # cacheable prompt length plus real-turn prefix stability.
-    "prompt_cache_enabled": False,
+    # Attach provider prompt-cache breakpoints only when the capability
+    # profile verifies support (Anthropic explicit breakpoints and
+    # OpenRouter-to-Anthropic pass-through). Unknown providers stay
+    # unsupported, so this default never sends cache fields blindly.
+    "prompt_cache_enabled": True,
     # ── Optimization / caching (2026-10-17); response-path modes OFF ───────
     # Every response-path subsystem is independently gated. "off" is a no-op,
     # "shadow" computes and records a decision but sends the original request,
@@ -957,7 +954,7 @@ class Config:
     # RRF fusion weights for hybrid search (dense vs keyword branches).
     rrf_keyword_weight: float = 1.0
     rrf_dense_weight: float = 0.25
-    prompt_cache_enabled: bool = False
+    prompt_cache_enabled: bool = True
     # Optimization/caching modes (see DEFAULTS for the contract).
     optimization_emergency_disabled: bool = False
     optimization_semantic_cache_mode: str = "off"

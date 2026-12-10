@@ -44,9 +44,11 @@ def _skill_list_impl(query: str = "", offset: int = 0) -> str:
             reason = (skill.metadata_error or "metadata-missing").replace(chr(10), " ")[:160]
             description += f" [UNUSABLE: {reason}]"
         lines.append(f"{skill.name}: {description}")
-    if has_more:
-        lines.append(f"Next offset: {offset + len(visible)}")
     lines.append("Read one with skill_read before following it.")
+    if has_more:
+        # Pagination stays the final line so a paged caller can read the
+        # next offset straight off the last line of the page.
+        lines.append(f"Next offset: {offset + len(visible)}")
     return "\n".join(lines)
 
 

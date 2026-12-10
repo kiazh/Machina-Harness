@@ -84,6 +84,35 @@ def test_harness_playbook_tool_lists_and_returns_a_playbook() -> None:
     assert "Harness playbook: bug fix" in text
 
 
+def test_explicit_subclass_beats_design_noun_on_implement_tasks() -> None:
+    # ``implement`` routing owns the research > perf > web > refactor >
+    # complex > design priority; a design noun must not reroute an explicit
+    # research/perf/refactor request to the design-review checklist.
+    assert "research" in task_playbook("Research website builders and cite sources")
+    assert "performance" in task_playbook("Make the website 50% faster")
+    assert "refactor" in task_playbook("Refactor the dashboard component")
+
+
+def test_plain_website_build_and_debug_or_review_design_still_route_design() -> None:
+    assert "design and UI" in task_playbook("Build a website")
+    assert "design and UI" in task_playbook("Fix the layout in src/app.py")
+    assert "design and UI" in task_playbook("Review the settings screen for accessibility")
+
+
+def test_ambiguous_non_ui_phrase_with_design_word_gets_no_design_playbook() -> None:
+    # The non-UI guard applies on the ambiguous path too, not only implement.
+    assert task_playbook("visual algorithm") == ""
+    assert "design and UI" not in task_playbook("screen the database queries")
+
+
+def test_system_prompt_keeps_delegation_and_agent_phrases() -> None:
+    from machina.core.agent_prompts import SYSTEM_PROMPT
+
+    assert "general-purpose agent" in SYSTEM_PROMPT
+    assert "Independent calls run concurrently up to the configured limit" in SYSTEM_PROMPT
+    assert "Workers inherit restrictions and cannot approve actions" in SYSTEM_PROMPT
+
+
 def test_design_review_skill_parses_and_is_compact() -> None:
     from pathlib import Path
 

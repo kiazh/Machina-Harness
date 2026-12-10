@@ -204,12 +204,14 @@ _COMPLEX_RE = re.compile(
 # not code work, and paying for a feature checklist there is pure overhead.
 _DESIGN_RE = re.compile(
     r"\b(?:design(?:\s+system)?|ui|ux|interface|accessibility|a11y|responsive|layout|"
-    r"typography|motion|animation|component|screen|website|webpage|site|homepage|"
-    r"portfolio|landing\s+page|dashboard|visual|settings\s+page)\b",
+    r"typography|motion|animation|component|screen|website|webpage|web\s+site|"
+    r"homepage|portfolio\s+(?:site|page|website)|landing\s+page|dashboard|visual|"
+    r"settings\s+page)\b",
     re.I,
 )
 _NON_UI_RE = re.compile(
-    r"\b(?:database|schema|migration|query|api|backend|algorithm|protocol|compiler)\b",
+    r"\b(?:database|schema|migration|query|api|backend|algorithm|protocol|compiler|"
+    r"deploy|deployment|infra|sre|reliability|config)\b",
     re.I,
 )
 _WEB_RE = re.compile(
@@ -233,8 +235,16 @@ _ENGINEERING_RE = re.compile(
 )
 
 
+_RESEARCH_STRONG_RE = re.compile(
+    r"\b(?:research|investigate|literature|sources?|cite|find\s+out|look\s+up|survey)\b",
+    re.I,
+)
+
+
 def _subclass(text: str) -> str:
-    if _RESEARCH_RE.search(text):
+    if _RESEARCH_RE.search(text) and not (
+        _ENGINEERING_RE.search(text) and not _RESEARCH_STRONG_RE.search(text)
+    ):
         return "research"
     if _PERF_RE.search(text):
         return "perf"
@@ -271,22 +281,21 @@ def task_playbook(user_message: str, triage: str | None = None) -> str:
         # A concrete engineering noun is enough to select a checklist even
         # when the conservative classifier cannot name the action. A question
         # ("why is it slow?") classifies as explain, so it still gets none.
-        if _RESEARCH_RE.search(user_message):
-            return PLAYBOOKS["research"]
-        if _PERF_RE.search(user_message):
-            return PLAYBOOKS["perf"]
-        if _WEB_RE.search(user_message):
-            return PLAYBOOKS["web"]
-        if _REFACTOR_RE.search(user_message):
-            return PLAYBOOKS["refactor"]
-        if _COMPLEX_RE.search(user_message):
-            return PLAYBOOKS["complex"]
-        if _DESIGN_RE.search(user_message):
-            return PLAYBOOKS["design"]
+        # ``_subclass`` owns the research > perf > web > refactor > complex >
+        # design priority (including the non-UI guard) for every caller.
+        subclass = _subclass(user_message)
+        if subclass != "feature":
+            return PLAYBOOKS[subclass]
         if _ENGINEERING_RE.search(user_message):
             return PLAYBOOKS["feature"]
     if (
-        task_class in {"debug", "implement", "review-readonly"}
+        # ``implement`` is excluded: ``_subclass`` already routes it with the
+        # priority above, so an override here would trump an explicit
+        # research/perf/web/refactor/complex request that merely mentions a
+        # design noun ("Research website builders…"). Debug and review keep
+        # the override so "fix the layout" / "review the settings screen"
+        # select design over the generic bug-fix/review checklists.
+        task_class in {"debug", "review-readonly"}
         and _DESIGN_RE.search(user_message)
         and not _NON_UI_RE.search(user_message)
         and not _HARD_DEBUG_RE.search(user_message)

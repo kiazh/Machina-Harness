@@ -68,6 +68,7 @@ def test_compact_prompt_capability_context_is_bounded_but_complete() -> None:
     assert "Harness capabilities" in text
     assert "harness_catalog" in text
     assert "harness_status" in text
+    assert "no code or weights" in text  # RSI scope is stated in the compact brief
     assert "Feature details" not in text  # full manual prose is not repeated
     assert get_token_count(text) < 220
 

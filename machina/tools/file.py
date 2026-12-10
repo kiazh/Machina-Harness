@@ -30,6 +30,16 @@ _PRIVATE_PARTS = {".git", ".aws", ".ssh", ".machina", "__pycache__"}
 _PRIVATE_FILES = {".env", ".env.local", ".npmrc", ".pypirc", "id_rsa", "id_ed25519"}
 
 
+def _post_edit_warning(path: Path) -> str:
+    """Fast local parse check; never let a checker failure block the write."""
+    try:
+        from machina.core.post_edit import check_written_file
+
+        return check_written_file(path)
+    except Exception:
+        return ""
+
+
 def _private_parts_blocked(parts: tuple[str, ...]) -> bool:
     """Whether any path component names private material (one policy)."""
     lowered = [part.lower() for part in parts]
@@ -1029,7 +1039,9 @@ async def write_file(path: str, content: str) -> str:
                 # trusted workspace root (openat/mkdirat/renameat). No pathname
                 # containment check runs after the root, so a concurrently
                 # swapped ancestor symlink cannot redirect the write outside.
-                return _write_anchored_inside(file_path, content, path)
+                message = _write_anchored_inside(file_path, content, path)
+                warning = _post_edit_warning(file_path)
+                return f"{message}\n{warning}".rstrip() if warning else message
             # Fallback path: full-mode outside paths, or platforms without
             # dir_fd support. Verify ancestors (symlink-aware) before and
             # after creating parents one level at a time, never through
@@ -1087,7 +1099,8 @@ async def write_file(path: str, content: str) -> str:
             formatted = format_file(file_path)
             if formatted:
                 message = f"{message} ({formatted})"
-            return message
+            warning = _post_edit_warning(file_path)
+            return f"{message}\n{warning}".rstrip() if warning else message
 
         return await _run_worker_joined(_write, capture_result=True, label="write_file")
     except Exception as e:
@@ -1209,7 +1222,9 @@ async def edit_file(path: str, old_text: str, new_text: str, count: int = 1) -> 
         )
         if len(diff) > 8_000:
             diff = diff[:8_000] + "\n... diff truncated"
-        return f"Edited {path} ({expected} replacement(s)).\n{diff}"
+        warning = _post_edit_warning(file_path)
+        result = f"Edited {path} ({expected} replacement(s)).\n{diff}"
+        return f"{result}\n{warning}".rstrip() if warning else result
 
     try:
         return await _run_worker_joined(_edit, capture_result=True, label="edit_file")

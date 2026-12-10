@@ -10,7 +10,6 @@ from machina import interop as interop_mod
 from machina.core.exceptions import ToolError
 from machina.core.self_knowledge import FEATURES, configuration
 from machina.core.session import session_manager
-from machina.core.web_backends import web_backend_status
 from machina.memory.growth import growth_store
 from machina.memory.redaction import redact_value
 from machina.observability.diagnostics import record_failure
@@ -26,6 +25,9 @@ _MAX_STATUS_BYTES = 8500
 
 def _blocking_status_sections() -> dict:
     """Filesystem/registry scans that cannot be interrupted on the loop."""
+    # Deferred: keeps the tools -> core module-level import census flat.
+    from machina.core.web_backends import web_backend_status
+
     return {
         "installed": _installed_inventory(),
         "harnesses": interop_mod.state_summary(),

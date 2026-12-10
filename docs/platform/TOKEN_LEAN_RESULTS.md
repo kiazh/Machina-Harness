@@ -25,11 +25,11 @@ Prompt: `Read README.md and reply with its first heading`.
 
 | Surface | Baseline | After | Change |
 |---|---:|---:|---:|
-| System prompt | 2,467 | 1,087 | -55.9% |
+| System prompt | 2,467 | 1,098 | -55.5% |
 | Tool schemas (9 tools) | 1,613 | 857 | -46.9% |
 | Messages | 28 | 28 | 0% |
 | Envelope | 118 | 79 | -33.1% |
-| **Total input** | **4,226** | **2,051** | **-51.47%** |
+| **Total input** | **4,226** | **2,062** | **-51.21%** |
 
 The final capture is in [HEAD_TO_HEAD.json](HEAD_TO_HEAD.json). The same run
 measured OpenCode at 6,343 input tokens with 12 tools.
@@ -56,8 +56,8 @@ The code task now pays for one 162-token bug-fix checklist instead of a
 | SWE repair protocol | 985 | 0 | removed |
 | Bug-fix playbook | 0 | 162 | added |
 | Automatic skill context | 478 | 0 | removed from ordinary turns |
-| Capability briefs | 692 | 108 | 584 |
-| Core system prompt | 1,150 | 847 | 303 |
+| Capability briefs | 692 | 111 | 581 |
+| Core system prompt | 1,150 | 855 | 295 |
 | Learning context | 114 | 76 | 38 |
 | Debug triage hint | 39 | 0 | 39 |
 | `TOOL_CHOICE_RULE` | 197 | 100 | 97 |
@@ -125,11 +125,11 @@ loads through `tool_load`, so it costs nothing until used.
 
 ## Verification
 
-- `python -m pytest -q tests`: **1,894 passed, 118 skipped** in 80.31 s.
+- `python -m pytest -q tests`: **1,903 passed, 118 skipped** in 81.16 s.
 - `python -m ruff check machina tests tools/bench_token_budget.py`: clean.
 - `python tools/architecture_report.py --check`: clean.
 - `python tools/bench_token_budget.py --check`: clean.
-- `python tools/bench_head_to_head.py`: ok, Machina 2,051 / OpenCode 6,343.
+- `python tools/bench_head_to_head.py`: ok, Machina 2,062 / OpenCode 6,346.
 
 ## Not claimed
 

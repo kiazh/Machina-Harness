@@ -58,7 +58,7 @@ One authoritative accounting path (`machina/core/usage.py`, `llm_usage` table):
   profile** (mode, minimum prefix, breakpoint budget, usage fields, verified
   date). Unknown = unsupported until verified; OpenAI-compatible transport
   does not imply cache behavior.
-- With `prompt_cache_enabled` on (default **off**, existing pilot), Anthropic
+- With `prompt_cache_enabled` on (default **on**, capability-gated), Anthropic
   requests get explicit `cache_control` breakpoints on the system block (when
   present), the last tool schema, the **last stable history message**, and the
   **conversation tail** — the last message's final content block. The stable
@@ -200,8 +200,8 @@ turns. A turn that genuinely needs a skill pays **7–10 ms** once for ranking.
 Per-skill body costs, task families, and primary/deep-reference roles are in
 [SKILL_MAP](SKILL_MAP.md).
 
-Measured on the first request of the head-to-head benchmark: **4,226 to 2,051
-input tokens (51.47%)**, with the same default tool count. A bug-fix request
+Measured on the first request of the head-to-head benchmark: **4,226 to 2,062
+input tokens (51.21%)**, with the same default tool count. A bug-fix request
 dropped from roughly 5,211 to 1,994 because it no longer pays for both the
 SWE protocol and a skill workflow. The full request and per-surface numbers
 are in [TOKEN_BUDGET](platform/TOKEN_BUDGET.md),
@@ -221,7 +221,7 @@ are in [TOKEN_BUDGET](platform/TOKEN_BUDGET.md),
 | `retrieval_token_budget` | `6000` | `0` disables the budget |
 | `output_policy` | `legacy` | `legacy` or `concise` |
 | `pricing_table_json` | `""` | Optional price overrides (JSON object) |
-| `prompt_cache_enabled` | `false` | Existing pilot; now capability-gated with tail breakpoints |
+| `prompt_cache_enabled` | `true` | Capability-gated; unknown providers remain unsupported |
 
 All keys are validated (`machina/core/config.py`) and settable through the
 normal config surface.
@@ -305,6 +305,6 @@ document cannot trigger a process-level tiktoken encode abort.
   `test_trace_hierarchy.py` (ledger-v2 INSERT argument positions), and
   `test_architecture_layers.py` (documented god-file/import ratchet deltas).
 
-No live-provider savings claim is made. Enable `prompt_cache_enabled` and
-compare the ledger's `cacheReadTokens`/`cost_usd` across cold/warm turns
+No live-provider savings claim is made. With `prompt_cache_enabled` on by
+default for verified profiles, compare the ledger's `cacheReadTokens`/`cost_usd` across cold/warm turns
 before drawing conclusions.

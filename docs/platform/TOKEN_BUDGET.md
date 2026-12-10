@@ -61,13 +61,13 @@ cost for providers that tokenize differently.
 
 Current baseline, measured with tiktoken `cl100k_base` and the default-install
 configuration snapshot described below. The 2026-12-10 lean-prompt pass lowered
-the resident prefix from 1,842 to 955 tokens, the default tool surface from
+the resident prefix from 1,842 to 966 tokens, the default tool surface from
 1,613 to 857, and added the playbook ceilings.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
-| `core_system_prompt` | 847 | 873 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
-| `capability_compact` | 108 | 112 | `compact_capability_context` at default flags |
+| `core_system_prompt` | 855 | 881 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
+| `capability_compact` | 111 | 115 | `compact_capability_context` at default flags |
 | `capability_index_full` | 884 | 911 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 3,777 | 3,891 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 857 | 883 | default agent's active tool schema surface (9 tools) |
@@ -80,15 +80,15 @@ the resident prefix from 1,842 to 955 tokens, the default tool surface from
 | `playbook_refactor` | 124 | 128 | deterministic refactor checklist |
 | `playbook_perf` | 106 | 110 | deterministic performance checklist |
 | `playbook_review` | 112 | 116 | deterministic review checklist |
-| `playbook_research` | 84 | 87 | deterministic research checklist |
-| `playbook_explore` | 64 | 66 | deterministic exploration checklist |
+| `playbook_research` | 84 | 88 | deterministic research checklist |
+| `playbook_explore` | 64 | 68 | deterministic exploration checklist |
 | `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
 | `playbook_design` | 199 | 205 | deterministic design/UI checklist |
 | `playbook_web` | 224 | 231 | deterministic web-task routing checklist |
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **955** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **966** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.

@@ -584,10 +584,14 @@ def _contains_whole_token(haystack: str, needle: str) -> bool:
         start = index + 1
 
 
-def _trigger_match(trigger: str, query: str) -> bool:
-    """Boundary-aware trigger match; non-word characters (c++, .net) work."""
+def _trigger_match(trigger: str, folded_query: str) -> bool:
+    """Boundary-aware trigger match; non-word characters (c++, .net) work.
 
-    return _contains_whole_token(query.casefold(), trigger.casefold())
+    ``folded_query`` must already be casefolded by the caller (``retrieve``
+    folds the query once instead of once per trigger per skill).
+    """
+
+    return _contains_whole_token(folded_query, trigger.casefold())
 
 
 def _contains_sequence(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bool:
@@ -614,6 +618,9 @@ def _exact_name_match(
     """
 
     raw = descriptor.raw.casefold()
+    # Tokenize the query once: this runs per skill per spelling, and the raw
+    # token run is identical for every candidate.
+    raw_tokens = _exact_tokens(raw)
     spellings = dict.fromkeys((*[name, name.removeprefix("ecc-")], *aliases))
     for spelling in spellings:
         if not spelling:
@@ -622,7 +629,7 @@ def _exact_name_match(
         if _contains_whole_token(raw, folded):
             return spelling
         tokens = _exact_tokens(folded)
-        if tokens and _contains_sequence(_exact_tokens(raw), tokens):
+        if tokens and _contains_sequence(raw_tokens, tokens):
             return spelling
     return None
 
@@ -723,6 +730,7 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
     baseline keeps working unchanged.
     """
     rows: list[_Retrieved] = []
+    folded_raw = descriptor.raw.casefold()
     for skill, terms, name_words in zip(index.skills, index.docs, index.names, strict=True):
         legacy = getattr(skill, "metadata", None)
         typed = _typed_metadata(skill)
@@ -733,7 +741,7 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
         )
         exact_spelling = _exact_name_match(skill.name, aliases, descriptor)
         triggers = tuple(
-            trigger for trigger in skill.triggers if _trigger_match(trigger, descriptor.raw)
+            trigger for trigger in skill.triggers if _trigger_match(trigger, folded_raw)
         )
         declared_families = _declared_families(
             _meta_list(legacy, "task_families", "task_family", "families"),

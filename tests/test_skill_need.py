@@ -120,6 +120,16 @@ def test_pointer_context_is_empty_without_a_need() -> None:
     )
 
 
+def test_skill_list_page_ends_with_next_offset() -> None:
+    from machina.tools.skills import _skill_list_impl
+
+    first = _skill_list_impl("")
+    # Paged callers read the continuation straight off the final line; the
+    # read-one hint must not trail the pagination line.
+    assert first.splitlines()[-1].startswith("Next offset: ")
+    assert "Read one with skill_read" in first
+
+
 def test_pointer_context_names_a_needed_skill() -> None:
     text = automatic_skill_context("Build a React dashboard", mode="pointer")
     assert text.startswith("\n\nSkills: ")

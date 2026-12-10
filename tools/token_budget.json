@@ -4,12 +4,12 @@
   "headroom_ratio": 0.03,
   "metrics": {
     "core_system_prompt": {
-      "baseline": 847,
-      "ceiling": 873
+      "baseline": 855,
+      "ceiling": 881
     },
     "capability_compact": {
-      "baseline": 108,
-      "ceiling": 112
+      "baseline": 111,
+      "ceiling": 115
     },
     "capability_index_full": {
       "baseline": 884,
