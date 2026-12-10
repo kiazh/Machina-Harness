@@ -30,6 +30,7 @@ SURFACES: tuple[str, ...] = (
     "MCP server (inbound tools for other assistants)",
     "MCP client (outbound stdio and HTTP servers)",
     "external harness interop (OpenCode, Codex, Hermes)",
+    "remote host (persistent tmux shell + loopback browser bridge)",
 )
 
 MECHANISMS: dict[str, str] = {
@@ -51,6 +52,7 @@ MECHANISMS: dict[str, str] = {
     "artifacts": "store-before-publish, character paging, literal search, metadata inspection",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",
+    "host": "persistent remote shell; /host setup installs tmux/ttyd and a loopback browser bridge, with start/status/url/attach/stop; host-level installs need human consent",
     "media": "inline images from the UI, pinned now-playing control",
     "observability": "audit events, traces, metrics, diagnostics, safe logging",
     "accounting": "normalized usage, cache categories, pricing provenance, budgets",
@@ -165,6 +167,7 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
 HUMAN_SURFACES: dict[str, str] = {
     "slash commands": "/help lists the terminal UI command registry; /help <command> shows usage and options; typing / filters it",
     "CLI": "`machina --help` and `<command> --help` list the command surface",
+    "remote host": "/host setup; `machina host start|status|url|attach|stop`",
 }
 
 

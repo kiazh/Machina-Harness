@@ -116,6 +116,16 @@ export const skillsCommand: Command = {
 			}
 			case "learn": {
 				const source = requireArgs(rest, "/skills learn <file|url|skill>");
+				// A repo is not a single skill page. Cloning and scanning it needs
+				// the digest-bound repo_stage -> repo_activate review flow, which
+				// the agent owns; fetching the repo URL as HTML creates a junk skill.
+				if (/^https:\/\/github\.com\/[^/]+\/[^/?#]+\/?$/i.test(source)) {
+					host.print(
+						`That is a repository link. Ask the agent to "install skills from ${source}" so it stages the repo, shows the digest, and installs only after your approval. /skills learn takes one skill file or page URL.`,
+						"warning",
+					);
+					return;
+				}
 				const { skill } = await host.request<{ skill: SkillInfo }>("skills.learn", { source });
 				host.print(`Learned skill "${skill.name}".`, "success");
 				return;

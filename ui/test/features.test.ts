@@ -2731,6 +2731,15 @@ test("without a host surface /skills list keeps the byte-identical legacy table 
 	);
 });
 
+test("/skills learn refuses a repo link and points at the staged repo flow", async () => {
+	const host = new FakeHost();
+	await run("/skills learn https://github.com/acme/skills", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /repository link/);
+	assert.match(host.last().text, /stages the repo/);
+	assert.equal(host.calls.length, 0, "no HTML fetch or junk skill");
+});
+
 test("/skills show keeps the legacy markdown document (U07)", async () => {
 	const host = new FakeHost();
 	host.responses["skills.show"] = {
