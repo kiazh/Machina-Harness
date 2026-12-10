@@ -183,7 +183,7 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
     ),
     "optimizing": frozenset(
         "optimize optimizes optimized optimizing optimization performance perf speed faster latency "
-        "throughput profile profiling bottleneck bottlenecks slow slower slowest slowness rust".split()
+        "throughput profile profiling bottleneck bottlenecks slow slower slowest slowness".split()
     ),
     "securing": frozenset(
         "security secure secures securing authentication authorization permission permissions "
@@ -194,13 +194,13 @@ _FAMILY_MEMBERS: dict[str, frozenset[str]] = {
         "decision decisions".split()
     ),
     "machine-learning": frozenset(
-        "model models neural network networks relu weights weight matrix matrices gradient gradients "
+        "model models neural relu weights weight matrix matrices gradient gradients "
         "inference train training dataset tensor tensors layer layers logits embedding embeddings "
         "classifier regression".split()
     ),
     "native-build": frozenset(
-        "compile compiles compiled compiling build builds built make cmake gcc clang linker linking "
-        "makefile toolchain binary binaries library libraries".split()
+        "compile compiles compiled compiling cmake gcc clang linker linking makefile "
+        "toolchain binary binaries".split()
     ),
 }
 #: Canonical family order and the workflow stage each family can compose.

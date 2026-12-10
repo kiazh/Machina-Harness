@@ -83,21 +83,22 @@ def _auto_route_agent(task: str) -> str:
     so auto-routing never fails a delegation.
     """
     from machina.core.agent_def import BUILTIN_AGENTS
+    from machina.core.agent_routing import score_agent
     from machina.skills.search import infer_task_families, project_declared_family
 
+    task = task or ""
     inferred = infer_task_families(task)
-    if not inferred:
-        return "harness"
-    best, best_score = "harness", 0
+    folded = " ".join(task.casefold().split())
+    best, best_key = "harness", (0, 0, 0, 0)
     for name, defn in BUILTIN_AGENTS.items():
-        declared = {
+        declared = tuple(
             canonical
             for raw in getattr(defn, "task_families", []) or []
             if (canonical := project_declared_family(str(raw)))
-        }
-        score = len(declared & inferred)
-        if score > best_score:
-            best, best_score = name, score
+        )
+        key = score_agent(task, inferred, name, declared, folded_task=folded)
+        if key > best_key:
+            best, best_key = name, key
     return best
 
 
@@ -534,6 +535,7 @@ async def list_agents(query: str = "") -> str:
     the right specialist without spending tokens on an LLM routing decision.
     """
     from machina.core.agent_def import agent_registry
+    from machina.core.agent_routing import score_agent
     from machina.skills.search import infer_task_families, project_declared_family
 
     agents = await agent_registry.list()
@@ -546,23 +548,31 @@ async def list_agents(query: str = "") -> str:
         scored = []
         for agent in agents:
             haystack = f"{agent.name} {agent.description}".casefold()
-            keyword = sum(1 for term in terms if term in haystack)
-            declared = {
+            # Keyword overlap remains the fallback for custom agents with no
+            # route entry; it is capped so one long query cannot dominate.
+            keyword = min(4, sum(1 for term in terms if term in haystack))
+            declared = tuple(
                 canonical
                 for raw in getattr(agent, "task_families", []) or []
                 if (canonical := project_declared_family(str(raw)))
-            }
-            # Family match is the primary, token-free signal; weight it above
-            # incidental substring hits so intent routes correctly even when
-            # the prompt shares no words with the persona's description.
-            family = len(declared & inferred)
-            score = family * 10 + keyword
-            if score:
-                scored.append((score, agent))
+            )
+            total, family, trigger, core = score_agent(query, inferred, agent.name, declared)
+            total += keyword
+            if total:
+                scored.append((total, family, trigger, core, keyword, agent))
         if not scored:
             return f"No agents match {query.strip()!r}."
-        scored.sort(key=lambda item: (-item[0], item[1].name.casefold()))
-        agents = [agent for _score, agent in scored]
+        scored.sort(
+            key=lambda item: (
+                -item[0],
+                -item[1],
+                -item[2],
+                -item[3],
+                -item[4],
+                item[5].name.casefold(),
+            )
+        )
+        agents = [item[5] for item in scored]
     else:
         # The bounded default roster must still show the standard roles even
         # when an alphabetically sorted specialist catalog is much larger.

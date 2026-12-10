@@ -234,13 +234,10 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
             raise ValueError(f"bundled agent has no supported tools: {name}")
         unavailable = [tool for tool in upstream if tool not in tool_names]
         adaptation = (
-            "Machina integration: handle only the delegated task. Use the registered "
-            f"harness tool names: {', '.join(tools)}. "
-            "Read=read_file; Grep=search_files; Glob=list_files; Write=write_file; "
-            "Edit=edit_file; Bash=terminal; WebSearch=web_search; WebFetch=web_extract. "
-            "Permission approval and inherited parent restrictions still apply. "
-            "Use the selected session model/provider. Referenced bundled skills, commands, "
-            "or platform-specific paths may not be installed; inspect before relying on them. "
+            "Machina tool map: Read=read_file, Grep=search_files, Glob=list_files, "
+            "Write=write_file, Edit=edit_file, Bash=terminal, Web=web_search/web_extract. "
+            f"Available: {', '.join(tools)}. Approvals and parent limits apply. "
+            "Bundled skills or commands may be absent. "
         )
         if unavailable:
             adaptation += (

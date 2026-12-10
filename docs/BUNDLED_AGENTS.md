@@ -15,6 +15,11 @@ specialists with `list_agents` and use the existing `delegate` tool. Adding
 this catalog does not launch agents automatically or insert all their prompts
 into normal turns. Only the selected role's prompt goes into its agent session.
 
+`delegate(agent="auto")` now routes across **all 75 built-in agents** with
+curated family/trigger metadata, zero provider tokens, and a 34-case pinned
+matrix. See [AGENT_ROUTING.md](AGENT_ROUTING.md) for ownership, cost, and
+limits.
+
 Definitions are built-in defaults with source `ecc`; they need no database
 seeding, startup download, optional extra or installation step. They also remain
 available when `MACHINA_AGENTS_DIR` points to custom YAML agents. As with

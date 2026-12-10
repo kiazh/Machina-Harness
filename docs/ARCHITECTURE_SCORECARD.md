@@ -52,6 +52,7 @@ not a claim about billed provider tokens.
 | Area | Metric | Before | After | Change | Why not 50% |
 |---|---|---:|---:|---:|---|
 | Default tool schemas | wire tokens | 1,613 | 857 | **-46.9%** | Remaining schemas are the minimum for correct calls |
+| Bundled agent header | prompt tokens per delegation | 101 | 64 | **-36.6%** | Tool map and permission caveat retained |
 | Skill search CPU | 5 searches | 119 ms | 72 ms | **-39.5%** | Exact-name matching and registry signature checks remain |
 | Skill search wall | one query | 5.6 ms | 5.6 ms | ~0% | 2 ms is `_signature` freshness (3 stats per skill); removing it is unsafe |
 | Core prompt | tokens | 1,150 | 881 | -23.4% | Further cuts delete behavioral rules |
@@ -70,17 +71,21 @@ so shaving microseconds cannot change the user-visible result.
 | Stage | Measured | What it means |
 |---|---:|---|
 | RAG chunking | 631 KB in **2.93 ms** (500 chunks) | ~215 MB/s; DB/embedding calls dominate retrieval |
-| Delegation family inference | **24 µs/call**, zero provider tokens | Halving it saves 12 µs |
+| Delegation routing | **219 µs/call**, 75 agents, zero provider tokens | Halving it saves 110 µs; 3 orders below a model call |
 | Memory digest render | **477 µs** for 20 memories, 166 tokens | Bounded MMR selection; the extraction model dominates |
 | Skill search | **5.6 ms/query** | 83-skill catalog scan; still under one frame at 60 fps |
 | Slash help render | **11.5 µs** index, **5.5 µs** detail | Far below the 20 ms stream frame budget |
 
-A real delegation-quality fix landed in this pass: family inference used the
-search tokenizer, which drops action verbs as noise, so `"build a React
-dashboard"` inferred no family and auto-routed to the general `harness`. It now
-keeps action verbs, infers `implementing`, and routes to `coder` with **zero
-provider tokens**; the cost is 20.6 → 24.0 µs/call, still negligible against a
-child model call.
+The delegation router now covers the whole roster. Before this pass only 3 of
+75 agents declared a routing family, so `"build a React dashboard"` fell
+through to the general `harness`. It now keeps action verbs, scores 71 curated
+specialist routes plus the 4 core roles, and pins a **34/34** labeled matrix:
+React builds to `coder`, React build failures to `react-build-resolver`,
+security review to `security-reviewer`, accessibility to `a11y-architect`,
+database work to `database-reviewer`, docs to `doc-updater`, and so on. Cost is
+**219 µs/call warm** (up from 20.6 µs for the 3-family scan) and still zero
+provider tokens. The shared bundled-agent adaptation header also fell from
+101 to 64 tokens per delegation, cutting the prompt catalog by 2,627 tokens.
 
 ## Cannot improve 50%: hard ceilings
 
