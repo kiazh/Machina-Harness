@@ -25,6 +25,45 @@
 <!-- DEMO PLACEHOLDER: replace with docs/assets/readme/demo.gif -->
 <p align="center"><code>[ DEMO GIF / VIDEO PLACEHOLDER ]</code></p>
 
+## Install
+
+macOS or Linux:
+
+```bash
+curl -fsSL [https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh](https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh) | bash
+```
+
+Windows PowerShell:
+
+```powershell
+irm [https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1](https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1) | iex
+```
+
+Homebrew:
+
+```bash
+brew install kiazh/machina/machina
+```
+
+npm or Bun:
+
+```bash
+npm install -g machina-harness
+```
+
+Then run:
+
+```bash
+machina
+```
+
+`npm` and Homebrew install the launcher. Run `machina` once to finish Setup.
+The npm package intentionally has no lifecycle script, so npm 11 never blocks
+or warns about it.
+
+Setup provisions the database, applies the schema, verifies the install, and
+prints the next command. `machina doctor` checks health at any time.
+
 ## Why Machina
 
 Most coding agents stop when the code looks plausible. Machina stops when the
@@ -232,31 +271,7 @@ Method: [Token efficiency](docs/TOKEN_EFFICIENCY.md) and
 Machina asks for PostgreSQL and a real setup. That is the cost of durable state,
 exact approvals, and recoverable context.
 
-## Install
-
-```bash
-# macOS / Linux
-curl -fsSL [https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh](https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh) | bash
-
-# Windows
-irm [https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1](https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.ps1) | iex
-
-# Homebrew
-brew install kiazh/machina/machina
-
-# npm / Bun
-npm install -g machina-harness
-```
-
-Then run:
-
-```bash
-machina
-```
-
-`npm` and Homebrew install the launcher. Run `machina` once to finish Setup.
-The npm package intentionally has no lifecycle script, so npm 11 never blocks
-or warns about it.
+## Setup details
 
 Guided setup asks for:
 
