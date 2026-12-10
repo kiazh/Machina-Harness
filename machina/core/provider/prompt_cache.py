@@ -191,7 +191,7 @@ def cache_status(provider: Any, model: str | None = None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Prompt-cache breakpoints (E1 pilot — ``prompt_cache_enabled``, default OFF)
+# Prompt-cache breakpoints (E1 pilot — ``prompt_cache_enabled``, default ON)
 #
 # The stable prefix (system prompt + tool schemas) is resent on every call.
 # When enabled, the two ends that bound it get an Anthropic-style ephemeral
@@ -203,7 +203,8 @@ def cache_status(provider: Any, model: str | None = None) -> dict[str, Any]:
 # Expected saving is not quantified here: it is bounded by the serving
 # model's minimum cacheable prompt length (~1k-4k tokens for current Claude
 # models), by real-turn prefix stability, and by the cache-write premium
-# until a prefix is read back within the TTL. It stays a pilot (default off)
+# until a prefix is read back within the TTL. It stays a pilot (on by default
+# for capability-verified profiles)
 # until that is measured on real turns.
 # ---------------------------------------------------------------------------
 def _prompt_cache_breakpoints_enabled() -> bool:

@@ -121,6 +121,8 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "crawl",
         "crawler",
         "database",
+        "deploy",
+        "deployment",
         "design",
         "dashboard",
         "docs",
@@ -139,6 +141,8 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "llm",
         "mcp",
         "migration",
+        "monitor",
+        "monitoring",
         "motion",
         "node",
         "oauth",
@@ -153,14 +157,17 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "react",
         "redis",
         "refactor",
+        "release",
         "research",
         "rest",
         "review",
+        "rollout",
         "scrape",
         "scraper",
         "scraping",
         "screen",
         "security",
+        "ship",
         "sql",
         "sqlite",
         "stripe",
@@ -204,8 +211,8 @@ _CODE_EVIDENCE_RE = re.compile(
 )
 _ACTION_INTENT_RE = re.compile(
     r"\b(?:add|build|change|create|debug|deploy|design|diagnose|edit|extend|"
-    r"fix|implement|improve|interact|investigate|make|migrate|navigate|optimi[sz]e|reduce|scrape|crawl|"
-    r"refactor|remove|rename|review|run|secure|ship|speed|test|update|verify|"
+    r"fix|implement|improve|interact|investigate|launch|make|migrate|monitor|navigate|optimi[sz]e|publish|reduce|release|scrape|crawl|"
+    r"refactor|remove|rename|review|run|secure|ship|speed|test|troubleshoot|update|verify|"
     r"write)\b",
     re.I,
 )
