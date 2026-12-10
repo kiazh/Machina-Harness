@@ -240,7 +240,7 @@ Guided setup asks for:
 
 - **Database:** native PostgreSQL, a Machina Docker container, or an existing URL
 - **Model:** provider and model, with an API key or subscription sign-in
-- **MCP:** optional connectors; OAuth stays explicit in `/mcp`
+- **MCP:** optional hosted connectors; OAuth stays explicit in `/mcp`
 
 It provisions the database, applies the schema, verifies the install, and
 prints the next command. `machina doctor` checks health at any time.
@@ -259,7 +259,7 @@ prints the next command. `machina doctor` checks health at any time.
 | **Workbench** | Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review findings, live status |
 | **OpenSpec** | Reviewed plan graph, delta specs, ordered tasks, dependency blocking, evidence, archive |
 | **Providers** | Anthropic, OpenAI, OpenRouter, Google, xAI, DeepSeek, Mistral, Groq, Together, OpenCode Go, Kimi, Kiro, Hermes, Ollama, custom and named endpoints |
-| **MCP** | Catalog-first remote tools, namespaced calls, stdio/HTTP, optional OAuth, trust and allowlists |
+| **MCP** | 20+ hosted presets (Google Workspace, Notion, Linear, Atlassian, Supabase, Neon, Sentry, Cloudflare, Stripe, Figma, Canva, and more), namespaced calls, stdio/HTTP, OAuth, trust and allowlists |
 | **Automation** | Interval jobs, heartbeats, UTC cron, scripts, background shell jobs, approval pauses |
 | **Remote host** | Persistent tmux shell, loopback browser bridge, SSH/Tailscale guidance, explicit consent |
 | **Usage** | Provider tokens, cache reads/writes, estimated/unknown calls, accepted completions, budgets, cost per completion |

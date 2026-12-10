@@ -111,6 +111,7 @@ class ConnectorChoice:
     config: dict[str, Any]
     secret_key: str = ""
     secret_value: str = field(default="", repr=False)
+    env_updates: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -372,13 +373,19 @@ def parse_connector_selection(
 
 
 def connector_choice(
-    entry: Mapping[str, Any], *, secret: str = "", gateway_url: str = ""
+    entry: Mapping[str, Any],
+    *,
+    secret: str = "",
+    gateway_url: str = "",
+    client_id: str = "",
+    client_secret: str = "",
 ) -> ConnectorChoice:
     """Build one validated choice from a catalog starter without network I/O."""
     setup = entry.get("setup") or {}
     setup_type = str(setup.get("type") or "")
     config = copy.deepcopy(dict(entry.get("config") or {}))
     secret_key = ""
+    env_updates: dict[str, str] = {}
     if setup_type == "secret":
         secret_key = str(setup.get("secretKey") or "")
         if not secret_key:
@@ -387,14 +394,34 @@ def connector_choice(
         config["endpoint"] = validate_gateway_url(
             gateway_url, example=str(setup.get("example") or "")
         )
-    return ConnectorChoice(
+    elif setup_type == "oauth_client":
+        secret_key = str(setup.get("clientSecretKey") or "")
+        if not secret_key:
+            raise ValueError(f"catalog starter {entry.get('id')!r} has no clientSecretKey")
+        oauth = config.get("oauth")
+        if not isinstance(oauth, dict):
+            raise ValueError(f"catalog starter {entry.get('id')!r} has no oauth config")
+        oauth["client_id"] = client_id.strip()
+        client_id_key = str(setup.get("clientIdKey") or "")
+        if client_id_key and client_id.strip():
+            env_updates[client_id_key] = client_id.strip()
+        if client_secret:
+            env_updates[secret_key] = client_secret
+
+    choice = ConnectorChoice(
         id=str(entry["id"]),
         display_name=str(entry.get("displayName") or entry["id"]),
         setup_type=setup_type,
         config=config,
         secret_key=secret_key,
-        secret_value=secret,
+        secret_value=secret if setup_type != "oauth_client" else client_secret,
+        env_updates=env_updates,
     )
+    if setup_type == "oauth_client" and client_id.strip():
+        from machina.connectors.store import ConnectorStore
+
+        ConnectorStore.validate_input(config)
+    return choice
 
 
 def persist_connector_choices(
@@ -411,9 +438,10 @@ def persist_connector_choices(
     """
     from machina.connectors.models import ConfigError
     from machina.connectors.store import ConnectorStore
-    from machina.security.env_file import set_env_values
+    from machina.security.env_file import read_env_values, set_env_values
 
     connector_store = store if store is not None else ConnectorStore()
+    existing = read_env_values(env_target)
     messages: list[str] = []
     for choice in choices:
         if choice.setup_type == "secret":
@@ -429,6 +457,30 @@ def persist_connector_choices(
                     f"{choice.display_name}: not configured (could not save {choice.secret_key})."
                 )
                 continue
+        elif choice.setup_type == "oauth_client":
+            oauth = choice.config.get("oauth") or {}
+            client_id = str(oauth.get("client_id") or "").strip()
+            secret_value = choice.env_updates.get(choice.secret_key) or existing.get(
+                choice.secret_key, ""
+            )
+            if not client_id or not secret_value:
+                missing = (
+                    "client ID and client secret"
+                    if not client_id and not secret_value
+                    else ("client ID" if not client_id else "client secret")
+                )
+                messages.append(f"{choice.display_name}: not configured (missing OAuth {missing}).")
+                continue
+            updates = dict(choice.env_updates)
+            if secret_value and choice.secret_key not in updates:
+                updates[choice.secret_key] = secret_value
+            try:
+                set_env_values(updates, env_target)
+            except (OSError, ValueError):
+                messages.append(
+                    f"{choice.display_name}: not configured (could not save OAuth credentials)."
+                )
+                continue
         try:
             connector_store.configure(dict(choice.config))
         except (OSError, ValueError, ConfigError):
@@ -436,7 +488,7 @@ def persist_connector_choices(
                 f"{choice.display_name}: not saved (the connector store rejected its config)."
             )
             continue
-        if choice.setup_type == "oauth":
+        if choice.setup_type in ("oauth", "oauth_client"):
             messages.append(
                 f"{choice.display_name}: saved; authorization is pending. Open `/mcp` "
                 f"in the TUI and authorize {choice.display_name}."
@@ -857,7 +909,10 @@ def _ask_auth(
     return mode, "", ""
 
 
-def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoice, ...]:
+def _ask_connectors(
+    catalog: Sequence[Mapping[str, Any]],
+    existing: Mapping[str, str] | None = None,
+) -> tuple[ConnectorChoice, ...]:
     _step(
         4,
         "MCP connectors & integrations",
@@ -869,9 +924,13 @@ def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoi
             [
                 str(index),
                 f"{entry['displayName']} ({entry['id']})",
-                {"oauth": "browser sign-in", "secret": "API key", "gateway_url": "gateway URL"}.get(
-                    str((entry.get("setup") or {}).get("type") or ""), "setup"
-                ),
+                {
+                    "oauth": "browser sign-in",
+                    "oauth_client": "OAuth client",
+                    "secret": "API key",
+                    "gateway_url": "gateway URL",
+                    "none": "no auth",
+                }.get(str((entry.get("setup") or {}).get("type") or ""), "setup"),
                 str(entry.get("description") or "").split(".")[0][:88],
             ]
             for index, entry in enumerate(catalog, start=1)
@@ -890,12 +949,24 @@ def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoi
         except ValueError as error:
             console.print(f"[red]{error}[/red]")
 
+    shared = dict(existing or {})
+    shown_provider_setup: set[str] = set()
     choices: list[ConnectorChoice] = []
     for entry in selected:
         setup = entry.get("setup") or {}
         setup_type = str(setup.get("type") or "")
+        provider = str(entry.get("provider") or entry["id"])
         secret = ""
         gateway = ""
+        client_id = ""
+        client_secret = ""
+        if setup_type in ("oauth_client", "secret") and provider not in shown_provider_setup:
+            shown_provider_setup.add(provider)
+            instructions = [str(line) for line in setup.get("instructions") or []]
+            if instructions:
+                console.print(f"  [bold]{entry['displayName']} setup[/bold]")
+                for line in instructions[:4]:
+                    console.print(f"    • {line}")
         if setup_type == "secret":
             secret_key = str(setup.get("secretKey") or "")
             secret = typer.prompt(
@@ -904,6 +975,43 @@ def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoi
                 hide_input=True,
                 show_default=False,
             ).strip()
+        elif setup_type == "oauth_client":
+            client_id_key = str(setup.get("clientIdKey") or "")
+            secret_key = str(setup.get("clientSecretKey") or "")
+            saved_client_id = str(shared.get(client_id_key, "")) if client_id_key else ""
+            saved_secret = str(shared.get(secret_key, "")) if secret_key else ""
+            if saved_client_id and saved_secret:
+                client_id = saved_client_id
+                client_secret = saved_secret
+                console.print(
+                    f"  {entry['displayName']}: using the saved OAuth client for {provider}."
+                )
+            else:
+                while True:
+                    client_id = typer.prompt(
+                        str(setup.get("clientIdPrompt") or "OAuth client ID"),
+                        default=saved_client_id,
+                        show_default=bool(saved_client_id),
+                    ).strip()
+                    if client_id:
+                        break
+                    console.print("[red]An OAuth client ID is required for this starter.[/red]")
+                client_secret = typer.prompt(
+                    str(setup.get("clientSecretPrompt") or "OAuth client secret")
+                    + (" (hidden; Enter keeps the saved secret)" if saved_secret else " (hidden)"),
+                    default="",
+                    hide_input=True,
+                    show_default=False,
+                ).strip()
+                if not client_secret:
+                    client_secret = saved_secret
+                if not client_secret:
+                    console.print("[red]An OAuth client secret is required for this starter.[/red]")
+                    continue
+                if client_id_key:
+                    shared[client_id_key] = client_id
+                if secret_key:
+                    shared[secret_key] = client_secret
         elif setup_type == "gateway_url":
             console.print(f"  {entry['displayName']}: {setup.get('description', '')}")
             example = str(setup.get("example") or "")
@@ -918,7 +1026,15 @@ def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoi
                     break
                 except ValueError as error:
                     console.print(f"[red]{error}[/red]")
-        choices.append(connector_choice(entry, secret=secret, gateway_url=gateway))
+        choices.append(
+            connector_choice(
+                entry,
+                secret=secret,
+                gateway_url=gateway,
+                client_id=client_id,
+                client_secret=client_secret,
+            )
+        )
     return tuple(choices)
 
 
@@ -992,7 +1108,7 @@ def collect_wizard_plan(
         from machina.connectors.catalog import connector_catalog
 
         catalog = connector_catalog()
-    connectors = _ask_connectors(catalog)
+    connectors = _ask_connectors(catalog, existing)
     return WizardPlan(
         db_backend=selected_backend,
         database_url=database_url,

@@ -2562,17 +2562,19 @@ const VERCEL_CATALOG = {
  },
 };
 
-test("/mcp groups provider headers and keeps manually added servers in External", async () => {
+test("/mcp keeps configured providers and manual servers separate from the cloud catalog", async () => {
  const host = mcpHost();
  host.responses["mcp.catalog"] = { entries: [COMPOSIO_CATALOG, VERCEL_CATALOG] };
+ host.picks.push("__catalog__");
  await run("/mcp", host);
  const items = host.pickItems[0]!;
- assert.ok(items.some(item => item.value === "__provider__:composio" && item.label === "Composio"), "Composio header is present");
- assert.ok(items.some(item => item.value === "setup:composio"), "unconfigured Composio has setup");
- assert.ok(items.some(item => item.value === "__provider__:vercel" && item.label === "Vercel"), "Vercel header is present");
+ assert.ok(items.some(item => item.value === "__catalog__" && item.label === "Add cloud MCP server"), "catalog action is present");
  assert.ok(items.some(item => item.value === "__section_external__"), "External header is present");
  assert.ok(items.some(item => item.value === "external:docs"), "manual server is External");
  assert.ok(items.some(item => item.value === "__add__"));
+ const catalog = host.pickItems[1]!;
+ assert.ok(catalog.some(item => item.value === "setup:composio" && item.label === "Composio"), "Composio is in the catalog");
+ assert.ok(catalog.some(item => item.value === "setup:vercel" && item.label === "Vercel"), "Vercel is in the catalog");
 });
 
 test("/mcp setup configures a provider without a connect button", async () => {
@@ -2582,7 +2584,7 @@ test("/mcp setup configures a provider without a connect button", async () => {
  host.responses["mcp.configure"] = { server: { id: "firecrawl", display_name: "Firecrawl", enabled: true, transport: "streamable_http", state: "disconnected" } };
  host.responses["mcp.preview"] = { digest: "firecrawl-digest" };
  host.responses["mcp.connect"] = { server: { id: "firecrawl", display_name: "Firecrawl", enabled: true, transport: "streamable_http", state: "connected" } };
- host.picks.push("setup:firecrawl");
+ host.picks.push("__catalog__", "setup:firecrawl");
  await run("/mcp", host);
  assert.deepEqual(host.calls.find(call => call.method === "mcp.configure"), { method: "mcp.configure", params: { config: FIRECRAWL_CATALOG.config } });
  assert.deepEqual(host.calls.find(call => call.method === "mcp.connect"), { method: "mcp.connect", params: { id: "firecrawl", sessionId: SESSION.id, digest: "firecrawl-digest" } });

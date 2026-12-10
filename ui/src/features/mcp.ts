@@ -8,14 +8,7 @@ import { authorizeConnector } from "./mcp-oauth.ts";
 const stateOf = (server: MCPServerView): string => server.enabled ? server.state : "disabled";
 const nameOf = (server: MCPServerView): string => sanitizeDisplay(server.display_name || server.id);
 const MANUAL_ACTION = "__add__";
-const PROVIDER_ORDER = ["composio", "arcade", "github", "firecrawl", "vercel"] as const;
-const PROVIDER_LABELS: Record<string, string> = {
- composio: "Composio",
- arcade: "Arcade",
- github: "GitHub",
- firecrawl: "Firecrawl",
- vercel: "Vercel",
-};
+const CATALOG_ACTION = "__catalog__";
 const isMcpUrl = (value: string): boolean => /^https?:\/\//i.test(value);
 
 /** Centered overlay on the real TUI (same family as /keys); plain hosts fall back. */
@@ -23,11 +16,9 @@ function pickMcp(host: FeatureHost, title: string, items: SelectItem[]): Promise
  return host.pickCentered ? host.pickCentered(title, items, { count: false }) : host.pick(title, items, { count: false });
 }
 
-/** Only the curated provider rows are shown; other configured servers are External. */
+/** Curated provider rows; other configured servers are External. */
 function providerStarters(catalog: MCPCatalogEntry[]): MCPCatalogEntry[] {
- return PROVIDER_ORDER
-  .map(id => catalog.find(entry => entry.id === id && entry.kind === "connector" && entry.config))
-  .filter((entry): entry is MCPCatalogEntry => entry !== undefined);
+ return catalog.filter(entry => entry.kind === "connector" && entry.config);
 }
 
 const errorText = (error: unknown): string => sanitizeDisplay(error instanceof Error ? error.message : String(error));
@@ -108,6 +99,35 @@ async function addStarter(host: FeatureHost, entry: MCPCatalogEntry): Promise<vo
    throw new Error("Use an HTTPS gateway URL without credentials, query parameters or fragments. Open /mcp to try again.");
   }
   config.endpoint = endpoint.toString();
+ }
+ if (entry.setup.type === "oauth_client") {
+  host.print(
+   [`${entry.displayName} setup:`, ...entry.setup.instructions].join("\n"),
+   "plain",
+  );
+  if (!entry.setup.clientSecretKey) {
+   throw new Error("This starter is missing its OAuth client secret reference. Open /mcp to try again.");
+  }
+  const clientId = await host.askText({
+   title: entry.setup.clientIdPrompt ?? "OAuth client ID",
+   description: "Paste the client ID from the provider's OAuth app. It is not a secret.",
+  });
+  if (clientId === undefined || !clientId.trim()) return;
+  const clientSecret = await host.askText({
+   title: entry.setup.clientSecretPrompt ?? "OAuth client secret",
+   description: "The secret is stored in .env, never in the MCP configuration.",
+   secret: true,
+  });
+  if (clientSecret === undefined || !clientSecret.trim()) return;
+  try {
+   await host.request("secrets.set", { key: entry.setup.clientSecretKey, value: clientSecret.trim(), persist: true });
+  } catch {
+   throw new Error("Could not save the OAuth client secret to .env. Check secret storage and try /mcp again.");
+  }
+  const oauth = typeof config.oauth === "object" && config.oauth !== null
+   ? { ...(config.oauth as Record<string, unknown>) }
+   : {};
+  config.oauth = { ...oauth, client_id: clientId.trim() };
  }
  if (entry.setup.type === "secret") {
   host.print(
@@ -463,6 +483,7 @@ export const mcpCommand: Command = {
  ]);
  const catalog = catalogResult.entries;
  const providers = providerStarters(catalog);
+ const configuredProviders = providers.filter(entry => servers.some(server => server.id === entry.id));
  const providerIds = new Set(providers.map(entry => entry.id));
  const external = servers.filter(server => !providerIds.has(server.id));
  // Cached catalogs are read in parallel from the local registry. Opening the
@@ -477,21 +498,23 @@ export const mcpCommand: Command = {
  if (!servers.length) {
   host.print(
    providers.length
-    ? "No MCP servers registered yet. Choose a provider below or add an external server."
+    ? "No MCP servers registered yet. Add a cloud MCP server or add an external server."
     : "No MCP servers registered yet. Add an external server or paste an MCP link.",
    "plain",
   );
  }
  const rows: Array<SelectItem & { section?: true; muted?: boolean }> = [];
- for (const entry of providers) {
-  rows.push({ value: `__provider__:${entry.id}`, label: sanitizeDisplay(PROVIDER_LABELS[entry.id] ?? entry.displayName), section: true });
+ rows.push({
+  value: CATALOG_ACTION,
+  label: "Add cloud MCP server",
+  description: providers.length ? "Google Workspace, Notion, Linear, Atlassian, Supabase, Stripe, and more" : "Browse the built-in catalog",
+ });
+ for (const entry of configuredProviders) {
+  rows.push({ value: `__provider__:${entry.id}`, label: sanitizeDisplay(entry.displayName), section: true });
   const server = servers.find(candidate => candidate.id === entry.id);
-  if (!server) {
-   rows.push({ value: `setup:${entry.id}`, label: "Set up", description: sanitizeDisplay(entry.setup.instructions[0] ?? entry.description) });
-   continue;
-  }
+  if (!server) continue;
   if (server.state !== "connected") {
-   if (entry.setup.type === "oauth" || entry.setup.type === "gateway_url") {
+   if (entry.setup.type === "oauth" || entry.setup.type === "oauth_client" || entry.setup.type === "gateway_url") {
     rows.push({ value: `auth:${entry.id}`, label: "Authorize", description: "Open provider authorization" });
    } else if (entry.setup.type === "secret") {
     rows.push({ value: `token:${entry.id}`, label: "Set access token", description: "Save a masked token for this provider" });
@@ -517,6 +540,42 @@ export const mcpCommand: Command = {
  rows.push({ value: MANUAL_ACTION, label: "Add external server", description: "HTTP endpoint or local command" });
  const selected = await pickMcp(host, "MCP servers", rows);
  if (!selected) return;
+ if (selected.value === CATALOG_ACTION) {
+  const available = providers.filter(entry => !servers.some(server => server.id === entry.id));
+  if (!available.length) {
+   host.print("All curated cloud servers are configured. Use Add external server for another endpoint.", "plain");
+   continue;
+  }
+  const catalogRows: Array<SelectItem & { section?: true }> = [];
+  let category = "";
+  for (const entry of available) {
+   const nextCategory = sanitizeDisplay(entry.category || "Other");
+   if (nextCategory !== category) {
+    category = nextCategory;
+    catalogRows.push({ value: `__category__:${category}`, label: category, section: true });
+   }
+   const need = entry.setup.type === "oauth_client"
+    ? "OAuth client"
+    : entry.setup.type === "secret"
+      ? "API key"
+      : entry.setup.type === "none"
+        ? "No auth"
+        : "Browser sign-in";
+   catalogRows.push({
+    value: `setup:${entry.id}`,
+    label: sanitizeDisplay(entry.displayName),
+    description: `${need} · ${sanitizeDisplay(entry.description)}`,
+   });
+  }
+  catalogRows.push({ value: "__back__", label: "Back", description: "Return to MCP servers" });
+  const chosen = await pickMcp(host, "Add cloud MCP server", catalogRows);
+  if (!chosen || chosen.value === "__back__") continue;
+  if (chosen.value.startsWith("setup:")) {
+   const provider = available.find(entry => `setup:${entry.id}` === chosen.value);
+   if (provider) await addStarter(host, provider);
+  }
+  continue;
+ }
  if (selected.value.startsWith("tool:")) {
   const [, providerId, ...rest] = selected.value.split(":");
   const toolName = rest.join(":");

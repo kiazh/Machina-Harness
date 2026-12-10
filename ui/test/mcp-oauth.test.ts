@@ -206,7 +206,7 @@ test("/mcp Arcade starter explains setup and accepts the user's own gateway URL"
 		},
 		config: { id: "arcade", display_name: "Arcade", transport: "streamable_http", oauth: { client_mode: "auto" } },
 	}] };
-	host.picks.push("setup:arcade");
+	host.picks.push("__catalog__", "setup:arcade");
 	host.textQueue.push("https://api.arcade.dev/mcp/gw_test");
 	host.responses["mcp.configure"] = { server: { ...HTTP_SERVER, id: "arcade", display_name: "Arcade" } };
 	host.responses["mcp.preview"] = { digest: "arcade-digest", proposal: { endpoint: "https://api.arcade.dev/mcp/gw_test" } };
@@ -236,7 +236,7 @@ test("/mcp GitHub starter stores a masked PAT header reference", async () => {
 			endpoint: "https://api.githubcopilot.com/mcp/", header_refs: { Authorization: "GITHUB_MCP_PAT" },
 		},
 	}] };
-	host.picks.push("setup:github");
+	host.picks.push("__catalog__", "setup:github");
 	host.textQueue.push("github_pat_SENTINEL");
 	host.responses["secrets.set"] = (params: Record<string, unknown>) => ({ key: params.key, set: true, persisted: true, envFile: "/tmp/.env" });
 	host.responses["mcp.configure"] = { server: { ...HTTP_SERVER, id: "github", display_name: "GitHub" } };
@@ -251,6 +251,57 @@ test("/mcp GitHub starter stores a masked PAT header reference", async () => {
 	assert.deepEqual(config.header_refs, { Authorization: "GITHUB_MCP_PAT" });
 	assert.ok(host.asked.some((options) => options.secret === true), "PAT uses the masked editor");
 	assert.ok(!host.printed.some((notice) => notice.text.includes("SENTINEL")), "PAT is never echoed");
+});
+
+test("/mcp Google Workspace starter collects and saves a pre-registered OAuth client", async () => {
+	const host = authorizeHost();
+	host.responses["mcp.list"] = { servers: [] };
+	host.responses["mcp.catalog"] = { entries: [{
+		id: "google-gmail", displayName: "Google Gmail", kind: "connector", category: "Productivity",
+		provider: "Google Workspace", description: "Search and read Gmail.",
+		docsUrl: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+		setup: {
+			type: "oauth_client",
+			instructions: ["Create a Google Cloud OAuth client.", "Register http://127.0.0.1:53682/oauth/callback."],
+			clientIdKey: "GOOGLE_WORKSPACE_OAUTH_CLIENT_ID",
+			clientIdPrompt: "Google OAuth client ID",
+			clientSecretKey: "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET",
+			clientSecretPrompt: "Google OAuth client secret",
+		},
+		config: {
+			id: "google-gmail", display_name: "Google Gmail", transport: "streamable_http",
+			endpoint: "https://gmailmcp.googleapis.com/mcp/v1",
+			oauth: {
+				client_mode: "preregistered", client_id: "",
+				client_secret_ref: "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET",
+				token_endpoint_auth_method: "client_secret_basic",
+				callback_port: 53682, callback_path: "/oauth/callback",
+			},
+		},
+	}] };
+	host.picks.push("__catalog__", "setup:google-gmail");
+	host.textQueue.push("client-id.apps.googleusercontent.com", "SENTINEL-google-secret");
+	host.responses["secrets.set"] = (params: Record<string, unknown>) => ({
+		key: params.key, set: true, persisted: true, envFile: "/tmp/.env",
+	});
+	host.responses["mcp.configure"] = { server: { ...HTTP_SERVER, id: "google-gmail", display_name: "Google Gmail" } };
+	host.responses["mcp.preview"] = { digest: "gmail-digest", proposal: { endpoint: "https://gmailmcp.googleapis.com/mcp/v1" } };
+	host.responses["mcp.connect"] = { server: { ...HTTP_SERVER, id: "google-gmail", display_name: "Google Gmail", state: "connected" } };
+	await run("/mcp", host);
+
+	const secretSet = host.calls.find((call) => call.method === "secrets.set");
+	assert.deepEqual(secretSet?.params, {
+		key: "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET", value: "SENTINEL-google-secret", persist: true,
+	});
+	const configure = host.calls.find((call) => call.method === "mcp.configure");
+	const oauth = (configure!.params as { config: { oauth: Record<string, unknown> } }).config.oauth;
+	assert.equal(oauth.client_mode, "preregistered");
+	assert.equal(oauth.client_id, "client-id.apps.googleusercontent.com");
+	assert.equal(oauth.client_secret_ref, "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET");
+	assert.equal(oauth.callback_port, 53682);
+	assert.ok(host.asked.some((options) => options.secret === true), "client secret uses the masked editor");
+	assert.ok(host.printed.some((notice) => notice.text.includes("127.0.0.1:53682")), "redirect URI guidance is shown");
+	assert.ok(!host.printed.some((notice) => notice.text.includes("SENTINEL")), "secret is never echoed");
 });
 
 test("/mcp stdio add shows no OAuth controls", async () => {

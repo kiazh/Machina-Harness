@@ -2,9 +2,11 @@
 
 MCP support is part of the default backend installation. Restart/reinstall after updating so the pinned SDK dependency and new TUI commands are available.
 
-`/mcp` opens the same centered, searchable overlay family as `/keys`; it does not use the bottom input picker. Curated providers (**Composio**, **Arcade**, **Firecrawl**, **GitHub**, **Vercel**) appear as headers with their cached tools underneath, followed by an **External** section for manually added servers. Tool rows use short provider-relative labels (`List projects`, not `vercel__list_projects`) and a simple `ready` / `approval` / `blocked` status. Selecting a tool closes the menu and prefills the composer with an explicit `@provider` request, for example `@vercel List projects: `.
+`/mcp` opens the same centered, searchable overlay family as `/keys`; it does not use the bottom input picker. Configured providers appear as headers with their cached tools underneath, followed by an **External** section for manually added servers. Tool rows use short provider-relative labels (`List projects`, not `vercel__list_projects`) and a simple `ready` / `approval` / `blocked` status. Selecting a tool closes the menu and prefills the composer with an explicit `@provider` request, for example `@vercel List projects: `.
 
-Opening the menu never launches a provider or re-lists its catalog over the network. A local cached catalog is rendered immediately; **Add external server** opens the local stdio or HTTP form.
+**Add cloud MCP server** opens the built-in hosted catalog, grouped by category. It includes official servers from Google Workspace, Notion, Linear, Atlassian, Canva, Figma, Supabase, Neon, Sentry, Cloudflare, Stripe, GitHub, Vercel, Airtable, Firecrawl, Composio, and Arcade, plus Context7 and DeepWiki. Most are OAuth; Context7 uses an API key; DeepWiki needs no credential. Choosing an entry saves its endpoint, starts the provider's own authorization flow, and discovers tools only after that reviewed connection.
+
+Opening the menu never launches a provider or re-lists its catalog over the network. A local cached catalog is rendered immediately; **Add external server** opens the local stdio or HTTP form for any endpoint, including servers from [mcpservers.org](https://mcpservers.org/) or the [GitHub MCP registry](https://github.com/mcp) that are not in the curated list.
 
 1. Open `/mcp`, choose **Add external server**, and select local stdio or HTTP.
 2. Give it a lowercase ID (up to 64 characters), display name and launch fields.
@@ -15,6 +17,39 @@ Opening the menu never launches a provider or re-lists its catalog over the netw
 7. Use **Remove server** to retire the connection and delete its saved configuration. There is no "forget access" / logout action in the menu; removing the server is the complete cleanup.
 
 Provider secrets remain in the existing environment/mounted/Vault/AWS secret boundary. `secret_refs: ["MY_MCP_TOKEN"]` resolves that named secret at launch and passes it to the stdio server. Never put tokens in command arguments, endpoints or configuration JSON. Missing references refuse launch. Errors and server output redact known launch secret values.
+
+## Hosted catalog
+
+All entries are remote Streamable HTTP servers; none installs a package or starts a local process.
+
+| Category | Servers | Authentication |
+| --- | --- | --- |
+| Productivity | Google Workspace (Gmail, Drive, Calendar, Docs, Sheets), Notion, Linear, Atlassian, Airtable | OAuth; Google Workspace needs your own Google Cloud OAuth client |
+| Design | Canva, Figma | OAuth |
+| Development | GitHub, Vercel, Cloudflare, Sentry, Context7, DeepWiki | OAuth, API key (Context7), or none (DeepWiki) |
+| Data & databases | Supabase, Neon | OAuth |
+| Payments | Stripe | OAuth |
+| Managed gateways | Composio, Arcade | OAuth; Arcade asks for your gateway URL |
+| Web research | Firecrawl | OAuth |
+
+The catalog stores endpoints, not credentials. OAuth tokens are encrypted under `~/.machina/oauth/`; API keys go to `.env` through the masked prompt. Removing a provider deletes its configuration, while the separate OAuth store keeps its grant until you use the OAuth forget action.
+
+### Google Workspace
+
+Google's official remote servers are generally available, but Google does not support dynamic client registration. Machina therefore asks for a pre-registered OAuth client:
+
+1. In Google Cloud Console, create an OAuth client for an AI-powered agent and enable **Use this client for an AI-powered agent**.
+2. Add `http://127.0.0.1:53682/oauth/callback` as an authorized redirect URI. Machina uses that fixed loopback port so the redirect matches exactly.
+3. Enable the Workspace API and MCP service for the products you want, then paste the client ID and secret into `/mcp`.
+4. Authorize each Workspace server separately. Google shows the scopes it will grant; `/mcp/v1` also supports Google's form-elicitation approvals for sensitive actions.
+
+The client secret is stored in `.env` as `GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET`; the client ID is non-secret and lives in `~/.machina/mcp.json`. The same client can be reused for Gmail, Drive, Calendar, Docs, and Sheets; setup reuses the saved values when you add the next service.
+
+Google is the provider and receives the data the agent accesses. Start with read-only scopes where possible, keep Machina's per-call approvals on, and review Google's retention and Workspace admin policies before connecting organizational data.
+
+### OAuth client requirements
+
+Most catalog servers support dynamic client registration, so **Authorize** opens the browser with no app setup. Asana, Slack, and some enterprise deployments require a pre-registered client; add those through **Add external server** after creating the provider's OAuth app and registering `http://127.0.0.1:<port>/oauth/callback`. The manual HTTP form exposes client mode, client ID, secret reference, callback port, and scope allowlist.
 
 ## Managed connectors
 

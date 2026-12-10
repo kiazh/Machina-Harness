@@ -759,6 +759,12 @@ export interface MCPCatalogEntry {
 		example?: string;
 		/** Secret key to write before configuring a secret-backed starter. */
 		secretKey?: string;
+		/** Env key for a pre-registered OAuth client ID (non-secret). */
+		clientIdKey?: string;
+		clientIdPrompt?: string;
+		/** Env key and prompt for a pre-registered OAuth client secret. */
+		clientSecretKey?: string;
+		clientSecretPrompt?: string;
 	};
 	/** Editable starter fields; not persisted until `mcp.configure` is called. */
 	config?: Record<string, unknown> | null;

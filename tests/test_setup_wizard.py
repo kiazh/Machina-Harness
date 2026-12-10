@@ -175,6 +175,94 @@ def test_oauth_starter_is_saved_and_reports_authorize_later(tmp_path) -> None:
     assert not (tmp_path / ".env").exists()
 
 
+def test_oauth_client_choice_stores_client_id_and_secret_without_echoing_the_secret(
+    tmp_path,
+) -> None:
+    store = ConnectorStore(tmp_path / "mcp.json")
+    entry = _catalog_entry("google-gmail")
+    choice = connector_choice(
+        entry,
+        client_id="example-client-id.apps.googleusercontent.com",
+        client_secret="google-example-secret",
+    )
+
+    messages = persist_connector_choices([choice], env_target=tmp_path / ".env", store=store)
+
+    stored = read_env_values(tmp_path / ".env")
+    assert stored["GOOGLE_WORKSPACE_OAUTH_CLIENT_ID"] == (
+        "example-client-id.apps.googleusercontent.com"
+    )
+    assert stored["GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"] == "google-example-secret"
+    _generation, configs = store.load()
+    gmail = next(config for config in configs if config.id == "google-gmail")
+    assert gmail.oauth["client_mode"] == "preregistered"
+    assert gmail.oauth["client_id"] == "example-client-id.apps.googleusercontent.com"
+    assert gmail.oauth["callback_port"] == 53682
+    assert "authorization is pending" in messages[0]
+    assert "google-example-secret" not in repr(choice)
+    assert "google-example-secret" not in " ".join(messages)
+
+
+def test_oauth_client_choice_reuses_an_existing_secret_but_requires_a_client_id(
+    tmp_path,
+) -> None:
+    env_file = tmp_path / ".env"
+    store = ConnectorStore(tmp_path / "mcp.json")
+    entry = _catalog_entry("google-drive")
+    connector_choice(entry, client_secret="saved-secret")
+    set_env_values({"GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET": "saved-secret"}, env_file)
+
+    choice = connector_choice(entry, client_id="example-client-id")
+    messages = persist_connector_choices([choice], env_target=env_file, store=store)
+
+    assert "saved" in messages[0]
+    assert read_env_values(env_file)["GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"] == ("saved-secret")
+
+    missing = connector_choice(entry)
+    message = persist_connector_choices([missing], env_target=tmp_path / "second.env", store=store)[
+        0
+    ]
+    assert "client ID" in message
+    assert store.load()[1][0].id == "google-drive"
+
+
+def test_google_workspace_batch_reuses_one_oauth_client(monkeypatch) -> None:
+    entries = [
+        entry for entry in connector_catalog() if entry["id"] in ("google-gmail", "google-drive")
+    ]
+    answers = iter(
+        [
+            "google-gmail,google-drive",
+            "client-id.apps.googleusercontent.com",
+            "shared-google-secret",
+        ]
+    )
+    seen_labels: list[str] = []
+
+    def answer_prompt(label, **kwargs):
+        seen_labels.append(label)
+        value = next(answers)
+        if kwargs.get("hide_input"):
+            assert "shared-google-secret" not in label
+        return value
+
+    monkeypatch.setattr(setup_wizard.typer, "prompt", answer_prompt)
+    choices = setup_wizard._ask_connectors(entries)
+
+    assert [choice.id for choice in choices] == ["google-gmail", "google-drive"]
+    for choice in choices:
+        assert choice.config["oauth"]["client_id"] == ("client-id.apps.googleusercontent.com")
+        assert choice.config["oauth"]["client_secret_ref"] == (
+            "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"
+        )
+        assert choice.env_updates["GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"] == (
+            "shared-google-secret"
+        )
+    assert sum("Google OAuth client ID" in label for label in seen_labels) == 1
+    assert sum("Google OAuth client secret" in label for label in seen_labels) == 1
+    assert "shared-google-secret" not in repr(choices)
+
+
 def test_blank_secret_does_not_persist_a_fake_connection(tmp_path) -> None:
     store = ConnectorStore(tmp_path / "mcp.json")
     choice = connector_choice(_catalog_entry("github"), secret="")

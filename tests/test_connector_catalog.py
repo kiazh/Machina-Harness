@@ -43,6 +43,23 @@ async def test_catalog_is_available_without_initializing_a_runtime_or_session():
         "github",
         "firecrawl",
         "vercel",
+        "google-gmail",
+        "google-drive",
+        "google-calendar",
+        "google-docs",
+        "google-sheets",
+        "notion",
+        "linear",
+        "atlassian",
+        "canva",
+        "figma",
+        "supabase",
+        "neon",
+        "sentry",
+        "cloudflare",
+        "stripe",
+        "context7",
+        "deepwiki",
     }
     assert len({entry["id"] for entry in entries}) == len(entries)
     for entry in entries:
@@ -67,6 +84,13 @@ async def test_connector_starters_validate_without_tokens_or_installation_author
             assert fields["id"] == entry["id"]
             assert "endpoint" not in fields
             continue
+        if entry["setup"]["type"] == "oauth_client":
+            # The client ID is collected by setup; validate the rest with a
+            # placeholder so the starter cannot carry secret material.
+            fields = {
+                **fields,
+                "oauth": {**fields["oauth"], "client_id": "example-client-id"},
+            }
         config = ConnectorStore.validate_input(fields)
         assert config.id == entry["id"]
         assert config.trust == "untrusted"
@@ -142,6 +166,81 @@ async def test_vercel_starter_uses_the_official_oauth_endpoint():
     assert config.endpoint == "https://mcp.vercel.com"
     assert config.oauth["client_mode"] == "auto"
     assert entry["setup"]["type"] == "oauth"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("connector_id", "endpoint"),
+    [
+        ("notion", "https://mcp.notion.com/mcp"),
+        ("linear", "https://mcp.linear.app/mcp"),
+        ("atlassian", "https://mcp.atlassian.com/v2/mcp"),
+        ("canva", "https://mcp.canva.com/mcp"),
+        ("figma", "https://mcp.figma.com/mcp"),
+        ("supabase", "https://mcp.supabase.com/mcp"),
+        ("neon", "https://mcp.neon.tech/mcp"),
+        ("sentry", "https://mcp.sentry.dev/mcp"),
+        ("cloudflare", "https://mcp.cloudflare.com/mcp"),
+        ("stripe", "https://mcp.stripe.com"),
+    ],
+)
+async def test_hosted_oauth_starters_use_the_official_endpoint(connector_id, endpoint):
+    result = await METHODS["mcp.catalog"](object(), {})
+    entry = next(item for item in result["entries"] if item["id"] == connector_id)
+    config = ConnectorStore.validate_input(entry["config"])
+    assert config.transport == "streamable_http"
+    assert config.endpoint == endpoint
+    assert config.oauth["client_mode"] == "auto"
+    assert entry["setup"]["type"] == "oauth"
+    assert entry["docsUrl"].startswith("https://")
+
+
+@pytest.mark.asyncio
+async def test_google_workspace_starters_use_preregistered_oauth_and_a_fixed_callback():
+    result = await METHODS["mcp.catalog"](object(), {})
+    entries = [entry for entry in result["entries"] if entry["id"].startswith("google-")]
+    assert {entry["id"] for entry in entries} == {
+        "google-gmail",
+        "google-drive",
+        "google-calendar",
+        "google-docs",
+        "google-sheets",
+    }
+    for entry in entries:
+        assert entry["setup"]["type"] == "oauth_client"
+        assert entry["setup"]["clientSecretKey"] == "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"
+        assert entry["setup"]["clientIdKey"] == "GOOGLE_WORKSPACE_OAUTH_CLIENT_ID"
+        oauth = entry["config"]["oauth"]
+        assert oauth["client_mode"] == "preregistered"
+        assert oauth["client_id"] == ""
+        assert oauth["client_secret_ref"] == "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"
+        assert oauth["callback_port"] == 53682
+        assert oauth["callback_path"] == "/oauth/callback"
+        assert "53682" in " ".join(entry["setup"]["instructions"])
+        probe = {
+            **entry["config"],
+            "oauth": {**oauth, "client_id": "example-client-id"},
+        }
+        ConnectorStore.validate_input(probe)
+
+
+@pytest.mark.asyncio
+async def test_context7_uses_a_secret_reference_and_deepwiki_needs_no_auth():
+    result = await METHODS["mcp.catalog"](object(), {})
+    context7 = next(entry for entry in result["entries"] if entry["id"] == "context7")
+    config = ConnectorStore.validate_input(context7["config"])
+    assert config.endpoint == "https://mcp.context7.com/mcp"
+    assert config.oauth is None
+    assert config.header_refs == {"Authorization": "CONTEXT7_API_KEY"}
+    assert context7["setup"]["type"] == "secret"
+    assert context7["setup"]["secretKey"] == "CONTEXT7_API_KEY"
+
+    deepwiki = next(entry for entry in result["entries"] if entry["id"] == "deepwiki")
+    config = ConnectorStore.validate_input(deepwiki["config"])
+    assert config.endpoint == "https://mcp.deepwiki.com/mcp"
+    assert config.oauth is None
+    assert config.header_refs == {}
+    assert deepwiki["setup"]["type"] == "none"
 
 
 @pytest.mark.asyncio

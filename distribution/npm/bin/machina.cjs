@@ -43,6 +43,45 @@ async function unpackRelease(parent, checkout) {
   }
 }
 
+async function acquireSetupLock(lock) {
+  const take = async () => {
+    await fs.mkdir(lock);
+    await fs.writeFile(join(lock, "pid"), String(process.pid), { mode: 0o600 });
+  };
+  try {
+    await take();
+    return;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  let stale = false;
+  try {
+    const pid = Number((await fs.readFile(join(lock, "pid"), "utf8")).trim());
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        stale = error.code === "ESRCH";
+      }
+    }
+  } catch {
+    // Older launchers wrote an empty lock directory with no pid file.
+    try {
+      const age = Date.now() - (await fs.stat(lock)).mtimeMs;
+      stale = age > 30 * 60 * 1000;
+    } catch {
+      stale = true;
+    }
+  }
+  if (!stale) {
+    throw new Error(
+      `Setup is already running and holds ${lock}. Wait for it to finish, or remove that directory if this process is gone.`,
+    );
+  }
+  await fs.rm(lock, { recursive: true, force: true });
+  await take();
+}
+
 async function main(args) {
   if (args[0] === "--version" || args[0] === "-V") {
     console.log(`Machina ${version}`);
@@ -52,6 +91,7 @@ async function main(args) {
   const root = resolve(process.env.MACHINA_HOME || join(homedir(), ".machina"));
   const runtime = join(root, "package-install");
   const checkout = join(runtime, version);
+  const hadConfig = existsSync(join(root, ".env"));
   const executable = windows
     ? join(checkout, ".venv", "Scripts", "machina.exe")
     : join(checkout, ".venv", "bin", "machina");
@@ -83,32 +123,47 @@ async function main(args) {
     }
     await fs.mkdir(runtime, { recursive: true, mode: 0o700 });
     const lock = join(runtime, `.${version}.setup`);
-    try {
-      await fs.mkdir(lock);
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      throw new Error(`Setup already holds ${lock}. If a previous Setup was killed, remove that empty lock directory and retry.`);
-    }
+    await acquireSetupLock(lock);
     try {
       if (!existsSync(checkout)) await unpackRelease(runtime, checkout);
+      const skipProvisionedInit = !hadConfig && args[0] !== "doctor";
       const provisionEnv = {
         ...env,
         GIT_CEILING_DIRECTORIES: runtime,
         MACHINA_INTEROP: "none",
+        ...(skipProvisionedInit ? { MACHINA_SKIP_INIT: "1" } : {}),
       };
       delete provisionEnv.GIT_DIR;
       delete provisionEnv.GIT_WORK_TREE;
       const options = { cwd: checkout, env: provisionEnv };
+      const installArgs = ["install.sh", "--yes", "--no-shell-rc", "--interop", "none"];
+      // On a true first run the guided wizard chooses the database and then
+      // provisions its schema. Do not let install.sh silently create a
+      // Docker database before the user has made that choice.
+      if (skipProvisionedInit) installArgs.push("--skip-init");
       const provisioned = windows
         ? await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "install.ps1"], options)
-        : await run("bash", ["install.sh", "--yes", "--no-shell-rc", "--interop", "none"], options);
+        : await run("bash", installArgs, options);
       if (provisioned !== 0) return provisioned;
-      const setup = await run(executable, explicitSetup ? args : ["setup"], { env });
-      if (setup !== 0) return setup;
+      // First launch opens the guided wizard. An upgrade reuses the existing
+      // .env and schema, so it must not interrupt the user with setup prompts.
+      let setupArgs = null;
+      if (explicitSetup) {
+        setupArgs = [...args];
+      } else if (!hadConfig && args[0] !== "doctor") {
+        setupArgs = ["setup"];
+      }
+      if (setupArgs && process.stdin.isTTY && !setupArgs.includes("--non-interactive") && !setupArgs.includes("--wizard")) {
+        setupArgs.push("--wizard");
+      }
+      if (setupArgs) {
+        const setup = await run(executable, setupArgs, { env });
+        if (setup !== 0) return setup;
+      }
       if (!args.includes("--skip-init")) await fs.writeFile(ready, "");
       if (explicitSetup) return 0;
     } finally {
-      await fs.rmdir(lock);
+      await fs.rm(lock, { recursive: true, force: true });
     }
   }
 

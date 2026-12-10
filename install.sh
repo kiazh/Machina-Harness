@@ -795,8 +795,12 @@ else
   SETUP_STATE="failed"
 fi
 
-log "Checking setup (machina doctor; DB/key warnings are OK, see hints above)"
-"$MACHINA_BIN" doctor || true
+if [ "$SKIP_INIT" = "1" ]; then
+  log "Skipping doctor until guided Setup provisions the database"
+else
+  log "Checking setup (machina doctor; DB/key warnings are OK, see hints above)"
+  "$MACHINA_BIN" doctor || true
+fi
 
 # The install is not complete until the database schema exists and setup has
 # finished. A reported success must have passed both health checks.

@@ -27,6 +27,26 @@ def _run_helper_snippet(tmp_path, body: str, extra_env=None):
     )
 
 
+def test_npm_launcher_defers_first_run_to_the_guided_wizard() -> None:
+    script = (ROOT / "distribution/npm/bin/machina.cjs").read_text(encoding="utf-8")
+
+    assert 'const hadConfig = existsSync(join(root, ".env"));' in script
+    assert "await acquireSetupLock(lock);" in script
+    assert 'setupArgs.push("--wizard")' in script
+    assert 'if (!hadConfig && args[0] !== "doctor")' in script
+    assert 'installArgs.push("--skip-init")' in script
+    assert "MACHINA_SKIP_INIT" in script
+    assert "if (explicitSetup) return 0;" in script
+
+
+def test_installer_skip_init_does_not_run_a_misleading_doctor() -> None:
+    script = (ROOT / "install.sh").read_text(encoding="utf-8")
+
+    marker = 'if [ "$SKIP_INIT" = "1" ]; then\n  log "Skipping doctor until guided Setup'
+    assert marker in script
+    assert '"$MACHINA_BIN" doctor || true' in script
+
+
 def test_installer_fails_when_schema_is_not_ready() -> None:
     script = (ROOT / "install.sh").read_text(encoding="utf-8")
 
@@ -70,7 +90,8 @@ def test_docker_password_alignment_uses_stdin_not_psql_variables() -> None:
     [
         ("--no-docker-db", ["init:0", "setup:0", "doctor:0"]),
         ("--no-auto-db", ["init:0", "setup:0", "doctor:0"]),
-        ("--skip-init", ["doctor:0"]),
+        # --skip-init defers doctor until guided Setup owns the database.
+        ("--skip-init", []),
     ],
 )
 def test_installer_passes_database_opt_out_to_cli(tmp_path, option, calls) -> None:
@@ -124,7 +145,8 @@ def test_installer_passes_database_opt_out_to_cli(tmp_path, option, calls) -> No
     )
 
     assert result.returncode == 0, result.stderr
-    assert call_log.read_text().splitlines() == calls
+    actual = call_log.read_text().splitlines() if call_log.exists() else []
+    assert actual == calls
 
 
 def test_noninteractive_setup_preserves_existing_values(tmp_path, monkeypatch) -> None:
