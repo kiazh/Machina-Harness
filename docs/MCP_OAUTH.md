@@ -10,6 +10,9 @@ of the default backend installation (`mcp==2.3.0`, `cryptography`, `keyring`).
    OAuth** on an existing HTTP server). Settings are non-secret: client mode
    (`auto` / `preregistered` / `metadata_document`), client ID, metadata
    document URL, secret *reference*, issuer, scope allowlist, callback port.
+   Pre-registered confidential clients support `client_secret_basic` and
+   `client_secret_post`; Google Workspace uses post, so the secret travels in
+   the token request body and never in browser metadata.
 2. Choose **Authorize**: review the issuer, scopes, endpoints and loopback
    callback, then confirm. Registration (dynamic, when advertised) happens
    only after this review.
