@@ -2,15 +2,17 @@
 
 Machina is a self-hosted terminal workbench and agent runtime.
 
-Install from the release tarball until the registry package is available:
-
 ```sh
 npm install -g machina-harness
 machina
 ```
 
-The registry package will be `machina-harness` (the name `machina` is taken). to open Setup and start the workbench. It verifies the pinned source archive, installs into a versioned directory under `MACHINA_HOME`, and delegates configuration and database checks to Machina Setup. Provider authorization happens during Setup.
+Run `machina` after installing. On first launch it verifies the pinned source
+archive, installs into a versioned directory under `MACHINA_HOME`, and starts
+Machina Setup. Provider authorization happens during Setup.
 
-The launcher requires Node.js 22.19 or newer. Bun can install the same package. Package upgrades select a new runtime version and reuse the existing Machina state directory.
+The launcher requires Node.js 22.19 or newer. Bun can install the same package.
+Package upgrades select a new runtime version and reuse the existing Machina
+state directory.
 
 [Source and installation options](https://github.com/kiazh/Machina-Harness)

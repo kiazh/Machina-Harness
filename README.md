@@ -232,6 +232,10 @@ Then run:
 machina
 ```
 
+`npm` and Homebrew install the launcher; **run `machina` once** to finish
+Setup. The npm package intentionally has no lifecycle script, so npm 11 never
+blocks or warns about it.
+
 Guided setup asks for:
 
 - **Database:** native PostgreSQL, a Machina Docker container, or an existing URL
