@@ -69,7 +69,7 @@ def _google_workspace_entry(
                 "client_mode": "preregistered",
                 "client_id": "",
                 "client_secret_ref": "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET",
-                "token_endpoint_auth_method": "client_secret_basic",
+                "token_endpoint_auth_method": "client_secret_post",
                 "callback_port": 53682,
                 "callback_path": "/oauth/callback",
             },

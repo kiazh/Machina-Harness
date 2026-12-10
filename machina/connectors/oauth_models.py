@@ -39,7 +39,7 @@ OAUTH_TERMINAL_RETENTION_SECONDS = 60.0
 OAUTH_REFRESH_SKEW_SECONDS = 60.0
 
 _CLIENT_MODES = ("auto", "preregistered", "metadata_document")
-_AUTH_METHODS = ("none", "client_secret_basic")
+_AUTH_METHODS = ("none", "client_secret_basic", "client_secret_post")
 _SCOPE_RE = re.compile(r"[!-~]+")
 _ENV_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
 _SECRET_KEYS = frozenset(
@@ -115,7 +115,9 @@ class OAuthSettings:
         if mode not in _CLIENT_MODES:
             raise OAuthConfigError("client_mode must be auto|preregistered|metadata_document")
         if auth_method not in _AUTH_METHODS:
-            raise OAuthConfigError("token_endpoint_auth_method must be none|client_secret_basic")
+            raise OAuthConfigError(
+                "token_endpoint_auth_method must be none|client_secret_basic|client_secret_post"
+            )
         client_id = fields.get("client_id", "")
         metadata_url = fields.get("client_metadata_url", "")
         secret_ref = fields.get("client_secret_ref", "")
@@ -136,8 +138,10 @@ class OAuthSettings:
             raise OAuthConfigError("preregistered mode requires client_id")
         if mode != "preregistered" and secret_ref:
             raise OAuthConfigError("client_secret_ref requires preregistered client mode")
-        if auth_method == "client_secret_basic" and (mode != "preregistered" or not secret_ref):
-            raise OAuthConfigError("client_secret_basic requires preregistered + secret ref")
+        if auth_method in ("client_secret_basic", "client_secret_post") and (
+            mode != "preregistered" or not secret_ref
+        ):
+            raise OAuthConfigError(f"{auth_method} requires preregistered + secret ref")
         if secret_ref and not _ENV_NAME_RE.fullmatch(secret_ref):
             raise OAuthConfigError(f"invalid secret name: {secret_ref!r}")
         if mode == "metadata_document":

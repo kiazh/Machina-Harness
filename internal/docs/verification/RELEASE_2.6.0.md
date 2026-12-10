@@ -45,9 +45,9 @@ category. It adds 17 hosted servers alongside the existing six:
 
 Most use browser OAuth with dynamic client registration. Context7 stores a
 masked API key in `.env`; DeepWiki needs no credential. Google Workspace uses
-a pre-registered Google Cloud OAuth client with a fixed
-`http://127.0.0.1:53682/oauth/callback` redirect, and the setup wizard reuses
-one client across multiple Google services.
+a pre-registered Google Cloud OAuth client with form-post client
+authentication and a fixed `http://127.0.0.1:53682/oauth/callback` redirect,
+and the setup wizard reuses one client across multiple Google services.
 
 The catalog stores endpoints and non-secret client IDs only. OAuth tokens stay
 in the encrypted OAuth store; API keys stay in `.env`. Every connection still

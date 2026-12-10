@@ -920,24 +920,27 @@ class OAuthNetworkClient:
         }
         auth = None
         extra_secret = ""
-        # snapshot may carry token_endpoint_auth_method + secret ref via caller record;
-        # Basic is resolved only here.
+        # The caller supplies the reviewed client authentication method. The
+        # secret itself is resolved only here, never stored in the snapshot.
         method = getattr(client, "token_endpoint_auth_method", "none")
         secret_ref = getattr(
             client,
             "client_secret_ref",
             "",
         )
-        if method == "client_secret_basic":
+        if method in ("client_secret_basic", "client_secret_post"):
             if not secret_ref:
                 raise OAuthNetworkError(
-                    "basic auth requires a secret reference",
+                    "confidential auth requires a secret reference",
                     reason="oauth_client_configuration_required",
                 )
             extra_secret = await asyncio.to_thread(_get_secret, secret_ref) or ""
             if not extra_secret:
                 raise OAuthNetworkError("client secret unavailable", reason="oauth_exchange_failed")
-            auth = (client.client_id, extra_secret)
+            if method == "client_secret_basic":
+                auth = (client.client_id, extra_secret)
+            else:
+                data["client_secret"] = extra_secret
         payload = await self._post_form(
             snapshot.token_endpoint,
             data,
@@ -963,13 +966,16 @@ class OAuthNetworkClient:
             "resource": record.resource,
         }
         auth = None
-        if record.token_endpoint_auth_method == "client_secret_basic":
+        if record.token_endpoint_auth_method in ("client_secret_basic", "client_secret_post"):
             from machina.security.secrets import get_secret as _get_secret
 
             secret = await asyncio.to_thread(_get_secret, record.client_secret_ref) or ""
             if not secret:
                 raise OAuthNetworkError("client secret unavailable", reason="oauth_refresh_failed")
-            auth = (record.client_id, secret)
+            if record.token_endpoint_auth_method == "client_secret_basic":
+                auth = (record.client_id, secret)
+            else:
+                data["client_secret"] = secret
         try:
             payload = await self._post_form(
                 record.token_endpoint,
@@ -1006,11 +1012,14 @@ class OAuthNetworkClient:
             return "not_requested"
         data = {"token": token}
         auth = None
-        if record.token_endpoint_auth_method == "client_secret_basic":
+        if record.token_endpoint_auth_method in ("client_secret_basic", "client_secret_post"):
             from machina.security.secrets import get_secret as _get_secret
 
             secret = await asyncio.to_thread(_get_secret, record.client_secret_ref) or ""
-            auth = (record.client_id, secret) if secret else None
+            if record.token_endpoint_auth_method == "client_secret_basic":
+                auth = (record.client_id, secret) if secret else None
+            elif secret:
+                data["client_secret"] = secret
         try:
             await self._post_form(
                 record.revocation_endpoint,

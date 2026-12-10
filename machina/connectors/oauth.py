@@ -567,9 +567,9 @@ class OAuthCoordinator:
                 # Single bounded exchange.
                 exchange_client = client
                 if client_secret_ref:
-                    exchange_client = _BasicClient(
+                    exchange_client = _ConfidentialClient(
                         client_id=client.client_id,
-                        token_endpoint_auth_method="client_secret_basic",
+                        token_endpoint_auth_method=settings.token_endpoint_auth_method,
                         redirect_uri=client.redirect_uri,
                         client_secret_ref=client_secret_ref,
                     )
@@ -1605,7 +1605,7 @@ class OAuthCoordinator:
                     task.exception()
 
 
-class _BasicClient:
+class _ConfidentialClient:
     def __init__(
         self,
         *,

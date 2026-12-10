@@ -401,10 +401,10 @@ async function askOAuthSettings(host: FeatureHost, existing?: MCPOAuthSettings):
     throw new Error("Could not save the OAuth client secret to .env. Check secret storage and try /mcp again.");
    }
    settings.client_secret_ref = "MCP_OAUTH_CLIENT_SECRET";
-   settings.token_endpoint_auth_method = "client_secret_basic";
+   settings.token_endpoint_auth_method = "client_secret_post";
   } else if (existing?.client_secret_ref) {
    settings.client_secret_ref = existing.client_secret_ref;
-   settings.token_endpoint_auth_method = "client_secret_basic";
+   settings.token_endpoint_auth_method = "client_secret_post";
   } else {
    settings.client_secret_ref = "";
    settings.token_endpoint_auth_method = "none";

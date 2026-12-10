@@ -214,6 +214,7 @@ async def test_google_workspace_starters_use_preregistered_oauth_and_a_fixed_cal
         assert oauth["client_mode"] == "preregistered"
         assert oauth["client_id"] == ""
         assert oauth["client_secret_ref"] == "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET"
+        assert oauth["token_endpoint_auth_method"] == "client_secret_post"
         assert oauth["callback_port"] == 53682
         assert oauth["callback_path"] == "/oauth/callback"
         assert "53682" in " ".join(entry["setup"]["instructions"])

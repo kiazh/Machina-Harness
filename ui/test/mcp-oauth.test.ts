@@ -185,7 +185,7 @@ test("/mcp pre-registered OAuth stores a masked secret and fixed callback port",
 	assert.equal(oauth.client_mode, "preregistered");
 	assert.equal(oauth.client_id, "client-id.apps.googleusercontent.com");
 	assert.equal(oauth.client_secret_ref, "MCP_OAUTH_CLIENT_SECRET");
-	assert.equal(oauth.token_endpoint_auth_method, "client_secret_basic");
+	assert.equal(oauth.token_endpoint_auth_method, "client_secret_post");
 	assert.equal(oauth.callback_port, 8765);
 	assert.ok(host.asked.some((options) => options.secret === true), "secret uses the masked editor");
 	assert.ok(!host.printed.some((notice) => notice.text.includes("SENTINEL")), "secret is never echoed");
@@ -274,7 +274,7 @@ test("/mcp Google Workspace starter collects and saves a pre-registered OAuth cl
 			oauth: {
 				client_mode: "preregistered", client_id: "",
 				client_secret_ref: "GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET",
-				token_endpoint_auth_method: "client_secret_basic",
+				token_endpoint_auth_method: "client_secret_post",
 				callback_port: 53682, callback_path: "/oauth/callback",
 			},
 		},
