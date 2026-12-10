@@ -82,7 +82,7 @@ class FileLoader:
     """Load files for RAG ingestion.
 
     Supports: .txt, .md, .py, .js, .ts, .json, .yaml, .yml, .csv, .html, .xml
-    PDF support requires PyPDF2 (optional dependency).
+    PDF support requires pypdf (a core dependency).
 
     Containment is descriptor-anchored on platforms with ``dir_fd`` support
     (macOS/Linux): the workspace root is opened once, every ancestor is
@@ -260,9 +260,12 @@ class FileLoader:
         try:
             import PyPDF2
         except ImportError:
-            raise _validation_error(
-                "PDF support requires PyPDF2. Install with: pip install PyPDF2"
-            ) from None
+            try:
+                import pypdf as PyPDF2
+            except ImportError:
+                raise _validation_error(
+                    "PDF support requires pypdf. Install with: pip install pypdf"
+                ) from None
 
         try:
             reader = PyPDF2.PdfReader(io.BytesIO(data))

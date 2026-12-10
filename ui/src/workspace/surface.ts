@@ -3,11 +3,15 @@
 // geometry sync. App remains the composition root and supplies the UI seams
 // (focus router, completion, document commands, notices) through this host.
 
+import { isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { WorkspaceAttachmentHost } from "../features/workspace.ts";
 import type { NoticeKind, WorkspaceHost } from "../features/types.ts";
 import { copyText as copyClipboardText } from "../clipboard.ts";
 import { clipboardText } from "../images.ts";
+import { openExternalPath } from "../open.ts";
 import { EditorPane, uriDisplayPath } from "../components/EditorPane.ts";
+import { FilePreviewPane } from "../components/FilePreviewPane.ts";
 import { ProblemsPane } from "../components/ProblemsPane.ts";
 import { ExplorerModel, ExplorerPane } from "../editor/explorer.ts";
 import { ProblemsModel, type IntelligenceRequest, type ProblemRow } from "../editor/intelligence.ts";
@@ -21,7 +25,7 @@ import { WorkspaceGatewayAdapter, type WorkspaceRequestFn } from "./gateway.ts";
 import { WorkspacePersistence } from "./persistence.ts";
 import { computeLayout, explorerTreeRowBudget } from "./layout.ts";
 import type { FocusRegion, LayoutInput, LayoutResult, WorkspacePersistedState } from "./state.ts";
-import type { WorkspaceEvent } from "./protocol.ts";
+import type { WorkspaceEvent, WorkspacePreviewResult } from "./protocol.ts";
 
 /** Integrated workspace wiring: the controller plus the retained views it drives. */
 export interface WorkspaceIntegration {
@@ -116,6 +120,16 @@ function isWorkspaceIdentity(value: unknown): boolean {
 		Number.isFinite(identity.epoch) &&
 		typeof identity.resolvedRoot === "string" &&
 		identity.resolvedRoot.length > 0
+	);
+}
+
+function isPreviewResult(value: unknown): value is WorkspacePreviewResult {
+	if (typeof value !== "object" || value === null) return false;
+	const preview = value as { kind?: unknown; uri?: unknown; name?: unknown };
+	return (
+		typeof preview.kind === "string" &&
+		typeof preview.uri === "string" &&
+		typeof preview.name === "string"
 	);
 }
 
@@ -466,6 +480,59 @@ export class WorkspaceSurface {
 		this.syncShell();
 	}
 
+	/** Open a Markdown/LaTeX/image/PDF preview in the right-side editor pane. */
+	async previewPath(path: string): Promise<{ ok: boolean; message: string }> {
+		const integration = this.integration;
+		const identity = integration?.controller.identity;
+		if (!integration || !identity) return { ok: false, message: "Open a workspace first." };
+		const absolute = isAbsolute(path) ? path : join(identity.resolvedRoot, path);
+		const rel = relative(identity.resolvedRoot, absolute);
+		if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+			return { ok: false, message: "That file is outside the open workspace." };
+		}
+		let result: unknown;
+		try {
+			result = await this.host.request("workspace.preview", {
+				workspaceId: identity.workspaceId,
+				epoch: identity.epoch,
+				clientId: identity.clientId,
+				uri: pathToFileURL(absolute).href,
+			}, 30_000);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			return { ok: false, message: `Could not read that file: ${detail}` };
+		}
+		if (typeof result === "object" && result !== null && "refused" in result) {
+			const refused = (result as { refused?: { message?: unknown } }).refused;
+			const message = typeof refused?.message === "string" ? refused.message : "preview refused";
+			this.host.notify("warning", message);
+			return { ok: false, message };
+		}
+		if (!isPreviewResult(result)) return { ok: false, message: "The preview response was invalid." };
+		const close = () => {
+			integration.pane.setPreview(undefined);
+			this.host.requestRender();
+		};
+		const preview = new FilePreviewPane({
+			data: result,
+			onClose: close,
+			onOpenExternal: () => { void openExternalPath(absolute); },
+		});
+		integration.pane.setPreview(preview, close);
+		if (integration.controller.getLayoutInput().requestedMode === "chat") {
+			integration.controller.setMode("split");
+		}
+		this.syncShell();
+		this.host.setFocusForRegion("editor");
+		this.host.requestRender();
+		return { ok: true, message: "" };
+	}
+
+	clearPreview(): void {
+		this.integration?.pane.setPreview(undefined);
+		this.host.requestRender();
+	}
+
 	/**
 	 * Explicit user command to reopen the workspace at another folder
 	 * (`/workspace open <path>`). Clean documents from the previous root close
@@ -476,6 +543,7 @@ export class WorkspaceSurface {
 	async switchRoot(path: string): Promise<{ ok: boolean; message: string }> {
 		const integration = this.integration;
 		if (!integration) return { ok: false, message: "Workspace is not available." };
+		integration.pane.setPreview(undefined);
 		const trimmed = path.trim();
 		if (!trimmed) return { ok: false, message: "Usage: /workspace open <path>" };
 		// MCH-012: this switch is now the live lifecycle entry — bump BEFORE the

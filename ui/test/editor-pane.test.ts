@@ -492,3 +492,21 @@ test("pane boots as a real alt-screen root: focus, mouse dispatch and capture en
 		tui.stop();
 	}
 });
+
+test("a preview replaces the editor and Esc closes it", () => {
+	const harness = setup("plain text");
+	harness.pane.layout(10);
+	let closed = 0;
+	const preview = {
+		render: () => ["Preview line"],
+		setRows: () => {},
+		handleInput: () => false,
+		handleMouse: () => undefined,
+		invalidate: () => {},
+	};
+	harness.pane.setPreview(preview, () => { closed += 1; });
+	assert.equal(harness.pane.previewActive, true);
+	assert.match(plain(harness.pane.render(40)).join("\n"), /Preview line/);
+	assert.equal(harness.pane.handleInput("\x1b"), true);
+	assert.equal(closed, 1);
+});

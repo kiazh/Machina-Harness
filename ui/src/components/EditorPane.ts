@@ -247,6 +247,9 @@ export class EditorPane implements Component, Focusable {
 	private intelligenceHooks: IntelligenceHooks | undefined;
 	private problemsComponent: Component | undefined;
 	private problemsRowBudget = EDITOR_PANE_PROBLEMS_DEFAULT_ROWS;
+	/** A file preview temporarily replaces the tab strip/viewport chrome. */
+	private preview: (Component & { setRows?: (rows: number) => void }) | undefined;
+	private previewClose: (() => void) | undefined;
 	/** Popup/problems rows measured during the last render. */
 	private lastIntelligenceRows = 0;
 	private lastProblemsRows = 0;
@@ -280,7 +283,20 @@ export class EditorPane implements Component, Focusable {
 	layout(rows: number): void {
 		this.allocatedRows = clampRows(rows);
 		this.applyViewportAllocation();
+		this.preview?.setRows?.(this.allocatedRows);
 		this.requestRenderCallback();
+	}
+
+	/** Mount a file preview over the editor; Esc (or the preview's close) unmounts it. */
+	setPreview(preview?: Component & { setRows?: (rows: number) => void }, onClose?: () => void): void {
+		this.preview = preview;
+		this.previewClose = preview ? onClose : undefined;
+		preview?.setRows?.(this.allocatedRows);
+		this.requestRenderCallback();
+	}
+
+	get previewActive(): boolean {
+		return this.preview !== undefined;
 	}
 
 	/** Local LSP status text ("" or undefined hides the segment). Text only. */
@@ -371,6 +387,15 @@ export class EditorPane implements Component, Focusable {
 	}
 
 	handleInput(data: string): boolean {
+		if (this.preview) {
+			const handler = (this.preview as { handleInput?: (input: string) => boolean }).handleInput;
+			if (typeof handler === "function" && handler.call(this.preview, data)) return true;
+			if (matchesKey(data, Key.escape)) {
+				this.previewClose?.();
+				return true;
+			}
+			return false;
+		}
 		if (matchesKey(data, Key.ctrl("s")) && this.onSaveCallback) {
 			this.onSaveCallback();
 			return true;
@@ -379,6 +404,10 @@ export class EditorPane implements Component, Focusable {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		if (this.preview) {
+			const handler = (this.preview as { handleMouse?: (input: TuiMouseEvent) => TuiMouseEventResult | undefined }).handleMouse;
+			return handler?.call(this.preview, event);
+		}
 		const width =
 			Number.isFinite(event.width) && event.width > 0
 				? Math.floor(event.width)
@@ -476,6 +505,12 @@ export class EditorPane implements Component, Focusable {
 	render(width: number): string[] {
 		const safeWidth = normalizeWidth(width);
 		this.lastRenderedWidth = safeWidth;
+		if (this.preview) {
+			this.preview.setRows?.(this.allocatedRows);
+			const lines = this.preview.render(safeWidth);
+			while (lines.length < this.allocatedRows) lines.push(surfaceLine("", safeWidth, true));
+			return lines.slice(0, this.allocatedRows);
+		}
 		// A transparent frame spends one cell on each side rule, and its top and
 		// bottom rules spend one more on each side of a label.
 		const innerWidth = isOpaqueBackground() ? safeWidth : Math.max(1, safeWidth - 2);

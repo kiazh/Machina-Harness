@@ -25,9 +25,13 @@ export class ThoughtTurn implements Component {
 	}
 
 	handleMouse(event: TuiMouseEvent): { handled: boolean; render: boolean } | undefined {
-		if (event.type !== "click" || event.button !== "left" || event.y !== 0) return undefined;
-		this.collapsed = !this.collapsed;
-		return { handled: true, render: true };
+		if (event.type !== "click" || event.button !== "left") return undefined;
+		if (event.y === 0) {
+			this.collapsed = !this.collapsed;
+			return { handled: true, render: true };
+		}
+		if (this.collapsed) return undefined;
+		return this.turn.handleMouse?.({ ...event, y: event.y - 1 });
 	}
 
 	refreshSkin(): void {

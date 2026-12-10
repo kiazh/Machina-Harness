@@ -43,9 +43,12 @@ layer wraps it in the JSON-RPC notification frame.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import inspect
+import io
 import logging
+import mimetypes
 import os
 import secrets
 import urllib.parse
@@ -90,6 +93,10 @@ from machina.workspace.models import (
     INTELLIGENCE_OPERATIONS,
     LSP_PROFILE_LANGUAGES,
     MAX_POSITION_VALUE,
+    MAX_PREVIEW_BYTES,
+    MAX_PREVIEW_PDF_PAGES,
+    MAX_PREVIEW_PDF_TEXT_BYTES,
+    MAX_PREVIEW_TEXT_BYTES,
     MAX_QUICK_OPEN_LIMIT,
     MAX_QUICK_OPEN_QUERY_CHARS,
     MAX_READ_BYTES,
@@ -175,6 +182,44 @@ class _OpenRecord:
     language: str
     version: int
     generation: int
+
+
+_PREVIEW_IMAGE_SUFFIXES = frozenset(
+    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif"}
+)
+_PREVIEW_MARKDOWN_SUFFIXES = frozenset({".md", ".markdown", ".mdx"})
+
+
+def _pdf_preview(data: bytes) -> tuple[str | None, int | None, str]:
+    """Extract bounded PDF text with pypdf, keeping a PyPDF2 fallback."""
+    try:
+        import PyPDF2
+    except ImportError:
+        try:
+            import pypdf as PyPDF2
+        except ImportError:
+            return None, None, "PDF text extraction is unavailable; press o to open it externally."
+    try:
+        reader = PyPDF2.PdfReader(io.BytesIO(data))
+        pages = len(reader.pages)
+        chunks: list[str] = []
+        total = 0
+        for page in reader.pages[:MAX_PREVIEW_PDF_PAGES]:
+            text = page.extract_text() or ""
+            if not text:
+                continue
+            remaining = MAX_PREVIEW_PDF_TEXT_BYTES - total
+            if remaining <= 0:
+                break
+            chunks.append(text[:remaining])
+            total += len(chunks[-1])
+        return "\n\n".join(chunks), pages, ""
+    except Exception as error:
+        return (
+            None,
+            None,
+            f"Could not extract PDF text ({type(error).__name__}); press o to open it externally.",
+        )
 
 
 class WorkspaceService:
@@ -618,6 +663,61 @@ class WorkspaceService:
         rel = self._uri_to_rel(uri)
         result = files.read_text(rel, max_bytes=MAX_READ_BYTES)
         return replace(result, uri=self._rel_to_uri(rel))
+
+    def preview(self, uri: str) -> dict[str, Any]:
+        """Bounded side-pane preview for text, Markdown, images and PDFs.
+
+        Text is returned as UTF-8; images as base64 for the terminal image
+        protocol; PDFs as bounded extracted text when pypdf is available.
+        Binary/unsupported files return an honest ``binary`` result rather than
+        guessing an encoding.
+        """
+        files = self._require_files()
+        rel = self._uri_to_rel(uri)
+        name = Path(rel).name
+        suffix = Path(name).suffix.casefold()
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        base: dict[str, Any] = {
+            "uri": self._rel_to_uri(rel),
+            "path": rel,
+            "name": name,
+            "mime": mime,
+        }
+        if suffix in _PREVIEW_IMAGE_SUFFIXES:
+            data = files.read_bytes(rel, max_bytes=MAX_PREVIEW_BYTES)
+            return {
+                **base,
+                "kind": "image",
+                "sizeBytes": len(data),
+                "base64": base64.b64encode(data).decode("ascii"),
+            }
+        if suffix == ".pdf":
+            data = files.read_bytes(rel, max_bytes=MAX_PREVIEW_BYTES)
+            text, pages, message = _pdf_preview(data)
+            return {
+                **base,
+                "kind": "pdf",
+                "sizeBytes": len(data),
+                "pages": pages,
+                "text": text,
+                "message": message,
+            }
+        try:
+            result = files.read_text(rel, max_bytes=MAX_PREVIEW_TEXT_BYTES)
+        except WorkspaceError as error:
+            return {
+                **base,
+                "kind": "binary",
+                "sizeBytes": 0,
+                "message": error.message,
+            }
+        return {
+            **base,
+            "kind": "markdown" if suffix in _PREVIEW_MARKDOWN_SUFFIXES else "text",
+            "sizeBytes": result.size_bytes,
+            "text": result.text,
+            "languageId": result.language_id,
+        }
 
     async def save(
         self,

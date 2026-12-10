@@ -332,6 +332,8 @@ Two review engines share one record shape:
 
 Findings are stored per snapshot. **Fix in Chat** queues a normal steering message through the shared turn engine; it does not silently apply a patch. Any model edit still passes the ordinary permission broker, including digest-bound approval when the policy asks for it. This is the permissioned apply path.
 
+File paths in assistant prose are clickable. Clicking one opens a preview in the right-side pane: Markdown is rendered (including inline/display LaTeX), text is shown read-only, images render inline when the terminal supports them, and PDFs show bounded extracted text (or open in the OS viewer with `o`). `Esc` returns to the editor.
+
 `review-readonly` is a deterministic task class in [`machina/core/intent.py`](machina/core/intent.py) and [`machina/core/task_descriptor.py`](machina/core/task_descriptor.py); it pins the request to read-only scope. [`machina/controller/complexity.py`](machina/controller/complexity.py) scores that class for routing. The controller package is triage and scoring, not a separate reviewer loop; parts are wired into routing and the meta-harness.
 
 CodeRabbit is **research input only**: [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](internal/docs/RESEARCH_CODERABBIT_2026-11-25.md). It is not installed and not a hosted Machina integration. The built-in review pipeline reproduces the local parts that matter here — diff-scoped review runs, severity findings, handled-finding state, and a handoff back to the conversation — but not CodeRabbit's hosted service, GitHub app, or external review corpus.
