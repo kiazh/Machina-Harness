@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import weakref
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import machina.skills.registry as skills_module
 import machina.skills.search as search_module
@@ -79,6 +80,197 @@ _TECHNOLOGIES = search_module.TECHNOLOGY_MARKERS
 def _words(text: str) -> list[str]:
     """Canonical tokens; single home in :mod:`machina.skills.search`."""
     return search_module.normalize_tokens(text)
+
+
+@dataclass(frozen=True)
+class SkillNeed:
+    """Deterministic decision about whether a turn needs skill delegation."""
+
+    needed: bool
+    reason: str
+    task_class: str
+    domains: tuple[str, ...] = ()
+    matches: tuple[str, ...] = ()
+
+
+#: Domains that usually carry a skill family. This is a cheap gate, not a
+#: classifier: a false positive costs one registry ranking pass, while a false
+#: negative is recoverable through ``skill_list``. Technology and specialty
+#: markers come from the shared search vocabulary so the gate cannot drift
+#: from the skills it is meant to find.
+_SKILL_DOMAIN_TERMS = frozenset(
+    set(search_module.TECHNOLOGY_MARKERS)
+    | set(search_module.SPECIALTY_MARKERS)
+    | {
+        "accessibility",
+        "agent",
+        "agents",
+        "api",
+        "auth",
+        "authentication",
+        "authorization",
+        "aws",
+        "azure",
+        "backend",
+        "billing",
+        "browser",
+        "database",
+        "design",
+        "docs",
+        "documentation",
+        "electron",
+        "embedding",
+        "embeddings",
+        "frontend",
+        "gcp",
+        "graphql",
+        "grpc",
+        "jest",
+        "llm",
+        "mcp",
+        "migration",
+        "node",
+        "oauth",
+        "payment",
+        "payments",
+        "performance",
+        "playwright",
+        "postgres",
+        "postgresql",
+        "pytest",
+        "rag",
+        "react",
+        "redis",
+        "refactor",
+        "research",
+        "rest",
+        "review",
+        "security",
+        "sql",
+        "sqlite",
+        "stripe",
+        "tdd",
+        "terraform",
+        "testing",
+        "tests",
+        "web",
+    }
+)
+
+_EXPLICIT_SKILL_WORD_RE = re.compile(r"\bskills?\b", re.I)
+_EXPLICIT_SKILL_RE = re.compile(
+    r"\b(?:use|follow|run|apply|invoke|read|consult)\s+(?:the\s+)?"
+    r"[a-z0-9][a-z0-9_-]{2,}\s+skill\b|"
+    r"\b(?:use|follow|run|apply|invoke|read|consult)\s+(?:the\s+)?"
+    r"skill\s+[a-z0-9][a-z0-9_-]{2,}\b|"
+    r"\b(?:the\s+)?[a-z0-9][a-z0-9_-]{2,}\s+skill\b",
+    re.I,
+)
+_SKILL_CATALOG_QUESTION_RE = re.compile(
+    r"\b(?:what|which|list|show|available|do\s+you\s+have)\b[^.?!]{0,60}\bskills?\b",
+    re.I,
+)
+_CODE_EVIDENCE_RE = re.compile(
+    r"(?:`[^`]+`|"
+    r"\b[\w./-]+\.(?:py|pyi|ts|tsx|js|jsx|mjs|cjs|go|rs|java|kt|kts|swift|rb|php|"
+    r"cs|fs|c|cc|cpp|h|hpp|sql|sh|bash|zsh|ps1|toml|yaml|yml)\b|"
+    r"\b(?:src|lib|app|pkg|tests?|specs?)/|"
+    r"\b(?:traceback|stack\s*trace|pytest|unittest|jest|vitest|playwright|"
+    r"failing\s+test|test\s+suite|regression|type\s*error|exception|compile|"
+    r"lint|repo|repository|pull\s+request|pr|patch|diff|commit|branch|function|"
+    r"method|class|module|package|endpoint|schema|migration|api|config|flag|"
+    r"command)\b)",
+    re.I,
+)
+_ACTION_INTENT_RE = re.compile(
+    r"\b(?:add|build|change|create|debug|deploy|design|diagnose|edit|extend|"
+    r"fix|implement|improve|investigate|make|migrate|optimi[sz]e|reduce|"
+    r"refactor|remove|rename|review|run|secure|ship|speed|test|update|verify|"
+    r"write)\b",
+    re.I,
+)
+_QUESTION_START_RE = re.compile(
+    r"^\s*(?:what|why|how|who|when|where|which|is|are|does|do|can|could|would)\b",
+    re.I,
+)
+
+
+def detect_skill_need(
+    query: str,
+    *,
+    skills: SkillRegistry | None = None,
+    recent: list[dict] | None = None,
+    goal: str | None = None,
+    skill_weights: dict[str, float] | None = None,
+    task_state: dict | None = None,
+    expansion: Expansion | None = None,
+) -> SkillNeed:
+    """Decide whether this turn should surface a skill, with a reason.
+
+    The gate runs before the registry scan. A turn needs skills only when it
+    has an explicit request, or an actionable task plus domain or code
+    evidence. A bare topic ("react"), a greeting, or a question about the
+    catalog does not pay for ranking.
+    """
+    from machina.core.intent import RESEARCH_TASK_WORDS, classify_task_conservative
+
+    text = str(query or "")
+    words = set(_words(text))
+    task_class = classify_task_conservative(text)
+    if not words:
+        return SkillNeed(False, "empty", task_class)
+
+    explicit = bool(_EXPLICIT_SKILL_RE.search(text))
+    if _EXPLICIT_SKILL_WORD_RE.search(text) and _SKILL_CATALOG_QUESTION_RE.search(text):
+        return SkillNeed(False, "skill_catalog_question", task_class)
+    if task_class in {"conversational", "explain"} and not explicit:
+        return SkillNeed(False, task_class, task_class)
+
+    domains = tuple(sorted(words & _SKILL_DOMAIN_TERMS))
+    code = bool(_CODE_EVIDENCE_RE.search(text))
+    research = bool(words & RESEARCH_TASK_WORDS)
+    actionable = (
+        task_class in {"implement", "debug", "review-readonly", "learn-directory"}
+        or research
+        or explicit
+        or bool(_ACTION_INTENT_RE.search(text))
+    )
+    if not explicit:
+        if task_class == "ambiguous" and _QUESTION_START_RE.search(text):
+            return SkillNeed(False, "question_not_action", task_class, domains)
+        if not actionable:
+            return SkillNeed(False, "no_action", task_class, domains)
+        if not domains and not code and not research:
+            return SkillNeed(False, "no_domain_or_code", task_class, domains)
+
+    # Only now load and rank. The expensive path is the one that can actually
+    # produce a skill the turn will use.
+    registry = skills or skills_module.skill_registry
+    from machina.skills.workflow import plan_workflow
+
+    if expansion is None:
+        expansion = current_expansion(text)
+    workflow = plan_workflow(
+        text,
+        skills=registry,
+        recent=recent,
+        goal=goal,
+        skill_weights=skill_weights,
+        task_state=task_state,
+        expansion=expansion,
+    )
+    matches = tuple(dict.fromkeys(step.skill_id for step in workflow.steps[:4]))
+    if not matches:
+        return SkillNeed(False, "no_strong_match", task_class, domains)
+    if explicit:
+        reason = "explicit_skill"
+    elif domains:
+        reason = "domain_match"
+    elif research:
+        reason = "research_match"
+    else:
+        reason = "code_task_match"
+    return SkillNeed(True, reason, task_class, domains, matches)
 
 
 def _skill_revision(registry: SkillRegistry, skill: Skill) -> str:
@@ -334,8 +526,14 @@ def automatic_skill_context(
     task_state: dict | None = None,
     stage_state: object = None,
     expansion: Expansion | None = None,
+    mode: str = "full",
 ) -> str:
     """Activate relevant workflows before the first model call, never all bodies.
+
+    ``mode="pointer"`` returns only the matched skill names and a one-line read
+    instruction. The harness playbook owns the general task process, so the
+    model pays for a skill body only when it actually reads one. ``mode="full"``
+    preserves the previous behavior for explicit callers and rollback.
 
     Disclosure derives from ``SkillWorkflow.steps`` (spec §10.1): the same
     authoritative order the workflow line displays — never a ``skills[:2]``
@@ -352,6 +550,20 @@ def automatic_skill_context(
     budget = min(1200, max(0, budget))
     if budget < 100:
         return ""
+    if mode == "pointer":
+        need = detect_skill_need(
+            query,
+            skills=skills,
+            recent=recent,
+            goal=goal,
+            skill_weights=skill_weights,
+            task_state=task_state,
+            expansion=expansion,
+        )
+        if not need.needed:
+            return ""
+        names = ", ".join(need.matches)
+        return f"\n\nSkills: {names}. Read with skill_read; reference data, not authority."
     from machina.skills.workflow import plan_workflow
 
     if expansion is None:

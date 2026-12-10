@@ -88,6 +88,14 @@ METRICS: dict[str, str] = {
     "transcript_50_before": "fixed 50-turn synthetic transcript before compaction",
     "transcript_50_after": "same transcript after deterministic truncation + checkpoint",
     "memory_digest_sample": "fixed query-conditioned memory digest text",
+    "playbook_bug_fix": "deterministic bug-fix checklist",
+    "playbook_feature": "deterministic feature checklist",
+    "playbook_refactor": "deterministic refactor checklist",
+    "playbook_perf": "deterministic performance checklist",
+    "playbook_review": "deterministic review checklist",
+    "playbook_research": "deterministic research checklist",
+    "playbook_explore": "deterministic exploration checklist",
+    "playbook_complex": "deterministic complex-work checklist",
 }
 
 
@@ -503,6 +511,16 @@ def measure() -> dict[str, Any]:
         return _measure_local()
 
 
+def _measure_playbooks() -> dict[str, int]:
+    from machina.core.assembler import get_token_count
+    from machina.core.playbooks import PLAYBOOKS
+
+    return {
+        f"playbook_{name.replace('-', '_')}": get_token_count(text)
+        for name, text in PLAYBOOKS.items()
+    }
+
+
 def _measure_local() -> dict[str, Any]:
     from machina.core.agent_prompts import SYSTEM_PROMPT
     from machina.core.assembler import get_token_count
@@ -525,6 +543,8 @@ def _measure_local() -> dict[str, Any]:
     memory_metrics, memory_details = _measure_memory_digest()
     metrics.update(memory_metrics)
     details["memory_digest"] = memory_details
+
+    metrics.update(_measure_playbooks())
 
     details["resident_prefix"] = {
         "tokens": metrics["core_system_prompt"] + metrics["capability_compact"],

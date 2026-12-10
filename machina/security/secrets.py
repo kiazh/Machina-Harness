@@ -19,6 +19,32 @@ _cache: dict[tuple[str, str, str], tuple[float, str]] = {}
 _lock = threading.Lock()
 _redaction_values: set[str] = set()
 _redaction_lock = threading.Lock()
+#: Environment-derived redaction values. Copying ``os.environ`` and sorting it
+#: on every redaction call was a measured per-turn cost; the snapshot is short
+#: lived so a rotation is visible quickly without re-scanning per field.
+_ENV_SNAPSHOT_SECONDS = 1.0
+_env_snapshot: tuple[float, int, tuple[str, ...]] | None = None
+
+
+def _environment_secret_values() -> tuple[str, ...]:
+    global _env_snapshot
+    now = time.monotonic()
+    size = len(os.environ)
+    cached = _env_snapshot
+    if cached is not None and cached[1] == size and now - cached[0] < _ENV_SNAPSHOT_SECONDS:
+        return cached[2]
+    values = {
+        value
+        for name, value in os.environ.items()
+        if value
+        and (
+            name.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))
+            or name in {"MACHINA_API_KEY", "MACHINA_PROVENANCE_KEY"}
+        )
+    }
+    snapshot = tuple(sorted(values, key=len, reverse=True))
+    _env_snapshot = (now, size, snapshot)
+    return snapshot
 
 
 def _read_file(path: str) -> str:
@@ -174,18 +200,15 @@ def known_secret_values() -> tuple[str, ...]:
     """Snapshot credentials without backend access, logging, or file reads."""
     with _redaction_lock:
         values = set(_redaction_values)
-    for name, value in os.environ.copy().items():
-        if value and (
-            name.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))
-            or name in {"MACHINA_API_KEY", "MACHINA_PROVENANCE_KEY"}
-        ):
-            values.add(value)
+        values.update(_environment_secret_values())
     return tuple(sorted(values, key=len, reverse=True))
 
 
 def invalidate_secret_cache() -> None:
     """Forget backend values after an administrator rotation."""
-    global _cache_generation
+    global _cache_generation, _env_snapshot
     with _lock:
         _cache_generation += 1
         _cache.clear()
+    with _redaction_lock:
+        _env_snapshot = None

@@ -24,7 +24,8 @@ def test_projection_preserves_names_types_required_and_ranges() -> None:
     projected = compact_tool_definitions(source)
     assert [tool.name for tool in projected] == [tool.name for tool in source]
     assert all(len(tool.description) <= 160 or tool.name == "tool_load" for tool in projected)
-    assert "web_search" in next(tool.description for tool in projected if tool.name == "tool_load")
+    tool_load_description = next(tool.description for tool in projected if tool.name == "tool_load")
+    assert "list available tools" in tool_load_description
 
     source_by_name = {tool.name: tool for tool in source}
     projected_by_name = {tool.name: tool for tool in projected}
@@ -34,6 +35,28 @@ def test_projection_preserves_names_types_required_and_ranges() -> None:
             original.parameters.get("properties", {})
         )
         assert projected_params.get("required") == original.parameters.get("required")
+
+
+def test_tool_load_without_names_returns_the_catalog() -> None:
+    reset_dynamic_tool_state()
+    result = tool_load()
+    assert result.startswith("Available to load:")
+    assert "web_search" in result
+    assert "read_file" not in result  # core tools are already visible
+
+
+def test_projection_reuses_cached_definitions(monkeypatch) -> None:
+    reset_dynamic_tool_state()
+    source = registry.get_tool_definitions()[:5]
+    first = compact_tool_definitions(source)
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("cached projection must not rebuild schemas")
+
+    monkeypatch.setattr("machina.core.tool_projection._compact_schema", fail)
+    second = compact_tool_definitions(source)
+    assert [tool.name for tool in second] == [tool.name for tool in first]
+    assert second is not first
 
 
 def test_projection_reduces_the_wire_schema_but_keeps_original_immutable() -> None:
@@ -131,7 +154,8 @@ def test_tool_load_deduplicates_and_keeps_rejections_accurate() -> None:
     reset_dynamic_tool_state()
     result = tool_load(["delegate", "delegate", "not_a_tool"])
 
-    assert result.count("delegate") == 1  # requested twice, loaded once
+    assert result.count("Loaded schemas for: delegate") == 1  # requested twice, loaded once
+    assert result.count("- delegate:") == 1
     assert result.startswith("Loaded schemas for: delegate.")
     assert "Not loaded (unknown or outside this agent's allow-list): not_a_tool" in result
     reset_dynamic_tool_state()

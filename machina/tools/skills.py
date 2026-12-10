@@ -46,6 +46,7 @@ def _skill_list_impl(query: str = "", offset: int = 0) -> str:
         lines.append(f"{skill.name}: {description}")
     if has_more:
         lines.append(f"Next offset: {offset + len(visible)}")
+    lines.append("Read one with skill_read before following it.")
     return "\n".join(lines)
 
 

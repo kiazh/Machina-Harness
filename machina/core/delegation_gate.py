@@ -36,18 +36,12 @@ MAX_RESEARCH_CONTINUATIONS = 2
 # JSON document, PDF, or download belongs in the shell, while a real browser is
 # reserved for JavaScript, interaction, or a visible window.
 TOOL_CHOICE_RULE = (
-    "Choose the fastest reliable route for the job. Prefer terminal/shell (curl, "
-    "wget, python3, jq, pdftotext, yt-dlp, rg, or a bounded headless browser) for "
-    "public static pages, APIs, JSON/XML, PDFs, downloads, text extraction, and "
-    "pagination. Use web_search/web_extract for quick public lookups. Use "
-    "web_browse/OpenCLI only when the page needs JavaScript, a real browser "
-    "session, clicks/typing, or a visible window. Never open a browser to read a "
-    "page curl can read; never use desktop control for something shell can do. "
-    "Examples: an API or JSON endpoint -> curl | jq; a public HTML article -> "
-    "curl or web_extract; a PDF -> curl + pdftotext; YouTube metadata/transcripts "
-    "-> yt-dlp; paginated results -> loop the URL and params in shell; only "
-    "escalate to web_browse or desktop when the static result is an app shell or "
-    "the task needs interaction."
+    "Choose the fastest reliable route. Use terminal/shell (curl, wget, python3, "
+    "jq, pdftotext, yt-dlp, rg, headless browser) for public pages, APIs, "
+    "JSON/XML, PDFs, downloads, text extraction, and pagination. Use "
+    "web_search/web_extract for quick lookups; web_browse/OpenCLI only for "
+    "JavaScript, real sessions, clicks/typing, or a visible window. Never use a "
+    "browser or desktop control when shell can do the job."
 )
 
 RESEARCH_STANDARD = (

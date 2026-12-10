@@ -109,6 +109,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "harness_status",
         "harness_features",
         "harness_catalog",
+        "harness_playbook",
     ),
     "routing": ("route_explain", "model_inventory"),
     "artifacts": ("artifact_describe", "artifact_read", "artifact_search"),

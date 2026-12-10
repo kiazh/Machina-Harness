@@ -366,11 +366,7 @@ class MetaRoute:
                 "For a bounded second implementation or review, call "
                 f'harness_delegate(platform="{self.primary}", task="<task>"). '
             )
-        return (
-            "Meta-harness route (local, advisory): "
-            f"{route_text}. {action}"
-            "Approval and tool permissions still apply."
-        )
+        return f"Meta route: {route_text}. {action}Permissions still apply."
 
     def to_dict(self) -> dict[str, Any]:
         return {

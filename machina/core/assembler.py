@@ -63,6 +63,14 @@ _MAX_ENCODE_CHARS = 32_768
 #: bounded by clearing the cache at this size.
 _MAX_TRUNCATE_CACHE = 64
 
+#: Count cache bounds. The old first-256-entries rule made the cache stop
+#: working after a few turns, so a stable system prompt or tool schema was
+#: re-encoded forever. Keep a byte budget instead: enough for the resident
+#: prompt, tool schemas, and common long chunks without pinning arbitrary
+#: documents.
+_MAX_COUNT_CACHE_ENTRIES = 512
+_MAX_COUNT_CACHE_CHARS = 2_000_000
+
 _WEIGHTED_CHAR_RANGES: tuple[tuple[int, int, int], ...] = (
     (0x1F000, 0x1FAFF, 12),  # emoji, pictographs, skin-tone modifiers
     (0x2600, 0x27BF, 12),  # miscellaneous symbols and dingbats (❤, ✅, ...)
@@ -162,8 +170,8 @@ class TokenCounter:
 
     Thread safety: the tiktoken encoding is loaded lazily under a lock
     (double-checked), ``encode``/``decode`` on a loaded encoding are
-    thread-safe, and all other state is per-call except the one-shot fallback
-    notice (guarded by its own lock).
+    thread-safe, the count cache is lock-protected, and the one-shot fallback
+    notice has its own lock.
     """
 
     def __init__(self, encoding_name: str = "cl100k_base") -> None:
@@ -173,7 +181,27 @@ class TokenCounter:
         self._available = _TIKTOKEN_AVAILABLE
         self._init_lock = threading.Lock()
         self._count_cache: dict[str, int] = {}
+        self._count_cache_chars = 0
+        self._count_cache_lock = threading.Lock()
         self._truncate_cache: dict[tuple[str, int], str] = {}
+
+    def _get_cached_count(self, text: str) -> int | None:
+        with self._count_cache_lock:
+            return self._count_cache.get(text)
+
+    def _cache_count(self, text: str, count: int) -> None:
+        with self._count_cache_lock:
+            if text in self._count_cache:
+                return
+            self._count_cache[text] = count
+            self._count_cache_chars += len(text)
+            while (
+                len(self._count_cache) > _MAX_COUNT_CACHE_ENTRIES
+                or self._count_cache_chars > _MAX_COUNT_CACHE_CHARS
+            ):
+                oldest = next(iter(self._count_cache))
+                del self._count_cache[oldest]
+                self._count_cache_chars -= len(oldest)
 
     def _get_encoding(self) -> Any | None:
         """Lazily load the configured encoding, or None when unavailable."""
@@ -232,30 +260,33 @@ class TokenCounter:
             return 0
         limit = _MAX_ENCODE_CHARS
         if len(text) <= limit:
-            cached = self._count_cache.get(text)
+            cached = self._get_cached_count(text)
             if cached is not None:
                 return cached
             tokens = self._encode_or_none(text)
             if tokens is not None:
                 result = len(tokens)
-                if len(self._count_cache) < 256:
-                    self._count_cache[text] = result
+                self._cache_count(text, result)
                 return result
             reason = self._fallback_reason()
             _notify_fallback(reason)
             result = _fallback_token_count(text)
-            if len(self._count_cache) < 256:
-                self._count_cache[text] = result
+            self._cache_count(text, result)
             return result
         total = 0
         for start in range(0, len(text), limit):
             chunk = text[start : start + limit]
+            cached = self._get_cached_count(chunk)
+            if cached is not None:
+                total += cached
+                continue
             tokens = self._encode_or_none(chunk)
             if tokens is None:
                 reason = self._fallback_reason()
                 _notify_fallback(reason)
                 return _fallback_token_count(text)
             total += len(tokens)
+            self._cache_count(chunk, len(tokens))
         return total
 
     def truncate(self, text: str, max_tokens: int) -> str:
@@ -300,7 +331,7 @@ class TokenCounter:
             # Reuse ``count``'s bounded cache for the common "already fits"
             # case so a stable system prompt is measured once per process, not
             # once per model step.
-            cached = self._count_cache.get(text)
+            cached = self._get_cached_count(text)
             if cached is not None and cached <= max_tokens:
                 return text
             encoded = self._encode_or_none(text)
@@ -311,8 +342,7 @@ class TokenCounter:
                 # the count-based search only returns a measured fitting prefix.
                 return self._count_based_prefix(text, max_tokens)
             if len(encoded) <= max_tokens:
-                if len(self._count_cache) < 256:
-                    self._count_cache[text] = len(encoded)
+                self._cache_count(text, len(encoded))
                 return text
             return self._decoded_prefix(encoding, text, encoded, max_tokens)
 
@@ -426,43 +456,85 @@ class PromptAssembler:
                 _token_counter._encode_or_none(value) if len(value) <= _MAX_ENCODE_CHARS else None
             )
 
-            def prefix(tokens: int) -> str:
+            def prefix(tokens: int) -> tuple[str, int]:
                 if encoded is not None:
                     # Decoding a token prefix may split a multi-byte character
                     # and yield U+FFFD, which is NOT a prefix of *value* (and
                     # can re-encode differently). Walk back to the nearest clean
                     # character boundary; at most a few bytes/tokens are lost.
-                    candidate = _token_counter._encoding.decode(encoded[:tokens])
+                    actual = tokens
+                    candidate = _token_counter._encoding.decode(encoded[:actual])
                     while candidate and not value.startswith(candidate):
-                        tokens -= 1
-                        if tokens <= 0:
-                            return ""
-                        candidate = _token_counter._encoding.decode(encoded[:tokens])
-                    return candidate
+                        actual -= 1
+                        if actual <= 0:
+                            return "", 0
+                        candidate = _token_counter._encoding.decode(encoded[:actual])
+                    return candidate, actual
                 if len(value) > _MAX_ENCODE_CHARS:
-                    return truncate_to_tokens(value, tokens)
-                return _fallback_prefix(value, tokens)
+                    candidate = truncate_to_tokens(value, tokens)
+                else:
+                    candidate = _fallback_prefix(value, tokens)
+                return candidate, get_token_count(candidate)
 
             value_tokens = len(encoded) if encoded is not None else max(1, get_token_count(value))
             upper = min(value_tokens, cap) if cap is not None else value_tokens
+            # Joining sections can shift a boundary token. Use a small fixed
+            # allowance while searching, then verify the assembled text once.
+            # This keeps the binary search arithmetic rather than re-encoding
+            # the entire prompt at every probe (the measured 90 ms hot path).
+            other_tokens = sum(
+                self._estimate_tokens(text) for name, text in sections.items() if name != key
+            )
+            boundary = 2 * (len(sections) + 1)
+
+            def fits(tokens: int) -> bool:
+                return other_tokens + tokens + boundary <= budget
+
+            def search(high: int) -> int:
+                low = 0
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    _candidate, actual = prefix(middle)
+                    if fits(actual):
+                        low = middle
+                    else:
+                        high = middle - 1
+                return low
+
             if upper == value_tokens:
                 sections[key] = value
                 if self._estimate_tokens(render()) <= budget:
                     return
-            lower = 0
-            # Joining sections can change token boundaries, so measure the
-            # final prompt while searching for the longest fitting prefix.
-            while lower < upper:
-                middle = (lower + upper + 1) // 2
-                sections[key] = prefix(middle)
-                if self._estimate_tokens(render()) <= budget:
-                    lower = middle
-                else:
-                    upper = middle - 1
-            if lower:
-                sections[key] = prefix(lower)
-            else:
+            if encoded is None:
+                # A long section cannot use the arithmetic token prefix. Use
+                # the counter's own truncate once per attempt instead of
+                # re-truncating at every binary-search probe.
+                lower = max(0, min(upper, budget - other_tokens - boundary))
+                for _ in range(3):
+                    if lower <= 0:
+                        break
+                    sections[key] = truncate_to_tokens(value, lower)
+                    excess = self._estimate_tokens(render()) - budget
+                    if excess <= 0:
+                        return
+                    lower = max(0, lower - excess - 2)
                 sections.pop(key, None)
+                return
+            lower = search(upper)
+            for _ in range(2):
+                if lower <= 0:
+                    break
+                candidate, _actual = prefix(lower)
+                sections[key] = candidate
+                excess = self._estimate_tokens(render()) - budget
+                if excess <= 0:
+                    return
+                # The boundary allowance was too optimistic. Shrink by the
+                # measured excess and search again; never emit an over-budget
+                # prompt.
+                upper = max(0, lower - excess - 2)
+                lower = search(upper)
+            sections.pop(key, None)
 
         query_text = f"\n\n## Current Query\n{query}"
         # Reserve up to half the budget for the user's current request.

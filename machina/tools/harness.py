@@ -369,3 +369,34 @@ async def _persona_summary(agent_id: str, notes: dict) -> dict:
         # never echoed (driver errors can carry credential-bearing details).
         record_failure("tools.harness.persona", error)
         return {"available": False, "reason": "persona_resolution_failed"}
+
+
+@registry.register(
+    name="harness_playbook",
+    description=(
+        "Read a deterministic quality checklist for a task type: bug-fix, feature, "
+        "refactor, perf, review, research, explore. Omit name to list them."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "default": "",
+                "description": "Playbook name; omit to list available playbooks",
+            }
+        },
+        "additionalProperties": False,
+    },
+)
+async def harness_playbook(name: str = "") -> str:
+    """Return one compact harness playbook or the list."""
+    from machina.core.playbooks import PLAYBOOK_SUMMARIES, PLAYBOOKS
+
+    normalized = (name or "").strip().lower().replace("_", "-")
+    if not normalized:
+        return "\n".join(f"{key}: {PLAYBOOK_SUMMARIES[key]}" for key in PLAYBOOKS)
+    text = PLAYBOOKS.get(normalized)
+    if text is None:
+        raise ToolError("name must be one of: " + ", ".join(PLAYBOOKS))
+    return text

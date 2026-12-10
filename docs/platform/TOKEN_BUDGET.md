@@ -59,29 +59,41 @@ cost for providers that tokenize differently.
 
 ## Baseline
 
-Measured when this gate was introduced, with tiktoken `cl100k_base` and the
-default-install configuration snapshot described below.
+Current baseline, measured with tiktoken `cl100k_base` and the default-install
+configuration snapshot described below. The 2026-12-10 lean-prompt pass lowered
+the resident prefix from 1,842 to 955 tokens, the default tool surface from
+1,613 to 857, and added the playbook ceilings.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
-| `core_system_prompt` | 1,150 | 1,185 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
-| `capability_compact` | 692 | 713 | `compact_capability_context` at default flags |
-| `capability_index_full` | 876 | 903 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 3,727 | 3,839 | `catalog("all")` as compact wire JSON |
-| `tool_schema_default` | 1,613 | 1,662 | default agent's active tool schema surface (9 tools) |
-| `tool_schema_full` | 8,537 | 8,794 | every registered tool, compacted for the wire (65 tools) |
+| `core_system_prompt` | 847 | 873 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
+| `capability_compact` | 108 | 112 | `compact_capability_context` at default flags |
+| `capability_index_full` | 880 | 907 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 3,770 | 3,884 | `catalog("all")` as compact wire JSON |
+| `tool_schema_default` | 857 | 883 | default agent's active tool schema surface (9 tools) |
+| `tool_schema_full` | 5,277 | 5,436 | every registered tool, compacted for the wire (66 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
+| `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
+| `playbook_feature` | 129 | 133 | deterministic feature checklist |
+| `playbook_refactor` | 124 | 128 | deterministic refactor checklist |
+| `playbook_perf` | 106 | 110 | deterministic performance checklist |
+| `playbook_review` | 112 | 116 | deterministic review checklist |
+| `playbook_research` | 84 | 87 | deterministic research checklist |
+| `playbook_explore` | 64 | 66 | deterministic exploration checklist |
+| `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **1,842** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **955** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
-- Default agent surface: 9 tool schemas; full registry surface: 65.
-- Capability catalog: 17,464 characters; full capability index: 3,721.
+- Default agent surface: 9 tool schemas; full registry surface: 66.
+- Capability catalog: 17,648 characters; full capability index: 3,739.
+- Playbooks: every checklist is at most **162** tokens; the harness selects
+  one by task class instead of loading a skill workflow.
 
 Ceilings are `baseline + max(4, ceil(3%))`, computed by `--write-budget`.
 The pytest gate additionally requires every ceiling to stay within 5% (or 16

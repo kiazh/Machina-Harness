@@ -66,10 +66,10 @@ def test_compact_prompt_capability_context_is_bounded_but_complete() -> None:
         FakeSession(), tool_names={"read_file", "harness_status"}, growth_state="none"
     )
     assert "Harness capabilities" in text
-    assert "Feature briefs" in text
+    assert "harness_catalog" in text
     assert "harness_status" in text
     assert "Feature details" not in text  # full manual prose is not repeated
-    assert get_token_count(text) < 900
+    assert get_token_count(text) < 220
 
 
 def test_catalog_sections_are_present_and_bounded() -> None:
