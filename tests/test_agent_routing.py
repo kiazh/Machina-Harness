@@ -50,7 +50,7 @@ def test_route_families_and_triggers_are_canonical():
         ("fix a React build error", "react-build-resolver"),
         ("fix a Rust borrow checker error", "rust-build-resolver"),
         ("review a Django migration", "django-reviewer"),
-        ("migrate Postgres to v16", "database-reviewer"),
+        ("migrate Postgres to v16", "coder"),
         ("review a RAG retrieval pipeline", "rag-pipeline-reviewer"),
         ("audit SEO meta tags", "seo-specialist"),
         ("write a changelog entry", "doc-updater"),

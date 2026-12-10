@@ -50,7 +50,7 @@ call**, and it spends no tokens.
 | fix a React build error | `react-build-resolver` |
 | fix a Rust borrow checker error | `rust-build-resolver` |
 | review a Django migration | `django-reviewer` |
-| migrate Postgres to v16 | `database-reviewer` |
+| migrate Postgres to v16 | `coder` |
 | review a RAG retrieval pipeline | `rag-pipeline-reviewer` |
 | audit SEO meta tags | `seo-specialist` |
 | write a changelog entry | `doc-updater` |
@@ -103,5 +103,6 @@ the catalog, without removing the tool map or permission caveat.
 - Tasks that span roles can go to the umbrella/core role; use `/agents` or
   `list_agents` when you want an explicit specialist.
 - Auto-routing scores the built-in roster. Custom YAML/DB agents remain
-  discoverable through `list_agents` and selectable with `/delegate <name>`;
-  they opt into family ranking by declaring `task_families`.
+  discoverable through `list_agents` (which ranks declared `task_families`)
+  and selectable with `/delegate <name>`; auto itself does not query custom
+  agents, so routing stays a local, DB-free decision.

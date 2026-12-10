@@ -159,7 +159,7 @@ AGENT_ROUTES: dict[str, AgentRoute] = {
         ("dart analyze", "flutter build", "pub dependency", "build_runner"),
     ),
     "database-reviewer": _route(
-        "implementing reviewing optimizing",
+        "reviewing optimizing",
         (
             "sql",
             "postgres",
@@ -411,7 +411,7 @@ AGENT_ROUTES: dict[str, AgentRoute] = {
         ("security", "vulnerability", "owasp", "injection", "ssrf", "secrets", "crypto"),
     ),
     "seo-specialist": _route(
-        "implementing reviewing optimizing",
+        "reviewing optimizing",
         (
             "seo",
             "meta tags",
