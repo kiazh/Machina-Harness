@@ -22,14 +22,14 @@ export function parseCommand(text: string): ParsedCommand | undefined {
 
 /** Canonical alias -> command. Single source for dispatch, help, and guards. */
 export const COMMAND_ALIASES: Readonly<Record<string, string>> = {
-	"?": "help",
 	h: "help",
+	"?": "help",
 	cls: "clear",
 	compress: "compact",
 	config: "settings",
 	model: "models",
-	q: "exit",
 	quit: "exit",
+	q: "exit",
 };
 
 /** Resolve an alias to its canonical command name. */
