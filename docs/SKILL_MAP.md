@@ -13,6 +13,8 @@ skill.
 | Bug fix | `testing-qa` (168) | `ecc-python-testing` (4,357) | `ecc-tdd-workflow` (4,962) |
 | Feature, Python/API | `ecc-python-patterns` (4,141) or `ecc-fastapi-patterns` (3,342) | `ecc-api-design` (3,266), `ecc-contract-first` (1,862) | process skills |
 | Feature, web | `web-frontend` (1,006) | `design-taste` (555), `data-visualization` (293) | `web-search` |
+| Design review / UI audit | `design-review` (802) | `web-frontend` (1,006), `design-taste` (555) | unrelated framework manuals |
+| Web scrape / browse / automate | routing playbook; no single skill | `web-search` (93) for discovery | opening a browser for static pages |
 | Refactor | `ecc-hexagonal-architecture` (2,301) | `ecc-coding-standards` (3,062) | process skills |
 | Performance | `ecc-benchmark-optimization-loop` (477) | `ecc-latency-critical-systems` (430), `cost-optimization` (187) | broad rewrites |
 | Code review | `ecc-security-review` (3,100) | `ecc-production-audit` (1,613) | `ecc-tdd-workflow` |
@@ -38,8 +40,8 @@ does not answer the question. Reading every skill for a task is a regression.
 - `web-frontend` now matches React, Vue, Svelte, Next.js, Angular, Vite, and
   Tailwind.
 
-## Full inventory
 
+## Full inventory
 
 | Skill | Tokens | Task families | Role | Recommendation |
 |---|---:|---|---|---|
@@ -93,6 +95,7 @@ does not answer the question. Reading every skill for a task is a regression.
 | `ecc-api-connector-builder` | 544 | backend-api | primary | default for its task family |
 | `design-taste` | 555 | design-extraction,design-review | primary | default for its task family |
 | `persistent-service` | 680 | deployment,backend-api | primary | default for its task family |
+| `design-review` | 802 | design-review,frontend-review | primary | default for its task family |
 | `fast-anything` | 818 | performance-tuning,native-build | primary | default for its task family |
 | `ecc-mcp-server-patterns` | 859 | backend-api | primary | default for its task family |
 | `ecc-postgres-patterns` | 979 | backend-api,data-analysis | primary | default for its task family |
@@ -126,4 +129,4 @@ does not answer the question. Reading every skill for a task is a regression.
 | `ecc-database-migrations` | 2699 | backend-api,deployment | reference | deep reference for its family |
 | `ecc-deployment-patterns` | 2809 | deployment | reference | deep reference for its family |
 
-Total: **82 skills**, **103,656 body tokens**.
+Total: **83 skills**, **104,458 body tokens**.

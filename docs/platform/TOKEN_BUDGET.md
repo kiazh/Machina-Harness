@@ -83,6 +83,8 @@ the resident prefix from 1,842 to 955 tokens, the default tool surface from
 | `playbook_research` | 84 | 87 | deterministic research checklist |
 | `playbook_explore` | 64 | 66 | deterministic exploration checklist |
 | `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
+| `playbook_design` | 199 | 205 | deterministic design/UI checklist |
+| `playbook_web` | 224 | 231 | deterministic web-task routing checklist |
 
 Derived details (not separate ceilings):
 

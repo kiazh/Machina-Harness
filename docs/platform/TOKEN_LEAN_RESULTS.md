@@ -104,7 +104,7 @@ A skill pointer is one line. Skill bodies remain on demand through
 
 ## Playbooks
 
-Eight compact checklists are owned by the harness and selected by the
+Ten compact checklists are owned by the harness and selected by the
 existing regex classifier:
 
 | Playbook | Tokens |
@@ -113,6 +113,8 @@ existing regex classifier:
 | feature | 129 |
 | refactor | 124 |
 | complex | 123 |
+| design | 199 |
+| web | 224 |
 | review | 112 |
 | perf | 106 |
 | research | 84 |
@@ -123,7 +125,7 @@ loads through `tool_load`, so it costs nothing until used.
 
 ## Verification
 
-- `python -m pytest -q tests`: **1,890 passed, 118 skipped** in 94.58 s.
+- `python -m pytest -q tests`: **1,894 passed, 118 skipped** in 80.31 s.
 - `python -m ruff check machina tests tools/bench_token_budget.py`: clean.
 - `python tools/architecture_report.py --check`: clean.
 - `python tools/bench_token_budget.py --check`: clean.

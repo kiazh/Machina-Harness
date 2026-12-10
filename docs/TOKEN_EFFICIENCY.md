@@ -173,9 +173,9 @@ pass/cost Pareto frontier.
 ### T8 — Harness playbooks and opt-in skills (default)
 
 The general engineering loop no longer depends on a skill workflow being
-selected before the first model call. `machina/core/playbooks.py` owns eight
+selected before the first model call. `machina/core/playbooks.py` owns ten
 compact checklists (`bug-fix`, `feature`, `refactor`, `perf`, `review`,
-`research`, `explore`, `complex`) selected by the existing deterministic classifier. No
+`research`, `explore`, `complex`, `design`, `web`) selected by the existing deterministic classifier. No
 model call, no registry scan, and no per-turn skill body.
 
 - The largest checklist is **162 tokens**. The previous code-issue protocol was

@@ -599,6 +599,11 @@ def _contains_sequence(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bo
     )
 
 
+def _exact_tokens(value: str) -> tuple[str, ...]:
+    """All alphanumeric tokens, including search stopwords, for exact names."""
+    return tuple(re.findall(r"[a-z0-9]+", value.casefold()))
+
+
 def _exact_name_match(
     name: str, aliases: tuple[str, ...], descriptor: QueryDescriptor
 ) -> str | None:
@@ -616,8 +621,8 @@ def _exact_name_match(
         folded = spelling.casefold()
         if _contains_whole_token(raw, folded):
             return spelling
-        tokens = tuple(normalize_tokens(folded))
-        if tokens and _contains_sequence(descriptor.token_list, tokens):
+        tokens = _exact_tokens(folded)
+        if tokens and _contains_sequence(_exact_tokens(raw), tokens):
             return spelling
     return None
 

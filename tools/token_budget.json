@@ -70,6 +70,14 @@
     "playbook_complex": {
       "baseline": 123,
       "ceiling": 127
+    },
+    "playbook_design": {
+      "baseline": 199,
+      "ceiling": 205
+    },
+    "playbook_web": {
+      "baseline": 224,
+      "ceiling": 231
     }
   }
 }

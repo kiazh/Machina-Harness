@@ -69,6 +69,8 @@ def test_playbook_selection_is_deterministic() -> None:
     assert "review" in task_playbook("Review this PR for correctness")
     assert "research" in task_playbook("Research the best approach and cite sources")
     assert "complex" in task_playbook("Plan a multi-phase migration across the codebase")
+    assert "design and UI" in task_playbook("Review the settings screen for accessibility")
+    assert "web task" in task_playbook("Scrape the product pages and extract prices")
 
 
 def test_harness_playbook_tool_lists_and_returns_a_playbook() -> None:
@@ -80,6 +82,17 @@ def test_harness_playbook_tool_lists_and_returns_a_playbook() -> None:
     assert "bug-fix:" in listed
     text = asyncio.run(harness_playbook("bug-fix"))
     assert "Harness playbook: bug fix" in text
+
+
+def test_design_review_skill_parses_and_is_compact() -> None:
+    from pathlib import Path
+
+    from machina.core.assembler import get_token_count
+    from machina.skills.registry import SkillParser
+
+    skill = SkillParser.parse(Path(__file__).resolve().parents[1] / "skills/design-review/SKILL.md")
+    assert "design-review" in skill.skill_metadata.task_families
+    assert get_token_count(skill.content) < 1200
 
 
 def test_playbook_survives_system_prompt_truncation() -> None:

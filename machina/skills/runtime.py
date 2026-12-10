@@ -104,6 +104,7 @@ _SKILL_DOMAIN_TERMS = frozenset(
     | {
         "accessibility",
         "agent",
+        "automation",
         "agents",
         "api",
         "auth",
@@ -114,12 +115,18 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "backend",
         "billing",
         "browser",
+        "button",
+        "component",
+        "contrast",
+        "crawl",
+        "crawler",
         "database",
         "design",
         "dashboard",
         "docs",
         "documentation",
         "electron",
+        "interface",
         "embedding",
         "embeddings",
         "frontend",
@@ -132,6 +139,7 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "llm",
         "mcp",
         "migration",
+        "motion",
         "node",
         "oauth",
         "payment",
@@ -148,6 +156,10 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "research",
         "rest",
         "review",
+        "scrape",
+        "scraper",
+        "scraping",
+        "screen",
         "security",
         "sql",
         "sqlite",
@@ -156,6 +168,9 @@ _SKILL_DOMAIN_TERMS = frozenset(
         "terraform",
         "testing",
         "tests",
+        "typography",
+        "ui",
+        "ux",
         "web",
         "webpage",
         "website",
@@ -189,7 +204,7 @@ _CODE_EVIDENCE_RE = re.compile(
 )
 _ACTION_INTENT_RE = re.compile(
     r"\b(?:add|build|change|create|debug|deploy|design|diagnose|edit|extend|"
-    r"fix|implement|improve|investigate|make|migrate|optimi[sz]e|reduce|"
+    r"fix|implement|improve|interact|investigate|make|migrate|navigate|optimi[sz]e|reduce|scrape|crawl|"
     r"refactor|remove|rename|review|run|secure|ship|speed|test|update|verify|"
     r"write)\b",
     re.I,
