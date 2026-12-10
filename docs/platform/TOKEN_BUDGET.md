@@ -68,10 +68,10 @@ the resident prefix from 1,842 to 966 tokens, the default tool surface from
 |---|---:|---:|---|
 | `core_system_prompt` | 881 | 908 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 116 | 120 | `compact_capability_context` at default flags |
-| `capability_index_full` | 884 | 911 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 3,777 | 3,891 | `catalog("all")` as compact wire JSON |
+| `capability_index_full` | 896 | 923 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 3,876 | 3,982 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 857 | 883 | default agent's active tool schema surface (9 tools) |
-| `tool_schema_full` | 5,277 | 5,436 | every registered tool, compacted for the wire (66 tools) |
+| `tool_schema_full` | 5,416 | 5,579 | every registered tool, compacted for the wire (66 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
