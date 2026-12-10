@@ -203,8 +203,13 @@ _COMPLEX_RE = re.compile(
 # A playbook is for engineering work. "Read README.md" is an action, but it is
 # not code work, and paying for a feature checklist there is pure overhead.
 _DESIGN_RE = re.compile(
-    r"\b(?:design\s+system|ui|ux|interface|accessibility|a11y|responsive|layout|"
-    r"typography|motion|animation|component|screen|landing\s+page|dashboard|visual)\b",
+    r"\b(?:design(?:\s+system)?|ui|ux|interface|accessibility|a11y|responsive|layout|"
+    r"typography|motion|animation|component|screen|website|webpage|site|homepage|"
+    r"portfolio|landing\s+page|dashboard|visual|settings\s+page)\b",
+    re.I,
+)
+_NON_UI_RE = re.compile(
+    r"\b(?:database|schema|migration|query|api|backend|algorithm|protocol|compiler)\b",
     re.I,
 )
 _WEB_RE = re.compile(
@@ -239,7 +244,7 @@ def _subclass(text: str) -> str:
         return "refactor"
     if _COMPLEX_RE.search(text):
         return "complex"
-    if _DESIGN_RE.search(text):
+    if _DESIGN_RE.search(text) and not _NON_UI_RE.search(text):
         return "design"
     return "feature"
 
@@ -283,6 +288,7 @@ def task_playbook(user_message: str, triage: str | None = None) -> str:
     if (
         task_class in {"debug", "implement", "review-readonly"}
         and _DESIGN_RE.search(user_message)
+        and not _NON_UI_RE.search(user_message)
         and not _HARD_DEBUG_RE.search(user_message)
     ):
         return PLAYBOOKS["design"]
