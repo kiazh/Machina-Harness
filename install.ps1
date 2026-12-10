@@ -669,14 +669,7 @@ if ((-not $SkipInit) -and ($databaseReady -eq $true)) {
 }
 
 if ($SkipInit) {
-    # Doctor can provision the managed database unless lifecycle management is disabled.
-    $previousDbManage = $env:MACHINA_DB_MANAGE
-    try {
-        $env:MACHINA_DB_MANAGE = "0"
-        & $machina doctor
-    } finally {
-        $env:MACHINA_DB_MANAGE = $previousDbManage
-    }
+    Write-Step "Skipping doctor until guided Setup provisions the database"
 } else {
     & $machina doctor
 }

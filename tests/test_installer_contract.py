@@ -46,6 +46,10 @@ def test_installer_skip_init_does_not_run_a_misleading_doctor() -> None:
     assert marker in script
     assert '"$MACHINA_BIN" doctor || true' in script
 
+    windows = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert "Skipping doctor until guided Setup provisions the database" in windows
+    assert windows.count("& $machina doctor") == 1
+
 
 def test_installer_fails_when_schema_is_not_ready() -> None:
     script = (ROOT / "install.sh").read_text(encoding="utf-8")
