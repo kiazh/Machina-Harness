@@ -17,11 +17,7 @@ from machina.tools.agents import _auto_route_agent
 
 
 def test_every_bundled_specialist_has_route_metadata():
-    bundled = {
-        name
-        for name, definition in BUILTIN_AGENTS.items()
-        if definition.source == "ecc"
-    }
+    bundled = {name for name, definition in BUILTIN_AGENTS.items() if definition.source == "ecc"}
     assert len(bundled) == 71
     assert bundled <= set(AGENT_ROUTES)
     assert set(AGENT_ROUTES) <= set(BUILTIN_AGENTS)
