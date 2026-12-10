@@ -237,8 +237,26 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
             "Machina tool map: Read=read_file, Grep=search_files, Glob=list_files, "
             "Write=write_file, Edit=edit_file, Bash=terminal, Web=web_search/web_extract. "
             f"Available: {', '.join(tools)}. Approvals and parent limits apply. "
-            "Bundled skills or commands may be absent. "
+            "Use project-local binaries only: never fetch, install, or run untrusted repo "
+            "code during review unless the task explicitly authorizes it. "
         )
+        referenced = [
+            label
+            for label, pattern in (
+                ("CLAUDE.md", r"\bCLAUDE\.md\b"),
+                (".claude/ paths", r"\.claude/"),
+                ("rules/ paths", r"\brules/"),
+                ("skills/ paths", r"\bskills/"),
+                ("slash commands", r"`/[a-z][a-z0-9-]*`"),
+            )
+            if re.search(pattern, body)
+        ]
+        if referenced:
+            adaptation += (
+                "Not provided by Machina in this session: "
+                + ", ".join(referenced)
+                + "; treat them as unavailable unless the task supplies them. "
+            )
         if unavailable:
             adaptation += (
                 f"These upstream tools are unavailable: {', '.join(unavailable)}. "

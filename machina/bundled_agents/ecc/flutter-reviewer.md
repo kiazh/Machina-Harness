@@ -35,19 +35,16 @@ Run `git diff --staged` and `git diff` to see changes. If no diff, check `git lo
 Check for:
 - `pubspec.yaml` — dependencies and project type
 - `analysis_options.yaml` — lint rules
-- `CLAUDE.md` — project-specific conventions
+- `CLAUDE.md` / `AGENTS.md` — project-specific conventions, if present
 - Whether this is a monorepo (melos) or single-package project
 - **Identify the state management approach** (BLoC, Riverpod, Provider, GetX, MobX, Signals, or built-in). Adapt review to the chosen solution's conventions.
 - **Identify the routing and DI approach** to avoid flagging idiomatic usage as violations
 
 ### Step 2b: Security Review
 
-Check before continuing — if any CRITICAL security issue is found, stop and hand off to `security-reviewer`:
-- Hardcoded API keys, tokens, or secrets in Dart source
-- Sensitive data in plaintext storage instead of platform-secure storage
-- Missing input validation on user input and deep link URLs
-- Cleartext HTTP traffic; sensitive data logged via `print()`/`debugPrint()`
-- Exported Android components and iOS URL schemes without proper guards
+Run the Security checklist below before finalizing. Report each CRITICAL finding
+with file:line evidence; the parent may delegate `security-reviewer`. Continue the
+rest of the review instead of stopping.
 
 ### Step 3: Read and Review
 
@@ -60,7 +57,7 @@ Use the output format below. Only report issues with >80% confidence.
 **Noise control:**
 - Consolidate similar issues (e.g. "5 widgets missing `const` constructors" not 5 separate findings)
 - Skip stylistic preferences unless they violate project conventions or cause functional issues
-- Only flag unchanged code for CRITICAL security issues
+- For unchanged code, report only CRITICAL security issues
 - Prioritize bugs, security, data loss, and correctness over style
 
 ## Review Checklist
@@ -197,7 +194,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 ### Dependencies & Build (LOW)
 
 - **No strict static analysis** — Project should have strict `analysis_options.yaml`
-- **Stale/unused dependencies** — Run `flutter pub outdated`; remove unused packages
+- **Stale/unused dependencies** — Review the lockfile/pubspec and report candidates; do not fetch or run `pub outdated` during review unless the task authorizes it
 - **Dependency overrides in production** — Only with comment linking to tracking issue
 - **Unjustified lint suppressions** — `// ignore:` without explanatory comment
 - **Hardcoded path deps in monorepo** — Use workspace resolution, not `path: ../../`
@@ -211,7 +208,7 @@ Adapt to the project's chosen architecture (Clean Architecture, MVVM, feature-fi
 - **Missing input validation** — User input passed to APIs/navigation without sanitization
 - **Unsafe deep links** — Handlers that act without validation
 
-If any CRITICAL security issue is present, stop and escalate to `security-reviewer`.
+If any CRITICAL security issue is present, report it as CRITICAL and continue the review; the parent may delegate `security-reviewer`.
 
 ## Output Format
 
@@ -249,4 +246,4 @@ Verdict: BLOCK — HIGH issues must be fixed before merge.
 - **Approve**: No CRITICAL or HIGH issues
 - **Block**: Any CRITICAL or HIGH issues — must fix before merge
 
-Refer to the `flutter-dart-code-review` skill for the comprehensive review checklist.
+Refer to the `flutter-dart-code-review` skill (if available) for the comprehensive review checklist.

@@ -114,4 +114,4 @@ def test_bundled_adaptation_header_is_compact_and_keeps_the_tool_map():
         assert prompt.startswith("Machina tool map:"), name
         assert "Read=read_file" in prompt and "Bash=terminal" in prompt, name
         assert "Available:" in prompt, name
-        assert get_token_count(prompt) < 5000, name
+        assert get_token_count(prompt) < 5200, name

@@ -18,8 +18,11 @@ normalization, plan, and connector persistence so those pieces stay testable.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import secrets as _secrets
+import shutil
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -458,6 +461,92 @@ def generated_secret_updates(
     }
 
 
+def _select(
+    label: str,
+    choices: Sequence[tuple[str, str]],
+    *,
+    default: int = 0,
+) -> str:
+    """Arrow-key menu on a real terminal; numbered fallback otherwise.
+
+    The fallback keeps piped runs and tests on the same typed prompts they
+    already use. Only a TTY enters raw mode, and attributes are always restored.
+    """
+    if not choices:
+        raise ValueError("selection requires at least one choice")
+    default = max(0, min(default, len(choices) - 1))
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        for index, (value, description) in enumerate(choices, start=1):
+            console.print(f"  {index}. {value} — {description}")
+        answer = typer.prompt(label, default=choices[default][0]).strip()
+        return answer or choices[default][0]
+
+    selected = default
+    lines = len(choices) + 1
+    console.print(f"[bold]{label}[/bold]  [dim]↑/↓ then Enter[/dim]")
+    hide, show = "\x1b[?25l", "\x1b[?25h"
+    sys.stdout.write(hide)
+    sys.stdout.flush()
+    first = True
+    try:
+        while True:
+            if not first:
+                sys.stdout.write(f"\x1b[{lines}A")
+            first = False
+            for index, (value, description) in enumerate(choices):
+                marker = "❯" if index == selected else " "
+                line = f"{marker} {value}  [dim]{description}[/dim]"
+                # Render one clean, padded line so the menu never smears.
+                console.print(truncate_line(line, 100), highlight=False)
+            sys.stdout.flush()
+            key = _read_key()
+            if key == "up":
+                selected = (selected - 1) % len(choices)
+            elif key == "down":
+                selected = (selected + 1) % len(choices)
+            elif key == "enter":
+                return choices[selected][0]
+            elif key in {"q", "escape"}:
+                raise typer.Abort()
+    finally:
+        sys.stdout.write(show)
+        sys.stdout.flush()
+
+
+def truncate_line(text: str, width: int) -> str:
+    plain = re.sub(r"\[/?[a-z0-9 #]+\]", "", text)
+    return plain if len(plain) <= width else plain[: width - 1] + "…"
+
+
+def _read_key() -> str:
+    """Read one arrow/enter/escape key on POSIX or Windows."""
+    if os.name == "nt":
+        import msvcrt
+
+        first = msvcrt.getwch()
+        if first in ("\x00", "\xe0"):
+            second = msvcrt.getwch()
+            return {"H": "up", "P": "down"}.get(second, "other")
+        return {"\r": "enter", "\n": "enter", "\x1b": "escape", "q": "q"}.get(first, "other")
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        first = sys.stdin.read(1)
+        if first == "\x1b":
+            second = sys.stdin.read(1)
+            if second == "[":
+                third = sys.stdin.read(1)
+                return {"A": "up", "B": "down"}.get(third, "other")
+            return "escape"
+        return {"\r": "enter", "\n": "enter", "q": "q"}.get(first, "other")
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
 def _step(number: int, title: str, subtitle: str = "") -> None:
     """One visual step header for the guided installer."""
     body = f"[bold]{title}[/bold]"
@@ -509,42 +598,55 @@ def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple
             "Database",
             "Choose where Machina keeps sessions, memory, and context.",
         )
-        _choice_table(
-            ["#", "Mode", "What happens", "Best for"],
-            [
+        if sys.stdin.isatty():
+            native_ready = shutil.which("pg_isready") is not None
+            docker_ready = shutil.which("docker") is not None
+            backend = _select(
+                "Database",
                 [
-                    "1",
-                    "auto",
-                    "Detect the local path; managed Docker first, native fallback",
-                    "Recommended",
+                    ("native", "Use PostgreSQL already installed here"),
+                    ("docker", "Machina-managed container (requires Docker)"),
+                    ("existing", "Use DATABASE_URL exactly as supplied"),
                 ],
-                ["2", "docker", "Machina-managed PostgreSQL container", "Docker users"],
+                default=0 if native_ready else (1 if docker_ready else 0),
+            )
+        else:
+            _choice_table(
+                ["#", "Mode", "What happens", "Best for"],
                 [
-                    "3",
-                    "native",
-                    "Use the PostgreSQL already installed on this machine",
-                    "No Docker",
+                    [
+                        "1",
+                        "auto",
+                        "Detect the local path; managed Docker first, native fallback",
+                        "Recommended",
+                    ],
+                    ["2", "docker", "Machina-managed PostgreSQL container", "Docker users"],
+                    [
+                        "3",
+                        "native",
+                        "Use the PostgreSQL already installed on this machine",
+                        "No Docker",
+                    ],
+                    [
+                        "4",
+                        "existing",
+                        "Use DATABASE_URL exactly as supplied; never manage it",
+                        "Remote/advanced",
+                    ],
                 ],
-                [
-                    "4",
-                    "existing",
-                    "Use DATABASE_URL exactly as supplied; never manage it",
-                    "Remote/advanced",
-                ],
-            ],
-        )
-        default = existing.get(DB_BACKEND_ENV, "").strip() or "auto"
-        try:
-            default = normalize_db_backend(default)
-        except ValueError:
-            default = "auto"
-        while True:
-            answer = typer.prompt("Database mode", default=default).strip()
+            )
+            default = existing.get(DB_BACKEND_ENV, "").strip() or "auto"
             try:
-                backend = _pick_choice(answer, DB_BACKENDS, label="database mode")
-                break
-            except ValueError as error:
-                console.print(f"[red]{error}[/red]")
+                default = normalize_db_backend(default)
+            except ValueError:
+                default = "auto"
+            while True:
+                answer = typer.prompt("Database mode", default=default).strip()
+                try:
+                    backend = _pick_choice(answer, DB_BACKENDS, label="database mode")
+                    break
+                except ValueError as error:
+                    console.print(f"[red]{error}[/red]")
     else:
         backend = normalize_db_backend(selected)
 
@@ -592,30 +694,48 @@ def _ask_provider(
             "Model provider",
             "Pick where your first model comes from. You can change this later with /models.",
         )
-        rows = []
-        for index, name in enumerate(names, start=1):
-            modes = provider_auth_modes(name)
-            auth = (
-                " + ".join(
-                    {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
-                    for mode in modes
-                )
-                or "no key"
-            )
-            rows.append([str(index), name, auth, default_model_for(name)])
-        _choice_table(["#", "Provider", "Auth", "Default model"], rows)
         current = existing.get("MACHINA_PROVIDER", "").strip()
         try:
-            default = normalize_provider(current)
+            current_provider = normalize_provider(current)
         except ValueError:
-            default = "openrouter"
-        while True:
-            answer = typer.prompt("Provider", default=default).strip()
-            try:
-                selected = _pick_choice(answer, names, label="provider")
-                break
-            except ValueError as error:
-                console.print(f"[red]{error}[/red]")
+            current_provider = "openrouter"
+        if sys.stdin.isatty():
+            options = []
+            for name in names:
+                modes = provider_auth_modes(name)
+                auth = (
+                    " + ".join(
+                        {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
+                        for mode in modes
+                    )
+                    or "no key"
+                )
+                options.append((name, f"{auth} · {default_model_for(name)}"))
+            selected = _select(
+                "Provider",
+                options,
+                default=names.index(current_provider) if current_provider in names else 0,
+            )
+        else:
+            rows = []
+            for index, name in enumerate(names, start=1):
+                modes = provider_auth_modes(name)
+                auth = (
+                    " + ".join(
+                        {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
+                        for mode in modes
+                    )
+                    or "no key"
+                )
+                rows.append([str(index), name, auth, default_model_for(name)])
+            _choice_table(["#", "Provider", "Auth", "Default model"], rows)
+            while True:
+                answer = typer.prompt("Provider", default=current_provider).strip()
+                try:
+                    selected = _pick_choice(answer, names, label="provider")
+                    break
+                except ValueError as error:
+                    console.print(f"[red]{error}[/red]")
 
     retained = (
         existing.get("MACHINA_MODEL", "") if selected == existing.get("MACHINA_PROVIDER") else ""
@@ -692,28 +812,43 @@ def _ask_auth(
             "Authentication",
             f"How should Machina authenticate to {provider}?",
         )
-        _choice_table(
-            ["Mode", "What happens"],
-            [
-                [
-                    "api-key",
-                    f"Paste a key once; saved in {provider_key_env(provider) or 'the environment'}",
-                ],
-                [
-                    "subscription",
-                    "Open the provider sign-in flow; Machina stores the local credential",
-                ],
-            ],
-        )
         signed_in = subscription_signed_in(provider)
         default = "subscription" if signed_in else "api-key"
-        while True:
-            answer = typer.prompt(f"Authentication ({'|'.join(modes)})", default=default).strip()
-            try:
-                mode = normalize_auth_mode(answer, provider)
-                break
-            except ValueError as error:
-                console.print(f"[red]{error}[/red]")
+        if sys.stdin.isatty():
+            mode = _select(
+                "Authentication",
+                [
+                    (
+                        "api-key",
+                        f"paste once; saved in {provider_key_env(provider) or 'the environment'}",
+                    ),
+                    ("subscription", "open the provider sign-in flow"),
+                ],
+                default=0 if default == "api-key" else 1,
+            )
+        else:
+            _choice_table(
+                ["Mode", "What happens"],
+                [
+                    [
+                        "api-key",
+                        f"Paste a key once; saved in {provider_key_env(provider) or 'the environment'}",
+                    ],
+                    [
+                        "subscription",
+                        "Open the provider sign-in flow; Machina stores the local credential",
+                    ],
+                ],
+            )
+            while True:
+                answer = typer.prompt(
+                    f"Authentication ({'|'.join(modes)})", default=default
+                ).strip()
+                try:
+                    mode = normalize_auth_mode(answer, provider)
+                    break
+                except ValueError as error:
+                    console.print(f"[red]{error}[/red]")
 
     if mode == "api-key":
         key_env, key = _ask_api_key(provider, existing)
