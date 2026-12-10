@@ -129,7 +129,7 @@ function printResult(host: FeatureHost, result: InteropActionResult): void {
 export const interopCommand: Command = {
 	name: "interop",
 	description: "Register Machina's MCP server with OpenCode, Codex or Hermes",
-	argumentHint: "[status|enable <platform>|disable <platform>]",
+	argumentHint: "[status|refresh|enable|disable]",
 	getArgumentCompletions: argCompletions,
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);

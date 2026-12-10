@@ -70,7 +70,8 @@ const appCommands: Command[] = [
 		name: "changes",
 		description: "Review what each prompt in this chat changed",
 		async run(_args, host) {
-			host.openChanges?.();
+			if (host.openChanges) host.openChanges();
+			else host.print("The Changes view is unavailable in this host.", "warning");
 		},
 	},
 	{
@@ -172,7 +173,8 @@ export async function runCommand({ name, args }: ParsedCommand, host: FeatureHos
 	}
 	// Every command with an argument vocabulary gets `/command help` for free.
 	// Free-text commands (rename, search, route, …) keep "help" as data.
-	if (args.trim() === "help" && command.name !== "help" && command.getArgumentCompletions) {
+	const wantsHelp = ["help", "?", "--help"].includes(args.trim().toLowerCase());
+	if (wantsHelp && command.name !== "help" && command.getArgumentCompletions) {
 		host.print(commandDetail(command), "plain");
 		return;
 	}

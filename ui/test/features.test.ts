@@ -564,7 +564,7 @@ test("/help <command> lists its options; aliases resolve", async () => {
 	assert.match(models, /^\/models /m);
 	assert.match(models, /aliases: \/model/);
 	assert.match(models, /Options:/);
-	assert.match(models, /search/);
+	assert.match(models, /catalog/);
 });
 
 test("/<command> help prints the same detail without running the command", async () => {
@@ -574,6 +574,16 @@ test("/<command> help prints the same detail without running the command", async
 	assert.match(host.last().text, /Options:/);
 	assert.equal(host.calls.length, 0, "help must not open a model picker");
 	assert.equal(host.pickTitles.length, 0);
+});
+
+test("/<command> --help and /<command> ? are aliases for the detail view", async () => {
+	for (const args of ["--help", "?"]) {
+		const host = new FakeHost();
+		await run(`/plan ${args}`, host);
+		assert.match(host.last().text, /^\/plan /);
+		assert.match(host.last().text, /Options:/);
+		assert.equal(host.submitted.length, 0);
+	}
 });
 
 test("unknown command names suggest the closest command", async () => {
@@ -1075,6 +1085,36 @@ test("/keys set saves by default and --no-save stays session-only", async () => 
 	await run("/keys set groq_api_key gsk-x --no-save", host);
 	assert.deepEqual(host.calls.at(-1)!.params, { key: "GROQ_API_KEY", value: "gsk-x", persist: false });
 	assert.match(host.last().text, /session only/);
+});
+
+test("/keys set prompts for the value with a masked editor", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("sk-secret-value");
+	host.responses["secrets.set"] = {
+		message: "OPENAI_API_KEY set (saved to .env)",
+		key: "OPENAI_API_KEY",
+		persisted: true,
+		envFile: ".env",
+		effectiveUpdated: true,
+	};
+	await run("/keys set OPENAI_API_KEY", host);
+	assert.equal(host.asked.at(-1)?.secret, true);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "secrets.set",
+		params: { key: "OPENAI_API_KEY", value: "sk-secret-value", persist: true },
+	});
+	assert.ok(host.printed.every((entry) => !entry.text.includes("sk-secret-value")));
+});
+
+test("/settings suggests the closest key on a typo", async () => {
+	const host = new FakeHost();
+	host.responses["config.get"] = {
+		config: { model: "deepseek", prompt_cache_enabled: true },
+		secrets: [],
+	};
+	await run("/settings prompt_cache_enabeld", host);
+	assert.equal(host.last().kind, "error");
+	assert.match(host.last().text, /Did you mean "prompt_cache_enabled"/);
 });
 
 test("/keys clear resolves a prefix after confirmation", async () => {

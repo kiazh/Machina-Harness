@@ -12,8 +12,9 @@ options.
   bare `/`.
 - **One lookup.** `findCommand` resolves canonical names and aliases.
 - **One detail view.** Every command with an argument vocabulary gets
-  `/command help` for free. Free-text commands keep `help` as data (for
-  example, `/rename help` renames the chat to "help").
+  `/command help`, `/command ?`, or `/command --help` for free. Free-text
+  commands keep `help` as data (for example, `/rename help` renames the chat
+  to "help").
 - **Typo recovery.** Unknown commands, and unknown subcommands in commands
   that use the shared `rejectChoice` helper, suggest the closest valid name.
 - **Bare commands act.** They open the picker, run the report, or prompt for
@@ -95,7 +96,7 @@ RSI evidence; teach, feedback, forget, rollback |
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
-| `/models` | `[search|catalog]` | Opens the model picker (alias `model`) |
+| `/models` | `[query|catalog]` | Opens the model picker (alias `model`) |
 | `/provider` | `[provider name]` | Opens the provider editor; list/add/remove remain available |
 | `/effort` | `[tier]` | Shows effort; a tier sets it |
 | `/route` | `<prompt>` | Prompts for a prompt, then explains the route without a model call |

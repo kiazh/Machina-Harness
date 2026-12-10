@@ -506,7 +506,7 @@ export const modelsCommand: Command = {
 	name: "models",
 	aliases: ["model"],
 	description: "Pick a concrete model by provider",
-	argumentHint: "[search|catalog]",
+	argumentHint: "[query|catalog]",
 	getArgumentCompletions: (prefix: string) => {
 		const typed = prefix.trimStart().toLowerCase();
 		if (/\s/.test(typed)) return null;

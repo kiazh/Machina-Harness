@@ -2,7 +2,7 @@
 
 import { splitSub } from "../commands.ts";
 import { markdownTable } from "../format.ts";
-import { options, type Command } from "./types.ts";
+import { options, rejectChoice, type Command } from "./types.ts";
 import type { PluginsResult } from "../protocol.ts";
 
 export const pluginsCommand: Command = {
@@ -13,7 +13,8 @@ export const pluginsCommand: Command = {
 	async run(args, host) {
 		const [sub] = splitSub(args);
 		if (sub && sub !== "list") {
-			throw new Error(`Unknown /plugins option "${sub}". Try: list.`);
+			rejectChoice(host, "plugins", sub, ["list"], "/plugins [list]");
+			return;
 		}
 		const { directory, plugins } = await host.request<PluginsResult>("platform.plugins", {});
 		if (!plugins.length) {
