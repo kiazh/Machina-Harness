@@ -18,12 +18,22 @@ from machina.tools.agents import _auto_route_agent
         ("find the bug in the parser and fix it", "coder"),
         ("build the login page like this mockup", "coder"),
         ("implement and port the model into the project", "coder"),
+        ("build a React dashboard", "coder"),
         ("research and compare the available libraries", "researcher"),
         ("plan this change into an openspec proposal with tasks", "spec-planner"),
     ],
 )
 def test_auto_route_picks_the_right_specialist(task, expected):
     assert _auto_route_agent(task) == expected
+
+
+def test_family_inference_keeps_the_action_verb():
+    # Search drops "build"/"review" as noise; routing must not, or a terse
+    # build request falls through to the general harness.
+    from machina.skills.search import infer_task_families
+
+    assert "implementing" in infer_task_families("build a React dashboard")
+    assert "reviewing" in infer_task_families("review the deployment config")
 
 
 def test_auto_route_falls_back_to_harness_when_no_family():

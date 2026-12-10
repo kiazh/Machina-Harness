@@ -261,7 +261,9 @@ def infer_task_families(query: str, recent_texts: Iterable[str] = ()) -> frozens
     for extra in recent_texts:
         if extra:
             text += " " + str(extra)
-    tokens = set(normalize_tokens(text))
+    # Search drops action verbs as noise, but routing needs them: "build"
+    # and "review" ARE the family signal for a terse request.
+    tokens = set(_intent_tokens(text))
     return frozenset(family for family, members in _FAMILY_MEMBERS.items() if tokens & members)
 
 
@@ -411,7 +413,7 @@ class _Retrieved:
 _MAX_CACHED_TOKEN_INPUT = 512
 
 
-def _normalize_tokens_uncached(text: str) -> tuple[str, ...]:
+def _tokenize(text: str, *, drop_stopwords: bool) -> tuple[str, ...]:
     folded = text.casefold()
     for source, replacement in ALIAS_REPLACEMENTS:
         folded = folded.replace(source, replacement)
@@ -419,12 +421,36 @@ def _normalize_tokens_uncached(text: str) -> tuple[str, ...]:
     result: list[str] = []
     for word in words:
         result.extend(SYNONYM_EXPANSIONS.get(word, word).split())
-    return tuple(word for word in result if word not in STOPWORDS and len(word) > 1)
+    return tuple(
+        word for word in result if len(word) > 1 and (not drop_stopwords or word not in STOPWORDS)
+    )
+
+
+def _normalize_tokens_uncached(text: str) -> tuple[str, ...]:
+    return _tokenize(text, drop_stopwords=True)
+
+
+def _intent_tokens_uncached(text: str) -> tuple[str, ...]:
+    """Tokens for task-family inference: action verbs stay meaningful."""
+    return _tokenize(text, drop_stopwords=False)
 
 
 @lru_cache(maxsize=4096)
 def _normalize_tokens_cached(text: str) -> tuple[str, ...]:
     return _normalize_tokens_uncached(text)
+
+
+@lru_cache(maxsize=1024)
+def _intent_tokens_cached(text: str) -> tuple[str, ...]:
+    return _intent_tokens_uncached(text)
+
+
+def _intent_tokens(text: str) -> tuple[str, ...]:
+    return (
+        _intent_tokens_cached(text)
+        if len(text) <= _MAX_CACHED_TOKEN_INPUT
+        else _intent_tokens_uncached(text)
+    )
 
 
 def normalize_tokens(text: str) -> list[str]:

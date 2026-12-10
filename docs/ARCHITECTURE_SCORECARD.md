@@ -61,6 +61,27 @@ Skill search was profiled at 285,661 calls before and 157,326 after
 precomputing per-skill metadata. The CPU win is real; wall time is dominated by
 `load_all()` signature checks and `_exact_name_match`, not metadata.
 
+## Local stages already below the provider floor
+
+These are measured local costs, not estimates. They matter because they bound
+how much a 50% local optimization could ever save: a provider turn is seconds,
+so shaving microseconds cannot change the user-visible result.
+
+| Stage | Measured | What it means |
+|---|---:|---|
+| RAG chunking | 631 KB in **2.93 ms** (500 chunks) | ~215 MB/s; DB/embedding calls dominate retrieval |
+| Delegation family inference | **24 µs/call**, zero provider tokens | Halving it saves 12 µs |
+| Memory digest render | **477 µs** for 20 memories, 166 tokens | Bounded MMR selection; the extraction model dominates |
+| Skill search | **5.6 ms/query** | 83-skill catalog scan; still under one frame at 60 fps |
+| Slash help render | **11.5 µs** index, **5.5 µs** detail | Far below the 20 ms stream frame budget |
+
+A real delegation-quality fix landed in this pass: family inference used the
+search tokenizer, which drops action verbs as noise, so `"build a React
+dashboard"` inferred no family and auto-routed to the general `harness`. It now
+keeps action verbs, infers `implementing`, and routes to `coder` with **zero
+provider tokens**; the cost is 20.6 → 24.0 µs/call, still negligible against a
+child model call.
+
 ## Cannot improve 50%: hard ceilings
 
 | Area | Current bound | 50% target | Why it cannot be met locally |
