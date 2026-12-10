@@ -193,10 +193,10 @@ _PREVIEW_MARKDOWN_SUFFIXES = frozenset({".md", ".markdown", ".mdx"})
 def _pdf_preview(data: bytes) -> tuple[str | None, int | None, str]:
     """Extract bounded PDF text with pypdf, keeping a PyPDF2 fallback."""
     try:
-        import pypdf as PyPDF2
+        import PyPDF2
     except ImportError:
         try:
-            import PyPDF2
+            import pypdf as PyPDF2
         except ImportError:
             return None, None, "PDF text extraction is unavailable; press o to open it externally."
     try:

@@ -258,10 +258,10 @@ class FileLoader:
     def _load_pdf(self, file_path: Path, data: bytes) -> Document:
         """Parse PDF bytes captured from the descriptor (PDF is never reopened)."""
         try:
-            import pypdf as PyPDF2
+            import PyPDF2
         except ImportError:
             try:
-                import PyPDF2
+                import pypdf as PyPDF2
             except ImportError:
                 raise _validation_error(
                     "PDF support requires pypdf. Install with: pip install pypdf"
