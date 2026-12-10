@@ -136,3 +136,18 @@ machina             # open the TUI
 
 Connector connection health is reported by `/mcp`; a saved OAuth starter is
 configured but not connected until the human authorizes it there.
+
+## Guided uninstall
+
+`machina uninstall` shows an inventory first, then offers three modes:
+
+- `everything` — removes every present item: PATH/shim, virtualenv, `.env`,
+  local config/data (`~/.machina`), the managed Docker database, the Postgres
+  database, Homebrew PostgreSQL if present, and the source checkout.
+- `choose` — asks one yes/no question per item, with data and the checkout
+  kept by default.
+- `cancel` — exits without deleting anything.
+
+Nothing is removed until the final confirmation. `everything` requires typing
+`DELETE`; `choose` uses a final yes/no confirmation. A pip install directory
+is never treated as a source checkout, so it is not deleted wholesale.

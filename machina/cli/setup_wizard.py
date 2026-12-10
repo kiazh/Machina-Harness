@@ -27,6 +27,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 import typer
+from rich import box
+from rich.panel import Panel
+from rich.table import Table
 
 from machina.cli import output
 from machina.cli.output import console
@@ -455,6 +458,38 @@ def generated_secret_updates(
     }
 
 
+def _step(number: int, title: str, subtitle: str = "") -> None:
+    """One visual step header for the guided installer."""
+    body = f"[bold]{title}[/bold]"
+    if subtitle:
+        body += f"\n[dim]{subtitle}[/dim]"
+    console.print()
+    console.print(
+        Panel(
+            body,
+            title=f"[bold cyan]Step {number} of 4[/bold cyan]",
+            border_style="cyan",
+            box=box.ROUNDED,
+            padding=(0, 2),
+        )
+    )
+
+
+def _choice_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    table = Table(
+        box=box.SIMPLE_HEAD,
+        header_style="bold cyan",
+        show_edge=False,
+        pad_edge=False,
+        padding=(0, 1),
+    )
+    for header in headers:
+        table.add_column(header)
+    for row in rows:
+        table.add_row(*row)
+    console.print(table)
+
+
 def _pick_choice(answer: str, choices: Sequence[str], *, label: str) -> str:
     text = str(answer or "").strip().lower()
     if text.isdigit():
@@ -469,12 +504,35 @@ def _pick_choice(answer: str, choices: Sequence[str], *, label: str) -> str:
 def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple[str, str]:
     current_url = existing.get("DATABASE_URL", "").strip()
     if selected is None:
-        console.print("[bold]Database[/bold]")
-        console.print("  1. auto      Prefer the managed Docker container; keep native PostgreSQL")
-        console.print("               untouched unless the URL is the default local machina DB.")
-        console.print("  2. docker    Use Machina's managed Docker PostgreSQL container.")
-        console.print("  3. native    Use a PostgreSQL server you installed on this machine.")
-        console.print("  4. existing  Use DATABASE_URL exactly as supplied; never manage it.")
+        _step(
+            1,
+            "Database",
+            "Choose where Machina keeps sessions, memory, and context.",
+        )
+        _choice_table(
+            ["#", "Mode", "What happens", "Best for"],
+            [
+                [
+                    "1",
+                    "auto",
+                    "Detect the local path; managed Docker first, native fallback",
+                    "Recommended",
+                ],
+                ["2", "docker", "Machina-managed PostgreSQL container", "Docker users"],
+                [
+                    "3",
+                    "native",
+                    "Use the PostgreSQL already installed on this machine",
+                    "No Docker",
+                ],
+                [
+                    "4",
+                    "existing",
+                    "Use DATABASE_URL exactly as supplied; never manage it",
+                    "Remote/advanced",
+                ],
+            ],
+        )
         default = existing.get(DB_BACKEND_ENV, "").strip() or "auto"
         try:
             default = normalize_db_backend(default)
@@ -529,9 +587,23 @@ def _ask_provider(
     if provider is not None:
         selected = normalize_provider(provider)
     else:
-        console.print("[bold]Provider[/bold]")
+        _step(
+            2,
+            "Model provider",
+            "Pick where your first model comes from. You can change this later with /models.",
+        )
+        rows = []
         for index, name in enumerate(names, start=1):
-            console.print(f"  {index}. {name}")
+            modes = provider_auth_modes(name)
+            auth = (
+                " + ".join(
+                    {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
+                    for mode in modes
+                )
+                or "no key"
+            )
+            rows.append([str(index), name, auth, default_model_for(name)])
+        _choice_table(["#", "Provider", "Auth", "Default model"], rows)
         current = existing.get("MACHINA_PROVIDER", "").strip()
         try:
             default = normalize_provider(current)
@@ -615,6 +687,24 @@ def _ask_auth(
     elif len(modes) == 1:
         mode = modes[0]
     else:
+        _step(
+            3,
+            "Authentication",
+            f"How should Machina authenticate to {provider}?",
+        )
+        _choice_table(
+            ["Mode", "What happens"],
+            [
+                [
+                    "api-key",
+                    f"Paste a key once; saved in {provider_key_env(provider) or 'the environment'}",
+                ],
+                [
+                    "subscription",
+                    "Open the provider sign-in flow; Machina stores the local credential",
+                ],
+            ],
+        )
         signed_in = subscription_signed_in(provider)
         default = "subscription" if signed_in else "api-key"
         while True:
@@ -633,14 +723,29 @@ def _ask_auth(
 
 
 def _ask_connectors(catalog: Sequence[Mapping[str, Any]]) -> tuple[ConnectorChoice, ...]:
-    console.print()
-    console.print("[bold]Starter connectors[/bold] (optional; Enter for none)")
-    for index, entry in enumerate(catalog, start=1):
-        setup_type = str((entry.get("setup") or {}).get("type") or "setup")
-        console.print(f"  {index}. {entry['displayName']} ({entry['id']}) — {setup_type}")
+    _step(
+        4,
+        "MCP connectors & integrations",
+        "Optional. Choose the services Machina may connect to; none are launched here.",
+    )
+    _choice_table(
+        ["#", "Connector", "Needs", "What it gives you"],
+        [
+            [
+                str(index),
+                f"{entry['displayName']} ({entry['id']})",
+                {"oauth": "browser sign-in", "secret": "API key", "gateway_url": "gateway URL"}.get(
+                    str((entry.get("setup") or {}).get("type") or ""), "setup"
+                ),
+                str(entry.get("description") or "").split(".")[0][:88],
+            ]
+            for index, entry in enumerate(catalog, start=1)
+        ]
+        + [["0", "Skip", "—", "Do not configure a connector now"]],
+    )
     while True:
         answer = typer.prompt(
-            "Configure connectors by number or id (comma-separated)",
+            "Configure MCP/connectors by number or id (comma-separated; Enter for none)",
             default="",
             show_default=False,
         )
