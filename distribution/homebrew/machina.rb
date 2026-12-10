@@ -2,7 +2,7 @@ class Machina < Formula
   desc "Setup launcher for the Machina terminal agent harness"
   homepage "https://github.com/kiazh/Machina-Harness"
   url "https://github.com/kiazh/Machina-Harness/releases/download/v2.5.2/machina-harness-2.5.2.tgz"
-  sha256 "0983b82200f0d0906185f99a3d9f56715be3644dd7661ebe161afd0074754001"
+  sha256 "c7ae16a9077309d0ca1bfdf3e512181d3b768cdc50ef88fe71aeeb9820914cf5"
   license "MIT"
 
   depends_on "node"
