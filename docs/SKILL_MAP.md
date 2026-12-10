@@ -43,15 +43,16 @@ does not answer the question. Reading every skill for a task is a regression.
 
 | Skill | Tokens | Task families | Role | Recommendation |
 |---|---:|---|---|---|
-| `ecc-coding-standards` | 3062 | - | deep reference | read only after the primary is insufficient |
-| `ecc-security-review` | 3100 | - | deep reference | read only after the primary is insufficient |
-| `ecc-api-design` | 3266 | - | deep reference | read only after the primary is insufficient |
-| `ecc-intent-driven-development` | 3316 | - | deep reference | read only after the primary is insufficient |
-| `ecc-fastapi-patterns` | 3342 | - | deep reference | read only after the primary is insufficient |
-| `ecc-git-workflow` | 3822 | - | deep reference | read only after the primary is insufficient |
-| `ecc-prompt-optimizer` | 3934 | - | deep reference | read only after the primary is insufficient |
-| `ecc-python-patterns` | 4141 | - | deep reference | read only after the primary is insufficient |
-| `ecc-python-testing` | 4357 | - | deep reference | read only after the primary is insufficient |
+| `ecc-coding-standards` | 3062 | refactoring,maintenance | deep reference | read only after the primary is insufficient |
+| `ecc-security-review` | 3100 | security-review | deep reference | read only after the primary is insufficient |
+| `ecc-api-design` | 3266 | backend-api | deep reference | read only after the primary is insufficient |
+| `ecc-intent-driven-development` | 3316 | documentation,research | deep reference | read only after the primary is insufficient |
+| `ecc-fastapi-patterns` | 3342 | backend-api | deep reference | read only after the primary is insufficient |
+| `ecc-docker-patterns` | 3477 | deployment | deep reference | read only after the primary is insufficient |
+| `ecc-git-workflow` | 3822 | maintenance | deep reference | read only after the primary is insufficient |
+| `ecc-prompt-optimizer` | 3934 | documentation,research | deep reference | read only after the primary is insufficient |
+| `ecc-python-patterns` | 4141 | backend-api,refactoring | deep reference | read only after the primary is insufficient |
+| `ecc-python-testing` | 4357 | testing | deep reference | read only after the primary is insufficient |
 | `web-search` | 93 | research | primary | default for its task family |
 | `yaml-agent-config` | 110 | backend-api,refactoring | primary | default for its task family |
 | `embedding-finetuning` | 143 | research,data-analysis | primary | default for its task family |
@@ -86,54 +87,43 @@ does not answer the question. Reading every skill for a task is a regression.
 | `rate-limiting` | 315 | backend-api | primary | default for its task family |
 | `observability-otel` | 320 | debugging,maintenance | primary | default for its task family |
 | `prompt-injection-defense` | 355 | security-review | primary | default for its task family |
-| `ecc-latency-critical-systems` | 430 | - | primary | default for its task family |
-| `ecc-benchmark-optimization-loop` | 477 | - | primary | default for its task family |
-| `ecc-api-connector-builder` | 544 | - | primary | default for its task family |
+| `ecc-agent-harness-construction` | 386 | backend-api,refactoring | primary | default for its task family |
+| `ecc-latency-critical-systems` | 430 | debugging,deployment | primary | default for its task family |
+| `ecc-benchmark-optimization-loop` | 477 | refactoring,testing | primary | default for its task family |
+| `ecc-api-connector-builder` | 544 | backend-api | primary | default for its task family |
 | `design-taste` | 555 | design-extraction,design-review | primary | default for its task family |
 | `persistent-service` | 680 | deployment,backend-api | primary | default for its task family |
 | `fast-anything` | 818 | performance-tuning,native-build | primary | default for its task family |
-| `ecc-mcp-server-patterns` | 859 | - | primary | default for its task family |
-| `ecc-postgres-patterns` | 979 | - | primary | default for its task family |
+| `ecc-mcp-server-patterns` | 859 | backend-api | primary | default for its task family |
+| `ecc-postgres-patterns` | 979 | backend-api,data-analysis | primary | default for its task family |
 | `web-frontend` | 1006 | web-build,frontend-review | primary | default for its task family |
-| `ecc-documentation-lookup` | 1089 | - | primary | default for its task family |
-| `ecc-agent-introspection-debugging` | 1102 | - | primary | default for its task family |
-| `ecc-verification-loop` | 669 | - | process | explicit only; playbook owns this loop |
-| `ecc-search-first` | 1687 | - | process | explicit only; playbook owns this loop |
-| `ecc-tdd-workflow` | 4962 | - | process | explicit only; playbook owns this loop |
-| `ecc-agent-harness-construction` | 443 | - | quarantined | rewrite or remove: scanner blocks it |
-| `ecc-cost-aware-llm-pipeline` | 1463 | - | quarantined | rewrite or remove: scanner blocks it |
-| `ecc-agent-architecture-audit` | 2354 | - | quarantined | rewrite or remove: scanner blocks it |
-| `ecc-error-handling` | 2590 | - | quarantined | rewrite or remove: scanner blocks it |
-| `ecc-docker-patterns` | 3545 | - | quarantined | rewrite or remove: scanner blocks it |
-| `ecc-content-hash-cache-pattern` | 1235 | - | reference | deep reference for its family |
-| `ecc-deep-research` | 1373 | - | reference | deep reference for its family |
-| `ecc-growth-log` | 1466 | - | reference | deep reference for its family |
-| `ecc-iterative-retrieval` | 1507 | - | reference | deep reference for its family |
-| `ecc-regex-vs-llm-structured-text` | 1554 | - | reference | deep reference for its family |
-| `ecc-architecture-decision-records` | 1588 | - | reference | deep reference for its family |
-| `ecc-production-audit` | 1613 | - | reference | deep reference for its family |
+| `ecc-documentation-lookup` | 1089 | research,documentation | primary | default for its task family |
+| `ecc-agent-introspection-debugging` | 1102 | debugging | primary | default for its task family |
+| `ecc-verification-loop` | 669 | testing,maintenance | process | explicit only; playbook owns this loop |
+| `ecc-search-first` | 1687 | research | process | explicit only; playbook owns this loop |
+| `ecc-tdd-workflow` | 4962 | testing | process | explicit only; playbook owns this loop |
+| `ecc-content-hash-cache-pattern` | 1235 | refactoring,maintenance | reference | deep reference for its family |
+| `ecc-deep-research` | 1373 | research | reference | deep reference for its family |
+| `ecc-cost-aware-llm-pipeline` | 1396 | backend-api,refactoring | reference | deep reference for its family |
+| `ecc-growth-log` | 1466 | documentation,maintenance | reference | deep reference for its family |
+| `ecc-iterative-retrieval` | 1507 | research,debugging | reference | deep reference for its family |
+| `ecc-regex-vs-llm-structured-text` | 1554 | data-analysis | reference | deep reference for its family |
+| `ecc-architecture-decision-records` | 1588 | documentation,research | reference | deep reference for its family |
+| `ecc-production-audit` | 1613 | deployment,security-review | reference | deep reference for its family |
 | `model-extraction-relu` | 1689 | security-offense,machine-learning | reference | deep reference for its family |
-| `ecc-contract-first` | 1862 | - | reference | deep reference for its family |
-| `ecc-inherit-legacy-style` | 1872 | - | reference | deep reference for its family |
-| `ecc-repo-scan` | 1883 | - | reference | deep reference for its family |
-| `ecc-codebase-onboarding` | 1907 | - | reference | deep reference for its family |
-| `ecc-agent-security-hardening` | 1990 | - | reference | deep reference for its family |
-| `ecc-eval-harness` | 2012 | - | reference | deep reference for its family |
-| `ecc-prompt-caching-strategy` | 2047 | - | reference | deep reference for its family |
-| `ecc-mcp-dependency-review` | 2134 | - | reference | deep reference for its family |
+| `ecc-contract-first` | 1862 | backend-api,testing | reference | deep reference for its family |
+| `ecc-inherit-legacy-style` | 1872 | maintenance,refactoring | reference | deep reference for its family |
+| `ecc-repo-scan` | 1883 | maintenance,refactoring | reference | deep reference for its family |
+| `ecc-codebase-onboarding` | 1907 | documentation,research | reference | deep reference for its family |
+| `ecc-agent-security-hardening` | 1990 | security-review | reference | deep reference for its family |
+| `ecc-eval-harness` | 2012 | testing | reference | deep reference for its family |
+| `ecc-prompt-caching-strategy` | 2047 | backend-api,maintenance | reference | deep reference for its family |
+| `ecc-mcp-dependency-review` | 2134 | security-review,maintenance | reference | deep reference for its family |
+| `ecc-agent-architecture-audit` | 2227 | debugging,maintenance | reference | deep reference for its family |
 | `caffe-from-source` | 2230 | machine-learning,native-build | reference | deep reference for its family |
-| `ecc-hexagonal-architecture` | 2301 | - | reference | deep reference for its family |
-| `ecc-database-migrations` | 2699 | - | reference | deep reference for its family |
-| `ecc-deployment-patterns` | 2809 | - | reference | deep reference for its family |
+| `ecc-hexagonal-architecture` | 2301 | refactoring,backend-api | reference | deep reference for its family |
+| `ecc-error-handling` | 2515 | backend-api,refactoring | reference | deep reference for its family |
+| `ecc-database-migrations` | 2699 | backend-api,deployment | reference | deep reference for its family |
+| `ecc-deployment-patterns` | 2809 | deployment | reference | deep reference for its family |
 
-Total: **82 skills**, **104,050 body tokens**.
-
-## Quarantined by the injection scanner
-
-- `ecc-agent-architecture-audit` (2354 tokens): Skill content contains potential prompt injection pattern (matched: system\s+prompt...)
-- `ecc-agent-harness-construction` (443 tokens): Skill content contains potential prompt injection pattern (matched: system\s+prompt...)
-- `ecc-cost-aware-llm-pipeline` (1463 tokens): Skill content contains potential prompt injection pattern (matched: system\s+prompt...)
-- `ecc-docker-patterns` (3545 tokens): Skill content contains potential prompt injection pattern (matched: exfiltrat\w*...)
-- `ecc-error-handling` (2590 tokens): Skill content contains potential prompt injection pattern (matched: developer\s+message...)
-
-These skills are currently unreachable through search. They stay as vendored data until rewritten or removed from the curated bundle.
+Total: **82 skills**, **103,656 body tokens**.
