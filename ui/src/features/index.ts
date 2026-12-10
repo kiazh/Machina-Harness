@@ -1,7 +1,7 @@
 // Re-exports all feature commands and maintains the same public API.
 
 import type { SlashCommand } from "@earendil-works/pi-tui";
-import { closestName, commandDetail, findCommand, helpText, type ParsedCommand } from "../commands.ts";
+import { aliasesFor, closestName, commandDetail, findCommand, helpText, type ParsedCommand } from "../commands.ts";
 import type { SessionResult } from "../protocol.ts";
 import { codexCommands } from "./codex.ts";
 import { sessionCommands } from "./sessions.ts";
@@ -76,7 +76,6 @@ const appCommands: Command[] = [
 	},
 	{
 		name: "clear",
-		aliases: ["cls"],
 		description: "Clear the terminal and start a new chat",
 		async run(_args, host) {
 			host.clear();
@@ -94,7 +93,6 @@ const appCommands: Command[] = [
 	},
 	{
 		name: "exit",
-		aliases: ["quit", "q"],
 		description: "Quit Machina",
 		async run(_args, host) {
 			await host.exit();
@@ -121,6 +119,11 @@ const helpCommand: Command = {
 		host.print(helpText(COMMANDS, args), "plain");
 	},
 };
+
+function withAliases(command: Command): Command {
+	const aliases = aliasesFor(command.name);
+	return aliases.length ? { ...command, aliases } : command;
+}
 
 const COMMANDS: Command[] = [
 	helpCommand,
@@ -153,7 +156,7 @@ const COMMANDS: Command[] = [
 	...settingsCommands,
 	...workspaceCommands,
 	...appCommands,
-];
+].map(withAliases);
 
 /** All commands offered by editor autocomplete and the grouped help catalog. */
 export const SLASH_COMMANDS: SlashCommand[] = COMMANDS;

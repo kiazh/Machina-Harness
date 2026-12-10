@@ -10,7 +10,9 @@ options.
 - **One parser.** `parseCommand` accepts `/name args`, is case-insensitive for
   the name, preserves argument case, and returns `undefined` for `//…` and
   bare `/`.
-- **One lookup.** `findCommand` resolves canonical names and aliases.
+- **One lookup.** `findCommand` resolves canonical names and aliases from a
+  single `COMMAND_ALIASES` map. The in-flight turn guard canonicalizes the
+  same way, so `/compress` takes exactly the `/compact` path.
 - **One detail view.** Every command with an argument vocabulary gets
   `/command help`, `/command ?`, or `/command --help` for free. Free-text
   commands keep `help` as data (for example, `/rename help` renames the chat

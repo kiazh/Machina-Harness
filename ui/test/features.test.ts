@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, type SelectItem } from "@earendil-works/pi-tui";
-import { parseCommand } from "../src/commands.ts";
+import { COMMAND_ALIASES, parseCommand } from "../src/commands.ts";
 import { type AskTextOptions, type FeatureHost, type NoticeKind, runCommand, SLASH_COMMANDS } from "../src/features/index.ts";
 import { formatGrowthReport } from "../src/features/growth.ts";
 import { CURATED_MODELS, buildModelPickerRows, canonicalProvider, fetchModelGroups, filterCuratedModels, filterModelGroups } from "../src/features/models.ts";
@@ -543,7 +543,11 @@ test("every command has a description and unique name", () => {
 	assert.equal(new Set(names).size, names.length);
 	const aliases = SLASH_COMMANDS.flatMap((c) => (c as { aliases?: string[] }).aliases ?? []);
 	assert.equal(new Set(aliases).size, aliases.length);
-	for (const alias of aliases) assert.ok(!names.includes(alias), `alias ${alias} duplicates a command`);
+	assert.deepEqual(new Set(aliases), new Set(Object.keys(COMMAND_ALIASES)), "the dispatch map is the alias source");
+	for (const alias of aliases) {
+		assert.ok(!names.includes(alias), `alias ${alias} duplicates a command`);
+		assert.ok(names.includes(COMMAND_ALIASES[alias]!), `alias ${alias} has no canonical command`);
+	}
 	for (const c of SLASH_COMMANDS) assert.ok(c.description, c.name);
 	for (const required of ["memory", "skills", "context", "compact", "export", "fork", "delete", "settings", "status", "permission", "mode", "approvals", "grants", "route"]) {
 		assert.ok(names.includes(required), required);

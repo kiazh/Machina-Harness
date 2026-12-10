@@ -20,9 +20,34 @@ export function parseCommand(text: string): ParsedCommand | undefined {
 	return { name: head, args: space === -1 ? "" : body.slice(space).trim() };
 }
 
+/** Canonical alias -> command. Single source for dispatch, help, and guards. */
+export const COMMAND_ALIASES: Readonly<Record<string, string>> = {
+	"?": "help",
+	h: "help",
+	cls: "clear",
+	compress: "compact",
+	config: "settings",
+	model: "models",
+	q: "exit",
+	quit: "exit",
+};
+
+/** Resolve an alias to its canonical command name. */
+export function canonicalCommandName(name: string): string {
+	const needle = name.trim().replace(/^\//, "").toLowerCase();
+	return COMMAND_ALIASES[needle] ?? needle;
+}
+
+/** Every alias that resolves to *name*, in declaration order. */
+export function aliasesFor(name: string): string[] {
+	return Object.entries(COMMAND_ALIASES)
+		.filter(([, canonical]) => canonical === name)
+		.map(([alias]) => alias);
+}
+
 /** Find a canonical command by name or alias. */
 export function findCommand<T extends SlashCommand>(commands: T[], name: string): T | undefined {
-	const needle = name.trim().replace(/^\//, "").toLowerCase();
+	const needle = canonicalCommandName(name);
 	return commands.find(
 		(command) =>
 			command.name === needle ||

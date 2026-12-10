@@ -860,7 +860,6 @@ export const settingsCommands: Command[] = [
 	},
 	{
 		name: "settings",
-		aliases: ["config"],
 		description: "Settings menu, or get/set one key (--save to keep it)",
 		argumentHint: "[list|<key> [value] [--save]]",
 		async run(args, host) {

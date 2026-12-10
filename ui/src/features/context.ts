@@ -33,7 +33,6 @@ export const contextCommands: Command[] = [
 	},
 	{
 		name: "compact",
-		aliases: ["compress"],
 		description: "Summarize older context to free up tokens",
 		async run(_args, host) {
 			const current = requireSession(host);
