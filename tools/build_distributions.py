@@ -195,6 +195,12 @@ def build_npm_launcher(root: Path) -> tuple[bytes, str]:
             "package/bin/machina.cjs",
             mode=0o755,
         )
+        _add_file(
+            tar,
+            package_dir / "scripts" / "postinstall.cjs",
+            "package/scripts/postinstall.cjs",
+            mode=0o755,
+        )
 
     payload = _gzip_tar(build)
     return payload, hashlib.sha256(payload).hexdigest()
