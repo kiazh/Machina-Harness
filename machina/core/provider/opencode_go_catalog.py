@@ -29,6 +29,30 @@ CACHE_TTL_SECONDS = 6 * 60 * 60
 SNAPSHOT = Path(__file__).with_name("opencode_go_models.json")
 SOURCE = "opencode-go"
 
+#: Free specialist routes that may not appear in the account's normal model
+#: listing but are selectable through the same Go gateway. Kept as an overlay
+#: so a live refresh cannot hide them from the picker.
+EXTRA_MODELS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "muse-ember-1.1-free",
+        "displayName": "Muse Ember 1.1 Free",
+        "description": "Free specialist for deep review, analysis, and focused multi-step work.",
+        "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "contextWindow": None,
+        "maxOutputTokens": None,
+        "family": "muse-ember",
+        "tools": True,
+        "reasoning": True,
+        "releaseDate": "2026-12-08",
+        "source": SOURCE,
+    },
+)
+
+
+def _with_extra(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen = {str(row.get("id") or "") for row in rows}
+    return [*rows, *(dict(row) for row in EXTRA_MODELS if row["id"] not in seen)]
+
 
 def _optional_int(value: Any) -> int | None:
     try:
@@ -175,8 +199,8 @@ def cached_models(*, now: float | None = None, include_stale: bool = True) -> li
     rows, fetched_at = _read_cache()
     if rows:
         if include_stale or (now or time.time()) - fetched_at < CACHE_TTL_SECONDS:
-            return rows
-    return _read_bundled()
+            return _with_extra(rows)
+    return _with_extra(_read_bundled())
 
 
 def fetch_models(
@@ -216,14 +240,14 @@ def models(
     stamp = time.time() if now is None else now
     rows, fetched_at = _read_cache()
     if rows and not refresh and stamp - fetched_at < CACHE_TTL_SECONDS:
-        return rows
+        return _with_extra(rows)
     live = fetch_models(client=client)
     if live:
         _write_cache(live, now=stamp)
-        return live
+        return _with_extra(live)
     if rows:
-        return rows
-    return _read_bundled()
+        return _with_extra(rows)
+    return _with_extra(_read_bundled())
 
 
 def context_window(model: str) -> int | None:

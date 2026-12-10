@@ -70,8 +70,9 @@ MECHANISMS: dict[str, str] = {
 #: on-demand catalog facts, not always-on prompt text.
 WORKFLOWS: dict[str, str] = {
     "install_skill": (
-        "GitHub repo: repo_stage(url) -> show the digest -> human confirms -> "
-        "repo_activate(digest). Installed skills get schema-v2 metadata once. "
+        "GitHub repo: repo_stage(url) -> show the digest -> if the user asked to "
+        "install, repo_activate(digest); its approval card confirms. Installed skills "
+        "get schema-v2 metadata once. "
         "Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. "
         "Single skill file or URL: skill_learn(source) or `machina learn <source>`; "
         "both generate metadata."

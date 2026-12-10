@@ -66,6 +66,7 @@ def test_bundled_snapshot_lists_the_full_chat_library() -> None:
     assert "deepseek-v4.1-flash" in ids
     assert "deepseek-v4-pro" in ids
     assert "kimi-k3" in ids
+    assert "muse-ember-1.1-free" in ids
     assert "text-embedding-3-small" not in ids
     assert rows[0]["id"] == "deepseek-v4.1-flash"
 
@@ -113,16 +114,19 @@ def test_models_caches_live_rows_and_falls_back_when_stale(
     monkeypatch.setattr(catalog, "fetch_models", lambda **kwargs: live)
 
     first = catalog.models(now=1_000.0)
-    assert [row["id"] for row in first] == ["deepseek-v4.1-flash"]
+    assert first[0]["id"] == "deepseek-v4.1-flash"
+    assert "muse-ember-1.1-free" in {row["id"] for row in first}
     stored = json.loads(cache.read_text())
     assert stored["fetched_at"] == 1_000.0
 
     fresh = catalog.models(now=1_000.0 + 60)
-    assert [row["id"] for row in fresh] == ["deepseek-v4.1-flash"]
+    assert fresh[0]["id"] == "deepseek-v4.1-flash"
+    assert "muse-ember-1.1-free" in {row["id"] for row in fresh}
 
     monkeypatch.setattr(catalog, "fetch_models", lambda **kwargs: [])
     stale = catalog.models(now=1_000.0 + catalog.CACHE_TTL_SECONDS + 1)
-    assert [row["id"] for row in stale] == ["deepseek-v4.1-flash"]
+    assert stale[0]["id"] == "deepseek-v4.1-flash"
+    assert "muse-ember-1.1-free" in {row["id"] for row in stale}
 
 
 def test_context_window_reads_the_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
