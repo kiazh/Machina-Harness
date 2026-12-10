@@ -25,6 +25,12 @@ MAX_LIST_SCAN = 20_000
 DEFAULT_READ_BYTES = 1_048_576  # 1 MiB editable-file default
 MAX_READ_BYTES = 1_048_576
 MAX_SAVE_BYTES = 1_048_576
+#: Preview payloads may carry a rendered image or a PDF's text. Keep both
+#: bounded and disclose truncation rather than silently cutting a document.
+MAX_PREVIEW_BYTES = 12 * 1_048_576
+MAX_PREVIEW_TEXT_BYTES = 1_048_576
+MAX_PREVIEW_PDF_PAGES = 20
+MAX_PREVIEW_PDF_TEXT_BYTES = 200_000
 MAX_DOCUMENT_BYTES = 1_048_576  # per-file client-mirror cap
 TOTAL_MIRROR_BUDGET = 16 * 1_048_576  # 16 MiB logical UTF-8 mirror budget
 MAX_PATH_CHARS = 4096

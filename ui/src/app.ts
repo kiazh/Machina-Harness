@@ -2,8 +2,9 @@
 // driven by the Python gateway. Slash commands live in features.ts.
 
 import { mkdir, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
-import { dirname, resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	type Component,
 	type Editor,
@@ -272,7 +273,12 @@ export class App implements FeatureHost {
 		const reducedMotion = reducedMotionFromEnv(process.env);
 		this.coordinator = new AnimationCoordinator(() => this.tui.requestRender(), reducedMotion);
 		this.footer = new Footer(this.coordinator);
-		this.transcript = new Transcript(this.transcriptView, new ThinkingIndicator(this.coordinator), this.coordinator);
+		this.transcript = new Transcript(
+			this.transcriptView,
+			new ThinkingIndicator(this.coordinator),
+			this.coordinator,
+			(path) => void this.previewFile(path),
+		);
 		this.composer = new ComposerBox(tui, editorTheme, { paddingX: 1 });
 		this.editor = this.composer.editor;
 		// Caret blink: the composer's block obeys the shared phase, and every
@@ -1816,8 +1822,41 @@ export class App implements FeatureHost {
 		this.workspaceCoordinator.reconcileFocus();
 	}
 
+	private async previewFile(path: string): Promise<void> {
+		let target = path;
+		if (path.startsWith("file://")) {
+			try {
+				target = fileURLToPath(path);
+			} catch {
+				this.print("That file link is not a valid path.", "warning");
+				return;
+			}
+		}
+		const surface = this.workspaceSurface;
+		if (!surface) {
+			this.print("File preview is unavailable in this build.", "warning");
+			return;
+		}
+		let root = this.integration?.controller.identity?.resolvedRoot ?? process.cwd();
+		if (target === "~") target = homedir();
+		else if (target.startsWith("~/")) target = join(homedir(), target.slice(2));
+		if (!isAbsolute(target)) target = resolve(root, target);
+		const rel = relative(root, target);
+		if (rel.startsWith("..") || isAbsolute(rel)) {
+			root = dirname(target);
+			const opened = await this.switchWorkspaceRoot(root);
+			if (!opened.ok) {
+				this.print(opened.message, "warning");
+				return;
+			}
+		}
+		const result = await surface.previewPath(target);
+		if (!result.ok) this.print(result.message, "warning");
+	}
+
 	/** Public App facade retained for workspace integration callers and tests. */
 	openWorkspacePath(path: string, options: { preview?: boolean; focus?: boolean } = {}): Promise<void> {
+		this.workspaceSurface?.clearPreview();
 		return this.workspaceCoordinator.openWorkspacePath(path, options);
 	}
 

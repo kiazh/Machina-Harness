@@ -35,6 +35,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "keyring>=25.0.0",
     "agent-client-protocol>=1.0.0,<2",
+    "pypdf>=5.0",
 ]
 
 [project.optional-dependencies]

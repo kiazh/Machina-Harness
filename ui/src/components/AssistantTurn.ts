@@ -5,7 +5,14 @@
 // animates while text is arriving.
 /* eslint-disable no-control-regex -- terminal escape boundaries are the subject matter here. */
 
-import { Markdown, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import {
+	Markdown,
+	stripTerminalSequences,
+	truncateToWidth,
+	visibleWidth,
+	type Component,
+	type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 import { ACTIVITY_INTERVAL_MS, type ActivitySource } from "../design/motion.ts";
 import { ICONS } from "../design/icons.ts";
 import type { ResponseGeometry } from "../design/responseLayout.ts";
@@ -13,6 +20,7 @@ import { chatColumnWidth, transcriptInset } from "../design/spacing.ts";
 import { sanitizeDisplay, sanitizeLabelText } from "../design/text.ts";
 import { BLOCK_GAP } from "../design/tokens.ts";
 import { markdownTheme, theme } from "../theme.ts";
+import { extractFileLinks, type FileLink } from "../links.ts";
 
 /** Per-frame delta coalescing: one sanitize/Markdown update per animation frame. */
 const STREAM_FLUSH_MS = 16;
@@ -121,9 +129,19 @@ function safeEscapeBoundary(text: string): number {
 	return length;
 }
 
+interface LinkHit {
+	y: number;
+	x1: number;
+	x2: number;
+	path: string;
+}
+
 export class AssistantTurn implements Component {
 	private readonly md: Markdown;
 	private readonly label: string;
+	private readonly onOpenFile: ((path: string) => void) | undefined;
+	private links: FileLink[] = [];
+	private linkHits: LinkHit[] = [];
 	private content: string;
 	/** Sanitized projection of `content`; measurement only ever sees this. */
 	private display = "";
@@ -140,10 +158,16 @@ export class AssistantTurn implements Component {
 	private streaming = false;
 	private startedAt = 0;
 
-	constructor(text = "", activity?: ActivitySource, label = "assistant") {
+	constructor(
+		text = "",
+		activity?: ActivitySource,
+		label = "assistant",
+		onOpenFile?: (path: string) => void,
+	) {
 		this.content = text;
 		this.activity = activity;
 		this.label = sanitizeLabelText(label);
+		this.onOpenFile = onOpenFile;
 		// Untrusted content path: assistant prose can echo repo files, web
 		// pages, model output. Sanitize the ASSEMBLED content (not per-delta)
 		// so a control sequence split across deltas cannot evade the filter
@@ -151,6 +175,7 @@ export class AssistantTurn implements Component {
 		// The incremental pass keeps an incomplete escape tail as carry, so
 		// sanitizing chunk-by-chunk is equivalent to one assembled pass.
 		this.display = this.sanitizeStreamChunk(text);
+		this.links = extractFileLinks(this.display);
 		this.md = new Markdown(this.display, 0, 0, markdownTheme, { color: theme.text }, {
 			// Give sections room to breathe: guarantee one blank line before
 			// each heading (unless it is the very first line or already
@@ -165,7 +190,10 @@ export class AssistantTurn implements Component {
 		if (this.streaming === active) return;
 		this.streaming = active;
 		if (active) this.startedAt = Date.now();
-		else this.flush();
+		else {
+			this.flush();
+			this.links = extractFileLinks(this.display);
+		}
 	}
 
 	append(delta: string): void {
@@ -183,6 +211,7 @@ export class AssistantTurn implements Component {
 		this.sanitizeCarry = "";
 		this.content = safe;
 		this.display = this.sanitizeStreamChunk(safe);
+		this.links = extractFileLinks(this.display);
 		this.md.setText(this.display);
 		this.revision++;
 		this.cachedRows.clear();
@@ -289,6 +318,7 @@ export class AssistantTurn implements Component {
 		}
 		const rows = this.md.render(geometry.contentWidth);
 		const output = [...BLOCK_GAP];
+		this.linkHits = [];
 		const label = this.label && this.label !== "assistant" ? theme.secondary(this.label) : "";
 		if (label) output.push(truncateToWidth(`${pad}${label}`, width));
 		const firstBodyIndex = output.length;
@@ -299,14 +329,75 @@ export class AssistantTurn implements Component {
 			const body = `${pad}${index === 0 ? marker : " "} ${line}`;
 			output.push(bodyFits ? body : truncateToWidth(body, width));
 		});
+		this.indexInlineLinks(output, firstBodyIndex, output.length);
+		if (this.links.length > 0 && !this.streaming) {
+			const footerStart = output.length;
+			output.push("");
+			output.push(truncateToWidth(`${pad}  ${this.fileFooterLine(footerStart + 1, pad)}`, width));
+		}
 		if (this.cachedRows.size >= 4) this.cachedRows.clear();
 		this.cachedRows.set(width, { rows: output, marker, streaming: this.streaming, firstBody: rows[0], firstBodyIndex });
 		return output;
 	}
 
+	private indexInlineLinks(lines: string[], start: number, end: number): void {
+		for (let y = start; y < end; y += 1) {
+			const plain = stripTerminalSequences(lines[y] ?? "");
+			for (const link of this.links) {
+				if (!link.label) continue;
+				let from = 0;
+				while (from < plain.length) {
+					const at = plain.indexOf(link.label, from);
+					if (at < 0) break;
+					const x = visibleWidth(plain.slice(0, at));
+					this.linkHits.push({
+						y,
+						x1: x,
+						x2: x + visibleWidth(link.label) - 1,
+						path: link.path,
+					});
+					from = at + link.label.length;
+				}
+			}
+		}
+	}
+
+	private fileFooterLine(y: number, pad: string): string {
+		const shown = this.links.slice(0, 3);
+		let line = `${theme.dim("files")} `;
+		let x = visibleWidth("files ");
+		const baseX = visibleWidth(pad) + 2;
+		for (const [index, link] of shown.entries()) {
+			if (index > 0) {
+				line += theme.dim(" · ");
+				x += 3;
+			}
+			const label = truncateToWidth(link.label, 48);
+			line += markdownTheme.link(label);
+			const width = visibleWidth(label);
+			this.linkHits.push({ y, x1: baseX + x, x2: baseX + x + width - 1, path: link.path });
+			x += width;
+		}
+		if (this.links.length > shown.length) {
+			line += theme.dim(` +${this.links.length - shown.length}`);
+		}
+		return line;
+	}
+
+	handleMouse(event: TuiMouseEvent): { handled: boolean; render: boolean } | undefined {
+		if (event.type !== "click" || event.button !== "left" || !this.onOpenFile) return undefined;
+		const hit = this.linkHits.find(
+			(item) => item.y === event.y && event.x >= item.x1 && event.x <= item.x2,
+		);
+		if (!hit) return undefined;
+		this.onOpenFile(hit.path);
+		return { handled: true, render: false };
+	}
+
 	invalidate(): void {
 		this.md.invalidate();
 		this.cachedRows.clear();
+		this.linkHits = [];
 	}
 
 	/** Commit any pending streamed deltas and drop the frame timer. */

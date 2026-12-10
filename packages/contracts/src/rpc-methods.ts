@@ -202,6 +202,7 @@ export const RPC_METHODS = [
   "workspace.lspControl",
   "workspace.lspStatus",
   "workspace.open",
+  "workspace.preview",
   "workspace.quickOpen",
   "workspace.quickOpenCancel",
   "workspace.read",

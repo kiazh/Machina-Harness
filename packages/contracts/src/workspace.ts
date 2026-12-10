@@ -105,6 +105,23 @@ export interface WorkspaceReadResult {
 	sizeBytes: number;
 }
 
+/** One side-pane preview payload. Text/Markdown/PDF text and image bytes are
+ * mutually exclusive; `message` is the honest fallback when a format cannot
+ * be rendered in the terminal. */
+export interface WorkspacePreviewResult {
+	uri: string;
+	path: string;
+	name: string;
+	mime: string;
+	kind: "text" | "markdown" | "image" | "pdf" | "binary";
+	sizeBytes: number;
+	text?: string | null;
+	base64?: string;
+	pages?: number | null;
+	message?: string;
+	languageId?: string;
+}
+
 export interface WorkspaceReadRefusal {
 	refused: {
 		reason: "binary" | "too-large" | "not-regular" | "unsupported-encoding" | "denied" | "missing";

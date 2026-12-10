@@ -340,6 +340,29 @@ class WorkspaceFiles:
         with self._regular_file(rel) as (_, fd, _), os.fdopen(fd, "rb", closefd=False) as file:
             return file.read(max_bytes)
 
+    def read_bytes(self, rel: str, *, max_bytes: int) -> bytes:
+        """Read a bounded binary file with the same descriptor containment."""
+        if not 0 < max_bytes <= 16 * 1024 * 1024:
+            raise ValueError("binary read limit is out of range")
+        with self._regular_file(rel) as (_, fd, st):
+            if st.st_size > max_bytes:
+                raise WorkspaceError(
+                    "too-large",
+                    f"file is {st.st_size} bytes; the preview limit is {max_bytes}",
+                )
+            chunks: list[bytes] = []
+            remaining = max_bytes + 1
+            while remaining > 0:
+                chunk = os.read(fd, min(1 << 16, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > max_bytes:
+            raise WorkspaceError("too-large", f"file exceeds the {max_bytes}-byte preview limit")
+        return data
+
     @contextmanager
     def _regular_file(self, rel: str) -> Iterator[tuple[Path, int, os.stat_result]]:
         normalized = self.normalized_rel(rel)

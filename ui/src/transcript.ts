@@ -110,6 +110,7 @@ export class Transcript {
 	/** Shown while waiting for the model; removed as soon as output arrives. */
 	private readonly spinner: Component & { start(): void; stop(): void; setMessage?(message: string): void };
 	private readonly coordinator: AnimationCoordinator | undefined;
+	private readonly onOpenFile: ((path: string) => void) | undefined;
 	private current: AssistantTurn | undefined;
 	private wroteText = false;
 	/** True while the current block is still marked streaming. */
@@ -137,10 +138,12 @@ export class Transcript {
 		container: Container,
 		spinner: Component & { start(): void; stop(): void },
 		coordinator?: AnimationCoordinator,
+		onOpenFile?: (path: string) => void,
 	) {
 		this.container = container;
 		this.spinner = spinner;
 		this.coordinator = coordinator;
+		this.onOpenFile = onOpenFile;
 		if (container instanceof TranscriptView) {
 			container.setLiveRowSource(() =>
 				this.spinnerVisible || this.current !== undefined || this.work !== undefined || this.toolSubs.size > 0,
@@ -208,7 +211,11 @@ export class Transcript {
 	}
 
 	addMarkdown(text: string, label = "assistant"): void {
-		this.retain(new AssistantTurn(text, undefined, label));
+		this.retain(this.assistant(text, undefined, label));
+	}
+
+	private assistant(text = "", activity?: ActivitySource, label = "assistant"): AssistantTurn {
+		return new AssistantTurn(text, activity, label, this.onOpenFile);
 	}
 
 	/**
@@ -333,7 +340,7 @@ export class Transcript {
 					if (cursor === finalIndex) continue;
 					const item = segment[cursor]!;
 					if (item.role === "assistant") {
-						group.add(new ThoughtTurn(new AssistantTurn(item.content), true), "thought");
+						group.add(new ThoughtTurn(this.assistant(item.content), true), "thought");
 					} else if (item.role === "tool") {
 						group.add(addTool(item), "tool", item.tool ?? "tool");
 					} else {
@@ -349,12 +356,12 @@ export class Transcript {
 				}
 				if (finalIndex >= 0) {
 					const final = segment[finalIndex]!;
-					if (final.role === "assistant") this.retain(new AssistantTurn(final.content));
+					if (final.role === "assistant") this.retain(this.assistant(final.content));
 				}
 				for (const item of notices) this.addNotice(item.content);
 				continue;
 			}
-			if (entry.role === "assistant") this.retain(new AssistantTurn(entry.content));
+			if (entry.role === "assistant") this.retain(this.assistant(entry.content));
 			else if (entry.role === "tool") this.retain(addTool(entry));
 			else this.addNotice(entry.content);
 			index += 1;
@@ -383,7 +390,7 @@ export class Transcript {
 				return undefined;
 			}
 			if (!this.current) {
-				this.current = new AssistantTurn("", this.activity);
+				this.current = this.assistant("", this.activity);
 				this.current.setStreaming(true);
 				this.assistantStreaming = true;
 				this.retainWork(this.current, "thought");
@@ -490,7 +497,7 @@ export class Transcript {
 			// the current text block to the canonical content so discarded
 			// raw deltas are never exposed alongside it.
 			if (!this.wroteText && completion) {
-				this.retain(new AssistantTurn(completion));
+				this.retain(this.assistant(completion));
 				this.resetDisplayed(completion);
 			} else if (completion && completion !== this.displayedText()) {
 				const displayed = this.displayedText();
@@ -499,7 +506,7 @@ export class Transcript {
 					if (missing) {
 						if (this.current) this.current.append(missing);
 						else {
-							this.current = new AssistantTurn(missing);
+							this.current = this.assistant(missing);
 							this.retain(this.current);
 						}
 						this.appendDisplayed(missing);
@@ -508,7 +515,7 @@ export class Transcript {
 					this.current.setText(completion);
 					this.resetDisplayed(completion);
 				} else {
-					this.retain(new AssistantTurn(completion));
+					this.retain(this.assistant(completion));
 					this.resetDisplayed(completion);
 				}
 			}
