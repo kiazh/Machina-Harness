@@ -1,4 +1,4 @@
-> Archived visual README. The root [README](../README.md) is now the concise technical overview.
+> Archived visual README. The root [README](../README.md) is now the concise overview; [ARCHITECTURE](ARCHITECTURE.md) carries the design.
 > Links below are written for the repository root.
 
 # Machina

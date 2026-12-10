@@ -1,6 +1,6 @@
 # Technical README
 
-Audience: engineers evaluating, operating, or extending Machina. This page describes the current checkout. The root [README](../README.md) is the concise technical overview; the [archived visual README](README_FULL.md) preserves the previous long-form introduction. The [deep audit index](audit/2026-11-29/README.md) is historical analysis whose P0/P1 findings were followed by scoped fixes in commit `3569dae7`.
+Audience: engineers evaluating, operating, or extending Machina. This page describes the current checkout. The root [README](../README.md) is the concise overview, [ARCHITECTURE](ARCHITECTURE.md) is the short design tour, and the [archived visual README](README_FULL.md) preserves the previous long-form introduction. The [deep audit index](audit/2026-11-29/README.md) is historical analysis whose P0/P1 findings were followed by scoped fixes in commit `3569dae7`.
 
 ## Scope and implementation status
 
