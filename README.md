@@ -3,17 +3,17 @@
 
 <h1 align="center">Machina</h1>
 
-<h3 align="center">The coding agent that has to prove it's done.</h3>
+<h3 align="center">Built for agent work that has to survive the turn.</h3>
 
 <p align="center">
-  Machina runs every task through a real workflow: route, plan, implement,
-  test, and review. It keeps state in PostgreSQL, binds approvals to the exact
-  action you reviewed, and routes skills and agents without wasting tokens on
-  meta-decisions.
+  Machina is a terminal coding-agent harness with durable turns, exact
+  approvals, recoverable context, and deterministic routing. It plans,
+  implements, tests, and reviews before a turn is allowed to finish.
 </p>
 
 <p align="center">
-  One terminal. Durable sessions. No "trust me, it works."
+  PostgreSQL state · digest-bound approvals · fenced turn ownership ·
+  terminal workbench
 </p>
 
 <p align="center">
@@ -57,30 +57,199 @@ Then run:
 machina
 ```
 
-`npm` and Homebrew install the launcher. Run `machina` once to finish Setup.
-The npm package intentionally has no lifecycle script, so npm 11 never blocks
-or warns about it.
-
-Setup provisions the database, applies the schema, verifies the install, and
-prints the next command. `machina doctor` checks health at any time.
+Setup asks for your database, model provider, and optional MCP connectors. It
+provisions PostgreSQL, applies the schema, verifies the install, and launches
+the workbench. Run `machina doctor` at any time to check health.
 
 ## Why Machina
 
-Most coding agents stop when the code looks plausible. Machina stops when the
-evidence says it works.
+Most coding agents persist the chat. Machina persists the turn.
 
-The model still writes the code. The harness controls what the model sees,
-which procedure it follows, which tools it can use, and what evidence the turn
-must produce before it is allowed to finish.
+That sounds like an implementation detail until something goes wrong: the
+process dies during an approval, the session unloads, the file changes after
+review, or the context window rolls over. In a chat-first harness, the
+transcript survives but the exact reviewed action may not.
 
-That changes the failure modes you actually care about:
+Machina makes three things durable:
 
-- **No fake "done."** Tests, build, or typecheck run inside the turn, and the diff is reviewed before the turn can finish.
-- **No approval drift.** If a file changes after you approve it, the old approval is invalid.
-- **No lost sessions.** PostgreSQL keeps the turn, claims, context, and artifacts recoverable across restarts.
-- **No wasted routing tokens.** Skill and agent selection is deterministic, with no extra model call.
-- **No specialist guesswork.** The parent agent can route a narrow task to one of 75 built-in roles.
-- **No tool-hopping.** Editor, LSP, Problems, diffs, and review findings live in the same terminal.
+- **The turn is an owned operation.** A fenced claim gives one worker ownership, and a crash leaves committed state plus an expiring claim that another turn can safely take over.
+- **The approval is an execution claim.** A digest binds the command, arguments, targets, working directory, network declarations, file revision, and workspace identity. One claim authorizes one execution.
+- **The context is a projection, not just a summary.** Every provider call gets a fitted view, protected material is disclosed when omitted, and folded history remains searchable and recoverable.
+
+Those three mechanisms are the difference between an agent that looks reliable
+and one that can resume, audit, and defend what it did.
+
+## The three outliers
+
+### 1. A turn is an owned operation
+
+Sessions, context chunks, memory, approvals, usage, goals, and retained
+artifacts are PostgreSQL rows. A turn holds a fenced claim in
+`sessions.claim_owner`, `claim_kind`, and `claim_expires_at`.
+
+A crash leaves committed state and an expiring claim. Another turn can safely
+take over. Approval waits do not hold a database transaction. Headless turns
+can pause on a durable approval and resume the exact reviewed action with a
+fresh claim.
+
+This is why a restart can resume a turn, why an approval can survive a pause,
+and why usage can be audited after the process is gone.
+
+### 2. Approval is an execution claim, not a tool-name rule
+
+Ordered policy rules decide intent. They do not authorize execution by
+themselves. A digest binds the operation, mode, capabilities, targets,
+arguments or shell payload, working directory, network declarations, content
+digest, workspace identity, and applicable file base revision.
+
+A separate one-time claim authorizes exactly one execution and is revalidated
+against the live proposal. If the file changes after you approve it, the old
+approval dies. The reviewed action is the action that runs.
+
+### 3. Context is projected, not just summarized
+
+Before every provider call, the request gate fits messages and tool schemas to
+the effective window, protects required material, and discloses omissions.
+
+Older turns can be folded or archived without losing recall. `context_search`
+finds the original excerpt, and `context_read` restores it. Oversized tool
+output is stored exactly before a reduced view is published. If protected
+material cannot fit, the request is refused rather than silently truncated.
+
+The model gets a fitted view. The original evidence remains recoverable.
+
+## What else is rare in a chat-first harness
+
+### Durable artifacts with authorized recovery
+
+Oversized tool results are stored verbatim before any lossy view is published.
+`artifact_read` pages through the original with the true total,
+`artifact_search` finds literal substrings with positions, and
+`artifact_describe` returns metadata.
+
+Every access is re-authorized against the delegation tree. A session can read
+artifacts from its ancestors and descendants, never unrelated sessions.
+Quotas refuse new stores; they never evict live evidence.
+
+### Deterministic skill and agent routing
+
+Skill and agent selection costs zero provider tokens.
+
+- **Task families.** Prompts normalize into canonical families. No embedding call, no routing model.
+- **Skill index.** Skills carry aliases, triggers, task families, capabilities, stacks, exclusions, and stages.
+- **Stage-aware loading.** The harness emits a bounded pointer; `skill_read` loads the body only when needed.
+- **Agent routing.** `delegate(agent="auto")` scores 75 built-in agents with 71 curated specialist routes and about 500 trigger phrases.
+- **Measured cost.** Auto-routing takes about 219 microseconds warm, with a 34/34 labeled routing matrix and zero provider tokens.
+
+### Seventy-five specialists with durable ownership
+
+Four core roles plus 71 bundled specialists. Each delegated worker gets its own
+session, turn claim, and usage ledger. The parent keeps `agent_messages`, team
+events, and per-child token counts.
+
+Routing covers React builds, security review, accessibility, Django migrations,
+RAG pipelines, network troubleshooting, documentation, test coverage, and more.
+Ambiguous tasks fall back to a core role instead of inventing a specialist.
+
+### Memory with provenance, not a second summary
+
+- Durable facts, preferences, decisions, events, and transient records.
+- Importance, decay, access tracking, and consolidation.
+- Entity and time graph with provenance edges.
+- Duplicate detection and redaction.
+- Optional approval queue before a write is trusted.
+- Hybrid retrieval and a bounded memory digest.
+- Correction, forgetting, and persona memories.
+
+Memory is queryable and provenance-bearing. It survives sessions and model
+changes.
+
+### RAG in the same database
+
+- Structure-aware document chunking.
+- Embeddings in PostgreSQL via `pgvector`.
+- Hybrid dense and sparse retrieval with reranking.
+- Query-conditioned context, citations, and provenance.
+- `search_documents` for indexed documents; `context_search` for chat history.
+- Retrieval-quality checks in the RAG module.
+
+No external vector service. No pasted document pretending to be retrieval.
+
+### Usage accounting that separates cost from accepted work
+
+The usage ledger records provider tokens, cache reads and writes, estimated and
+unknown calls, model purpose, session ancestry, and cost.
+
+It also reports `acceptedCompletions`, `knownCostUsd`, `unknownCostCalls`, and
+`costPerAcceptedCompletionUsd`. Failed calls, retries, summaries, reranks, and
+consolidation calls count toward cost. Only natural completions count as
+accepted.
+
+### Plugins that run out of process
+
+Plugins use a bounded stdio JSON-RPC host with manifest capabilities, an
+allowlisted environment, no provider keys or OAuth tokens, and approval-gated
+tool calls. Python and TypeScript SDKs are included.
+
+This is isolation, not an OS sandbox. Plugins still run as the user.
+
+### OpenSpec with reviewed plans
+
+A reviewed plan graph, delta specs, ordered tasks, dependency blocking,
+evidence, and archive. The plan layer is confirmation-bound; it is not an
+autonomous runner.
+
+## How a turn works
+
+1. **Route.** Infer the task class and families: bug fix, feature, refactor, performance, review, research, design, web, or complex delivery.
+2. **Plan and inspect.** Load the matching playbook and skill pointer. Inspect the repository and its conventions before editing.
+3. **Implement.** Use the normal tool loop. Post-edit syntax checks catch broken Python, JSON, and TOML immediately.
+4. **Verify.** Run the project's tests, build, or typecheck. A change is not "done" because the model says so.
+5. **Review.** Inspect the diff, review findings, and evidence. File changes invalidate an old approval.
+6. **Delegate when useful.** Hand a scoped task to a specialist, or fan out independent work, with a child session and a token ledger.
+
+The same lifecycle serves the TUI, CLI chat, HTTP/SSE, MCP, and ACP. There is
+no second agent loop with different rules.
+
+## Why Machina over OpenCode
+
+Machina is not proven better than OpenCode overall. The honest split is
+specific:
+
+| Need | Better fit |
+| --- | --- |
+| Turns that survive crashes, restarts, and unloaded sessions | **Machina** |
+| Approvals bound to the exact command, arguments, and file revision | **Machina** |
+| Durable memory, provenance, graph retrieval, and hybrid RAG | **Machina** |
+| Multi-agent ownership, child ledgers, and auditability | **Machina** |
+| Out-of-process plugins with a scrubbed environment | **Machina** |
+| Ordered policy rules with fail-closed execution authority | **Machina** |
+| Broad plugin ecosystem and third-party extensions | **OpenCode** |
+| Native-provider compaction checkpoints | **OpenCode** |
+| Uniform workspace, VCS, and PTY API breadth | **OpenCode** |
+| Zero-ops install with no database | **OpenCode** |
+
+Pick Machina when the work is long, headless, reviewed, or parallel. Pick
+OpenCode when you want a single binary with no database and the broadest plugin
+surface.
+
+## Measured token use
+
+Same task, same workspace, same mock provider, first request only:
+
+| Harness | Input tokens | Tools |
+| ---: | ---: | ---: |
+| Machina | **2,101** | 9 |
+| OpenCode | **6,361** | 12 |
+
+Machina's first request is 4,260 tokens smaller on this fixed task. The same
+harness went from 4,226 to 2,101 input tokens, a 50.28% reduction, with a
+999-token resident prefix.
+
+This is first-request input size. It is not a model-quality, task-success,
+latency, or total-cost ranking. Method:
+[Token efficiency](docs/TOKEN_EFFICIENCY.md) and
+[Head-to-head](docs/platform/HEAD_TO_HEAD.md).
 
 ## What usually goes wrong
 
@@ -92,184 +261,6 @@ That changes the failure modes you actually care about:
 | The harness spends tokens choosing a skill or agent | Routes by task family, triggers, and metadata with no routing model |
 | Subagents are hand-wired and hard to track | Routes to 75 specialists with child sessions, a ledger, and per-child usage |
 | Editing, testing, and review live in different tools | Keeps editor, LSP, Problems, diffs, and review findings in the terminal |
-
-## How a turn works
-
-1. **Route.** Infer the task class and families: bug fix, feature, refactor,
-   performance, review, research, design, web, or a complex delivery.
-2. **Plan and inspect.** Load the matching playbook and skill pointer. Inspect
-   the repository and the relevant conventions before editing.
-3. **Implement.** Use the normal tool loop. Post-edit syntax checks catch broken
-   Python, JSON, and TOML immediately.
-4. **Verify.** Run the project's tests, build, or typecheck. A change is not
-   "done" because the model says so.
-5. **Review.** Inspect the diff, review findings, and evidence. File changes
-   invalidate an old approval.
-6. **Delegate when useful.** Hand a scoped task to a specialist, or fan out
-   independent work, with a child session and a token ledger.
-
-The same turn lifecycle serves the TUI, CLI chat, HTTP/SSE, MCP, and ACP. There
-is no second agent loop with different rules.
-
-## What you get
-
-### Verification before completion
-
-A turn cannot finish just because the model claims success. Playbooks define
-the expected checks, the harness runs tests or build or typecheck, and review
-findings are surfaced inside the turn instead of after merge. Output is
-retained as evidence.
-
-### Approvals that match the action
-
-Approval is not a blanket yes. Machina uses ordered policy rules, digest-bound
-approvals, one-time execution claims, and revalidation before execution. The
-reviewed action is the action that runs. A changed file revision invalidates
-the old approval.
-
-### Durable state
-
-Sessions, claims, context chunks, archives, memories, approvals, grants, usage,
-artifacts, jobs, plans, team events, and RSI records are ordinary PostgreSQL
-rows. That is why a restart can resume a turn, why an approval can survive a
-pause, and why usage can be audited after the process is gone.
-
-- Claim-backed turns with expiring ownership and token-matched release.
-- Additive, transactional migrations; rollback is backup restore.
-- `pgvector` for embeddings, with the rest of the state in normal tables.
-- One database for every surface: TUI, CLI, HTTP/SSE, MCP, and ACP.
-
-Most chat-first harnesses keep a session file or the provider thread. Machina
-can reconstruct the turn from durable state.
-
-### Context that survives long sessions
-
-- Typed context chunks plus a separate archive.
-- Continuity folding for long sessions.
-- A request gate that fits messages and tool schemas to the effective window.
-- Omission disclosure when protected material cannot fit.
-- `context_search` and `context_read` for folded or archived history.
-- Threshold compaction with an LLM summary and deterministic fallback.
-- Recent-turn preservation and a durable checkpoint.
-- Exact tool artifacts retained before a reduced view is published.
-
-The model gets a fitted view. The original evidence remains recoverable.
-
-### Deterministic skill and agent routing
-
-Skill and agent selection is deterministic and token-free.
-
-- **Task families.** The prompt is normalized into canonical families. No embedding call, no routing model, no provider tokens.
-- **Skill index.** Every installed skill has aliases, triggers, task families, capabilities, stacks, and applicability metadata. The index is built once per registry revision.
-- **Stage-aware loading.** The harness emits a bounded pointer to the top matching skills. The full body is loaded with `skill_read` only when the current stage needs it.
-- **Agent routing.** `delegate(agent="auto")` scores the 75 built-in agents by family overlap and curated trigger phrases. Core roles win ties; a registry failure falls back to the built-in scan.
-- **Repo installs.** `repo_stage` scans a GitHub repo and returns a digest-bound plan. `repo_activate` installs validated skills, generates schema-v2 metadata, and never executes repo code. Unprompted links stay staged.
-- **One skill at a time.** `skill_learn` installs a single file or URL and generates its routing metadata immediately.
-
-The result: the model does not spend a turn deciding how to decide. It gets a
-short, relevant skill pointer and a deterministic agent choice.
-
-### Specialist delegation
-
-Seventy-five built-in agents route by task family and curated triggers. Custom
-YAML agents can declare their own `task_families`. Delegation gives each child
-a session, a ledger, a peer mailbox, and per-child usage tracking.
-
-### A terminal workbench
-
-- Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review
-  findings, and live agent, shell, and tool status.
-- Ordered policy rules, digest-bound approvals, one-time execution claims, and
-  revalidation before execution.
-- A changed file revision invalidates the old approval.
-- A visible pane grants no file, edit, command, or network permission.
-
-### Memory that is more than a summary
-
-- Durable facts, preferences, decisions, events, and transient records.
-- Importance, decay, access tracking, and consolidation.
-- Entity and time graph with provenance edges.
-- Duplicate detection and redaction.
-- Optional approval queue before a write is trusted.
-- Hybrid retrieval and a bounded memory digest.
-- Correction, forgetting, and persona memories.
-
-Memory is not a second chat summary. It is a queryable, provenance-bearing
-store that survives sessions and model changes.
-
-### RAG in the same session
-
-- Document ingestion with structure-aware chunking.
-- Embeddings in PostgreSQL via `pgvector`.
-- Hybrid dense and sparse retrieval with reranking.
-- Query-conditioned context, citations, and provenance.
-- `search_documents` for indexed docs; `context_search` for chat history.
-- Evaluation and retrieval-quality checks in the RAG module.
-
-Most harnesses leave RAG to an external service or a pasted document. Machina
-ships it as part of the same session and the same database.
-
-### Operational self-improvement
-
-- Builds a bounded episode from actual tool outcomes, terminal status, tokens,
-  iterations, and skills used.
-- Adjusts skill ranks and tool order within a fixed band.
-- Chooses short task guidance from domain evidence; no extra classifier call.
-- Keeps revisions and supports human feedback over the automatic proxy.
-- Proposals for skills, growth notes, strategy, or harness changes are
-  human-gated.
-- It does **not** rewrite model weights, executable code, permissions, or raw
-  turn text.
-
-This is operational self-improvement with a rollback path, not an ungrounded
-"the model learns" claim.
-
-## Measured token use
-
-Same task, same mock provider, first request only:
-
-| Harness | Input tokens | Tools |
-| ---: | ---: | ---: |
-| Machina | **2,101** | 9 |
-| OpenCode | **6,361** | 12 |
-
-Machina is **3.0x smaller** on that request. The same harness went from
-**4,226 to 2,101 tokens (-50.28%)** in the optimization pass. Resident prefix:
-**999 tokens**.
-
-This is first-request input size, not a model-quality or total-cost claim.
-Method: [Token efficiency](docs/TOKEN_EFFICIENCY.md) and
-[Head-to-head](docs/platform/HEAD_TO_HEAD.md).
-
-## How it compares
-
-| Chat-first harness | Machina |
-| --- | --- |
-| Session file or provider thread | PostgreSQL sessions with claims and resumable turns |
-| Per-call approval or tool allowlist | Policy plus digest-bound approval and execution claim |
-| Best-effort summary compaction | Archive and fold plus request gate and recoverable context |
-| Ad-hoc subagents | 75 routed specialists with a child ledger |
-| Skills copied into a prompt | Indexed, stage-aware skill pointers with metadata |
-| Editor, diffs, and review in another tool | Editor, LSP, Problems, diffs, and review in the terminal |
-| One model for the turn | Planner, supervisor, and worker routing with cost awareness |
-| Local session only | Optional persistent remote host |
-
-## Pick Machina if
-
-- You want the agent to verify its own work before it stops.
-- You care that an approval matches the exact action that executes.
-- You run long sessions and need state to survive restarts.
-- You want deterministic skill and agent routing without extra model calls.
-- You are fine running PostgreSQL to get durable state and exact approvals.
-
-## Do not pick Machina if
-
-- You want a zero-setup chat wrapper.
-- You do not want a database in the loop.
-- You only need one-shot code generation with no review or verification.
-
-Machina asks for PostgreSQL and a real setup. That is the cost of durable state,
-exact approvals, and recoverable context.
 
 ## Setup details
 
@@ -291,7 +282,7 @@ prints the next command. `machina doctor` checks health at any time.
 | **Context** | Typed chunks, archive and fold, request fitting, omission disclosure, exact artifacts, `context_search` and `context_read` |
 | **Compaction** | Threshold compaction, LLM summary with deterministic fallback, recent-turn preservation, durable checkpoint |
 | **Memory** | Provenance-aware recall, hybrid retrieval, digest, correction and forgetting, personas, bounded RSI |
-| **Agents** | 75 roles, auto-routing, custom YAML agents, child sessions, ledger, peer mailbox, team events |
+| **Agents** | 75 roles, 71 curated specialist routes, custom YAML agents, child sessions, ledger, peer mailbox, team events |
 | **Skills** | Deterministic search, schema-v2 metadata, stage-aware pointers, review and approve and revert, repo staging, `skill_learn` |
 | **Workbench** | Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review findings, live status |
 | **OpenSpec** | Reviewed plan graph, delta specs, ordered tasks, dependency blocking, evidence, archive |
@@ -324,17 +315,17 @@ Full contracts and failure semantics: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - [Token efficiency](docs/TOKEN_EFFICIENCY.md)
 - [Architecture scorecard](docs/ARCHITECTURE_SCORECARD.md)
 - [Context and memory](docs/CONTEXT_MEMORY_DEEP_DIVE.md)
+- [OpenCode comparison](docs/platform/OPENCODE-COMPARISON.md)
 - [Operations](OPERATIONS.md)
 - [Security](SECURITY.md)
 - [Archived README](docs/README_FULL.md)
 
 ## Limits
 
-- The model still writes the code. The harness improves context, procedure,
-  verification, and review; it does not guarantee correctness.
+- The model still writes the code. The harness improves context, procedure, verification, and review; it does not guarantee correctness.
 - Provider calls receive what you send them; local execution uses your privileges.
-- Docker is optional. It is required only for the Docker database backend or
-  container sandbox modes.
+- Docker is optional. It is required only for the Docker database backend or container sandbox modes.
+- Plugins are isolated out of process with a scrubbed environment, not sandboxed by the OS.
 - Provider inference, database round trips, and child model calls are external bounds.
 - The token comparison is first-request input size, not a quality or total-cost ranking.
 
