@@ -452,9 +452,9 @@ def setup(
         False, "--non-interactive", help="Create a blank .env without prompting"
     ),
     wizard: bool = typer.Option(
-        True,
-        "--wizard/--no-wizard",
-        help="Guided setup (default): database, provider/auth, and MCP connectors; --no-wizard keeps the legacy env prompts",
+        False,
+        "--wizard",
+        help="Guided setup: database, provider/auth, and MCP connectors",
     ),
     db_backend: str | None = typer.Option(
         None,
@@ -488,11 +488,10 @@ def setup(
     provisioning as ``machina init`` and fails if the schema is not ready.
     On supported Macs, Setup also installs and verifies the native companion.
 
-    Guided setup is the interactive default: database mode
-    (``auto|docker|native|existing``), provider/model plus API key or existing
-    subscription login, and optional MCP connectors. ``--no-wizard`` keeps the
-    legacy environment-key prompts. The non-interactive path stays prompt-free:
-    ``auto`` database, existing environment keys, and no connector changes.
+    ``--wizard`` asks for database mode (``auto|docker|native|existing``),
+    provider/model plus API key or existing subscription login, and optional
+    MCP connectors. The non-interactive path stays prompt-free: ``auto``
+    database, existing environment keys, and no connector changes.
 
     It detects external agent harnesses (OpenCode, Codex, Hermes) and offers
     to register Machina's MCP server with them (``--interop auto|all|none``).
@@ -505,7 +504,7 @@ def setup(
     if not isinstance(non_interactive, bool):
         non_interactive = False
     if not isinstance(wizard, bool):
-        wizard = True
+        wizard = False
     if not isinstance(skip_init, bool):
         skip_init = False
     if not isinstance(db_backend, str):
@@ -527,7 +526,7 @@ def setup(
         set_env_values,
     )
 
-    # Guided is the interactive default; non-interactive stays prompt-free.
+    # Guided stays opt-in; non-interactive stays prompt-free.
     wizard = wizard and not non_interactive
     mode = (interop_mode or "auto").strip().lower()
     if mode not in ("auto", "all", "none"):

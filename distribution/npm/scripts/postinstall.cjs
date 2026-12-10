@@ -15,7 +15,7 @@ if (!process.stdin.isTTY) {
 }
 
 console.log("Machina installed. Starting Setup...");
-const result = spawnSync(process.execPath, [join(__dirname, "..", "bin", "machina.cjs"), "setup"], {
+const result = spawnSync(process.execPath, [join(__dirname, "..", "bin", "machina.cjs"), "setup", "--wizard"], {
   stdio: "inherit",
 });
 if (result.error || result.status !== 0) {
