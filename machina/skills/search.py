@@ -367,6 +367,21 @@ class SearchResult:
     diagnostics: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class _PreparedSkill:
+    """Query-independent metadata material, computed once per index."""
+
+    aliases: tuple[str, ...]
+    triggers: tuple[str, ...]
+    declared_families: tuple[str, ...]
+    capabilities: tuple[str, ...]
+    declared_stack: tuple[str, ...]
+    preconditions: tuple[str, ...]
+    declared_stages: tuple[str, ...]
+    exclusion_phrases: tuple[str, ...]
+    required_tools: tuple[str, ...]
+
+
 @dataclass
 class _Retrieved:
     skill: Any
@@ -384,6 +399,8 @@ class _Retrieved:
     preconditions: tuple[str, ...]
     declared_stages: tuple[str, ...]
     matched_phrases: tuple[str, ...]
+    exclusion_phrases: tuple[str, ...]
+    required_tools: tuple[str, ...]
 
 
 # ─── normalization ───────────────────────────────────────────────────────────
@@ -731,22 +748,14 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
     """
     rows: list[_Retrieved] = []
     folded_raw = descriptor.raw.casefold()
-    for skill, terms, name_words in zip(index.skills, index.docs, index.names, strict=True):
-        legacy = getattr(skill, "metadata", None)
-        typed = _typed_metadata(skill)
-        aliases = tuple(
-            dict.fromkeys(
-                (*_metadata_strings(_meta_value(typed, "aliases")), *_meta_list(legacy, "aliases"))
-            )
-        )
-        exact_spelling = _exact_name_match(skill.name, aliases, descriptor)
+    for skill, terms, name_words, prepared in zip(
+        index.skills, index.docs, index.names, index.prepared, strict=True
+    ):
+        exact_spelling = _exact_name_match(skill.name, prepared.aliases, descriptor)
         triggers = tuple(
-            trigger for trigger in skill.triggers if _trigger_match(trigger, folded_raw)
+            trigger for trigger in prepared.triggers if _contains_whole_token(folded_raw, trigger)
         )
-        declared_families = _declared_families(
-            _meta_list(legacy, "task_families", "task_family", "families"),
-            _metadata_strings(_meta_value(typed, "task_families")),
-        )
+        declared_families = prepared.declared_families
         inferred_families = frozenset(
             family for family, members in _FAMILY_MEMBERS.items() if members & terms.keys()
         )
@@ -756,25 +765,15 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
             for family in _FAMILY_STAGES
             if family in descriptor.families and family in family_pool
         )
-        capabilities = (
-            *_metadata_strings(_meta_value(typed, "capabilities")),
-            *_meta_list(legacy, "capabilities", "capability"),
-        )
+        capabilities = prepared.capabilities
         matched_capabilities = tuple(
             capability
             for capability in capabilities
             if _phrase_in_query(tuple(normalize_tokens(capability)), descriptor)
         )
-        declared_stack = _declared_stack(legacy, name_words, _typed_stack_values(typed))
+        declared_stack = prepared.declared_stack
         matched_stack = tuple(word for word in declared_stack if word in descriptor.stacks)
-        preconditions = tuple(
-            dict.fromkeys(
-                (
-                    *_metadata_strings(_meta_value(typed, "preconditions")),
-                    *_meta_list(legacy, "preconditions"),
-                )
-            )
-        )
+        preconditions = prepared.preconditions
         declared_family_signal = bool(set(declared_families) & set(descriptor.families))
         if not (
             exact_spelling
@@ -809,8 +808,10 @@ def retrieve(index: Any, descriptor: QueryDescriptor) -> list[_Retrieved]:
                 declared_stack=declared_stack,
                 matched_stack=matched_stack,
                 preconditions=preconditions,
-                declared_stages=_declared_stages(typed),
+                declared_stages=prepared.declared_stages,
                 matched_phrases=tuple(phrases),
+                exclusion_phrases=prepared.exclusion_phrases,
+                required_tools=prepared.required_tools,
             )
         )
     return rows
@@ -826,6 +827,12 @@ def _exclusion_reasons(descriptor: QueryDescriptor, skill: Any) -> tuple[str, ..
         *_metadata_strings(_meta_value(typed, "exclusions")),
         *_meta_list(legacy, "not_for", "exclude_when", "exclusions", "hard_exclusions"),
     )
+    return _exclusion_reasons_from_phrases(descriptor, phrases)
+
+
+def _exclusion_reasons_from_phrases(
+    descriptor: QueryDescriptor, phrases: tuple[str, ...]
+) -> tuple[str, ...]:
     reasons = []
     for phrase in phrases:
         tokens = tuple(normalize_tokens(phrase))
@@ -842,6 +849,49 @@ def _required_tools(skill: Any) -> tuple[str, ...]:
         *_meta_list(legacy, "requires_tools", "required_tools", "tools"),
     )
     return tuple(value.strip() for value in values if value.strip())
+
+
+def prepare_skill(skill: Any, name_words: frozenset[str]) -> _PreparedSkill:
+    """Precompute query-independent routing metadata for one skill."""
+    typed = _typed_metadata(skill)
+    legacy = getattr(skill, "metadata", None)
+    aliases = tuple(
+        dict.fromkeys(
+            (*_metadata_strings(_meta_value(typed, "aliases")), *_meta_list(legacy, "aliases"))
+        )
+    )
+    triggers = tuple(trigger.casefold() for trigger in getattr(skill, "triggers", ()) or ())
+    declared_families = _declared_families(
+        _meta_list(legacy, "task_families", "task_family", "families"),
+        _metadata_strings(_meta_value(typed, "task_families")),
+    )
+    capabilities = (
+        *_metadata_strings(_meta_value(typed, "capabilities")),
+        *_meta_list(legacy, "capabilities", "capability"),
+    )
+    preconditions = tuple(
+        dict.fromkeys(
+            (
+                *_metadata_strings(_meta_value(typed, "preconditions")),
+                *_meta_list(legacy, "preconditions"),
+            )
+        )
+    )
+    exclusion_phrases = (
+        *_metadata_strings(_meta_value(typed, "exclusions")),
+        *_meta_list(legacy, "not_for", "exclude_when", "exclusions", "hard_exclusions"),
+    )
+    return _PreparedSkill(
+        aliases=aliases,
+        triggers=triggers,
+        declared_families=declared_families,
+        capabilities=capabilities,
+        declared_stack=_declared_stack(legacy, name_words, _typed_stack_values(typed)),
+        preconditions=preconditions,
+        declared_stages=_declared_stages(typed),
+        exclusion_phrases=exclusion_phrases,
+        required_tools=_required_tools(skill),
+    )
 
 
 def evaluate_applicability(
@@ -1139,12 +1189,12 @@ def execute_search(
             row.skill,
             descriptor,
             available_tools=available,
-            required_tools=_required_tools(row.skill),
+            required_tools=row.required_tools,
             declared_stack=row.declared_stack,
             matched_stack=row.matched_stack,
             preconditions=row.preconditions,
             exact_name=row.exact_spelling is not None,
-            exclusion_reasons=_exclusion_reasons(descriptor, row.skill),
+            exclusion_reasons=_exclusion_reasons_from_phrases(descriptor, row.exclusion_phrases),
         )
         counts[applicability] += 1
         if any(reason.startswith("missing required tool:") for reason in reasons):

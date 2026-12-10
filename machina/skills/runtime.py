@@ -344,6 +344,10 @@ class SkillIndex:
             self.docs.append(terms)
             self.names.append(name)
             df.update(terms.keys())
+        self.prepared = [
+            search_module.prepare_skill(skill, name)
+            for skill, name in zip(self.skills, self.names, strict=True)
+        ]
         self.df = df
         self.doc_count = len(self.skills)
         self.idf = {
