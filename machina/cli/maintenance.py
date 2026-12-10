@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import typer
+from rich import box
 from rich.markup import escape
+from rich.panel import Panel
+from rich.table import Table
 
 from machina import __version__, services
 from machina import interop as interop_mod
@@ -450,7 +454,7 @@ def setup(
     wizard: bool = typer.Option(
         False,
         "--wizard",
-        help="Ask only for database mode, provider authentication, and starter connectors",
+        help="Guided setup: database, provider/auth, and MCP connectors",
     ),
     db_backend: str | None = typer.Option(
         None,
@@ -484,11 +488,10 @@ def setup(
     provisioning as ``machina init`` and fails if the schema is not ready.
     On supported Macs, Setup also installs and verifies the native companion.
 
-    ``--wizard`` asks only for decisions Machina cannot infer: database mode
-    (``auto|docker|native|existing``), provider/model plus API key or existing
-    subscription login, and optional starter connectors. The non-interactive
-    path stays prompt-free: ``auto`` database, existing environment keys, and
-    no connector changes.
+    ``--wizard`` asks for database mode (``auto|docker|native|existing``),
+    provider/model plus API key or existing subscription login, and optional
+    MCP connectors. The non-interactive path stays prompt-free: ``auto``
+    database, existing environment keys, and no connector changes.
 
     It detects external agent harnesses (OpenCode, Codex, Hermes) and offers
     to register Machina's MCP server with them (``--interop auto|all|none``).
@@ -523,6 +526,8 @@ def setup(
         set_env_values,
     )
 
+    # Guided stays opt-in; non-interactive stays prompt-free.
+    wizard = wizard and not non_interactive
     mode = (interop_mode or "auto").strip().lower()
     if mode not in ("auto", "all", "none"):
         console.print(
@@ -1237,42 +1242,107 @@ def uninstall():
                     maintenance_dsn, dbname = split
                 break
 
-    console.print("[bold]What should go?[/bold] (yes/no)")
-    remove_path = typer.confirm("Remove PATH registration (user Path + shim)?", default=True)
-    remove_venv = typer.confirm(f"Delete the virtualenv ({venv_dir})?", default=False)
-    remove_env_file = typer.confirm(f"Delete the env file ({env_file})?", default=False)
-    remove_config = typer.confirm(f"Delete local config ({local_config})?", default=False)
-    remove_docker = (
-        typer.confirm(
-            "Stop and remove the machina-db docker container (its data too)?",
-            default=False,
+    interactive = sys.stdin.isatty()
+    if interactive:
+        console.print(
+            Panel(
+                "[bold]Machina uninstall[/bold]\n"
+                "[dim]Nothing is deleted until you confirm the plan. Data and the checkout default to keep.[/dim]",
+                border_style="red",
+                box=box.ROUNDED,
+                padding=(0, 2),
+            )
         )
-        if has_docker
-        else False
+    inventory = Table(
+        box=box.SIMPLE_HEAD,
+        header_style="bold cyan",
+        show_edge=False,
+        pad_edge=False,
+        padding=(0, 1),
     )
-    drop_db = (
-        typer.confirm(
-            f'DROP the Postgres database "{dbname}" (all sessions/memories/jobs)?',
-            default=False,
+    for label in ("Item", "Location", "Present?"):
+        inventory.add_column(label)
+    inventory.add_row("PATH + shim", "~/.local/bin/machina", "yes" if shim.is_file() else "no")
+    inventory.add_row("Virtualenv", str(venv_dir), "yes" if venv_dir.is_dir() else "no")
+    inventory.add_row("Env file", str(env_file), "yes" if env_file.is_file() else "no")
+    inventory.add_row(
+        "Local config/data", str(local_config), "yes" if local_config.exists() else "no"
+    )
+    inventory.add_row("Docker database", "machina-db", "yes" if has_docker else "no")
+    inventory.add_row(
+        "Postgres database", dbname or "not configured", "yes" if maintenance_dsn else "no"
+    )
+    inventory.add_row(
+        "Homebrew PostgreSQL", "postgresql@16 + pgvector", "yes" if has_brew_pg else "no"
+    )
+    inventory.add_row(
+        "Source checkout",
+        str(app_root),
+        "yes" if _is_source_checkout(app_root) else "no",
+    )
+    if interactive:
+        console.print(inventory)
+        console.print(
+            "[bold]Uninstall mode[/bold]  [cyan]everything[/cyan] = remove every present item  ·  "
+            "[cyan]choose[/cyan] = answer one by one  ·  [cyan]cancel[/cyan]"
         )
-        if maintenance_dsn
-        else False
-    )
-    remove_postgres = (
-        typer.confirm("Uninstall Homebrew postgresql@16 + pgvector entirely?", default=False)
-        if has_brew_pg
-        else False
-    )
-    # Checkout deletion is only offered for a real source tree; site-packages
-    # (or any other install directory) is never a "checkout" to remove.
-    delete_checkout = False
-    if _is_source_checkout(app_root):
-        delete_checkout = typer.confirm(f"Delete the whole checkout ({app_root})?", default=False)
+        uninstall_mode = typer.prompt("Mode", default="choose").strip().lower()
+        if uninstall_mode in {"cancel", "c", "q", "quit", "no"}:
+            console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+            raise typer.Exit(0)
+        everything = uninstall_mode in {"everything", "all", "delete", "1", "yes", "y"}
     else:
-        output.muted(
-            f"Checkout deletion skipped: {app_root} is not a source checkout "
-            "(no .git or pyproject.toml)."
+        # Piped/non-TTY callers keep the historical per-item flow and never
+        # receive an unanswerable mode prompt.
+        everything = False
+
+    if everything:
+        remove_path = True
+        remove_venv = venv_dir.is_dir()
+        remove_env_file = env_file.is_file()
+        remove_config = local_config.exists()
+        remove_docker = has_docker
+        drop_db = maintenance_dsn is not None
+        remove_postgres = has_brew_pg
+        delete_checkout = _is_source_checkout(app_root)
+    else:
+        remove_path = typer.confirm("Remove PATH registration (user Path + shim)?", default=True)
+        remove_venv = typer.confirm(f"Delete the virtualenv ({venv_dir})?", default=False)
+        remove_env_file = typer.confirm(f"Delete the env file ({env_file})?", default=False)
+        remove_config = typer.confirm(f"Delete local config/data ({local_config})?", default=False)
+        remove_docker = (
+            typer.confirm(
+                "Stop and remove the machina-db docker container (its data too)?",
+                default=False,
+            )
+            if has_docker
+            else False
         )
+        drop_db = (
+            typer.confirm(
+                f'DROP the Postgres database "{dbname}" (all sessions/memories/jobs)?',
+                default=False,
+            )
+            if maintenance_dsn
+            else False
+        )
+        remove_postgres = (
+            typer.confirm("Uninstall Homebrew postgresql@16 + pgvector entirely?", default=False)
+            if has_brew_pg
+            else False
+        )
+        # Checkout deletion is only offered for a real source tree; site-packages
+        # (or any other install directory) is never a "checkout" to remove.
+        delete_checkout = False
+        if _is_source_checkout(app_root):
+            delete_checkout = typer.confirm(
+                f"Delete the whole checkout ({app_root})?", default=False
+            )
+        else:
+            output.muted(
+                f"Checkout deletion skipped: {app_root} is not a source checkout "
+                "(no .git or pyproject.toml)."
+            )
     if not remove_path and not any(
         (
             remove_venv,
@@ -1309,6 +1379,19 @@ def uninstall():
     console.print("[bold]Uninstall plan:[/bold]")
     for item in plan:
         console.print(f"  • {escape(item)}")
+    if interactive:
+        if everything:
+            confirmation = typer.prompt(
+                f"Type DELETE to confirm {len(plan)} item(s); anything else cancels",
+                default="",
+                show_default=False,
+            ).strip()
+            if confirmation != "DELETE":
+                console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+                raise typer.Exit(0)
+        elif not typer.confirm(f"Proceed with {len(plan)} item(s)?", default=False):
+            console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+            raise typer.Exit(0)
 
     # 1. PATH: Windows registry + shim file (created by install.sh).
     if remove_path:

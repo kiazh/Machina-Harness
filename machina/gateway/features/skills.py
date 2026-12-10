@@ -235,7 +235,7 @@ async def skills_delete(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     registry = await asyncio.to_thread(_registry)
     skill = registry.get(name)
     if skill and skill.source_type == "builtin-ecc":
-        raise RpcError(INVALID_PARAMS, "ECC skills are bundled defaults and cannot be deleted")
+        raise RpcError(INVALID_PARAMS, "Bundled skills are defaults and cannot be deleted")
     if not registry.delete_skill(name):
         raise RpcError(NOT_FOUND, f"skill {name!r} not found")
     return {"deleted": True}

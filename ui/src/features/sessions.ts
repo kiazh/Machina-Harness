@@ -90,12 +90,26 @@ async function pickAndOpen(host: FeatureHost, title: string, sessions: SessionIn
 const sessionsCommand: Command = {
 	name: "sessions",
 	description: "Resume a session (menu when empty; --all shows workers)",
+	argumentHint: "[words] [--all]",
 	async run(args, host) {
+		const showWorkers = includeWorkers(args);
+		const query = args.replace(/(?:^|\s)--all(?=\s|$)/gi, "").trim();
+		if (query) {
+			const { sessions } = await host.request<SessionListResult>("session.search", { query, limit: 30 });
+			const visible = visibleSessionChoices(sessions, showWorkers).slice(0, 50);
+			if (!visible.length) {
+				host.print(
+					`No sessions match "${query}". Use /search ${query}${showWorkers ? "" : " --all"} to include workers.`,
+					"plain",
+				);
+			} else await pickAndOpen(host, `Sessions matching "${query}"`, visible);
+			return;
+		}
 		const { sessions } = await host.request<SessionListResult>("session.list", { limit: 200 });
 		// The default picker is top-level user conversations only: Maki's
 		// resident chat, delegated workers and archived leftovers stay out of
 		// the way unless the operator explicitly asks for them.
-		const visible = visibleSessionChoices(sessions, includeWorkers(args)).slice(0, 50);
+		const visible = visibleSessionChoices(sessions, showWorkers).slice(0, 50);
 		if (!visible.length) {
 			host.print(
 				sessions.length
@@ -141,7 +155,17 @@ export const sessionCommands: Command[] = [
 		argumentHint: "<words> [--all]",
 		async run(args, host) {
 			const showWorkers = includeWorkers(args);
-			const query = requireArgs(args.replace(/(?:^|\s)--all(?=\s|$)/gi, "").trim(), "/search <words>");
+			let query = args.replace(/(?:^|\s)--all(?=\s|$)/gi, "").trim();
+			if (!query) {
+				const answer = await host.askText({
+					title: "Search sessions",
+					description: "Match words in a session title.",
+					placeholder: "auth refactor",
+				});
+				if (answer === undefined) return;
+				query = answer.trim();
+			}
+			query = requireArgs(query, "/search <words>");
 			const { sessions } = await host.request<SessionListResult>("session.search", { query, limit: 30 });
 			const visible = visibleSessionChoices(sessions, showWorkers);
 			if (!visible.length) {
@@ -160,7 +184,17 @@ export const sessionCommands: Command[] = [
 		argumentHint: "<words>",
 		async run(args, host) {
 			const current = requireSession(host);
-			const query = requireArgs(args, "/recall <words>");
+			let query = args.trim();
+			if (!query) {
+				const answer = await host.askText({
+					title: "Recall conversation text",
+					description: "Search this chat's past turns and open a match.",
+					placeholder: "migration plan",
+				});
+				if (answer === undefined) return;
+				query = answer.trim();
+			}
+			query = requireArgs(query, "/recall <words>");
 			const { hits } = await host.request<RecallResult>("session.recall", { sessionId: current.id, query, limit: 30 });
 			if (!hits.length) {
 				host.print(`No transcript matches for "${query}".`, "plain");
@@ -196,7 +230,18 @@ export const sessionCommands: Command[] = [
 		argumentHint: "<title>",
 		async run(args, host) {
 			const current = requireSession(host);
-			const title = requireArgs(args, "/rename <title>");
+			let title = args.trim();
+			if (!title) {
+				const answer = await host.askText({
+					title: "Rename this session",
+					initial: current.title ?? "",
+					placeholder: "Short, specific title",
+					maxLength: 200,
+				});
+				if (answer === undefined) return;
+				title = answer.trim();
+			}
+			title = requireArgs(title, "/rename <title>");
 			const { session } = await host.request<SessionResult>("session.rename", { sessionId: current.id, title });
 			host.updateSession(session);
 			host.print(`Renamed to "${session.title}".`, "success");

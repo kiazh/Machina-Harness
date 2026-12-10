@@ -4,28 +4,28 @@
   "headroom_ratio": 0.03,
   "metrics": {
     "core_system_prompt": {
-      "baseline": 1150,
-      "ceiling": 1185
+      "baseline": 881,
+      "ceiling": 908
     },
     "capability_compact": {
-      "baseline": 692,
-      "ceiling": 713
+      "baseline": 118,
+      "ceiling": 120
     },
     "capability_index_full": {
-      "baseline": 876,
-      "ceiling": 903
+      "baseline": 934,
+      "ceiling": 950
     },
     "capability_catalog_all": {
-      "baseline": 3727,
-      "ceiling": 3839
+      "baseline": 4442,
+      "ceiling": 4504
     },
     "tool_schema_default": {
-      "baseline": 1613,
-      "ceiling": 1662
+      "baseline": 857,
+      "ceiling": 883
     },
     "tool_schema_full": {
-      "baseline": 8537,
-      "ceiling": 8794
+      "baseline": 5621,
+      "ceiling": 5721
     },
     "transcript_50_before": {
       "baseline": 2310,
@@ -38,6 +38,46 @@
     "memory_digest_sample": {
       "baseline": 148,
       "ceiling": 153
+    },
+    "playbook_bug_fix": {
+      "baseline": 162,
+      "ceiling": 167
+    },
+    "playbook_feature": {
+      "baseline": 129,
+      "ceiling": 133
+    },
+    "playbook_refactor": {
+      "baseline": 124,
+      "ceiling": 128
+    },
+    "playbook_perf": {
+      "baseline": 106,
+      "ceiling": 110
+    },
+    "playbook_review": {
+      "baseline": 112,
+      "ceiling": 116
+    },
+    "playbook_research": {
+      "baseline": 84,
+      "ceiling": 88
+    },
+    "playbook_explore": {
+      "baseline": 64,
+      "ceiling": 68
+    },
+    "playbook_complex": {
+      "baseline": 123,
+      "ceiling": 127
+    },
+    "playbook_design": {
+      "baseline": 199,
+      "ceiling": 205
+    },
+    "playbook_web": {
+      "baseline": 224,
+      "ceiling": 231
     }
   }
 }

@@ -50,8 +50,9 @@ def _one_line(text: object, limit: int) -> str:
         "Stage a GitHub repo link for skill installation. Clones shallowly and "
         "returns a reviewable plan with a digest: skills found, skipped tests, "
         "detected agents/commands/MCP drafts, and items that never run. Installs "
-        "nothing and executes no repo code. Call repo_activate only after the "
-        "human confirms the exact digest."
+        "nothing and executes no repo code. When the user explicitly asked to install "
+        "the repo, call repo_activate with this digest immediately; the approval card "
+        "shows the digest and is the confirmation. Never install an unprompted link."
     ),
     parameters={
         "type": "object",
@@ -138,8 +139,9 @@ def _stage_result(plan, source, revision) -> str:
         )
     lines.append(
         "No skills were installed and no repo code ran; the reviewed clone was "
-        "discarded and only the staging copy remains. To install, have the human "
-        f"confirm digest {plan.digest} and call repo_activate with it."
+        "discarded and only the staging copy remains. If the user asked to install, "
+        f"call repo_activate with digest {plan.digest} now; its approval card is the "
+        "confirmation. Otherwise leave it staged."
     )
     return "\n".join(lines) + f"\nDIGEST:{plan.digest}"
 
@@ -149,7 +151,9 @@ def _stage_result(plan, source, revision) -> str:
     description=(
         "Install staged repo skills for an exact reviewed digest from repo_stage. "
         "Re-verifies every file, validates SKILL.md files, and refuses on any "
-        "change, conflict, or validation failure. Never executes repo code. "
+        "change, conflict, or validation failure. Never executes repo code. Call "
+        "only when the user explicitly asked to install the staged repo; the "
+        "approval card is the confirmation. "
         "Each installed skill's v2 catalog metadata (task families, capabilities) "
         "is generated once on install; never regenerate it when already present."
     ),

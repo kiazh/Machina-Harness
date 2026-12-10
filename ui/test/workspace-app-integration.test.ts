@@ -1405,6 +1405,10 @@ test("/editor maximize and /workspace split drive the shell through the host", a
 	assert.equal(internals(app).workspaceLayout?.effectiveMode, "editor");
 	await runCommand({ name: "workspace", args: "split" }, app);
 	assert.equal(internals(app).workspaceLayout?.effectiveMode, "split");
+	await runCommand({ name: "editor", args: "" }, app);
+	assert.equal(internals(app).workspaceLayout?.effectiveMode, "editor", "bare /editor maximizes");
+	await runCommand({ name: "editor", args: "" }, app);
+	assert.equal(internals(app).workspaceLayout?.effectiveMode, "split", "bare /editor toggles back");
 	await app.exit();
 });
 

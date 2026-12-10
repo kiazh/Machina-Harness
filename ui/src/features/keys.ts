@@ -15,7 +15,7 @@
 import { markdownTable } from "../format.ts";
 import type { EffectiveCredentialState, ProvidersListResult, SecretsListResult, SecretsSetResult } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
-import { confirm, options, type Command, type FeatureHost } from "./types.ts";
+import { confirm, options, rejectChoice, type Command, type FeatureHost } from "./types.ts";
 
 function printSet(host: FeatureHost, result: SecretsSetResult): void {
     host.print(result.message ?? `${result.key} set${result.persisted ? ` (saved to ${result.envFile})` : " (this session only)"}. Takes effect on the next turn.`,
@@ -129,7 +129,7 @@ export function redactSecret(secret: string, text: string): string {
 export const keysCommand: Command = {
 	name: "keys",
 	description: "Manage API keys: list, set or clear (menu when empty)",
-	argumentHint: "[list|set KEY VALUE [--no-save]|clear KEY]",
+	argumentHint: "[list|set|clear]",
 	getArgumentCompletions: (prefix: string) => {
 		const typed = prefix.trimStart();
 		const subcommands = options([["list", "Show all keys"], ["set", "Set a key"], ["clear", "Remove a key"]]);
@@ -158,10 +158,19 @@ export const keysCommand: Command = {
 			const persist = !/(^|\s)--no-save(\s|$)/.test(rest);
 			const cleaned = rest.replace(/(^|\s)--no-save(?=\s|$)/, " ").trim();
 			const space = cleaned.search(/\s/);
-			if (space < 0) throw new Error("Usage: /keys set KEY VALUE [--no-save]");
-			const key = cleaned.slice(0, space).toUpperCase();
-			const value = cleaned.slice(space).trim();
-			if (!value) throw new Error("Usage: /keys set KEY VALUE [--no-save]");
+			const key = (space < 0 ? cleaned : cleaned.slice(0, space)).toUpperCase();
+			if (!key) throw new Error("Usage: /keys set KEY VALUE [--no-save]");
+			let value = space < 0 ? "" : cleaned.slice(space).trim();
+			if (!value) {
+				const answer = await host.askText({
+					title: `Set ${key}`,
+					description: persist ? "Stored in this session and .env; never printed." : "Stored for this session only; never printed.",
+					secret: true,
+					allowEmpty: false,
+				});
+				if (answer === undefined) return;
+				value = answer;
+			}
 			try {
 				const result = await host.request<SecretsSetResult>("secrets.set", { key, value, persist });
 				printSet(host, result);
@@ -182,7 +191,8 @@ export const keysCommand: Command = {
 			await clearKey(host, picked);
 			return;
 		}
-		throw new Error(`Unknown /keys option "${sub}". Try: list, set, clear.`);
+		rejectChoice(host, "keys", sub, ["list", "set", "clear"], "/keys [list|set|clear]");
+		return;
 	},
 };
 

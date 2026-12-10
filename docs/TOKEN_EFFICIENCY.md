@@ -58,7 +58,7 @@ One authoritative accounting path (`machina/core/usage.py`, `llm_usage` table):
   profile** (mode, minimum prefix, breakpoint budget, usage fields, verified
   date). Unknown = unsupported until verified; OpenAI-compatible transport
   does not imply cache behavior.
-- With `prompt_cache_enabled` on (default **off**, existing pilot), Anthropic
+- With `prompt_cache_enabled` on (default **on**, capability-gated), Anthropic
   requests get explicit `cache_control` breakpoints on the system block (when
   present), the last tool schema, the **last stable history message**, and the
   **conversation tail** — the last message's final content block. The stable
@@ -170,6 +170,44 @@ This is a guard against runaway spend, not a claim that fewer tokens are
 always better. Accuracy and token cost are reported together on the
 pass/cost Pareto frontier.
 
+### T8 — Harness playbooks and opt-in skills (default)
+
+The general engineering loop no longer depends on a skill workflow being
+selected before the first model call. `machina/core/playbooks.py` owns ten
+compact checklists (`bug-fix`, `feature`, `refactor`, `perf`, `review`,
+`research`, `explore`, `complex`, `design`, `web`) selected by the existing deterministic classifier. No
+model call, no registry scan, and no per-turn skill body.
+
+- The largest checklist is **162 tokens**. The previous code-issue protocol was
+  985 tokens and overlapped the selected skill workflow.
+- `harness_playbook` returns a checklist on demand if the task changes
+  mid-turn; it loads through `tool_load`, so it costs nothing until used.
+- Automatic skill context is a pointer at most. `detect_skill_need` decides
+  before loading or ranking the registry. It returns a reason and requires an
+  explicit skill request, or an actionable task class with domain or code
+  evidence. Greetings, plain file reads, bare topics, catalog questions, and
+  why/how questions return without a registry scan. `skill_list` and
+  `skill_read` remain available on demand through `tool_load`.
+- Tool schemas keep every name, type, required field, enum, range, and
+  default. Parameter prose and long tool descriptions load on demand;
+  `tool_load` with no arguments returns the catalog, and a load returns the
+  tool's short description.
+- Capability briefs moved behind `harness_catalog`. The resident prompt keeps
+  the current configuration and a pointer, not the full feature manual.
+
+The need gate costs **0.005–0.04 ms** and performs no ranking on ordinary
+turns. A turn that genuinely needs a skill pays **7–10 ms** once for ranking.
+Per-skill body costs, task families, and primary/deep-reference roles are in
+[SKILL_MAP](SKILL_MAP.md).
+
+Measured on the first request of the head-to-head benchmark: **4,226 to 2,101
+input tokens (50.28%)**, with the same default tool count. A bug-fix request
+dropped from roughly 5,211 to 1,994 because it no longer pays for both the
+SWE protocol and a skill workflow. The full request and per-surface numbers
+are in [TOKEN_BUDGET](platform/TOKEN_BUDGET.md),
+[HEAD_TO_HEAD](platform/HEAD_TO_HEAD.md), and
+[TOKEN_LEAN_RESULTS](platform/TOKEN_LEAN_RESULTS.md).
+
 ## Configuration
 
 | Key | Default | Meaning |
@@ -183,7 +221,7 @@ pass/cost Pareto frontier.
 | `retrieval_token_budget` | `6000` | `0` disables the budget |
 | `output_policy` | `legacy` | `legacy` or `concise` |
 | `pricing_table_json` | `""` | Optional price overrides (JSON object) |
-| `prompt_cache_enabled` | `false` | Existing pilot; now capability-gated with tail breakpoints |
+| `prompt_cache_enabled` | `true` | Capability-gated; unknown providers remain unsupported |
 
 All keys are validated (`machina/core/config.py`) and settable through the
 normal config surface.
@@ -238,9 +276,9 @@ document cannot trigger a process-level tiktoken encode abort.
   satisfy the no-tools cache contract.
 - **Synthetic cache keepalives** — not implemented; harness warmers only load
   local tokenizer/embedding/capability state.
-- **Progressive native-tool schema deferral** — a behavioral change to every
-  request; MCP already ships lazy schema discovery, and the native path needs
-  provider-native deferral support and measurement first.
+- **Provider-native tool deferral** (for example Anthropic tool search) —
+  compact schema projection and `tool_load` already ship; deferring tools
+  inside the provider protocol still needs support and measurement first.
 
 ## Failure behavior (tested)
 
@@ -267,6 +305,6 @@ document cannot trigger a process-level tiktoken encode abort.
   `test_trace_hierarchy.py` (ledger-v2 INSERT argument positions), and
   `test_architecture_layers.py` (documented god-file/import ratchet deltas).
 
-No live-provider savings claim is made. Enable `prompt_cache_enabled` and
-compare the ledger's `cacheReadTokens`/`cost_usd` across cold/warm turns
+No live-provider savings claim is made. With `prompt_cache_enabled` on by
+default for verified profiles, compare the ledger's `cacheReadTokens`/`cost_usd` across cold/warm turns
 before drawing conclusions.

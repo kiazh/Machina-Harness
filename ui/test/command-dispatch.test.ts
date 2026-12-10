@@ -91,3 +91,12 @@ test("settings menus stop first during a turn and are available when idle", () =
 	}
 	assert.equal(guard("/settings list"), "allow");
 });
+
+test("F30 aliases take the same guard path as their canonical command", () => {
+	assert.equal(guard("/compress"), "stop-first");
+	assert.equal(guard("/config"), "stop-first");
+	assert.equal(guard("/model"), "stop-first");
+	assert.equal(guard("/model catalog"), "allow");
+	assert.equal(guard("/q"), "allow");
+	assert.equal(guard("/cls"), "allow");
+});

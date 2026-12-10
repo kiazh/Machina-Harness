@@ -1,6 +1,6 @@
 # Technical README
 
-Audience: engineers evaluating, operating, or extending Machina. This page describes the current checkout. The [public README](../README.md) is the visual introduction; the [deep audit index](audit/2026-11-29/README.md) is historical analysis whose P0/P1 findings were followed by scoped fixes in commit `3569dae7`.
+Audience: engineers evaluating, operating, or extending Machina. This page describes the current checkout. The root [README](../README.md) is the concise overview, [ARCHITECTURE](ARCHITECTURE.md) is the short design tour, and the [archived visual README](README_FULL.md) preserves the previous long-form introduction. The [deep audit index](audit/2026-11-29/README.md) is historical analysis whose P0/P1 findings were followed by scoped fixes in commit `3569dae7`.
 
 ## Scope and implementation status
 
@@ -169,7 +169,7 @@ flowchart LR
   LOOP -->|compaction| ARCHIVE
 ```
 
-Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced only after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md).
+Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced only after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md) and [CONTEXT_MEMORY_DEEP_DIVE.md](CONTEXT_MEMORY_DEEP_DIVE.md).
 
 ## 3. Tool broker, timeout, cancellation, and artifacts
 
@@ -267,7 +267,7 @@ flowchart LR
 - `delegation_team_events` is append-only under one root session and can carry an optional directed recipient. It is team context, not authority.
 - Usage rows snapshot ancestor session/agent IDs so subtree spend survives deleting an intermediate worker.
 
-External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [ECC_AGENTS.md](ECC_AGENTS.md), and [ROUTING.md](ROUTING.md).
+External-harness delegation is a tool effect with its own runtime and authority. Inspect status with `machina harnesses status`. See [META_HARNESS.md](META_HARNESS.md), [BUNDLED_AGENTS.md](BUNDLED_AGENTS.md), and [ROUTING.md](ROUTING.md).
 
 ## 5. Memory, RSI, and growth
 
@@ -309,7 +309,7 @@ The agent can propose changes to its own skills, growth notes, strategy, or the 
 
 See [`proposals.py`](../machina/memory/proposals.py), [`harness_guard.py`](../machina/memory/harness_guard.py), and the `rsi_proposals` schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
-See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
+See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [CONTEXT_MEMORY_DEEP_DIVE.md](CONTEXT_MEMORY_DEEP_DIVE.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
 ## 5. Workbench: editor, LSP, Problems, and status
 
@@ -435,7 +435,7 @@ Commands and examples are in [ROUTING.md](ROUTING.md). Provider-specific connect
 
 ## 5. Skills, agents, and extensibility
 
-Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled ECC skills and agents are documented in [ECC_SKILLS.md](ECC_SKILLS.md) and [ECC_AGENTS.md](ECC_AGENTS.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only when chosen. Bundled skills and agents are documented in [BUNDLED_SKILLS.md](BUNDLED_SKILLS.md) and [BUNDLED_AGENTS.md](BUNDLED_AGENTS.md). Per-task token costs and routing roles are in [SKILL_MAP.md](SKILL_MAP.md). Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 | Extension | Mechanism | Boundary |
 | --- | --- | --- |

@@ -48,7 +48,7 @@ This agent is fully self-sufficient — it does not require `codebase-onboarding
 
 2. **Group into capabilities**. A capability is a cohesive cluster of related entry points and their backing directories. Group by reading each entry point's first-level dependencies (injected services, imported modules, annotated components). Entry points that share the same service namespace belong to the same capability. Name each capability with a kebab-case identifier: `orders`, `payments`, `user-auth`, `inventory`.
 
-3. **Present the capability list** to the user. Ask which to mine first. A 50-module monorepo does not need all specs on day one.
+3. **Select the capability.** If the task names one, mine it. If delegated without a capability, mine the first cohesive capability and list the rest as deferred — do not stall waiting for a user reply. A 50-module monorepo does not need all specs on day one.
 
 ### Phase 2: Per-Module Deep Dive
 
@@ -98,8 +98,6 @@ For each behavior you mine, also extract these metadata fields. If you cannot de
 
 Produce one spec file per module at `openspec/specs/<capability>/spec.md`. **The file contains only `### Requirement:` and `### Invariant:` blocks. No type chapters. No "API Contracts" section. No "Business Rules" section.**
 
-Write the `description` in the frontmatter to include a summary of the module's scope, not a list of rule types.
-
 ## Output Format
 
 ```markdown
@@ -107,7 +105,7 @@ Write the `description` in the frontmatter to include a summary of the module's 
 
 > Auto-extracted by spec-miner. Last mined: YYYY-MM-DD.
 > Source: [key files analyzed]
-> Last verified: YYYY-MM-DD (commit abc1234)
+> Last verified: YYYY-MM-DD (commit <actual short HEAD or unknown>)
 
 ---
 
@@ -151,8 +149,6 @@ Write the `description` in the frontmatter to include a summary of the module's 
 
 [What must ALWAYS be true, regardless of triggers. Use SHALL.]
 
-> Last verified: YYYY-MM-DD (commit abc1234)
-
 ---
 
 ### Invariant: [another invariant name]
@@ -192,10 +188,10 @@ Write the `description` in the frontmatter to include a summary of the module's 
 2. **Cross-validate.** A function's docstring says it returns `User | null`, but every caller null-checks — the Requirement says "returns User, null for nonexistent". The actual contract is what callers rely on, not what docs claim.
 3. **Don't classify.** Do not create chapters for "Business Rules" or "API Contracts". The AI reading this spec will grep by `entities` and `enforced`, not by chapter title. Classification chapters add noise, not signal.
 4. **One capability, one spec file.** A capability is a cohesive set of behaviors. If the file exceeds 500 lines, the capability is probably too broad — split it.
-5. **Metadata is mandatory when known.** Every Requirement should have `entities` and `enforced` at minimum. These are what make the spec searchable by AI. A Requirement without `enforced` is a promise with no accountability.
+5. **Metadata is mandatory only when traceable.** Include `entities` and `enforced` when the code supports them; otherwise omit the field and add a `<!-- uncertainty: -->` note. Never invent metadata to fill the template.
 6. **Flag, don't fix.** You're a miner, not a refactorer. Code inconsistencies go in `<!-- uncertainty: -->` comments, not in a PR to fix them.
 7. **Delta-ready.** Every spec is a baseline for future OpenSpec deltas. Someone will write `## ADDED Requirements` / `## MODIFIED Requirements` / `## REMOVED Requirements` above your Requirements. Keep the structure flat so delta operations are easy.
-8. **Record the commit.** Every `Last verified` line MUST include the current git commit hash. This is the anchor that makes freshness checks possible.
+8. **Record the commit.** Every `Last verified` line MUST include the actual `git rev-parse --short HEAD` value, or `unknown` when the hash cannot be determined. This is the anchor that makes freshness checks possible.
 
 ## Integration with Other Agents
 
@@ -211,7 +207,7 @@ Write the `description` in the frontmatter to include a summary of the module's 
 - FAIL: Mining every module at once — spec rot starts when specs outpace usage
 - FAIL: Writing specs for generated code or vendored dependencies
 - FAIL: Guessing at behavior because the code is hard to read — use `<!-- uncertainty: -->`
-- FAIL: Creating Requirements without `entities` or `enforced` metadata — unsearchable spec is dead spec
+- FAIL: Inventing `entities` or `enforced` metadata the code does not support — mark uncertainty instead
 - FAIL: Using `###` for anything other than `Requirement:` or `Invariant:` — breaks OpenSpec delta compatibility
 - FAIL: Reading every file in a large module instead of using sample-and-expand — wastes tokens and hits context limits
 - FAIL: Recording `depends_on` / `triggers` for cross-module or async event-driven relationships — those are not statically traceable

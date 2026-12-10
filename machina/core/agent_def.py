@@ -217,31 +217,46 @@ def _ecc_agents(directory: Path | None = None) -> dict[str, AgentDef]:
     definitions = {}
     for name, entry in manifest["agents"].items():
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name in BUILTIN_AGENTS:
-            raise ValueError("invalid or conflicting bundled ECC agent name")
+            raise ValueError("invalid or conflicting bundled agent name")
         raw_bytes = (directory / f"{name}.md").read_bytes()
         expected = str(entry.get("sha256") or "")
         actual = hashlib.sha256(raw_bytes).hexdigest()
         if not expected or actual != expected:
-            raise ValueError(f"bundled ECC agent failed its manifest hash: {name}")
+            raise ValueError(f"bundled agent failed its manifest hash: {name}")
         raw = raw_bytes.decode("utf-8")
         _, header, body = raw.split("---", 2)
         metadata = yaml.safe_load(header)
         if metadata["name"] != name or not body.strip():
-            raise ValueError(f"invalid bundled ECC agent: {name}")
+            raise ValueError(f"invalid bundled agent: {name}")
         upstream = [tool.strip() for tool in metadata["tools"].split(",")]
         tools = list(dict.fromkeys(tool_names[tool] for tool in upstream if tool in tool_names))
         if not tools:
-            raise ValueError(f"bundled ECC agent has no supported tools: {name}")
+            raise ValueError(f"bundled agent has no supported tools: {name}")
         unavailable = [tool for tool in upstream if tool not in tool_names]
         adaptation = (
-            "Machina integration: handle only the delegated task. Use the registered "
-            f"harness tool names: {', '.join(tools)}. "
-            "Read=read_file; Grep=search_files; Glob=list_files; Write=write_file; "
-            "Edit=edit_file; Bash=terminal; WebSearch=web_search; WebFetch=web_extract. "
-            "Permission approval and inherited parent restrictions still apply. "
-            "Use the selected session model/provider. Referenced ECC skills, commands, "
-            "or platform-specific paths may not be installed; inspect before relying on them. "
+            "Machina tool map: Read=read_file, Grep=search_files, Glob=list_files, "
+            "Write=write_file, Edit=edit_file, Bash=terminal, Web=web_search/web_extract. "
+            f"Available: {', '.join(tools)}. Approvals and parent limits apply. "
+            "Use project-local binaries only: never fetch, install, or run untrusted repo "
+            "code during review unless the task explicitly authorizes it. "
         )
+        referenced = [
+            label
+            for label, pattern in (
+                ("CLAUDE.md", r"\bCLAUDE\.md\b"),
+                (".claude/ paths", r"\.claude/"),
+                ("rules/ paths", r"\brules/"),
+                ("skills/ paths", r"\bskills/"),
+                ("slash commands", r"`/[a-z][a-z0-9-]*`"),
+            )
+            if re.search(pattern, body)
+        ]
+        if referenced:
+            adaptation += (
+                "Not provided by Machina in this session: "
+                + ", ".join(referenced)
+                + "; treat them as unavailable unless the task supplies them. "
+            )
         if unavailable:
             adaptation += (
                 f"These upstream tools are unavailable: {', '.join(unavailable)}. "
@@ -304,6 +319,13 @@ class AgentRegistry:
                         raise ValueError(f"{key} must be a string")
                 if name in BUILTIN_AGENTS:
                     raise ValueError("cannot replace a built-in agent")
+                task_families = data.get("task_families", [])
+                if task_families is None:
+                    task_families = []
+                if not isinstance(task_families, list) or any(
+                    not isinstance(item, str) for item in task_families
+                ):
+                    raise ValueError("task_families must be a list of strings")
                 if "persona" in data:
                     if any(key in data for key in ("tools", "model", "provider", "system_prompt")):
                         raise ValueError(
@@ -322,6 +344,7 @@ class AgentRegistry:
                     model=data.get("model"),
                     provider=data.get("provider"),
                     source="yaml",
+                    task_families=list(task_families),
                 )
             except (
                 OSError,

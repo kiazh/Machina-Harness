@@ -277,7 +277,7 @@
     },
     "flutter-reviewer": {
       "path": "agents/flutter-reviewer.md",
-      "sha256": "26a78d27db9a035204c9c517314c880a5ea4419500da319acdb643b84d59b0b8",
+      "sha256": "1c11512a6ca9739fe3f227fe781e1d7aaf54a7fa64c0904f28c215f92be387f3",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
@@ -424,7 +424,7 @@
     },
     "java-reviewer": {
       "path": "agents/java-reviewer.md",
-      "sha256": "e768811020978d62930e8a1de33d674f07fbd479073de570df57c143b8eb33b6",
+      "sha256": "dd1d07b764dccd7b77f7e0037d3cc246b5253438d1418be91fce564ba8dd8736",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
@@ -448,7 +448,7 @@
     },
     "kotlin-reviewer": {
       "path": "agents/kotlin-reviewer.md",
-      "sha256": "be82de3435c4b7b48e4ff9589e8c211d80fafa5c8c9ac98d6572c88004519858",
+      "sha256": "5dba463490690aad32faa7c56134241570583021702933af4e52f13d4d112e9f",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
@@ -548,18 +548,19 @@
     },
     "opensource-sanitizer": {
       "path": "agents/opensource-sanitizer.md",
-      "sha256": "c62ab133be4a469d69f1ae2186bdbd8d5e048e8e6e9799615dee1e2e93620945",
+      "sha256": "f8154d17d0dd33672c6af22f97566ecc7c9941bc79f4368c73dde67664238bb2",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
         "Grep",
         "Glob",
-        "Bash"
+        "Bash",
+        "Write"
       ]
     },
     "performance-optimizer": {
       "path": "agents/performance-optimizer.md",
-      "sha256": "76d00a70fcc07a0b207f6b517d54078fa7a59f29e157fea72bf5f1d9cab8f9b2",
+      "sha256": "aff32ba38880f78a4fc0e3d8163602ccb41240f038a5988fb4b8ef6c2b566f98",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
@@ -652,7 +653,7 @@
     },
     "react-reviewer": {
       "path": "agents/react-reviewer.md",
-      "sha256": "17d0286b4f101e27b818cad026a6bfc1f9fd3e7f9b52c8414e6ea2a05481995a",
+      "sha256": "b969c3853a1c42c74d1d2e559ce616e56b77526b85c2f01236285a39c729c2c3",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",
@@ -745,7 +746,7 @@
     },
     "spec-miner": {
       "path": "agents/spec-miner.md",
-      "sha256": "a9270c2012e2dc979f153a481cdfdc7c5413e8774f579ada0319c00ea8903ba2",
+      "sha256": "9a02a87cf8634c57f8ed91fe0bab75dd49d2584e1871ac3bd0412a17791ae345",
       "upstream_model": "opus",
       "upstream_tools": [
         "Read",
@@ -814,7 +815,7 @@
     },
     "vue-reviewer": {
       "path": "agents/vue-reviewer.md",
-      "sha256": "c675814544f06703cf34347c24c630267073d6ee605e70820fc1c1a74e71358a",
+      "sha256": "065ec768a9eace21075124ea575929f5fb2fedfde3fa3688d348825d3365fc79",
       "upstream_model": "sonnet",
       "upstream_tools": [
         "Read",

@@ -2,7 +2,7 @@
 
 import type { ConfigSetResult, ProvidersListResult, RoutingInfo } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
-import { options, type Command, type FeatureHost } from "./types.ts";
+import { options, rejectChoice, requireArgs, type Command, type FeatureHost } from "./types.ts";
 
 type RoutingMode = RoutingInfo["mode"];
 type RoutingChoice = "multi_auto" | "single";
@@ -101,7 +101,8 @@ export const modeCommand: Command = {
 			await applyRoutingMode(host, "multi_auto");
 			return;
 		}
-		throw new Error(`Unknown mode "${sub}". Use single|multi|auto|status.`);
+		rejectChoice(host, "mode", sub, ["single", "multi", "auto", "status"], "/mode [single|multi|auto|status]");
+		return;
 	},
 };
 
@@ -110,8 +111,17 @@ export const routeCommand: Command = {
 	description: "Explain how one prompt would route",
 	argumentHint: "<prompt>",
 	async run(args, host) {
-		const prompt = args.trim();
-		if (!prompt) throw new Error("Usage: /route <prompt>");
+		let prompt = args.trim();
+		if (!prompt) {
+			const answer = await host.askText({
+				title: "Explain a route",
+				description: "Describe the prompt to route; no model call is made.",
+				placeholder: "refactor the auth middleware",
+			});
+			if (answer === undefined) return;
+			prompt = answer.trim();
+		}
+		prompt = requireArgs(prompt, "/route <prompt>");
 		const session = host.session();
 		const result = await host.request<{ explanation: string }>("model.route", {
 			prompt,

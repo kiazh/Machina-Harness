@@ -39,7 +39,7 @@ def is_catalog_or_echo(text: str, chunk_type: str | None = None) -> bool:
         return True
     if p.startswith("Skill ") and "[" in p and "]:" in p:
         return True
-    if p.startswith("ECC resource"):
+    if p.startswith(("ECC resource", "Bundled resource")):
         return True
     if p.startswith("[live] prior"):
         return True

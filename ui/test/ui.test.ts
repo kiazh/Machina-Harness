@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { type Component, Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { helpText, parseCommand } from "../src/commands.ts";
 import { Footer, Notice, ToolTurn, UserTurn } from "../src/components.ts";
+import { TurnSummary } from "../src/components/TurnSummary.ts";
 import { styleDiffLine } from "../src/components/DiffBlock.ts";
 import { formatToolArgs } from "../src/components/ToolTurn.ts";
 import { AnimationCoordinator, type ActivitySource } from "../src/design/motion.ts";
@@ -112,9 +113,36 @@ test("every registered command parses back to itself", () => {
 	}
 });
 
-test("help lists every command", () => {
+test("help lists every command by category", () => {
 	const help = helpText(SLASH_COMMANDS);
 	for (const command of SLASH_COMMANDS) assert.match(help, new RegExp(`/${command.name}\\b`));
+	assert.match(help, /^Chat$/m);
+	assert.match(help, /^Sessions$/m);
+	assert.ok(help.length < 2500, `help is too long: ${help.length} chars`);
+	assert.doesNotMatch(help, /^Other$/m, "every command has a category");
+});
+
+test("every command and alias resolves to a detail view", () => {
+	for (const command of SLASH_COMMANDS) {
+		const detail = helpText(SLASH_COMMANDS, command.name);
+		assert.match(detail, new RegExp(`^/${command.name}\\b`), command.name);
+		assert.notEqual(detail, `Unknown command /${command.name}. Type /help for the list.`);
+	}
+	for (const command of SLASH_COMMANDS) {
+		for (const alias of (command as { aliases?: string[] }).aliases ?? []) {
+			const detail = helpText(SLASH_COMMANDS, alias);
+			assert.match(detail, new RegExp(`^/${command.name}\\b`), alias);
+		}
+	}
+});
+
+test("help <command> returns usage, aliases, description, and options", () => {
+	const help = helpText(SLASH_COMMANDS, "model");
+	assert.match(help, /^\/models /m);
+	assert.match(help, /Models/);
+	assert.match(help, /aliases: \/model/);
+	assert.match(help, /Pick a concrete model/);
+	assert.match(help, /Options:/);
 });
 
 test("a streamed turn renders text, a tool card and a final summary", () => {
@@ -323,6 +351,12 @@ test("a long turn collapses its work and leaves the final answer visible", () =>
 	assert.match(expanded, /Thought/);
 	assert.match(expanded, /Let me inspect first/);
 	assert.match(expanded, /Shell step-0/);
+});
+
+test("turn summary shows average tokens per second beside total tokens", () => {
+	const text = plain(new TurnSummary({ elapsedMs: 2000, tools: 1, tokens: 100, cancelled: false }), 80);
+	assert.match(text, /100 tokens/);
+	assert.match(text, /50 tok\/s/);
 });
 
 test("a thought row expands and collapses on click", async () => {

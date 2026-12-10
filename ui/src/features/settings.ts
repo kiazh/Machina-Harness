@@ -15,7 +15,7 @@ import type {
 	StatusResult,
 	UsageResult,
 } from "../protocol.ts";
-import { splitSub } from "../commands.ts";
+import { closestName, splitSub } from "../commands.ts";
 import { getSkin, isOpaqueBackground } from "../theme.ts";
 import type { ChatSide, WorkspaceMode } from "../workspace/state.ts";
 import { modelsCommand } from "./models.ts";
@@ -26,6 +26,7 @@ import {
 	confirm,
 	formatValue,
 	options,
+	rejectChoice,
 	PROFILE_ID_RE,
 	type Command,
 	type FeatureHost,
@@ -875,7 +876,12 @@ export const settingsCommands: Command[] = [
 				printConfigDump(host, config, secrets);
 				return;
 			}
-			if (!(key in config)) throw new Error(`Unknown setting "${key}". Use /config list to list them.`);
+			if (!(key in config)) {
+				const suggestion = closestName(key, Object.keys(config));
+				throw new Error(
+					`Unknown setting "${key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""} Use /settings list to list them.`,
+				);
+			}
 			if (!value) host.print(`${key} = ${secrets.includes(key) ? (config[key] ? "set (in .env)" : "not set") : formatValue(config[key])}`, "plain");
 			else await setConfig(host, key, value, persist);
 		},
@@ -884,6 +890,10 @@ export const settingsCommands: Command[] = [
 		name: "profile",
 		description: "View, list, create, or switch profiles",
 		argumentHint: "[list|use <id>|key value]",
+		getArgumentCompletions: options([
+			["list", "All profiles"],
+			["use", "Switch to a profile <id>"],
+		]),
 		async run(args, host) {
 			const [key, value] = splitSub(args);
 			if (!key) {
@@ -941,10 +951,18 @@ export const settingsCommands: Command[] = [
 	{
 		name: "usage",
 		description: "Token activity, models, and skills",
-		argumentHint: "[session]",
+		argumentHint: "[session|details]",
+		getArgumentCompletions: options([
+			["session", "Text breakdown for this chat"],
+			["details", "Same breakdown with cache and limits"],
+		]),
 		async run(args, host) {
 			const sub = args.trim().toLowerCase();
-			if (sub !== "session" && sub !== "details") {
+			if (sub && sub !== "session" && sub !== "details") {
+				rejectChoice(host, "usage", sub, ["session", "details"], "/usage [session|details]");
+				return;
+			}
+			if (!sub) {
 				if (host.openUsage) {
 					host.openUsage();
 					return;

@@ -25,10 +25,14 @@ _MAX_STATUS_BYTES = 8500
 
 def _blocking_status_sections() -> dict:
     """Filesystem/registry scans that cannot be interrupted on the loop."""
+    # Deferred: keeps the tools -> core module-level import census flat.
+    from machina.core.web_backends import web_backend_status
+
     return {
         "installed": _installed_inventory(),
         "harnesses": interop_mod.state_summary(),
         "harness_features": _harness_features_summary(),
+        "web_backends": web_backend_status(),
     }
 
 
@@ -199,7 +203,7 @@ async def harness_features(refresh: bool = False) -> str:
 @registry.register(
     name="harness_catalog",
     description=(
-        "Return Machina's complete capability catalog: surfaces, mechanisms, every "
+        "Return Machina's complete capability catalog: workflows, surfaces, mechanisms, every "
         "built-in tool with effects, providers, modes, job types, approval states, "
         "route roles, transports, cost tiers, memory categories, and reducer formats. "
         "Read-only; no secrets. Use section=all for everything, or one section."
@@ -209,7 +213,15 @@ async def harness_features(refresh: bool = False) -> str:
         "properties": {
             "section": {
                 "type": "string",
-                "enum": ["summary", "tools", "providers", "vocabularies", "surfaces", "all"],
+                "enum": [
+                    "summary",
+                    "tools",
+                    "providers",
+                    "vocabularies",
+                    "surfaces",
+                    "workflows",
+                    "all",
+                ],
                 "description": "Catalog section to return (default summary)",
             }
         },
@@ -369,3 +381,34 @@ async def _persona_summary(agent_id: str, notes: dict) -> dict:
         # never echoed (driver errors can carry credential-bearing details).
         record_failure("tools.harness.persona", error)
         return {"available": False, "reason": "persona_resolution_failed"}
+
+
+@registry.register(
+    name="harness_playbook",
+    description=(
+        "Read a deterministic quality checklist for a task type: bug-fix, feature, "
+        "refactor, perf, review, research, explore. Omit name to list them."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "default": "",
+                "description": "Playbook name; omit to list available playbooks",
+            }
+        },
+        "additionalProperties": False,
+    },
+)
+async def harness_playbook(name: str = "") -> str:
+    """Return one compact harness playbook or the list."""
+    from machina.core.playbooks import PLAYBOOK_SUMMARIES, PLAYBOOKS
+
+    normalized = (name or "").strip().lower().replace("_", "-")
+    if not normalized:
+        return "\n".join(f"{key}: {PLAYBOOK_SUMMARIES[key]}" for key in PLAYBOOKS)
+    text = PLAYBOOKS.get(normalized)
+    if text is None:
+        raise ToolError("name must be one of: " + ", ".join(PLAYBOOKS))
+    return text

@@ -6,7 +6,9 @@ Machina setup is one action:
 machina setup --wizard
 ```
 
-The wizard asks only for decisions Machina cannot infer. Everything else —
+On a real terminal the wizard uses arrow-key menus for database mode,
+provider, and authentication; piped/non-TTY runs keep numbered prompts.
+Everything else —
 writing `.env` at `0600`, provisioning the managed database, applying the
 schema, and verifying the result — is automatic. If the post-setup database
 check fails, setup exits nonzero instead of reporting success.
@@ -136,3 +138,20 @@ machina             # open the TUI
 
 Connector connection health is reported by `/mcp`; a saved OAuth starter is
 configured but not connected until the human authorizes it there.
+
+## Guided uninstall
+
+`machina uninstall` shows an inventory first, then offers three modes:
+
+- `everything` — removes every present item: PATH/shim, virtualenv, `.env`,
+  local config/data (`~/.machina`), the managed Docker database, the Postgres
+  database, Homebrew PostgreSQL if present, and the source checkout.
+- `choose` — asks one yes/no question per item, with data and the checkout
+  kept by default.
+- `cancel` — exits without deleting anything.
+
+Nothing is removed until the final confirmation. `everything` requires typing
+`DELETE`; `choose` uses a final yes/no confirmation. Piped/non-TTY callers
+keep the historical per-item prompts without the interactive mode menu. A pip
+install directory is never treated as a source checkout, so it is not deleted
+wholesale.

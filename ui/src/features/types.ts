@@ -1,6 +1,7 @@
 // Shared types and helpers for feature commands.
 
 import type { AutocompleteItem, SelectItem, SlashCommand } from "@earendil-works/pi-tui";
+import { closestName } from "../commands.ts";
 import type { ConfigResult, GatewayEvent, HistoryEntry, SessionInfo } from "../protocol.ts";
 import type { NowPlayingState } from "../components/NowPlayingBar.ts";
 import type { WorkspaceController } from "../workspace/controller.ts";
@@ -185,7 +186,24 @@ export interface MusicHost {
 }
 
 export interface Command extends SlashCommand {
+	/** Extra names accepted by runCommand; canonical help stays compact. */
+	aliases?: string[];
 	run(args: string, host: FeatureHost): Promise<void>;
+}
+
+/** Report an unknown subcommand with a typo suggestion and the usage line. */
+export function rejectChoice(
+	host: FeatureHost,
+	command: string,
+	value: string,
+	choices: string[],
+	usage: string,
+): void {
+	const suggestion = closestName(value, choices);
+	host.print(
+		`Unknown /${command} option "${value}".${suggestion ? ` Did you mean "${suggestion}"?` : ""} Usage: ${usage}`,
+		"error",
+	);
 }
 
 /** Argument completions for a fixed list of first words. */

@@ -14,6 +14,7 @@ triggers:
 - reverse engineer website
 - reverse engineer this website
 - extract design system
+- design system
 - extract the design
 - clone the look
 - match the design

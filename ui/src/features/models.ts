@@ -116,6 +116,7 @@ export const CURATED_MODELS: ModelEntry[] = [
 	{ model: "grok-4.3", provider: "grok", description: "Grok subscription, 1M-context option" },
 	{ model: "grok-build-0.1", provider: "grok", description: "Grok subscription, agentic coding" },
 	{ model: "deepseek-v4.1-flash", provider: "opencode-go", description: "OpenCode Go subscription — /login opencode sign-in first" },
+	{ model: "muse-ember-1.1-free", provider: "opencode-go", description: "OpenCode Go free specialist — deep review (high effort)" },
 	{ model: "big-pickle", provider: "opencode", description: "OpenCode Zen gateway (set OPENCODE_API_KEY)" },
 	{ model: "kimi-for-coding", provider: "kimi", description: "Kimi Code membership (set KIMI_API_KEY)" },
 	...KIRO_CURATED_MODELS,
@@ -505,7 +506,7 @@ async function printCatalog(host: FeatureHost): Promise<void> {
 export const modelsCommand: Command = {
 	name: "models",
 	description: "Pick a concrete model by provider",
-	argumentHint: "[search|catalog]",
+	argumentHint: "[query|catalog]",
 	getArgumentCompletions: (prefix: string) => {
 		const typed = prefix.trimStart().toLowerCase();
 		if (/\s/.test(typed)) return null;

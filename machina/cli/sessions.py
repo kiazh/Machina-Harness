@@ -81,20 +81,51 @@ def usage_command(
             if json_output:
                 typer.echo(json.dumps(result, sort_keys=True, separators=(",", ":")))
                 return
-            table = Table(title=f"Usage for {session.id}")
-            table.add_column("Scope")
-            table.add_column("Calls", justify="right")
-            table.add_column("Accounted tokens", justify="right")
-            table.add_column("Unknown calls", justify="right")
-            table.add_column("Calls remaining", justify="right")
-            table.add_column("Tokens remaining", justify="right")
+            usage = Table(title=f"Provider usage for {session.id}")
+            usage.add_column("Scope")
+            usage.add_column("Calls", justify="right")
+            usage.add_column("Provider tokens", justify="right")
+            usage.add_column("Cache read", justify="right")
+            usage.add_column("Cache write", justify="right")
+            usage.add_column("Accepted", justify="right")
+            usage.add_column("Estimated calls", justify="right")
+            usage.add_column("Unknown calls", justify="right")
             for scope in ("session", "agent"):
                 item = result[scope]
-                table.add_row(
+                provider_tokens = item["knownPromptTokens"] + item["knownCompletionTokens"]
+                usage.add_row(
                     scope,
                     str(item["requests"]),
-                    str(item["accountedTokens"]),
+                    str(provider_tokens)
+                    if provider_tokens or not item["estimatedCalls"]
+                    else "unknown",
+                    str(item["cacheReadTokens"])
+                    if item["cacheReadTokens"] or not item["estimatedCalls"]
+                    else "unknown",
+                    str(item["cacheWriteTokens"])
+                    if item["cacheWriteTokens"] or not item["estimatedCalls"]
+                    else "unknown",
+                    str(item["acceptedCompletions"]),
+                    str(item["estimatedCalls"]),
                     str(item["unknownCalls"]),
+                )
+            console.print(usage)
+
+            budget = Table(title="Cost and remaining budget")
+            budget.add_column("Scope")
+            budget.add_column("Known cost USD", justify="right")
+            budget.add_column("Cost / accepted", justify="right")
+            budget.add_column("Charged tokens", justify="right")
+            budget.add_column("Calls remaining", justify="right")
+            budget.add_column("Tokens remaining", justify="right")
+            for scope in ("session", "agent"):
+                item = result[scope]
+                per_accepted = item["costPerAcceptedCompletionUsd"]
+                budget.add_row(
+                    scope,
+                    f"{item['knownCostUsd']:.4f}" if item["knownCostUsd"] else "unknown",
+                    f"{per_accepted:.4f}" if per_accepted is not None else "unknown",
+                    str(item["chargedTokens"]),
                     str(item["requestsRemaining"])
                     if item["requestsRemaining"] is not None
                     else "unlimited",
@@ -102,7 +133,7 @@ def usage_command(
                     if item["tokensRemaining"] is not None
                     else "unlimited",
                 )
-            console.print(table)
+            console.print(budget)
             cache = result.get("cache")
             if isinstance(cache, dict):
                 state = "supported" if cache.get("supported") else "unsupported"

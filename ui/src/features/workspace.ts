@@ -208,8 +208,9 @@ const workspaceCommand: Command = {
 const editorCommand: Command = {
 	name: "editor",
 	description: "Maximize or restore the editor pane",
-	argumentHint: "[maximize|restore|complete|close]",
+	argumentHint: "[toggle|maximize|restore|complete|close]",
 	getArgumentCompletions: options([
+		["toggle", "Show the editor alone, or restore the split"],
 		["maximize", "Show the editor pane alone"],
 		["restore", "Return to the chat/editor split"],
 		["complete", "Request completion at the cursor (Ctrl+Space fallback)"],
@@ -219,12 +220,17 @@ const editorCommand: Command = {
 		const surface = requireWorkspace(host);
 		if (!surface) return;
 		const [sub] = splitSub(args);
-		if (sub === "maximize") {
+		if (sub === "" || sub === "toggle") {
 			surface.toggleEditorMaximize();
+			host.print("editor layout toggled", "info");
+			return;
+		}
+		if (sub === "maximize") {
+			if (surface.controller.getLayoutInput().requestedMode !== "editor") surface.toggleEditorMaximize();
 			host.print("editor maximized", "info");
 			return;
 		}
-		if (sub === "restore" || sub === "") {
+		if (sub === "restore") {
 			surface.restoreSplit();
 			host.print("split restored", "info");
 			return;
@@ -243,7 +249,7 @@ const editorCommand: Command = {
 			surface.closeActiveTab();
 			return;
 		}
-		host.print("Usage: /editor [maximize|restore|complete|close]", "warning");
+		host.print("Usage: /editor [toggle|maximize|restore|complete|close]", "warning");
 	},
 };
 

@@ -21,7 +21,15 @@ from machina.core.routing.types import (
 )
 from machina.core.session_mode import MODES
 
-SECTIONS: tuple[str, ...] = ("summary", "tools", "providers", "vocabularies", "surfaces", "all")
+SECTIONS: tuple[str, ...] = (
+    "summary",
+    "tools",
+    "providers",
+    "vocabularies",
+    "surfaces",
+    "workflows",
+    "all",
+)
 
 SURFACES: tuple[str, ...] = (
     "terminal UI (chat, editor, explorer, approval cards)",
@@ -30,6 +38,7 @@ SURFACES: tuple[str, ...] = (
     "MCP server (inbound tools for other assistants)",
     "MCP client (outbound stdio and HTTP servers)",
     "external harness interop (OpenCode, Codex, Hermes)",
+    "remote host (persistent tmux shell + loopback browser bridge)",
 )
 
 MECHANISMS: dict[str, str] = {
@@ -51,9 +60,49 @@ MECHANISMS: dict[str, str] = {
     "artifacts": "store-before-publish, character paging, literal search, metadata inspection",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",
+    "host": "persistent remote shell; /host setup installs tmux/ttyd and a loopback browser bridge, with start/status/url/attach/stop; host-level installs need human consent",
     "media": "inline images from the UI, pinned now-playing control",
     "observability": "audit events, traces, metrics, diagnostics, safe logging",
     "accounting": "normalized usage, cache categories, pricing provenance, budgets",
+}
+
+#: End-to-end recipes for the requests users actually make. These are
+#: on-demand catalog facts, not always-on prompt text.
+WORKFLOWS: dict[str, str] = {
+    "install_skill": (
+        "GitHub repo: repo_stage(url) -> show the digest -> if the user asked to "
+        "install, repo_activate(digest); its approval card confirms. Installed skills "
+        "get schema-v2 metadata once. "
+        "Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. "
+        "Single skill file or URL: skill_learn(source) or `machina learn <source>`; "
+        "both generate metadata."
+    ),
+    "install_mcp": (
+        "HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). "
+        "A GitHub repo is not an endpoint: repo_stage reports config drafts; human reviews /mcp. "
+        "Approval is required; OAuth needs browser consent."
+    ),
+    "change_setting": (
+        "Read: config_get(key=...) or harness_status. Set a non-secret key: "
+        "config_set(key, value, persist=true) with approval, or "
+        "`machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. "
+        "Never guess a key."
+    ),
+    "add_subagent": (
+        "Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with "
+        "name, description, system_prompt, tools[], optional model/provider, and "
+        "task_families[]. Repo agent docs are inventory only and are not auto-wired. "
+        "Auto-routing covers the 75 built-ins."
+    ),
+    "self_host": (
+        "/host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale "
+        "guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs "
+        "and consent are human steps; the agent cannot drive TUI overlays."
+    ),
+    "inspect_self": (
+        "harness_catalog for workflows, surfaces, mechanisms, tools and providers; "
+        "harness_status for live flags and learning state; /help for the UI command list."
+    ),
 }
 
 #: Every built-in tool, grouped for the prompt index. ``catalog`` also unions
@@ -86,7 +135,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "web_form_submit",
         "computer",
     ),
-    "docs and RAG": ("index_document", "search_documents"),
+    "docs and RAG": ("index_document", "search_documents", "context_search", "context_read"),
     "apple": ("apple_mail_draft", "apple_mail_send", "apple_calendar_agenda", "calendar_find_slot"),
     "memory and recall": (
         "remember",
@@ -97,7 +146,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "learn_personality",
         "propose_improvement",
     ),
-    "skills": ("skill_list", "skill_read", "skill_resource"),
+    "skills": ("skill_list", "skill_read", "skill_resource", "skill_learn"),
+    "settings": ("config_get", "config_set"),
     "agents and harnesses": (
         "delegate",
         "delegate_status",
@@ -109,6 +159,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "harness_status",
         "harness_features",
         "harness_catalog",
+        "harness_playbook",
     ),
     "routing": ("route_explain", "model_inventory"),
     "artifacts": ("artifact_describe", "artifact_read", "artifact_search"),
@@ -162,8 +213,9 @@ VOCABULARIES: dict[str, tuple[str, ...]] = {
 }
 
 HUMAN_SURFACES: dict[str, str] = {
-    "slash commands": "/help lists the terminal UI command registry; typing / filters it",
+    "slash commands": "/help lists the terminal UI command registry; /help <command> shows usage and options; typing / filters it",
     "CLI": "`machina --help` and `<command> --help` list the command surface",
+    "remote host": "/host setup; `machina host start|status|url|attach|stop`",
 }
 
 
@@ -232,7 +284,7 @@ def capability_index(*, offered: set[str] | None = None) -> str:
         f"Vocabularies: {vocab}.\n"
         f"Offered to this agent now: {offered_text}.\n"
         "Only offered tools are callable now. "
-        "Use harness_catalog for tool effects and descriptions. Help: /help and `machina --help`."
+        "Use harness_catalog for workflows, tool effects, and descriptions. Help: /help and `machina --help`."
     )
 
 
@@ -254,6 +306,8 @@ def catalog(section: str = "summary") -> dict[str, Any]:
         payload["surfaces"] = list(SURFACES)
         payload["mechanisms"] = dict(MECHANISMS)
         payload["human_surfaces"] = dict(HUMAN_SURFACES)
+    if section in {"summary", "workflows", "all"}:
+        payload["workflows"] = dict(WORKFLOWS)
     payload["counts"] = {
         "tools": len(tools),
         "providers": len(PROVIDERS),

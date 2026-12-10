@@ -28,10 +28,9 @@ def _available_catalog() -> str:
 
 @registry.register(
     description=(
-        "Load full schemas for tools that are not in the current tool surface. "
-        "Call with tools=[name, ...] using names from: "
-        + _available_catalog()
-        + ". The loaded schemas are available on the next model step."
+        "Load schemas for tools that are not in the current tool surface. Call "
+        "with tools=[name, ...]; omit tools to list the available catalog. The "
+        "loaded schemas are callable on the next model step."
     ),
     parameters={
         "type": "object",
@@ -39,19 +38,20 @@ def _available_catalog() -> str:
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "minItems": 1,
                 "maxItems": 12,
-                "description": "Tool names to load",
+                "default": [],
+                "description": "Tool names to load; omit to list available tools",
             }
         },
-        "required": ["tools"],
         "additionalProperties": False,
     },
 )
-def tool_load(tools: list[str]) -> str:
+def tool_load(tools: list[str] | None = None) -> str:
     """Load schemas by name; execution permissions are still enforced later."""
     available = set(registry.visible_tools)
-    requested = list(dict.fromkeys(tools))
+    requested = list(dict.fromkeys(tools or []))
+    if not requested:
+        return "Available to load: " + _available_catalog()
     visible = currently_visible_tool_names(available)
     already = [name for name in requested if name in visible]
     pending = [name for name in requested if name not in visible]
@@ -68,10 +68,19 @@ def tool_load(tools: list[str]) -> str:
     )
     parts: list[str] = []
     if loaded:
+        from machina.core.tool_projection import compact_description
+
+        definitions = {tool.name: tool for tool in registry.get_tool_definitions()}
+        summaries = [
+            f"- {name}: {compact_description(definitions[name].description, 240)}"
+            for name in loaded
+            if name in definitions
+        ]
         parts.append(
             "Loaded schemas for: "
             + ", ".join(loaded)
             + ". They are callable on this next model step; call them directly."
+            + ("\n" + "\n".join(summaries) if summaries else "")
         )
     if already:
         parts.append(

@@ -123,8 +123,9 @@ def _deferred_core_tools() -> frozenset[str]:
     return frozenset()
 
 
-_DEFAULT_TOOL_CHARS = 160
-_DEFAULT_PARAM_CHARS = 80
+_DEFAULT_TOOL_CHARS = 80
+# Parameter descriptions are guidance, not capability. Names, types, required
+# sets, enums and ranges stay on the wire; prose moves to tool_load/catalog.
 
 
 def compact_description(value: str, limit: int) -> str:
@@ -144,11 +145,9 @@ def _compact_schema(value: Any, key: str = "") -> Any:
         projected: dict[str, Any] = {}
         for child_key, child in value.items():
             if child_key == "description" and isinstance(child, str):
-                # A description that merely repeats the parameter name adds no
-                # information; drop it and keep meaningful prose bounded.
-                if child.strip().lower().replace("_", " ") == key.lower().replace("_", " "):
-                    continue
-                projected[child_key] = compact_description(child, _DEFAULT_PARAM_CHARS)
+                # Names, types and constraints are sufficient to call the tool;
+                # long prose is available through tool_load/harness_catalog.
+                continue
             else:
                 projected[child_key] = _compact_schema(child, child_key)
         return projected
@@ -157,16 +156,34 @@ def _compact_schema(value: Any, key: str = "") -> Any:
     return value
 
 
+#: The registry returns stable definition objects until it changes. Projection
+#: runs once per model step, so reuse the last few results instead of rebuilding
+#: every schema. The key includes the object identity and the fields that alter
+#: the projection; a rebuilt registry naturally misses.
+_COMPACT_CACHE: dict[
+    tuple[tuple[int, str, int, int], ...],
+    tuple[list[ToolDefinition], tuple[ToolDefinition, ...]],
+] = {}
+_MAX_COMPACT_CACHE = 8
+
+
 def compact_tool_definitions(definitions: list[ToolDefinition]) -> list[ToolDefinition]:
     """Return provider-safe copies with bounded prose and full JSON constraints."""
-    return [
+    key = tuple(
+        (id(definition), definition.name, len(definition.description), len(definition.parameters))
+        for definition in definitions
+    )
+    cached = _COMPACT_CACHE.get(key)
+    if cached is not None:
+        return list(cached[0])
+    projected = [
         ToolDefinition(
             name=definition.name,
-            # tool_load carries the discoverable catalog; truncating it would
-            # hide the names the model needs to request. It is one schema, and
-            # the catalog is still far smaller than the eager 46-tool surface.
+            # tool_load is the discovery surface; its full name catalog is
+            # returned by the call itself, so the wire description stays short.
             description=(
-                definition.description
+                "Load schemas for tools not currently visible. Call with no args to list "
+                "available tools; loaded schemas are callable on the next step."
                 if definition.name == "tool_load"
                 else compact_description(definition.description, _DEFAULT_TOOL_CHARS)
             ),
@@ -174,3 +191,9 @@ def compact_tool_definitions(definitions: list[ToolDefinition]) -> list[ToolDefi
         )
         for definition in definitions
     ]
+    if len(_COMPACT_CACHE) >= _MAX_COMPACT_CACHE:
+        _COMPACT_CACHE.clear()
+    # Keep the source objects alive so their ids cannot be reused while the
+    # cache entry is valid.
+    _COMPACT_CACHE[key] = (projected, tuple(definitions))
+    return list(projected)

@@ -1,8 +1,8 @@
 {
   "schema": "machina.head_to_head.first_request.v1",
   "status": "ok",
-  "generated_at": "2026-12-08T07:36:07.508580+00:00",
-  "duration_seconds": 6.68,
+  "generated_at": "2026-12-10T17:37:26.157190+00:00",
+  "duration_seconds": 5.068,
   "task": {
     "prompt": "Read README.md and reply with its first heading",
     "workspace_file": "README.md",
@@ -21,21 +21,21 @@
     "database": "throwaway PostgreSQL database per run"
   },
   "environment": {
-    "platform": "macOS-26.5.1-arm64-arm-64bit",
-    "python": "3.12.13",
+    "platform": "macOS-26.5.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.5",
     "machina_version": "2.5.1",
-    "machina_git_head": "065d26d9",
-    "machina_git_revision": "v2.5.1-120-g065d26d9",
-    "machina_git_dirty": true,
+    "machina_git_head": "9442c5fc",
+    "machina_git_revision": "v2.5.1-213-g9442c5fc",
+    "machina_git_dirty": false,
     "opencode_version": "opencode v2.4.2",
     "opencode_binary": "/Users/shadow/.opencode/bin/opencode",
-    "mock_provider_url": "http://127.0.0.1:65083",
-    "workspace": "/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-j4z9_iv_/workspace",
+    "mock_provider_url": "http://127.0.0.1:51768",
+    "workspace": "/private/var/folders/sk/y8w9dwmd4lnc2yvygqqxd4xw0000gn/T/machina-h2h-bet3h5yh/workspace",
     "database": {
       "mode": "throwaway",
       "created": true,
-      "name": "machina_h2h_16006_05b2fc09",
-      "init_seconds": 0.431,
+      "name": "machina_h2h_17958_a69a46e4",
+      "init_seconds": 0.487,
       "ok": true,
       "error": null
     }
@@ -46,7 +46,7 @@
       "measured": true,
       "selection_reason": "first chat request carrying tools and the task prompt",
       "command": [
-        "/Users/shadow/machina/.worktrees/split-maki/.venv/bin/python",
+        "/Users/shadow/machina/.venv/bin/python",
         "-m",
         "machina",
         "chat",
@@ -59,7 +59,7 @@
       ],
       "exit_code": 0,
       "timed_out": false,
-      "wall_seconds": 2.38,
+      "wall_seconds": 1.679,
       "requests_observed": 2,
       "requests": [
         {
@@ -69,7 +69,7 @@
           "message_count": 3,
           "tool_count": 9,
           "contains_task_prompt": true,
-          "input_tokens": 4226,
+          "input_tokens": 2101,
           "selected": true
         },
         {
@@ -107,22 +107,22 @@
           "tool_load"
         ],
         "contains_task_prompt": true,
-        "input_tokens": 4226,
+        "input_tokens": 2101,
         "breakdown": {
-          "system_tokens": 2467,
-          "tools_tokens": 1613,
+          "system_tokens": 1137,
+          "tools_tokens": 857,
           "messages_tokens": 28,
-          "envelope_tokens": 118,
+          "envelope_tokens": 79,
           "additive": true
         },
-        "system_chars": 11929,
+        "system_chars": 5459,
         "messages_chars": 132,
-        "tools_chars": 7441,
-        "request_bytes": 19812,
-        "request_sha256": "c4cb87fb9c209139babd4012eb23d04d3298f0f8759fe57ef5702c166e33cf2f"
+        "tools_chars": 3931,
+        "request_bytes": 9780,
+        "request_sha256": "e3a460d7342af17577b4dcb2f269800b35d2d37971aba6957d543af84261909a"
       },
-      "stdout_tail": "New session: d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\n\n# Head-to-Head Benchmark Fixture\n",
-      "stderr_tail": "2026-12-08 02:36:08,731 [AUDIT] {\"timestamp\": 1796715368.7313018, \"event\": \"chat.start\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"transport\": \"cli\", \"mode\": \"ask\", \"turn_id\": \"0dc24b72e18f\"}\n2026-12-08 02:36:09,201 [AUDIT] {\"timestamp\": 1796715369.201577, \"event\": \"agent_run_stream_start\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"agent_id\": \"harness\"}\n2026-12-08 02:36:10,077 [AUDIT] {\"timestamp\": 1796715370.076994, \"event\": \"rag_search_start\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"top_k\": 5}\nno embedder configured, keyword-only search\n2026-12-08 02:36:10,078 [AUDIT] {\"timestamp\": 1796715370.078326, \"event\": \"rag_search_complete\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"results_returned\": 0}\n2026-12-08 02:36:10,626 [AUDIT] {\"timestamp\": 1796715370.626827, \"event\": \"request_projection_decision\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 21034, \"effective_budget_tokens\": 32000, \"request_tokens\": 21034, \"passes\": 1, \"projected\": true}\n2026-12-08 02:36:10,645 [AUDIT] {\"timestamp\": 1796715370.645229, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-08 02:36:10,675 [AUDIT] {\"timestamp\": 1796715370.6753018, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-08 02:36:10,706 [AUDIT] {\"timestamp\": 1796715370.7065809, \"event\": \"agent_run_complete\", \"session_id\": \"d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\", \"iterations\": 1, \"total_tokens\": 5470, \"tool_calls_count\": 0}\nSession ID: d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\n2026-12-08 02:36:10,730 [AUDIT] {\"timestamp\": 1796715370.7301178, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\n2026-12-08 02:36:10,735 [AUDIT] {\"timestamp\": 1796715370.7350678, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 352, \"completion_tokens\": 8, \"total_tokens\": 360, \"tool_calls\": 0}\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:896 (_extract_memories)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:346 (loads)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:338 (decode)\n/Users/shadow/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:356 (raw_decode)\nMemory extraction failed for session d8f2fd83-7fc1-4969-b93e-b5950e3a41dc\nRuntimeError\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/head2head-suite/machina/memory/consolidator.py:949 (_extract_memories)\n",
+      "stdout_tail": "New session: 994a6529-3782-4e47-9edf-ffc714847622\n\n# Head-to-Head Benchmark Fixture\n",
+      "stderr_tail": "2026-12-10 12:37:27,688 [AUDIT] {\"timestamp\": 1796924247.687992, \"event\": \"chat.start\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"transport\": \"cli\", \"mode\": \"ask\", \"turn_id\": \"0d5fa7e9815b\"}\n2026-12-10 12:37:27,964 [AUDIT] {\"timestamp\": 1796924247.964255, \"event\": \"agent_run_stream_start\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"agent_id\": \"harness\"}\n2026-12-10 12:37:28,888 [AUDIT] {\"timestamp\": 1796924248.888093, \"event\": \"rag_search_start\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"top_k\": 5}\nno embedder configured, keyword-only search\n2026-12-10 12:37:28,889 [AUDIT] {\"timestamp\": 1796924248.8892648, \"event\": \"rag_search_complete\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"results_returned\": 0}\n2026-12-10 12:37:28,917 [AUDIT] {\"timestamp\": 1796924248.917347, \"event\": \"request_projection_decision\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"mode\": \"wired\", \"degraded\": false, \"would_fit\": true, \"refusal\": null, \"estimated_tokens\": 18833, \"effective_budget_tokens\": 32000, \"request_tokens\": 18833, \"passes\": 1, \"projected\": true}\n2026-12-10 12:37:28,925 [AUDIT] {\"timestamp\": 1796924248.925399, \"event\": \"llm_stream_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 3}\n2026-12-10 12:37:28,955 [AUDIT] {\"timestamp\": 1796924248.955532, \"event\": \"llm_stream_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"tool_calls\": 0}\n2026-12-10 12:37:28,985 [AUDIT] {\"timestamp\": 1796924248.985044, \"event\": \"agent_run_complete\", \"session_id\": \"994a6529-3782-4e47-9edf-ffc714847622\", \"iterations\": 1, \"total_tokens\": 2826, \"tool_calls_count\": 0}\nSession ID: 994a6529-3782-4e47-9edf-ffc714847622\n2026-12-10 12:37:29,000 [AUDIT] {\"timestamp\": 1796924249.000263, \"event\": \"llm_call_start\", \"provider\": \"custom\", \"model\": \"mock\", \"message_count\": 2}\n2026-12-10 12:37:29,003 [AUDIT] {\"timestamp\": 1796924249.003677, \"event\": \"llm_call_complete\", \"provider\": \"custom\", \"model\": \"mock\", \"prompt_tokens\": 352, \"completion_tokens\": 8, \"total_tokens\": 360, \"tool_calls\": 0}\nFailed to parse LLM memory extraction response as JSON: JSONDecodeError\nJSONDecodeError\n/Users/shadow/machina/.worktrees/token-lean/machina/memory/consolidator.py:896 (_extract_memories)\n/opt/homebrew/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py:352 (loads)\n/opt/homebrew/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py:345 (decode)\n/opt/homebrew/Cellar/python@3.14/3.14.5/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py:363 (raw_decode)\nMemory extraction failed for session 994a6529-3782-4e47-9edf-ffc714847622\nRuntimeError\n/Users/shadow/machina/.worktrees/token-lean/machina/memory/consolidator.py:437 (_consolidate_session_impl)\n/Users/shadow/machina/.worktrees/token-lean/machina/memory/consolidator.py:949 (_extract_memories)\n",
       "notes": {
         "provider": "custom",
         "model": "mock"
@@ -148,7 +148,7 @@
       ],
       "exit_code": 0,
       "timed_out": false,
-      "wall_seconds": 2.938,
+      "wall_seconds": 1.696,
       "requests_observed": 1,
       "requests": [
         {
@@ -201,9 +201,9 @@
         "messages_chars": 47,
         "tools_chars": 13664,
         "request_bytes": 27062,
-        "request_sha256": "b4ca58215049813688536ed824cd3f8b8f66687c12b248afb47632a056a82b2b"
+        "request_sha256": "fb231212d9595723ca611203f3c634e1b1284094ab4e979aefd41a7f0a8f406d"
       },
-      "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796715373692,\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"part\":{\"id\":\"prt_25494e47c001qF4cF8Zt85kBlL\",\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"messageID\":\"msg_25494e457001qx2lTMXd4W4PZS\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796715373704,\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"part\":{\"id\":\"prt_25494e4830011yDZGVxHeKL1Ho\",\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"messageID\":\"msg_25494e457001qx2lTMXd4W4PZS\",\"type\":\"text\",\"text\":\"# Head-to-Head Benchmark Fixture\",\"time\":{\"start\":1796715373699,\"end\":1796715373704}}}\n{\"type\":\"step_finish\",\"timestamp\":1796715373709,\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"part\":{\"id\":\"prt_25494e48d001RJ2KXY3AF6D24p\",\"sessionID\":\"ses_dab6b1dadffeaf3fmWpqqjKKvY\",\"messageID\":\"msg_25494e457001qx2lTMXd4W4PZS\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3211,\"output\":8,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
+      "stdout_tail": "{\"type\":\"step_start\",\"timestamp\":1796924250727,\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"part\":{\"id\":\"prt_261081a67001NUoJNBsAR8HBp9\",\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"messageID\":\"msg_261081a5e00104OrfiReAqeuBu\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1796924250732,\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"part\":{\"id\":\"prt_261081a6a0011xeWE7Xfv4Zgc1\",\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"messageID\":\"msg_261081a5e00104OrfiReAqeuBu\",\"type\":\"text\",\"text\":\"# Head-to-Head Benchmark Fixture\",\"time\":{\"start\":1796924250730,\"end\":1796924250732}}}\n{\"type\":\"step_finish\",\"timestamp\":1796924250734,\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"part\":{\"id\":\"prt_261081a6e001QcGvyl621ccEzf\",\"sessionID\":\"ses_d9ef7e7a5ffeVRU72Zs9jaBzjW\",\"messageID\":\"msg_261081a5e00104OrfiReAqeuBu\",\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0,\"tokens\":{\"input\":3211,\"output\":8,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}\n",
       "stderr_tail": "",
       "notes": {
         "provider": "mock",
@@ -212,10 +212,10 @@
     }
   },
   "comparison": {
-    "input_tokens_delta_machina_minus_opencode": -2135,
-    "input_tokens_ratio_machina_to_opencode": 0.6644,
-    "system_tokens_delta": -697,
-    "tools_tokens_delta": -1202,
+    "input_tokens_delta_machina_minus_opencode": -4260,
+    "input_tokens_ratio_machina_to_opencode": 0.3303,
+    "system_tokens_delta": -2027,
+    "tools_tokens_delta": -1958,
     "tool_count_delta": -3,
     "interpretation": "descriptive only; not a quality or success score"
   },

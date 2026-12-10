@@ -11,7 +11,7 @@ import { keyValues, markdownTable, resolvePrefix, shortId, table } from "../form
 import type { LearningReviewInfo, SkillInfo } from "../protocol.ts";
 import { classificationLabel, type SkillsSearchResult } from "../components/SkillsMenu.ts";
 import { splitSub } from "../commands.ts";
-import { confirm, options, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
+import { confirm, options, rejectChoice, requireArgs, requireSession, type Command, type FeatureHost } from "./types.ts";
 import { isFullUuid, scopedMiss } from "./memory.ts";
 
 async function listSkills(host: FeatureHost): Promise<void> {
@@ -57,8 +57,8 @@ async function printSkillSearch(host: FeatureHost, query: string): Promise<void>
 
 export const skillsCommand: Command = {
 	name: "skills",
-	description: "Skills: browse, list, search, show, learn, proposals, approve, reject, revert, delete, curator",
-	argumentHint: "[list|search|show|learn|proposals|approve|reject|revert|delete|curator]",
+	description: "Browse, search, show, and curate skills",
+	argumentHint: "[list|search|show|learn|curator]",
 	getArgumentCompletions: options([
 		["list", "All installed skills (interactive directory)"],
 		["search", "Search skills (interactive picker)"],
@@ -116,6 +116,16 @@ export const skillsCommand: Command = {
 			}
 			case "learn": {
 				const source = requireArgs(rest, "/skills learn <file|url|skill>");
+				// A repo is not a single skill page. Cloning and scanning it needs
+				// the digest-bound repo_stage -> repo_activate review flow, which
+				// the agent owns; fetching the repo URL as HTML creates a junk skill.
+				if (/^https:\/\/github\.com\/[^/]+\/[^/?#]+\/?$/i.test(source)) {
+					host.print(
+						`That is a repository link. Ask the agent to "install skills from ${source}" so it stages the repo, shows the digest, and installs only after your approval. /skills learn takes one skill file or page URL.`,
+						"warning",
+					);
+					return;
+				}
 				const { skill } = await host.request<{ skill: SkillInfo }>("skills.learn", { source });
 				host.print(`Learned skill "${skill.name}".`, "success");
 				return;
@@ -199,7 +209,14 @@ export const skillsCommand: Command = {
 				return;
 			}
 			default:
-				throw new Error(`Unknown /skills option "${sub}". Try: list, search, show, learn, proposals, approve, reject, revert, delete, curator.`);
+				rejectChoice(
+					host,
+					"skills",
+					sub,
+					["list", "search", "show", "learn", "proposals", "approve", "reject", "revert", "delete", "curator"],
+					"/skills [list|search|show|learn|proposals|approve|reject|revert|delete|curator]",
+				);
+				return;
 		}
 	},
 };

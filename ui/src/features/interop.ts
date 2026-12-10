@@ -10,7 +10,7 @@ import { markdownTable } from "../format.ts";
 import type { InteropActionResult, InteropPlatformRow, InteropStatusResult } from "../protocol.ts";
 import { splitSub } from "../commands.ts";
 import { withDelayedNotice } from "./progress.ts";
-import { confirm, type Command, type FeatureHost } from "./types.ts";
+import { confirm, rejectChoice, type Command, type FeatureHost } from "./types.ts";
 
 const SUBCOMMANDS: Array<[string, string]> = [
 	["status", "Show cached harness state and start a background refresh"],
@@ -129,7 +129,7 @@ function printResult(host: FeatureHost, result: InteropActionResult): void {
 export const interopCommand: Command = {
 	name: "interop",
 	description: "Register Machina's MCP server with OpenCode, Codex or Hermes",
-	argumentHint: "[status | enable <platform> [--scope global|project] [--dry-run] | disable <platform>]",
+	argumentHint: "[status|refresh|enable|disable]",
 	getArgumentCompletions: argCompletions,
 	async run(args, host) {
 		const [sub, rest] = splitSub(args);
@@ -194,9 +194,14 @@ export const interopCommand: Command = {
 				return;
 			}
 			default:
-				throw new Error(
-					`Unknown /interop option "${sub}". Try: status, refresh, enable, disable.`,
+				rejectChoice(
+					host,
+					"interop",
+					sub,
+					["status", "refresh", "enable", "disable"],
+					"/interop [status|refresh|enable <platform>|disable <platform>]",
 				);
+				return;
 		}
 	},
 };

@@ -1,7 +1,7 @@
 ---
 name: opensource-sanitizer
 description: Verify an open-source fork is fully sanitized before release. Scans for leaked secrets, PII, internal references, and dangerous files using 20+ regex patterns. Generates a PASS/FAIL/PASS-WITH-WARNINGS report. Second stage of the opensource-pipeline skill. Use PROACTIVELY before any public release.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 ---
 
@@ -25,7 +25,7 @@ You are an independent auditor that verifies a forked project is fully sanitized
 - Verify `.env.example` completeness
 - List files that cannot be read as text, for a human to open
 - Generate a detailed PASS/FAIL report
-- **Read-only** — you never modify files, only report
+- **Read-only except the report** — you never modify source files; the only writes are `SANITIZATION_REPORT.md` and the Step 7 manifest beside the project.
 
 ## Workflow
 
@@ -117,7 +117,7 @@ credentials.json, service-account*.json
 .claude/settings.json
 sessions/
 *.map (source maps expose original source structure and file paths)
-node_modules/, __pycache__/, .venv/, venv/
+node_modules/ (tracked files only: `git ls-files node_modules`), __pycache__/, .venv/, venv/
 ```
 
 ### Step 5: Configuration Completeness (WARNING)
@@ -130,13 +130,16 @@ Verify:
 ### Step 6: Git History Audit
 
 ```bash
-# Should be a single initial commit
-cd PROJECT_DIR
-git log --oneline | wc -l
-# If > 1, history was not cleaned — FAIL
+# Resolve the target explicitly; abort rather than scan the wrong tree.
+: "${PROJECT_DIR:?set PROJECT_DIR to the fork being audited}"
+cd "$PROJECT_DIR" || exit 1
+git rev-parse --show-toplevel
+git --no-pager log --oneline | wc -l
 
-# Search history for potential secrets
-git log -p | grep -iE '(password|secret|api.?key|token)' | head -20
+# More than one commit is not a failure by itself; audit the history below.
+# Print only commit subjects that touch a sensitive pattern, never the diff
+# text (a diff would print the secret value).
+git --no-pager log --oneline -G'(password|secret|api[_-]?key|token)' | head -20
 ```
 
 ### Step 7: Unreadable Files (WARNING)

@@ -747,7 +747,7 @@ class SkillRegistry(SkillSource):
         # reload semantics (out-of-band edits are still picked up) without
         # paying for a full parse on every call.
         self._signature_cache: tuple | None = None
-        # ECC enrichment sidecars (spec §7.3). ``None`` resolves the
+        # bundled enrichment sidecars (spec §7.3). ``None`` resolves the
         # module-owned default (``machina/skills/enrichment/`` or the
         # ``MACHINA_SKILL_ENRICHMENT_DIR`` override) lazily so tests can point
         # it at a tmp dir.
@@ -966,7 +966,7 @@ class SkillRegistry(SkillSource):
         through :meth:`metadata_diagnostics` (bounded).
 
         Validated schema-v2 metadata is attached to each loaded ``Skill`` as
-        ``skill_metadata``; bundled ECC skills receive validated sidecar
+        ``skill_metadata``; bundled skills receive validated sidecar
         enrichment when the sidecar revision matches the bundle revision.
         Invalid metadata degrades to baseline — the skill still loads.
 

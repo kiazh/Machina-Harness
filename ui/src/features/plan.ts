@@ -4,7 +4,7 @@
 // the interview, shows the chat's own plan, and keeps approval/execution in the
 // terminal. Plain-language replies revise the plan without another subcommand.
 
-import { splitSub } from "../commands.ts";
+import { closestName, splitSub } from "../commands.ts";
 import type { Command, FeatureHost } from "./types.ts";
 import { confirm } from "./types.ts";
 
@@ -211,6 +211,7 @@ async function revisePlan(host: FeatureHost, change: PlanChange, request: string
 
 export const planCommand: Command = {
 	name: "plan",
+	argumentHint: "[list|show|approve|start|done|archive]",
 	description: "Plan this chat with OpenSpec",
 	getArgumentCompletions: () => [
 		...["list", "show", "approve", "start", "done", "archive"].map((value) => ({
@@ -342,6 +343,15 @@ export const planCommand: Command = {
 				return;
 			}
 			default: {
+				const planOptions = ["list", "show", "approve", "start", "done", "archive"];
+				const suggestion = raw.includes(" ") ? undefined : closestName(raw, planOptions);
+				if (suggestion && suggestion !== raw.toLowerCase()) {
+					host.print(
+						`Unknown /plan option "${raw}". Did you mean /plan ${suggestion}? Type /plan help for usage.`,
+						"warning",
+					);
+					return;
+				}
 				const changes = await listPlans(host);
 				if (!changes.length) {
 					await startPlanning(host, raw);

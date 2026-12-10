@@ -4,6 +4,7 @@
 // original theme; Enter commits. Persistence happens exactly once through
 // `config.theme`, and a failed save is reported as temporary — never claimed.
 
+import { closestName } from "../commands.ts";
 import { SKIN_NAMES, setOpaqueBackground, setSkin, skinDescription } from "../theme.ts";
 import { options, type Command, type FeatureHost } from "./types.ts";
 
@@ -20,7 +21,12 @@ export const themeCommand: Command = {
 			await applySkin(host, choice);
 			return;
 		}
-		if (!SKIN_NAMES.includes(name)) throw new Error(`Unknown skin "${name}". Available: ${SKIN_NAMES.join(", ")}`);
+		if (!SKIN_NAMES.includes(name)) {
+			const suggestion = closestName(name, SKIN_NAMES);
+			throw new Error(
+				`Unknown skin "${name}".${suggestion ? ` Did you mean "${suggestion}"?` : ""} Run /theme to browse.`,
+			);
+		}
 		await applySkin(host, name);
 	},
 };

@@ -2,7 +2,7 @@
 
 Deterministic skill routing reads ``Skill.skill_metadata`` (see
 ``machina.skills.metadata``). Authored skills carry it in front matter and
-bundled ECC content carries it in sidecars, but a freshly installed or learned
+bundled content carries it in sidecars, but a freshly installed or learned
 skill typically arrives as a v1 SKILL.md with no metadata at all. This module
 fills that gap exactly ONCE per skill: on install/learn the harness asks the
 model for the v2 metadata, validates it through

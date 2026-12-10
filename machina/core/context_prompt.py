@@ -13,11 +13,11 @@ from typing import Any
 
 from machina.core.config import config
 from machina.core.openspec import context_hint as openspec_context_hint
+from machina.core.playbooks import task_playbook
 from machina.core.project_instructions import _workspace_root
 from machina.core.prompt import (
     build_project_instruction_section,
     build_system_prompt,
-    swe_repair_protocol,
 )
 from machina.core.rsi_context import rsi_choice as _rsi_choice
 from machina.core.rsi_context import rsi_skills as _rsi_skills
@@ -134,6 +134,8 @@ def repair_protocol_tail(
     host: Any,
     user_message: str,
 ) -> str:
-    """The task-critical repair protocol kept outside the truncatable prefix."""
+    """The task-critical playbook kept outside the truncatable prefix."""
     # A long persona/skill section must not silently remove it.
-    return "" if host.delegated else swe_repair_protocol(user_message)
+    if host.delegated:
+        return ""
+    return task_playbook(user_message, getattr(host, "_last_triage", None))

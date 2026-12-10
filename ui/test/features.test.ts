@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, type SelectItem } from "@earendil-works/pi-tui";
-import { parseCommand } from "../src/commands.ts";
+import { COMMAND_ALIASES, parseCommand } from "../src/commands.ts";
 import { type AskTextOptions, type FeatureHost, type NoticeKind, runCommand, SLASH_COMMANDS } from "../src/features/index.ts";
 import { formatGrowthReport } from "../src/features/growth.ts";
 import { CURATED_MODELS, buildModelPickerRows, canonicalProvider, fetchModelGroups, filterCuratedModels, filterModelGroups } from "../src/features/models.ts";
@@ -142,7 +142,10 @@ class FakeHost implements FeatureHost {
 	restyle() {
 		this.restyled++;
 	}
-	async exit() {}
+	exited = false;
+	async exit() {
+		this.exited = true;
+	}
 
 	last(): { text: string; kind: NoticeKind } {
 		return this.printed.at(-1)!;
@@ -523,13 +526,112 @@ test("/jobs off resolves an id prefix and disables the job", async () => {
 	assert.equal(call.params.sessionId, SESSION.id);
 });
 
+test("/jobs off picks a job when no id is given", async () => {
+	const host = new FakeHost();
+	host.responses["jobs.list"] = {
+		jobs: [{ id: "job-abcdef01", prompt: "check the queue", intervalSeconds: 60, enabled: true, kind: "interval", runCount: 0, nextRunAt: null }],
+	};
+	host.responses["jobs.setEnabled"] = {};
+	host.picks.push("job-abcdef01");
+	await run("/jobs off", host);
+	assert.equal(host.calls.at(-1)?.params.id, "job-abcdef01");
+	assert.equal(host.calls.at(-1)?.params.enabled, false);
+});
+
 test("every command has a description and unique name", () => {
 	const names = SLASH_COMMANDS.map((c) => c.name);
 	assert.equal(new Set(names).size, names.length);
+	const aliases = SLASH_COMMANDS.flatMap((c) => (c as { aliases?: string[] }).aliases ?? []);
+	assert.equal(new Set(aliases).size, aliases.length);
+	assert.deepEqual(new Set(aliases), new Set(Object.keys(COMMAND_ALIASES)), "the dispatch map is the alias source");
+	for (const alias of aliases) {
+		assert.ok(!names.includes(alias), `alias ${alias} duplicates a command`);
+		assert.ok(names.includes(COMMAND_ALIASES[alias]!), `alias ${alias} has no canonical command`);
+	}
 	for (const c of SLASH_COMMANDS) assert.ok(c.description, c.name);
 	for (const required of ["memory", "skills", "context", "compact", "export", "fork", "delete", "settings", "status", "permission", "mode", "approvals", "grants", "route"]) {
 		assert.ok(names.includes(required), required);
 	}
+});
+
+test("/quit is an alias for /exit and /help shows it", async () => {
+	const host = new FakeHost();
+	await run("/quit", host);
+	assert.equal(host.exited, true);
+	const { helpText } = await import("../src/commands.ts");
+	assert.match(helpText(SLASH_COMMANDS, "exit"), /aliases:.*\/quit/);
+});
+
+test("/help <command> lists its options; aliases resolve", async () => {
+	const { helpText } = await import("../src/commands.ts");
+	const models = helpText(SLASH_COMMANDS, "model");
+	assert.match(models, /^\/models /m);
+	assert.match(models, /aliases: \/model/);
+	assert.match(models, /Options:/);
+	assert.match(models, /catalog/);
+});
+
+test("/<command> help prints the same detail without running the command", async () => {
+	const host = new FakeHost();
+	await run("/models help", host);
+	assert.match(host.last().text, /^\/models /);
+	assert.match(host.last().text, /Options:/);
+	assert.equal(host.calls.length, 0, "help must not open a model picker");
+	assert.equal(host.pickTitles.length, 0);
+});
+
+test("/<command> --help and /<command> ? are aliases for the detail view", async () => {
+	for (const args of ["--help", "?"]) {
+		const host = new FakeHost();
+		await run(`/plan ${args}`, host);
+		assert.match(host.last().text, /^\/plan /);
+		assert.match(host.last().text, /Options:/);
+		assert.equal(host.submitted.length, 0);
+	}
+});
+
+test("unknown command names suggest the closest command", async () => {
+	const host = new FakeHost();
+	await run("/modles", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /Did you mean \/models\?/);
+});
+
+test("bare /rename opens a title prompt instead of failing", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("Release 2.0");
+	host.responses["session.rename"] = { session: { ...SESSION, title: "Release 2.0" } };
+	await run("/rename", host);
+	assert.equal(host.asked.at(-1)?.title, "Rename this session");
+	assert.deepEqual(host.calls.at(-1), {
+		method: "session.rename",
+		params: { sessionId: SESSION.id, title: "Release 2.0" },
+	});
+	assert.match(host.last().text, /Renamed to "Release 2.0"/);
+});
+
+test("bare /search and /recall prompt for words", async () => {
+	const search = new FakeHost();
+	search.textQueue.push("auth refactor");
+	search.responses["session.search"] = { sessions: [] };
+	await run("/search", search);
+	assert.equal(search.calls.at(-1)?.params.query, "auth refactor");
+
+	const recall = new FakeHost();
+	recall.textQueue.push("migration plan");
+	recall.responses["session.recall"] = { hits: [] };
+	await run("/recall", recall);
+	assert.equal(recall.calls.at(-1)?.params.query, "migration plan");
+});
+
+test("/context accepts a bounded count", async () => {
+	const host = new FakeHost();
+	host.responses["context.get"] = { totalTokens: 0, budget: 1000, goal: "", chunks: [] };
+	await run("/context 5", host);
+	assert.equal(host.calls.at(-1)?.params.limit, 5);
+	await run("/context nope", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /Usage: \/context/);
 });
 
 test("unknown commands and subcommands are reported, not thrown", async () => {
@@ -765,6 +867,23 @@ test("/agents list and show render agent definitions", async () => {
 	assert.match(host.last().text, /read_file, write_file/);
 });
 
+test("/agents show and delete pick an agent when no name is given", async () => {
+	const host = new FakeHost();
+	host.responses["agents.list"] = {
+		agents: [
+			{ name: "coder", description: "Writes code", systemPrompt: "", tools: [], model: null, provider: null, source: "builtin" },
+			{ name: "helper", description: "Helps", systemPrompt: "", tools: [], model: null, provider: null, source: "custom" },
+		],
+	};
+	host.responses["agents.delete"] = {};
+	host.picks.push("coder");
+	await run("/agents show", host);
+	assert.match(host.last().text, /coder/);
+	host.picks.push("helper", "yes");
+	await run("/agents delete", host);
+	assert.deepEqual(host.calls.at(-1), { method: "agents.delete", params: { name: "helper" } });
+});
+
 test("/agents save uses the first token as name and the remainder as description", async () => {
 	const host = new FakeHost();
 	host.responses["agents.list"] = { agents: [] };
@@ -970,6 +1089,36 @@ test("/keys set saves by default and --no-save stays session-only", async () => 
 	await run("/keys set groq_api_key gsk-x --no-save", host);
 	assert.deepEqual(host.calls.at(-1)!.params, { key: "GROQ_API_KEY", value: "gsk-x", persist: false });
 	assert.match(host.last().text, /session only/);
+});
+
+test("/keys set prompts for the value with a masked editor", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("sk-secret-value");
+	host.responses["secrets.set"] = {
+		message: "OPENAI_API_KEY set (saved to .env)",
+		key: "OPENAI_API_KEY",
+		persisted: true,
+		envFile: ".env",
+		effectiveUpdated: true,
+	};
+	await run("/keys set OPENAI_API_KEY", host);
+	assert.equal(host.asked.at(-1)?.secret, true);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "secrets.set",
+		params: { key: "OPENAI_API_KEY", value: "sk-secret-value", persist: true },
+	});
+	assert.ok(host.printed.every((entry) => !entry.text.includes("sk-secret-value")));
+});
+
+test("/settings suggests the closest key on a typo", async () => {
+	const host = new FakeHost();
+	host.responses["config.get"] = {
+		config: { model: "deepseek", prompt_cache_enabled: true },
+		secrets: [],
+	};
+	await run("/settings prompt_cache_enabeld", host);
+	assert.equal(host.last().kind, "error");
+	assert.match(host.last().text, /Did you mean "prompt_cache_enabled"/);
 });
 
 test("/keys clear resolves a prefix after confirmation", async () => {
@@ -1393,6 +1542,14 @@ test("/routing <prompt> still explains a route without switching modes", async (
 	assert.equal(host.pickTitles.length, 0);
 });
 
+test("bare /route prompts for the prompt", async () => {
+	const host = new FakeHost();
+	host.textQueue.push("refactor auth");
+	host.responses["model.route"] = { explanation: "worker=deepseek" };
+	await run("/route", host);
+	assert.deepEqual(host.calls.at(-1)?.params, { prompt: "refactor auth", sessionId: SESSION.id });
+});
+
 test("/models reuses the warm provider groups without another RPC", async () => {
 	const host = new FakeHost();
 	host.responses["providers.list"] = {
@@ -1516,7 +1673,11 @@ test("/models curated list includes subscription defaults and both OpenCode prov
 	assert.equal(kiro.find((e) => e.model === "deepseek-3.2")?.contextWindow, 164_000);
 	assert.equal(kiro.find((e) => e.model === "qwen3-coder-next")?.contextWindow, 256_000);
 	assert.deepEqual(filterCuratedModels("chatgpt").map((e) => e.provider), ["chatgpt"]);
-	assert.deepEqual(filterCuratedModels("opencode").map((e) => e.provider), ["opencode-go", "opencode"]);
+	assert.deepEqual(
+		[...new Set(filterCuratedModels("opencode").map((e) => e.provider))],
+		["opencode-go", "opencode"],
+	);
+	assert.ok(filterCuratedModels("ember").some((e) => e.model === "muse-ember-1.1-free"));
 	assert.ok(filterCuratedModels("kiro").every((e) => e.provider === "kiro"));
 });
 
@@ -1961,19 +2122,22 @@ test("legacy command names are not aliases", () => {
 	}
 });
 
-test("/help prints every command with its description", async () => {
+test("/help prints a compact category index; /help <command> carries detail", async () => {
 	const { helpText } = await import("../src/commands.ts");
 	const { SLASH_COMMANDS } = await import("../src/features/index.ts");
 	const help = stripTerminalSequences(helpText(SLASH_COMMANDS));
-	assert.doesNotMatch(help, /^Start$/m, "there is no category section");
+	assert.match(help, /^Chat$/m, "category sections are present");
+	for (const command of SLASH_COMMANDS) assert.ok(help.includes(`/${command.name}`), command.name);
 	for (const command of SLASH_COMMANDS) {
-		assert.ok(help.includes(`/${command.name}`), command.name);
-		assert.ok(help.includes(command.description ?? ""), `missing description for ${command.name}`);
+		assert.ok(!help.includes(command.description ?? ""), `index repeats ${command.name}'s description`);
 	}
 	const host = new FakeHost();
 	await run("/help", host);
 	assert.equal(host.last().kind, "plain");
 	assert.equal(host.last().text, helpText(SLASH_COMMANDS));
+	await run("/help models", host);
+	assert.match(stripTerminalSequences(host.last().text), /^\/models /m);
+	assert.match(host.last().text, /Pick a concrete model/);
 });
 
 test("/init scaffolds AGENTS.md", async () => {
@@ -2019,6 +2183,19 @@ test("/theme switches skin and persists it", async () => {
 	}
 });
 
+test("/sessions <words> searches instead of ignoring the words", async () => {
+	const host = new FakeHost();
+	host.responses["session.search"] = {
+		sessions: [{ ...SESSION, id: "session-auth", title: "Auth refactor" }],
+	};
+	await run("/sessions auth", host);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "session.search",
+		params: { query: "auth", limit: 30 },
+	});
+	assert.equal(host.pickTitles.at(-1), 'Sessions matching "auth"');
+});
+
 test("read-only reports use non-error kinds", async () => {
 	const host = new FakeHost();
 	host.responses["session.list"] = { sessions: [] };
@@ -2034,7 +2211,7 @@ test("unknown modes and keys fail as errors, not warnings", async () => {
 	const modeHost = new FakeHost();
 	await run("/mode bogus", modeHost);
 	assert.equal(modeHost.last().kind, "error");
-	assert.match(modeHost.last().text, /Unknown mode/);
+	assert.match(modeHost.last().text, /Unknown \/mode option/);
 	assert.equal(modeHost.calls.length, 0);
 
 	const keysHost = new FakeHost();
@@ -2078,11 +2255,10 @@ test("/approvals allow refuses empty and ambiguous ids, and binds the resolved s
 	const resolves = () => host.calls.filter((c) => c.method === "approvals.resolve");
 	host.responses["approvals.resolve"] = {};
 
-	// Empty id: refuse before dispatching anything.
+	// Empty id: open the picker, never approve the first request silently.
 	await run("/approvals allow", host);
-	assert.equal(host.last().kind, "error");
-	assert.match(host.last().text, /Usage: \/approvals allow/);
-	assert.equal(resolves().length, 0, "empty id must not approve the first request");
+	assert.match(host.pickTitles.at(-1) ?? "", /Approve which request/);
+	assert.equal(resolves().length, 0, "an unanswered picker must not approve");
 
 	// Ambiguous prefix: list the candidates and refuse.
 	await run("/approvals allow aa", host);
@@ -2100,6 +2276,26 @@ test("/approvals allow refuses empty and ambiguous ids, and binds the resolved s
 		sessionId: SESSION.id,
 	});
 	assert.match(host.last().text, /Approval allowed: terminal cmd-1/);
+});
+
+test("/approvals allow picks a request when no id is given", async () => {
+	const host = new FakeHost();
+	host.responses["approvals.list"] = {
+		approvals: [
+			{ request_id: "aaaaaaaa-1111-4000-a000-000000000001", operation: "terminal", target: "cmd-1", agent_id: "harness", status: "pending" },
+		],
+	};
+	host.responses["approvals.resolve"] = {};
+	host.picks.push("aaaaaaaa-1111-4000-a000-000000000001");
+	await run("/approvals allow", host);
+	assert.deepEqual(host.calls.at(-1), {
+		method: "approvals.resolve",
+		params: {
+			requestId: "aaaaaaaa-1111-4000-a000-000000000001",
+			verdict: "approved",
+			sessionId: SESSION.id,
+		},
+	});
 });
 
 test("/growth forget reports a miss as a warning", async () => {
@@ -2537,6 +2733,15 @@ test("without a host surface /skills list keeps the byte-identical legacy table 
 		"Name   Uses  Triggers         Description\n─────  ────  ───────────────  ───────────\nalpha  7     one, two, three  First skill\nbeta   0     —                Second",
 		"the printed table bytes are pinned",
 	);
+});
+
+test("/skills learn refuses a repo link and points at the staged repo flow", async () => {
+	const host = new FakeHost();
+	await run("/skills learn https://github.com/acme/skills", host);
+	assert.equal(host.last().kind, "warning");
+	assert.match(host.last().text, /repository link/);
+	assert.match(host.last().text, /stages the repo/);
+	assert.equal(host.calls.length, 0, "no HTML fetch or junk skill");
 });
 
 test("/skills show keeps the legacy markdown document (U07)", async () => {

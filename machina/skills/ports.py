@@ -2,7 +2,7 @@
 
 Narrow interface the agent loop / controller need: skill lookup by name,
 trigger-rank query, content fetch. Everything behind this seam (SKILL.md
-parsing, telemetry, BM25 ranking, ECC bundle, hub, curator) keeps its
+parsing, telemetry, BM25 ranking, bundled skill bundle, hub, curator) keeps its
 locality in :mod:`machina.skills.registry` / :mod:`machina.skills.runtime`.
 
 Deletion test: deleting this module must break every ``core``/``controller``

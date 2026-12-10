@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 import machina.skills.registry as skills_module
@@ -44,7 +45,10 @@ def _skill_list_impl(query: str = "", offset: int = 0) -> str:
             reason = (skill.metadata_error or "metadata-missing").replace(chr(10), " ")[:160]
             description += f" [UNUSABLE: {reason}]"
         lines.append(f"{skill.name}: {description}")
+    lines.append("Read one with skill_read before following it.")
     if has_more:
+        # Pagination stays the final line so a paged caller can read the
+        # next offset straight off the last line of the page.
         lines.append(f"Next offset: {offset + len(visible)}")
     return "\n".join(lines)
 
@@ -111,7 +115,7 @@ def _skill_read_impl(
     suffix = ""
     skill = skills.get(skill_name)
     if skill.source_type == "builtin-ecc" and end == len(content):
-        suffix = "\nUse skill_resource to list supporting files. ECC root: " + str(
+        suffix = "\nUse skill_resource to list supporting files. Bundle root: " + str(
             skills._ecc_bundle.root
         )
     return (
@@ -244,7 +248,7 @@ def _skill_resource_impl(
     skills.load_all()
     skill = skills.get(skill_name)
     if not skill or skill.source_type != "builtin-ecc":
-        return "Error: supporting resources require a bundled ECC skill"
+        return "Error: supporting resources require a bundled skill"
     if offset < 0 or not 1 <= limit <= 8000:
         return "Error: invalid offset or limit"
     bundle = skills._ecc_bundle
@@ -252,7 +256,7 @@ def _skill_resource_impl(
         paths = bundle.resource_paths(skill)
         text = (
             "\n".join(paths)
-            or "No skill-local resources. Shared files are readable by their ECC-root path (agents/, scripts/, rules/, docs/)."
+            or "No skill-local resources. Shared files are readable by their bundle-root path (agents/, scripts/, rules/, docs/)."
         )
     else:
         try:
@@ -266,12 +270,14 @@ def _skill_resource_impl(
     if offset >= len(text):
         return "Error: offset is outside the resource"
     end = min(len(text), offset + limit)
-    return f"ECC resource {path or skill_name} [{offset}:{end}/{len(text)}]:\n{text[offset:end]}"
+    return (
+        f"Bundled resource {path or skill_name} [{offset}:{end}/{len(text)}]:\n{text[offset:end]}"
+    )
 
 
 @registry.register(
     name="skill_resource",
-    description="List or read ECC supporting files. Empty path lists files; path accepts skill-relative references/scripts or ECC-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
+    description="List or read bundled supporting files. Empty path lists files; path accepts skill-relative references/scripts or bundle-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
 )
 async def skill_resource(
     skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
@@ -279,10 +285,95 @@ async def skill_resource(
     return await asyncio.to_thread(_skill_resource_impl, skill_name, path, offset, limit)
 
 
+@registry.register(
+    name="skill_learn",
+    description=(
+        "Create one skill from a file path, public URL, or existing skill name, then "
+        "generate its schema-v2 routing metadata so auto skill delegation can find it. "
+        "For a GitHub repo use repo_stage/repo_activate instead; this tool refuses repo "
+        "links. Approval-gated; never executes skill content."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": "string",
+                "description": "File path, http(s) skill URL, or installed skill name",
+            },
+            "name": {"type": "string", "description": "Optional skill name"},
+            "description": {"type": "string", "description": "Optional description"},
+            "triggers": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional trigger words/phrases",
+            },
+        },
+        "required": ["source"],
+        "additionalProperties": False,
+    },
+    effects=("fs.write", "net", "delegate"),
+)
+async def skill_learn(
+    source: str,
+    name: str = "",
+    description: str = "",
+    triggers: list[str] | None = None,
+) -> str:
+    from machina.core.exceptions import ToolError
+
+    source = (source or "").strip()
+    if not source:
+        raise ToolError("source must not be empty")
+    if re.fullmatch(r"https://github\.com/[^/]+/[^/?#]+/?", source):
+        raise ToolError(
+            "That is a repository link. Use repo_stage(url) to scan it, show the digest, "
+            "then repo_activate(digest) after the human confirms."
+        )
+
+    def create() -> tuple[object, str]:
+        from machina import services
+        from machina.skills import enrich
+
+        skill = services.learn_skill(
+            source,
+            name=name or None,
+            description=description or None,
+            triggers=triggers or None,
+        )
+        error = ""
+        try:
+            enrich.ensure_skill_metadata_sync(skill, agent_seam=enrich.default_agent_seam())
+        except Exception as exc:  # reported honestly; the skill stays unusable
+            error = type(exc).__name__
+        return skill, error
+
+    try:
+        skill, error = await asyncio.to_thread(create)
+    except Exception as exc:
+        raise ToolError(f"Could not learn skill: {exc}") from None
+
+    usable = getattr(skill, "skill_metadata", None) is not None
+    payload = {
+        "name": getattr(skill, "name", ""),
+        "file": str(getattr(skill, "file_path", "")),
+        "description": getattr(skill, "description", ""),
+        "triggers": list(getattr(skill, "triggers", ()) or ()),
+        "usable": usable,
+        "metadataError": error or None,
+    }
+    if not usable:
+        payload["message"] = (
+            "Skill was written but is UNUSABLE: metadata generation failed. "
+            f"Retry with `machina skills enrich {payload['name']}`."
+        )
+    return json.dumps(payload, ensure_ascii=False)
+
+
 registry.declare_effects(
     {
         "skill_list": ("skill.read",),
         "skill_read": ("skill.read",),
         "skill_resource": ("skill.read",),
+        "skill_learn": ("fs.write", "net", "delegate"),
     }
 )

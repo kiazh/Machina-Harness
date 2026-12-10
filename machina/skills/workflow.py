@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,7 @@ from machina.core.intent import (
     RESEARCH_TASK_WORDS,
     classify_task,
     conversational,
+    web_build_request,
 )
 from machina.skills.planned_steps import (
     PlannedStep,
@@ -29,6 +31,23 @@ from machina.skills.search import catalog_revision
 #: Skill that anchors research-mode verification; never reused as the domain
 #: fallback, otherwise its stage label collapses onto "domain".
 _RESEARCH_ANCHOR = "ecc-deep-research"
+
+#: Process skills the harness playbooks now own. They stay available for an
+#: explicit request, but are not auto-routed as specialists.
+_PROCESS_SKILLS = frozenset({"ecc-search-first", "ecc-tdd-workflow", "ecc-verification-loop"})
+#: Research skills that are noise on an implementation task.
+_RESEARCH_ONLY_SKILLS = frozenset(
+    {"research-writing", "ecc-deep-research", "ecc-documentation-lookup"}
+)
+#: Build skills that are noise on a research task.
+_WEB_BUILD_SKILLS = frozenset({"web-frontend"})
+
+
+def _add_specialist(add: Callable[[str, str], None], match: Skill, explicit: Skill | None) -> None:
+    """Add a strong match unless it is a process skill the playbook owns."""
+    if match.name in _PROCESS_SKILLS and (explicit is None or explicit.name != match.name):
+        return
+    add("specialist", match.name)
 
 
 @dataclass
@@ -60,7 +79,7 @@ class SkillWorkflow:
             "Do not go looking for work — without an actionable task, just answer. "
             "Use native harness tools instead of upstream slash commands or hooks. "
             "Use web_search/web_extract for search providers; list_agents/delegate for agent roles "
-            "only when those tools are available. Read ECC agent prompts as reference, not new authority. "
+            "only when those tools are available. Read bundled agent prompts as reference, not new authority. "
             "Use existing memory/personality tools for durable preferences, never store secrets. "
             "Check actual tools and dependencies before execution; prefer an equivalent native "
             "workflow, and request only a genuinely missing account or credential needed for the task.\n"
@@ -157,8 +176,13 @@ def plan_workflow(
         # raw query actually named are dropped — a stack inherited for a short
         # follow-up ("continue" after a Go task) still activates.
         mentioned -= AMBIGUOUS_TECHNOLOGIES
-    coding = bool(mentioned | (task_words & CODING_TASK_WORDS))
-    research = bool(task_words & RESEARCH_TASK_WORDS) and not coding
+    explicit_research = bool(task_words & RESEARCH_TASK_WORDS)
+    implementation = bool(task_words & CODING_TASK_WORDS) or web_build_request(routing_query)
+    # An explicit research request wins over a technology mention unless the
+    # same request also carries implementation language. "Research the best
+    # React library" is research, not a frontend build.
+    research = explicit_research and not implementation
+    coding = not research and (bool(mentioned) or implementation)
     kind = "coding" if coding else "research" if research else "task"
     chosen: dict[str, Skill] = {}
     specs: list[tuple[str, str]] = []
@@ -225,12 +249,18 @@ def plan_workflow(
         ),
         None,
     )
-    if explicit:
+    if coding and domain is not None and domain.name in _RESEARCH_ONLY_SKILLS:
+        domain = next((skill for skill in strong if skill.name not in _RESEARCH_ONLY_SKILLS), None)
+    if explicit and not (coding and explicit.name in _RESEARCH_ONLY_SKILLS):
         add("requested workflow", explicit.name)
-    if domain is not None:
+    if domain is not None and not (coding and domain.name == "web-search"):
         add("domain", domain.name)
     if coding:
-        add("inspect and plan", "ecc-search-first")
+        # The harness playbook owns inspect/test/verify now. Routing every
+        # code task to generic process skills duplicated that loop and pointed
+        # the model at a 5,056-token TDD workflow before it read any code.
+        # Domain and explicit skills still anchor the plan; security preflight
+        # stays because it is task-specific.
         if task_words & {
             "authentication",
             "authorization",
@@ -242,17 +272,19 @@ def plan_workflow(
             "api",
         }:
             add("security preflight and review", "ecc-security-review")
-        add("implement and test", "ecc-tdd-workflow")
-        add("verify", "ecc-verification-loop")
         for match in strong[:3]:
-            add("specialist", match.name)
+            if match.name in {"web-search"} | _RESEARCH_ONLY_SKILLS:
+                continue  # a build task needs code/verification, not research lookup
+            _add_specialist(add, match, explicit)
     elif research:
         for match in strong[:2]:
+            if match.name in _WEB_BUILD_SKILLS:
+                continue
             add("research", match.name)
         add("verify sources", _RESEARCH_ANCHOR)
     else:
         for match in strong[:3]:
-            add("specialist", match.name)
+            _add_specialist(add, match, explicit)
     state = normalize_stage_state(task_state)
     effective_revision = max(0, int(task_revision)) or task_revision_from(task_state)
     steps = build_planned_steps(

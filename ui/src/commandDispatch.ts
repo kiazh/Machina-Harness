@@ -5,7 +5,7 @@
 // (the in-flight set, provisional bindings, timers) stays in App; rendering
 // the resulting notices stays with the caller. No behavior change.
 
-import { splitSub } from "./commands.ts";
+import { canonicalCommandName, splitSub } from "./commands.ts";
 import type { ParsedCommand } from "./commands.ts";
 
 /**
@@ -48,15 +48,14 @@ export type SubmitGuard = "allow" | "turn-busy" | "stop-first";
  *   (required to unblock a paused turn); `revoke` drops grants mid-turn.
  * - `/growth show` reads; the bare menu or teach/feedback/forget/rollback
  *   write learned state.
- * - Bare `/config` (and its `/settings` alias) opens settings, including the
- *   model picker.
- * - `/model` is an alias for `/models` and follows the same rule.
+ * - Bare `/settings` opens settings, including the model picker.
  *
- * Aliases are already resolved by `parseCommand`; `splitSub` lowercases the
- * first argument exactly as each handler does.
+ * Aliases are canonicalized before every set lookup, so `/compress` and
+ * `/compact` take the same guard path. `splitSub` lowercases the first
+ * argument exactly as each handler does.
  */
 function mutatesInFlightSession(command: ParsedCommand): boolean {
-	switch (command.name) {
+	switch (canonicalCommandName(command.name)) {
 		case "models": {
 			const [sub] = splitSub(command.args);
 			return sub !== "catalog" && sub !== "list";
@@ -102,7 +101,7 @@ export function guardSubmit(
 ): SubmitGuard {
 	if (!inFlight) return "allow";
 	if (!command) return "turn-busy";
-	if (CONFLICTING_COMMANDS.has(command.name) || mutatesInFlightSession(command)) {
+	if (CONFLICTING_COMMANDS.has(canonicalCommandName(command.name)) || mutatesInFlightSession(command)) {
 		return "stop-first";
 	}
 	return "allow";

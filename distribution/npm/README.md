@@ -5,7 +5,7 @@ Machina is a self-hosted terminal workbench and agent runtime.
 Install from the release tarball until the registry package is available:
 
 ```sh
-npm install -g https://github.com/kiazh/Machina-Harness/releases/download/v2.5.1/machina-harness-2.5.1.tgz
+npm install -g machina-harness
 machina
 ```
 

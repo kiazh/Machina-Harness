@@ -1,7 +1,7 @@
 import { splitSub } from "../commands.ts";
 import { shortId } from "../format.ts";
 import type { RsiStatus } from "../protocol.ts";
-import { type Command, confirm, options, requireArgs, requireSession } from "./types.ts";
+import { type Command, confirm, options, rejectChoice, requireArgs, requireSession } from "./types.ts";
 
 export interface GrowthResult {
 	growth: { notes: Record<string, string>; interactions: number; feedback_count: number };
@@ -167,6 +167,13 @@ export const growthCommand: Command = {
 			host.print(restored ? `Restored revision ${revision}. History remains available.` : "Revision is no longer available. View progress and choose a retained revision.", restored ? "success" : "warning");
 			return;
 		}
-		throw new Error("Usage: /growth [show|teach|feedback|forget|rollback]");
+		rejectChoice(
+			host,
+			"growth",
+			sub,
+			["show", "teach", "feedback", "forget", "rollback"],
+			"/growth [show|teach|feedback|forget|rollback]",
+		);
+		return;
 	},
 };

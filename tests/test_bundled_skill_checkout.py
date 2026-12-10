@@ -1,11 +1,11 @@
-"""ECC integrity remains valid when Git checks out text files with CRLF."""
+"""Bundled skill integrity remains valid when Git checks out text files with CRLF."""
 
 from pathlib import Path
 
 from machina.skills.bundle import PIN, ECCBundle
 
 
-def test_ecc_bundle_accepts_windows_checkout(tmp_path: Path) -> None:
+def test_bundle_accepts_windows_checkout(tmp_path: Path) -> None:
     source = Path(__file__).resolve().parents[1] / "skills" / "ecc"
     original = (source / "manifest.json").read_bytes()
     manifest = original.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")

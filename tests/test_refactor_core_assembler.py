@@ -84,6 +84,42 @@ def test_truncate_reuses_the_count_cache_for_a_fitting_repeat(monkeypatch) -> No
     assert calls == [], "a fitting repeat should be answered from the count cache"
 
 
+def test_count_cache_survives_more_than_256_distinct_strings(monkeypatch) -> None:
+    counter = TokenCounter()
+    first = "stable system prompt " * 20
+    assert counter.count(first)
+    for index in range(300):
+        counter.count(f"transient chunk {index} " * 4)
+
+    calls: list[str] = []
+    original = counter._encode_or_none
+
+    def spy(text: str):
+        calls.append(text)
+        return original(text)
+
+    monkeypatch.setattr(counter, "_encode_or_none", spy)
+    assert counter.count(first)
+    assert calls == []
+
+
+def test_long_text_chunks_are_cached(monkeypatch) -> None:
+    counter = TokenCounter()
+    text = "long context line. " * 3_000  # above _MAX_ENCODE_CHARS
+    assert counter.count(text)
+
+    calls: list[str] = []
+    original = counter._encode_or_none
+
+    def spy(value: str):
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(counter, "_encode_or_none", spy)
+    assert counter.count(text) > 0
+    assert calls == []
+
+
 def test_truncate_cache_is_keyed_by_budget() -> None:
     counter = TokenCounter()
     text = "token budget regression text " * 400
@@ -106,6 +142,32 @@ def test_truncate_falls_back_when_tiktoken_is_unavailable() -> None:
 
     assert text.startswith(truncated)
     assert counter.count(truncated) <= 40
+
+
+def test_assemble_bounds_long_section_truncation(monkeypatch) -> None:
+    import machina.core.assembler as assembler
+
+    calls: list[int] = []
+    original = assembler.truncate_to_tokens
+
+    def spy(text: str, tokens: int) -> str:
+        calls.append(tokens)
+        return original(text, tokens)
+
+    monkeypatch.setattr(assembler, "truncate_to_tokens", spy)
+    prompt = PromptAssembler(session_budget=8000).assemble(
+        system_prompt="system rule line. " * 2000,
+        goal=None,
+        recent_chunks=[
+            {"type": "user_message", "payload": {"content": "context line. " * 200}}
+            for _ in range(10)
+        ],
+        retrieved_chunks=[],
+        query="Fix the failing test in src/app.py",
+    )
+
+    assert len(calls) <= 3
+    assert assembler.get_token_count(prompt) <= 8000
 
 
 def test_retrieved_context_is_fenced_as_untrusted_evidence():
