@@ -32,7 +32,6 @@ from typing import Any
 
 import yaml
 
-from machina.core.yaml_load import safe_load as load_yaml
 from machina.memory.redaction import redact_secrets
 from machina.observability.instrumentation import log_event
 from machina.skills.metadata import CAPABILITIES, TASK_FAMILIES
@@ -202,6 +201,8 @@ def _decode_mapping(raw: Any) -> dict[str, Any] | None:
         text = text.strip()
     if not text:
         return None
+    from machina.core.yaml_load import safe_load as load_yaml
+
     try:
         data = load_yaml(text)
     except yaml.YAMLError:

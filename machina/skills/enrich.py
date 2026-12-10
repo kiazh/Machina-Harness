@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from machina.core.yaml_load import safe_load as load_yaml
 from machina.observability.diagnostics import record_failure
 from machina.skills.metadata import (
     CAPABILITIES,
@@ -124,6 +123,8 @@ def _decode_mapping(raw: Any) -> dict[str, Any] | None:
         text = text.split("\n", 1)[1] if "\n" in text else ""
         text = text.rsplit("```", 1)[0] if "```" in text else text
         text = text.strip()
+    from machina.core.yaml_load import safe_load as load_yaml
+
     try:
         data = load_yaml(text)
     except yaml.YAMLError:

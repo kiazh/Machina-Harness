@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from machina.core.yaml_load import safe_load as load_yaml
 from machina.observability.diagnostics import record_failure
 from machina.skills.ports import SkillSource
 
@@ -534,7 +533,9 @@ class SkillParser:
         yaml_text = frontmatter_match.group(1)
         content = SkillParser._validate_content(frontmatter_match.group(2).strip())
 
-        # Parse YAML frontmatter with PyYAML
+        # Parse YAML frontmatter with the safe libyaml-backed loader.
+        from machina.core.yaml_load import safe_load as load_yaml
+
         try:
             metadata: dict[str, Any] = load_yaml(yaml_text) or {}
         except yaml.YAMLError as exc:
@@ -1453,6 +1454,8 @@ class SkillRegistry(SkillSource):
         match = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.DOTALL)
         if match:
             yaml_text, body = match.group(1), match.group(2)
+            from machina.core.yaml_load import safe_load as load_yaml
+
             try:
                 frontmatter = load_yaml(yaml_text) or {}
             except yaml.YAMLError:

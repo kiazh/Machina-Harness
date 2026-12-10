@@ -20,7 +20,6 @@ from machina.core.openspec import (
     tasks,
     validate_spec,
 )
-from machina.core.yaml_load import safe_load as load_yaml
 from machina.memory.redaction import redact_secrets
 from machina.tools.base import registry
 from machina.tools.file import _open_secure_read, resolve_path
@@ -132,6 +131,8 @@ def _inspect(change: str, capability: str, draft_offset: int = 0, issue_offset: 
         metadata = f"{base}/.openspec.yaml"
         skip_specs = False
         if resolve_path(metadata, probe=False).exists():
+            from machina.core.yaml_load import safe_load as load_yaml
+
             try:
                 settings = load_yaml(_read(metadata))
                 skip_specs = isinstance(settings, dict) and settings.get("skip_specs") is True

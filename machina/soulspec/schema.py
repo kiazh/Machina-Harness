@@ -16,7 +16,6 @@ from typing import Any
 import yaml
 
 from machina.core.agent_def import AgentDef
-from machina.core.yaml_load import safe_load as load_yaml
 
 # Reserved tool name: the registry rejects registration, and JSON preserves it.
 _NO_TOOLS_SENTINEL = "__no_tools__"
@@ -523,6 +522,8 @@ class SoulSpec:
     @classmethod
     def from_yaml(cls, yaml_str: str) -> SoulSpec:
         """Create SoulSpec from a YAML string."""
+        from machina.core.yaml_load import safe_load as load_yaml
+
         data = load_yaml(yaml_str)
         if not isinstance(data, dict):
             raise ValueError("SoulSpec YAML must be a mapping")
