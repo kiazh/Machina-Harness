@@ -39,8 +39,8 @@ def learning_context(notes: dict, *, can_learn: bool = True) -> str:
         context += (
             " Use learn_personality for a durable preference, style request, or verified "
             "lesson; reuse the same key for a correction. Never infer private facts, store "
-            "secrets, or save task instructions. Learn only from observed results, not "
-            "unverified claims."
+            "secrets, or save task instructions. Learn only from observed failure, user correction, or results, "
+            "not unverified claims."
         )
     return context
 

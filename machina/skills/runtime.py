@@ -571,6 +571,8 @@ def automatic_skill_context(
     if budget < 100:
         return ""
     if mode == "pointer":
+        if not can_read:
+            return ""
         need = detect_skill_need(
             query,
             skills=skills,

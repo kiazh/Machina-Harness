@@ -79,7 +79,7 @@ def compact_capability_context(session: Session, *, tool_names: set[str], growth
     return (
         "\n\nHarness capabilities: answer feature questions from harness_catalog "
         "(surfaces, mechanisms, tools, providers, vocabulary), never recalled chat "
-        "or guesses. Current configuration (enabled ≠ learned; RSI: no code or weights): "
+        "or guesses. Current configuration (enabled ≠ learned; RSI: no code or weights; /growth shows evidence): "
         + json.dumps(flags, separators=(",", ":"))
         + _mcp_connector_summary(tool_names)
         + catalog

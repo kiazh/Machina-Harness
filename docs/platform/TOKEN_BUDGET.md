@@ -67,7 +67,7 @@ the resident prefix from 1,842 to 966 tokens, the default tool surface from
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 855 | 881 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
-| `capability_compact` | 111 | 115 | `compact_capability_context` at default flags |
+| `capability_compact` | 116 | 120 | `compact_capability_context` at default flags |
 | `capability_index_full` | 884 | 911 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 3,777 | 3,891 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 857 | 883 | default agent's active tool schema surface (9 tools) |
@@ -88,7 +88,7 @@ the resident prefix from 1,842 to 966 tokens, the default tool surface from
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **966** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **971** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
