@@ -169,7 +169,7 @@ flowchart LR
   LOOP -->|compaction| ARCHIVE
 ```
 
-Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced only after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md).
+Compaction is a separate operation that archives displaced chunks and writes a checkpoint. Oversized eligible tool output is reduced only after the exact bytes are retained; [`tool_views.py`](../machina/core/tool_views.py) publishes a recoverable view only after retention succeeds. If storage fails, the fallback discloses the loss rather than pretending the output is recoverable. See [TOKEN_EFFICIENCY.md](TOKEN_EFFICIENCY.md) and [CONTEXT_MEMORY_DEEP_DIVE.md](CONTEXT_MEMORY_DEEP_DIVE.md).
 
 ## 3. Tool broker, timeout, cancellation, and artifacts
 
@@ -309,7 +309,7 @@ The agent can propose changes to its own skills, growth notes, strategy, or the 
 
 See [`proposals.py`](../machina/memory/proposals.py), [`harness_guard.py`](../machina/memory/harness_guard.py), and the `rsi_proposals` schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
-See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
+See [MEMORY_DIGEST.md](MEMORY_DIGEST.md), [CONTEXT_MEMORY_DEEP_DIVE.md](CONTEXT_MEMORY_DEEP_DIVE.md), [PERSONALITY_GROWTH.md](PERSONALITY_GROWTH.md), and the RSI schema in [`growth_schema.sql`](../machina/db/growth_schema.sql).
 
 ## 5. Workbench: editor, LSP, Problems, and status
 
