@@ -61,7 +61,99 @@ is no second agent loop with different rules.
 | **Model routing** | Planner/supervisor/worker roles ranked by capability, credentials, cost, and quota | Hard steps can use a stronger route; routine steps stay cheap |
 | **Durable state** | Sessions, claims, goals, usage, artifacts, and plans survive restart | Recovery is a state transition, not a lost chat |
 
+## Core systems
+
+### PostgreSQL is the state, not a cache
+
+Sessions, claims, context chunks, archives, memories, approvals, grants, usage,
+artifacts, jobs, plans, team events, and RSI records are ordinary PostgreSQL
+rows. That is why a restart can resume a turn, why an approval can survive a
+pause, and why usage can be audited after the process is gone.
+
+- Claim-backed turns with expiring ownership and token-matched release.
+- Additive, transactional migrations; rollback is backup restore.
+- `pgvector` for embeddings, with the rest of the state in normal tables.
+- One database for every surface: TUI, CLI, HTTP/SSE, MCP, and ACP.
+
+Most chat-first harnesses keep a session file or the provider thread. Machina
+can reconstruct the turn from durable state.
+
+### Context management
+
+- Typed context chunks plus a separate archive.
+- Continuity folding for long sessions.
+- A request gate that fits messages and tool schemas to the effective window.
+- Omission disclosure when protected material cannot fit.
+- `context_search` and `context_read` for folded/archived history.
+- Threshold compaction with an LLM summary and deterministic fallback.
+- Recent-turn preservation and a durable checkpoint.
+- Exact tool artifacts retained before a reduced view is published.
+
+The model gets a fitted view. The original evidence remains recoverable.
+
+### RAG
+
+- Document ingestion with structure-aware chunking.
+- Embeddings in PostgreSQL via `pgvector`.
+- Hybrid dense/sparse retrieval and reranking.
+- Query-conditioned context, citations, and provenance.
+- `search_documents` for indexed docs; `context_search` for chat history.
+- Evaluation and retrieval-quality checks in the RAG module.
+
+Most harnesses leave RAG to an external service or a pasted document. Machina
+ships it as part of the same session and the same database.
+
+### Memory
+
+- Durable facts, preferences, decisions, events, and transient records.
+- Importance, decay, access tracking, and consolidation.
+- Entity/time graph and provenance edges.
+- Duplicate detection and redaction.
+- Optional approval queue before a write is trusted.
+- Hybrid retrieval and a bounded memory digest.
+- Correction, forgetting, and persona memories.
+
+Memory is not a second chat summary. It is a queryable, provenance-bearing
+store that survives sessions and model changes.
+
+### RSI
+
+- Builds a bounded episode from actual tool outcomes, terminal status, tokens,
+  iterations, and skills used.
+- Adjusts skill ranks and tool order within a fixed band.
+- Chooses short task guidance from domain evidence; no extra classifier call.
+- Keeps revisions and supports human feedback over the automatic proxy.
+- Proposals for skills, growth notes, strategy, or harness changes are
+  human-gated.
+- It does **not** rewrite model weights, executable code, permissions, or raw
+  turn text.
+
+This is operational self-improvement with a rollback path, not an ungrounded
+"the model learns" claim.
+
+### Skills and agents
+
+- Bundled skills with schema-v2 metadata: aliases, triggers, task families,
+  capabilities, stacks, exclusions, and stages.
+- Deterministic skill search with no routing model and no provider tokens.
+- Stage-aware pointers; `skill_read` loads the body only when needed.
+- 75 built-in agents with family/trigger routing; custom YAML agents can
+  declare `task_families`.
+- Repo staging with a digest-bound plan; `repo_activate` installs validated
+  skills and generates metadata. Repo code never runs.
+- Delegation has child sessions, a ledger, a peer mailbox, and per-child usage.
+
+### Workbench and approvals
+
+- Editor, LSP, Problems, Quick Open, `/attach`, per-prompt diffs, review
+  findings, and live agent/shell/tool status.
+- Ordered policy rules, digest-bound approvals, one-time execution claims, and
+  revalidation before execution.
+- A changed file revision invalidates the old approval.
+- A visible pane grants no file, edit, command, or network permission.
+
 ## Auto skill delegation
+
 
 Skill and agent selection is deterministic and token-free.
 
