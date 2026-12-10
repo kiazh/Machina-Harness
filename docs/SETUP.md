@@ -6,7 +6,9 @@ Machina setup is one action:
 machina setup --wizard
 ```
 
-The wizard asks only for decisions Machina cannot infer. Everything else —
+On a real terminal the wizard uses arrow-key menus for database mode,
+provider, and authentication; piped/non-TTY runs keep numbered prompts.
+Everything else —
 writing `.env` at `0600`, provisioning the managed database, applying the
 schema, and verifying the result — is automatic. If the post-setup database
 check fails, setup exits nonzero instead of reporting success.
