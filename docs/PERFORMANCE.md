@@ -41,11 +41,13 @@ calls**. Adding a fixed delay to every mock response produced:
 | 1.0 s | 3.905 s | ~2.0 s | 1.905 s |
 
 The delta is 1.988 s for two 1 s calls, which confirms the model calls are the
-dominant term. At a 1 s/call model, **50% would require the whole turn to run
-in 1.953 s — less than the 2.0 s spent waiting for the model**. That target is
-impossible regardless of how fast the local code becomes; eliminating every
-local millisecond would still be 48.9%. At 2 s/call the ceiling is ~32%; at
-5 s/call it is ~16%.
+dominant term. The second call is post-turn memory extraction: the TUI runs it
+in the background, while the one-shot CLI drains it before exiting, so this is
+the worst-case CLI completion path. At a 1 s/call model, **50% would require
+the whole turn to run in 1.953 s — less than the 2.0 s spent waiting for the
+model**. That target is impossible regardless of how fast the local code
+becomes; eliminating every local millisecond would still be 48.9%. At 2 s/call
+the ceiling is ~32%; at 5 s/call it is ~16%.
 
 That is the quantitative reason a blanket "make everything 50% faster" is not
 possible:
