@@ -49,6 +49,16 @@ model**. That target is impossible regardless of how fast the local code
 becomes; eliminating every local millisecond would still be 48.9%. At 2 s/call
 the ceiling is ~32%; at 5 s/call it is ~16%.
 
+A second reason is that several measured paths are already below the noise or
+perception floor:
+
+- a 2.96 ms median full frame becoming 1.48 ms is invisible; the 20 ms stream
+  budget already has 14 ms of headroom at p95;
+- a 0.22 ms Markdown preview becoming 0.11 ms is not user-observable;
+- `machina --version` is ~60 ms and dominated by interpreter/package startup;
+- a warm `session.list` query is ~1 ms; the first query is ~25 ms of
+  driver/schema warmup, not app logic.
+
 That is the quantitative reason a blanket "make everything 50% faster" is not
 possible:
 
