@@ -121,6 +121,20 @@ test("help lists every command by category", () => {
 	assert.doesNotMatch(help, /^Other$/m, "every command has a category");
 });
 
+test("every command and alias resolves to a detail view", () => {
+	for (const command of SLASH_COMMANDS) {
+		const detail = helpText(SLASH_COMMANDS, command.name);
+		assert.match(detail, new RegExp(`^/${command.name}\\b`), command.name);
+		assert.notEqual(detail, `Unknown command /${command.name}. Type /help for the list.`);
+	}
+	for (const command of SLASH_COMMANDS) {
+		for (const alias of (command as { aliases?: string[] }).aliases ?? []) {
+			const detail = helpText(SLASH_COMMANDS, alias);
+			assert.match(detail, new RegExp(`^/${command.name}\\b`), alias);
+		}
+	}
+});
+
 test("help <command> returns usage, aliases, description, and options", () => {
 	const help = helpText(SLASH_COMMANDS, "model");
 	assert.match(help, /^\/models /m);
