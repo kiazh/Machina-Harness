@@ -1673,7 +1673,11 @@ test("/models curated list includes subscription defaults and both OpenCode prov
 	assert.equal(kiro.find((e) => e.model === "deepseek-3.2")?.contextWindow, 164_000);
 	assert.equal(kiro.find((e) => e.model === "qwen3-coder-next")?.contextWindow, 256_000);
 	assert.deepEqual(filterCuratedModels("chatgpt").map((e) => e.provider), ["chatgpt"]);
-	assert.deepEqual(filterCuratedModels("opencode").map((e) => e.provider), ["opencode-go", "opencode"]);
+	assert.deepEqual(
+		[...new Set(filterCuratedModels("opencode").map((e) => e.provider))],
+		["opencode-go", "opencode"],
+	);
+	assert.ok(filterCuratedModels("ember").some((e) => e.model === "muse-ember-1.1-free"));
 	assert.ok(filterCuratedModels("kiro").every((e) => e.provider === "kiro"));
 });
 
