@@ -9,7 +9,7 @@ subagent -> subagent delegation unchanged.
 
 import pytest
 
-from machina.tools.agents import _auto_route_agent
+from machina.tools.agents import _auto_route_agent, _auto_route_agent_async
 
 
 @pytest.mark.parametrize(
@@ -34,6 +34,33 @@ def test_family_inference_keeps_the_action_verb():
 
     assert "implementing" in infer_task_families("build a React dashboard")
     assert "reviewing" in infer_task_families("review the deployment config")
+
+
+@pytest.mark.asyncio
+async def test_async_auto_route_scores_registered_custom_agents(monkeypatch):
+    from types import SimpleNamespace
+
+    from machina.core.agent_def import agent_registry
+
+    async def agents():
+        return [
+            SimpleNamespace(name="deploy-bot", description="", task_families=["deploying"]),
+            SimpleNamespace(name="coder", description="", task_families=["implementing"]),
+        ]
+
+    monkeypatch.setattr(agent_registry, "list", agents)
+    assert await _auto_route_agent_async("deploy the service") == "deploy-bot"
+
+
+@pytest.mark.asyncio
+async def test_async_auto_route_falls_back_when_registry_fails(monkeypatch):
+    from machina.core.agent_def import agent_registry
+
+    async def broken():
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(agent_registry, "list", broken)
+    assert await _auto_route_agent_async("build a React dashboard") == "coder"
 
 
 def test_auto_route_falls_back_to_harness_when_no_family():

@@ -25,6 +25,22 @@ def test_every_bundled_specialist_has_route_metadata():
     assert CORE_ROUTER_AGENTS <= set(BUILTIN_AGENTS)
 
 
+def test_yaml_agents_can_declare_task_families(tmp_path, monkeypatch):
+    from machina.core.agent_def import AgentRegistry
+
+    monkeypatch.setenv("MACHINA_AGENTS_DIR", str(tmp_path))
+    (tmp_path / "deploy-bot.yaml").write_text(
+        "name: deploy-bot\n"
+        "description: Deploys services\n"
+        "system_prompt: Deploy carefully.\n"
+        "tools: [terminal]\n"
+        "task_families: [deploying]\n",
+        encoding="utf-8",
+    )
+    definition = AgentRegistry()._file_definitions()["deploy-bot"]
+    assert definition.task_families == ["deploying"]
+
+
 def test_route_families_and_triggers_are_canonical():
     for name, route in AGENT_ROUTES.items():
         for family in route.families:

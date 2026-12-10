@@ -87,7 +87,7 @@ def test_catalog_sections_are_present_and_bounded() -> None:
         "all",
     }
     # Resident and plan tools add names; keep the generated catalog bounded.
-    assert len(json.dumps(catalog_module.catalog("all"))) <= 21_500
+    assert len(json.dumps(catalog_module.catalog("all"))) <= 22_000
     assert len(catalog_module.capability_index()) <= 3_100
 
 

@@ -164,3 +164,6 @@ RSI evidence; teach, feedback, forget, rollback |
   there gets a suggestion first.
 - `/init` uses the host's non-overwriting write path; an existing `AGENTS.md`
   is never replaced by this command.
+- `/skills learn` refuses a GitHub repository link. Installing a repo needs the
+  agent's digest-bound `repo_stage` → `repo_activate` review; a single skill
+  file or page URL still uses `/skills learn`.

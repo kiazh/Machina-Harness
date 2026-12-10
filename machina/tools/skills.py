@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 import machina.skills.registry as skills_module
@@ -284,10 +285,95 @@ async def skill_resource(
     return await asyncio.to_thread(_skill_resource_impl, skill_name, path, offset, limit)
 
 
+@registry.register(
+    name="skill_learn",
+    description=(
+        "Create one skill from a file path, public URL, or existing skill name, then "
+        "generate its schema-v2 routing metadata so auto skill delegation can find it. "
+        "For a GitHub repo use repo_stage/repo_activate instead; this tool refuses repo "
+        "links. Approval-gated; never executes skill content."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": "string",
+                "description": "File path, http(s) skill URL, or installed skill name",
+            },
+            "name": {"type": "string", "description": "Optional skill name"},
+            "description": {"type": "string", "description": "Optional description"},
+            "triggers": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional trigger words/phrases",
+            },
+        },
+        "required": ["source"],
+        "additionalProperties": False,
+    },
+    effects=("fs.write", "net", "delegate"),
+)
+async def skill_learn(
+    source: str,
+    name: str = "",
+    description: str = "",
+    triggers: list[str] | None = None,
+) -> str:
+    from machina.core.exceptions import ToolError
+
+    source = (source or "").strip()
+    if not source:
+        raise ToolError("source must not be empty")
+    if re.fullmatch(r"https://github\.com/[^/]+/[^/?#]+/?", source):
+        raise ToolError(
+            "That is a repository link. Use repo_stage(url) to scan it, show the digest, "
+            "then repo_activate(digest) after the human confirms."
+        )
+
+    def create() -> tuple[object, str]:
+        from machina import services
+        from machina.skills import enrich
+
+        skill = services.learn_skill(
+            source,
+            name=name or None,
+            description=description or None,
+            triggers=triggers or None,
+        )
+        error = ""
+        try:
+            enrich.ensure_skill_metadata_sync(skill, agent_seam=enrich.default_agent_seam())
+        except Exception as exc:  # reported honestly; the skill stays unusable
+            error = type(exc).__name__
+        return skill, error
+
+    try:
+        skill, error = await asyncio.to_thread(create)
+    except Exception as exc:
+        raise ToolError(f"Could not learn skill: {exc}") from None
+
+    usable = getattr(skill, "skill_metadata", None) is not None
+    payload = {
+        "name": getattr(skill, "name", ""),
+        "file": str(getattr(skill, "file_path", "")),
+        "description": getattr(skill, "description", ""),
+        "triggers": list(getattr(skill, "triggers", ()) or ()),
+        "usable": usable,
+        "metadataError": error or None,
+    }
+    if not usable:
+        payload["message"] = (
+            "Skill was written but is UNUSABLE: metadata generation failed. "
+            f"Retry with `machina skills enrich {payload['name']}`."
+        )
+    return json.dumps(payload, ensure_ascii=False)
+
+
 registry.declare_effects(
     {
         "skill_list": ("skill.read",),
         "skill_read": ("skill.read",),
         "skill_resource": ("skill.read",),
+        "skill_learn": ("fs.write", "net", "delegate"),
     }
 )

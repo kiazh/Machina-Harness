@@ -27,6 +27,7 @@ _TOOL_MODULES = (
     "design_extract",  # reverse-engineer a site's design DNA (zero model tokens)
     "file",  # read_file, write_file, list_files
     "harness",  # read-only feature/configuration/learning inspection
+    "harness_config",  # config_get, config_set (non-secret, approval-gated)
     "openspec",  # workspace spec inspection
     "plan",  # create and index an OpenSpec change
     "opencli",  # allowlisted logged-in Chrome via the opencli CLI

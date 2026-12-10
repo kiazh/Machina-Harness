@@ -73,8 +73,8 @@ WORKFLOWS: dict[str, str] = {
         "GitHub repo: repo_stage(url) -> show the digest -> human confirms -> "
         "repo_activate(digest). Installed skills get schema-v2 metadata once. "
         "Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. "
-        "Single skill file or URL: `machina learn <source>` (also generates metadata) "
-        "or /skills learn."
+        "Single skill file or URL: skill_learn(source) or `machina learn <source>`; "
+        "both generate metadata."
     ),
     "install_mcp": (
         "HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). "
@@ -82,9 +82,10 @@ WORKFLOWS: dict[str, str] = {
         "Approval is required; OAuth needs browser consent."
     ),
     "change_setting": (
-        "List: `machina config`. Set a non-secret key: "
+        "Read: config_get(key=...) or harness_status. Set a non-secret key: "
+        "config_set(key, value, persist=true) with approval, or "
         "`machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. "
-        "Live values: harness_status. Never guess a key."
+        "Never guess a key."
     ),
     "add_subagent": (
         "Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with "
@@ -144,7 +145,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "learn_personality",
         "propose_improvement",
     ),
-    "skills": ("skill_list", "skill_read", "skill_resource"),
+    "skills": ("skill_list", "skill_read", "skill_resource", "skill_learn"),
+    "settings": ("config_get", "config_set"),
     "agents and harnesses": (
         "delegate",
         "delegate_status",

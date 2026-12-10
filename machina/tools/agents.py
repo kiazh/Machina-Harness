@@ -102,6 +102,39 @@ def _auto_route_agent(task: str) -> str:
     return best
 
 
+async def _auto_route_agent_async(task: str) -> str:
+    """Route over every registered agent, falling back to the built-in scan.
+
+    DB/file agents participate only when they declare ``task_families``; the
+    core roles keep their tie-break. A registry failure must never fail a
+    delegation, so the local built-in scan is the fallback.
+    """
+    from machina.core.agent_def import agent_registry
+    from machina.core.agent_routing import score_agent
+    from machina.skills.search import infer_task_families, project_declared_family
+
+    task = task or ""
+    inferred = infer_task_families(task)
+    folded = " ".join(task.casefold().split())
+    try:
+        agents = await agent_registry.list()
+    except Exception:
+        return _auto_route_agent(task)
+    if not agents:
+        return _auto_route_agent(task)
+    best, best_key = "harness", (0, 0, 0, 0)
+    for agent in agents:
+        declared = tuple(
+            canonical
+            for raw in getattr(agent, "task_families", []) or []
+            if (canonical := project_declared_family(str(raw)))
+        )
+        key = score_agent(task, inferred, agent.name, declared, folded_task=folded)
+        if key > best_key:
+            best, best_key = agent.name, key
+    return best
+
+
 @registry.register(
     name="delegate",
     description=(
@@ -186,7 +219,7 @@ async def delegate(
     # Autonomous, token-free routing: when no explicit target is given, choose
     # the best-fit built-in specialist from the task's inferred task families.
     if not agent or agent.strip().casefold() in {"auto", "any", "best"}:
-        agent = _auto_route_agent(task)
+        agent = await _auto_route_agent_async(task)
     # Zero-cost name validation before any child/session/provider work.
     # Unknown names (e.g. skill-like ecc-* hallucinations) fail here with
     # fuzzy suggestions; no session is created and no provider is touched.

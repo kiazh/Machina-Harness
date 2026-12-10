@@ -102,7 +102,9 @@ the catalog, without removing the tool map or permission caveat.
   does not invent a specialist when the task is ambiguous.
 - Tasks that span roles can go to the umbrella/core role; use `/agents` or
   `list_agents` when you want an explicit specialist.
-- Auto-routing scores the built-in roster. Custom YAML/DB agents remain
-  discoverable through `list_agents` (which ranks declared `task_families`)
-  and selectable with `/delegate <name>`; auto itself does not query custom
-  agents, so routing stays a local, DB-free decision.
+- Auto-routing scores the built-in roster **plus registered agents that expose
+  `task_families`**. YAML agents can declare them and participate; DB-saved
+  agents do not persist that field yet, so they remain discoverable through
+  `list_agents` and selectable with `/delegate <name>`.
+- A registry failure falls back to the built-in scan, so delegation never
+  fails because the agent store is unavailable.

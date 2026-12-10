@@ -301,6 +301,13 @@ class AgentRegistry:
                         raise ValueError(f"{key} must be a string")
                 if name in BUILTIN_AGENTS:
                     raise ValueError("cannot replace a built-in agent")
+                task_families = data.get("task_families", [])
+                if task_families is None:
+                    task_families = []
+                if not isinstance(task_families, list) or any(
+                    not isinstance(item, str) for item in task_families
+                ):
+                    raise ValueError("task_families must be a list of strings")
                 if "persona" in data:
                     if any(key in data for key in ("tools", "model", "provider", "system_prompt")):
                         raise ValueError(
@@ -319,6 +326,7 @@ class AgentRegistry:
                     model=data.get("model"),
                     provider=data.get("provider"),
                     source="yaml",
+                    task_families=list(task_families),
                 )
             except (
                 OSError,
