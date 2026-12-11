@@ -20,7 +20,7 @@
 #   5. Seeds .env from .env.example (any missing target, not only the default)
 #      and generates random API/provenance/OAuth-master keys (never prompts
 #      when piped unless --interactive and a terminal is available)
-#   6. Tries `machina init`; on failure auto-provisions Postgres (docker, then
+#   6. Collects guided setup choices in a terminal, then tries `machina init`; on failure auto-provisions Postgres (docker, then
 #      native PostgreSQL via Homebrew/apt/dnf/pacman unless --with-docker-db
 #      pinned it to Docker) and retries. OS-aware: macos | windows | linux.
 #   7. Applies `machina setup --non-interactive --skip-init` (preserving
@@ -49,9 +49,14 @@ SHELL_RC="yes" # append ~/.local/bin to PATH in the shell rc file (opt out with 
 INTEROP_MODE="${MACHINA_INTEROP:-auto}" # auto | all | none (external harness MCP registration)
 PYTHON_BIN=""
 
+case "${MACHINA_UI_REDUCED_MOTION:-${AH_UI_REDUCED_MOTION:-}}" in
+  1|[tT][rR][uU][eE]) INSTALLER_ANIMATE=0 ;;
+  *) INSTALLER_ANIMATE=1 ;;
+esac
+
 log() {
   if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
-    printf '\033[1;32m[install]\033[0m %s\n' "$*"
+    printf '  \033[38;2;205;184;203m·\033[0m  %s\n' "$*"
   else
     printf '[install] %s\n' "$*"
   fi
@@ -74,8 +79,7 @@ Options:
                    otherwise current directory if already a checkout)
   --dev            Install Python dev extras (pip install -e ".[dev]")
   --no-ui          Skip the terminal UI (the private browser is still provisioned)
-  --interactive    Prompt (via /dev/tty) for OPENROUTER_API_KEY and harness
-                   interop even when piped via curl
+  --interactive    Open guided setup in /dev/tty, including when piped from curl
   -y, --yes, --non-interactive
                    Never prompt; generate defaults and finish (default when piped)
   --with-docker-db Force auto-start of local Postgres via docker on init failure
@@ -144,11 +148,20 @@ is_repo_dir() { [ -f "$1/pyproject.toml" ] && [ -d "$1/machina" ] && [ -d "$1/ui
 # overwriting the operator's files. A normal empty/missing target keeps the
 # plain one-step clone.
 show_banner() {
+  [ "${MACHINA_PACKAGE_INSTALL:-0}" = "1" ] && return 0
+  printf '\n'
   if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
-    printf '\n\033[1;36m  MACHINA\033[0m  self-hosted agent harness\n'
-    printf '  \033[2minstall · configure · run\033[0m\n\n'
+    printf '  \033[1;38;2;22;17;28;48;2;170;178;255m MACHINA \033[0m  Setup\n'
   else
-    printf '\nMACHINA — self-hosted agent harness\ninstall · configure · run\n\n'
+    printf '  MACHINA  Setup\n'
+  fi
+}
+
+stage() {
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    printf '\n  \033[38;2;170;178;255m│\033[0m  %s\n' "$*"
+  else
+    printf '\n  %s\n' "$*"
   fi
 }
 
@@ -160,18 +173,18 @@ clone_repo() {
   local log_file
   log_file="$(mktemp "${TMPDIR:-/tmp}/machina-clone.XXXXXX")" || return 1
   while [ "$attempt" -le 3 ]; do
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ] && [ "$INSTALLER_ANIMATE" = "1" ]; then
       git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$dest" >"$log_file" 2>&1 &
       local pid=$! tick=0
       while kill -0 "$pid" 2>/dev/null; do
         case $((tick % 4)) in
-          0) printf '\r\033[2K\033[36m[install]\033[0m ◜ downloading Machina…' ;;
-          1) printf '\r\033[2K\033[36m[install]\033[0m ◝ downloading Machina…' ;;
-          2) printf '\r\033[2K\033[36m[install]\033[0m ◞ downloading Machina…' ;;
-          *) printf '\r\033[2K\033[36m[install]\033[0m ◟ downloading Machina…' ;;
+          0) printf '\r\033[2K  \033[38;2;170;178;255m⣀\033[0m downloading Machina…' ;;
+          1) printf '\r\033[2K  \033[38;2;170;178;255m⣤\033[0m downloading Machina…' ;;
+          2) printf '\r\033[2K  \033[38;2;170;178;255m⣶\033[0m downloading Machina…' ;;
+          *) printf '\r\033[2K  \033[38;2;170;178;255m⣿\033[0m downloading Machina…' ;;
         esac
         tick=$((tick + 1))
-        sleep 0.12
+        sleep 0.2
       done
       if wait "$pid"; then status=0; else status=$?; fi
       printf '\r\033[2K'
@@ -329,6 +342,7 @@ if [ "$OS_FAMILY" = "linux" ] && { [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qiE 'm
   OS_FAMILY="wsl"
 fi
 show_banner
+stage "Prepare the runtime"
 log "Detected OS: $OS_FAMILY"
 if [ "$OS_FAMILY" = "windows" ]; then
   log "Windows detected (Git Bash/MSYS). PowerShell users: run this installer from Git Bash or WSL."
@@ -565,6 +579,7 @@ MACHINA_BIN="$VENV_BIN/machina"
 [ -f "$MACHINA_BIN" ] || die "Install succeeded but no 'machina' binary appeared in $VENV_BIN"
 
 # --- Browser + UI deps ---------------------------------------------------------
+stage "Build the workbench"
 # The private browser is a core web backend, not a UI extra. Provision it even
 # with --no-ui so `computer` can browse without an extension.
 run_animated "Provisioning and checking the private browser" "$VENV_PY" -m machina.browser_setup
@@ -642,33 +657,25 @@ case "$OAUTH_KEY" in
     ;;
 esac
 
-# --- First-run choices --------------------------------------------------------
-# A normal terminal install asks only what Machina cannot infer. The database
-# choice must happen before provisioning; provider/MCP choices happen in
-# `machina setup --wizard` after the schema is ready.
+# Collect storage, provider and connector choices before provisioning the schema.
 WIZARD_SETUP=0
 if [ "$ASSUME_YES" = "0" ] && [ "$SKIP_INIT" = "0" ] \
   && ( : < /dev/tty ) 2>/dev/null; then
   WIZARD_SETUP=1
-fi
-if [ "$WIZARD_SETUP" = "1" ] && [ "$DB_AUTO" = "yes" ] && [ "$DOCKER_DB" = "auto" ]; then
-  DB_CHOICE="$(installer_choose_db)"
+  case "$DOCKER_DB" in
+    yes) export MACHINA_DB_BACKEND="docker" ;;
+    no) export MACHINA_DB_BACKEND="native" ;;
+  esac
+  if [ "$DB_AUTO" = "no" ]; then
+    export MACHINA_DB_BACKEND="existing"
+  fi
+  installer_autoconfigure || die "Setup stopped. Re-run the installer to continue."
+  DB_CHOICE="$(env_get MACHINA_DB_BACKEND "$ENV_FILE")" || die "Cannot read $ENV_FILE"
+  export MACHINA_DB_BACKEND="$DB_CHOICE"
   case "$DB_CHOICE" in
-    docker)
-      DOCKER_DB="yes"
-      export MACHINA_DB_BACKEND="docker"
-      ;;
-    native)
-      DOCKER_DB="no"
-      export MACHINA_DB_BACKEND="native"
-      ;;
-    existing)
-      DB_AUTO="no"
-      export MACHINA_DB_BACKEND="existing"
-      ;;
-    *)
-      export MACHINA_DB_BACKEND="auto"
-      ;;
+    docker) DOCKER_DB="yes" ;;
+    native) DOCKER_DB="no" ;;
+    existing) DB_AUTO="no" ;;
   esac
 fi
 
@@ -694,7 +701,7 @@ if [ "$WIZARD_SETUP" = "0" ] && [ "$ASSUME_YES" = "0" ] && { [ -t 0 ] || [ "$INT
       fi
       ;;
   esac
-else
+elif [ "$WIZARD_SETUP" = "0" ] && [ "${MACHINA_PACKAGE_INSTALL:-0}" != "1" ]; then
   CUR="$(env_get OPENROUTER_API_KEY "$ENV_FILE")" || die "Cannot read $ENV_FILE"
   case "$CUR" in
     ""|"sk-or-...")
@@ -718,7 +725,7 @@ if [ "$SKIP_INIT" = "1" ]; then
   INIT_STATE="skipped"
   log "Skipping machina init (--skip-init)"
 else
-  log "Running machina init automatically"
+  stage "Prepare storage"
   # DOCKER_DB_RC contract (INFRA-I1): start_docker_db returns 0 when a
   # container was started/reused safely, 1 when docker is unusable (native
   # provisioning may still help), and 2 when the existing machina-db
@@ -779,12 +786,7 @@ fi
 # check below stays `machina init` + `machina doctor`.
 SETUP_STATE="not-run"
 if [ "$INIT_STATE" = "ready" ]; then
-  if [ "$WIZARD_SETUP" = "1" ]; then
-    log "Applying setup choices (wizard)"
-  else
-    log "Applying setup defaults (non-interactive)"
-  fi
-  if installer_autoconfigure; then
+  if [ "$WIZARD_SETUP" = "1" ] || installer_autoconfigure; then
     SETUP_STATE="ready"
   else
     SETUP_STATE="failed"
@@ -1015,6 +1017,7 @@ installer_interop_setup "$INTEROP_MODE" "$INTEROP_PROMPT"
 
 # --- Finish: launch once, or print one command --------------------------------
 # Skipped init stays incomplete: one actionable line, no automatic launch.
+[ "${MACHINA_PACKAGE_INSTALL:-0}" != "1" ] || exit 0
 if [ "$INIT_STATE" != "ready" ] || [ "$SETUP_STATE" != "ready" ]; then
   installer_path_note "$PATH_NOW" "$SHIM_DIR"
   installer_next_steps "$INIT_STATE" "$(pwd)/README.md"

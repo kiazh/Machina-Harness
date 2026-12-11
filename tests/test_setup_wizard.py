@@ -61,6 +61,61 @@ def test_provider_auth_modes_use_real_machina_auth_routes() -> None:
     assert provider_auth_modes("ollama") == ()
 
 
+def test_numbered_menu_accepts_leading_zeroes() -> None:
+    from machina.cli.setup_ui import pick_choice
+
+    assert pick_choice("02", ("native", "docker", "existing"), label="Database") == "docker"
+
+
+def test_spotlight_matches_provider_and_model_terms() -> None:
+    from machina.cli.setup_ui import _spotlight_matches
+
+    choices = [("OpenRouter", "openrouter/free"), ("Ollama", "llama3.1"), ("Local", "custom")]
+    assert _spotlight_matches(choices, "OLL llama3") == [("Ollama", "llama3.1")]
+    assert _spotlight_matches(choices, "missing") == []
+    assert _spotlight_matches(choices, "") == choices
+
+
+def test_install_preview_lists_every_builtin_provider(monkeypatch) -> None:
+    from machina.core.provider.specs import PROVIDERS
+    from tools import preview_installer
+
+    offered: list[str] = []
+
+    def choose(label, choices, **_kwargs):
+        if label == "Provider":
+            offered.extend(name for name, _ in choices)
+            return "ollama"
+        return choices[0][0]
+
+    monkeypatch.setattr(preview_installer, "select_option", choose)
+    monkeypatch.setattr(preview_installer, "simulate", lambda *args, **kwargs: None)
+    monkeypatch.setattr(preview_installer.typer, "prompt", lambda _label, *, default: default)
+    preview_installer.install_preview(wordmark=False, layout="field-guide")
+    assert tuple(offered) == tuple(PROVIDERS)
+
+
+def test_patch_bay_provider_groups_cover_the_builtin_registry(monkeypatch) -> None:
+    from machina.core.provider.specs import PROVIDERS
+    from tools import preview_installer
+
+    seen: list[str] = []
+    categories = iter(
+        ("API key", "Subscription sign-in", "Local gateway or runtime", "Custom endpoint")
+    )
+
+    def choose(label, choices, *, layout):
+        assert layout == "patch-bay"
+        if label == "Connection type":
+            return next(categories)
+        seen.extend(provider for provider, _ in choices[:-1])
+        return "custom" if choices[0][0] == "custom" else choices[-1][0]
+
+    monkeypatch.setattr(preview_installer, "select_option", choose)
+    assert preview_installer._choose_patch_provider([(name, "") for name in PROVIDERS]) == "custom"
+    assert sorted(seen) == sorted(PROVIDERS)
+
+
 def test_non_interactive_defaults_keep_existing_keys_and_skip_connectors() -> None:
     existing = {
         "DATABASE_URL": "postgresql://db.example:5432/machina",
@@ -327,7 +382,8 @@ def test_database_url_rejects_non_postgres_urls() -> None:
     assert normalize_database_url("postgresql://localhost:5432/machina").startswith("postgresql://")
 
 
-def test_cli_wizard_prompts_for_only_the_three_decisions(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("command", ["setup", "install"])
+def test_cli_wizard_prompts_for_only_the_three_decisions(tmp_path, monkeypatch, command) -> None:
     from machina import cli
     from machina.cli import maintenance
 
@@ -369,7 +425,7 @@ def test_cli_wizard_prompts_for_only_the_three_decisions(tmp_path, monkeypatch) 
 
     result = CliRunner().invoke(
         cli.app,
-        ["setup", "--wizard", "--skip-init", "--interop", "none"],
+        [command, "--wizard", "--skip-init", "--interop", "none"],
         catch_exceptions=False,
     )
 

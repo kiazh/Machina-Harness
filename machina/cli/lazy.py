@@ -60,6 +60,7 @@ _SPECS: dict[str, LazySpec] = {
     "hub": LazySpec("machina.cli.skills", "hub", "Manage the skill hub."),
     "doctor": LazySpec("machina.cli.maintenance", "doctor", "Diagnose the installation."),
     "init": LazySpec("machina.cli.maintenance", "init", "Initialize configuration."),
+    "install": LazySpec("machina.cli.maintenance", "setup", "Run the guided installer."),
     "setup": LazySpec("machina.cli.maintenance", "setup", "Run first-launch setup."),
     "version": LazySpec("machina.cli.maintenance", "version", "Show the version."),
     "serve": LazySpec("machina.cli.maintenance", "serve", "Serve the HTTP API."),

@@ -44,6 +44,7 @@ COMMANDS = (
     "hub",
     "doctor",
     "init",
+    "install",
     "setup",
     "version",
     "serve",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -30,13 +31,66 @@ def _run_helper_snippet(tmp_path, body: str, extra_env=None):
 def test_npm_launcher_defers_first_run_to_the_guided_wizard() -> None:
     script = (ROOT / "distribution/npm/bin/machina.cjs").read_text(encoding="utf-8")
 
-    assert 'const hadConfig = existsSync(join(root, ".env"));' in script
+    assert "const hadConfig = existsSync(env.MACHINA_ENV_FILE) && pendingState === null;" in script
     assert "await acquireSetupLock(lock);" in script
-    assert 'setupArgs.push("--wizard")' in script
+    assert 'args.push("--wizard")' in script
+    assert "guidedArgs(setupArgs)" in script
     assert 'if (!hadConfig && args[0] !== "doctor")' in script
     assert 'installArgs.push("--skip-init")' in script
     assert "MACHINA_SKIP_INIT" in script
-    assert "if (explicitSetup) return 0;" in script
+    assert "if (explicitSetup && !launchAfterInstall) return 0;" in script
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("node"), reason="requires Node and POSIX")
+def test_npm_launcher_resumes_the_wizard_without_reinstalling(tmp_path) -> None:
+    npm = ROOT / "distribution/npm"
+    version = json.loads((npm / "package.json").read_text(encoding="utf-8"))["version"]
+    checkout = tmp_path / "package-install" / version
+    executable = checkout / ".venv" / "bin" / "machina"
+    executable.parent.mkdir(parents=True)
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MACHINA_HOME/calls"\nexit "$FAKE_SETUP_STATUS"\n'
+    )
+    executable.chmod(0o755)
+    (checkout / "install.sh").write_text(
+        'printf "%s\\n" "$*" >> "$MACHINA_HOME/calls"\ntouch "$MACHINA_ENV_FILE"\n'
+    )
+    cmd = ["node", str(npm / "bin/machina.cjs"), "install", "--non-interactive"]
+    env = {**os.environ, "MACHINA_HOME": str(tmp_path), "MACHINA_ENV_FILE": str(tmp_path / ".env")}
+    first = subprocess.run(cmd, env={**env, "FAKE_SETUP_STATUS": "7"}, timeout=10)
+    assert first.returncode == 7
+    assert not (checkout / ".package-setup-complete").exists()
+    second = subprocess.run(cmd, env={**env, "FAKE_SETUP_STATUS": "0"}, timeout=10)
+    assert second.returncode == 0
+    assert (checkout / ".package-setup-complete").exists()
+    assert not (checkout / ".package-setup-pending").exists()
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "--yes --no-shell-rc --interop none --skip-init",
+        "setup --non-interactive",
+        "setup --non-interactive",
+    ]
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("node"), reason="requires Node and POSIX")
+def test_npm_uninstall_never_bootstraps_and_can_use_an_older_runtime(tmp_path) -> None:
+    npm = ROOT / "distribution/npm"
+    cmd = ["node", str(npm / "bin/machina.cjs"), "uninstall"]
+    root = tmp_path / "home"
+    env = {**os.environ, "MACHINA_HOME": str(root)}
+    empty = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
+    assert empty.returncode == 0, empty.stderr
+    assert "no installed runtime" in empty.stdout
+    assert not root.exists()
+
+    checkout = root / "package-install" / "1.0.0"
+    executable = checkout / ".venv" / "bin" / "machina"
+    executable.parent.mkdir(parents=True)
+    executable.write_text('#!/bin/sh\nprintf "%s\\n" "$*" "$MACHINA_INSTALL_DIR"\n')
+    executable.chmod(0o755)
+    installed = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
+    assert installed.returncode == 0, installed.stderr
+    assert installed.stdout.splitlines() == ["uninstall", str(checkout)]
+    assert tuple(checkout.parent.iterdir()) == (checkout,)
 
 
 def test_installer_skip_init_does_not_run_a_misleading_doctor() -> None:
@@ -482,7 +536,7 @@ def test_installer_native_fallback_finishes_after_init_retry(tmp_path) -> None:
 
 def test_installer_autoconfigure_uses_the_wizard_when_requested(tmp_path) -> None:
     fake = tmp_path / "machina"
-    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$SETUP_CALLS"\nexit 0\n')
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$SETUP_CALLS"\necho "Storage prompt"\n')
     fake.chmod(0o755)
     calls = tmp_path / "calls"
 
@@ -497,15 +551,10 @@ def test_installer_autoconfigure_uses_the_wizard_when_requested(tmp_path) -> Non
         },
     )
     assert ok.returncode == 0, ok.stderr
+    assert "Storage prompt" in ok.stdout
     assert (
         calls.read_text().strip() == "setup --wizard --skip-init --interop none --db-backend native"
     )
-
-
-def test_installer_choose_db_defaults_to_auto_without_a_terminal(tmp_path) -> None:
-    result = _run_helper_snippet(tmp_path, "installer_choose_db\n", {})
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "auto"
 
 
 def test_installer_provisions_the_private_browser_and_optional_opencli() -> None:

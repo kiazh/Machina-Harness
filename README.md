@@ -45,7 +45,7 @@
 macOS or Linux:
 
 ```bash
-curl -fsSL [https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh](https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh) | bash
+curl -fsSL https://raw.githubusercontent.com/kiazh/Machina-Harness/main/install.sh | bash -s -- --interactive
 ```
 
 Windows PowerShell:
@@ -69,8 +69,10 @@ npm install -g machina-harness
 Then run:
 
 ```bash
-machina
+machina install
 ```
+
+Run `machina` to open the workbench again, or `machina uninstall` to review what to remove.
 
 Setup asks for your database, model provider, and optional MCP connectors. It
 provisions PostgreSQL, applies the schema, verifies the install, and launches
@@ -317,7 +319,7 @@ the broadest plugin surface.
 
 ## Setup details
 
-Guided setup asks for:
+Guided setup uses Spotlight. Search providers by name, model ID, or connection type. Setup asks for:
 
 - **Database:** native PostgreSQL, a Machina Docker container, or an existing URL
 - **Model:** provider and model, with an API key or subscription sign-in
@@ -325,6 +327,14 @@ Guided setup asks for:
 
 It provisions the database, applies the schema, verifies the install, and
 prints the next command. `machina doctor` checks health at any time.
+
+From a source checkout with development dependencies available, run the
+animated setup and uninstall previews with sample data. Choose Spotlight or one of the six alternate layouts. You can also open a layout directly:
+
+```bash
+python -B -m tools.preview_installer
+python -B -m tools.preview_installer --layout spotlight install
+```
 
 ## Capabilities
 

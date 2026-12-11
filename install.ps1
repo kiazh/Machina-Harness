@@ -22,20 +22,28 @@ $InstallDir = if ($env:MACHINA_INSTALL_DIR) { $env:MACHINA_INSTALL_DIR } else { 
 $NoUI = ($env:MACHINA_NO_UI -eq "1")
 $Dev = ($env:MACHINA_DEV -eq "1")
 $SkipInit = ($env:MACHINA_SKIP_INIT -eq "1")
+$PackageInstall = ($env:MACHINA_PACKAGE_INSTALL -eq "1")
 $DefaultDb = "postgresql://postgres:postgres@127.0.0.1:5432/machina"
 
-function Write-Step($Message) { Write-Host "[install] $Message" -ForegroundColor Cyan }
+function Write-Step($Message) { Write-Host "  -  $Message" }
 function Write-Warn($Message) { Write-Host "[warn] $Message" -ForegroundColor Yellow }
 function Fail($Message) { Write-Host "[error] $Message" -ForegroundColor Red; throw $Message }
 
-function Write-Banner {
+function Write-Stage($Title) {
     Write-Host ""
-    Write-Host "  MACHINA" -ForegroundColor Cyan -NoNewline
-    Write-Host "  native Windows installer"
-    Write-Host "  install | configure | run" -ForegroundColor DarkGray
-    Write-Host ""
+    if ($Host.UI.SupportsVirtualTerminal -and -not [Console]::IsOutputRedirected -and -not (Test-Path Env:NO_COLOR)) {
+        $esc = [char]27
+        Write-Host "  ${esc}[38;2;170;178;255m|${esc}[0m  $Title"
+    } else {
+        Write-Host "  $Title"
+    }
 }
 
+function Write-Banner {
+    if (-not $PackageInstall) {
+        Write-Stage "MACHINA  Setup"
+    }
+}
 
 function Sync-Checkout($AppDir) {
     # Branch checkouts keep the historical pull behavior. A detached
@@ -95,15 +103,20 @@ function Invoke-GitClone($Url, $Destination) {
             param($u, $d, $r)
             & git clone --depth 1 --branch $r --progress $u $d 2>&1
         } -ArgumentList $Url, $Destination, $RepoRef
-        $tick = 0
-        while ($job.State -eq "Running") {
-            $frames = @("◜", "◝", "◞", "◟")
-            Write-Progress -Activity "Downloading Machina" -Status "$($frames[$tick % 4]) fetching repository" -PercentComplete -1
-            $tick++
-            Start-Sleep -Milliseconds 150
+        $reducedMotion = $env:MACHINA_UI_REDUCED_MOTION
+        if (-not $reducedMotion) { $reducedMotion = $env:AH_UI_REDUCED_MOTION }
+        $animate = (-not [Console]::IsOutputRedirected) -and (-not $env:CI) -and ($reducedMotion -notin @("1", "true"))
+        if ($animate) {
+            $frames = @([char]0x28C0, [char]0x28E4, [char]0x28F6, [char]0x28FF)
+            $tick = 0
+            while ($job.State -eq "Running") {
+                Write-Progress -Activity "Downloading Machina" -Status "$($frames[$tick % 4]) fetching repository" -PercentComplete -1
+                $tick++
+                Start-Sleep -Milliseconds 200
+            }
+            Write-Progress -Activity "Downloading Machina" -Completed
         }
         $output = Receive-Job -Job $job -Wait -AutoRemoveJob
-        Write-Progress -Activity "Downloading Machina" -Completed
         if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $Destination "pyproject.toml"))) {
             Write-Step "Repository downloaded"
             return
@@ -410,6 +423,7 @@ function Start-DockerDatabase($EnvFile) {
 }
 
 Write-Banner
+Write-Stage "Prepare the runtime"
 Write-Step "Detected OS: Windows"
 Write-Step "PowerShell $($PSVersionTable.PSVersion)"
 
@@ -577,6 +591,7 @@ if (-not (Test-Path $machina)) { Fail "Installation completed but machina.exe wa
 
 # The private browser is a core web backend, not a UI extra. Provision it even
 # for backend-only installs so `computer` can browse without an extension.
+Write-Stage "Build the workbench"
 Write-Step "Provisioning and checking the private browser"
 & $venvPython -m machina.browser_setup
 if ($LASTEXITCODE -ne 0) { Fail "The browser verifier failed its Setup check." }
@@ -625,15 +640,30 @@ if ($RepoRef -eq "main") {
 Protect-EnvFile $envFile
 $env:MACHINA_ENV_FILE = $envFile
 
+$wizardSetup = (-not $SkipInit) -and (-not $NoUI) -and (-not $PackageInstall) `
+    -and [Environment]::UserInteractive -and (-not [Console]::IsInputRedirected) `
+    -and (-not [Console]::IsOutputRedirected)
+if ($wizardSetup) {
+    $previousSetupContinues = $env:MACHINA_SETUP_CONTINUES
+    try {
+        $env:MACHINA_SETUP_CONTINUES = "1"
+        & $machina setup --wizard --skip-init --interop none
+        if ($LASTEXITCODE -ne 0) { Fail "Setup stopped. Re-run the installer to continue." }
+    } finally {
+        $env:MACHINA_SETUP_CONTINUES = $previousSetupContinues
+    }
+}
+
 $databaseReady = $null
 if (-not $SkipInit) {
     $databaseReady = $false
+    Write-Stage "Prepare storage"
     Write-Step "Initializing the database schema"
     & $machina init
     if ($LASTEXITCODE -eq 0) {
         $databaseReady = $true
         Write-Step "Database schema ready"
-    } else {
+    } elseif ((Get-EnvValue $envFile 'MACHINA_DB_BACKEND') -notin @("native", "existing")) {
         Write-Step "Trying the managed Docker PostgreSQL fallback"
         if (Start-DockerDatabase $envFile) {
             Write-Step "Docker PostgreSQL ready; retrying schema initialization"
@@ -645,8 +675,7 @@ if (-not $SkipInit) {
         }
         if (-not $databaseReady) {
             Write-Warn "The database is not ready yet."
-            Write-Warn "Install Docker Desktop or install pgvector into the PostgreSQL server at:"
-            Write-Warn "  $(Get-EnvValue $envFile 'DATABASE_URL')"
+            Write-Warn "Start Docker Desktop or check the PostgreSQL server for pgvector."
             Write-Warn "Then re-run: `"$machina`" init"
         }
     }
@@ -654,15 +683,9 @@ if (-not $SkipInit) {
     Write-Step "Skipping database initialization"
 }
 
-$wizardSetup = (-not $SkipInit) -and (-not $NoUI) -and [Environment]::UserInteractive
-if ((-not $SkipInit) -and ($databaseReady -eq $true)) {
-    if ($wizardSetup) {
-        Write-Step "Applying setup choices"
-        & $machina setup --wizard --db-backend auto --skip-init --interop none
-    } else {
-        Write-Step "Applying setup defaults"
-        & $machina setup --non-interactive --db-backend auto --skip-init --interop none
-    }
+if ((-not $SkipInit) -and ($databaseReady -eq $true) -and (-not $wizardSetup)) {
+    Write-Step "Applying setup defaults"
+    & $machina setup --non-interactive --skip-init --interop none
     if ($LASTEXITCODE -ne 0) {
         Fail "Machina files were installed, but setup did not finish. Re-run: `"$machina`" setup"
     }
@@ -677,14 +700,16 @@ Ensure-UserPath (Join-Path $venv "Scripts")
 if ($databaseReady -eq $false) {
     Fail "Machina files were installed, but the database is not ready. Fix the database issue above, then run: `"$machina`" init"
 }
+if ($PackageInstall) { return }
+
 Write-Host ""
 if ($SkipInit) {
     Write-Host "Machina files installed. Database initialization skipped."
     Write-Host "Next: machina init, then machina"
 } else {
-    Write-Host "Machina is ready." -ForegroundColor Green
+    Write-Host "Machina is ready."
     if ($wizardSetup) {
-        Write-Host "Launching the terminal UI..."
+        Write-Host "Opening the workbench..."
         & $machina
         exit $LASTEXITCODE
     }

@@ -7,11 +7,9 @@ import shutil
 import sys
 from pathlib import Path
 
+import click
 import typer
-from rich import box
 from rich.markup import escape
-from rich.panel import Panel
-from rich.table import Table
 
 from machina import __version__, services
 from machina import interop as interop_mod
@@ -324,12 +322,14 @@ def init(
 ):
     """Initialize Machina — create the database schema."""
 
+    from machina.cli.setup_ui import spotlight_status
     from machina.db import lifecycle
 
     # `machina init` is the installer's provisioning hook. Starting (or
     # creating) the managed container here means a fresh checkout and the
     # curl/irm installers do not depend on a separately-started database.
-    lease = lifecycle.acquire("init") if db_url is None else None
+    with spotlight_status("Preparing database"):
+        lease = lifecycle.acquire("init") if db_url is None else None
 
     async def _init():
         if db_url:
@@ -337,7 +337,7 @@ def init(
         console.print("[bold]Initializing Machina...[/bold]")
         console.print(f"  Database: {escape(db.dsn.split('@')[-1])}")
         try:
-            with output.spinner("Creating schema..."):
+            with spotlight_status("Creating schema"):
                 import asyncpg
 
                 try:
@@ -451,10 +451,10 @@ def setup(
     non_interactive: bool = typer.Option(
         False, "--non-interactive", help="Create a blank .env without prompting"
     ),
-    wizard: bool = typer.Option(
-        False,
-        "--wizard",
-        help="Guided setup: database, provider/auth, and MCP connectors",
+    wizard: bool | None = typer.Option(
+        None,
+        "--wizard/--legacy",
+        help="Use guided setup or the original prompts (guided by default in a terminal)",
     ),
     db_backend: str | None = typer.Option(
         None,
@@ -503,7 +503,9 @@ def setup(
         force = False
     if not isinstance(non_interactive, bool):
         non_interactive = False
-    if not isinstance(wizard, bool):
+    if wizard is None:
+        wizard = sys.stdin.isatty() and sys.stdout.isatty()
+    elif not isinstance(wizard, bool):
         wizard = False
     if not isinstance(skip_init, bool):
         skip_init = False
@@ -526,8 +528,17 @@ def setup(
         set_env_values,
     )
 
-    # Guided stays opt-in; non-interactive stays prompt-free.
+    # An explicit automation request takes precedence over either prompt mode.
     wizard = wizard and not non_interactive
+    context = click.get_current_context(silent=True)
+    launch_after_install = (
+        context is not None
+        and context.info_name == "install"
+        and not non_interactive
+        and not skip_init
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    )
     mode = (interop_mode or "auto").strip().lower()
     if mode not in ("auto", "all", "none"):
         console.print(
@@ -544,14 +555,17 @@ def setup(
         raise typer.Exit(1) from None
     overwriting = target.is_file() and force
     if overwriting:
-        console.print(f"[bold]Overwriting existing .env:[/bold] {escape(str(target))}")
+        if not wizard:
+            console.print(f"[bold]Overwriting existing .env:[/bold] {escape(str(target))}")
         existing: dict[str, str] = {}
     elif target.is_file():
-        console.print(f"[bold]Found existing .env:[/bold] {escape(str(target))}")
-        console.print("Press Enter to keep each current value (use --force to start over).")
+        if not wizard:
+            console.print(f"[bold]Found existing .env:[/bold] {escape(str(target))}")
+            console.print("Press Enter to keep each current value (use --force to start over).")
         existing = read_env_values(target)
     else:
-        console.print(f"[bold]Creating new .env:[/bold] {escape(str(target))}")
+        if not wizard:
+            console.print(f"[bold]Creating new .env:[/bold] {escape(str(target))}")
         existing = {}
 
     from machina.db.backend import DB_BACKEND_ENV, normalize_db_backend
@@ -597,10 +611,10 @@ def setup(
     wizard_plan = None
     wizard_messages: list[str] = []
     if wizard:
+        from machina.cli.setup_ui import review, step
         from machina.cli.setup_wizard import (
             collect_wizard_plan,
             generated_secret_updates,
-            summary_lines,
         )
 
         try:
@@ -621,7 +635,28 @@ def setup(
         if not non_interactive:
             for key, value in generated_secret_updates(existing).items():
                 updates.setdefault(key, value)
-        wizard_messages = summary_lines(wizard_plan)
+        review(
+            "Setup choices",
+            [
+                ("Storage", wizard_plan.db_backend),
+                ("Model", f"{wizard_plan.provider} / {wizard_plan.model}"),
+                (
+                    "Access",
+                    {
+                        "api-key": "API key selected"
+                        if wizard_plan.provider_key
+                        else "API key skipped",
+                        "subscription": "Provider sign-in",
+                        "none": "No credential required",
+                    }[wizard_plan.auth_mode],
+                ),
+                (
+                    "Connectors",
+                    ", ".join(item.display_name for item in wizard_plan.connectors) or "Skipped",
+                ),
+            ],
+        )
+        step(5, "Apply settings")
     elif not non_interactive:
         # Default provider + model (non-secret .env values, applied to every
         # turn until /provider or /model overrides them for the session).
@@ -775,8 +810,11 @@ def setup(
         except (OSError, ValueError) as error:
             output.error(f"Could not write {target}: {type(error).__name__}.")
             raise typer.Exit(1) from None
-        changed = ", ".join(sorted(updates))
-        console.print(f"\n[green]✓ Wrote {len(updates)} value(s) to .env:[/green] {changed}")
+        if wizard:
+            output.success("Settings saved.")
+        else:
+            changed = ", ".join(sorted(updates))
+            console.print(f"\n[green]✓ Wrote {len(updates)} value(s) to .env:[/green] {changed}")
     elif overwriting:
         console.print(f"\n[green]✓ Replaced {escape(str(target))} with a fresh .env.[/green]")
     else:
@@ -795,15 +833,17 @@ def setup(
             raise typer.Exit(1) from None
         db.dsn = config.get("database_url") or db.dsn
 
-    # Show key status without ever printing values.
-    stored = read_env_values(target)
-    for key, _desc in PROVIDER_KEYS:
-        mark = "[green]set[/green]" if stored.get(key, "").strip() else "[dim]not set[/dim]"
-        console.print(f"  {key}: {mark}")
+    if not wizard:
+        stored = read_env_values(target)
+        for key, _desc in PROVIDER_KEYS:
+            mark = "[green]set[/green]" if stored.get(key, "").strip() else "[dim]not set[/dim]"
+            console.print(f"  {key}: {mark}")
 
-    # Best-effort interop step: register Machina's MCP server where chosen.
-    # The wizard never turns an unrelated harness question into another prompt.
-    interop_lines = _setup_interop(mode, non_interactive=non_interactive or wizard)
+    interop_lines = (
+        []
+        if wizard and mode == "none"
+        else _setup_interop(mode, non_interactive=non_interactive or wizard)
+    )
 
     if not skip_init:
         console.print()
@@ -818,20 +858,24 @@ def setup(
                 "Fix the database issue above, then run `machina init`."
             )
             raise
-    else:
-        console.print()
-        output.muted("Skipped schema creation (--skip-init). Run `machina init` when ready.")
-
     console.print()
     for line in wizard_messages:
         output.muted(line)
-    if skip_init:
-        output.muted("Next: run `machina init`, then start the UI with `machina`.")
-    else:
-        output.muted("Ready. Start the UI with `machina`.")
+    if not launch_after_install and not os.environ.get("MACHINA_SETUP_CONTINUES"):
+        if skip_init:
+            output.muted("Database setup is pending. Run machina init when ready.")
+        else:
+            output.muted("Database checked. Run machina to open the workbench.")
     for line in interop_lines:
         output.muted(line)
-    output.muted(_setup_opencli_line())
+    if not wizard:
+        output.muted(_setup_opencli_line())
+
+    if launch_after_install:
+        from machina.ui_launcher import launch_ui
+
+        output.muted("Opening the workbench…")
+        raise typer.Exit(launch_ui())
 
 
 def version():
@@ -1089,7 +1133,7 @@ def _docker_container_exists(name: str = "machina-db") -> bool:
 
 
 def _remove_docker_container(name: str = "machina-db") -> tuple[bool, str]:
-    """Stop and remove the docker container (its data goes with it)."""
+    """Stop and remove the docker container."""
     import subprocess
 
     for action in (["docker", "stop", name], ["docker", "rm", name]):
@@ -1099,7 +1143,7 @@ def _remove_docker_container(name: str = "machina-db") -> tuple[bool, str]:
             return False, f"docker {' '.join(action[1:])} failed ({e})"
         if out.returncode != 0 and "No such container" not in (out.stderr or ""):
             return False, f"docker {' '.join(action[1:])} failed: {(out.stderr or '').strip()}"
-    return True, f"container {name} stopped and removed (its data is gone)"
+    return True, f"container {name} stopped and removed"
 
 
 def _brew_postgres_present() -> bool:
@@ -1132,7 +1176,7 @@ def _remove_brew_postgres() -> tuple[bool, str]:
             return False, f"{' '.join(action)} failed ({e})"
         if out.returncode != 0:
             return False, f"{' '.join(action)} failed: {(out.stderr or out.stdout or '').strip()}"
-    return True, "brew postgresql@16 + pgvector uninstalled (its data is gone)"
+    return True, "brew postgresql@16 + pgvector uninstalled"
 
 
 def _valid_db_identifier(name: str) -> bool:
@@ -1215,6 +1259,21 @@ def uninstall():
     appears for a real source tree (``.git`` or ``pyproject.toml``); a pip
     install directory is never deleted wholesale.
     """
+    from machina.cli.setup_ui import (
+        UNINSTALL_STAGES,
+        banner,
+        choice_table,
+        review,
+        select_option,
+        spotlight_status,
+        step,
+    )
+
+    interactive = sys.stdin.isatty()
+    if interactive:
+        banner("Uninstall", "Choose what to remove. Data and the source checkout default to keep.")
+        step(1, "Review this installation", stages=UNINSTALL_STAGES)
+
     app_root = _uninstall_app_root()
     venv_dir = app_root / ".venv"
     from machina.security.env_file import find_env_file, read_env_values
@@ -1242,58 +1301,40 @@ def uninstall():
                     maintenance_dsn, dbname = split
                 break
 
-    interactive = sys.stdin.isatty()
     if interactive:
-        console.print(
-            Panel(
-                "[bold]Machina uninstall[/bold]\n"
-                "[dim]Nothing is deleted until you confirm the plan. Data and the checkout default to keep.[/dim]",
-                border_style="red",
-                box=box.ROUNDED,
-                padding=(0, 2),
+        choice_table(
+            ("Item", "Location", "Present?"),
+            [
+                (label, str(location), "yes" if present else "no")
+                for label, location, present in (
+                    ("PATH + shim", "~/.local/bin/machina", shim.is_file()),
+                    ("Virtualenv", venv_dir, venv_dir.is_dir()),
+                    ("Env file", env_file, env_file.is_file()),
+                    ("Local config/data", local_config, local_config.exists()),
+                    ("Docker database", "machina-db", has_docker),
+                    ("Postgres database", dbname or "—", maintenance_dsn is not None),
+                    ("Homebrew PostgreSQL", "postgresql@16 + pgvector", has_brew_pg),
+                    ("Source checkout", app_root, _is_source_checkout(app_root)),
+                )
+            ],
+        )
+        step(2, "Choose what to remove", stages=UNINSTALL_STAGES)
+        try:
+            mode = select_option(
+                "Uninstall mode",
+                [
+                    ("Choose items", "Select each item individually"),
+                    ("Remove everything", "Select all detected items"),
+                    ("Cancel", "Close the uninstaller"),
+                ],
             )
-        )
-    inventory = Table(
-        box=box.SIMPLE_HEAD,
-        header_style="bold cyan",
-        show_edge=False,
-        pad_edge=False,
-        padding=(0, 1),
-    )
-    for label in ("Item", "Location", "Present?"):
-        inventory.add_column(label)
-    inventory.add_row("PATH + shim", "~/.local/bin/machina", "yes" if shim.is_file() else "no")
-    inventory.add_row("Virtualenv", str(venv_dir), "yes" if venv_dir.is_dir() else "no")
-    inventory.add_row("Env file", str(env_file), "yes" if env_file.is_file() else "no")
-    inventory.add_row(
-        "Local config/data", str(local_config), "yes" if local_config.exists() else "no"
-    )
-    inventory.add_row("Docker database", "machina-db", "yes" if has_docker else "no")
-    inventory.add_row(
-        "Postgres database", dbname or "not configured", "yes" if maintenance_dsn else "no"
-    )
-    inventory.add_row(
-        "Homebrew PostgreSQL", "postgresql@16 + pgvector", "yes" if has_brew_pg else "no"
-    )
-    inventory.add_row(
-        "Source checkout",
-        str(app_root),
-        "yes" if _is_source_checkout(app_root) else "no",
-    )
-    if interactive:
-        console.print(inventory)
-        console.print(
-            "[bold]Uninstall mode[/bold]  [cyan]everything[/cyan] = remove every present item  ·  "
-            "[cyan]choose[/cyan] = answer one by one  ·  [cyan]cancel[/cyan]"
-        )
-        uninstall_mode = typer.prompt("Mode", default="choose").strip().lower()
-        if uninstall_mode in {"cancel", "c", "q", "quit", "no"}:
-            console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
+        except (typer.Abort, KeyboardInterrupt):
+            mode = "Cancel"
+        if mode == "Cancel":
+            output.muted("Uninstall cancelled.")
             raise typer.Exit(0)
-        everything = uninstall_mode in {"everything", "all", "delete", "1", "yes", "y"}
+        everything = mode == "Remove everything"
     else:
-        # Piped/non-TTY callers keep the historical per-item flow and never
-        # receive an unanswerable mode prompt.
         everything = False
 
     if everything:
@@ -1312,7 +1353,7 @@ def uninstall():
         remove_config = typer.confirm(f"Delete local config/data ({local_config})?", default=False)
         remove_docker = (
             typer.confirm(
-                "Stop and remove the machina-db docker container (its data too)?",
+                "Stop and remove the machina-db Docker container (keep the volume)?",
                 default=False,
             )
             if has_docker
@@ -1368,7 +1409,7 @@ def uninstall():
     if remove_config and local_config.exists():
         plan.append(f"Delete {local_config}")
     if remove_docker and has_docker:
-        plan.append("Stop + remove docker container machina-db (with its data)")
+        plan.append("Stop and remove Docker container machina-db (keep the volume)")
     if drop_db and maintenance_dsn:
         plan.append(f'DROP DATABASE "{dbname}"')
     if remove_postgres and has_brew_pg:
@@ -1376,9 +1417,9 @@ def uninstall():
     if delete_checkout:
         plan.append(f"Delete checkout {app_root}")
 
-    console.print("[bold]Uninstall plan:[/bold]")
-    for item in plan:
-        console.print(f"  • {escape(item)}")
+    if interactive:
+        step(3, "Confirm the plan", stages=UNINSTALL_STAGES)
+    review("Uninstall plan", [("", item) for item in plan], destructive=True)
     if interactive:
         if everything:
             confirmation = typer.prompt(
@@ -1392,6 +1433,16 @@ def uninstall():
         elif not typer.confirm(f"Proceed with {len(plan)} item(s)?", default=False):
             console.print("[dim]Uninstall cancelled; nothing was deleted.[/dim]")
             raise typer.Exit(0)
+
+    if interactive:
+        step(4, "Apply removals", stages=UNINSTALL_STAGES)
+
+    failed = False
+
+    def removal_error(message: str) -> None:
+        nonlocal failed
+        failed = True
+        output.error(message)
 
     # 1. PATH: Windows registry + shim file (created by install.sh).
     if remove_path:
@@ -1409,7 +1460,7 @@ def uninstall():
                     shim.unlink()
                     output.status_line("Shim", f"deleted {shim}", "success")
                 except OSError as e:
-                    output.error(f"Could not delete shim {shim}: {e}")
+                    removal_error(f"Could not delete shim {shim}: {e}")
             else:
                 output.muted(f"Shim {shim} points elsewhere, leaving it.")
         else:
@@ -1420,33 +1471,43 @@ def uninstall():
     # 2. Docker + database before files (drop-db needs the DSN from .env).
     if remove_docker:
         if has_docker:
-            ok, detail = _remove_docker_container()
-            output.status_line("Docker", detail, "success" if ok else "error")
+            with spotlight_status("Removing the Docker container…", removing=True):
+                ok, detail = _remove_docker_container()
+            if ok:
+                output.status_line("Docker", detail, "success")
+            else:
+                removal_error(detail)
         else:
             output.muted("No machina-db container found.")
     if drop_db:
         if maintenance_dsn:
             try:
-                _run(_drop_database(maintenance_dsn, dbname))
+                with spotlight_status("Removing the PostgreSQL database…", removing=True):
+                    _run(_drop_database(maintenance_dsn, dbname))
                 output.status_line("Database", f'dropped "{dbname}"', "success")
             except Exception as e:
-                output.error(f'Could not drop database "{dbname}": {e}')
+                removal_error(f'Could not drop database "{dbname}": {e}')
         else:
             output.muted("No droppable DATABASE_URL found in .env.")
     if remove_postgres:
         if has_brew_pg:
-            ok, detail = _remove_brew_postgres()
-            output.status_line("Postgres", detail, "success" if ok else "error")
+            with spotlight_status("Uninstalling Homebrew PostgreSQL…", removing=True):
+                ok, detail = _remove_brew_postgres()
+            if ok:
+                output.status_line("Postgres", detail, "success")
+            else:
+                removal_error(detail)
         else:
             output.muted("No Homebrew postgresql@16 found.")
 
     # 3. Files.
     def _rmtree(path: Path, label: str) -> None:
         try:
-            shutil.rmtree(path, ignore_errors=False)
+            with spotlight_status(f"Removing {label.lower()}…", removing=True):
+                shutil.rmtree(path, ignore_errors=False)
             output.status_line(label, f"deleted {path}", "success")
         except Exception as e:
-            output.error(f"Could not delete {path}: {e}")
+            removal_error(f"Could not delete {path}: {e}")
 
     if remove_venv and venv_dir.is_dir():
         _rmtree(venv_dir, "Venv")
@@ -1455,7 +1516,7 @@ def uninstall():
             env_file.unlink()
             output.status_line("Env file", f"deleted {env_file}", "success")
         except OSError as e:
-            output.error(f"Could not delete {env_file}: {e}")
+            removal_error(f"Could not delete {env_file}: {e}")
     if remove_config and local_config.exists():
         if local_config.is_dir():
             _rmtree(local_config, "Config")
@@ -1464,21 +1525,22 @@ def uninstall():
                 local_config.unlink()
                 output.status_line("Config", f"deleted {local_config}", "success")
             except OSError as e:
-                output.error(f"Could not delete {local_config}: {e}")
+                removal_error(f"Could not delete {local_config}: {e}")
 
     # 4. Checkout last — the running `machina` binary lives inside it, so on
     # Windows the delete can fail with a file lock. Report leftovers + manual cmd.
     if delete_checkout:
         if not _is_source_checkout(app_root):
-            output.error(
+            removal_error(
                 f"Refusing to delete {app_root}: no .git or pyproject.toml (not a source checkout)."
             )
         else:
             try:
-                shutil.rmtree(app_root, ignore_errors=False)
+                with spotlight_status("Removing the source checkout…", removing=True):
+                    shutil.rmtree(app_root, ignore_errors=False)
                 output.status_line("Checkout", f"deleted {app_root}", "success")
             except Exception as e:  # locked running exe on Windows
-                output.error(f"Could not delete checkout {app_root}: {e}")
+                removal_error(f"Could not delete checkout {app_root}: {e}")
                 if os.name == "nt":
                     console.print(
                         f'[dim]Close this terminal, then run: Remove-Item -Recurse -Force "{app_root}"[/dim]'
@@ -1487,4 +1549,9 @@ def uninstall():
                     console.print(f'[dim]Then run: rm -rf "{app_root}"[/dim]')
 
     console.print()
-    output.success("Uninstall complete. Open a new terminal for the PATH change to take effect.")
+    if failed:
+        output.error("Some items could not be removed. See the errors above.")
+        raise typer.Exit(1)
+    output.success("Selected removals complete.")
+    if remove_path:
+        output.muted("Open a new terminal to pick up PATH changes.")

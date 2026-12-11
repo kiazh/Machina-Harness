@@ -19,6 +19,41 @@ function run(command, args, options) {
   });
 }
 
+const terminal = process.stdout.isTTY && process.env.TERM !== "dumb";
+const color = terminal && process.env.NO_COLOR === undefined;
+const accent = (text) => color ? `\x1b[1;38;2;170;178;255m${text}\x1b[0m` : text;
+const reducedMotion = (process.env.MACHINA_UI_REDUCED_MOTION?.trim()
+  || process.env.AH_UI_REDUCED_MOTION?.trim() || "").toLowerCase();
+
+async function setupProgress(label, action) {
+  if (!terminal || process.env.CI || ["1", "true"].includes(reducedMotion)) {
+    console.log(`  ·  ${label}`);
+    return action();
+  }
+  const frames = ["⣀", "⣤", "⣶", "⣿"];
+  let frame = 0;
+  const paint = () => process.stdout.write(`\r\x1b[2K  ${accent(frames[frame++ % frames.length])}  ${label}`);
+  paint();
+  const timer = setInterval(paint, 200);
+  try {
+    const result = await action();
+    process.stdout.write(`\r\x1b[2K  ${accent("✓")}  ${label}\n`);
+    return result;
+  } catch (error) {
+    process.stdout.write("\r\x1b[2K");
+    throw error;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+function guidedArgs(args) {
+  if (process.stdin.isTTY && !args.some((arg) => ["--non-interactive", "--wizard", "--legacy"].includes(arg))) {
+    args.push("--wizard");
+  }
+  return args;
+}
+
 async function unpackRelease(parent, checkout) {
   const temp = await fs.mkdtemp(join(parent, ".download-"));
   try {
@@ -82,69 +117,130 @@ async function acquireSetupLock(lock) {
   await take();
 }
 
+function runtimeExecutable(checkout) {
+  return process.platform === "win32"
+    ? join(checkout, ".venv", "Scripts", "machina.exe")
+    : join(checkout, ".venv", "bin", "machina");
+}
+
+async function findRuntimeForUninstall(runtime, checkout) {
+  if (existsSync(runtimeExecutable(checkout))) return checkout;
+  let entries;
+  try {
+    entries = await fs.readdir(runtime, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  const versions = entries
+    .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  return versions.map((name) => join(runtime, name)).find((dir) => existsSync(runtimeExecutable(dir))) ?? null;
+}
+
 async function main(args) {
   if (args[0] === "--version" || args[0] === "-V") {
     console.log(`Machina ${version}`);
     return 0;
   }
+  const explicitInstall = args[0] === "install";
+  if (explicitInstall) args = ["setup", ...args.slice(1)];
+  const explicitSetup = args[0] === "setup";
+  const commandHelp = args.slice(1).some((arg) => arg === "--help" || arg === "-h");
+  const launchAfterInstall = explicitInstall && process.stdin.isTTY && process.stdout.isTTY
+    && !commandHelp && !args.includes("--skip-init") && !args.includes("--non-interactive");
   const windows = process.platform === "win32";
   const root = resolve(process.env.MACHINA_HOME || join(homedir(), ".machina"));
   const runtime = join(root, "package-install");
   const checkout = join(runtime, version);
-  const hadConfig = existsSync(join(root, ".env"));
-  const executable = windows
-    ? join(checkout, ".venv", "Scripts", "machina.exe")
-    : join(checkout, ".venv", "bin", "machina");
+  const executable = runtimeExecutable(checkout);
   const ready = join(checkout, ".package-setup-complete");
-  const installed = existsSync(ready) && existsSync(executable);
-  const explicitSetup = args[0] === "setup";
-  if (!installed && ["--help", "-h"].includes(args[0])) {
-    console.log(`Machina ${version}\nRun machina to open Setup and launch the workbench.`);
-    return 0;
-  }
-  if (!installed && args.length > 0 && !explicitSetup && args[0] !== "doctor") {
-    console.error("Machina needs first-run Setup. Run machina setup, then retry.");
-    return 1;
-  }
+  const pending = join(checkout, ".package-setup-pending");
+  const isInstalled = () => existsSync(ready) && existsSync(executable);
+  const installed = isInstalled();
 
-  const env = {
+  const envFor = (dir) => ({
     ...process.env,
     MACHINA_HOME: root,
     MACHINA_ENV_FILE: resolve(process.env.MACHINA_ENV_FILE || join(root, ".env")),
-    MACHINA_UI_DIR: join(checkout, "ui"),
+    MACHINA_UI_DIR: join(dir, "ui"),
     MACHINA_AUTO_UPDATE: "0",
-    MACHINA_INSTALL_DIR: checkout,
-  };
+    MACHINA_INSTALL_DIR: dir,
+  });
+
+  // Removal may run against a previous version or an interrupted setup.
+  // It must never download or provision a runtime.
+  if (args[0] === "uninstall") {
+    const removable = await findRuntimeForUninstall(runtime, checkout);
+    if (removable) return run(runtimeExecutable(removable), args, { env: envFor(removable) });
+    console.log(commandHelp ? "Usage: machina uninstall" : "Machina has no installed runtime to uninstall.");
+    return 0;
+  }
+  if (!installed && ["--help", "-h"].includes(args[0])) {
+    console.log(`Machina ${version}\nRun machina install to open Setup and launch the workbench.\nRun machina uninstall to review removals.`);
+    return 0;
+  }
+  if (!installed && explicitSetup && commandHelp) {
+    console.log(`Usage: machina ${explicitInstall ? "install" : "setup"} [--non-interactive] [--db-backend MODE] [--provider NAME] [--model ID] [--skip-init]`);
+    return 0;
+  }
+  if (!installed && args.length > 0 && !explicitSetup && args[0] !== "doctor") {
+    console.error("Machina needs first-run setup. Run machina install, then retry.");
+    return 1;
+  }
+
+  const env = envFor(checkout);
+  const setupEnv = args.length && !launchAfterInstall ? env : { ...env, MACHINA_SETUP_CONTINUES: "1" };
+  async function runInstalled() {
+    const status = await run(executable, explicitSetup ? guidedArgs(args) : args, {
+      env: explicitSetup ? setupEnv : env,
+    });
+    return launchAfterInstall && status === 0 ? run(executable, [], { env }) : status;
+  }
 
   if (!installed) {
     if (!process.stdin.isTTY && !args.includes("--non-interactive")) {
-      console.error("Run machina setup in a terminal to connect a model provider.");
+      console.error("Run machina install in a terminal to connect a model provider.");
       return 1;
     }
     await fs.mkdir(runtime, { recursive: true, mode: 0o700 });
     const lock = join(runtime, `.${version}.setup`);
     await acquireSetupLock(lock);
     try {
-      if (!existsSync(checkout)) await unpackRelease(runtime, checkout);
+      if (isInstalled()) return runInstalled();
+      const pendingState = existsSync(pending) ? await fs.readFile(pending, "utf8") : null;
+      if (args[0] === "doctor" && pendingState !== null) {
+        console.error("Setup is pending. Run machina to resume.");
+        return 1;
+      }
+      const hadConfig = existsSync(env.MACHINA_ENV_FILE) && pendingState === null;
       const skipProvisionedInit = !hadConfig && args[0] !== "doctor";
-      const provisionEnv = {
-        ...env,
-        GIT_CEILING_DIRECTORIES: runtime,
-        MACHINA_INTEROP: "none",
-        ...(skipProvisionedInit ? { MACHINA_SKIP_INIT: "1" } : {}),
-      };
-      delete provisionEnv.GIT_DIR;
-      delete provisionEnv.GIT_WORK_TREE;
-      const options = { cwd: checkout, env: provisionEnv };
-      const installArgs = ["install.sh", "--yes", "--no-shell-rc", "--interop", "none"];
-      // On a true first run the guided wizard chooses the database and then
-      // provisions its schema. Do not let install.sh silently create a
-      // Docker database before the user has made that choice.
-      if (skipProvisionedInit) installArgs.push("--skip-init");
-      const provisioned = windows
-        ? await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "install.ps1"], options)
-        : await run("bash", installArgs, options);
-      if (provisioned !== 0) return provisioned;
+      const title = pendingState !== null ? "Resume setup" : hadConfig ? "Update" : "First launch";
+      console.log(`\n  ${accent("MACHINA")}  ·  ${title}  v${version}\n`);
+      if (!existsSync(checkout)) {
+        await setupProgress("Verify release", () => unpackRelease(runtime, checkout));
+      }
+      if (pendingState !== "runtime-ready" || !existsSync(executable)) {
+        if (skipProvisionedInit) await fs.writeFile(pending, "");
+        const provisionEnv = {
+          ...env,
+          GIT_CEILING_DIRECTORIES: runtime,
+          MACHINA_INTEROP: "none",
+          MACHINA_PACKAGE_INSTALL: "1",
+          ...(skipProvisionedInit ? { MACHINA_SKIP_INIT: "1" } : {}),
+        };
+        delete provisionEnv.GIT_DIR;
+        delete provisionEnv.GIT_WORK_TREE;
+        const options = { cwd: checkout, env: provisionEnv };
+        const installArgs = ["install.sh", "--yes", "--no-shell-rc", "--interop", "none"];
+        if (skipProvisionedInit) installArgs.push("--skip-init");
+        const provisioned = windows
+          ? await run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "install.ps1"], options)
+          : await run("bash", installArgs, options);
+        if (provisioned !== 0) return provisioned;
+        if (skipProvisionedInit) await fs.writeFile(pending, "runtime-ready");
+      }
       // First launch opens the guided wizard. An upgrade reuses the existing
       // .env and schema, so it must not interrupt the user with setup prompts.
       let setupArgs = null;
@@ -153,21 +249,23 @@ async function main(args) {
       } else if (!hadConfig && args[0] !== "doctor") {
         setupArgs = ["setup"];
       }
-      if (setupArgs && process.stdin.isTTY && !setupArgs.includes("--non-interactive") && !setupArgs.includes("--wizard")) {
-        setupArgs.push("--wizard");
-      }
       if (setupArgs) {
-        const setup = await run(executable, setupArgs, { env });
+        const setup = await run(executable, guidedArgs(setupArgs), { env: setupEnv });
         if (setup !== 0) return setup;
       }
-      if (!args.includes("--skip-init")) await fs.writeFile(ready, "");
-      if (explicitSetup) return 0;
+      if (!args.includes("--skip-init")) {
+        await fs.writeFile(ready, "");
+        await fs.rm(pending, { force: true });
+      }
+      if (explicitSetup && !launchAfterInstall) return 0;
+      if (launchAfterInstall || !args.length) console.log(`\n  ${accent("›")}  Opening the workbench\n`);
     } finally {
       await fs.rm(lock, { recursive: true, force: true });
     }
   }
 
-  return run(executable, args, { env });
+  if (installed) return runInstalled();
+  return run(executable, launchAfterInstall ? [] : args, { env });
 }
 
 main(process.argv.slice(2)).then(

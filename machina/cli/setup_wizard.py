@@ -18,11 +18,9 @@ normalization, plan, and connector persistence so those pieces stay testable.
 from __future__ import annotations
 
 import copy
-import os
 import re
 import secrets as _secrets
 import shutil
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,15 +28,27 @@ from typing import Any
 from urllib.parse import urlparse
 
 import typer
-from rich import box
-from rich.panel import Panel
-from rich.table import Table
 
 from machina.cli import output
 from machina.cli.output import console
+from machina.cli.setup_providers import (
+    SUBSCRIPTION_LOGINS,
+    default_model_for,
+    provider_auth_modes,
+    provider_connection_type,
+    provider_key_env,
+)
+from machina.cli.setup_ui import (
+    banner,
+    can_navigate,
+    choice_table,
+    pick_choice,
+    select_option,
+    step,
+)
 from machina.core.config import is_configured_secret
 from machina.core.provider.aliases import canonical_provider
-from machina.core.provider.specs import PROVIDER_SPECS, provider_names
+from machina.core.provider.specs import provider_names
 from machina.db.backend import (
     DB_BACKEND_ENV,
     DB_BACKENDS,
@@ -66,35 +76,6 @@ __all__ = [
     "summary_lines",
     "validate_gateway_url",
 ]
-
-# Providers outside PROVIDER_SPECS that still accept an API key.
-_EXTRA_PROVIDER_KEYS = {
-    "openrouter": "OPENROUTER_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    # Keyless local endpoints are supported; an optional key uses this name.
-    "custom": "CUSTOM_API_KEY",
-}
-
-# Static fallbacks for providers whose default model lives on the provider
-# class instead of PROVIDER_SPECS.
-_DEFAULT_MODELS = {
-    "openrouter": "openrouter/free",
-    "anthropic": "claude-3-5-sonnet-20241022",
-    "chatgpt": "gpt-6.1-sol",
-    "copilot": "gpt-6.1-sol",
-    "grok": "grok-4.7",
-    "ollama": "llama3.1",
-    "hermes": "auto",
-}
-
-#: Providers with a real ``machina auth`` subscription flow. The command is
-#: also the exact human hand-off when sign-in is declined or interrupted.
-SUBSCRIPTION_LOGINS: dict[str, tuple[str, str]] = {
-    "chatgpt": ("machina auth chatgpt login", "ChatGPT"),
-    "copilot": ("machina auth copilot login", "GitHub Copilot"),
-    "grok": ("machina auth grok login", "xAI Grok"),
-    "opencode-go": ("machina auth opencode login", "OpenCode Go"),
-}
 
 
 @dataclass(frozen=True)
@@ -153,49 +134,6 @@ def normalize_provider(value: str) -> str:
     if normalized not in names:
         raise ValueError(f"unknown provider {value!r}; choose one of: {', '.join(names)}")
     return normalized
-
-
-def default_model_for(provider: str, *, keep: str = "") -> str:
-    """Default model id for *provider*, preserving *keep* when present."""
-    if keep.strip():
-        return keep.strip()
-    spec = PROVIDER_SPECS.get(provider)
-    if spec is not None and spec.default_model:
-        return spec.default_model
-    return _DEFAULT_MODELS.get(provider, "openrouter/free")
-
-
-def provider_key_env(provider: str) -> str | None:
-    """The env key that holds *provider*'s API key, or None when keyless.
-
-    Only providers with a real API-key path are returned. Subscription-only
-    routes (ChatGPT, Copilot, Grok, OpenCode Go) and keyless local routes
-    (Ollama, Hermes) are not offered a misleading API-key prompt.
-    """
-    provider = canonical_provider(provider)
-    if provider in _EXTRA_PROVIDER_KEYS:
-        return _EXTRA_PROVIDER_KEYS[provider]
-    spec = PROVIDER_SPECS.get(provider)
-    if spec is not None:
-        return spec.api_key_env if spec.requires_key else None
-    try:
-        from machina.security.providers import api_key_env, is_named_provider
-
-        if is_named_provider(provider):
-            return api_key_env(provider)
-    except Exception:
-        return None
-    return None
-
-
-def provider_auth_modes(provider: str) -> tuple[str, ...]:
-    """Supported choices for *provider*: api-key, subscription, or neither."""
-    modes: list[str] = []
-    if provider_key_env(provider):
-        modes.append("api-key")
-    if provider in SUBSCRIPTION_LOGINS:
-        modes.append("subscription")
-    return tuple(modes)
 
 
 def normalize_auth_mode(value: str, provider: str) -> str:
@@ -513,157 +451,25 @@ def generated_secret_updates(
     }
 
 
-def _select(
-    label: str,
-    choices: Sequence[tuple[str, str]],
-    *,
-    default: int = 0,
-) -> str:
-    """Arrow-key menu on a real terminal; numbered fallback otherwise.
-
-    The fallback keeps piped runs and tests on the same typed prompts they
-    already use. Only a TTY enters raw mode, and attributes are always restored.
-    """
-    if not choices:
-        raise ValueError("selection requires at least one choice")
-    default = max(0, min(default, len(choices) - 1))
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        for index, (value, description) in enumerate(choices, start=1):
-            console.print(f"  {index}. {value} — {description}")
-        answer = typer.prompt(label, default=choices[default][0]).strip()
-        return answer or choices[default][0]
-
-    selected = default
-    lines = len(choices) + 1
-    console.print(f"[bold]{label}[/bold]  [dim]↑/↓ then Enter[/dim]")
-    hide, show = "\x1b[?25l", "\x1b[?25h"
-    sys.stdout.write(hide)
-    sys.stdout.flush()
-    first = True
-    try:
-        while True:
-            if not first:
-                sys.stdout.write(f"\x1b[{lines}A")
-            first = False
-            for index, (value, description) in enumerate(choices):
-                marker = "❯" if index == selected else " "
-                line = f"{marker} {value}  [dim]{description}[/dim]"
-                # Render one clean, padded line so the menu never smears.
-                console.print(truncate_line(line, 100), highlight=False)
-            sys.stdout.flush()
-            key = _read_key()
-            if key == "up":
-                selected = (selected - 1) % len(choices)
-            elif key == "down":
-                selected = (selected + 1) % len(choices)
-            elif key == "enter":
-                return choices[selected][0]
-            elif key in {"q", "escape"}:
-                raise typer.Abort()
-    finally:
-        sys.stdout.write(show)
-        sys.stdout.flush()
-
-
-def truncate_line(text: str, width: int) -> str:
-    plain = re.sub(r"\[/?[a-z0-9 #]+\]", "", text)
-    return plain if len(plain) <= width else plain[: width - 1] + "…"
-
-
-def _read_key() -> str:
-    """Read one arrow/enter/escape key on POSIX or Windows."""
-    if os.name == "nt":
-        import msvcrt
-
-        first = msvcrt.getwch()
-        if first in ("\x00", "\xe0"):
-            second = msvcrt.getwch()
-            return {"H": "up", "P": "down"}.get(second, "other")
-        return {"\r": "enter", "\n": "enter", "\x1b": "escape", "q": "q"}.get(first, "other")
-    import termios
-    import tty
-
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    try:
-        tty.setraw(fd)
-        first = sys.stdin.read(1)
-        if first == "\x1b":
-            second = sys.stdin.read(1)
-            if second == "[":
-                third = sys.stdin.read(1)
-                return {"A": "up", "B": "down"}.get(third, "other")
-            return "escape"
-        return {"\r": "enter", "\n": "enter", "q": "q"}.get(first, "other")
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-
-
-def _step(number: int, title: str, subtitle: str = "") -> None:
-    """One visual step header for the guided installer."""
-    body = f"[bold]{title}[/bold]"
-    if subtitle:
-        body += f"\n[dim]{subtitle}[/dim]"
-    console.print()
-    console.print(
-        Panel(
-            body,
-            title=f"[bold cyan]Step {number} of 4[/bold cyan]",
-            border_style="cyan",
-            box=box.ROUNDED,
-            padding=(0, 2),
-        )
-    )
-
-
-def _choice_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
-    table = Table(
-        box=box.SIMPLE_HEAD,
-        header_style="bold cyan",
-        show_edge=False,
-        pad_edge=False,
-        padding=(0, 1),
-    )
-    for header in headers:
-        table.add_column(header)
-    for row in rows:
-        table.add_row(*row)
-    console.print(table)
-
-
-def _pick_choice(answer: str, choices: Sequence[str], *, label: str) -> str:
-    text = str(answer or "").strip().lower()
-    if text.isdigit():
-        index = int(text)
-        if 1 <= index <= len(choices):
-            return choices[index - 1]
-    if text in choices:
-        return text
-    raise ValueError(f"{label} must be 1..{len(choices)} or one of: {', '.join(choices)}")
-
-
 def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple[str, str]:
     current_url = existing.get("DATABASE_URL", "").strip()
+    step(1, "Storage", "Choose where Machina keeps sessions and memory.")
     if selected is None:
-        _step(
-            1,
-            "Database",
-            "Choose where Machina keeps sessions, memory, and context.",
-        )
-        if sys.stdin.isatty():
+        if can_navigate():
             native_ready = shutil.which("pg_isready") is not None
             docker_ready = shutil.which("docker") is not None
-            backend = _select(
-                "Database",
-                [
-                    ("native", "Use PostgreSQL already installed here"),
-                    ("docker", "Machina-managed container (requires Docker)"),
-                    ("existing", "Use DATABASE_URL exactly as supplied"),
-                ],
-                default=0 if native_ready else (1 if docker_ready else 0),
-            )
+            choices = [
+                ("native", "Use local PostgreSQL"),
+                ("docker", "Run PostgreSQL in Docker"),
+                ("existing", "Use a PostgreSQL connection string"),
+                ("auto", "Detect a suitable local database"),
+            ]
+            detected = "native" if native_ready else "docker" if docker_ready else "auto"
+            current = existing.get(DB_BACKEND_ENV) or detected
+            default = next((index for index, (mode, _) in enumerate(choices) if mode == current), 0)
+            backend = select_option("Database", choices, default=default)
         else:
-            _choice_table(
+            choice_table(
                 ["#", "Mode", "What happens", "Best for"],
                 [
                     [
@@ -695,7 +501,7 @@ def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple
             while True:
                 answer = typer.prompt("Database mode", default=default).strip()
                 try:
-                    backend = _pick_choice(answer, DB_BACKENDS, label="database mode")
+                    backend = pick_choice(answer, DB_BACKENDS, label="database mode")
                     break
                 except ValueError as error:
                     console.print(f"[red]{error}[/red]")
@@ -703,15 +509,12 @@ def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple
         backend = normalize_db_backend(selected)
 
     if backend in ("native", "existing"):
-        if backend == "existing" and current_url:
-            output.status_line(
-                "Database", f"existing URL kept ({display_database_url(current_url)})", "success"
-            )
-            return backend, ""
         default_url = current_url or (MANAGED_DATABASE_URL if backend == "native" else "")
         while True:
             answer = typer.prompt(
-                "DATABASE_URL (PostgreSQL connection string)",
+                "PostgreSQL URL (hidden; Enter keeps the current value)"
+                if default_url
+                else "PostgreSQL URL (hidden)",
                 default=default_url,
                 hide_input=True,
                 show_default=False,
@@ -737,54 +540,36 @@ def _ask_database(existing: Mapping[str, str], *, selected: str | None) -> tuple
 def _ask_provider(
     existing: Mapping[str, str], *, provider: str | None, model: str | None
 ) -> tuple[str, str]:
+    step(2, "Model", "Choose a provider and model. Manage them later in /models.")
     names = tuple(provider_names())
     if provider is not None:
         selected = normalize_provider(provider)
     else:
-        _step(
-            2,
-            "Model provider",
-            "Pick where your first model comes from. You can change this later with /models.",
-        )
         current = existing.get("MACHINA_PROVIDER", "").strip()
         try:
             current_provider = normalize_provider(current)
         except ValueError:
             current_provider = "openrouter"
-        if sys.stdin.isatty():
-            options = []
-            for name in names:
-                modes = provider_auth_modes(name)
-                auth = (
-                    " + ".join(
-                        {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
-                        for mode in modes
-                    )
-                    or "no key"
-                )
-                options.append((name, f"{auth} · {default_model_for(name)}"))
-            selected = _select(
+        if can_navigate():
+            options = [
+                (name, f"{default_model_for(name)} · {provider_connection_type(name)}")
+                for name in names
+            ]
+            selected = select_option(
                 "Provider",
                 options,
                 default=names.index(current_provider) if current_provider in names else 0,
             )
         else:
-            rows = []
-            for index, name in enumerate(names, start=1):
-                modes = provider_auth_modes(name)
-                auth = (
-                    " + ".join(
-                        {"api-key": "API key", "subscription": "sign in"}.get(mode, mode)
-                        for mode in modes
-                    )
-                    or "no key"
-                )
-                rows.append([str(index), name, auth, default_model_for(name)])
-            _choice_table(["#", "Provider", "Auth", "Default model"], rows)
+            rows = [
+                [str(index), name, provider_connection_type(name), default_model_for(name)]
+                for index, name in enumerate(names, start=1)
+            ]
+            choice_table(["#", "Provider", "Connection", "Default model"], rows)
             while True:
                 answer = typer.prompt("Provider", default=current_provider).strip()
                 try:
-                    selected = _pick_choice(answer, names, label="provider")
+                    selected = pick_choice(answer, names, label="provider")
                     break
                 except ValueError as error:
                     console.print(f"[red]{error}[/red]")
@@ -849,9 +634,10 @@ def _ask_subscription(provider: str) -> None:
 def _ask_auth(
     provider: str, existing: Mapping[str, str], *, requested: str | None = None
 ) -> tuple[str, str, str]:
+    step(3, "Provider access", f"Set up access to {provider}.")
     modes = provider_auth_modes(provider)
     if not modes:
-        output.muted(f"{provider}: no Machina-managed credential is required.")
+        output.muted(f"{provider} can be used without a Machina-managed credential.")
         return "none", "", ""
 
     if requested is not None:
@@ -859,15 +645,10 @@ def _ask_auth(
     elif len(modes) == 1:
         mode = modes[0]
     else:
-        _step(
-            3,
-            "Authentication",
-            f"How should Machina authenticate to {provider}?",
-        )
         signed_in = subscription_signed_in(provider)
         default = "subscription" if signed_in else "api-key"
-        if sys.stdin.isatty():
-            mode = _select(
+        if can_navigate():
+            mode = select_option(
                 "Authentication",
                 [
                     (
@@ -879,7 +660,7 @@ def _ask_auth(
                 default=0 if default == "api-key" else 1,
             )
         else:
-            _choice_table(
+            choice_table(
                 ["Mode", "What happens"],
                 [
                     [
@@ -913,12 +694,21 @@ def _ask_connectors(
     catalog: Sequence[Mapping[str, Any]],
     existing: Mapping[str, str] | None = None,
 ) -> tuple[ConnectorChoice, ...]:
-    _step(
+    step(
         4,
-        "MCP connectors & integrations",
-        "Optional. Choose the services Machina may connect to; none are launched here.",
+        "Cloud connectors",
+        "Optional. Browse the catalog now or open /mcp later.",
     )
-    _choice_table(
+    if (
+        can_navigate()
+        and select_option(
+            "Connectors",
+            [("Continue", "Keep going with setup"), ("Browse catalog", f"{len(catalog)} services")],
+        )
+        == "Continue"
+    ):
+        return ()
+    choice_table(
         ["#", "Connector", "Needs", "What it gives you"],
         [
             [
@@ -1101,6 +891,7 @@ def collect_wizard_plan(
     if non_interactive:
         return non_interactive_plan(existing, db_backend=db_backend, provider=provider, model=model)
 
+    banner("Setup", "Set up your agent workbench.")
     selected_backend, database_url = _ask_database(existing, selected=db_backend)
     selected_provider, selected_model = _ask_provider(existing, provider=provider, model=model)
     selected_auth, key_env, key = _ask_auth(selected_provider, existing, requested=auth_mode)

@@ -28,7 +28,7 @@ run_animated() (
   spinner_label="$1"
   spinner_tick=0
   shift
-  if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ -n "${CI:-}" ] || [ "${TERM:-dumb}" = "dumb" ]; then
+  if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ -n "${CI:-}" ] || [ "${TERM:-dumb}" = "dumb" ] || [ "${INSTALLER_ANIMATE:-1}" = "0" ]; then
     log "$spinner_label"
     "$@"
     exit $?
@@ -52,14 +52,14 @@ run_animated() (
   trap 'exit 129' HUP
   while kill -0 "$spinner_pid" 2>/dev/null; do
     case $((spinner_tick % 4)) in
-      0) spinner_frame='◜' ;;
-      1) spinner_frame='◝' ;;
-      2) spinner_frame='◞' ;;
-      *) spinner_frame='◟' ;;
+      0) spinner_frame='⣀' ;;
+      1) spinner_frame='⣤' ;;
+      2) spinner_frame='⣶' ;;
+      *) spinner_frame='⣿' ;;
     esac
-    printf '\r\033[2K\033[36m[install]\033[0m %s %s' "$spinner_frame" "$spinner_label"
+    printf '\r\033[2K  \033[38;2;170;178;255m%s\033[0m  %s' "$spinner_frame" "$spinner_label"
     spinner_tick=$((spinner_tick + 1))
-    sleep 0.12
+    sleep 0.2
   done
   if wait "$spinner_pid"; then spinner_status=0; else spinner_status=$?; fi
   spinner_pid=""
@@ -91,48 +91,28 @@ installer_next_steps() {
   esac
 }
 
-# installer_autoconfigure — apply non-interactive setup defaults after the
-# schema is ready. `--skip-init` keeps this idempotent and leaves the real
-# schema health check to `machina init`; `--interop none` leaves harness
-# registration to installer_interop_setup below. Existing .env values are
-# preserved by setup's non-interactive branch (covered by tests).
+# installer_autoconfigure — keep guided prompts on the terminal before
+# provisioning, or apply unattended defaults after the schema is ready.
+# The caller owns schema initialization and harness registration.
 installer_autoconfigure() {
   local output
-  local args=(setup --wizard --skip-init --interop none)
   if [ "${WIZARD_SETUP:-0}" = "1" ]; then
+    local args=(setup --wizard --skip-init --interop none)
     if [ -n "${MACHINA_DB_BACKEND:-}" ]; then
       args+=(--db-backend "$MACHINA_DB_BACKEND")
     fi
     if ( : < /dev/tty ) 2>/dev/null; then
-      if output="$("$MACHINA_BIN" "${args[@]}" < /dev/tty 2>&1)"; then
-        return 0
-      fi
-    elif output="$("$MACHINA_BIN" "${args[@]}" 2>&1)"; then
-      return 0
+      MACHINA_SETUP_CONTINUES=1 "$MACHINA_BIN" "${args[@]}" < /dev/tty > /dev/tty 2>&1
+    else
+      MACHINA_SETUP_CONTINUES=1 "$MACHINA_BIN" "${args[@]}"
     fi
-  else
-    args=(setup --non-interactive --skip-init --interop none)
-    if output="$("$MACHINA_BIN" "${args[@]}" 2>&1)"; then
-      return 0
-    fi
+    return $?
+  fi
+  if output="$("$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
+    return 0
   fi
   printf '%s\n' "$output" >&2
   return 1
-}
-
-# installer_choose_db — one terminal question for database ownership.
-# Prints auto|docker|native|existing; defaults to auto on EOF/no terminal.
-installer_choose_db() {
-  [ -r /dev/tty ] || { printf 'auto\n'; return 0; }
-  printf '\nDatabase: [1] Auto (Docker first)  [2] Docker  [3] Native PostgreSQL  [4] Existing DATABASE_URL\nChoice [1]: ' > /dev/tty
-  local answer=""
-  IFS= read -r answer < /dev/tty || answer=""
-  case "${answer:-1}" in
-    2|docker|Docker) printf 'docker\n' ;;
-    3|native|Native) printf 'native\n' ;;
-    4|existing|Existing) printf 'existing\n' ;;
-    *) printf 'auto\n' ;;
-  esac
 }
 
 # installer_should_launch <assume_yes> <skip_init> <stdin_tty> <stdout_tty> <dev_tty>
