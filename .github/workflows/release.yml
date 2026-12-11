@@ -101,11 +101,8 @@ jobs:
 
       - name: Build the npm launcher and setup source
         run: python tools/build_distributions.py --output dist
+
       - name: Publish the npm launcher
-        if: env.NPM_TOKEN != ''
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish distribution/npm --access public --provenance
 
       - name: Install cosign

@@ -20,7 +20,16 @@ def test_nightly_workflow_tracks_green_main_and_uses_the_nightly_tag() -> None:
     assert "python tools/build_nightly.py --output dist" in workflow
     assert "machina-setup-source-nightly-*.tar.gz" in workflow
     assert "--tag nightly" in workflow
-    assert "NPM_TOKEN" in workflow
+    assert "id-token: write" in workflow
+    assert "NPM_TOKEN" not in workflow
+
+
+def test_release_publishing_uses_trusted_publishing() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    assert "id-token: write" in workflow
+    assert "NPM_TOKEN" not in workflow
+    assert "npm publish distribution/npm --access public --provenance" in workflow
 
 
 def test_nightly_launcher_pins_an_immutable_source_archive(tmp_path: Path) -> None:

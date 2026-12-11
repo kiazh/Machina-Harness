@@ -4,8 +4,8 @@ name: Nightly
 # GitHub release; this job publishes a separate `nightly` dist-tag after every
 # green CI run on main and updates the rolling `nightly` release it points at.
 #
-# Requires an NPM_TOKEN repository secret with publish rights. Without it the
-# workflow builds and updates the GitHub nightly assets, then skips npm.
+# npm authenticates through OIDC trusted publishing (workflow: nightly.yml);
+# no stored npm token is required.
 
 on:
   workflow_run:
@@ -72,19 +72,11 @@ jobs:
           gh release upload nightly dist/machina-setup-source-nightly-*.tar.gz --clobber
 
       - name: Publish the npm nightly dist-tag
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${NPM_TOKEN:-}" ]; then
-            echo "NPM_TOKEN is not configured; skipped npm nightly publish."
-            exit 0
-          fi
           version="$(python -c 'import json; print(json.load(open("dist/nightly.json"))["nightly_version"])')"
           if npm view "machina-harness@${version}" version >/dev/null 2>&1; then
             echo "machina-harness@${version} is already published."
             exit 0
           fi
-          npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
           npm publish dist/machina-harness-*.tgz --tag nightly --access public --provenance
