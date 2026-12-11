@@ -1215,6 +1215,37 @@ async def _drop_database(maintenance_dsn: str, dbname: str) -> None:
         await conn.close()
 
 
+def _is_windows_admin() -> bool:
+    """Return whether this process is elevated on Windows."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        # Unknown elevation state must fail closed: refuse the destructive
+        # uninstall rather than risk a half-removed install.
+        return False
+
+
+def _windows_uninstall_block_reason(
+    *, platform_name: str | None = None, admin: bool | None = None
+) -> str | None:
+    """Return a refusal message when a Windows uninstall is not elevated."""
+    name = os.name if platform_name is None else platform_name
+    if name != "nt":
+        return None
+    elevated = _is_windows_admin() if admin is None else admin
+    if elevated:
+        return None
+    return (
+        "Uninstall on Windows requires an Administrator terminal. Nothing was "
+        "removed. Open PowerShell or Windows Terminal as Administrator, then run "
+        "`machina uninstall` again."
+    )
+
+
 def _remove_windows_user_path_entries(remove: list[str]) -> tuple[bool, str]:
     """Drop entries from the HKCU ``Path`` value. Returns (changed, detail)."""
     if os.name != "nt":
@@ -1268,6 +1299,11 @@ def uninstall():
         spotlight_status,
         step,
     )
+
+    blocked = _windows_uninstall_block_reason()
+    if blocked is not None:
+        output.error(blocked)
+        raise typer.Exit(1)
 
     interactive = sys.stdin.isatty()
     if interactive:
