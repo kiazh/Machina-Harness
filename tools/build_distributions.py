@@ -50,6 +50,8 @@ SKIP_PARTS = frozenset(
     }
 )
 SKIP_SUFFIXES = (".pyc", ".pyo")
+# Maintainer-only tooling must not ride along in installed source copies.
+EXCLUDE_TREES = frozenset({"tools/harness_optimize"})
 _FIXED_MTIME = 1_704_067_200  # 2024-01-01T00:00:00Z
 
 
@@ -98,6 +100,9 @@ def _add_tree(
         )
         current_path = Path(current)
         relative = current_path.relative_to(root)
+        if relative.as_posix() in EXCLUDE_TREES:
+            dirs[:] = []
+            continue
         included = []
         for name in sorted(files):
             if name in SKIP_PARTS or name.endswith(SKIP_SUFFIXES):

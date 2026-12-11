@@ -4,7 +4,7 @@ Minor release for the closed-loop harness optimizer.
 
 ## Evolve the harness, not the model
 
-`machina optimization harness` now runs a complete propose → trial → promote
+`python -m tools.harness_optimize` now runs a complete propose → trial → promote
 loop against a frozen task suite while the model stays fixed.
 
 - **Bounded variants.** A candidate changes exactly one mechanism:
@@ -28,11 +28,13 @@ loop against a frozen task suite while the model stays fixed.
 - **Artifacts.** `state.json`, `variants/`, `proposals/`, `trials.jsonl`,
   `test_report.json`, and `report.md` are written under the output directory.
   Runs resume from the stored frontier.
-- **Apply.** `machina optimization harness apply --export` prints the champion
+- **Apply.** `python -m tools.harness_optimize apply --export` prints the champion
   as `MACHINA_HARNESS_VARIANT`; invalid or absent variants leave the harness
   unchanged.
 
-See `docs/HARNESS_OPTIMIZATION.md`.
+The optimizer is repo-only maintainer tooling: the wheel and the npm/setup
+source archive ship only the tiny variant reader (`machina/core/harness_variant.py`),
+not the search loop. See `docs/HARNESS_OPTIMIZATION.md`.
 
 ## Harness discipline
 

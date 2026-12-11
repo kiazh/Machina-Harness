@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from machina.core.harness_search import (
+from tools.harness_optimize.search import (
     DEFAULT_PROPOSER_MODEL,
     Candidate,
     PromotionConfig,

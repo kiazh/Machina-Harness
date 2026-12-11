@@ -86,6 +86,8 @@ exclude = [
     # Machine-local runtime state (gitignored). Never ship it in any artifact.
     "skills/telemetry.json",
     "skills/telemetry.json.lock",
+    # Repo-only maintainer tooling; the product ships the variant reader only.
+    "tools/harness_optimize/**",
 ]
 
 # AH-030: ship built-in skills inside the wheel so non-editable installs

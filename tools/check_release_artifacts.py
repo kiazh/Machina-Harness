@@ -48,6 +48,7 @@ def check_source(archive_path: Path) -> None:
             "docs/archive/",
             "tests/",
             ".agents/",
+            "tools/harness_optimize/",
         )
         shipped = sorted(name for name in names if name.startswith(forbidden_prefixes))
         if shipped:

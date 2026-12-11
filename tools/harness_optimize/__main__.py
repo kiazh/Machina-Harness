@@ -1,6 +1,6 @@
 """CLI for the closed-loop harness optimizer.
 
-``machina optimization harness`` keeps the model fixed and evolves one bounded
+``python -m tools.harness_optimize`` keeps the model fixed and evolves one bounded
 harness mechanism at a time against a frozen task suite. The runner and
 proposer are injectable; the default proposer is Ember 1.1 max through the
 OpenCode CLI, and ``--proposer grid`` explores without any model call.
@@ -17,7 +17,7 @@ import typer
 from rich.table import Table
 
 from machina.cli.output import console
-from machina.core.harness_loop import (
+from tools.harness_optimize.loop import (
     DEFAULT_PROPOSER_COMMAND,
     CommandProposer,
     CommandRunner,
@@ -30,7 +30,7 @@ from machina.core.harness_loop import (
     load_suite,
     save_suite,
 )
-from machina.core.harness_search import DEFAULT_PROPOSER_MODEL, PromotionConfig
+from tools.harness_optimize.search import DEFAULT_PROPOSER_MODEL, PromotionConfig
 
 app = typer.Typer(help="Evolve the harness against a frozen task suite.")
 
@@ -123,7 +123,7 @@ def init(
         frozen = HarnessSuite.from_dict(_TEMPLATE)
     save_suite(frozen, target)
     console.print(f"Wrote [bold]{target}[/bold]")
-    console.print(f"Next: [bold]machina optimization harness run --out {out}[/bold]")
+    console.print(f"Next: [bold]python -m tools.harness_optimize run --out {out}[/bold]")
 
 
 @app.command("run")
@@ -159,7 +159,7 @@ def run(
     suite_path = suite or (out / "suite.json")
     if not suite_path.is_file():
         console.print(
-            f"[red]No suite at {suite_path}. Run `machina optimization harness init` first.[/red]"
+            f"[red]No suite at {suite_path}. Run `python -m tools.harness_optimize init` first.[/red]"
         )
         raise typer.Exit(1)
     if fresh:
@@ -328,3 +328,7 @@ def _print_summary(summary: dict[str, Any]) -> None:
             f"{json.dumps(item.get('value'))} → {item.get('decision')} "
             f"({item.get('reason')})"
         )
+
+
+if __name__ == "__main__":
+    app()

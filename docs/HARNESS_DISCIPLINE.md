@@ -58,7 +58,7 @@ then emits at most one bounded nudge listing unmet deliverables. It never
 stops the turn, blocks a tool, or fires when nothing was extracted. The
 summary view exposes per-deliverable status for observability.
 
-## 2. Harness-search promotion (`machina/core/harness_search.py`)
+## 2. Harness-search promotion (`tools/harness_optimize/search.py`)
 
 Bookkeeping for evolving harness candidates without training the model.
 Candidates are *proposed* (in a live loop, by a proposer model); here we

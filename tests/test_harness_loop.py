@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from machina.core.harness_loop import (
+from machina.core.harness_variant import HarnessVariant, baseline_variant
+from tools.harness_optimize.loop import (
     CommandProposer,
     CommandRunner,
     GridProposer,
@@ -24,8 +25,7 @@ from machina.core.harness_loop import (
     load_suite,
     save_suite,
 )
-from machina.core.harness_search import PromotionConfig
-from machina.core.harness_variant import HarnessVariant, baseline_variant
+from tools.harness_optimize.search import PromotionConfig
 
 
 def _suite(*, test_task: bool = True) -> HarnessSuite:

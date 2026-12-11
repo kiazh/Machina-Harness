@@ -1,7 +1,7 @@
 # Harness optimization: evolve the harness, not the model
 
-`machina.core.harness_loop` is the closed loop behind
-[`harness_search`](../machina/core/harness_search.py): a fixed model, a frozen
+`tools/harness_optimize/loop.py` is the closed loop behind
+[`search`](../tools/harness_optimize/search.py): a fixed model, a frozen
 task suite, one bounded mechanism change per candidate, deterministic trials,
 and promotion only when the pooled score clears a noise-aware margin.
 
@@ -80,7 +80,7 @@ arguments still win over a variant.
 For a live session, apply the champion with:
 
 ```bash
-machina optimization harness apply --out .machina/harness --export
+python -m tools.harness_optimize apply --out .machina/harness --export
 # export MACHINA_HARNESS_VARIANT='{"mechanisms":{...},"variant_id":"v-..."}'
 ```
 
@@ -159,11 +159,11 @@ catalog. It never sees held-out prompts, task ids, or results.
 ## CLI
 
 ```bash
-machina optimization harness init --suite suite.json --out .machina/harness
-machina optimization harness run --out .machina/harness \
+python -m tools.harness_optimize init --suite suite.json --out .machina/harness
+python -m tools.harness_optimize run --out .machina/harness \
   --proposer command --candidates 6 --trials 3
-machina optimization harness status --out .machina/harness
-machina optimization harness apply --out .machina/harness --export
+python -m tools.harness_optimize status --out .machina/harness
+python -m tools.harness_optimize apply --out .machina/harness --export
 ```
 
 Artifacts under the output directory:

@@ -1,7 +1,7 @@
 """Bounded runtime knobs for harness-evolution experiments.
 
 A *variant* is a small, validated set of mechanism overrides for the task-run
-harness. Variants are what the optimizer in :mod:`machina.core.harness_loop`
+harness. Variants are what the optimizer in :mod:`tools.harness_optimize.loop`
 promotes or rejects: the model stays fixed while one deterministic mechanism
 changes at a time.
 

@@ -3,7 +3,7 @@
 This is the executable half of the "don't train the model, evolve the harness"
 idea. A model stays fixed; a proposer suggests exactly one bounded mechanism
 change; a runner executes a frozen task suite with that variant; and
-:mod:`machina.core.harness_search` decides promotion from the raw trial
+:mod:`tools.harness_optimize.search` decides promotion from the raw trial
 metrics. Test-split tasks are evaluated only after the search and never enter
 the proposer's observation.
 
@@ -32,15 +32,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from machina.bench.ledger import canonical_hash
-from machina.core.harness_search import (
-    DEFAULT_PROMOTION_CONFIG,
-    DEFAULT_PROPOSER_MODEL,
-    Candidate,
-    PromotionConfig,
-    PromotionLedger,
-    TrialMetrics,
-    aggregate,
-)
 from machina.core.harness_variant import (
     BASELINE_ID,
     MECHANISMS,
@@ -48,6 +39,15 @@ from machina.core.harness_variant import (
     baseline_variant,
     mechanism_catalog,
     validate_mechanism,
+)
+from tools.harness_optimize.search import (
+    DEFAULT_PROMOTION_CONFIG,
+    DEFAULT_PROPOSER_MODEL,
+    Candidate,
+    PromotionConfig,
+    PromotionLedger,
+    TrialMetrics,
+    aggregate,
 )
 
 STATE_VERSION = 1
