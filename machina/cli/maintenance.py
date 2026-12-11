@@ -1143,7 +1143,7 @@ def _remove_docker_container(name: str = "machina-db") -> tuple[bool, str]:
             return False, f"docker {' '.join(action[1:])} failed ({e})"
         if out.returncode != 0 and "No such container" not in (out.stderr or ""):
             return False, f"docker {' '.join(action[1:])} failed: {(out.stderr or '').strip()}"
-    return True, f"container {name} stopped and removed"
+    return True, f"container {name} stopped and removed; its data is gone"
 
 
 def _brew_postgres_present() -> bool:
