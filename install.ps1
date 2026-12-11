@@ -544,6 +544,11 @@ function Install-ProjectDependencies($VenvPython, $PythonPackage) {
     # Match the shell installer: install the release-tested resolution from
     # uv.lock (with hashes), then add the editable project without letting pip
     # re-resolve the locked dependencies.
+    # uv and pip write progress/warnings to stderr. Under the installer's
+    # global ErrorActionPreference=Stop, Windows PowerShell turns that into a
+    # NativeCommandError before the exit code can be checked. Scope Continue
+    # here and verify every exit code explicitly.
+    $ErrorActionPreference = "Continue"
     $requirements = Join-Path $env:TEMP ("machina-requirements-" + [guid]::NewGuid().ToString("N") + ".txt")
     $uvCommand = @()
     $uv = Get-Command uv -ErrorAction SilentlyContinue
@@ -560,7 +565,7 @@ function Install-ProjectDependencies($VenvPython, $PythonPackage) {
         $head = $uvCommand[0]
         $tail = @()
         if ($uvCommand.Count -gt 1) { $tail = $uvCommand[1..($uvCommand.Count - 1)] }
-        & $head @tail @uvArgs 2>$null | Out-Null
+        & $head @tail @uvArgs 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Remove-Item $requirements -Force -ErrorAction SilentlyContinue
             throw "uv.lock is stale or could not be exported; run 'uv lock' in $AppDir before installing."
