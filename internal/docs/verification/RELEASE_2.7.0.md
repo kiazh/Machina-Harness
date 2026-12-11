@@ -64,6 +64,10 @@ not the search loop. See `docs/HARNESS_OPTIMIZATION.md`.
   through the OpenCode JSONL transport.
 - End-to-end CLI smoke with a fixture runner promoted a candidate and produced
   the full artifact set; the grid proposer and resume path were exercised.
+- End-to-end Machina promotion with a fixed loopback mock model: with the
+  deliverable gate disabled the harness failed all 9 dev task trials; the grid
+  candidate enabling the gate passed all 9 and was promoted with the token-cost
+  penalty applied.
 - Ruff check and format clean.
 
 ## Install

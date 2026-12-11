@@ -552,6 +552,17 @@ async def finish_answer(
     )
     content = await _recover_tool_syntax_final(agent, state, content, user_message, audit=audit)
     if not response.tool_calls:
+        deliverable_nudge = state.task_run.final_deliverable_check()
+        if deliverable_nudge is not None:
+            await agent._append_task_run_nudge(
+                session_id=state.session_id,
+                text=deliverable_nudge,
+                messages=state.messages,
+                pending_chunks=state.pending_chunks,
+            )
+            state.advance_iteration()
+            result.replanned = True
+            return
         if repair_guard is not None and await repair_guard(
             session_id=state.session_id,
             user_message=user_message,

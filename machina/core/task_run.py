@@ -977,6 +977,26 @@ class TaskRunPolicy:
         """
         return None
 
+    def final_deliverable_check(self) -> str | None:
+        """Catch a wrong/empty deliverable when the model tries to finish.
+
+        The post-write nudge in :meth:`take_nudge` only fires after another
+        turn. The common failure is writing to the wrong place and immediately
+        answering, so the final-answer path gets the same bounded check. It
+        requires an observed write: a read-only prompt that merely mentions an
+        existing filename must not invent a deliverable.
+        """
+        if self._deliverable_nudged or not self.deliverables.active:
+            return None
+        if not self.deliverables.attempted:
+            return None
+        self.deliverables.recover_all()
+        text = self.deliverables.nudge_text()
+        if not text:
+            return None
+        self._deliverable_nudged = True
+        return text
+
     def take_nudge(self) -> str | None:
         """Return one bounded process nudge, if a loop is becoming wasteful."""
         from machina.core.rsi_context import rsi_choice

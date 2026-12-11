@@ -176,6 +176,41 @@ def test_policy_deliverable_nudge_fires_once_after_wrong_write(tmp_path: Path) -
         assert again is None or "output/report.md" not in again
 
 
+def test_final_answer_check_catches_wrong_write_then_stop(tmp_path: Path) -> None:
+    policy = TaskRunPolicy(
+        "Fix the failing test and save the report to output/report.md",
+        workspace_root=tmp_path,
+    )
+    wrong = tmp_path / "elsewhere" / "report.md"
+    wrong.parent.mkdir(parents=True)
+    wrong.write_text("body", encoding="utf-8")
+    policy.observe([_write_entry("elsewhere/report.md", "body")])
+
+    nudge = policy.final_deliverable_check()
+    assert nudge is not None and "output/report.md" in nudge
+    # Bounded: only once, even if the model answers again.
+    assert policy.final_deliverable_check() is None
+
+
+def test_final_answer_check_ignores_read_only_filename_mentions(tmp_path: Path) -> None:
+    policy = TaskRunPolicy("Review `notes.md` for typos.", workspace_root=tmp_path)
+    assert policy.deliverables.active is True
+    policy.observe([{"tool": "read_file", "args": {"path": "notes.md"}}])
+    assert policy.final_deliverable_check() is None
+
+
+def test_final_answer_check_passes_satisfied_deliverable(tmp_path: Path) -> None:
+    policy = TaskRunPolicy(
+        "Save the report to output/report.md",
+        workspace_root=tmp_path,
+    )
+    target = tmp_path / "output" / "report.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("done", encoding="utf-8")
+    policy.observe([_write_entry("output/report.md", "done")])
+    assert policy.final_deliverable_check() is None
+
+
 def test_policy_chat_and_vague_turns_are_inert(tmp_path: Path) -> None:
     chat = TaskRunPolicy("Explain how the repository is organized.", workspace_root=tmp_path)
     assert not chat.deliverables.active

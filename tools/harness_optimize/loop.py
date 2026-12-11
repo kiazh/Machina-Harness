@@ -483,7 +483,7 @@ class GridProposer:
         values: dict[str, list[Any]] = {}
         for name, spec in MECHANISMS.items():
             if spec.kind == "bool":
-                values[name] = [not bool(spec.default)]
+                values[name] = [True, False]
                 continue
             low = spec.minimum if spec.minimum is not None else int(spec.default)
             high = spec.maximum if spec.maximum is not None else int(spec.default)
@@ -672,6 +672,7 @@ class HarnessOptimizer:
         runner: TrialRunner | None = None,
         config: OptimizationConfig | None = None,
         suite_path: str | Path | None = None,
+        baseline: HarnessVariant | None = None,
         log: Any = None,
     ) -> None:
         self.suite = suite
@@ -681,6 +682,7 @@ class HarnessOptimizer:
         self.proposer = proposer
         self.runner = runner or CommandRunner(suite.runner, model=suite.model)
         self.config = config or OptimizationConfig()
+        self.baseline = baseline or baseline_variant()
         self.log = log or (lambda _message: None)
         self.ledger = PromotionLedger(config=self.config.promotion)
         self.variants: dict[str, HarnessVariant] = {}
@@ -1023,7 +1025,7 @@ class HarnessOptimizer:
     def _seed_baseline(self) -> None:
         if BASELINE_ID in self.candidates:
             return
-        variant = baseline_variant()
+        variant = self.baseline
         self.log(
             f"baseline: running {self.config.trials} trials on {len(self.suite.dev_tasks)} dev tasks"
         )

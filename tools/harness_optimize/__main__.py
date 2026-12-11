@@ -17,6 +17,7 @@ import typer
 from rich.table import Table
 
 from machina.cli.output import console
+from machina.core.harness_variant import BASELINE_ID, HarnessVariant
 from tools.harness_optimize.loop import (
     DEFAULT_PROPOSER_COMMAND,
     CommandProposer,
@@ -75,6 +76,7 @@ def _load_optimizer(
     *,
     proposer: Any = None,
     config: OptimizationConfig | None = None,
+    baseline: HarnessVariant | None = None,
 ) -> HarnessOptimizer:
     suite = load_suite(suite_path)
     return HarnessOptimizer(
@@ -84,6 +86,23 @@ def _load_optimizer(
         runner=CommandRunner(suite.runner, model=suite.model),
         config=config,
         suite_path=suite_path,
+        baseline=baseline,
+    )
+
+
+def _baseline(path: Path | None) -> HarnessVariant | None:
+    if path is None:
+        return None
+    try:
+        payload = json.loads(path.expanduser().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise typer.BadParameter(f"cannot read --baseline: {error}") from None
+    if not isinstance(payload, dict):
+        raise typer.BadParameter("--baseline must contain a JSON object")
+    return HarnessVariant(
+        BASELINE_ID,
+        None,
+        dict(payload.get("mechanisms") or {}),
     )
 
 
@@ -149,6 +168,10 @@ def run(
     keep_workspaces: bool = typer.Option(
         False, "--keep-workspaces", help="Keep per-trial workspaces for inspection."
     ),
+    max_rejections: int = typer.Option(3, "--max-consecutive-rejections", min=1, max=100),
+    baseline: Path | None = typer.Option(
+        None, "--baseline", help="Start from this variant JSON instead of the defaults."
+    ),
     min_delta: float = typer.Option(0.02, "--min-delta", min=0.0, max=1.0),
     all_pass_bonus: float = typer.Option(0.05, "--all-pass-bonus", min=0.0, max=1.0),
     token_cost_per_1k: float = typer.Option(0.002, "--token-cost-per-1k", min=0.0),
@@ -167,6 +190,7 @@ def run(
     config = OptimizationConfig(
         trials=trials,
         max_candidates=candidates,
+        max_consecutive_rejections=max_rejections,
         keep_workspaces=keep_workspaces,
         promotion=PromotionConfig(
             min_delta=min_delta,
@@ -180,6 +204,7 @@ def run(
             out,
             proposer=_proposer(proposer, proposer_command, proposer_model),
             config=config,
+            baseline=_baseline(baseline),
         )
         summary = optimizer.run()
         if summary.get("error"):

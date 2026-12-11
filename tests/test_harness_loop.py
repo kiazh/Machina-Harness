@@ -60,7 +60,15 @@ class ScriptedProposer:
         return self.proposals.pop(0) if self.proposals else None
 
 
-def _optimizer(tmp_path: Path, proposer, runner, *, candidates: int = 1, test: bool = True):
+def _optimizer(
+    tmp_path: Path,
+    proposer,
+    runner,
+    *,
+    candidates: int = 1,
+    test: bool = True,
+    baseline: HarnessVariant | None = None,
+):
     config = OptimizationConfig(
         trials=3,
         max_candidates=candidates,
@@ -75,6 +83,7 @@ def _optimizer(tmp_path: Path, proposer, runner, *, candidates: int = 1, test: b
         runner=runner,
         config=config,
         suite_path=tmp_path / "suite.json",
+        baseline=baseline,
     )
 
 
@@ -146,6 +155,22 @@ def test_loop_promotes_improving_candidate_and_evaluates_held_out(tmp_path: Path
     assert (tmp_path / "out" / "report.md").is_file()
     assert (tmp_path / "out" / "trials.jsonl").is_file()
     assert (tmp_path / "out" / "variants" / "baseline.json").is_file()
+
+
+def test_loop_can_start_from_a_non_default_baseline(tmp_path: Path) -> None:
+    class GateRunner:
+        def run(self, task, variant, trial, workspace):
+            if variant.value("deliverable_gate"):
+                return TrialResult(1.0, True)
+            return TrialResult(0.0, False)
+
+    baseline = HarnessVariant("baseline", mechanisms={"deliverable_gate": False})
+    proposer = ScriptedProposer([MechanismProposal("deliverable_gate", True)])
+    optimizer = _optimizer(tmp_path, proposer, GateRunner(), baseline=baseline)
+    summary = optimizer.run()
+    assert summary["champion_id"] != "baseline"
+    assert summary["candidates"][0]["decision"] == "promoted"
+    assert summary["candidates"][0]["mechanism"] == "deliverable_gate"
 
 
 def test_loop_rejects_candidate_below_min_delta(tmp_path: Path) -> None:

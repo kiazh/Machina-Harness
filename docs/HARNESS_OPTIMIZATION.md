@@ -163,6 +163,14 @@ python -m tools.harness_optimize init --suite suite.json --out .machina/harness
 python -m tools.harness_optimize run --out .machina/harness \
   --proposer command --candidates 6 --trials 3
 python -m tools.harness_optimize status --out .machina/harness
+```
+
+`--baseline variant.json` starts the search from a known-bad harness (for
+example, one with the deliverable gate disabled). `--max-consecutive-rejections`
+controls the stop rule. Without `--baseline`, the baseline is the default
+harness.
+
+```bash
 python -m tools.harness_optimize apply --out .machina/harness --export
 ```
 
