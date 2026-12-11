@@ -166,3 +166,42 @@ def test_refresh_uses_client_secret_post(monkeypatch) -> None:
     assert token.access_token == "access-token"
     assert transport.auth is None
     assert transport.data["client_secret"] == "client-secret"
+
+
+def test_revoke_uses_client_id_with_client_secret_post(monkeypatch) -> None:
+    """Regression: revocation must carry client_id in the form body.
+
+    RFC 6749 §2.3.1 client_secret_post authenticates with body parameters;
+    a revocation carrying only ``client_secret`` (no client_id) cannot be
+    attributed to a client and providers reject it (RFC 7009 §2.1).
+    """
+    network, transport = _client("client_secret_post")
+    monkeypatch.setattr(
+        "machina.security.secrets.get_secret",
+        lambda _name: "client-secret",
+    )
+    record = SimpleNamespace(
+        refresh_token="refresh-token",
+        access_token="access-token",
+        client_id="client-id",
+        client_secret_ref="MCP_OAUTH_CLIENT_SECRET",
+        resource="https://mcp.example.com/mcp",
+        token_endpoint="https://issuer.example/token",
+        revocation_endpoint="https://issuer.example/revoke",
+        token_endpoint_auth_method="client_secret_post",
+        approved_scopes=("read",),
+        granted_scopes=("read",),
+    )
+
+    # The fake transport answers JSON; revocation posts expect no JSON body,
+    # so answer with the transport's shape and assert on the request data.
+    async def run():
+        return await network.revoke_token(record, deadline=asyncio.get_running_loop().time() + 5)
+
+    result = asyncio.run(run())
+
+    assert result == "succeeded"
+    assert transport.data["client_id"] == "client-id"
+    assert transport.data["client_secret"] == "client-secret"
+    assert transport.data["token"] == "refresh-token"
+    assert "Authorization" not in transport.headers

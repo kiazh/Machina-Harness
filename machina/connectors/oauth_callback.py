@@ -244,6 +244,7 @@ class LoopbackOAuthCallback:
                 await writer.drain()
                 writer.close()
                 return
+            response_body = _SUCCESS_HTML
             async with self._lock:
                 if self._consumed:
                     writer.write(_response(_ERROR_HTML))
@@ -253,6 +254,10 @@ class LoopbackOAuthCallback:
                 self._consumed = True
                 assert self._result is not None
                 if error:
+                    # A provider denial is not a successful authorization:
+                    # show the error page (the operation still terminates
+                    # as cancelled via the result below).
+                    response_body = _ERROR_HTML
                     if not self._result.done():
                         self._result.set_result(
                             OAuthCallbackResult(ok=False, error=error, reason="oauth_cancelled")
@@ -270,7 +275,7 @@ class LoopbackOAuthCallback:
                     writer.close()
                     self._consumed = False
                     return
-            writer.write(_response(_SUCCESS_HTML))
+            writer.write(_response(response_body))
             await writer.drain()
             writer.close()
         finally:
