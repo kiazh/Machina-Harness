@@ -7,6 +7,7 @@ import asyncio
 import typer
 from rich.table import Table
 
+from machina.cli.harness_opt import app as harness_opt_app
 from machina.cli.output import console
 from machina.core.config import config
 from machina.core.optimization.capabilities import resolve_capabilities
@@ -16,7 +17,8 @@ from machina.core.optimization.warmers.prefix import plan_prefix_warm
 from machina.core.optimization.warmers.reuse import estimate_expected_turns
 from machina.db.connection import db
 
-app = typer.Typer(help="Inspect gated optimization/caching configuration.")
+app = typer.Typer(help="Inspect optimization configuration and evolve the harness.")
+app.add_typer(harness_opt_app, name="harness")
 
 
 def _print_summary() -> None:

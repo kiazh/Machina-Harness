@@ -14,6 +14,9 @@ mechanisms below are the parts of that idea that can be made *deterministic*
 and therefore testable without RFC-style ambiguity: exact rules, exact
 thresholds, exact file states.
 
+The executable loop that proposes, trials, and promotes those mechanisms is
+documented in [`HARNESS_OPTIMIZATION.md`](HARNESS_OPTIMIZATION.md).
+
 ## 1. Deliverable discipline (`machina/core/deliverables.py`)
 
 A bounded contract for prompts that name an exact output file.

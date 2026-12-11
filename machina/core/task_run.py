@@ -29,6 +29,7 @@ from typing import Any
 
 from machina.core.delegation_gate import assignment_text
 from machina.core.deliverables import DeliverableTracker, extract_deliverables
+from machina.core.harness_variant import active_variant
 from machina.core.repair_gate import has_verification_evidence, is_repair_task
 from machina.core.token_budget import bounded_env_int
 
@@ -420,6 +421,13 @@ def lean_tools_enabled() -> bool:
     return str(raw).strip().lower() not in {"0", "false", "no", "off"}
 
 
+def _variant_pick(values: dict[str, Any], name: str, current: Any, default: Any) -> Any:
+    """Use the active variant unless the caller passed an explicit override."""
+    if values and current == default:
+        return values[name]
+    return current
+
+
 def _command(entry: dict[str, Any]) -> str:
     args = entry.get("args")
     if not isinstance(args, dict):
@@ -581,23 +589,36 @@ class TaskRunPolicy:
         workspace_root: Path | None = None,
     ) -> None:
         intent = assignment_text(user_message)
+        # A harness variant is an optimizer-supplied set of bounded overrides.
+        # Explicit constructor arguments win; otherwise the variant replaces
+        # the process defaults for this turn only.
+        variant = active_variant()
+        variant_values = variant.resolved() if variant is not None else {}
         self.active = is_repair_task(intent)
         # Explicitly named deliverables only; vague prompts extract nothing
         # and the tracker stays inert on ordinary chat/research turns.
         self.deliverables = DeliverableTracker(
-            extract_deliverables(intent),
+            extract_deliverables(intent) if variant_values.get("deliverable_gate", True) else (),
             workspace_root=workspace_root or Path.cwd(),
         )
         self._deliverable_nudged = False
-        self.lean_tools = lean_tools_enabled()
+        self.lean_tools = (
+            bool(variant_values["lean_tools"]) if variant_values else lean_tools_enabled()
+        )
         self._prompt = intent.casefold()
         self.repo_wide_exploration = _wants_repo_wide_exploration(intent)
-        self.max_turns = configured_max_turns() if max_turns is None else max(0, max_turns)
-        self.max_tool_calls = (
-            configured_max_tool_calls() if max_tool_calls is None else max(0, max_tool_calls)
-        )
+        if max_turns is None:
+            self.max_turns = variant_values.get("max_turns", configured_max_turns())
+        else:
+            self.max_turns = max(0, max_turns)
+        if max_tool_calls is None:
+            self.max_tool_calls = variant_values.get("max_tool_calls", configured_max_tool_calls())
+        else:
+            self.max_tool_calls = max(0, max_tool_calls)
         # Soft reflection checkpoint (default 60): nudge once, never stop.
-        self.checkpoint_turns = configured_checkpoint_turns()
+        self.checkpoint_turns = variant_values.get(
+            "checkpoint_turns", configured_checkpoint_turns()
+        )
         self.deadline_epoch = (
             configured_deadline_epoch() if deadline_epoch is None else deadline_epoch
         )
@@ -612,10 +633,51 @@ class TaskRunPolicy:
             self.max_exploration_calls = max(
                 self.max_exploration_calls, DEFAULT_REPO_WIDE_EXPLORATION_CALLS
             )
-        self.edit_nudge_turns = max(1, edit_nudge_turns)
-        self.force_edit_turns = max(0, force_edit_turns)
-        self.wrap_up_turns = max(1, wrap_up_turns)
-        self.wrap_up_tool_calls = max(1, wrap_up_tool_calls)
+        self.max_churn_writes = max(
+            1,
+            _variant_pick(
+                variant_values,
+                "max_churn_writes",
+                max_churn_writes,
+                DEFAULT_MAX_CHURN_WRITES,
+            ),
+        )
+        self.edit_nudge_turns = max(
+            1,
+            _variant_pick(
+                variant_values,
+                "edit_nudge_turns",
+                edit_nudge_turns,
+                DEFAULT_EDIT_NUDGE_TURNS,
+            ),
+        )
+        self.force_edit_turns = max(
+            0,
+            _variant_pick(
+                variant_values,
+                "force_edit_turns",
+                force_edit_turns,
+                DEFAULT_FORCE_EDIT_TURNS,
+            ),
+        )
+        self.wrap_up_turns = max(
+            1,
+            _variant_pick(
+                variant_values,
+                "wrap_up_turns",
+                wrap_up_turns,
+                DEFAULT_WRAP_UP_TURNS,
+            ),
+        )
+        self.wrap_up_tool_calls = max(
+            1,
+            _variant_pick(
+                variant_values,
+                "wrap_up_tool_calls",
+                wrap_up_tool_calls,
+                DEFAULT_WRAP_UP_TOOL_CALLS,
+            ),
+        )
         self.turns = 0
         self.tool_calls = 0
         self.edited = False
@@ -656,7 +718,6 @@ class TaskRunPolicy:
         # edits may all differ (varied patches) yet none converge. Tracked per
         # path and reset whenever a new verification passes.
         self.churn = False
-        self.max_churn_writes = max(1, max_churn_writes)
         self._write_counts: dict[str, int] = {}
         self._churn_nudged = False
         self._repeated_failure_nudged = False
