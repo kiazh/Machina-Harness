@@ -173,7 +173,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "plugins": ("plugin_list", "plugin_call"),
     "workspace": ("code_intelligence",),
-    "interaction": ("ask_user", "tool_load"),
+    "interaction": ("ask_user", "tool_load", "tool_search", "tool_invoke"),
 }
 
 VOCABULARIES: dict[str, tuple[str, ...]] = {

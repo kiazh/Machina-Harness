@@ -208,6 +208,36 @@ are in [TOKEN_BUDGET](platform/TOKEN_BUDGET.md),
 [HEAD_TO_HEAD](platform/HEAD_TO_HEAD.md), and
 [TOKEN_LEAN_RESULTS](platform/TOKEN_LEAN_RESULTS.md).
 
+### T9 — Tool Search and prefix-stable invocation (on)
+
+The default surface stays small, but `tool_load` used to add newly loaded
+schemas to the provider tool list on the next step. That mutates the cached
+prefix and forces the whole history to be re-read as uncached input.
+
+- `tool_search(query, limit)` ranks deferred tools with BM25 over names,
+  descriptions, and parameter names. It returns the matching schemas as a
+  **tool result**, not as provider declarations.
+- `tool_invoke(name, arguments)` is the stable wrapper the model calls. The
+  tool batch expands it to the target before permission evaluation, so the
+  target's effects, approvals, and validation are unchanged.
+- The provider tool list is now byte-identical across the turn: core tools plus
+  `tool_search` and `tool_invoke`. Only compaction rewrites the window.
+- `tool_load` remains for direct schema loading, but it is the legacy path
+  because it mutates the prefix. `tool_search` is preferred for discovery.
+- The search set is captured before dynamic projection, so delegated agents
+  cannot discover role-hidden tools (`delegate`, `peer_message`, personality).
+
+Measured on the default install: **992** resident tool-schema tokens for 11
+tools vs **5,756** for all 73 registered tools (82.8% smaller). The full
+capability catalog is on demand.
+
+This follows the MiniMax Code technical report (arXiv 2612.13801, §3.2):
+deferred schemas stay in conversation results, the declaration/catalog bytes
+stay frozen, and mid-window changes arrive as trailing notices. We do not yet
+implement their programmatic tool-calling runtime (`run_code`), async
+compaction at 60% of the window, or compact browser/computer perception; those
+remain the next token-efficiency targets.
+
 ## Configuration
 
 | Key | Default | Meaning |

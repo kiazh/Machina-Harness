@@ -62,16 +62,17 @@ cost for providers that tokenize differently.
 Current baseline, measured with tiktoken `cl100k_base` and the default-install
 configuration snapshot described below. The 2026-12-10 lean-prompt pass lowered
 the resident prefix from 1,842 to 966 tokens, the default tool surface from
-1,613 to 857, and added the playbook ceilings.
+1,613 to 992 (11 tools, including tool_search/tool_invoke), and added the
+playbook ceilings.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 881 | 908 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 118 | 120 | `compact_capability_context` at default flags |
-| `capability_index_full` | 934 | 950 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,442 | 4,504 | `catalog("all")` as compact wire JSON |
-| `tool_schema_default` | 857 | 883 | default agent's active tool schema surface (9 tools) |
-| `tool_schema_full` | 5,621 | 5,721 | every registered tool, compacted for the wire (66 tools) |
+| `capability_index_full` | 946 | 975 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 4,520 | 4,656 | `catalog("all")` as compact wire JSON |
+| `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
+| `tool_schema_full` | 5,756 | 5,929 | every registered tool, compacted for the wire (73 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
@@ -92,8 +93,10 @@ Derived details (not separate ceilings):
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
-- Default agent surface: 9 tool schemas; full registry surface: 66.
-- Capability catalog: 17,648 characters; full capability index: 3,739.
+- Default agent surface: 11 tool schemas; full registry surface: 73.
+- Tool search defers extension schemas: default surface **992** tokens vs
+  **5,756** for the full registry (82.8% smaller).
+- Capability catalog: 21,064 characters; full capability index: 4,034.
 - Playbooks: every checklist is at most **162** tokens; the harness selects
   one by task class instead of loading a skill workflow.
 

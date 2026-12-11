@@ -45,6 +45,7 @@ from machina.core.tool_batch_guards import (
     save_tool_result,
 )
 from machina.core.tool_events import approval_pause_events
+from machina.core.tool_invoke import expand_tool_invoke
 from machina.core.tool_outcomes import mask_turn_contact, note_skill_read
 from machina.core.tool_scope import clear_tool_scope, invoke_with_parent_questions
 from machina.core.tool_surface import visible_tool_definitions
@@ -329,6 +330,30 @@ class ToolBatchExecutor:
 
     # ── Phase A ─────────────────────────────────────────────────────────────
 
+    def _expanded_plan(
+        self,
+        tc: dict[str, Any],
+        tool_name: str,
+        tool_args: dict[str, Any],
+        call_id: str,
+        can_recover_output: bool,
+    ) -> dict[str, Any] | None:
+        """Build a planned item for tool_invoke, or None for a direct call."""
+        target, arguments, error = expand_tool_invoke(self.agent, tool_name, tool_args)
+        if error is not None:
+            return {"tc": tc, "name": None, "args": {}, "result": error, "call_id": call_id}
+        if target == tool_name:
+            return None
+        return {
+            "tc": tc,
+            "name": target,
+            "args": arguments,
+            "result": None,
+            "call_id": call_id,
+            "_can_recover_output": can_recover_output,
+            "_expanded_from": tool_name,
+        }
+
     def _plan_batch(
         self,
         response: LLMResponse,
@@ -384,6 +409,11 @@ class ToolBatchExecutor:
                         "call_id": call_id,
                     }
                 )
+                continue
+
+            expanded = self._expanded_plan(tc, tool_name, tool_args, call_id, can_recover_output)
+            if expanded is not None:
+                planned.append(expanded)
                 continue
 
             denied = self._denial_result(tool_name, session_id, allowed_tool_names)

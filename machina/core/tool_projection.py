@@ -22,8 +22,13 @@ __all__ = [
     "compact_description",
     "compact_tool_definitions",
     "currently_visible_tool_names",
+    "deferred_tool_names",
+    "is_deferred_tool",
+    "mark_tools_deferred",
     "mark_tools_loaded",
     "reset_dynamic_tool_state",
+    "searchable_tool_names",
+    "set_searchable_tool_names",
 ]
 
 # The small always-on surface. These are the tools needed for orientation,
@@ -41,6 +46,8 @@ CORE_TOOL_NAMES = frozenset(
         "ask_user",
         "peer_message",
         "tool_load",
+        "tool_search",
+        "tool_invoke",
         "computer",
     }
 )
@@ -56,12 +63,61 @@ _loaded_tool_names: ContextVar[set[str] | None] = ContextVar(
 _allowed_tool_names: ContextVar[frozenset[str] | None] = ContextVar(
     "machina_allowed_tool_names", default=None
 )
+# Tools discovered through ``tool_search`` but deliberately kept out of the
+# provider tool list. ``tool_invoke`` expands to these at execution time, so the
+# cached tool prefix stays byte-identical while schemas travel as tool results.
+_deferred_tool_names: ContextVar[set[str] | None] = ContextVar(
+    "machina_deferred_tool_names", default=None
+)
+# Role-filtered tools the agent may search/invoke. This is captured before the
+# dynamic core projection so search cannot reveal tools hidden from a delegated
+# agent (delegate, peer_message, personality, ...).
+_searchable_tool_names: ContextVar[frozenset[str] | None] = ContextVar(
+    "machina_searchable_tool_names", default=None
+)
 
 
 def reset_dynamic_tool_state() -> None:
     """Start a turn with only the core schemas; tool_load adds more."""
     _loaded_tool_names.set(set())
     _allowed_tool_names.set(None)
+    _deferred_tool_names.set(set())
+    _searchable_tool_names.set(None)
+
+
+def set_searchable_tool_names(names: set[str] | frozenset[str]) -> None:
+    _searchable_tool_names.set(frozenset(names))
+
+
+def searchable_tool_names() -> frozenset[str]:
+    return _searchable_tool_names.get() or frozenset()
+
+
+def mark_tools_deferred(names: list[str], available: set[str]) -> tuple[list[str], list[str]]:
+    """Remember searchable tools without adding them to the provider schema."""
+    allowed = _allowed_tool_names.get()
+    deferred: list[str] = []
+    rejected: list[str] = []
+    for name in names:
+        if name in available and (allowed is None or name in allowed):
+            deferred.append(name)
+        else:
+            rejected.append(name)
+    if deferred:
+        current = _deferred_tool_names.get()
+        if current is None:
+            current = set()
+            _deferred_tool_names.set(current)
+        current.update(deferred)
+    return deferred, rejected
+
+
+def deferred_tool_names() -> frozenset[str]:
+    return frozenset(_deferred_tool_names.get() or ())
+
+
+def is_deferred_tool(name: str) -> bool:
+    return name in (_deferred_tool_names.get() or ())
 
 
 def set_dynamic_allowed_tools(names: list[str] | None) -> None:

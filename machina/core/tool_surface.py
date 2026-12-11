@@ -41,8 +41,10 @@ def visible_tool_definitions(agent: Any) -> list[ToolDefinition]:
         active_tool_definitions,
         compact_tool_definitions,
         set_dynamic_allowed_tools,
+        set_searchable_tool_names,
     )
 
+    set_searchable_tool_names({definition.name for definition in ordered})
     if getattr(agent, "dynamic_tools", False):
         set_dynamic_allowed_tools(agent.allowed_tools)
         ordered = active_tool_definitions(ordered)
