@@ -186,3 +186,32 @@ def test_policy_satisfied_deliverable_produces_no_nudge(tmp_path: Path) -> None:
     assert nudge is None or "output/report.md" not in nudge
     (entry,) = policy.summary()["deliverables"]
     assert entry == {"path": "output/report.md", "status": "satisfied"}
+
+
+def test_tracker_rebinds_relative_paths_to_resolved_workspace(tmp_path: Path) -> None:
+    wrong_root = tmp_path / "wrong-root"
+    prompt = "Save the report to output/report.md"
+    tracker = DeliverableTracker(extract_deliverables(prompt), workspace_root=wrong_root)
+    resolved = tmp_path / "session-workspace"
+    (resolved / "output").mkdir(parents=True)
+    (resolved / "output" / "report.md").write_text("done", encoding="utf-8")
+
+    tracker.use_workspace(resolved)
+
+    assert tracker.verify().satisfied
+
+
+def test_chunked_recovery_lands_in_named_directory(tmp_path: Path) -> None:
+    tracker = DeliverableTracker(
+        extract_deliverables("Write the story to output/story.md"),
+        workspace_root=tmp_path,
+    )
+    scratch = tmp_path / "scratch" / "story.md"
+    scratch.parent.mkdir(parents=True)
+    scratch.write_text("chunk-two", encoding="utf-8")
+    tracker.observe_entry(_write_entry("scratch/story.md", "chunk-one-"))
+    tracker.observe_entry(_write_entry("scratch/story.md", "chunk-two"))
+
+    assert tracker.recover_all() == 1
+    assert (tmp_path / "output" / "story.md").read_text(encoding="utf-8") == "chunk-one-chunk-two"
+    assert tracker.verify().satisfied

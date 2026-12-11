@@ -168,6 +168,15 @@ class DeliverableTracker:
     def active(self) -> bool:
         return bool(self.specs)
 
+    def use_workspace(self, root: Path) -> None:
+        """Bind relative deliverables to the session's resolved workspace.
+
+        ``TaskRunPolicy`` is created before the session's pinned workspace is
+        resolved. The turn snapshot carries the authoritative root, so the
+        tracker is rebound there instead of trusting the process cwd.
+        """
+        self.workspace_root = Path(root).resolve()
+
     @property
     def attempted(self) -> bool:
         """Whether any successful write matched a named deliverable."""
@@ -301,9 +310,12 @@ class DeliverableTracker:
         reassembled = self.detect_chunked_clobber(spec)
         if reassembled is None:
             return False
-        events = [e for e in self._matching_events(spec) if not e.failed and e.content is not None]
-        target_path = events[-1].path
+        target_path = spec.resolved(self.workspace_root)
+        root = self.workspace_root.resolve()
+        if target_path != root and root not in target_path.parents:
+            return False
         try:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
             target_path.write_text(reassembled, encoding="utf-8")
         except OSError:
             return False

@@ -57,6 +57,7 @@ async def begin_turn_snapshot(
         from machina.workspace.snapshots import begin_turn
 
         context = await resolve_execution_context(str(state.session_id), "terminal")
+        state.task_run.deliverables.use_workspace(context.workspace)
         state.turn_snapshot = begin_turn(
             session_id=str(state.session_id),
             workspace=context.workspace,
