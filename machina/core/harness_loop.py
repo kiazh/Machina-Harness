@@ -297,12 +297,12 @@ class CommandRunner:
         command: tuple[str, ...] | list[str] = (),
         *,
         model: str = "",
-        shell: str = "/bin/sh",
+        shell: str = "",
         extra_env: dict[str, str] | None = None,
     ) -> None:
         self.command = tuple(command) if command else self.default_command()
         self.model = model
-        self.shell = shell
+        self.shell = shell or ("cmd" if os.name == "nt" else "/bin/sh")
         self.extra_env = dict(extra_env or {})
 
     @staticmethod
@@ -349,11 +349,12 @@ class CommandRunner:
         self, task: HarnessTask, workspace: Path, env: dict[str, str]
     ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
+        shell_flag = "/c" if os.name == "nt" else "-c"
         for command in task.verify:
             started = time.monotonic()
             try:
                 completed = subprocess.run(
-                    [self.shell, "-c", command],
+                    [self.shell, shell_flag, command],
                     cwd=str(workspace),
                     env=env,
                     capture_output=True,
