@@ -205,3 +205,37 @@ def test_revoke_uses_client_id_with_client_secret_post(monkeypatch) -> None:
     assert transport.data["client_secret"] == "client-secret"
     assert transport.data["token"] == "refresh-token"
     assert "Authorization" not in transport.headers
+
+
+def test_revoke_basic_omits_body_client_id(monkeypatch) -> None:
+    """Basic revocation identifies the client in the Authorization header
+    only; the form body carries just the token (RFC 6749 §2.3.1: one
+    authentication method per request)."""
+    network, transport = _client("client_secret_basic")
+    monkeypatch.setattr(
+        "machina.security.secrets.get_secret",
+        lambda _name: "client-secret",
+    )
+    record = SimpleNamespace(
+        refresh_token="refresh-token",
+        access_token="access-token",
+        client_id="client-id",
+        client_secret_ref="MCP_OAUTH_CLIENT_SECRET",
+        resource="https://mcp.example.com/mcp",
+        token_endpoint="https://issuer.example/token",
+        revocation_endpoint="https://issuer.example/revoke",
+        token_endpoint_auth_method="client_secret_basic",
+        approved_scopes=("read",),
+        granted_scopes=("read",),
+    )
+
+    async def run():
+        return await network.revoke_token(record, deadline=asyncio.get_running_loop().time() + 5)
+
+    result = asyncio.run(run())
+
+    assert result == "succeeded"
+    assert "client_id" not in transport.data
+    assert "client_secret" not in transport.data
+    assert transport.data["token"] == "refresh-token"
+    assert transport.headers["Authorization"].startswith("Basic ")

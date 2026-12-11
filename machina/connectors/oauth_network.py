@@ -1016,7 +1016,10 @@ class OAuthNetworkClient:
             # client_secret_post identifies the client in the form body
             # (RFC 6749 §2.3.1); without client_id the revocation endpoint
             # cannot attribute the secret, exactly as on exchange/refresh.
-            if record.client_id:
+            # Basic already carries the identity in the Authorization
+            # header, so the body stays minimal there: one authentication
+            # method per request, no second identity channel to mismatch.
+            if record.token_endpoint_auth_method == "client_secret_post" and record.client_id:
                 data["client_id"] = record.client_id
             from machina.security.secrets import get_secret as _get_secret
 
