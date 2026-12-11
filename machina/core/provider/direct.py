@@ -17,7 +17,7 @@ from machina.core.metrics import record_llm_call as _record_llm_call
 from machina.core.models import LLMResponse, StreamEvent, ToolDefinition
 from machina.core.provider._log import logger
 from machina.core.provider.audit import audit_log
-from machina.core.provider.base import LLMProvider
+from machina.core.provider.base import LLMProvider, effective_thinking
 from machina.core.provider.caches import _cache_get, _cache_key, _cache_put, _caller_identity
 from machina.core.provider.rate_limit import RateLimitBinding
 from machina.core.provider.reasoning import _resolve_effort, normalize_reasoning_effort
@@ -96,10 +96,6 @@ class DirectProvider(LLMProvider, RateLimitBinding):
     def supports_thinking_toggle(self) -> bool:
         return self.spec.name == "opencode-go" and self.model == "deepseek-v4.1-flash"
 
-    def _effective_thinking(self, thinking: bool | None) -> bool | None:
-        """The thinking toggle is only valid on the DeepSeek Go route."""
-        return thinking if self.supports_thinking_toggle else None
-
     def _cache_key_for(self, messages, tools, model: str, request=None, identity=None) -> str:
         # Namespace by provider so identical model ids on two vendors can't
         # collide, and by endpoint + credential generation so a provider
@@ -126,8 +122,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
     ) -> LLMResponse:
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
-        thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
-        thinking = self._effective_thinking(thinking)
+        thinking = effective_thinking(self, thinking)
 
         model = model or self.model
         payload: dict[str, Any] = {
@@ -246,8 +241,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         """Stream completion via SSE — yields text deltas as they arrive."""
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
-        thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
-        thinking = self._effective_thinking(thinking)
+        thinking = effective_thinking(self, thinking)
         await self._rate_limiter.acquire()
 
         model = model or self.model
