@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from machina.core.delegation_gate import assignment_text
+from machina.core.deliverables import DeliverableTracker, extract_deliverables
 from machina.core.repair_gate import has_verification_evidence, is_repair_task
 from machina.core.token_budget import bounded_env_int
 
@@ -577,9 +578,17 @@ class TaskRunPolicy:
         wrap_up_tool_calls: int = DEFAULT_WRAP_UP_TOOL_CALLS,
         deadline_epoch: float | None = None,
         build_epoch: float | None = None,
+        workspace_root: Path | None = None,
     ) -> None:
         intent = assignment_text(user_message)
         self.active = is_repair_task(intent)
+        # Explicitly named deliverables only; vague prompts extract nothing
+        # and the tracker stays inert on ordinary chat/research turns.
+        self.deliverables = DeliverableTracker(
+            extract_deliverables(intent),
+            workspace_root=workspace_root or Path.cwd(),
+        )
+        self._deliverable_nudged = False
         self.lean_tools = lean_tools_enabled()
         self._prompt = intent.casefold()
         self.repo_wide_exploration = _wants_repo_wide_exploration(intent)
@@ -691,6 +700,7 @@ class TaskRunPolicy:
         if not (over_turns or over_tools or deadline_reached):
             return False
         self.final_answer_taken = True
+        self.deliverables.note_final_answer()
         return True
 
     def begin_deadline_answer(self) -> bool:
@@ -707,6 +717,7 @@ class TaskRunPolicy:
         if self.deadline_epoch is None or time.time() < self.deadline_epoch:
             return False
         self.final_answer_taken = True
+        self.deliverables.note_final_answer()
         return True
 
     def inject_final_answer_directive(self, messages: list[dict[str, Any]]) -> bool:
@@ -764,10 +775,12 @@ class TaskRunPolicy:
         web/verification turns too.
         """
         self.turns += 1
+        self.deliverables.current_turn = self.turns
         edited_this_turn = False
         for entry in batch or []:
             if not isinstance(entry, dict):
                 continue
+            self.deliverables.observe_entry(entry)
             tool = str(entry.get("tool") or "")
             self.tool_calls += 1
             if tool in {"artifact_read", "artifact_search"}:
@@ -971,6 +984,22 @@ class TaskRunPolicy:
         if not self._exploration_loop_nudged and self.exploration_loop:
             self._exploration_loop_nudged = True
             return TASK_RUN_EXPLORATION_LIMIT_TEXT
+        # One bounded deliverable nudge: when the prompt named exact output
+        # files and a completion-adjacent moment arrives (the model has
+        # moved past its last matching write, verified, or taken the final
+        # answer step), verify them on disk first — recovering unambiguous
+        # chunked-write clobbers — then nudge once about anything unmet.
+        # Inert when nothing was extracted (ordinary chat/research turns).
+        if not self._deliverable_nudged and self.deliverables.active:
+            moved_past_write = self.deliverables.attempted and (
+                self.turns > self.deliverables.last_write_turn
+            )
+            if self.final_answer_taken or self.verified or moved_past_write:
+                self._deliverable_nudged = True
+                self.deliverables.recover_all()
+                deliverable_text = self.deliverables.nudge_text()
+                if deliverable_text:
+                    return deliverable_text
         if not self.active:
             if not self._wrap_up_nudged and self.near_limit:
                 self._wrap_up_nudged = True
@@ -1029,6 +1058,7 @@ class TaskRunPolicy:
             "deadline_nudged": self._deadline_nudged,
             "build_epoch": self.build_epoch,
             "build_nudged": self._build_nudged,
+            "deliverables": self.deliverables.summary()["deliverables"],
         }
 
 
