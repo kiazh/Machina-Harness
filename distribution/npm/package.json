@@ -1,6 +1,6 @@
 {
   "name": "machina-harness",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "One-command Setup launcher for the Machina terminal agent harness",
   "license": "MIT",
   "homepage": "https://github.com/kiazh/Machina-Harness",
