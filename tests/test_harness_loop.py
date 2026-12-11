@@ -128,6 +128,18 @@ def test_grid_proposer_changes_one_mechanism_and_skips_tried() -> None:
     assert (second.mechanism, second.value) != ("deliverable_gate", False)
 
 
+def test_grid_skips_a_tried_pair_even_when_history_is_truncated() -> None:
+    proposal = GridProposer().propose(
+        {
+            "champion": {"variant": baseline_variant().to_dict()},
+            "history": [],
+            "tried": [{"mechanism": "deliverable_gate", "value": False}],
+        }
+    )
+    assert proposal is not None
+    assert (proposal.mechanism, proposal.value) != ("deliverable_gate", False)
+
+
 def test_loop_promotes_improving_candidate_and_evaluates_held_out(tmp_path: Path) -> None:
     runner = ScriptedRunner()
     proposer = ScriptedProposer([MechanismProposal("force_edit_turns", 5, "force an edit")])

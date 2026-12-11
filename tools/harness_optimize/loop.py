@@ -503,9 +503,10 @@ class GridProposer:
         champion = observation.get("champion") or {}
         variant_payload = champion.get("variant") or {}
         current = HarnessVariant.from_dict(variant_payload)
+        tried_rows = observation.get("tried") or observation.get("history") or ()
         tried = {
             (str(item.get("mechanism")), json.dumps(item.get("value"), sort_keys=True))
-            for item in observation.get("history") or ()
+            for item in tried_rows
         }
         for name in MECHANISMS:
             for value in self._variants.get(name, ()):
@@ -966,6 +967,10 @@ class HarnessOptimizer:
             "mechanisms": catalog,
             "untried_mechanisms": [name for name in MECHANISMS if name not in tried],
             "evidence": self.evidence.get(champion.candidate_id, [])[-9:],
+            "tried": [
+                {"mechanism": item.get("mechanism"), "value": item.get("value")}
+                for item in self.history
+            ],
             "history": self.history[-12:],
             "rules": {
                 "one_mechanism": True,
