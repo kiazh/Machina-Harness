@@ -182,6 +182,10 @@ def run(
             config=config,
         )
         summary = optimizer.run()
+        if summary.get("error"):
+            optimizer.report()
+            console.print(f"[red]{summary['error']}[/red]")
+            raise typer.Exit(1)
         if test:
             optimizer.evaluate_test()
         optimizer.report()

@@ -630,7 +630,10 @@ class CommandProposer:
                 last_error = f"proposer timed out after {self.timeout}s"
                 continue
             except OSError as error:
-                raise ProposerError(f"proposer could not start: {error}") from None
+                raise ProposerError(
+                    f"proposer could not start: {error}. Install `opencode` or use "
+                    "`--proposer grid`."
+                ) from None
             if completed.returncode != 0:
                 last_error = _tail((completed.stderr or completed.stdout or "").strip())
                 continue
