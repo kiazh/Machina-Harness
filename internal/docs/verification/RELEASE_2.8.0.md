@@ -28,6 +28,12 @@ Measured on the default install: **992** resident tool-schema tokens for 11
 tools versus **5,756** for all 73 registered tools — 82.8% smaller. The full
 capability catalog stays on demand.
 
+## Ember 1.1 max compatibility
+
+The OpenCode Go `thinking` toggle is only valid for DeepSeek. Ember and other
+Go routes reject it with HTTP 400; the provider now omits it unless the model
+actually supports the toggle.
+
 ## What we adopted from MiniMax Code
 
 The design follows “MiniMax Code: Harness Engineering for Agent Efficiency”

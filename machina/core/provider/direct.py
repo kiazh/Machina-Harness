@@ -96,6 +96,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
     def supports_thinking_toggle(self) -> bool:
         return self.spec.name == "opencode-go" and self.model == "deepseek-v4.1-flash"
 
+    def _effective_thinking(self, thinking: bool | None) -> bool | None:
+        """The thinking toggle is only valid on the DeepSeek Go route."""
+        return thinking if self.supports_thinking_toggle else None
+
     def _cache_key_for(self, messages, tools, model: str, request=None, identity=None) -> str:
         # Namespace by provider so identical model ids on two vendors can't
         # collide, and by endpoint + credential generation so a provider
@@ -123,6 +127,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
         thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
+        thinking = self._effective_thinking(thinking)
 
         model = model or self.model
         payload: dict[str, Any] = {
@@ -242,6 +247,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
         thinking = getattr(self, "_default_thinking", None) if thinking is None else thinking
+        thinking = self._effective_thinking(thinking)
         await self._rate_limiter.acquire()
 
         model = model or self.model

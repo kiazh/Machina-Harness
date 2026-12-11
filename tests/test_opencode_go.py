@@ -326,3 +326,25 @@ def test_opencode_status_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert runner.invoke(auth_app, ["opencode", "status", "--json"]).exit_code == 1
     monkeypatch.setattr(auth, "status", lambda: {"signed_in": True})
     assert runner.invoke(auth_app, ["opencode", "status", "--json"]).exit_code == 0
+
+
+def test_ember_go_route_never_sends_the_deepseek_thinking_toggle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        auth,
+        "resolve_tokens",
+        lambda: {"access_token": "test-access-placeholder", "org_id": "org-test"},
+    )
+    ember = get_provider("opencode-go", model="muse-ember-1.1-free")
+    deepseek = get_provider("opencode-go", model="deepseek-v4.1-flash")
+    import asyncio
+
+    try:
+        assert ember.supports_thinking_toggle is False
+        assert ember._effective_thinking(True) is None
+        assert deepseek.supports_thinking_toggle is True
+        assert deepseek._effective_thinking(True) is True
+    finally:
+        asyncio.run(ember.close())
+        asyncio.run(deepseek.close())

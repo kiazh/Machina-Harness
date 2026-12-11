@@ -201,7 +201,6 @@ def capability_context(session: Session, *, tool_names: set[str], growth_state: 
         + "\nCurrent configuration (enabled is not proof of successful learning): "
         + json.dumps(flags, separators=(",", ":"))
         + _mcp_connector_summary(tool_names)
-        + "\nAnswer feature questions directly from this brief. Do not infer features "
-        "from recalled chat or empty notes, claim unobserved improvement, or invent unavailable tools."
-        + inspection
+        + "\nAnswer from this brief. Do not infer features from chat or "
+        "empty notes, claim unobserved improvement, or invent unavailable tools." + inspection
     )
