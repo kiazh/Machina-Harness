@@ -35,3 +35,11 @@ def test_install_ps1_restricts_env_acl():
     # Applied both per-write and at the end of env generation.
     assert text.count("Protect-EnvFile $Path") >= 1
     assert "Protect-EnvFile $envFile" in text
+
+
+def test_install_ps1_tolerates_release_archives_without_git():
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert "function Get-GitHead" in text
+    assert 'if (-not (Test-Path (Join-Path $AppDir ".git"))) { return }' in text
+    assert "Get-GitHead $AppDir" in text
+    assert "$PreviousHead = (& git -C $AppDir rev-parse HEAD" not in text

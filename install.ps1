@@ -29,6 +29,20 @@ function Write-Step($Message) { Write-Host "  -  $Message" }
 function Write-Warn($Message) { Write-Host "[warn] $Message" -ForegroundColor Yellow }
 function Fail($Message) { Write-Host "[error] $Message" -ForegroundColor Red; throw $Message }
 
+function Get-GitHead($AppDir) {
+    # npm/Bun installs extract a release archive with no .git directory. A
+    # native git failure is a terminating NativeCommandError under
+    # $ErrorActionPreference = "Stop" in Windows PowerShell 5.1, so guard it.
+    if (-not (Test-Path (Join-Path $AppDir ".git"))) { return "" }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        return (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Write-Stage($Title) {
     Write-Host ""
     if ($Host.UI.SupportsVirtualTerminal -and -not [Console]::IsOutputRedirected -and -not (Test-Path Env:NO_COLOR)) {
@@ -46,6 +60,7 @@ function Write-Banner {
 }
 
 function Sync-Checkout($AppDir) {
+    if (-not (Test-Path (Join-Path $AppDir ".git"))) { return }
     # Branch checkouts keep the historical pull behavior. A detached
     # tag-pinned installer clone has no origin/main and `git pull` is a no-op,
     # so re-runs must fetch and check out the requested tag explicitly.
@@ -479,7 +494,7 @@ if ($cwdLooksLikeRepo) {
     $AppDir = (Get-Location).Path
     Write-Step "Using current checkout: $AppDir"
     if (-not $PreviousHead) {
-    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    $PreviousHead = Get-GitHead $AppDir
 }
     Sync-Checkout $AppDir
 } else {
@@ -488,7 +503,7 @@ if ($cwdLooksLikeRepo) {
         if (Test-Path (Join-Path $AppDir "pyproject.toml")) {
             Write-Step "Using existing checkout: $AppDir"
             if (-not $PreviousHead) {
-    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    $PreviousHead = Get-GitHead $AppDir
 }
             Sync-Checkout $AppDir
         } else {
@@ -501,7 +516,7 @@ if ($cwdLooksLikeRepo) {
 Set-Location $AppDir
 if (-not (Test-Path ".\pyproject.toml")) { Fail "Machina checkout is missing pyproject.toml" }
 if (-not $PreviousHead) {
-    $PreviousHead = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+    $PreviousHead = Get-GitHead $AppDir
 }
 
 $venv = Join-Path $AppDir ".venv"
@@ -624,7 +639,7 @@ if (-not $oauth -or $oauth -eq "replace-with-a-base64-32-byte-key") {
     Write-Step "Generated MACHINA_OAUTH_MASTER_KEY"
 }
 if (-not (Get-EnvValue $envFile "DATABASE_URL")) { Set-EnvValue $envFile "DATABASE_URL" $DefaultDb }
-$installCommit = (& git -C $AppDir rev-parse HEAD 2>$null | Select-Object -First 1)
+$installCommit = Get-GitHead $AppDir
 $pin = Get-EnvValue $envFile "MACHINA_UPDATE_PIN"
 $pinManaged = Get-EnvValue $envFile "MACHINA_INSTALL_PIN_MANAGED"
 if ($RepoRef -eq "main") {
