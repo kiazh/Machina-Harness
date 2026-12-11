@@ -239,10 +239,16 @@ class DeliverableTracker:
 
     def _is_scratch(self, path: Path) -> bool:
         root = self.workspace_root.resolve()
-        if path == root or root in path.parents:
-            # Inside the workspace: only an explicit scratch segment counts
-            # (test/system temp roots often contain the workspace itself).
-            return any(part.casefold() in _SCRATCH_SEGMENTS for part in path.parts)
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            pass
+        else:
+            # Inside the workspace: only an explicit scratch segment counts.
+            # Check the path *relative to the workspace* — the absolute path
+            # often starts under /tmp (Linux CI, pytest), which is the
+            # workspace's parent, not a scratch destination inside it.
+            return any(part.casefold() in _SCRATCH_SEGMENTS for part in relative.parts)
         temp_root = Path(tempfile.gettempdir()).resolve()
         if path == temp_root or temp_root in path.parents:
             return True

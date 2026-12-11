@@ -80,6 +80,22 @@ def test_tracker_wrong_directory(tmp_path: Path) -> None:
     assert nudge is not None and "output/report.md" in nudge
 
 
+def test_workspace_under_tmp_prefix_is_not_all_scratch(tmp_path: Path) -> None:
+    # Absolute workspace paths on Linux CI start under /tmp. That prefix is
+    # the workspace's parent, not a scratch destination inside the workspace.
+    workspace = tmp_path / "tmp" / "project"
+    tracker = DeliverableTracker(
+        extract_deliverables("Save the report to output/report.md"),
+        workspace_root=workspace,
+    )
+    wrong = workspace / "elsewhere" / "report.md"
+    wrong.parent.mkdir(parents=True)
+    wrong.write_text("body", encoding="utf-8")
+    tracker.observe_entry(_write_entry("elsewhere/report.md", "body"))
+    (result,) = tracker.verify().results
+    assert result.status == "wrong_directory"
+
+
 def test_tracker_scratch_only(tmp_path: Path) -> None:
     tracker = DeliverableTracker(
         extract_deliverables("Save the report to output/report.md"),
