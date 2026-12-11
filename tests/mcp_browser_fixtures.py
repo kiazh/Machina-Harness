@@ -27,9 +27,7 @@ from typing import Any
 async def _serve(app: Any, sock: socket.socket):
     import uvicorn
 
-    config = uvicorn.Config(
-        app, fd=sock.fileno(), host="127.0.0.1", log_level="warning"
-    )
+    config = uvicorn.Config(app, fd=sock.fileno(), host="127.0.0.1", log_level="warning")
     server = uvicorn.Server(config)
     task = asyncio.get_running_loop().create_task(server.serve())
     for _ in range(100):
@@ -516,17 +514,13 @@ class OAuthBrowserFixture(_BaseFixture):
             except ValueError:
                 return JSONResponse({"error": "invalid_request"}, status_code=400)
             redirects = body.get("redirect_uris") or []
-            if not redirects or not all(
-                r.startswith("http://127.0.0.1:") for r in redirects
-            ):
+            if not redirects or not all(r.startswith("http://127.0.0.1:") for r in redirects):
                 return JSONResponse({"error": "invalid_redirect_uri"}, status_code=400)
             if body.get("token_endpoint_auth_method", "none") != "none":
                 return JSONResponse({"error": "invalid_client_metadata"}, status_code=400)
             client_id = f"dyn-{secrets.token_hex(6)}"
             fixture._clients[client_id] = {"redirects": list(redirects)}
-            return JSONResponse(
-                {"client_id": client_id, "token_endpoint_auth_method": "none"}
-            )
+            return JSONResponse({"client_id": client_id, "token_endpoint_auth_method": "none"})
 
         def _consent_page(params: dict[str, str]) -> str:
             hidden = "".join(
@@ -560,11 +554,7 @@ class OAuthBrowserFixture(_BaseFixture):
 
         async def _consent(request: Request):
             form = dict(await request.form())
-            params = {
-                key: str(value)
-                for key, value in form.items()
-                if key not in ("decision",)
-            }
+            params = {key: str(value) for key, value in form.items() if key not in ("decision",)}
             error = fixture._validate_authorize_params(params)
             if error:
                 return JSONResponse({"error": error}, status_code=400)
@@ -602,9 +592,7 @@ class OAuthBrowserFixture(_BaseFixture):
             authorization = request.headers.get("authorization", "")
             if authorization.startswith("Basic "):
                 try:
-                    pair = base64.b64decode(authorization[6:], validate=True).decode(
-                        "ascii"
-                    )
+                    pair = base64.b64decode(authorization[6:], validate=True).decode("ascii")
                     enc_id, enc_secret = pair.split(":", 1)
                     actual_id = urllib.parse.unquote_plus(enc_id)
                     actual_secret = urllib.parse.unquote_plus(enc_secret)
@@ -624,9 +612,7 @@ class OAuthBrowserFixture(_BaseFixture):
             expected = fixture._preregistered.get(client_id, "")
             if expected:
                 secret = str(form.get("client_secret", ""))
-                if not secret or not hmac.compare_digest(
-                    secret.encode(), expected.encode()
-                ):
+                if not secret or not hmac.compare_digest(secret.encode(), expected.encode()):
                     return "", "invalid_client"
                 return client_id, "client_secret_post"
             return client_id, "none"
@@ -675,9 +661,7 @@ class OAuthBrowserFixture(_BaseFixture):
                 ):
                     return JSONResponse({"error": "invalid_grant"}, status_code=400)
                 access, refresh = _mint(entry["client_id"], entry["scope"])
-                return JSONResponse(
-                    _token_payload(access, refresh, entry["scope"])
-                )
+                return JSONResponse(_token_payload(access, refresh, entry["scope"]))
             if grant == "refresh_token":
                 fixture.counters["refresh"] += 1
                 old = str(form.get("refresh_token", ""))
@@ -689,9 +673,7 @@ class OAuthBrowserFixture(_BaseFixture):
                 if entry["client_id"] != client_id:
                     return JSONResponse({"error": "invalid_grant"}, status_code=400)
                 access, refresh = _mint(entry["client_id"], entry["scope"])
-                return JSONResponse(
-                    _token_payload(access, refresh, entry["scope"])
-                )
+                return JSONResponse(_token_payload(access, refresh, entry["scope"]))
             return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
 
         async def _revoke(request: Request):
@@ -712,18 +694,13 @@ class OAuthBrowserFixture(_BaseFixture):
             if scope.get("path", "").startswith("/mcp"):
                 request = _Req(scope, receive)
                 authorization = request.headers.get("authorization", "")
-                token = (
-                    authorization[7:] if authorization.startswith("Bearer ") else ""
-                )
+                token = authorization[7:] if authorization.startswith("Bearer ") else ""
                 if token not in fixture._access:
                     fixture.counters["unauthorized_hits"] += 1
                     response = PlainTextResponse("unauthorized", status_code=401)
-                    metadata_url = (
-                        f"{fixture.base}/.well-known/oauth-protected-resource/mcp"
-                    )
+                    metadata_url = f"{fixture.base}/.well-known/oauth-protected-resource/mcp"
                     response.headers["WWW-Authenticate"] = (
-                        f'Bearer resource_metadata="{metadata_url}", '
-                        'scope="read write"'
+                        f'Bearer resource_metadata="{metadata_url}", scope="read write"'
                     )
                     await response(scope, receive, send)
                     return

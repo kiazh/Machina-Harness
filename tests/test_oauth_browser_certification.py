@@ -37,9 +37,9 @@ def _free_port() -> int:
 
 def _pkce() -> tuple[str, str]:
     verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-    challenge = base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode()).digest()
-    ).decode().rstrip("=")
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    )
     return verifier, challenge
 
 
@@ -307,9 +307,7 @@ async def _launch_browser():
     driver = await manager.start()
     executable = _browser_executable()
     try:
-        browser = await driver.chromium.launch(
-            executable_path=executable, headless=True
-        )
+        browser = await driver.chromium.launch(executable_path=executable, headless=True)
     except Exception:
         await driver.stop()
         pytest.skip("Chromium/Chrome is unavailable for browser certification")
@@ -323,9 +321,7 @@ def _make_stack(tmp_path: Path, fixture: OAuthBrowserFixture, *, method: str, ca
     from machina.connectors.store import ConnectorStore
 
     store = ConnectorStore(tmp_path / "mcp.json")
-    creds = OAuthCredentialStore(
-        tmp_path / "oauth", key_provider=lambda: b"k" * 32
-    )
+    creds = OAuthCredentialStore(tmp_path / "oauth", key_provider=lambda: b"k" * 32)
     coordinator = OAuthCoordinator(credential_store=creds)
     service = ConnectorService(store=store, oauth_coordinator=coordinator)
     return service, coordinator
@@ -362,9 +358,7 @@ async def _wait_operation(coordinator, owner, operation_id: str, want: str, time
         await asyncio.sleep(0.1)
 
 
-async def _browser_login(
-    coordinator, owner, *, approve: bool, shots: Path, tag: str
-) -> dict:
+async def _browser_login(coordinator, owner, *, approve: bool, shots: Path, tag: str) -> dict:
     """Drive one preview/start/browser-consent cycle; return final status."""
     from machina.connectors.oauth import OAuthOwner  # noqa: F401  (typing aid)
 
@@ -390,9 +384,7 @@ async def _browser_login(
             assert page.url.startswith("http://127.0.0.1:")
             await page.screenshot(path=str(shots / f"{tag}-callback.png"))
         else:
-            await page.wait_for_selector(
-                "text=Authorization request invalid", timeout=15000
-            )
+            await page.wait_for_selector("text=Authorization request invalid", timeout=15000)
             await page.screenshot(path=str(shots / f"{tag}-denied.png"))
     finally:
         await browser.close()
@@ -415,7 +407,9 @@ def _run_browser_scenario(tmp_path, monkeypatch, *, method: str, cycles: int = 1
         monkeypatch.setenv(_SECRET_ENV, secret)
         fixture.preregister(_CLIENT_ID, redirect_uri=callback_uri, secret=secret)
         await fixture.start()
-        service, coordinator = _make_stack(tmp_path, fixture, method=method, callback_port=callback_port)
+        service, coordinator = _make_stack(
+            tmp_path, fixture, method=method, callback_port=callback_port
+        )
         shots = _screenshot_dir(tmp_path)
         owner = OAuthOwner(
             session_id=f"sess-{uuid.uuid4().hex[:8]}",
@@ -492,7 +486,9 @@ def test_browser_denial_cancels_without_persisting(tmp_path, monkeypatch) -> Non
             agent_id=f"agent-{uuid.uuid4().hex[:8]}",
         )
         try:
-            await _configure(service, fixture, method="client_secret_post", callback_port=callback_port)
+            await _configure(
+                service, fixture, method="client_secret_post", callback_port=callback_port
+            )
             final = await _browser_login(coordinator, owner, approve=False, shots=shots, tag="deny")
             assert final["operation"]["state"] in ("cancelled", "failed")
             assert fixture.counters["consent_deny"] == 1
@@ -526,7 +522,9 @@ def test_browser_invalid_state_does_not_consume_operation(tmp_path, monkeypatch)
             agent_id=f"agent-{uuid.uuid4().hex[:8]}",
         )
         try:
-            await _configure(service, fixture, method="client_secret_post", callback_port=callback_port)
+            await _configure(
+                service, fixture, method="client_secret_post", callback_port=callback_port
+            )
             preview = await coordinator.preview("remote", owner)
             started = await coordinator.start(
                 "remote", owner, preview_id=preview["previewId"], digest=preview["digest"]
@@ -552,9 +550,7 @@ def test_browser_invalid_state_does_not_consume_operation(tmp_path, monkeypatch)
                     f"&iss={urllib.parse.quote(fixture.issuer)}"
                 )
                 await page.goto(bad_url)
-                await page.wait_for_selector(
-                    "text=Authorization request invalid", timeout=15000
-                )
+                await page.wait_for_selector("text=Authorization request invalid", timeout=15000)
                 await page.screenshot(path=str(shots / "invalid-state.png"))
             finally:
                 await browser.close()
@@ -593,8 +589,12 @@ def test_browser_refresh_and_revoke_and_401_reauthorization(tmp_path, monkeypatc
             agent_id=f"agent-{uuid.uuid4().hex[:8]}",
         )
         try:
-            await _configure(service, fixture, method="client_secret_post", callback_port=callback_port)
-            final = await _browser_login(coordinator, owner, approve=True, shots=shots, tag="refresh")
+            await _configure(
+                service, fixture, method="client_secret_post", callback_port=callback_port
+            )
+            final = await _browser_login(
+                coordinator, owner, approve=True, shots=shots, tag="refresh"
+            )
             assert final["operation"]["state"] == "complete"
             assert fixture.last_token_auth["authorization_code"] == "client_secret_post"
 
@@ -620,7 +620,9 @@ def test_browser_refresh_and_revoke_and_401_reauthorization(tmp_path, monkeypatc
             # Reauthorization through the browser restores service; the old
             # refresh token is dead, so Machina demands a fresh login.
             await service.disconnect("remote")
-            final = await _browser_login(coordinator, owner, approve=True, shots=shots, tag="reauth")
+            final = await _browser_login(
+                coordinator, owner, approve=True, shots=shots, tag="reauth"
+            )
             assert final["operation"]["state"] == "complete"
             await service.connect_and_discover("remote")
             connection = service.manager.connection("remote")
