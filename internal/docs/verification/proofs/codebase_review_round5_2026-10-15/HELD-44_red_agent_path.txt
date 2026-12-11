@@ -1,3 +1,0 @@
-[A wait_for]    outcome=timeout final='OLD'
-[B turn-cancel] cancelled=True final='OLD'
-VERDICT: LATE OVERWRITE on scenario(s) ['A', 'B']

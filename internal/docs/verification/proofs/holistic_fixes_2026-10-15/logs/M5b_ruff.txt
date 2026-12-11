@@ -1,4 +1,0 @@
-All checks passed!
---- format ---
-2 files already formatted
-exit=0

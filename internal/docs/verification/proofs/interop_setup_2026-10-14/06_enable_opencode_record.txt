@@ -1,3 +1,0 @@
-  already registered in <repo>/opencode.json; no changes made
-`machina` is already registered for OpenCode (project scope); no changes made.
-  ✓ verify: present in `opencode mcp list` (connected)

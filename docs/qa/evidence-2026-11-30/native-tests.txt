@@ -1,4 +1,0 @@
-Explicit screen requests, follow-up actions, and non-capture phrases passed.
-Desktop yield coverage and compact delivery frame passed.
-Activity notices respect quiet hours, availability, cooldown, restart, and session changes.
-Outbox reload, ordering, private permissions, path containment, and replay limit passed.

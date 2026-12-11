@@ -1,2 +1,0 @@
-starts=2
-resumes=2

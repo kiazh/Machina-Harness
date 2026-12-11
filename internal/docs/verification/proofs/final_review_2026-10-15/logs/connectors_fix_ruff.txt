@@ -1,3 +1,0 @@
-All checks passed!
---- format --check ---
-5 files already formatted

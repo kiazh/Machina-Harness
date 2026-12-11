@@ -1,3 +1,0 @@
-# GREEN: evidence tests after fix
-...                                                                      [100%]
-3 passed in 0.34s
