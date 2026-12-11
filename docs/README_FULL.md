@@ -45,6 +45,13 @@ npm install -g machina-harness
 machina
 ```
 
+**npm nightly (tracks `main`)**
+
+```bash
+npm install -g machina-harness@nightly
+machina
+```
+
 **Bun** (requires Node.js 22.19+)
 
 ```bash

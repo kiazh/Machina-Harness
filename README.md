@@ -66,6 +66,12 @@ npm or Bun:
 npm install -g machina-harness
 ```
 
+To track `main`, use the checksum-pinned nightly channel:
+
+```bash
+npm install -g machina-harness@nightly
+```
+
 Then run:
 
 ```bash

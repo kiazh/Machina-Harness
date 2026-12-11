@@ -1,0 +1,90 @@
+name: Nightly
+
+# Rolling npm channel for main. Stable `latest` stays checksum-pinned to a
+# GitHub release; this job publishes a separate `nightly` dist-tag after every
+# green CI run on main and updates the rolling `nightly` release it points at.
+#
+# Requires an NPM_TOKEN repository secret with publish rights. Without it the
+# workflow builds and updates the GitHub nightly assets, then skips npm.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a green CI run for HEAD
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=1" --jq '.workflow_runs[0].conclusion // ""')"
+          test "$conclusion" = "success" || {
+            echo "CI is not green for ${sha} (conclusion=${conclusion:-none})"
+            exit 1
+          }
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Build nightly launcher and source
+        run: python tools/build_nightly.py --output dist
+
+      - name: Create or update the rolling nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view nightly >/dev/null 2>&1; then
+            gh release create nightly \
+              --prerelease \
+              --title "Machina nightly" \
+              --notes "Rolling builds from main. Not a stable release; use the npm nightly dist-tag."
+          fi
+          gh release upload nightly dist/machina-setup-source-nightly-*.tar.gz --clobber
+
+      - name: Publish the npm nightly dist-tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN is not configured; skipped npm nightly publish."
+            exit 0
+          fi
+          version="$(python -c 'import json; print(json.load(open("dist/nightly.json"))["nightly_version"])')"
+          if npm view "machina-harness@${version}" version >/dev/null 2>&1; then
+            echo "machina-harness@${version} is already published."
+            exit 0
+          fi
+          npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          npm publish dist/machina-harness-*.tgz --tag nightly --access public --provenance
