@@ -68,6 +68,9 @@ logger = logging.getLogger(__name__)
 # replayed at the transport layer (that would duplicate output). The turn layer
 # instead resumes from the partial text with a fresh request, at most twice.
 MAX_STREAM_RECOVERIES = 2
+EMPTY_FINAL_TEXT = (
+    "The model provider returned an empty response; no work was performed. Retry the turn."
+)
 
 __all__ = [
     "AnswerResult",
@@ -533,6 +536,34 @@ async def _recover_tool_syntax_final(
     return content
 
 
+async def _recover_final_content(
+    agent: BaseReActAgent, state: TurnState, content: str, user_message: str
+) -> str:
+    """Try the empty-answer recovery once, preserving token accounting."""
+    if content:
+        return content
+    recovered, recovery_tokens = await agent._recover_empty_final(
+        state.session_id, user_message, state.tool_calls_made
+    )
+    state.record_tokens(recovery_tokens)
+    return recovered
+
+
+async def _deliverable_answer_guard(agent: BaseReActAgent, state: TurnState) -> bool:
+    """Replan once when a final answer leaves a named deliverable unmet."""
+    nudge = state.task_run.final_deliverable_check()
+    if nudge is None:
+        return False
+    await agent._append_task_run_nudge(
+        session_id=state.session_id,
+        text=nudge,
+        messages=state.messages,
+        pending_chunks=state.pending_chunks,
+    )
+    state.advance_iteration()
+    return True
+
+
 async def finish_answer(
     agent: BaseReActAgent,
     state: TurnState,
@@ -552,15 +583,7 @@ async def finish_answer(
     )
     content = await _recover_tool_syntax_final(agent, state, content, user_message, audit=audit)
     if not response.tool_calls:
-        deliverable_nudge = state.task_run.final_deliverable_check()
-        if deliverable_nudge is not None:
-            await agent._append_task_run_nudge(
-                session_id=state.session_id,
-                text=deliverable_nudge,
-                messages=state.messages,
-                pending_chunks=state.pending_chunks,
-            )
-            state.advance_iteration()
+        if await _deliverable_answer_guard(agent, state):
             result.replanned = True
             return
         if repair_guard is not None and await repair_guard(
@@ -597,16 +620,9 @@ async def finish_answer(
             result.replanned = True
             return
         outcome = "completed"
+        content = await _recover_final_content(agent, state, content, user_message)
         if not content:
-            content, recovery_tokens = await agent._recover_empty_final(
-                state.session_id, user_message, state.tool_calls_made
-            )
-            state.record_tokens(recovery_tokens)
-        if not content:
-            content = (
-                "The model provider returned an empty response; "
-                "no work was performed. Retry the turn."
-            )
+            content = EMPTY_FINAL_TEXT
             outcome = "failed"
         if (
             outcome == "completed"
