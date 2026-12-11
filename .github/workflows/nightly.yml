@@ -84,4 +84,4 @@ jobs:
             echo "machina-harness@${version} is already published."
             exit 0
           fi
-          npm publish dist/machina-harness-*.tgz --tag nightly --access public --provenance
+          npm publish ./dist/machina-harness-*.tgz --tag nightly --access public --provenance

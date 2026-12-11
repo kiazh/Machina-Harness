@@ -34,7 +34,9 @@ class _PostClient:
         self._outcomes = list(outcomes)
         self.calls = 0
 
-    async def post(self, url: str, *, json: dict[str, Any]) -> httpx.Response:
+    async def post(
+        self, url: str, *, json: dict[str, Any], headers: dict[str, str] | None = None
+    ) -> httpx.Response:
         self.calls += 1
         outcome = self._outcomes.pop(0)
         if isinstance(outcome, BaseException):
@@ -48,7 +50,14 @@ class _StreamClient:
         self._outcomes = list(outcomes)
         self.calls = 0
 
-    def build_request(self, method: str, url: str, *, json: dict[str, Any]) -> httpx.Request:
+    def build_request(
+        self,
+        method: str,
+        url: str,
+        *,
+        json: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Request:
         return httpx.Request(method, f"https://example.test{url}", json=json)
 
     async def send(self, request: httpx.Request, *, stream: bool = False) -> Any:

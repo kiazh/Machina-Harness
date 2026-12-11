@@ -108,7 +108,7 @@ jobs:
           node-version: "24"
 
       - name: Publish the npm launcher
-        run: npm publish distribution/npm --access public --provenance
+        run: npm publish ./distribution/npm --access public --provenance
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

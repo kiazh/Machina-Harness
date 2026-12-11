@@ -166,17 +166,13 @@ async def _post_with_retry(
     payload: dict[str, Any],
     *,
     retry_429: bool = True,
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     """POST with exponential backoff on 429s and transient transport failures.
 
-    Paid models: retries 429s 2x (1s, 2s) and transient TLS/socket failures 2x
-    on a fresh connection. Free models: ONE attempt per model for 429s — the
-    caller walks the fallback chain instead; retrying the same throttled free
-    model 6x is what burns the per-minute quota (36 POSTs per hello). Transport
-    retries are separate from the 429 budget and apply to both tiers.
-
-    Scope is inference POSTs only (the idempotent, side-effect-free requests
-    routed through this helper); tool and connector calls never pass here.
+    Paid models retry 429s twice; free models get one attempt so the fallback
+    chain rotates instead of burning quota. Transport retries are separate.
+    Scope is inference POSTs only; tool and connector calls never pass here.
     """
     model = str(payload.get("model", ""))
     free = _is_free_model(model)
@@ -186,7 +182,8 @@ async def _post_with_retry(
     attempt = 0
     while True:
         try:
-            resp = await client.post(url, json=payload)
+            kwargs = {"headers": headers} if headers else {}
+            resp = await client.post(url, json=payload, **kwargs)
         except Exception as exc:
             # No complete response was received. Retry only transport failures
             # that a fresh connection may fix; timeouts/cert errors stay fatal.
@@ -246,6 +243,7 @@ async def _stream_with_retry(
     *,
     retry_429: bool = True,
     transport_retries: int = _MAX_TRANSPORT_RETRIES,
+    headers: dict[str, str] | None = None,
 ) -> AsyncGenerator[httpx.Response, None]:
     """Apply the POST retry policy before exposing any streaming content.
 
@@ -265,7 +263,8 @@ async def _stream_with_retry(
     transport_attempt = 0
     attempt = 0
     while True:
-        request = client.build_request("POST", url, json=payload)
+        kwargs = {"headers": headers} if headers else {}
+        request = client.build_request("POST", url, json=payload, **kwargs)
         try:
             resp = await client.send(request, stream=True)
         except Exception as exc:

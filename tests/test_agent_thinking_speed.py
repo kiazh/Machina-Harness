@@ -77,3 +77,41 @@ async def test_provider_without_a_default_keeps_the_field_off(monkeypatch) -> No
     finally:
         await provider.close()
     assert "thinking" not in requests[0]
+
+
+@pytest.mark.asyncio
+async def test_ember_effort_reaches_the_wire(monkeypatch) -> None:
+    requests: list[dict] = []
+    _capture(monkeypatch, requests)
+    provider = DirectProvider(
+        PROVIDER_SPECS["opencode-go"],
+        api_key="test-token",
+        model="muse-ember-1.1-free",
+    )
+    provider._rate_limiter = _NoopLimiter()  # type: ignore[assignment]
+    try:
+        await provider.complete(
+            [{"role": "user", "content": "ping"}],
+            max_tokens=32,
+            reasoning_effort="max",
+        )
+    finally:
+        await provider.close()
+    assert requests[0]["reasoning_effort"] == "max"
+    assert "thinking" not in requests[0]
+
+
+@pytest.mark.asyncio
+async def test_non_ember_go_route_keeps_effort_off_the_wire(monkeypatch) -> None:
+    requests: list[dict] = []
+    _capture(monkeypatch, requests)
+    provider = _provider()
+    try:
+        await provider.complete(
+            [{"role": "user", "content": "ping effort"}],
+            max_tokens=32,
+            reasoning_effort="max",
+        )
+    finally:
+        await provider.close()
+    assert "reasoning_effort" not in requests[0]

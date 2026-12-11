@@ -13,7 +13,9 @@ from typer.testing import CliRunner
 from machina.cli.auth import app as auth_app
 from machina.core.exceptions import ValidationError
 from machina.core.provider.factory import get_provider
+from machina.core.provider.reasoning import normalize_reasoning_effort, supported_reasoning_efforts
 from machina.core.provider.specs import PROVIDER_SPECS, PROVIDERS
+from machina.core.provider.thinking import session_headers
 from machina.core.routing import catalog as routing
 from machina.security import opencode_go_auth as auth
 
@@ -346,3 +348,32 @@ def test_ember_go_route_never_sends_the_deepseek_thinking_toggle(
     finally:
         asyncio.run(ember.close())
         asyncio.run(deepseek.close())
+
+
+def test_ember_go_route_maps_reasoning_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        auth,
+        "resolve_tokens",
+        lambda: {"access_token": "test-access-placeholder", "org_id": "org-test"},
+    )
+    ember = get_provider("opencode-go", model="muse-ember-1.1-free")
+    import asyncio
+    import uuid
+
+    try:
+        assert ember._effort_payload("max", "muse-ember-1.1-free") == {"reasoning_effort": "max"}
+        assert ember._effort_payload("max", "deepseek-v4.1-flash") == {}
+        assert normalize_reasoning_effort("minimal", provider="opencode-go") == "minimal"
+        assert supported_reasoning_efforts("opencode-go") == (
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+        )
+        session_id = uuid.uuid4()
+        assert session_headers("opencode-go", session_id) == {"x-opencode-session": str(session_id)}
+        assert session_headers("openrouter", session_id) == {}
+    finally:
+        asyncio.run(ember.close())

@@ -22,6 +22,7 @@ def test_nightly_workflow_tracks_green_main_and_uses_the_nightly_tag() -> None:
     assert "--tag nightly" in workflow
     assert "id-token: write" in workflow
     assert "NPM_TOKEN" not in workflow
+    assert "npm publish ./dist/machina-harness-*.tgz" in workflow
 
 
 def test_release_publishing_uses_trusted_publishing() -> None:
@@ -29,7 +30,7 @@ def test_release_publishing_uses_trusted_publishing() -> None:
 
     assert "id-token: write" in workflow
     assert "NPM_TOKEN" not in workflow
-    assert "npm publish distribution/npm --access public --provenance" in workflow
+    assert "npm publish ./distribution/npm --access public --provenance" in workflow
 
 
 def test_nightly_launcher_pins_an_immutable_source_archive(tmp_path: Path) -> None:

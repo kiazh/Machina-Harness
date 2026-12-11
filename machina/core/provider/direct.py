@@ -20,7 +20,7 @@ from machina.core.provider.audit import audit_log
 from machina.core.provider.base import LLMProvider
 from machina.core.provider.caches import _cache_get, _cache_key, _cache_put, _caller_identity
 from machina.core.provider.rate_limit import RateLimitBinding
-from machina.core.provider.reasoning import _resolve_effort, normalize_reasoning_effort
+from machina.core.provider.reasoning import normalize_reasoning_effort
 from machina.core.provider.specs import ProviderSpec
 from machina.core.provider.streaming import (
     OpenAIStreamState,
@@ -29,7 +29,7 @@ from machina.core.provider.streaming import (
     fail_stream,
     openai_stream_events,
 )
-from machina.core.provider.thinking import effective_thinking
+from machina.core.provider.thinking import effective_thinking, effort_payload, session_headers
 from machina.core.provider.transport import (
     _MAX_TRANSPORT_RETRIES,
     ReservationSettlement,
@@ -86,12 +86,10 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             timeout=httpx.Timeout(getattr(spec, "read_timeout", 300.0), connect=15.0),
         )
 
-    def _effort_payload(self, reasoning_effort: str | None) -> dict[str, Any]:
-        """Extra body params for the requested effort ({} when unset/unsupported)."""
-        effort = _resolve_effort(reasoning_effort, self._default_effort, provider=self.spec.name)
-        if effort and self.spec.reasoning == "openai":
-            return {"reasoning_effort": effort}
-        return {}
+    def _effort_payload(
+        self, reasoning_effort: str | None, model: str | None = None
+    ) -> dict[str, Any]:
+        return effort_payload(self, reasoning_effort, model or self.model)
 
     @property
     def supports_thinking_toggle(self) -> bool:
@@ -130,7 +128,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            **(self._effort_payload(reasoning_effort) if thinking is not False else {}),
+            **(self._effort_payload(reasoning_effort, model) if thinking is not False else {}),
         }
         if thinking is not None:
             payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
@@ -163,6 +161,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
                 self.client,
                 "/chat/completions",
                 payload,
+                headers=session_headers(self.spec.name, session_id),
                 retry_429=self.spec.name != "kiro",
             )
             if self.spec.name == "kiro" and resp.status_code in (402, 429):
@@ -251,7 +250,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
-            **self._effort_payload(reasoning_effort),
+            **self._effort_payload(reasoning_effort, model),
         }
         if thinking is not None:
             payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
@@ -283,6 +282,7 @@ class DirectProvider(LLMProvider, RateLimitBinding):
                         self.client,
                         "/chat/completions",
                         payload,
+                        headers=session_headers(self.spec.name, session_id),
                         retry_429=self.spec.name != "kiro",
                         # This loop owns the whole attempt (open + body), so the
                         # helper must not multiply the transport retry budget.
