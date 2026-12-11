@@ -1,5 +1,13 @@
-<!-- LOGO PLACEHOLDER: replace with docs/assets/readme/logo.svg -->
-<p align="center"><code>[ MACHINA HARNESS LOGO ]</code></p>
+<pre align="center">
++--------------------------+
+|                          |
+|         |\  /|           |
+|         | \/ |           |
+|         |    |           |
+|                          |
+|   &gt; machina_             |
++--------------------------+
+</pre>
 
 <h1 align="center">Machina</h1>
 
