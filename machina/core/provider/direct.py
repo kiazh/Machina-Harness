@@ -17,7 +17,7 @@ from machina.core.metrics import record_llm_call as _record_llm_call
 from machina.core.models import LLMResponse, StreamEvent, ToolDefinition
 from machina.core.provider._log import logger
 from machina.core.provider.audit import audit_log
-from machina.core.provider.base import LLMProvider, effective_thinking
+from machina.core.provider.base import LLMProvider
 from machina.core.provider.caches import _cache_get, _cache_key, _cache_put, _caller_identity
 from machina.core.provider.rate_limit import RateLimitBinding
 from machina.core.provider.reasoning import _resolve_effort, normalize_reasoning_effort
@@ -29,6 +29,7 @@ from machina.core.provider.streaming import (
     fail_stream,
     openai_stream_events,
 )
+from machina.core.provider.thinking import effective_thinking
 from machina.core.provider.transport import (
     _MAX_TRANSPORT_RETRIES,
     ReservationSettlement,
@@ -123,7 +124,6 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         _validate_messages(messages)
         _validate_params(temperature, max_tokens)
         thinking = effective_thinking(self, thinking)
-
         model = model or self.model
         payload: dict[str, Any] = {
             "model": model,

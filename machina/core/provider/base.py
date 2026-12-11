@@ -3,16 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from typing import Any
 
 from machina.core.models import LLMResponse, StreamEvent, ToolDefinition
-
-
-def effective_thinking(provider: Any, thinking: bool | None) -> bool | None:
-    """Drop the OpenCode Go/DeepSeek thinking toggle on routes that reject it."""
-    if not provider.supports_thinking_toggle:
-        return None
-    return getattr(provider, "_default_thinking", None) if thinking is None else thinking
 
 
 # ---------------------------------------------------------------------------
