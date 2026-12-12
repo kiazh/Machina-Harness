@@ -220,6 +220,18 @@ test("exit settles outstanding dialogs and prevents new overlays", async () => {
 	assert.equal(await app.pick("After exit", []), undefined);
 });
 
+test("the app shell sees an open menu as an active overlay", async (t) => {
+	const { app } = await boot();
+	t.after(() => app.exit());
+	const shell = (app as unknown as {
+		shell: { overlayActive?: () => boolean };
+	}).shell;
+	assert.equal(shell.overlayActive?.(), false, "no dim without a dialog");
+	const picking = app.pick("Choice", [{ value: "a", label: "A" }]);
+	assert.equal(shell.overlayActive?.(), true, "the menu dims the page behind it");
+	void picking;
+});
+
 test("menus request the shared larger centered overlay", async (t) => {
 	const { app, tui, type } = await boot();
 	t.after(() => app.exit());
