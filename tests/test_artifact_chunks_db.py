@@ -47,7 +47,10 @@ async def test_ranked_search_matches_heading_and_trigram_fallback(disposable_pos
         "tool:test", content, session_id=owner.id, agent_id=owner.agent_id
     )
     ranked = await artifacts.artifact_store.search_page(
-        "calibration juniper drift", session_id=owner.id, agent_id=owner.agent_id
+        "calibration juniper drift",
+        session_id=owner.id,
+        agent_id=owner.agent_id,
+        mode="auto",
     )
     assert ranked["mode"] == "ranked"
     assert ranked["matches"]
@@ -85,7 +88,11 @@ async def test_ranked_search_cursor_pages_stably(disposable_postgres, monkeypatc
         "tool:test", content, session_id=owner.id, agent_id=owner.agent_id
     )
     first = await artifacts.artifact_store.search_page(
-        "needle marker", session_id=owner.id, agent_id=owner.agent_id, limit=1
+        "needle marker",
+        session_id=owner.id,
+        agent_id=owner.agent_id,
+        limit=1,
+        mode="auto",
     )
     assert first["matches"] and first["next_cursor"]
     second = await artifacts.artifact_store.search_page(
@@ -94,6 +101,7 @@ async def test_ranked_search_cursor_pages_stably(disposable_postgres, monkeypatc
         agent_id=owner.agent_id,
         limit=1,
         cursor=first["next_cursor"],
+        mode="auto",
     )
     assert second["matches"]
     assert second["matches"][0]["artifact_id"] == stored["artifact_id"]
@@ -120,7 +128,10 @@ async def test_ranked_search_excludes_expired_and_falls_back_honestly(
         stored["artifact_id"],
     )
     page = await artifacts.artifact_store.search_page(
-        "unique-marker-98765", session_id=owner.id, agent_id=owner.agent_id
+        "unique-marker-98765",
+        session_id=owner.id,
+        agent_id=owner.agent_id,
+        mode="auto",
     )
     assert page["matches"] == []
     assert page["mode"] == "literal"
@@ -147,7 +158,10 @@ async def test_old_artifact_is_backfilled_lazily(disposable_postgres, monkeypatc
     )
     assert before == 0
     page = await artifacts.artifact_store.search_page(
-        "ancient needle recorded", session_id=owner.id, agent_id=owner.agent_id
+        "ancient needle recorded",
+        session_id=owner.id,
+        agent_id=owner.agent_id,
+        mode="auto",
     )
     assert page["matches"]
     assert page["backfilled"] >= 1
