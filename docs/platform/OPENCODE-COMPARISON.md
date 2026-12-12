@@ -13,9 +13,10 @@ breadth, native-provider compaction, and workspace API breadth. Machina now
 measures lower first-request input overhead on one fixed task
 ([method and limits](HEAD_TO_HEAD.md)). A separate scripted suite checks
 harness/tool-loop fidelity ([method](HEAD_TO_HEAD_SUITE.md)); it does not
-measure model quality. A 10-task ×3 live suite now records task success, wall
-time, fresh/total tokens, and shadow cost; it is a small-sample,
-provider-variance-limited comparison, not a universal ranking.
+measure model quality. In the latest 10-task ×3 live suite, Machina kept
+**30/30** and posted the lowest suite wall median (**275.5s**) and total tokens
+(**392,677**); it won 7/10 per-task wall comparisons, so this is a
+small-sample result, not a proven overall speed advantage.
 
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
 live, one event schema is live, every canonical operation resolves to a real
@@ -37,7 +38,7 @@ guided action that provisions PostgreSQL and launches the app.
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get`, `artifact.list`, and `workspace.get` are canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch; macOS native acceptance passed | OpenCode (simplicity), Machina (guided setup) |
-| Token efficiency | Mature | First request: **2,101 vs 6,361** input tokens (0.33×). Live 10-task ×3 suite: Machina **30/30**, **503,992 total tokens** vs OpenCode 1,977,160 and Hermes 1,252,786; OpenCode is faster on wall time in that run. Optimized turn path measured separately. Deterministic prompt/tool/compaction budgets with a CI gate | Machina on total tokens; OpenCode on wall time in the current suite; unproven overall |
+| Token efficiency | Mature | First request: **2,101 vs 6,361** input tokens (0.33×). Live 10-task ×3 suite: Machina **30/30**, **275.5s** suite wall median, **392,677 total tokens**, **$0.023** shadow cost; OpenCode 29/30, 522.4s, 2,346,029 total, $0.035; Hermes 29/30, 525.3s, 1,442,321 total, $0.026. Per-task wall wins are 7/10, so the wall lead is not statistically significant. Deterministic prompt/tool/compaction budgets with a CI gate | Machina on total tokens and suite wall median; per-task wall mixed; unproven overall |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | One action: asks DB/provider/MCP choices, provisions, verifies, launches | Parity on supported hosts |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
@@ -69,9 +70,46 @@ free).
 
 Machina kept **30/30**, cut total processed tokens ~22% and shadow cost ~20%,
 but wall time rose ~18% and fresh tokens ~5% versus before. OpenCode became
-reliable (30/30) and is now the wall-time leader in this suite. The before
-OpenCode median includes two run-3 failures/timeouts, so the before/after wall
+reliable (30/30) and was the wall-time leader in that run. The before OpenCode
+median includes two run-3 failures/timeouts, so the before/after wall
 comparison is not a clean product delta.
+
+**After (perf)** — code at `36a138d` (includes `5247bdc`):
+
+| Harness | Pass | Wall median | Fresh tokens | Total tokens | Shadow cost |
+|---|---:|---:|---:|---:|---:|
+| Machina | **30/30** | **275.5s** | 125,671 | **392,677** | **$0.023** |
+| OpenCode | 29/30 | 522.4s | 153,769 | 2,346,029 | $0.035 |
+| Hermes | 29/30 | 525.3s | **100,650** | 1,442,321 | $0.026 |
+
+The optimized turn path cut Machina wall time **31.8%** versus before
+(403.8s → 275.5s), fresh tokens **22.8%** (162,818 → 125,671), total tokens
+**39.4%** (647,994 → 392,677), and shadow cost **23.3%**. Against the pre-perf
+run, wall fell **42.0%** and total tokens **22.1%**.
+
+The paired per-task wall ratio versus OpenCode is 0.863 with 7/10 wins
+(p ≈ 0.17); the total-token ratio is 0.202 with 10/10 wins (p = 0.001).
+OpenCode's median run still spends 207s in `design`, and another OpenCode run
+hit a 600s design timeout; Hermes' median run includes one review failure.
+Cross-run wall comparisons therefore remain provider-variance-limited.
+Machina is reliably ahead on processed tokens, not yet on every per-task wall
+comparison.
+
+### Held-out suite
+
+Six different tasks (bug fix, feature, refactor, review, data cleanup, web),
+two repetitions, same model and settings:
+
+| Harness | Pass | Wall total | Fresh tokens | Total tokens |
+|---|---:|---:|---:|---:|
+| Machina | 11/12 | 484s | 129,772 | 395,988 |
+| OpenCode | 11/12 | 595s | 138,891 | 1,570,451 |
+| Hermes | **12/12** | **342s** | **65,282** | 1,194,566 |
+
+Both Machina and OpenCode hit one 180s timeout on the same held-out web task
+with no usage recorded. A direct Machina recheck passed in 10s and timed out
+once, so it is counted as a failure but looks like a flaky startup/provider
+stall rather than a deterministic checker failure.
 
 ### Turn-time optimization A/B
 
@@ -90,8 +128,8 @@ Per-phase tracing shows the deterministic part: post-turn memory extraction
 fell from **~8.8s to ~3.5s per task**, and the routine-skill prompt change
 removed extra `tool_load`/`skill_list`/`skill_read` round trips. The large
 wall ratios are partly provider variance; they are not a universal speed
-claim. The full optimized 3×10 run is recorded separately in the workspace
-benchmark artifacts.
+claim. The full optimized 3×10 run above keeps the same direction: 30/30 at a
+275.5s median.
 
 ### Other measured limits
 
