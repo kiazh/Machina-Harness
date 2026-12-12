@@ -169,6 +169,15 @@ def _current_pipeline_identity() -> tuple[
     )
 
 
+def _normalize_pipeline_identity(identity):
+    """Accept pre-backend 3-tuples while comparing against the current 4-tuple."""
+    if identity is None:
+        return None
+    if len(identity) == 3:
+        return (*identity, _current_vector_backend_identity())
+    return identity
+
+
 def _build_shared_pipeline() -> RAGPipeline:
     """Choose the configured reranker (AH-AUDIT-036).
 
@@ -276,8 +285,10 @@ async def _select_pipeline_locked() -> RAGPipeline:
     before it retained it, and close the pipeline the caller is about to use.
     """
     global _rag_pipeline, _rag_pipeline_identity
-    current = _current_pipeline_identity()
-    if _rag_pipeline is None or _rag_pipeline_identity != current:
+    current = _normalize_pipeline_identity(_current_pipeline_identity())
+    assert current is not None
+    stored = _normalize_pipeline_identity(_rag_pipeline_identity)
+    if _rag_pipeline is None or stored != current:
         previous = _rag_pipeline
         _rag_pipeline = _build_shared_pipeline()
         # Record the identity the reranker actually bound to. When the
