@@ -108,7 +108,75 @@ They are the only evidence you may use to answer the benchmark question.
 Question: {question}
 Answer:"""
 
-#: Memori's published judge prompt (CORRECT/WRONG, generous on paraphrase/date).
+#: Concise extractive answer prompt. It asks for the shortest supported span
+#: instead of the Memori prompt's multi-step reasoning, which matters for a
+#: reasoning model that bills thinking tokens before the answer. Used in the
+#: LoCoMo answer-prompt ablation; the published prompt remains the default.
+ANSWER_PROMPT_CONCISE = """Answer the question using only the evidence.
+
+Rules:
+- Reply with a short phrase of 1-5 words.
+- Copy the exact wording, date, or number from the evidence that answers the question.
+- Do not explain, do not add a sentence, do not say "based on the evidence".
+- If the evidence does not contain the answer, reply exactly: unknown
+
+Evidence:
+{memories}
+
+Question: {question}
+Answer:"""
+
+ANSWER_PROMPT_EVIDENCE_FIRST = """Evidence:
+{memories}
+
+Question: {question}
+
+Write the shortest answer that is directly supported by the evidence. Use the
+exact words, date, or number from the evidence. No explanation. If the
+evidence does not contain the answer, write: unknown
+
+Answer:"""
+
+ANSWER_PROMPT_ADAPTIVE = """Answer the question using only the evidence.
+
+Rules:
+- If the question asks why or how, give the reason in one short sentence.
+- Otherwise reply with a short phrase of 1-5 words.
+- Copy the exact wording, date, or number from the evidence whenever possible.
+- Do not add filler or explain your reasoning.
+- If the evidence does not contain the answer, reply exactly: unknown
+
+Evidence:
+{memories}
+
+Question: {question}
+Answer:"""
+
+ANSWER_PROMPTS = {
+    "memori": ANSWER_PROMPT,
+    "concise": ANSWER_PROMPT_CONCISE,
+    "evidence_first": ANSWER_PROMPT_EVIDENCE_FIRST,
+    "adaptive": ANSWER_PROMPT_ADAPTIVE,
+}
+
+
+def answer_prompt_template(name: str) -> str:
+    """Resolve an answer-prompt arm name, rejecting unknown arms loudly."""
+    try:
+        return ANSWER_PROMPTS[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown answer prompt {name!r}; choose one of {', '.join(sorted(ANSWER_PROMPTS))}"
+        ) from None
+
+
+#: Memori's published judge prompt (CORRECT/WRONG, generous on paraphrase/date),
+#: hardened with two strict rules. The published prompt scored a blank answer
+#: CORRECT on 7 of 7 gold-evidence questions: an empty answer has no content to
+#: contradict the gold, so a purely generous grader drifts to CORRECT. The
+#: blank/refusal rule and the different-fact rule close that hole without
+#: narrowing the paraphrase and date-format tolerance the published rubric
+#: depends on.
 JUDGE_PROMPT = """Your task is to label an answer to a question as 'CORRECT' or 'WRONG'. You will be given the following data:
     (1) a question (posed by one user to another user),
     (2) a 'gold' (ground truth) answer,
@@ -122,6 +190,10 @@ Gold answer: A shell necklace
 The generated answer might be much longer, but you should be generous with your grading - as long as it touches on the same topic as the gold answer, it should be counted as CORRECT.
 
 For time related questions, the gold answer will be a specific date, month, year, etc. The generated answer might be much longer or use relative time references (like "last Tuesday" or "next month"), but you should be generous with your grading - as long as it refers to the same date or time period as the gold answer, it should be counted as CORRECT. Even if the format differs (e.g., "May 7th" vs "7 May"), consider it CORRECT if it's the same date.
+
+Strict rules (these override the generosity above):
+- If the generated answer is blank, refuses, says it does not know, or says the information is not mentioned/available, it is WRONG.
+- If the generated answer gives a different person, place, object, or date than the gold answer, it is WRONG. Being on the same broad topic is not enough when the specific fact differs.
 
 Question: {question}
 Gold answer: {gold_answer}
@@ -416,6 +488,12 @@ class MemoryAnswerMetrics:
     per_category: dict[int, dict[str, Any]]
     wall_ms: float = 0.0
     evidence_token_limit: int | None = None
+    mean_answer_ms: float = 0.0
+    mean_judge_ms: float = 0.0
+    answer_prompt_tokens: int = 0
+    answer_completion_tokens: int = 0
+    judge_prompt_tokens: int = 0
+    judge_completion_tokens: int = 0
     scores: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self, *, include_scores: bool = False) -> dict[str, Any]:
@@ -472,6 +550,20 @@ def _answer_metrics(
         mean_evidence_tokens=statistics.mean(score["evidence_tokens"] for score in scores),
         mean_evidence_chars=statistics.mean(score["evidence_chars"] for score in scores),
         mean_retrieval_ms=statistics.mean(score["retrieval_ms"] for score in scores),
+        mean_answer_ms=statistics.mean(float(score.get("answer_ms", 0.0)) for score in scores),
+        mean_judge_ms=statistics.mean(float(score.get("judge_ms", 0.0)) for score in scores),
+        answer_prompt_tokens=sum(
+            int((score.get("answer_usage") or {}).get("prompt_tokens") or 0) for score in scores
+        ),
+        answer_completion_tokens=sum(
+            int((score.get("answer_usage") or {}).get("completion_tokens") or 0) for score in scores
+        ),
+        judge_prompt_tokens=sum(
+            int((score.get("judge_usage") or {}).get("prompt_tokens") or 0) for score in scores
+        ),
+        judge_completion_tokens=sum(
+            int((score.get("judge_usage") or {}).get("completion_tokens") or 0) for score in scores
+        ),
         per_category=per_category,
         wall_ms=wall_ms,
         evidence_token_limit=evidence_token_limit,
@@ -884,6 +976,8 @@ async def evaluate_session_retrieval(
     selection: str = "mmr",
     include_dates: bool = True,
     adaptive_dates: bool = False,
+    session_penalty: float = 0.0,
+    update_access: bool = False,
     category: int | None = None,
     max_questions: int | None = None,
     concurrency: int = 4,
@@ -944,6 +1038,8 @@ async def evaluate_session_retrieval(
                 selection=selection,
                 include_dates=include_dates
                 and (not adaptive_dates or query_needs_dates(question.text)),
+                session_penalty=session_penalty,
+                update_access=update_access,
             )
             elapsed = (time.perf_counter() - started) * 1000
 
@@ -1064,23 +1160,34 @@ def _set_phase(provider: Any, phase: str) -> None:
         provider.phase = phase
 
 
-async def _complete(
+async def _complete_timed(
     provider: Any,
     prompt: str,
     *,
     max_tokens: int = 256,
     retries: int = 3,
-) -> str:
+    timeout: float | None = None,
+) -> tuple[str, dict[str, Any], float]:
+    """Complete with retries, returning content, token usage, and latency.
+
+    ``timeout`` is a hard wall-clock cap per attempt. A streaming gateway can
+    keep a connection alive with tiny keepalive chunks while making no
+    progress; a socket read timeout alone never fires. The cap turns that into
+    a retry instead of a multi-hour stall.
+    """
     from machina.core.exceptions import RateLimitError
 
+    started = time.perf_counter()
     for attempt in range(max(1, retries)):
         try:
-            response = await provider.complete(
+            call = provider.complete(
                 [{"role": "user", "content": prompt}],
                 temperature=0.0,
                 max_tokens=max_tokens,
             )
-            return (response.content or "").strip()
+            response = await (asyncio.wait_for(call, timeout) if timeout else call)
+            usage = dict(getattr(response, "usage", None) or {})
+            return (response.content or "").strip(), usage, (time.perf_counter() - started) * 1000
         except RateLimitError:
             # A quota limit is not transient on the timescale of a benchmark
             # retry; abort so the per-question checkpoint is preserved.
@@ -1089,7 +1196,18 @@ async def _complete(
             if attempt + 1 >= max(1, retries):
                 raise
             await asyncio.sleep(2**attempt)
-    return ""
+    return "", {}, (time.perf_counter() - started) * 1000
+
+
+async def _complete(
+    provider: Any,
+    prompt: str,
+    *,
+    max_tokens: int = 256,
+    retries: int = 3,
+) -> str:
+    content, _, _ = await _complete_timed(provider, prompt, max_tokens=max_tokens, retries=retries)
+    return content
 
 
 def _parse_judge(response: str) -> str | None:
@@ -1111,6 +1229,37 @@ def _parse_judge(response: str) -> str | None:
     return None
 
 
+async def judge_answer(
+    judge_provider: Any,
+    question: str,
+    gold_answer: Any,
+    generated_answer: str,
+    *,
+    timeout: float | None = 120.0,
+) -> tuple[str | None, str, dict[str, Any], float]:
+    """Judge one answer with a deterministic blank-answer guard.
+
+    A blank generation is not a judgement call: it contains no fact that could
+    match the gold answer, so it is WRONG without spending a model call. The
+    published rubric was generous enough to score blanks CORRECT on 7 of 7
+    gold-evidence questions, which inflated every arm that had empty answers.
+    Returns ``(label, raw_response, usage, latency_ms)``.
+    """
+    answer = (generated_answer or "").strip()
+    if not answer:
+        return "WRONG", "", {}, 0.0
+    raw, usage, elapsed_ms = await _complete_timed(
+        judge_provider,
+        JUDGE_PROMPT.format(
+            question=question,
+            gold_answer=gold_answer,
+            generated_answer=answer,
+        ),
+        timeout=timeout,
+    )
+    return _parse_judge(raw), raw, usage, elapsed_ms
+
+
 async def evaluate_memory_answers(
     conversations: Sequence[Conversation],
     index: MemoryIndex,
@@ -1124,6 +1273,11 @@ async def evaluate_memory_answers(
     selection: str = "mmr",
     include_dates: bool = True,
     adaptive_dates: bool = False,
+    session_penalty: float = 0.0,
+    update_access: bool = False,
+    answer_prompt: str = "memori",
+    answer_timeout: float = 180.0,
+    judge_timeout: float = 120.0,
     category: int | None = None,
     max_questions: int | None = None,
     judge: bool = False,
@@ -1173,27 +1327,33 @@ async def evaluate_memory_answers(
                 selection=selection,
                 include_dates=include_dates
                 and (not adaptive_dates or query_needs_dates(question.text)),
+                session_penalty=session_penalty,
+                update_access=update_access,
             )
             retrieval_ms = (time.perf_counter() - started) * 1000
             memories = digest.text or "No relevant memories were found."
             _set_phase(provider, "answer")
-            answer = await _complete(
+            answer, answer_usage, answer_ms = await _complete_timed(
                 provider,
-                ANSWER_PROMPT.format(memories=memories, question=question.text),
+                answer_prompt_template(answer_prompt).format(
+                    memories=memories, question=question.text
+                ),
                 max_tokens=answer_max_tokens,
+                timeout=answer_timeout,
             )
             label = None
+            judge_raw = ""
+            judge_usage: dict[str, Any] = {}
+            judge_ms = 0.0
             if judge:
                 _set_phase(judge_provider or provider, "judge")
-                judged = await _complete(
+                label, judge_raw, judge_usage, judge_ms = await judge_answer(
                     judge_provider or provider,
-                    JUDGE_PROMPT.format(
-                        question=question.text,
-                        gold_answer=question.answer,
-                        generated_answer=answer,
-                    ),
+                    question.text,
+                    question.answer,
+                    answer,
+                    timeout=judge_timeout,
                 )
-                label = _parse_judge(judged)
             result = {
                 "question": question.text,
                 "category": question.category,
@@ -1202,6 +1362,11 @@ async def evaluate_memory_answers(
                 "f1": token_f1(answer, question.answer),
                 "exact_match": normalize_answer(answer) == normalize_answer(question.answer),
                 "judge_label": label,
+                "judge_raw": judge_raw,
+                "answer_ms": answer_ms,
+                "judge_ms": judge_ms,
+                "answer_usage": answer_usage,
+                "judge_usage": judge_usage,
                 "evidence_tokens": get_token_count(memories),
                 "evidence_chars": len(memories),
                 "retrieval_ms": retrieval_ms,
@@ -1255,6 +1420,9 @@ async def evaluate_lexical_answers(
     judge_provider: Any | None = None,
     answer_max_tokens: int = 256,
     source_metadata: bool = True,
+    answer_prompt: str = "memori",
+    answer_timeout: float = 180.0,
+    judge_timeout: float = 120.0,
     concurrency: int = 4,
     prior_scores: Sequence[dict[str, Any]] = (),
     checkpoint: Callable[[dict[str, Any]], None] | None = None,
@@ -1302,23 +1470,27 @@ async def evaluate_lexical_answers(
             )
             retrieval_ms = (time.perf_counter() - started) * 1000
             _set_phase(provider, "answer")
-            answer = await _complete(
+            answer, answer_usage, answer_ms = await _complete_timed(
                 provider,
-                ANSWER_PROMPT.format(memories=memories, question=question.text),
+                answer_prompt_template(answer_prompt).format(
+                    memories=memories, question=question.text
+                ),
                 max_tokens=answer_max_tokens,
+                timeout=answer_timeout,
             )
             label = None
+            judge_raw = ""
+            judge_usage: dict[str, Any] = {}
+            judge_ms = 0.0
             if judge:
                 _set_phase(judge_provider or provider, "judge")
-                judged = await _complete(
+                label, judge_raw, judge_usage, judge_ms = await judge_answer(
                     judge_provider or provider,
-                    JUDGE_PROMPT.format(
-                        question=question.text,
-                        gold_answer=question.answer,
-                        generated_answer=answer,
-                    ),
+                    question.text,
+                    question.answer,
+                    answer,
+                    timeout=judge_timeout,
                 )
-                label = _parse_judge(judged)
             result = {
                 "question": question.text,
                 "category": question.category,
@@ -1327,6 +1499,11 @@ async def evaluate_lexical_answers(
                 "f1": token_f1(answer, question.answer),
                 "exact_match": normalize_answer(answer) == normalize_answer(question.answer),
                 "judge_label": label,
+                "judge_raw": judge_raw,
+                "answer_ms": answer_ms,
+                "judge_ms": judge_ms,
+                "answer_usage": answer_usage,
+                "judge_usage": judge_usage,
                 "evidence_tokens": get_token_count(memories),
                 "evidence_chars": len(memories),
                 "retrieval_ms": retrieval_ms,
@@ -1356,11 +1533,30 @@ class _CountingProvider:
         self.calls = 0
         self.phase = "answer"
         self.calls_by_phase: dict[str, int] = defaultdict(int)
+        self.tokens_by_phase: dict[str, dict[str, int]] = defaultdict(
+            lambda: {
+                "prompt": 0,
+                "completion": 0,
+                "total": 0,
+                "cache_read": 0,
+                "cache_reported": 0,
+            }
+        )
 
     async def complete(self, *args: Any, **kwargs: Any) -> Any:
         self.calls += 1
         self.calls_by_phase[self.phase] += 1
-        return await self._provider.complete(*args, **kwargs)
+        response = await self._provider.complete(*args, **kwargs)
+        usage = dict(getattr(response, "usage", None) or {})
+        bucket = self.tokens_by_phase[self.phase]
+        bucket["prompt"] += int(usage.get("prompt_tokens") or 0)
+        bucket["completion"] += int(usage.get("completion_tokens") or 0)
+        bucket["total"] += int(usage.get("total_tokens") or 0)
+        cache_read = usage.get("cache_read_tokens")
+        if cache_read is not None:
+            bucket["cache_read"] += int(cache_read or 0)
+            bucket["cache_reported"] += 1
+        return response
 
     async def __aenter__(self) -> _CountingProvider:
         await self._provider.__aenter__()
@@ -1419,13 +1615,20 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     if not variants and not args.baseline_lexical:
         raise ValueError("at least one prompt variant or --baseline-lexical is required")
     prefix = args.agent_prefix or f"locomo-memory-{uuid.uuid4().hex[:10]}"
-    answer_provider = _CountingProvider(get_provider(provider=args.provider, model=args.model))
+    answer_provider = _CountingProvider(
+        get_provider(
+            provider=args.provider,
+            model=args.model,
+            read_timeout=args.provider_read_timeout,
+        )
+    )
     answer_model = getattr(answer_provider, "model", None) or args.model
     if args.judge_provider or args.judge_model:
         judge_provider = _CountingProvider(
             get_provider(
                 provider=args.judge_provider or args.provider,
                 model=args.judge_model,
+                read_timeout=args.provider_read_timeout,
             )
         )
     else:
@@ -1588,6 +1791,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         selection=args.digest_selection,
                         include_dates=not args.no_digest_dates,
                         adaptive_dates=args.digest_adaptive_dates,
+                        session_penalty=args.session_penalty,
+                        update_access=not args.no_access_updates,
                         category=args.category,
                         max_questions=args.max_questions,
                         concurrency=args.concurrency,
@@ -1612,6 +1817,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                             "selection": args.digest_selection,
                             "include_dates": not args.no_digest_dates,
                             "adaptive_dates": args.digest_adaptive_dates,
+                            "session_penalty": args.session_penalty,
+                            "update_access": not args.no_access_updates,
+                            "answer_prompt": args.answer_prompt,
+                            "answer_timeout": args.answer_timeout,
+                            "judge_timeout": args.judge_timeout,
                             "category": args.category,
                             "max_questions": args.max_questions,
                             "judge": args.judge,
@@ -1635,6 +1845,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                         selection=args.digest_selection,
                         include_dates=not args.no_digest_dates,
                         adaptive_dates=args.digest_adaptive_dates,
+                        session_penalty=args.session_penalty,
+                        update_access=not args.no_access_updates,
+                        answer_prompt=args.answer_prompt,
+                        answer_timeout=args.answer_timeout,
+                        judge_timeout=args.judge_timeout,
                         category=args.category,
                         max_questions=args.max_questions,
                         judge=args.judge,
@@ -1676,6 +1891,9 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 judge_provider=judge_provider,
                 answer_max_tokens=args.answer_max_tokens,
                 source_metadata=True,
+                answer_prompt=args.answer_prompt,
+                answer_timeout=args.answer_timeout,
+                judge_timeout=args.judge_timeout,
                 concurrency=args.concurrency,
                 prior_scores=partial["scores"],
                 checkpoint=arm_checkpoint(partial),
@@ -1719,6 +1937,15 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
                 "judge": judge_provider.calls_by_phase.get("judge", 0),
                 "extraction": answer_provider.calls_by_phase.get("extraction", 0),
             },
+            "tokens": {
+                "answer": answer_provider.tokens_by_phase.get("answer", {}),
+                "extraction": answer_provider.tokens_by_phase.get("extraction", {}),
+                "judge": (
+                    judge_provider.tokens_by_phase.get("judge", {})
+                    if judge_provider is not answer_provider
+                    else answer_provider.tokens_by_phase.get("judge", {})
+                ),
+            },
         }
         await answer_provider.close()
         if judge_provider is not answer_provider:
@@ -1759,6 +1986,12 @@ def main() -> None:
     parser.add_argument("--max-items", type=int, default=6, help="Digest fact budget")
     parser.add_argument("--max-chars", type=int, default=1200, help="Digest character budget")
     parser.add_argument("--candidate-limit", type=int, default=16)
+    parser.add_argument(
+        "--session-penalty",
+        type=float,
+        default=0.0,
+        help="Utility penalty for a second fact from an already-selected session",
+    )
     parser.add_argument("--digest-diversity", type=float, default=0.28)
     parser.add_argument(
         "--digest-selection",
@@ -1813,7 +2046,36 @@ def main() -> None:
         default="lexical",
         help="Name of the lexical arm in the output (use distinct labels for caps)",
     )
+    parser.add_argument(
+        "--answer-prompt",
+        choices=("memori", "concise", "evidence_first", "adaptive"),
+        default="memori",
+        help="Answer prompt arm (see ANSWER_PROMPTS)",
+    )
+    parser.add_argument(
+        "--no-access-updates",
+        action="store_true",
+        help="Do not mutate memory access stats during retrieval evaluation",
+    )
+    parser.add_argument(
+        "--answer-timeout",
+        type=float,
+        default=180.0,
+        help="Hard wall-clock cap per answer attempt (seconds)",
+    )
+    parser.add_argument(
+        "--judge-timeout",
+        type=float,
+        default=120.0,
+        help="Hard wall-clock cap per judge attempt (seconds)",
+    )
     parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument(
+        "--provider-read-timeout",
+        type=float,
+        help="Socket read budget in seconds for reasoning-heavy providers "
+        "(default: the provider spec's value)",
+    )
     parser.add_argument("--agent-prefix", help="Reuse a stable agent prefix")
     parser.add_argument(
         "--reuse-index",
@@ -1857,8 +2119,14 @@ def main() -> None:
         parser.error("--baseline-max-tokens must be positive")
     if args.answer_max_tokens < 1:
         parser.error("--answer-max-tokens must be positive")
+    if args.provider_read_timeout is not None and args.provider_read_timeout <= 0:
+        parser.error("--provider-read-timeout must be positive")
+    if args.answer_timeout <= 0 or args.judge_timeout <= 0:
+        parser.error("--answer-timeout and --judge-timeout must be positive")
     if not 0.0 <= args.digest_diversity <= 1.0:
         parser.error("--digest-diversity must be between 0 and 1")
+    if not 0.0 <= args.session_penalty <= 1.0:
+        parser.error("--session-penalty must be between 0 and 1")
     if not args.baseline_label.strip():
         parser.error("--baseline-label must not be empty")
     result = asyncio.run(_run(args))

@@ -159,6 +159,7 @@ class MemoryRetriever:
         persona_enabled: bool | None = None,
         default_emotion: str | None = None,
         limit: int | None = None,
+        update_access: bool = True,
     ) -> list[RetrievedMemory]:
         """Retrieve relevant memories for a query.
 
@@ -186,6 +187,9 @@ class MemoryRetriever:
             default_emotion: Override for ``persona_default_emotion`` config.
             limit: Candidate/result limit for this call. Defaults to
                 ``self.top_k``; the digest path raises it to see more facts.
+            update_access: Record the returned memories as accessed. Benchmark
+                replays pass False so a scoring pass cannot change the next
+                pass's recency tiebreak.
 
         Returns:
             List of RetrievedMemory objects, sorted by relevance score.
@@ -316,7 +320,7 @@ class MemoryRetriever:
 
         # Update access stats for retrieved memories (batch)
         ids_to_update = [rm.memory.id for rm in candidates[:wanted]]
-        if ids_to_update:
+        if update_access and ids_to_update:
             try:
                 await self.store.batch_update_access(ids_to_update)
             except Exception:
@@ -359,12 +363,17 @@ class MemoryRetriever:
         selection: str = "mmr",
         include_dates: bool = True,
         adaptive_dates: bool = False,
+        session_penalty: float = 0.0,
+        update_access: bool = True,
     ) -> MemoryDigest:
         """Retrieve a wider candidate set, then compress it into a bounded digest.
 
         The normal path returns top-k rows. This path deliberately over-fetches
         so complementary facts can outrank near-duplicates during selection.
         It is deterministic and performs no extra provider call.
+        ``session_penalty`` discourages a second fact from an already-used
+        session, which converts candidate session recall into selected session
+        recall on multi-session questions.
         """
         wanted = max(max_items, self.top_k, min(64, candidate_limit))
         candidates = await self.retrieve(
@@ -379,6 +388,7 @@ class MemoryRetriever:
             persona_enabled=persona_enabled,
             default_emotion=default_emotion,
             limit=wanted,
+            update_access=update_access,
         )
         digest = build_memory_digest(
             candidates,
@@ -388,6 +398,7 @@ class MemoryRetriever:
             diversity=diversity,
             selection=selection,
             include_dates=include_dates and (not adaptive_dates or query_needs_dates(query)),
+            session_penalty=session_penalty,
         )
         log_event(
             "memory.retrieve.digest",

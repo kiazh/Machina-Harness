@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
+from machina.core.config import config
 from machina.core.context import NULL_EVENT_SEQ_ASC, context_manager
 from machina.core.models import ContextChunk
 from machina.core.provider import LLMProvider, audit_log
@@ -870,7 +871,8 @@ class MemoryConsolidator:
         try:
             from machina.core.usage import usage_store
 
-            async with self._extraction_provider() as provider, asyncio.timeout(30):
+            extraction_timeout = float(config.get("memory_extraction_timeout") or 30.0)
+            async with self._extraction_provider() as provider, asyncio.timeout(extraction_timeout):
                 response = await usage_store.complete_call(
                     provider,
                     session_id,
@@ -883,6 +885,7 @@ class MemoryConsolidator:
                         {"role": "user", "content": conversation},
                     ],
                     tools=[],
+                    max_tokens=int(config.get("memory_extraction_max_tokens") or 4096),
                     purpose="memory_consolidation",
                 )
             # Parse LLM response as JSON array

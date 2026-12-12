@@ -19,11 +19,12 @@ def _memory(
     category: str = "fact",
     importance: float = 0.5,
     created_at: datetime | None = None,
+    session_id: uuid.UUID | None = None,
 ) -> RetrievedMemory:
     return RetrievedMemory(
         memory=MemoryEntry(
             id=uuid.uuid5(uuid.NAMESPACE_URL, content),
-            session_id=None,
+            session_id=session_id,
             agent_id="agent",
             content=content,
             category=category,
@@ -271,3 +272,38 @@ def test_query_needs_dates_detects_temporal_cues(query: str) -> None:
 )
 def test_query_needs_dates_leaves_static_questions_alone(query: str) -> None:
     assert not query_needs_dates(query)
+
+
+def test_session_penalty_keeps_a_second_session_in_the_digest() -> None:
+    session_a = uuid.uuid5(uuid.NAMESPACE_URL, "session-a")
+    session_b = uuid.uuid5(uuid.NAMESPACE_URL, "session-b")
+    memories = [
+        _memory("PostgreSQL stores the ledger.", score=1.0, session_id=session_a),
+        _memory("Redis caches sessions.", score=0.9, session_id=session_a),
+        _memory("Python serves the API.", score=0.85, session_id=session_b),
+    ]
+
+    without = select_diverse(memories, "project", max_items=2, max_chars=500)
+    with_penalty = select_diverse(
+        memories, "project", max_items=2, max_chars=500, session_penalty=0.05
+    )
+
+    assert {item.memory.session_id for item in without} == {session_a}
+    assert {item.memory.session_id for item in with_penalty} == {session_a, session_b}
+
+
+@pytest.mark.asyncio
+async def test_retrieve_digest_can_skip_access_updates(monkeypatch) -> None:
+    retriever = MemoryRetriever()
+    candidates = [_memory("The project uses PostgreSQL.", score=0.9)]
+    seen: dict[str, object] = {}
+
+    async def fake_retrieve(**kwargs):
+        seen.update(kwargs)
+        return candidates
+
+    monkeypatch.setattr(retriever, "retrieve", fake_retrieve)
+
+    await retriever.retrieve_digest("database", update_access=False)
+
+    assert seen["update_access"] is False

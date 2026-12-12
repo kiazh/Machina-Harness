@@ -473,3 +473,73 @@ def test_judge_parse_failures_are_not_removed_from_the_denominator() -> None:
     assert metrics.judge_accuracy_parsed == 1.0
     assert metrics.judge_parse_failures == 1
     assert metrics.judge_coverage == 0.5
+
+
+@pytest.mark.asyncio
+async def test_judge_answer_treats_blank_as_wrong_without_a_model_call() -> None:
+    from machina.research.locomo_memory import judge_answer
+
+    class _FailIfCalled:
+        calls = 0
+
+        async def complete(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("blank answers must not reach the judge model")
+
+    judge = _FailIfCalled()
+    label, raw, usage, elapsed = await judge_answer(judge, "q", "gold", "   \n")
+
+    assert label == "WRONG"
+    assert raw == ""
+    assert usage == {}
+    assert elapsed == 0.0
+    assert judge.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_judge_answer_parses_a_nonblank_judgement() -> None:
+    from types import SimpleNamespace
+
+    from machina.research.locomo_memory import judge_answer
+
+    class _Judge:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        async def complete(self, messages, **kwargs):
+            self.prompts.append(messages[0]["content"])
+            return SimpleNamespace(content='{"label": "CORRECT"}')
+
+    judge = _Judge()
+    label, raw, usage, _ = await judge_answer(judge, "q", "gold", "an answer")
+
+    assert label == "CORRECT"
+    assert usage == {}
+    assert raw == '{"label": "CORRECT"}'
+    assert "Strict rules" in judge.prompts[0]
+    assert "blank" in judge.prompts[0]
+
+
+def test_answer_prompt_arms_are_explicit() -> None:
+    from machina.research.locomo_memory import ANSWER_PROMPTS, answer_prompt_template
+
+    assert set(ANSWER_PROMPTS) == {"memori", "concise", "evidence_first", "adaptive"}
+    for name in ANSWER_PROMPTS:
+        assert "{memories}" in answer_prompt_template(name)
+        assert "{question}" in answer_prompt_template(name)
+    with pytest.raises(ValueError, match="unknown answer prompt"):
+        answer_prompt_template("missing")
+
+
+@pytest.mark.asyncio
+async def test_complete_timed_hard_caps_a_stalled_call() -> None:
+    import asyncio
+
+    from machina.research.locomo_memory import _complete_timed
+
+    class _Stalled:
+        async def complete(self, *args, **kwargs):
+            await asyncio.sleep(30)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await _complete_timed(_Stalled(), "prompt", timeout=0.01, retries=1)

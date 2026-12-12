@@ -131,7 +131,9 @@ def validate_dimensions(dimension: int) -> int:
 def validate_bit_width(bit_width: int) -> int:
     """Validate the supported 2/4-bit widths."""
     if type(bit_width) is not int or bit_width not in SUPPORTED_BIT_WIDTHS:
-        raise ValueError(f"turbovec bit width must be one of {SUPPORTED_BIT_WIDTHS}, got {bit_width!r}")
+        raise ValueError(
+            f"turbovec bit width must be one of {SUPPORTED_BIT_WIDTHS}, got {bit_width!r}"
+        )
     return bit_width
 
 
@@ -313,9 +315,7 @@ class _Manifest:
                         mapping[chunk_id] = candidate
                         break
                 else:
-                    raise TurboVecError(
-                        f"unable to allocate a collision-free id for {chunk_id}"
-                    )
+                    raise TurboVecError(f"unable to allocate a collision-free id for {chunk_id}")
         return mapping
 
     def upsert_chunks(self, entries: Sequence[tuple[TurboVecRow, int]]) -> None:
@@ -557,9 +557,7 @@ class TurboVecStore:
         except Exception as error:
             raise TurboVecCorrupt(f"cannot load turbovec index: {error}") from error
         if index.dim != dimension:
-            raise TurboVecCorrupt(
-                f"turbovec file dimension {index.dim} != manifest {dimension}"
-            )
+            raise TurboVecCorrupt(f"turbovec file dimension {index.dim} != manifest {dimension}")
         if index.bit_width != self.bit_width:
             raise TurboVecCorrupt(
                 f"turbovec file bit width {index.bit_width} != configured {self.bit_width}"
@@ -571,14 +569,10 @@ class TurboVecStore:
             )
         # Spot-check that persisted ids resolve. A full scan is available via
         # verify(); a handful catches an accidentally truncated/rewritten map.
-        sample = manifest._db.execute(
-            "SELECT id_u64 FROM chunks LIMIT 32"
-        ).fetchall()
+        sample = manifest._db.execute("SELECT id_u64 FROM chunks LIMIT 32").fetchall()
         for (id_u64,) in sample:
             if int(id_u64) not in index:
-                raise TurboVecCorrupt(
-                    f"manifest id {id_u64} is absent from the turbovec index"
-                )
+                raise TurboVecCorrupt(f"manifest id {id_u64} is absent from the turbovec index")
         self._index = index
         self._metadata = meta
         self._generation_seen = int(float(meta.get("generation", "0") or 0))
@@ -630,9 +624,7 @@ class TurboVecStore:
             manifest = self._manifest_locked()
             missing = 0
             total = 0
-            for chunk_blob, id_u64 in manifest._db.execute(
-                "SELECT chunk_id, id_u64 FROM chunks"
-            ):
+            for chunk_blob, id_u64 in manifest._db.execute("SELECT chunk_id, id_u64 FROM chunks"):
                 total += 1
                 if int(id_u64) not in index:
                     missing += 1
@@ -746,8 +738,7 @@ class TurboVecStore:
                 self._metadata = meta
             if meta.get("embedding_model", "") != embedding_model:
                 raise TurboVecInvalidated(
-                    f"turbovec index model {meta.get('embedding_model')!r} "
-                    f"!= {embedding_model!r}"
+                    f"turbovec index model {meta.get('embedding_model')!r} != {embedding_model!r}"
                 )
             if int(meta.get("dimension", "0")) != dimension:
                 raise TurboVecInvalidated(
@@ -887,9 +878,7 @@ class TurboVecStore:
                     "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
                 )
                 manifest.clear_chunks()
-                self._rebuild_index = module.IdMapIndex(
-                    dim=dimension, bit_width=self.bit_width
-                )
+                self._rebuild_index = module.IdMapIndex(dim=dimension, bit_width=self.bit_width)
                 self._rebuilding = True
                 self._rebuild_model = embedding_model
                 self._rebuild_dimension = dimension
@@ -1127,13 +1116,9 @@ class TurboVecBackend:
             replace_source=(session_id, document_source),
         )
 
-    async def remove_source(
-        self, *, session_id: uuid.UUID, document_source: str | None
-    ) -> int:
+    async def remove_source(self, *, session_id: uuid.UUID, document_source: str | None) -> int:
         """Drop one document source's vectors (keyword-only reindex path)."""
-        return await asyncio.to_thread(
-            self._store.remove_source, session_id, document_source
-        )
+        return await asyncio.to_thread(self._store.remove_source, session_id, document_source)
 
     async def rebuild_from_db(
         self,
@@ -1262,7 +1247,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description="Rebuild the turbovec RAG cache")
     parser.add_argument("--model", required=True, help="embedding model id stored in payloads")
-    parser.add_argument("--path", default="", help="index directory (default MACHINA_HOME/rag/turbovec)")
+    parser.add_argument(
+        "--path", default="", help="index directory (default MACHINA_HOME/rag/turbovec)"
+    )
     parser.add_argument("--bit-width", type=int, default=DEFAULT_BIT_WIDTH, choices=(2, 4))
     parser.add_argument("--dimension", type=int, default=1536)
     parser.add_argument("--session", default="", help="optional session UUID scope")
@@ -1296,4 +1283,3 @@ def _main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":  # pragma: no cover - operator entry point
     raise SystemExit(_main())
-

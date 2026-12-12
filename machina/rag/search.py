@@ -278,7 +278,9 @@ class HybridSearch:
                 audit_log(
                     "rag_dense_backend_fallback",
                     session_id=str(session_id),
-                    backend=getattr(self._dense_backend, "name", type(self._dense_backend).__name__),
+                    backend=getattr(
+                        self._dense_backend, "name", type(self._dense_backend).__name__
+                    ),
                     error=type(error).__name__,
                 )
         return await self._pgvector_dense_search(

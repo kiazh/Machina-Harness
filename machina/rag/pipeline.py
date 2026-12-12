@@ -511,9 +511,7 @@ class RAGPipeline:
         if self._vector_backend is None:
             return
         try:
-            dimension = next(
-                (len(chunk.embedding) for chunk in chunks if chunk.embedding), 1536
-            )
+            dimension = next((len(chunk.embedding) for chunk in chunks if chunk.embedding), 1536)
             if dimension <= 0:
                 dimension = 1536
             if embedding_model == "keyword-only":

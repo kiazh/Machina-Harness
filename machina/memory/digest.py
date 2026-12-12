@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from machina.memory.models import RetrievedMemory
 
@@ -210,6 +211,7 @@ def select_diverse(
     diversity: float = 0.28,
     selection: str = "mmr",
     include_dates: bool = True,
+    session_penalty: float = 0.0,
 ) -> tuple[RetrievedMemory, ...]:
     """Select complementary memories with maximal marginal relevance.
 
@@ -217,7 +219,10 @@ def select_diverse(
     overlap is a small tie-breaker. Duplicate contents are collapsed before
     selection so repeated facts cannot crowd out a second useful fact.
     ``selection="topk"`` bypasses the redundancy penalty for questions whose
-    answer is a list of near-duplicate items.
+    answer is a list of near-duplicate items. ``session_penalty`` subtracts a
+    fixed utility from a fact whose source session is already represented,
+    which keeps multi-session questions from spending the whole budget in one
+    session.
     """
     if selection not in {"mmr", "topk"}:
         raise ValueError(f"unknown digest selection mode: {selection}")
@@ -255,6 +260,7 @@ def select_diverse(
 
     selected: list[RetrievedMemory] = []
     selected_tokens: list[set[str]] = []
+    selected_sessions: set[Any] = set()
     remaining = list(unique)
     char_budget = max_chars - len("[memory digest: 0 of 0 facts]\n")
     while remaining and len(selected) < max_items:
@@ -267,12 +273,15 @@ def select_diverse(
                 default=0.0,
             )
             category_bonus = 1.0 if _category_match(memory.memory.category, query_tokens) else 0.0
+            session = memory.memory.session_id
+            session_repeat = 1.0 if session is not None and session in selected_sessions else 0.0
             utility = (
                 0.52 * relevance[key]
                 + 0.24 * query_overlap[key]
                 + 0.12 * category_bonus
                 + 0.12 * memory.memory.importance
                 - diversity * redundancy
+                - session_penalty * session_repeat
             )
             if utility > best_score or (
                 utility == best_score and best is not None and relevance[key] > relevance[id(best)]
@@ -291,6 +300,8 @@ def select_diverse(
             rendered = f"- [{entry.category}] {entry_content}"
         selected.append(best)
         selected_tokens.append(token_sets[id(best)])
+        if best.memory.session_id is not None:
+            selected_sessions.add(best.memory.session_id)
         char_budget -= len(rendered) + 1
         remaining.remove(best)
     return tuple(selected)
@@ -305,6 +316,7 @@ def build_memory_digest(
     diversity: float = 0.28,
     selection: str = "mmr",
     include_dates: bool = True,
+    session_penalty: float = 0.0,
 ) -> MemoryDigest:
     """Render a bounded, query-conditioned digest with explicit omission."""
     if not memories or max_items <= 0 or max_chars < _MIN_DIGEST_CHARS:
@@ -320,6 +332,7 @@ def build_memory_digest(
         diversity=diversity,
         selection=selection,
         include_dates=include_dates,
+        session_penalty=session_penalty,
     )
     if not selected:
         return MemoryDigest("", (), unique_count, 0, tuple(memories))

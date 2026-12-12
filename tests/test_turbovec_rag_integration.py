@@ -237,16 +237,15 @@ async def test_turbovec_end_to_end_and_canonical_delete(
     )
     rag._invalidate_search_cache(current.id)
     after = await rag.search("zephyrlatch orbital heartbeat", current.id, top_k=4, rerank=False)
-    assert all(
-        "Zephyrlatch" not in hit.chunk.payload["text"]
-        for hit in after
-    )
+    assert all("Zephyrlatch" not in hit.chunk.payload["text"] for hit in after)
 
     # Truncating the cache forces the pgvector fallback instead of emptiness.
     rag._vector_backend.store.close()
     (index_path / "index.tvim").write_bytes(b"corrupt")
     fresh = pipeline.RAGPipeline(embedder=_HashEmbedder(), config=config)
-    fallback = await fresh.search("marigold ledger reconciliation", current.id, top_k=4, rerank=False)
+    fallback = await fresh.search(
+        "marigold ledger reconciliation", current.id, top_k=4, rerank=False
+    )
     assert fallback
     assert any("Marigold" in hit.chunk.payload["text"] for hit in fallback)
 
@@ -317,7 +316,9 @@ async def test_branch_comparison_fts_pgvector_turbovec(
 
 
 @pytest.mark.asyncio
-async def test_turbovec_rebuild_from_postgres(disposable_postgres, monkeypatch, tmp_path: Path) -> None:
+async def test_turbovec_rebuild_from_postgres(
+    disposable_postgres, monkeypatch, tmp_path: Path
+) -> None:
     pytest.importorskip("turbovec")
     from machina.rag import pipeline
     from machina.rag.loaders import Document

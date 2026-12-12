@@ -377,3 +377,18 @@ def test_ember_go_route_maps_reasoning_effort(monkeypatch: pytest.MonkeyPatch) -
         assert session_headers("openrouter", session_id) == {}
     finally:
         asyncio.run(ember.close())
+
+
+def test_go_route_accepts_a_wider_read_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        auth,
+        "resolve_tokens",
+        lambda: {"access_token": "test-access-placeholder", "org_id": "org-test"},
+    )
+    import asyncio
+
+    ember = get_provider("opencode-go", model="muse-ember-1.1-free", read_timeout=300.0)
+    try:
+        assert ember.client.timeout.read == 300.0
+    finally:
+        asyncio.run(ember.close())

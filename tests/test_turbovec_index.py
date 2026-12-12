@@ -65,9 +65,7 @@ def test_add_search_reload_and_metadata(tmp_path: Path) -> None:
     store = TurboVecStore(tmp_path / "index", bit_width=4)
     session = uuid.uuid4()
     rows = [_row(session_id=session, seed=seed) for seed in range(6)]
-    assert (
-        store.upsert_rows(rows, embedding_model="test-model", dimension=64) == len(rows)
-    )
+    assert store.upsert_rows(rows, embedding_model="test-model", dimension=64) == len(rows)
     metadata = store.metadata()
     assert metadata["embedding_model"] == "test-model"
     assert metadata["dimension"] == "64"
@@ -76,7 +74,9 @@ def test_add_search_reload_and_metadata(tmp_path: Path) -> None:
     assert metadata["schema_version"] == str(tv.SCHEMA_VERSION)
     assert metadata["created_at"] and metadata["updated_at"]
 
-    hits = store.search(rows[2].embedding, [r.chunk_id for r in rows], 3, embedding_model="test-model")
+    hits = store.search(
+        rows[2].embedding, [r.chunk_id for r in rows], 3, embedding_model="test-model"
+    )
     assert hits[0][0] == rows[2].chunk_id
     assert len(hits) == 3
     assert hits[0][1] > 0.9
@@ -168,7 +168,9 @@ def test_rebuild_replaces_stale_vectors(tmp_path: Path) -> None:
     # answer: callers fall back to pgvector until the cache is rebuilt.
     with pytest.raises(TurboVecInvalidated):
         store.search(
-            keep.embedding, [keep.chunk_id, *[row.chunk_id for row in old]], 10,
+            keep.embedding,
+            [keep.chunk_id, *[row.chunk_id for row in old]],
+            10,
             embedding_model="m",
         )
 
@@ -211,9 +213,7 @@ def test_concurrent_writer_lock_is_exclusive(tmp_path: Path) -> None:
         "print('locked', flush=True)\n"
         "time.sleep(30)\n"
     )
-    process = subprocess.Popen(
-        [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
-    )
+    process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
     try:
         assert process.stdout is not None
         assert process.stdout.readline().strip() == "locked"
