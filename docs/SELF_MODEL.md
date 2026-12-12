@@ -12,7 +12,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 
 | Entity | Count | Source |
 | --- | ---: | --- |
-| Built-in tools | 73 | `machina.tools.base.registry.visible_tools` |
+| Built-in tools | 74 | `machina.tools.base.registry.visible_tools` |
 | Tool groups | 15 | `TOOL_GROUPS` |
 | Providers | 19 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
@@ -86,7 +86,7 @@ The gateway is the shared JSON-RPC feature registry for the TUI and HTTP /rpc. A
 
 ## Tools, effects, and permissions
 
-The live registry defines 73 built-in tools in 15 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
+The live registry defines 74 built-in tools in 15 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
 
 - Effects vocabulary includes fs.read, fs.write, exec, net, memory, rag.read, rag.write, context.read, skill.read, delegate, and desktop. Effects are declared facts; the broker decides allow, deny, or review for the exact action. Some read-only or control tools declare no effects and still follow policy.
 - Only the offered set is callable now. Dynamic projection and role all-tools can hide tools from a child; tool_search/tool_invoke are the prefix-stable discovery path, while tool_load is the legacy direct-schema path.
@@ -115,6 +115,7 @@ The live registry defines 73 built-in tools in 15 groups. A tool's name is not a
 | **terminal** | | |
 | `terminal` | `exec` | Execute a shell command for git, builds, tests, etc. |
 | `terminal_job` | `none` | Inspect, wait for, or stop a background command in this session. |
+| `compute` | `exec` | Run a short Python, shell, or Node program for data-heavy work when the answer is much smaller than the data. |
 | **web and browser** | | |
 | `web_search` | `net` | Search the web for information. |
 | `web_extract` | `net` | Extract text from a public URL using static HTTP. |
@@ -171,7 +172,7 @@ The live registry defines 73 built-in tools in 15 groups. A tool's name is not a
 | **artifacts** | | |
 | `artifact_describe` | `context.read` | Show metadata for a retained artifact (kind, size, status, completeness, source/revision binding, retention) without reading its content. |
 | `artifact_read` | `context.read` | Read a retained tool-result artifact by its handle (character paging). |
-| `artifact_search` | `context.read` | Search retained artifacts (one handle, or the session's recent artifacts) for a case-insensitive substring. |
+| `artifact_search` | `context.read` | Search retained artifacts (one handle, or the session's artifacts) by ranked full-text/trigram relevance with structural Markdown-heading context, fa… |
 | **MCP** | | |
 | `mcp_call` | `net` | Call a connected MCP tool by its namespaced name with complete JSON arguments. |
 | `mcp_connect` | `net, exec` | Add and connect an MCP server from a pasted link, then report the tools it exposes. |

@@ -69,15 +69,15 @@ playbook ceilings.
 |---|---:|---:|---|
 | `core_system_prompt` | 881 | 908 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 118 | 120 | `compact_capability_context` at default flags |
-| `capability_index_full` | 946 | 975 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,520 | 4,656 | `catalog("all")` as compact wire JSON |
+| `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 4,134 | 4,259 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 5,757 | 5,930 | every registered tool, compacted for the wire (73 tools) |
+| `tool_schema_full` | 5,906 | 6,084 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
 | `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
-| `playbook_feature` | 129 | 133 | deterministic feature checklist |
+| `playbook_feature` | 156 | 161 | deterministic feature checklist |
 | `playbook_refactor` | 124 | 128 | deterministic refactor checklist |
 | `playbook_perf` | 106 | 110 | deterministic performance checklist |
 | `playbook_review` | 112 | 116 | deterministic review checklist |

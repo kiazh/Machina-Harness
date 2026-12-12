@@ -821,7 +821,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="tools",
         title="Tools, effects, and permissions",
         summary=(
-            "The live registry defines 73 built-in tools in 15 groups. A tool's name is not "
+            "The live registry defines 74 built-in tools in 15 groups. A tool's name is not "
             "authority: declared effects and the canonical action are evaluated by the "
             "permission broker."
         ),

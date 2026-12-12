@@ -126,7 +126,7 @@ def test_deep_model_covers_every_live_tool_provider_surface_and_workflow() -> No
 
 def test_canonical_counts_match_live_sources() -> None:
     counts = self_model.canonical_counts()
-    assert counts["tools"] == len(registry.visible_tools) == 73
+    assert counts["tools"] == len(registry.visible_tools) == 74
     assert counts["tool_groups"] == len(self_model.TOOL_GROUPS) == 15
     assert counts["providers"] == len(PROVIDERS) == 19
     assert counts["surfaces"] == len(self_model.SURFACES) == 9
