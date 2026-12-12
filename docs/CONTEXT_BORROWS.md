@@ -63,7 +63,8 @@ predicate as literal paging.
 Existing artifacts are backfilled lazily on search (bounded batch), so an
 upgrade needs no content scan or rewrite.
 
-`artifact_search` defaults to `mode="auto"`:
+`artifact_search` defaults to the legacy `mode="literal"` exact-cursor path.
+With `mode="auto"` it uses the ranked index:
 
 - lexical arm: `ts_rank_cd` over `search_tsv`;
 - trigram arm: `similarity(content, query)`;
@@ -71,8 +72,8 @@ upgrade needs no content scan or rewrite.
 - reciprocal-rank fusion (`k=60`) combines the three arms;
 - 800-character snippets keep whole lines where possible and report the exact
   character position for `artifact_read`;
-- if the chunk index is unavailable or no chunk matches, the case-insensitive
-  substring scan runs unchanged (`mode="literal"` forces it).
+- if the chunk index is unavailable or no chunk matches, it falls back to the
+  case-insensitive substring scan.
 
 Cursor paging for ranked results binds the query, scope, session, head
 revision/source version, and the creation-time basis observed at issue, and
