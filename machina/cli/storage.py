@@ -73,6 +73,9 @@ def compact(
     dimension: int = typer.Option(1536, "--dimension", help="Embedding dimension"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Measure without changing data"),
     vacuum: bool = typer.Option(False, "--vacuum", help="VACUUM FULL after nulling vectors"),
+    persist: bool = typer.Option(
+        True, "--persist/--no-persist", help="Save compact storage as the default after success"
+    ),
     yes: bool = typer.Option(False, "--yes", help="Confirm the destructive compaction"),
 ) -> None:
     """Build turbovec, then null PostgreSQL float32 vectors and drop their indexes."""
@@ -85,7 +88,11 @@ def compact(
             from machina.core.storage import compact_vectors
 
             return await compact_vectors(
-                model=model, dimension=dimension, dry_run=dry_run, vacuum=vacuum
+                model=model,
+                dimension=dimension,
+                dry_run=dry_run,
+                vacuum=vacuum,
+                persist_config=persist,
             )
 
     payload = _run(run())

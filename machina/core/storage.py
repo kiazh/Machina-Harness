@@ -224,6 +224,7 @@ async def compact_vectors(
     dimension: int = 1536,
     dry_run: bool = False,
     vacuum: bool = False,
+    persist_config: bool = False,
 ) -> dict[str, Any]:
     """Build turbovec from existing vectors, then drop the pgvector copies."""
     from machina.rag.turbovec_index import build_turbovec_backend
@@ -302,6 +303,13 @@ async def compact_vectors(
                 "rebuilt": rebuilt,
                 "nulled": {"context_chunks": chunks_nulled},
             }
+    config_error = None
+    if persist_config:
+        try:
+            config.set("rag_vector_storage", "compact", persist=True)
+            config.set("rag_vector_backend", "auto", persist=True)
+        except Exception as error:
+            config_error = type(error).__name__
     after = await storage_report()
     backend.store.close()
     return {
@@ -310,9 +318,11 @@ async def compact_vectors(
         "rebuilt": rebuilt,
         "nulled": {"context_chunks": chunks_nulled},
         "vacuumed": vacuumed,
+        "persisted": persist_config and config_error is None,
+        "config_error": config_error,
         "before": before,
         "after": after,
-        "next": "set rag_vector_storage=compact (and rag_vector_backend=turbovec) to keep writes compact",
+        "next": "rag_vector_storage=compact keeps new writes compact",
     }
 
 

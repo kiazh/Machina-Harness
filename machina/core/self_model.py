@@ -985,7 +985,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "growth/RSI are separate layers.",
             "RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and "
             "dense branches with RRF and can rerank; embedding_backend defaults to off and "
-            "reranker_backend defaults to none, so keyword-only is the validated default. An "
+            "reranker_backend defaults to none, so keyword-only is the validated default. A "
             "dynamic dense backend (rag_vector_backend=auto|pgvector|turbovec) can replace "
             "only the candidate step. rag_vector_storage=compact stops writing float32 "
             "vectors and uses turbovec 4-bit; PostgreSQL stays canonical for text/metadata "

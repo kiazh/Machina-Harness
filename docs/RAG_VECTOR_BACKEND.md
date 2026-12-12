@@ -94,7 +94,7 @@ there is no dense branch and this setting has no effect.
 ```bash
 machina storage report                 # table/index sizes, vector bytes, policy
 machina storage compact --dry-run      # measure without changing data
-machina storage compact --model <id> --yes [--vacuum]
+machina storage compact --model <id> --yes [--vacuum] [--no-persist]
 machina storage rebuild --model <id>   # recover a lost compact cache from text
 machina storage prune --yes            # run configured retention now
 ```
@@ -104,8 +104,9 @@ nulls only `context_chunks.embedding` for `chunk_type='document'` in bounded
 batches, and drops the pgvector dense index when no other chunk type still
 needs it; it never nulls `context_archive` vectors (turbovec is a RAG-document
 cache, so nulling archive vectors would lose context-recall candidates). It
-optionally runs `VACUUM FULL`. Set `rag_vector_storage=compact` to keep new
-writes compact. `storage report` also reports retention settings and dead
+optionally runs `VACUUM FULL`. On success it persists
+`rag_vector_storage=compact` and `rag_vector_backend=auto` (disable with
+`--no-persist`). `storage report` also reports retention settings and dead
 tuples.
 
 ## Limits
