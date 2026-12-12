@@ -68,9 +68,9 @@ limits.
   clean.
 - Release artifacts rebuilt twice with identical SHA-256 values:
   - `machina-harness-2.10.0.tgz`:
-    `eaf62281998deeae527daaf3659268718d967d86567afbd2a31965b2ff3947b0`
+    `1fd83a7be0f38cdce3f78db01bca4c735f38df1236f83ef8df25f3b7ed3ea252`
   - `machina-setup-source-2.10.0.tar.gz`:
-    `6512a88c6e1ac115de9c69b7d97a5b2d8149a9688bc859f1c867eaafa2b7eb88`
+    `9cab44e435a0da6fc50274d00650be4a16f708e8f0606b75df8d319e1c96db62`
 
 ## Install
 
