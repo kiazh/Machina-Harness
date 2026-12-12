@@ -36,3 +36,36 @@ def test_every_benchmark_prompt_injects_its_playbook(monkeypatch) -> None:
         for task in tasks:
             if task.server is not None:
                 task.server.shutdown()
+
+
+def test_benchmark_prompts_do_not_name_the_playbook_or_native_tools() -> None:
+    # The whole point is autonomous routing: the task text must not tell the
+    # harness which playbook, skill, or deferred tool to use.
+    forbidden = ("playbook", "design_extract", "design-taste", "delegate_task", "harness_playbook")
+    tasks = _tasks()
+    try:
+        for task in tasks:
+            lowered = task.prompt.lower()
+            for name in forbidden:
+                assert name not in lowered, f"{task.playbook} prompt names {name!r}"
+    finally:
+        for task in tasks:
+            if task.server is not None:
+                task.server.shutdown()
+
+
+def test_plain_reference_prompt_routes_design_and_taste_without_tool_names() -> None:
+    from machina.skills.registry import SkillRegistry
+    from machina.skills.workflow import plan_workflow
+
+    prompt = (
+        "Build a small landing page for a coffee shop inspired by "
+        "https://kiarad.dev/. Deliver index.html, styles.css, script.js, README.md."
+    )
+    assert "design-taste" not in prompt
+    assert "design_extract" not in prompt
+    assert task_playbook_name(prompt) == "design"
+    registry = SkillRegistry()
+    registry.load_all()
+    workflow = plan_workflow(prompt, skills=registry)
+    assert "design-taste" in [skill.name for skill in workflow.skills]
