@@ -672,6 +672,7 @@ def tool_message_limit(tool_name: str | None) -> int:
             "skill_read",
             "skill_resource",
             "harness_status",
+            "harness_catalog",
             "search_documents",
             # Artifact pages can be up to ~4k by contract. Capping them to the
             # generic 1k preview made the model re-read the same page forever.

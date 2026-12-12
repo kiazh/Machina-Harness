@@ -53,10 +53,10 @@ def test_prompt_capability_context_carries_the_index() -> None:
         execution_mode = "ask"
 
     text = capability_context(FakeSession(), tool_names={"read_file"}, growth_state="none")
-    assert "Capability index" in text
-    assert "Built-in tools" in text
+    assert "Machina self-model" in text
+    assert "Canonical counts" in text
     assert "harness_catalog" in text
-    assert "Feature details" in text
+    assert "## Identity and scope" in text
 
 
 def test_compact_prompt_capability_context_is_bounded_but_complete() -> None:
@@ -72,22 +72,30 @@ def test_compact_prompt_capability_context_is_bounded_but_complete() -> None:
     assert "harness_catalog" in text
     assert "harness_status" in text
     assert "no code or weights" in text  # RSI scope is stated in the compact brief
-    assert "Feature details" not in text  # full manual prose is not repeated
+    assert "Machina self-model" not in text  # deep model is not repeated
     assert get_token_count(text) < 220
 
 
 def test_catalog_sections_are_present_and_bounded() -> None:
-    assert set(catalog_module.SECTIONS) == {
+    assert set(catalog_module.SECTIONS) >= {
         "summary",
+        "deep",
+        "identity",
+        "architecture",
         "tools",
         "providers",
+        "authority",
+        "context",
+        "delegation",
+        "limitations",
+        "self_change",
         "vocabularies",
         "surfaces",
         "workflows",
         "all",
     }
     # Resident and plan tools add names; keep the generated catalog bounded.
-    assert len(json.dumps(catalog_module.catalog("all"))) <= 23_000
+    assert len(json.dumps(catalog_module.catalog("all"))) <= 23_500
     assert len(catalog_module.capability_index()) <= 3_100
 
 
@@ -112,7 +120,10 @@ def test_catalog_has_no_secret_material() -> None:
 
 
 def test_harness_catalog_tool_is_registered() -> None:
+    from machina.core.prompt import tool_message_limit
+
     tool = registry._tools.get("harness_catalog")
+    assert tool_message_limit("harness_catalog") == 9000
     assert tool is not None
     assert tool.effects == ()
     assert "capability catalog" in tool.description

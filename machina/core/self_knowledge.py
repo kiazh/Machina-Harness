@@ -1,13 +1,15 @@
-"""Small implementation brief and safe current flags, shared by prompts and inspection.
+"""Deep self-model brief and safe current flags, shared by prompts and inspection.
 
-No filesystem, database, provider requests or secret configuration enumeration.
-Feature facts are distinct from configuration and observed learning evidence.
+No filesystem, database, provider requests or secret configuration enumeration
+at import time. Feature facts are distinct from configuration and observed
+learning evidence.
 
-Style: 1-3 terse sentences per entry; the brief is bounded (prompt token pin and
-``harness_status`` response cap), so trim before adding. snake_case tokens are
-configuration keys or registered tool names, pinned against the real
-inventories by ``tests/test_capability_catalog.py``; never add an
-invented name.
+The canonical prose, inventories, and generation contract live in
+:mod:`machina.core.self_model`. This module owns the prompt-facing composition:
+the compact orientation paid on ordinary turns, the deep sectioned brief paid
+only for self-knowledge questions, and the allowlisted live flags shared with
+``harness_status``. Keep the compact string stable: it is pinned by the token
+budget and ordinary-turn prompt tests.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import json
 
 from machina.core.config import config
 from machina.core.models import Session
+from machina.core.self_model import FEATURE_BRIEFS, render_deep_brief
 from machina.core.session_mode import MODES
 from machina.memory.persona import EmotionTopology
 from machina.workspace.service import (
@@ -23,41 +26,10 @@ from machina.workspace.service import (
     active_workspace_service,
 )
 
-# Keep this map lean: ``harness_status`` serializes a copy alongside live
-# learning state inside its 8,500-byte budget, and the truncation ladder drops
-# sections in this order: installed skill names -> this map -> workspace
-# profiles -> learning notes -> persona/trial. Learning notes are the least
-# recoverable section, so this map is sized to leave headroom for them instead
-# of forcing their omission. Add a fact only if it displaces prose here.
-FEATURES = {
-    "persona": "SoulSpec unifies identity, /persona tone (persona_description), lessons and RSI guidance; agent id is role/tooling scope, not persona. persona_memory_enabled adds fact interpretations and emotion-weighted recall via persona_default_emotion.",
-    "growth": "Per-agent preferences, style and verified lessons persist across sessions/models (learn_personality; /growth). empty notes mean none saved, not a missing feature.",
-    "rsi": "RSI automatically adapts retrieval, skill ranks, tool order and approach from weak outcomes; /rsi reviews proposals and versions (/growth shows evidence); persona trials need three human-rated episodes to stabilize or roll back. No model weights, code or permission rewriting; more turns are not proof.",
-    "memory": "remember/recall retrieve durable facts; session_recall searches conversations (not docs); search_documents searches indexed RAG documents. memory_approval_enabled routes new facts to pending queues (/memory pending|approve|reject; `machina memory-pending|memory-approve|memory-reject`); /profile list|use manages profiles.",
-    "sessions": "Sessions persist conversation, model and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename, /goal, /fork, /delete, /export manage the rest; CLI: `machina sessions`.",
-    "context": "Turns select evidence, not replay; /context shows retained context, /compact and `machina compress` summarize older context, `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold.",
-    "web": "web_search finds links; web_research/crawl save public pages to session RAG (crawl honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh read-only browser. computer is a desktop/browser tool: native AX snapshots and ref actions, logged-in Chrome via the OpenCLI backend. TUI: firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
-    "skills": "First-party and bundled skills activate by request, trigger or task evidence with bounded context; skill tools read more when offered. /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.",
-    "agents": "Delegated subagents inherit parent authority and tools; /agents /delegate. max_delegate_concurrency bounds active workers (default 8, max 64); orchestration_mode single-model or multi-model; worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no new permissions.",
-    "jobs": "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs pause, never self-grant.",
-    "plan": "OpenSpec plans belong to the chat that created them. /plan starts a guided planning interview or shows this chat's plan; reply in plain language to revise it. /plan list|show|approve|start|done|archive review and execute it. Dependencies block starts; completion needs evidence; archive applies deltas and moves the change.",
-    "usage": "`machina usage` and /usage show recorded tokens/requests; budgets: usage_session_token_limit, usage_session_request_limit, usage_agent_token_limit, usage_agent_request_limit (0 = unlimited).",
-    "models": "Models/providers: /models /provider /effort; `machina providers` /keys (git-ignored .env, 0600). The router ranks planner/supervisor/worker by credentials, capability, cost and quota; route_explain/model_inventory inspect without a call; /route explains a route; /mode switches Single Model or Multi Auto. Multi Auto is the default and keeps the session model as anchor; single-model copies one route, multi-model picks per role. Cost tier low|balanced|high; worker_count 0..64.",
-    "auth": "/login signs in the ChatGPT account; `machina auth chatgpt|copilot|status|logout` covers subscription sign-in and token removal. Never edits harness auth files; Codex imports are one-way.",
-    "theme": "/theme previews and saves one of 53 UI skins (theme); Esc restores the previous skin.",
-    "modes": "Permissions ask|workspace|sandbox|full: /permission and `machina mode` set them; full is a session grant revoked via /grants. /approvals lists and resolves pending consent; /mode selects Single Model or Multi Auto.",
-    "controls": "TUI /help lists commands and /help <command> shows usage, aliases and options; /settings manages non-secret settings (--save persists), /artifacts inspects retained tool output, /status reports health, /init writes AGENTS.md, /review reviews changes. Slash commands are UI actions, not model tools; /changes shows the diff.",
-    "self_change": "When asked, the agent may change this installation within its offered tools and permissions: config_get/config_set (or `machina config-set`) for non-secret settings, the slash-command surface (/settings, /theme, /models, /permission, /keys, /mcp, /skills, /memory, /harnesses), or permission-gated edits. RSI never rewrites weights, code or permissions; user choices are asked, not guessed.",
-    "install": "repo_stage builds a digest-bound skills review plan; repo_activate installs reviewed skills. Never runs tests/installers/hooks/package managers. Skill metadata generates once at install. MCP drafts need /mcp review.",
-    "execution": "Offered tools define access; approval-gated actions follow /permission and /approvals. Delegation inherits the parent's authority and returns through the parent, without sibling peer chat; share_memory shares signed memories.",
-    "mcp": "TUI /mcp: configured providers show cached tools, unauthorized providers offer Authorize, Remove server cleans up. mcp_connect/mcp_disconnect add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission.",
-    "plugins": "Plugins run out of process with manifest capabilities; /plugins lists installed manifests, plugin_list reads them, and plugin_call runs one tool under exec/net approval. The host passes no provider keys or OAuth tokens and accepts only initialize, tools/call, and shutdown.",
-    "harnesses": 'External OpenCode/Codex/Hermes are detected installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina\'s MCP server (state ~/.machina/interop.json; /interop alias). harness_features caches models/agents/MCP/auth/plugins with staleness; harness_status includes the compact inventory. TUI /harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Never touches their auth files.',
-    "host": "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI overlays need human consent.",
-    "images": "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline to the provider as [image 1] markers and kept in recent context. Understanding needs a vision-capable model; markers alone do not prove an image was supplied.",
-    "music": "A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; nowplaying_enabled). Detection is local and best-effort (system media APIs, Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed.",
-    "workspace": "The terminal has an editor and optional language servers (/workspace, /editor, /explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, definition, references, symbols or hover for one authorized file: source analysis, not runtime or test success; server text is untrusted data. Unsaved content is shared only when attached (/attach); a visible pane grants no edit, command or file permission.",
-}
+# ``harness_status`` serializes this map alongside live learning state inside
+# its 8,500-byte budget. Keep entries compact; the deep answer-bearing detail
+# lives in ``self_model.SECTIONS`` and is paid only for self-knowledge turns.
+FEATURES = FEATURE_BRIEFS
 
 
 def compact_capability_context(session: Session, *, tool_names: set[str], growth_state: str) -> str:
@@ -181,7 +153,8 @@ def _mcp_connector_summary(tool_names: set[str]) -> str:
 
 
 # Compatibility surface for external harness tests and custom-agent callers.
-# Production uses compact_capability_context; this full brief stays available.
+# Production selects the compact brief for ordinary turns and this deep brief
+# only for a detected self-knowledge question.
 def capability_context(
     session: Session,
     *,
@@ -189,33 +162,11 @@ def capability_context(
     growth_state: str,
     self_query: bool = False,
 ) -> str:
-    """Always explain features, even with a custom prompt or failed growth store."""
-    from machina.core.capability_catalog import capability_index
-
-    facts = "\n".join(f"{name}: {description}" for name, description in FEATURES.items())
+    """Deep sectioned self-model, even with a custom prompt or failed growth store."""
     flags = {**configuration(session), "growth_turn": growth_state}
-    inspection = (
-        " Use harness_status only for requested live settings or learning state."
-        if "harness_status" in tool_names
-        else " Live inspection is unavailable to this agent; offer the relevant UI command."
-    )
-    return (
-        "\n\nHarness capabilities (implementation facts):\n"
-        + capability_index(offered=tool_names)
-        + "\n\nFeature details:\n"
-        + facts
-        + "\nCurrent configuration (enabled is not proof of successful learning): "
-        + json.dumps(flags, separators=(",", ":"))
-        + _mcp_connector_summary(tool_names)
-        + "\nAnswer from this brief. Do not infer features from chat or "
-        "empty notes, claim unobserved improvement, or invent unavailable tools."
-        + inspection
-        + (
-            " This is a self-knowledge question: answer directly from this brief. "
-            "Do not inspect source files, page docs, call tools to discover your own "
-            "features, or add a read-only/verification disclaimer. If a requested live "
-            "value is missing, name the UI command or harness_status that provides it."
-            if self_query
-            else ""
-        )
+    return render_deep_brief(
+        offered=tool_names,
+        flags=flags,
+        extras=_mcp_connector_summary(tool_names),
+        self_query=self_query,
     )

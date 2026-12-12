@@ -9,6 +9,7 @@ from pathlib import Path
 from machina import interop as interop_mod
 from machina.core.exceptions import ToolError
 from machina.core.self_knowledge import FEATURES, configuration
+from machina.core.self_model import CATALOG_SECTIONS
 from machina.core.session import session_manager
 from machina.memory.growth import growth_store
 from machina.memory.redaction import redact_value
@@ -113,7 +114,7 @@ async def harness_status() -> str:
         return json.dumps(safe, ensure_ascii=False, separators=(",", ":"))
 
     # Truncation ladder, lowest-value context first: duplicated/recoverable
-    # detail (inventory names, the FEATURES duplicate, workspace profiles,
+    # detail (inventory names, the FEATURE_BRIEFS duplicate, workspace profiles,
     # persona display config) shrinks before live learning state (notes, then
     # the pinned RSI trial). The final guard refuses rather than emitting
     # truncated JSON; every omitted field is marked so absence is never
@@ -127,12 +128,14 @@ async def harness_status() -> str:
                 installed.setdefault("installed_omitted", []).append(source)
         serialized = _shrink()
     if len(serialized) > _MAX_STATUS_BYTES and safe.get("features"):
-        # The always-on capability brief already carries FEATURES in the
-        # system prompt; live learning state cannot be recovered from it, so
-        # the duplicate feature map is dropped before notes (never silently:
-        # absence is disclosed).
+        # The feature map is recoverable from the deep self-model and catalog;
+        # live learning state cannot be recovered from them, so the map is
+        # dropped before notes (never silently: absence is disclosed).
         safe["features"] = {}
-        safe["features_omitted"] = "See the harness capabilities section of the system prompt"
+        safe["features_omitted"] = (
+            "See harness_catalog(section='deep') or docs/SELF_MODEL.md; "
+            "omitted for response size"
+        )
         serialized = _shrink()
     if len(serialized) > _MAX_STATUS_BYTES:
         workspace = safe.get("workspace")
@@ -203,25 +206,20 @@ async def harness_features(refresh: bool = False) -> str:
 @registry.register(
     name="harness_catalog",
     description=(
-        "Return Machina's complete capability catalog: workflows, surfaces, mechanisms, every "
-        "built-in tool with effects, providers, modes, job types, approval states, "
-        "route roles, transports, cost tiers, memory categories, and reducer formats. "
-        "Read-only; no secrets. Use section=all for everything, or one section."
+        "Return Machina's capability catalog: the deep section index, workflows, surfaces, "
+        "mechanisms, every built-in tool with effects, providers, modes, job types, approval "
+        "states, route roles, transports, cost tiers, memory categories, and reducer formats. "
+        "Use section=deep for the section index; section=identity|architecture|tools|"
+        "providers|authority|context|workflows|delegation|extensions|operations|limitations|"
+        "self_change for one precise page; section=all for the original inventory. "
+        "Read-only; no secrets."
     ),
     parameters={
         "type": "object",
         "properties": {
             "section": {
                 "type": "string",
-                "enum": [
-                    "summary",
-                    "tools",
-                    "providers",
-                    "vocabularies",
-                    "surfaces",
-                    "workflows",
-                    "all",
-                ],
+                "enum": list(CATALOG_SECTIONS),
                 "description": "Catalog section to return (default summary)",
             }
         },
