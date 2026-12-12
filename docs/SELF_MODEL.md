@@ -172,7 +172,7 @@ The live registry defines 74 built-in tools in 15 groups. A tool's name is not a
 | **artifacts** | | |
 | `artifact_describe` | `context.read` | Show metadata for a retained artifact (kind, size, status, completeness, source/revision binding, retention) without reading its content. |
 | `artifact_read` | `context.read` | Read a retained tool-result artifact by its handle (character paging). |
-| `artifact_search` | `context.read` | Search retained artifacts (one handle, or the session's artifacts) by ranked full-text/trigram relevance with structural Markdown-heading context, fa… |
+| `artifact_search` | `context.read` | Search retained artifacts (one handle, or the session's artifacts) by case-insensitive substring (default) or ranked full-text/trigram relevance with… |
 | **MCP** | | |
 | `mcp_call` | `net` | Call a connected MCP tool by its namespaced name with complete JSON arguments. |
 | `mcp_connect` | `net, exec` | Add and connect an MCP server from a pasted link, then report the tools it exposes. |

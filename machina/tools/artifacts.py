@@ -177,11 +177,11 @@ async def artifact_read(
     name="artifact_search",
     description=(
         "Search retained artifacts (one handle, or the session's artifacts) by "
-        "ranked full-text/trigram relevance with structural Markdown-heading "
-        "context, falling back to a case-insensitive substring scan. Returns "
-        "exact character positions and bounded excerpts for artifact_read, plus "
-        "the scan window and a continuation cursor so an empty page never "
-        "implies the query is absent."
+        "case-insensitive substring (default) or ranked full-text/trigram "
+        "relevance with structural Markdown-heading context. Returns exact "
+        "character positions and bounded excerpts for artifact_read, plus the "
+        "scan window and a continuation cursor so an empty page never implies "
+        "the query is absent."
     ),
     parameters={
         "type": "object",
@@ -199,14 +199,15 @@ async def artifact_read(
             "mode": {
                 "type": "string",
                 "enum": ["auto", "literal"],
-                "description": "auto = ranked search with literal fallback; literal = substring only",
+                "default": "literal",
+                "description": "literal = substring with exact cursors (default); auto = ranked with literal fallback",
             },
         },
         "required": ["query"],
     },
 )
 async def artifact_search(
-    query: str, artifact_id: str = "", limit: int = 5, cursor: str = "", mode: str = "auto"
+    query: str, artifact_id: str = "", limit: int = 5, cursor: str = "", mode: str = "literal"
 ) -> str:
     """Return match positions and bounded excerpts with scan disclosure.
 
@@ -233,11 +234,9 @@ async def artifact_search(
                 "limit": page_limit,
                 "cursor": cursor or None,
             }
-            # Preserve the historical call shape for the default path. Custom
-            # stores written before ranked search do not accept ``mode``; the
-            # store's own default is already ``auto``, so omitting it here is
-            # behavior-preserving.
-            if mode != "auto":
+            # Preserve the historical call shape for custom stores written
+            # before ranked search; the canonical store opts in explicitly.
+            if getattr(artifact_store, "supports_ranked_search", False):
                 search_kwargs["mode"] = mode
             page = await artifact_store.search_page(query, **search_kwargs)
         except ArtifactError as error:

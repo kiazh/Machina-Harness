@@ -6,7 +6,6 @@ import logging
 import uuid
 
 from machina.core.exceptions import ToolError, ValidationError
-from machina.core.provider import audit_log
 from machina.memory.approval import PendingMemory
 from machina.memory.retriever import MemoryRetriever
 from machina.memory.store import memory_store
@@ -61,6 +60,8 @@ async def remember(
         Confirmation string naming the durable memory id, or the pending id
         when the approval gate queued the write (H07).
     """
+    from machina.core.provider import audit_log
+
     try:
         # Validate category
         valid_categories = {"preference", "decision", "fact", "event", "transient"}

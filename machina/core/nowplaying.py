@@ -513,9 +513,13 @@ def _media_app_probe(app: str, timeout: float = OSASCRIPT_TIMEOUT_S) -> dict[str
     if raw in ("NOT_RUNNING", "STOPPED", ""):
         return None
     parts = raw.split(_LINE)
-    if len(parts) < 7:
+    if len(parts) < 6:
         return None
-    state, title, artist, album, duration, position, artwork = parts[:7]
+    state, title, artist, album, duration, position = parts[:6]
+    # Artwork is optional trailing metadata: a reading without it (older
+    # script shape, or an empty artwork field trimmed upstream) is still a
+    # valid track reading and must not be discarded.
+    artwork = parts[6] if len(parts) > 6 else ""
     try:
         # Spotify reports duration in milliseconds; Music in seconds. Normalize:
         duration_s = float(duration) / (1000.0 if app == "Spotify" else 1.0)
@@ -706,8 +710,6 @@ def _empty(error: str | None = None) -> dict[str, Any]:
         "source": None,
         "elapsed": None,
         "duration": None,
-        "artworkUrl": None,
-        "artwork": None,
         "error": error,
     }
 

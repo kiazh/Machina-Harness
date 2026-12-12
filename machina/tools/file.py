@@ -608,14 +608,25 @@ async def _run_worker_joined(
     is *bounded*: a wedged filesystem worker is quarantined at the deadline
     instead of holding the turn open forever (finding P1-09).
     """
-    from machina.core.background_tasks import await_joined
+    from machina.core.background_tasks import CompletedOnCancellation, await_joined
 
-    joined = await await_joined(
-        asyncio.to_thread(operation),
-        capture_result=capture_result,
-        timeout=_WORKER_JOIN_TIMEOUT_SECONDS,
-        label=label,
-    )
+    try:
+        joined = await await_joined(
+            asyncio.to_thread(operation),
+            capture_result=capture_result,
+            timeout=_WORKER_JOIN_TIMEOUT_SECONDS,
+            label=label,
+        )
+    except CompletedOnCancellation as cancellation:
+        # ``CompletedOnCancellation`` subclasses ``CancelledError``, but
+        # Python 3.12+ ``asyncio.timeout``/``wait_for`` only converts an
+        # exact ``CancelledError`` into ``TimeoutError`` on deadline. Surface
+        # a plain ``CancelledError`` carrying the completed result instead, so
+        # deadline callers see ``TimeoutError`` while result-saving boundary
+        # consumers (tool_batch) can still recover ``.result``.
+        error = asyncio.CancelledError()
+        error.result = cancellation.result  # type: ignore[attr-defined]
+        raise error from None
     if joined is False:
         return f"Error: {label} exceeded its join deadline; verify the result on disk"
     return joined

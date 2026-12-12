@@ -165,6 +165,10 @@ def _decode_cursor(cursor: str) -> dict[str, Any]:
 class ArtifactStore:
     """PostgreSQL-backed immutable artifact storage with session ACLs."""
 
+    #: The tool layer opts into ranked search on this store. Direct callers
+    #: keep the historical literal default unless they ask for another mode.
+    supports_ranked_search = True
+
     async def store(
         self,
         kind: str,
@@ -920,14 +924,15 @@ class ArtifactStore:
         limit: int = 5,
         cursor: str | None = None,
         scan_limit: int = _SEARCH_SCAN_LIMIT,
-        mode: str = "auto",
+        mode: str = "literal",
     ) -> dict[str, Any]:
         """Bounded search with a bound continuation cursor (§14.6/C09).
 
-        ``mode="auto"`` (default) first tries the structural ranked index
-        (tsvector + trigram + recency RRF) and falls back to case-insensitive
-        literal substring scan when the index is unavailable or has no match.
-        ``mode="literal"`` keeps the historical substring behavior exactly.
+        ``mode="literal"`` (default) keeps the historical substring behavior
+        and cursor contract exactly. ``mode="auto"`` first tries the
+        structural ranked index (tsvector + trigram + recency RRF) and falls
+        back to the literal scan when the index is unavailable or has no
+        match; the tool layer opts into it for normal artifact_search calls.
 
         A cursor binds the query, scope, order, scan window, and the head
         candidate's revision/version; a resume that no longer matches is

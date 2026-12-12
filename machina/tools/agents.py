@@ -9,6 +9,7 @@ import re
 import uuid
 from contextvars import ContextVar
 
+from machina.core.config import config
 from machina.core.exceptions import DelegationAccountingError, ToolError
 from machina.db.connection import db
 from machina.memory.redaction import redact_diagnostic
@@ -348,8 +349,6 @@ async def delegate(
             result = await operation
         elif child_started in ready:
             child_id = child_started.result()
-            from machina.core.config import config
-
             configured_wait = (
                 wait_seconds
                 if wait_seconds is not None

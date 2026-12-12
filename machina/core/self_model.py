@@ -263,9 +263,9 @@ FEATURE_BRIEFS: dict[str, str] = {
         "initialize, tools/call, and shutdown."
     ),
     "harnesses": (
-        "External OpenCode/Codex/Hermes are detected installed/running/registered; `machina "
+        "OpenCode/Codex/Hermes installed/running/registered; `machina "
         "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
-        "server (/interop alias). harness_features caches models/agents/MCP/auth/plugins. TUI "
+        "server (state ~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. "
         '/harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina '
         "harnesses run` delegates with approval. Never touches their auth files."
     ),

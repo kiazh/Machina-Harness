@@ -232,6 +232,13 @@ def _report_invalid_tool_args(
     )
 
 
+def _save_cancelled_result(save_result, cancellation: BaseException) -> None:
+    """Persist a result carried by cancellation before it propagates."""
+    result = getattr(cancellation, "result", None)
+    if result is not None:
+        save_result(result)
+
+
 class ToolBatchExecutor:
     """Execute one assistant tool batch for a bound host."""
 
@@ -911,15 +918,13 @@ class ToolBatchExecutor:
 
     async def _execute_tool(self, run: _ToolRun) -> None:
         """Execute the authorized tool with its deadline and cancellation join."""
-        from machina.core.background_tasks import CompletedOnCancellation
-
         save_result = partial(save_tool_result, run)
 
         async def execute():
             try:
                 completed = await registry.execute(run.tool_name, **run.tool_args)
-            except CompletedOnCancellation as cancellation:
-                save_result(cancellation.result)
+            except asyncio.CancelledError as cancellation:
+                _save_cancelled_result(save_result, cancellation)
                 raise
             save_result(completed)
             return completed
