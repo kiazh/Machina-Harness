@@ -58,12 +58,19 @@ _pipeline_key_fallback: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDic
 # backend/model/endpoint/timeout, a rotated Cohere key, an embedding
 # backend/model/endpoint change, an embedding credential rotation, a
 # backend that becomes available/unavailable (keyword-only <-> dense), or an
-# RRF weight change — must rebuild the pipeline; comparing presence alone
-# kept the old client (and its old key) serving all later requests
-# (AH-AUDIT-036, R17, R19, F08). The embedding component delegates to the
-# shared embedder's identity helper so both agree on the credential digest.
+# RRF weight change — or a dense backend switch — must rebuild the pipeline;
+# comparing presence alone kept the old client (and its old key) serving all
+# later requests (AH-AUDIT-036, R17, R19, F08). The embedding component
+# delegates to the shared embedder's identity helper so both agree on the
+# credential digest.
 _rag_pipeline_identity: (
-    tuple[tuple[str, str, str, str, float], tuple[str, str, str, str], tuple[float, float]] | None
+    tuple[
+        tuple[str, str, str, str, float],
+        tuple[str, str, str, str],
+        tuple[float, float],
+        tuple[str, str, int, bool],
+    ]
+    | None
 ) = None
 
 
@@ -126,14 +133,39 @@ def _current_weight_identity() -> tuple[float, float]:
         return (1.0, 1.0)
 
 
+def _current_vector_backend_identity() -> tuple[str, str, int, bool]:
+    """Configured dense backend identity (rotation forces a pipeline rebuild)."""
+    try:
+        from machina.core.config import config as _cfg
+
+        backend = str(_cfg.get("rag_vector_backend") or "pgvector")
+        available = False
+        if backend == "turbovec":
+            from machina.rag.turbovec_index import turbovec_available
+
+            available = turbovec_available()
+        return (
+            backend,
+            str(_cfg.get("rag_turbovec_path") or ""),
+            int(_cfg.get("rag_turbovec_bit_width") or 4),
+            available,
+        )
+    except Exception:
+        return ("pgvector", "", 4, False)
+
+
 def _current_pipeline_identity() -> tuple[
-    tuple[str, str, str, str, float], tuple[str, str, str, str], tuple[float, float]
+    tuple[str, str, str, str, float],
+    tuple[str, str, str, str],
+    tuple[float, float],
+    tuple[str, str, int, bool],
 ]:
     """Identity of everything the shared pipeline is configured from (fresh read)."""
     return (
         _current_reranker_identity(),
         _current_embedding_identity(),
         _current_weight_identity(),
+        _current_vector_backend_identity(),
     )
 
 
@@ -262,6 +294,7 @@ async def _select_pipeline_locked() -> RAGPipeline:
             built if built is not None else current[0],
             current[1],
             current[2],
+            current[3],
         )
         if previous is not None:
             previous_key = _pipeline_generation_key(previous)

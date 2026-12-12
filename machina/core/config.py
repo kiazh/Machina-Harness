@@ -344,6 +344,16 @@ DEFAULTS: dict[str, Any] = {
     # enabled (embedding_backend is "off" by default).
     "rrf_keyword_weight": 1.0,
     "rrf_dense_weight": 0.25,
+    # Dense-vector backend for RAG candidate generation. PostgreSQL stays
+    # canonical (text, metadata, ACLs, retention, transactions); "turbovec"
+    # adds an optional local 2/4-bit TurboQuant index (linear scan, lossy)
+    # and falls back to pgvector on any failure. Default pgvector.
+    "rag_vector_backend": "pgvector",
+    # Directory for the turbovec cache + manifest (empty = MACHINA_HOME/rag/
+    # turbovec). Deleting it only forces pgvector until an explicit rebuild.
+    "rag_turbovec_path": "",
+    # 4-bit is the measured default (better recall); 2-bit halves the file.
+    "rag_turbovec_bit_width": 4,
     # Attach provider prompt-cache breakpoints only when the capability
     # profile verifies support (Anthropic explicit breakpoints and
     # OpenRouter-to-Anthropic pass-through). Unknown providers stay
@@ -622,6 +632,7 @@ _ENUM_VALIDATORS: dict[str, tuple[str, ...]] = {
     "cost_tier": ("low", "balanced", "high"),
     "browser_verification": ("auto", "off"),
     "embedding_backend": ("auto", "local", "onnx", "openai", "off"),
+    "rag_vector_backend": ("pgvector", "turbovec"),
     "optimization_semantic_cache_mode": ("off", "shadow", "wired"),
     "optimization_warmers_prompt_cache_mode": ("off", "shadow", "wired"),
     "optimization_compression_mode": ("off", "shadow", "wired"),
@@ -850,12 +861,15 @@ def _check_int_bounds(key: str, val: int) -> None:
         "optimization_compression_min_trigger_tokens": (0, 10_000_000),
         "optimization_compression_max_latency_ms": (1, 10_000),
         "optimization_shadow_retention_days": (0, 3650),
+        "rag_turbovec_bit_width": (2, 4),
     }
     if key in bounds:
         lo, hi = bounds[key]
         if val < lo or (hi is not None and val > hi):
             hi_text = f"..{hi}" if hi is not None else "+"
             raise ValueError(f"{key} must be in range {lo}{hi_text}, got {val}")
+    if key == "rag_turbovec_bit_width" and val not in (2, 4):
+        raise ValueError(f"rag_turbovec_bit_width must be 2 or 4, got {val}")
 
 
 def _check_float_bounds(key: str, val: float) -> None:
@@ -954,6 +968,9 @@ class Config:
     # RRF fusion weights for hybrid search (dense vs keyword branches).
     rrf_keyword_weight: float = 1.0
     rrf_dense_weight: float = 0.25
+    rag_vector_backend: str = "pgvector"
+    rag_turbovec_path: str = ""
+    rag_turbovec_bit_width: int = 4
     prompt_cache_enabled: bool = True
     # Optimization/caching modes (see DEFAULTS for the contract).
     optimization_emergency_disabled: bool = False

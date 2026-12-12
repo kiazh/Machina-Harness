@@ -117,6 +117,12 @@ class RAGConfig:
     # cannot drag the fused ranking below keyword-only quality.
     rrf_keyword_weight: float = 1.0
     rrf_dense_weight: float = 1.0
+    # Optional dense candidate backend. "pgvector" (default) keeps the
+    # canonical SQL statement; "turbovec" uses a local lossy index purely for
+    # candidate generation and falls back to pgvector on any failure.
+    vector_backend: str = "pgvector"
+    turbovec_path: str = ""
+    turbovec_bit_width: int = 4
     enable_embeddings: bool = True
     enable_reranking: bool = True
     enable_hybrid_search: bool = True
@@ -142,6 +148,9 @@ def _default_rag_config() -> RAGConfig:
 
         config.rrf_keyword_weight = float(_cfg.get("rrf_keyword_weight"))
         config.rrf_dense_weight = float(_cfg.get("rrf_dense_weight"))
+        config.vector_backend = str(_cfg.get("rag_vector_backend") or "pgvector")
+        config.turbovec_path = str(_cfg.get("rag_turbovec_path") or "")
+        config.turbovec_bit_width = int(_cfg.get("rag_turbovec_bit_width") or 4)
     except Exception as e:
         logger.debug("RRF weights unavailable, defaults kept: %s", e)
     return config
@@ -201,12 +210,28 @@ class RAGPipeline:
             chunk_overlap=self._config.chunk_overlap,
         )
         self._reranker = reranker or IdentityReranker()
+        self._vector_backend = None
+        backend_name = str(self._config.vector_backend or "pgvector").strip().lower()
+        if backend_name == "turbovec":
+            # Guarded import: a core install without the optional extra keeps
+            # working on pgvector. build_turbovec_backend never raises.
+            from machina.rag.turbovec_index import build_turbovec_backend
+
+            self._vector_backend = build_turbovec_backend(
+                self._config.turbovec_path,
+                bit_width=self._config.turbovec_bit_width,
+            )
+        elif backend_name != "pgvector":
+            logger.warning(
+                "unknown rag_vector_backend %r; using pgvector", self._config.vector_backend
+            )
         self._search = search or HybridSearch(
             rrf_k=self._config.rrf_k,
             top_k=self._config.retrieval_top_k,
             final_top_k=self._config.top_k,
             dense_weight=self._config.rrf_dense_weight,
             keyword_weight=self._config.rrf_keyword_weight,
+            dense_backend=self._vector_backend,
         )
         self._loader = loader or FileLoader(
             max_document_bytes=self._config.max_document_bytes,
@@ -461,8 +486,58 @@ class RAGPipeline:
             chunks_stored=len(stored_chunks),
         )
 
+        # Best-effort cache maintenance AFTER the canonical transaction. A
+        # failure here is logged/audited and never fails the insert; the next
+        # search falls back to pgvector and a rebuild repairs the cache.
+        await self._update_vector_index(
+            stored_chunks,
+            session_id=session_id,
+            document_source=doc_source,
+            embedding_model=str(embed_model_name),
+        )
+
         self._invalidate_search_cache(session_id)
         return stored_chunks
+
+    async def _update_vector_index(
+        self,
+        chunks: list[ContextChunk],
+        *,
+        session_id: uuid.UUID,
+        document_source: str,
+        embedding_model: str,
+    ) -> None:
+        """Reconcile the optional vector cache with a committed document."""
+        if self._vector_backend is None:
+            return
+        try:
+            dimension = next(
+                (len(chunk.embedding) for chunk in chunks if chunk.embedding), 1536
+            )
+            if dimension <= 0:
+                dimension = 1536
+            if embedding_model == "keyword-only":
+                # Re-indexed as keyword-only: drop the source's stale vectors
+                # without binding the cache to a fake embedding space.
+                await self._vector_backend.remove_source(
+                    session_id=session_id, document_source=document_source
+                )
+            else:
+                await self._vector_backend.index_chunks(
+                    chunks,
+                    session_id=session_id,
+                    document_source=document_source,
+                    embedding_model=embedding_model,
+                    dimension=dimension,
+                )
+        except Exception as error:
+            logger.warning("turbovec index update failed (PostgreSQL row kept): %s", error)
+            audit_log(
+                "rag_turbovec_index_update_failed",
+                session_id=str(session_id),
+                document_source=document_source,
+                error=type(error).__name__,
+            )
 
     @instrumented("rag", "search")
     async def search(
@@ -600,7 +675,14 @@ class RAGPipeline:
                 concurrent,
             ):
                 results = await self._dense_retrieval(
-                    executor, concurrent, session_id, query_embedding, query, k, scope
+                    executor,
+                    concurrent,
+                    session_id,
+                    query_embedding,
+                    query,
+                    k,
+                    scope,
+                    str(embed_model),
                 )
         else:
             # One REPEATABLE READ transaction/connection for verification AND
@@ -611,7 +693,14 @@ class RAGPipeline:
                     session_id, str(embed_model), scope, executor=executor
                 )
                 results = await self._dense_retrieval(
-                    executor, concurrent, session_id, query_embedding, query, k, scope
+                    executor,
+                    concurrent,
+                    session_id,
+                    query_embedding,
+                    query,
+                    k,
+                    scope,
+                    str(embed_model),
                 )
         return await self._finish_search(
             results,
@@ -635,6 +724,7 @@ class RAGPipeline:
         query: str,
         k: int,
         scope: tuple[str, ...],
+        embedding_model: str | None = None,
     ) -> list[SearchResult]:
         """Run the configured dense retrieval branches on *executor*.
 
@@ -651,6 +741,7 @@ class RAGPipeline:
                 top_k=k * 2,  # Retrieve more for reranking
                 chunk_types=scope,
                 concurrent=concurrent,
+                embedding_model=embedding_model,
             )
         return await self._search.search_dense(
             session_id=session_id,
@@ -658,6 +749,7 @@ class RAGPipeline:
             db=executor,
             top_k=k * 2,
             chunk_types=scope,
+            embedding_model=embedding_model,
         )
 
     @asynccontextmanager

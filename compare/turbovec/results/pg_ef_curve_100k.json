@@ -1,0 +1,32 @@
+{
+  "vectors": 100000,
+  "dimension": 768,
+  "clusters": 200,
+  "queries": 200,
+  "insert_s": 11.6,
+  "index_build_s": 471.0,
+  "index_bytes": 409608192,
+  "arms": {
+    "200": {
+      "p50_ms": 26.515,
+      "p95_ms": 52.467,
+      "recall_at_1": 0.195,
+      "recall_at_10": 0.153,
+      "recall_at_64": 0.1373
+    },
+    "500": {
+      "p50_ms": 45.999,
+      "p95_ms": 89.134,
+      "recall_at_1": 0.355,
+      "recall_at_10": 0.3025,
+      "recall_at_64": 0.2882
+    },
+    "1000": {
+      "p50_ms": 79.311,
+      "p95_ms": 106.497,
+      "recall_at_1": 0.555,
+      "recall_at_10": 0.4865,
+      "recall_at_64": 0.4568
+    }
+  }
+}

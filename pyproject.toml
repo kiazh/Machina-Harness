@@ -54,6 +54,10 @@ embeddings-onnx = ["fastembed>=0.9,<1.0"]
 # Zero-API local cross-encoder reranking (fastembed ONNX; shares the dependency
 # with embeddings-onnx). Local-first "auto" selects it whenever installed.
 rerank = ["fastembed>=0.9,<1.0"]
+# Optional 2/4-bit TurboQuant dense-vector cache for RAG candidate generation
+# (linear scan, lossy; PostgreSQL remains canonical). Guarded import: without
+# this extra the configured backend silently stays on pgvector.
+rag-turbovec = ["turbovec>=1.1,<2"]
 # Real headless browser verification for generated web artifacts. The tool uses
 # an installed Chrome/Edge channel by default; no browser download is required
 # when MACHINA_BROWSER_CHANNEL is set to chrome or msedge.

@@ -1,0 +1,552 @@
+{
+  "generated_at": "2026-12-12T10:17:04Z",
+  "host": "arm64 Darwin 25.5.0",
+  "python": "3.12.13",
+  "turbovec_version": "1.1.2",
+  "settings": {
+    "sizes": [
+      10000,
+      100000,
+      1000000
+    ],
+    "dims": [
+      768,
+      1536
+    ],
+    "queries": 200,
+    "seed": 20261212,
+    "text_queries": 100,
+    "text_dim": 768,
+    "pg_dsn_configured": true,
+    "pg_max_vectors": 100000,
+    "pg_skip": [
+      "100000:1536",
+      "1000000:1536"
+    ],
+    "pg_timeout_s": 600,
+    "pg_hnsw": {
+      "m": 16,
+      "ef_construction": 64,
+      "ef_search": 200
+    },
+    "pg_correction": "pgvector rerun at ef_search=200 after the initial ef=40 arm under-retrieved k=64"
+  },
+  "synthetic": [
+    {
+      "vectors": 10000,
+      "dimension": 768,
+      "clusters": 32,
+      "queries": 200,
+      "exact_batch_ms_per_query": 0.0408,
+      "arms": {
+        "4bit": {
+          "build_ms": 300.0,
+          "file_bytes": 4809940,
+          "file_mb": 4.81,
+          "load_ms": 164.805,
+          "load_rss_delta_mb": 5.36,
+          "first_search_ms": 0.744,
+          "search_k10": {
+            "p50_ms": 0.4937,
+            "p95_ms": 0.5075,
+            "mean_ms": 0.4958,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.4802,
+            "p95_ms": 0.4946,
+            "mean_ms": 0.4827,
+            "queries": 200
+          },
+          "recall_at_1": 0.805,
+          "recall_at_10": 0.8655,
+          "recall_at_64": 0.8867,
+          "allowlist_10pct": {
+            "allowed": 1000,
+            "p50_ms": 0.4233,
+            "p95_ms": 0.4371,
+            "mean_ms": 0.4253,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 80000
+        },
+        "2bit": {
+          "build_ms": 106.3,
+          "file_bytes": 2487796,
+          "file_mb": 2.49,
+          "load_ms": 69.446,
+          "load_rss_delta_mb": 3.05,
+          "first_search_ms": 0.561,
+          "search_k10": {
+            "p50_ms": 0.1815,
+            "p95_ms": 0.1882,
+            "mean_ms": 0.1833,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.2593,
+            "p95_ms": 0.2996,
+            "mean_ms": 0.2662,
+            "queries": 200
+          },
+          "recall_at_1": 0.39,
+          "recall_at_10": 0.569,
+          "recall_at_64": 0.6162,
+          "allowlist_10pct": {
+            "allowed": 1000,
+            "p50_ms": 0.21,
+            "p95_ms": 0.2143,
+            "mean_ms": 0.211,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 80000
+        },
+        "pgvector_hnsw": {
+          "vectors": 10000,
+          "dimension": 768,
+          "insert_ms": 819.6,
+          "index_build_ms": 8099.5,
+          "table_bytes": 83746816,
+          "index_bytes": 40968192,
+          "index_mb": 40.97,
+          "m": 16,
+          "ef_construction": 64,
+          "ef_search": 200,
+          "search_k10": {
+            "p50_ms": 3.6251,
+            "p95_ms": 4.7879,
+            "mean_ms": 3.6969,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 4.2194,
+            "p95_ms": 4.7375,
+            "mean_ms": 4.0905,
+            "queries": 200
+          },
+          "recall_at_1": 0.745,
+          "recall_at_10": 0.704,
+          "recall_at_64": 0.6673,
+          "elapsed_s": 10.6
+        }
+      }
+    },
+    {
+      "vectors": 10000,
+      "dimension": 1536,
+      "clusters": 32,
+      "queries": 200,
+      "exact_batch_ms_per_query": 0.7901,
+      "arms": {
+        "4bit": {
+          "build_ms": 2449.8,
+          "file_bytes": 9454036,
+          "file_mb": 9.45,
+          "load_ms": 579.734,
+          "load_rss_delta_mb": 9.96,
+          "first_search_ms": 3.734,
+          "search_k10": {
+            "p50_ms": 1.6179,
+            "p95_ms": 8.8108,
+            "mean_ms": 3.0527,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 2.0517,
+            "p95_ms": 11.4659,
+            "mean_ms": 3.4179,
+            "queries": 200
+          },
+          "recall_at_1": 0.82,
+          "recall_at_10": 0.8645,
+          "recall_at_64": 0.8886,
+          "allowlist_10pct": {
+            "allowed": 1000,
+            "p50_ms": 3.3816,
+            "p95_ms": 15.3738,
+            "mean_ms": 5.0057,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 80000
+        },
+        "2bit": {
+          "build_ms": 2338.0,
+          "file_bytes": 4809844,
+          "file_mb": 4.81,
+          "load_ms": 228.911,
+          "load_rss_delta_mb": 5.31,
+          "first_search_ms": 5.133,
+          "search_k10": {
+            "p50_ms": 0.5384,
+            "p95_ms": 1.7701,
+            "mean_ms": 0.7245,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.594,
+            "p95_ms": 1.5123,
+            "mean_ms": 0.7503,
+            "queries": 200
+          },
+          "recall_at_1": 0.42,
+          "recall_at_10": 0.5355,
+          "recall_at_64": 0.6197,
+          "allowlist_10pct": {
+            "allowed": 1000,
+            "p50_ms": 1.3452,
+            "p95_ms": 8.341,
+            "mean_ms": 2.6845,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 80000
+        },
+        "pgvector_hnsw": {
+          "vectors": 10000,
+          "dimension": 1536,
+          "insert_ms": 1559.0,
+          "index_build_ms": 26867.8,
+          "table_bytes": 166125568,
+          "index_bytes": 81928192,
+          "index_mb": 81.93,
+          "m": 16,
+          "ef_construction": 64,
+          "ef_search": 200,
+          "search_k10": {
+            "p50_ms": 6.0973,
+            "p95_ms": 7.1724,
+            "mean_ms": 6.2246,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 7.783,
+            "p95_ms": 11.2604,
+            "mean_ms": 8.1671,
+            "queries": 200
+          },
+          "recall_at_1": 0.635,
+          "recall_at_10": 0.6285,
+          "recall_at_64": 0.6012,
+          "elapsed_s": 31.4
+        }
+      }
+    },
+    {
+      "vectors": 100000,
+      "dimension": 768,
+      "clusters": 200,
+      "queries": 200,
+      "exact_batch_ms_per_query": 0.2584,
+      "arms": {
+        "4bit": {
+          "build_ms": 812.8,
+          "file_bytes": 40456276,
+          "file_mb": 40.46,
+          "load_ms": 171.946,
+          "load_rss_delta_mb": 52.07,
+          "first_search_ms": 4.182,
+          "search_k10": {
+            "p50_ms": 0.3088,
+            "p95_ms": 0.4492,
+            "mean_ms": 0.3907,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.9029,
+            "p95_ms": 3.1222,
+            "mean_ms": 1.466,
+            "queries": 200
+          },
+          "recall_at_1": 0.75,
+          "recall_at_10": 0.814,
+          "recall_at_64": 0.7909,
+          "allowlist_10pct": {
+            "allowed": 10000,
+            "p50_ms": 1.7935,
+            "p95_ms": 6.5994,
+            "mean_ms": 2.3565,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 800000
+        },
+        "2bit": {
+          "build_ms": 544.1,
+          "file_bytes": 20851060,
+          "file_mb": 20.85,
+          "load_ms": 53.27,
+          "load_rss_delta_mb": 32.13,
+          "first_search_ms": 0.914,
+          "search_k10": {
+            "p50_ms": 0.7786,
+            "p95_ms": 2.1311,
+            "mean_ms": 1.0408,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.8255,
+            "p95_ms": 2.7421,
+            "mean_ms": 1.1286,
+            "queries": 200
+          },
+          "recall_at_1": 0.355,
+          "recall_at_10": 0.4805,
+          "recall_at_64": 0.529,
+          "allowlist_10pct": {
+            "allowed": 10000,
+            "p50_ms": 1.3956,
+            "p95_ms": 3.1954,
+            "mean_ms": 1.6151,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 800000
+        },
+        "pgvector_hnsw": {
+          "vectors": 100000,
+          "dimension": 768,
+          "insert_ms": 8300.3,
+          "index_build_ms": 444356.4,
+          "table_bytes": 832512000,
+          "index_bytes": 409608192,
+          "index_mb": 409.61,
+          "m": 16,
+          "ef_construction": 64,
+          "ef_search": 200,
+          "search_k10": {
+            "p50_ms": 15.9295,
+            "p95_ms": 27.2345,
+            "mean_ms": 17.8236,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 20.8029,
+            "p95_ms": 35.179,
+            "mean_ms": 23.4663,
+            "queries": 200
+          },
+          "recall_at_1": 0.165,
+          "recall_at_10": 0.1505,
+          "recall_at_64": 0.1398,
+          "elapsed_s": 461.5
+        }
+      }
+    },
+    {
+      "vectors": 100000,
+      "dimension": 1536,
+      "clusters": 200,
+      "queries": 200,
+      "exact_batch_ms_per_query": 0.5399,
+      "arms": {
+        "4bit": {
+          "build_ms": 1726.8,
+          "file_bytes": 79666516,
+          "file_mb": 79.67,
+          "load_ms": 172.169,
+          "load_rss_delta_mb": 100.56,
+          "first_search_ms": 6.997,
+          "search_k10": {
+            "p50_ms": 0.427,
+            "p95_ms": 0.5087,
+            "mean_ms": 0.4804,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 0.4924,
+            "p95_ms": 0.6064,
+            "mean_ms": 0.5213,
+            "queries": 200
+          },
+          "recall_at_1": 0.76,
+          "recall_at_10": 0.8175,
+          "recall_at_64": 0.7915,
+          "allowlist_10pct": {
+            "allowed": 10000,
+            "p50_ms": 0.6983,
+            "p95_ms": 0.8189,
+            "mean_ms": 0.7288,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 800000
+        },
+        "2bit": {
+          "build_ms": 650.1,
+          "file_bytes": 40456180,
+          "file_mb": 40.46,
+          "load_ms": 64.994,
+          "load_rss_delta_mb": 61.34,
+          "first_search_ms": 2.345,
+          "search_k10": {
+            "p50_ms": 0.5205,
+            "p95_ms": 0.6583,
+            "mean_ms": 0.5504,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 1.2413,
+            "p95_ms": 1.9552,
+            "mean_ms": 1.2262,
+            "queries": 200
+          },
+          "recall_at_1": 0.36,
+          "recall_at_10": 0.4705,
+          "recall_at_64": 0.5266,
+          "allowlist_10pct": {
+            "allowed": 10000,
+            "p50_ms": 1.8852,
+            "p95_ms": 2.9456,
+            "mean_ms": 1.9202,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 800000
+        },
+        "pgvector_hnsw": {
+          "skipped": "100000x1536 excluded by --pg-skip on this host"
+        }
+      }
+    },
+    {
+      "vectors": 1000000,
+      "dimension": 768,
+      "clusters": 2000,
+      "queries": 200,
+      "exact_batch_ms_per_query": 72.6123,
+      "arms": {
+        "4bit": {
+          "build_ms": 17501.6,
+          "file_bytes": 396856276,
+          "file_mb": 396.86,
+          "load_ms": 875.134,
+          "load_rss_delta_mb": 450.85,
+          "first_search_ms": 88.782,
+          "search_k10": {
+            "p50_ms": 2.012,
+            "p95_ms": 2.6646,
+            "mean_ms": 2.1554,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 2.1159,
+            "p95_ms": 2.4556,
+            "mean_ms": 2.1585,
+            "queries": 200
+          },
+          "recall_at_1": 0.77,
+          "recall_at_10": 0.776,
+          "recall_at_64": 0.7255,
+          "allowlist_10pct": {
+            "allowed": 100000,
+            "p50_ms": 6.1095,
+            "p95_ms": 10.4758,
+            "mean_ms": 6.685,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 8000000
+        },
+        "2bit": {
+          "build_ms": 16202.8,
+          "file_bytes": 204451060,
+          "file_mb": 204.45,
+          "load_ms": 213.163,
+          "load_rss_delta_mb": 312.05,
+          "first_search_ms": 5.144,
+          "search_k10": {
+            "p50_ms": 2.0469,
+            "p95_ms": 2.4369,
+            "mean_ms": 2.0882,
+            "queries": 200
+          },
+          "search_k64": {
+            "p50_ms": 2.8081,
+            "p95_ms": 5.0336,
+            "mean_ms": 3.287,
+            "queries": 200
+          },
+          "recall_at_1": 0.305,
+          "recall_at_10": 0.4035,
+          "recall_at_64": 0.4566,
+          "allowlist_10pct": {
+            "allowed": 100000,
+            "p50_ms": 6.4857,
+            "p95_ms": 10.8832,
+            "mean_ms": 7.0479,
+            "queries": 50
+          },
+          "id_map_bytes_estimate": 8000000
+        }
+      }
+    },
+    {
+      "vectors": 1000000,
+      "dimension": 1536,
+      "skipped": "dataset needs 6.1 GB float32"
+    }
+  ],
+  "real_text": {
+    "corpus_documents": 37,
+    "chunks": 563,
+    "chunk_chars": 700,
+    "embedding": "deterministic signed feature hashing, d=768",
+    "queries": 100,
+    "query_construction": "8 shuffled content words sampled from the reference chunk",
+    "arms": {
+      "4bit": {
+        "build_ms": 45.66,
+        "file_bytes": 1071700,
+        "search_k10": {
+          "p50_ms": 0.0829,
+          "p95_ms": 0.1515,
+          "mean_ms": 0.2084
+        },
+        "recall_at_1": 0.95,
+        "recall_at_5": 0.954,
+        "recall_at_10": 0.937
+      },
+      "2bit": {
+        "build_ms": 80.74,
+        "file_bytes": 562036,
+        "search_k10": {
+          "p50_ms": 0.0351,
+          "p95_ms": 0.0384,
+          "mean_ms": 0.0368
+        },
+        "recall_at_1": 0.91,
+        "recall_at_5": 0.786,
+        "recall_at_10": 0.77
+      },
+      "pgvector_hnsw": {
+        "vectors": 563,
+        "dimension": 768,
+        "insert_ms": 28.0,
+        "index_build_ms": 123.3,
+        "table_bytes": 4792320,
+        "index_bytes": 2318336,
+        "index_mb": 2.32,
+        "m": 16,
+        "ef_construction": 64,
+        "ef_search": 200,
+        "search_k10": {
+          "p50_ms": 1.1918,
+          "p95_ms": 1.2657,
+          "mean_ms": 1.2051,
+          "queries": 100
+        },
+        "search_k64": {
+          "p50_ms": 1.2785,
+          "p95_ms": 1.369,
+          "mean_ms": 1.2861,
+          "queries": 100
+        },
+        "recall_at_1": 0.99,
+        "recall_at_10": 1.0,
+        "recall_at_64": 0.997,
+        "elapsed_s": 0.5
+      }
+    },
+    "exact": {
+      "search_k64": {
+        "p50_ms": 0.0441,
+        "p95_ms": 0.111,
+        "mean_ms": 0.0726
+      }
+    }
+  }
+}
