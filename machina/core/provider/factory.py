@@ -148,11 +148,14 @@ def get_provider(
     provider: str = "openrouter",
     model: str | None = None,
     reasoning_effort: str | None = None,
+    read_timeout: float | None = None,
 ) -> LLMProvider:
     """Factory: return the configured provider.
 
     ``reasoning_effort`` (low|medium|high) optionally pins the reasoning depth;
     otherwise each provider falls back to the ``reasoning_effort`` config key.
+    ``read_timeout`` widens the socket read budget for reasoning-heavy runs;
+    it applies to direct OpenAI-compatible providers.
     """
     provider = canonical_provider(provider)
     if provider == "openrouter":
@@ -201,6 +204,7 @@ def get_provider(
             reasoning_effort=reasoning_effort,
             extra_headers=headers,
             default_thinking=bool(config.get("agent_thinking")),
+            read_timeout=read_timeout,
         )
     elif provider == "hermes":
         return _hermes_provider(model, reasoning_effort)
@@ -230,6 +234,7 @@ def get_provider(
             api_key=api_key,
             model=model or spec.default_model,
             reasoning_effort=reasoning_effort,
+            read_timeout=read_timeout,
         )
     named = _named_provider(provider, model, reasoning_effort)
     if named is not None:

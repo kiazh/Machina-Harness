@@ -92,17 +92,13 @@ async def _checkpoint(session_id: uuid.UUID, step: Checkpoint, provider, judge) 
             stale_answer=bool(step.stale and step.stale.casefold() in answer.casefold()),
         )
         if judge is not None:
-            from machina.research.locomo_memory import JUDGE_PROMPT, _complete, _parse_judge
+            from machina.research.locomo_memory import judge_answer
 
-            row["judge_label"] = _parse_judge(
-                await _complete(
-                    judge,
-                    JUDGE_PROMPT.format(
-                        question=step.question,
-                        gold_answer=step.expected,
-                        generated_answer=answer,
-                    ),
-                )
+            row["judge_label"], row["judge_raw"], _, _ = await judge_answer(
+                judge,
+                step.question,
+                step.expected,
+                answer,
             )
     row["wall_ms"] = round((time.perf_counter() - started) * 1000, 2)
     return row
@@ -137,7 +133,7 @@ async def _cross_session_updates(provider, judge) -> dict:
     from machina.memory.consolidator import MemoryConsolidator
     from machina.memory.embeddings import embed_query, embedding_status
     from machina.memory.retriever import MemoryRetriever
-    from machina.research.locomo_memory import ANSWER_PROMPT, JUDGE_PROMPT, _complete, _parse_judge
+    from machina.research.locomo_memory import ANSWER_PROMPT, _complete, judge_answer
 
     agent_id = f"continuation-{uuid.uuid4().hex}"
     sessions = []
@@ -203,13 +199,11 @@ async def _cross_session_updates(provider, judge) -> dict:
                     ANSWER_PROMPT.format(memories=digest.text, question=step.question),
                     max_tokens=64,
                 )
-                assessed = await _complete(
+                assessed, judge_raw, _, _ = await judge_answer(
                     judge,
-                    JUDGE_PROMPT.format(
-                        question=step.question,
-                        gold_answer=step.expected,
-                        generated_answer=prediction,
-                    ),
+                    step.question,
+                    step.expected,
+                    prediction,
                 )
                 scores.append(
                     {
@@ -218,7 +212,8 @@ async def _cross_session_updates(provider, judge) -> dict:
                         "expected": step.expected,
                         "prediction": prediction,
                         "token_f1": token_f1(prediction, step.expected),
-                        "judge_label": _parse_judge(assessed),
+                        "judge_label": assessed,
+                        "judge_raw": judge_raw,
                         "stale_answer": bool(
                             step.stale and step.stale.casefold() in prediction.casefold()
                         ),

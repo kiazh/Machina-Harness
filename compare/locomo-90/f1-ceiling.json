@@ -1,0 +1,761 @@
+{
+  "dataset": "/Users/shadow/.machina/locomo/locomo10.json",
+  "mode": "f1-ceiling",
+  "questions": [
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "19 January, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When Jon has lost his job as a banker?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "January, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When Gina has lost her job at Door Dash?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 4,
+      "gold_answer": "by dancing",
+      "gold_token_coverage_in_evidence": 0.5,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.6666666666666666,
+      "question": "How do Jon and Gina both like to destress?"
+    },
+    {
+      "best_contiguous_span_f1": 0.28571428571428575,
+      "category": 1,
+      "gold_answer": "They lost their jobs and decided to start their own businesses.",
+      "gold_token_coverage_in_evidence": 0.36363636363636365,
+      "gold_tokens": 11,
+      "grounded_bag_f1": 0.5333333333333333,
+      "question": "What do Jon and Gina both have in common?"
+    },
+    {
+      "best_contiguous_span_f1": 0.3243243243243243,
+      "category": 4,
+      "gold_answer": "He lost his job and decided to start his own business to share his passion.",
+      "gold_token_coverage_in_evidence": 0.5333333333333333,
+      "gold_tokens": 15,
+      "grounded_bag_f1": 0.6956521739130435,
+      "question": "Why did Jon decide to start his dance studio?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5,
+      "category": 1,
+      "gold_answer": "By the water, with natural light and Marley flooring",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 9,
+      "grounded_bag_f1": 1.0,
+      "question": "What Jon thinks the ideal dance studio should look like?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "February, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When is Jon's group performing at a festival?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "29 January, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Gina launch an ad campaign for her store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "28 January 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When was Jon in Paris?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 1,
+      "gold_answer": "Rome",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "Which city have both Jean and John visited?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "February, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Gina team up with a local artist for some cool designs?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 2,
+      "gold_answer": "A few years ago",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "When did Gina get her tattoo?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "March, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Jon start to go to the gym?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "16 March, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Gina open her online clothing store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "April, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Jon start expanding his studio's social media presence?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "May, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Jon host a dance competition?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "24 April, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Jon go to a fair to get more exposure for his dance studio?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5116279069767442,
+      "category": 1,
+      "gold_answer": "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.",
+      "gold_token_coverage_in_evidence": 0.625,
+      "gold_tokens": 24,
+      "grounded_bag_f1": 0.7692307692307693,
+      "question": "Why did Gina decide to start her own clothing store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 1,
+      "gold_answer": "Yes",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "Do Jon and Gina start businesses out of what they love?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "10 May, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Gina interview for a design internship?"
+    },
+    {
+      "best_contiguous_span_f1": 0.4651162790697674,
+      "category": 1,
+      "gold_answer": "worked with an artist to make unique fashion pieces, made limited-edition sweatshirts, got some new offers and promotions for online store, developed a video presentation showing how to style her pieces",
+      "gold_token_coverage_in_evidence": 0.7096774193548387,
+      "gold_tokens": 31,
+      "grounded_bag_f1": 0.8301886792452831,
+      "question": "How did Gina promote her clothes store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5714285714285715,
+      "category": 1,
+      "gold_answer": "fair, networking events, dance competition",
+      "gold_token_coverage_in_evidence": 0.6,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 0.75,
+      "question": "Which events has Jon participated in to promote his business venture?"
+    },
+    {
+      "best_contiguous_span_f1": 0.75,
+      "category": 1,
+      "gold_answer": "one-on-one metoring and training to dancers,  workshops and classes to local schools and centers",
+      "gold_token_coverage_in_evidence": 0.9285714285714286,
+      "gold_tokens": 14,
+      "grounded_bag_f1": 0.9629629629629629,
+      "question": "What does Jon's dance studio offer?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 1,
+      "gold_answer": "Yes",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "Did Jon and Gina both participate in dance competitions?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "Paris, Rome",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "Which cities has Jon visited?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 1,
+      "gold_answer": "six months",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "How long did it take for Jon to open his studio?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Contemporary",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "What is Gina's favorite style of dance?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Contemporary",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "What is Jon's favorite style of dance?"
+    },
+    {
+      "best_contiguous_span_f1": 0.7692307692307693,
+      "category": 4,
+      "gold_answer": "Winning first place at a regionals dance competition",
+      "gold_token_coverage_in_evidence": 0.75,
+      "gold_tokens": 8,
+      "grounded_bag_f1": 0.8571428571428571,
+      "question": "What was Gina's favorite dancing memory?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "\"Finding Freedom\"",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What kind of dance piece did Gina's team perform to win first place?"
+    },
+    {
+      "best_contiguous_span_f1": 0.8333333333333334,
+      "category": 4,
+      "gold_answer": "They are performing at the festival",
+      "gold_token_coverage_in_evidence": 0.8333333333333334,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.9090909090909091,
+      "question": "What do the dancers in the photo represent?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 4,
+      "gold_answer": "They look graceful",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "What does Gina say about the dancers in the photo?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Glad",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "What is Jon's attitude towards being part of the dance festival?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Marley flooring",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What kind of flooring is Jon looking for in his dance studio?"
+    },
+    {
+      "best_contiguous_span_f1": 0.2857142857142857,
+      "category": 4,
+      "gold_answer": "The perfect spot for her store",
+      "gold_token_coverage_in_evidence": 0.3333333333333333,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.5,
+      "question": "What did Gina find for her clothing store on 1 February, 2023?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5714285714285715,
+      "category": 4,
+      "gold_answer": "the space, furniture, and decor",
+      "gold_token_coverage_in_evidence": 0.6,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 0.75,
+      "question": "What did Gina design for her store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.8,
+      "category": 4,
+      "gold_answer": "cozy and comfortable",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 1.0,
+      "question": "What did Gina want her customers to feel in her store?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "hard work's paying off",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "What did Jon say about Gina's progress with her store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5714285714285715,
+      "category": 4,
+      "gold_answer": "personal style and customer comfort",
+      "gold_token_coverage_in_evidence": 0.4,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 0.5714285714285714,
+      "question": "What made Gina choose the furniture and decor for her store?"
+    },
+    {
+      "best_contiguous_span_f1": 0.9523809523809523,
+      "category": 4,
+      "gold_answer": "It's the key to making them feel welcome and coming back",
+      "gold_token_coverage_in_evidence": 0.9090909090909091,
+      "gold_tokens": 11,
+      "grounded_bag_f1": 0.9523809523809523,
+      "question": "What did Jon say about creating a special experience for customers?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "her mother",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "Who did Maria have dinner with on May 3, 2023?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "21 December 2022",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Maria donate her car?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "Kickboxing, Taekwondo",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What martial arts has John done?"
+    },
+    {
+      "best_contiguous_span_f1": 0.7499999999999999,
+      "category": 1,
+      "gold_answer": "Volunteering at a homeless shelter",
+      "gold_token_coverage_in_evidence": 0.8,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 0.8888888888888888,
+      "question": "What type of volunteering have John and Maria both done?"
+    },
+    {
+      "best_contiguous_span_f1": 0.2857142857142857,
+      "category": 2,
+      "gold_answer": "The week before 1 January 2023",
+      "gold_token_coverage_in_evidence": 0.16666666666666666,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.2857142857142857,
+      "question": "When did John join the online support group?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "December 2022",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Maria go to the beach?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "homeless shelter, gym, church",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "Where has Maria made friends?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5714285714285715,
+      "category": 1,
+      "gold_answer": "A doll, a film camera",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 1.0,
+      "question": "What items des John mention having as a child?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "Middle-class or wealthy",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "What might John's financial status be?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "Her aunt",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "Who gave Maria's family money when she was younger and her family was going through tough times?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "February 24, 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.0,
+      "question": "When did Maria meet Jean?"
+    },
+    {
+      "best_contiguous_span_f1": 0.4,
+      "category": 1,
+      "gold_answer": "David, Jean, Cindy, Laura",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "What people has Maria met and helped while volunteering?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 1,
+      "gold_answer": "The military aptitude test",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "What test has John taken multiple times?"
+    },
+    {
+      "best_contiguous_span_f1": 0.2857142857142857,
+      "category": 2,
+      "gold_answer": "The week before 6 March 2023",
+      "gold_token_coverage_in_evidence": 0.16666666666666666,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.2857142857142857,
+      "question": "When did Maria's grandmother pass away?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "Yes",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "Would John be considered a patriotic person?"
+    },
+    {
+      "best_contiguous_span_f1": 0.8,
+      "category": 1,
+      "gold_answer": "Poetry, creative writing",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 1.0,
+      "question": "What writing classes has Maria taken?"
+    },
+    {
+      "best_contiguous_span_f1": 0.2857142857142857,
+      "category": 2,
+      "gold_answer": "The week before 2 April 2023",
+      "gold_token_coverage_in_evidence": 0.16666666666666666,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.2857142857142857,
+      "question": "When did John get his degree?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "Political science, Public administration, Public affairs",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.0,
+      "question": "What might John's degree be in?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 1,
+      "gold_answer": "Rob",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "Who did John go to yoga with?"
+    },
+    {
+      "best_contiguous_span_f1": 0.7499999999999999,
+      "category": 1,
+      "gold_answer": "Broken windshield, Car broke down",
+      "gold_token_coverage_in_evidence": 0.6,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 0.75,
+      "question": "What damages have happened to John's car?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "2022",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "When did John take a road trip to the Pacific Northwest?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "Pacific northwest, east coast",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "What areas of the U.S. has John been to or is planning to go to?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "March 2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "When did John go to a convention with colleagues?"
+    },
+    {
+      "best_contiguous_span_f1": 0.7499999999999999,
+      "category": 1,
+      "gold_answer": "Banana split sundae, Peach cobbler",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 5,
+      "grounded_bag_f1": 1.0,
+      "question": "What desserts has Maria made?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 2,
+      "gold_answer": "April.2023",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "When did John start boot camp with his family?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6666666666666666,
+      "category": 1,
+      "gold_answer": "Spain, England",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What European countries has Maria been to?"
+    },
+    {
+      "best_contiguous_span_f1": 0.2857142857142857,
+      "category": 2,
+      "gold_answer": "The Friday before 20 May 2023",
+      "gold_token_coverage_in_evidence": 0.16666666666666666,
+      "gold_tokens": 6,
+      "grounded_bag_f1": 0.2857142857142857,
+      "question": "When did John have a party with veterans?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "Independence Day",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 0.0,
+      "question": "Around which US holiday did Maria get into a car accident?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "beach",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 0.0,
+      "question": "Does John live close to a beach or the mountains?"
+    },
+    {
+      "best_contiguous_span_f1": 0.3333333333333333,
+      "category": 3,
+      "gold_answer": "No, he has goals specifically in the U.S. like joining the military and running for office.",
+      "gold_token_coverage_in_evidence": 0.375,
+      "gold_tokens": 16,
+      "grounded_bag_f1": 0.5454545454545454,
+      "question": "Would John be open to moving to another country?"
+    },
+    {
+      "best_contiguous_span_f1": 0.0,
+      "category": 3,
+      "gold_answer": "Selfless, family-oriented, passionate, rational",
+      "gold_token_coverage_in_evidence": 0.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 0.0,
+      "question": "What attributes describe John?"
+    },
+    {
+      "best_contiguous_span_f1": 0.5,
+      "category": 3,
+      "gold_answer": "Shelter coordinator, Counselor",
+      "gold_token_coverage_in_evidence": 0.3333333333333333,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 0.5,
+      "question": "What job might Maria pursue in the future?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Improving education and infrastructure",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 4,
+      "grounded_bag_f1": 1.0,
+      "question": "What is John's main focus in local politics?"
+    },
+    {
+      "best_contiguous_span_f1": 0.7857142857142857,
+      "category": 4,
+      "gold_answer": "Seeing how lack of education and crumbling infrastructure affected his neighborhood while growing up.",
+      "gold_token_coverage_in_evidence": 0.7857142857142857,
+      "gold_tokens": 14,
+      "grounded_bag_f1": 0.88,
+      "question": "What sparked John's interest in improving education and infrastructure in the community?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "Enabled needed repairs and renovations, making the learning environment safer and more modern for students.",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 15,
+      "grounded_bag_f1": 1.0,
+      "question": "How did the extra funding help the school shown in the photo shared by John?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "aerial yoga",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What type of workout class did Maria start doing in December 2023?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "old car",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 2,
+      "grounded_bag_f1": 1.0,
+      "question": "What did Maria donate to a homeless shelter in December 2023?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "pizza",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 1,
+      "grounded_bag_f1": 1.0,
+      "question": "What kind of meal did John and his family make together in the photo shared by John?"
+    },
+    {
+      "best_contiguous_span_f1": 1.0,
+      "category": 4,
+      "gold_answer": "service-focused online group",
+      "gold_token_coverage_in_evidence": 1.0,
+      "gold_tokens": 3,
+      "grounded_bag_f1": 1.0,
+      "question": "What kind of online group did John join?"
+    },
+    {
+      "best_contiguous_span_f1": 0.6399999999999999,
+      "category": 4,
+      "gold_answer": "gave out food and supplies at a homeless shelter, organized a toy drive for kids in need",
+      "gold_token_coverage_in_evidence": 0.8823529411764706,
+      "gold_tokens": 17,
+      "grounded_bag_f1": 0.9375,
+      "question": "What kind of activities did John and his mates from the online group do as part of their service efforts?"
+    }
+  ],
+  "summary": {
+    "best_contiguous_span_f1_mean": 0.4535215981378772,
+    "gold_token_coverage_mean": 0.5066130418443037,
+    "grounded_bag_f1_mean": 0.542409730657449,
+    "per_category": {
+      "1": {
+        "best_contiguous_span_f1_mean": 0.5877214839424142,
+        "ge_090": 15,
+        "grounded_bag_f1_mean": 0.8118585264025515,
+        "questions": 24
+      },
+      "2": {
+        "best_contiguous_span_f1_mean": 0.08928571428571429,
+        "ge_090": 1,
+        "grounded_bag_f1_mean": 0.08928571428571429,
+        "questions": 24
+      },
+      "3": {
+        "best_contiguous_span_f1_mean": 0.10416666666666666,
+        "ge_090": 0,
+        "grounded_bag_f1_mean": 0.13068181818181818,
+        "questions": 8
+      },
+      "4": {
+        "best_contiguous_span_f1_mean": 0.80000924000924,
+        "ge_090": 16,
+        "grounded_bag_f1_mean": 0.8633275887759584,
+        "questions": 24
+      }
+    },
+    "questions": 80,
+    "questions_with_grounded_bag_f1_ge_090": 32,
+    "questions_with_span_f1_ge_090": 17
+  },
+  "wall_seconds": 1.3182464159908704
+}

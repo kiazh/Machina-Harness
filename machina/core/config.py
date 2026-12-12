@@ -536,6 +536,13 @@ DEFAULTS: dict[str, Any] = {
     # Default OFF preserves direct durable writes.
     "memory_approval_enabled": False,
     "memory_consolidation_enabled": True,
+    # Hard cap on one extraction model call. The 30s default fits fast models;
+    # a max-effort reasoning model can legitimately take longer, so benchmark
+    # and long-context runs raise it explicitly.
+    "memory_extraction_timeout": 30.0,
+    # Output budget for one extraction call. Reasoning-heavy models spend part
+    # of this before emitting JSON, so long sessions need headroom.
+    "memory_extraction_max_tokens": 4096,
     # Forgetting was implemented but never scheduled, so `memories` grew
     # without bound. Eviction runs after consolidation, preserves explicitly
     # important and quarantined rows, and deletes only rows below the strength
@@ -820,6 +827,7 @@ def _check_int_bounds(key: str, val: int) -> None:
         "max_delegate_concurrency": (1, 64),
         "worker_count": (0, 64),
         "memory_max_per_agent": (0, None),
+        "memory_extraction_max_tokens": (256, 32768),
         "audit_retention_days": (0, 3650),
         "usage_retention_days": (0, 3650),
         "session_retention_days": (0, 3650),
@@ -877,6 +885,8 @@ def _check_float_bounds(key: str, val: float) -> None:
         raise ValueError(f"{key} must be in range 0.0<..1.0, got {val}")
     if key == "reranker_timeout" and not 1.0 <= val <= 120.0:
         raise ValueError(f"reranker_timeout must be in range 1..120, got {val}")
+    if key == "memory_extraction_timeout" and not 1.0 <= val <= 600.0:
+        raise ValueError(f"memory_extraction_timeout must be in range 1..600, got {val}")
     if key == "memory_eviction_threshold" and not 0.0 <= val <= 1.0:
         raise ValueError(f"memory_eviction_threshold must be in range 0..1, got {val}")
     if key in ("rrf_keyword_weight", "rrf_dense_weight") and not 0.0 <= val <= 10.0:
@@ -1060,6 +1070,8 @@ class Config:
     # pending_memories (approve/reject via CLI/gateway); OFF writes directly.
     memory_approval_enabled: bool = False
     memory_consolidation_enabled: bool = True
+    memory_extraction_timeout: float = 30.0
+    memory_extraction_max_tokens: int = 4096
     memory_forgetting_enabled: bool = True
     memory_eviction_threshold: float = 0.05
     memory_max_per_agent: int = 5000
