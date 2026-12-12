@@ -77,3 +77,27 @@ prompts, 7,000 decisions, with zero provider calls. On the development host:
   and unicode, all ten playbooks, plain reads, and a short ambiguous prompt.
 - `tools/random_env_e2e.py` — real-host, full-mode Machina runs in random
   directories; writes `results.json` and `summary.md`.
+
+## Real-host checks
+
+`tools/random_env_e2e.py` ran all ten playbooks in full host mode under
+`~/MachinaRandomEnv` with random nested paths, spaces, and unicode. All ten
+selected the expected playbook and passed their deterministic checks:
+
+| Playbook | Route | Time |
+|---|---|---:|
+| bug-fix | bug-fix | 16.1s |
+| feature | feature | 25.7s |
+| refactor | refactor | 18.4s |
+| perf | perf | 41.9s |
+| review | review | 46.4s |
+| research | research | 22.7s |
+| explore | explore | 41.3s |
+| complex | complex | 25.0s |
+| design | design | 108.5s |
+| web | web | 17.6s |
+
+A separate full-host run of *"Read AGENTS.md and reply with its first heading.
+Do not edit anything."* selected **no playbook**, left `AGENTS.md` unchanged,
+and returned in 10.3s. This is the intended default: a plain read is not a
+workflow.
