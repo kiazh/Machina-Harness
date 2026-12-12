@@ -70,11 +70,12 @@ def test_self_capability_section_is_full_and_direct() -> None:
         "what is every feature it has",
     )
     assert role == "system"
-    assert "Feature details:" in text
+    assert "Machina self-model" in text
+    assert "## Identity and scope" in text
     assert "Providers:" in text
-    assert "self-knowledge question" in text
+    assert "Self-knowledge answer rules" in text
     assert "Do not inspect source files" in text
-    assert len(text) > 5000
+    assert len(text) > 20_000
 
 
 def test_normal_capability_section_stays_compact() -> None:
@@ -86,7 +87,7 @@ def test_normal_capability_section_stays_compact() -> None:
         "read README.md and summarize it",
     )
     assert len(text) < 1200
-    assert "Feature details:" not in text
+    assert "Machina self-model" not in text
     assert "harness_catalog" in text
 
 
@@ -104,7 +105,7 @@ def test_system_prompt_self_answer_has_no_playbook() -> None:
         [],
         set(),
     )
-    assert "Feature details:" in prompt
-    assert "self-knowledge question" in prompt
+    assert "Machina self-model" in prompt
+    assert "Self-knowledge answer rules" in prompt
     assert "Harness playbook" not in prompt
     assert "Do not inspect source files" in prompt

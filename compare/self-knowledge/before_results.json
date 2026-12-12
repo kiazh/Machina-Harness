@@ -1,0 +1,420 @@
+{
+  "deep_brief": {
+    "chars": 12510,
+    "tokens": 2795
+  },
+  "compact": {
+    "chars": 532,
+    "tokens": 118
+  },
+  "coverage": {
+    "tools": {
+      "count": 73,
+      "named": 73,
+      "detailed": 0,
+      "name_pct": 100.0,
+      "detail_pct": 0.0
+    },
+    "providers": {
+      "count": 19,
+      "named": 19,
+      "detailed": 0,
+      "name_pct": 100.0,
+      "detail_pct": 0.0
+    },
+    "surfaces": {
+      "count": 9,
+      "named": 7,
+      "detailed": 0,
+      "name_pct": 77.8,
+      "detail_pct": 0.0
+    },
+    "mechanisms": {
+      "count": 22,
+      "named": 22,
+      "detailed": 0,
+      "name_pct": 100.0,
+      "detail_pct": 0.0
+    },
+    "playbooks": {
+      "count": 10,
+      "named": 0,
+      "detailed": 0,
+      "name_pct": 0.0,
+      "detail_pct": 0.0
+    },
+    "modes": {
+      "count": 4,
+      "named": 4,
+      "detailed": 0,
+      "name_pct": 100.0,
+      "detail_pct": 0.0
+    },
+    "tool_groups": {
+      "count": 15,
+      "named": 15,
+      "detailed": 0,
+      "name_pct": 100.0,
+      "detail_pct": 0.0
+    },
+    "workflows": {
+      "count": 6,
+      "named": 0,
+      "detailed": 0,
+      "name_pct": 0.0,
+      "detail_pct": 0.0
+    },
+    "overall": {
+      "score": 44.3,
+      "named": 140,
+      "detailed": 0,
+      "entities": 158
+    }
+  },
+  "questions": {
+    "passed": 2,
+    "total": 38,
+    "routed": 8,
+    "pass_pct": 5.3,
+    "rows": [
+      {
+        "question": "What is Machina?",
+        "route_ok": true,
+        "missing": [
+          "single-operator",
+          "coding agent harness",
+          "PostgreSQL",
+          "shared turn engine"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What can you do?",
+        "route_ok": true,
+        "missing": [],
+        "pass": true
+      },
+      {
+        "question": "What are your limitations?",
+        "route_ok": false,
+        "missing": [
+          "does not guarantee correctness",
+          "cancellation",
+          "no hosted SLA"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What are your non-goals?",
+        "route_ok": false,
+        "missing": [
+          "sentient",
+          "hosted SLA",
+          "comparative benchmark"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does a turn work?",
+        "route_ok": false,
+        "missing": [
+          "TurnLifecycle",
+          "TurnEngine",
+          "owner token"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What are your surfaces?",
+        "route_ok": true,
+        "missing": [
+          "A2A",
+          "ACP"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What is your terminal UI?",
+        "route_ok": false,
+        "missing": [
+          "pi-tui"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What is your CLI?",
+        "route_ok": false,
+        "missing": [
+          "Typer"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What HTTP endpoints do you expose?",
+        "route_ok": false,
+        "missing": [
+          "/health",
+          "/ready",
+          "/metrics",
+          "/rpc"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does your MCP server work?",
+        "route_ok": true,
+        "missing": [
+          "machina_chat",
+          "machina_delegate_many",
+          "paused_for_approval"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does your MCP client work?",
+        "route_ok": true,
+        "missing": [
+          "Streamable HTTP",
+          "mcp.json"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What tools do you have?",
+        "route_ok": true,
+        "missing": [
+          "73"
+        ],
+        "pass": false
+      },
+      {
+        "question": "Which tools can write files?",
+        "route_ok": false,
+        "missing": [
+          "fs.write"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What tool effects exist?",
+        "route_ok": false,
+        "missing": [
+          "fs.read",
+          "fs.write",
+          "rag.write"
+        ],
+        "pass": false
+      },
+      {
+        "question": "Which providers do you support?",
+        "route_ok": true,
+        "missing": [
+          "19"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What models do you use?",
+        "route_ok": false,
+        "missing": [
+          "connected inventory",
+          "context window"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does routing work?",
+        "route_ok": false,
+        "missing": [],
+        "pass": false
+      },
+      {
+        "question": "What are the cost tiers?",
+        "route_ok": false,
+        "missing": [],
+        "pass": false
+      },
+      {
+        "question": "How is usage counted?",
+        "route_ok": false,
+        "missing": [
+          "cache_read",
+          "usage_basis",
+          "accepted",
+          "llm_usage"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What permission modes do you have?",
+        "route_ok": true,
+        "missing": [],
+        "pass": true
+      },
+      {
+        "question": "How do approvals work?",
+        "route_ok": false,
+        "missing": [
+          "one-shot",
+          "base revision",
+          "permission_approvals"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What does full mode allow?",
+        "route_ok": false,
+        "missing": [
+          "destructive",
+          "irreversible",
+          "desktop_confirmation"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does memory work?",
+        "route_ok": false,
+        "missing": [
+          "provenance",
+          "memory_digest_max_chars",
+          "forget"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does RAG work?",
+        "route_ok": false,
+        "missing": [
+          "pgvector",
+          "hybrid",
+          "reranker"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does compaction work?",
+        "route_ok": false,
+        "missing": [
+          "compression_target_ratio",
+          "checkpoint"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How do artifacts and reducers work?",
+        "route_ok": false,
+        "missing": [
+          "verbatim",
+          "store-before-publish"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What are the playbooks?",
+        "route_ok": false,
+        "missing": [
+          "bug-fix",
+          "refactor",
+          "perf",
+          "complex"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How do skills work?",
+        "route_ok": false,
+        "missing": [
+          "SKILL.md",
+          "catalog-first"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does delegation work?",
+        "route_ok": false,
+        "missing": [
+          "75",
+          "usage ledger"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How do jobs work?",
+        "route_ok": false,
+        "missing": [],
+        "pass": false
+      },
+      {
+        "question": "How does OpenSpec planning work?",
+        "route_ok": false,
+        "missing": [
+          "dependency"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How do plugins work?",
+        "route_ok": false,
+        "missing": [
+          "out-of-process",
+          "scrubbed"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How does external harness interop work?",
+        "route_ok": false,
+        "missing": [],
+        "pass": false
+      },
+      {
+        "question": "How do install and update work?",
+        "route_ok": false,
+        "missing": [
+          "machina install",
+          "machina update",
+          "backup"
+        ],
+        "pass": false
+      },
+      {
+        "question": "How is configuration stored?",
+        "route_ok": false,
+        "missing": [
+          "config.yaml",
+          "MACHINA_",
+          "secrets"
+        ],
+        "pass": false
+      },
+      {
+        "question": "Can you change yourself?",
+        "route_ok": false,
+        "missing": [
+          "must not"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What must you never do?",
+        "route_ok": false,
+        "missing": [
+          "fabricate"
+        ],
+        "pass": false
+      },
+      {
+        "question": "What are your canonical counts?",
+        "route_ok": false,
+        "missing": [
+          "73 tools",
+          "19 providers",
+          "10 playbooks",
+          "75 agents"
+        ],
+        "pass": false
+      }
+    ]
+  },
+  "brief": "\n\nHarness capabilities (implementation facts):\nCapability index\nSurfaces: terminal UI (chat, editor, explorer, approval cards); CLI (headless chat, sessions, memory, jobs, routing); HTTP API (REST + server-sent events); MCP server (inbound tools for other assistants); MCP client (outbound stdio and HTTP servers); external harness interop (OpenCode, Codex, Hermes); remote host (persistent tmux shell + loopback browser bridge).\nMechanisms: sessions, steering, questions, terminal, context, memory, permissions, routing, orchestration, repair, jobs, skills, rag, workspace, web, artifacts, mcp, interop, host, media, observability, accounting.\nBuilt-in tools: files and repo: read_file, write_file, edit_file, list_files, search_files, repo_stage, repo_activate, learn_directory, openspec_inspect, plan_write; terminal: terminal, terminal_job; web and browser: web_search, web_extract, web_research, web_crawl, web_browse, design_extract, browser_verify, web_verify, web_form_inspect, web_form_submit, computer; docs and RAG: index_document, search_documents, context_search, context_read; apple: apple_mail_draft, apple_mail_send, apple_calendar_agenda, calendar_find_slot; memory and recall: remember, recall, session_recall, session_recall_window, share_memory, learn_personality, propose_improvement; skills: skill_list, skill_read, skill_resource, skill_learn; settings: config_get, config_set; agents and harnesses: delegate, delegate_status, peer_message, list_agents, harness_delegate, harness_team, harness_job, harness_status, harness_features, harness_catalog, harness_playbook; routing: route_explain, model_inventory; artifacts: artifact_describe, artifact_read, artifact_search; MCP: mcp_call, mcp_connect, mcp_describe, mcp_disconnect, mcp_list, mcp_receipt_status; plugins: plugin_list, plugin_call; workspace: code_intelligence; interaction: ask_user, tool_load, tool_search, tool_invoke.\nProviders: openrouter, openai, deepseek, xai, groq, together, mistral, google, opencode, opencode-go, kimi, kiro, hermes, anthropic, chatgpt, copilot, grok, custom, ollama.\nVocabularies: modes: ask/workspace/sandbox/full; terminal_backends: disabled/local/docker; orchestration_modes: single_model/multi_model; route_roles: planner/supervisor/worker/utility; transports: native/proxy/mcp; cost_tiers: low/balanced/high; job_schedules: interval/cron/heartbeat; job_content: prompt/script; job_states: idle/running/error/paused_approval; approval_states: pending/approved/denied/expired/cancelled/claimed/completed/failed; session_states: active/idle/archived; delegation_states: queued/running/pending/complete/error/cancelled/waiting_approval/interrupted; memory_categories: preference/decision/fact/event/transient; usage_bases: provider/provider_partial/local_estimate/missing/failed; reducer_formats: tests/diff/json/csv/logs/code/head_tail.\nOffered to this agent now: apple_calendar_agenda, apple_mail_draft, apple_mail_send, artifact_describe, artifact_read, artifact_search, ask_user, browser_verify, calendar_find_slot, code_intelligence, computer, config_get, config_set, context_read, context_search, delegate, delegate_status, design_extract, edit_file, harness_catalog, harness_delegate, harness_features, harness_job, harness_playbook, harness_status, harness_team, index_document, learn_directory, learn_personality, list_agents, list_files, mcp_call, mcp_connect, mcp_describe, mcp_disconnect, mcp_list, mcp_receipt_status, model_inventory, openspec_inspect, peer_message, plan_write, plugin_call, plugin_list, propose_improvement, read_file, recall, remember, repo_activate, repo_stage, route_explain, search_documents, search_files, session_recall, session_recall_window, share_memory, skill_learn, skill_list, skill_read, skill_resource, terminal, terminal_job, tool_invoke, tool_load, tool_search, web_browse, web_crawl, web_extract, web_form_inspect, web_form_submit, web_research, web_search, web_verify, write_file.\nOnly offered tools are callable now. Use harness_catalog for workflows, tool effects, and descriptions. Help: /help and `machina --help`.\n\nFeature details:\npersona: SoulSpec unifies identity, /persona tone (persona_description), lessons and RSI guidance; agent id is role/tooling scope, not persona. persona_memory_enabled adds fact interpretations and emotion-weighted recall via persona_default_emotion.\ngrowth: Per-agent preferences, style and verified lessons persist across sessions/models (learn_personality; /growth). empty notes mean none saved, not a missing feature.\nrsi: RSI automatically adapts retrieval, skill ranks, tool order and approach from weak outcomes; /rsi reviews proposals and versions (/growth shows evidence); persona trials need three human-rated episodes to stabilize or roll back. No model weights, code or permission rewriting; more turns are not proof.\nmemory: remember/recall retrieve durable facts; session_recall searches conversations (not docs); search_documents searches indexed RAG documents. memory_approval_enabled routes new facts to pending queues (/memory pending|approve|reject; `machina memory-pending|memory-approve|memory-reject`); /profile list|use manages profiles.\nsessions: Sessions persist conversation, model and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename, /goal, /fork, /delete, /export manage the rest; CLI: `machina sessions`.\ncontext: Turns select evidence, not replay; /context shows retained context, /compact and `machina compress` summarize older context, `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold.\nweb: web_search finds links; web_research/crawl save public pages to session RAG (crawl honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh read-only browser. computer is a desktop/browser tool: native AX snapshots and ref actions, logged-in Chrome via the OpenCLI backend. TUI: firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.\nskills: First-party and bundled skills activate by request, trigger or task evidence with bounded context; skill tools read more when offered. /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.\nagents: Delegated subagents inherit parent authority and tools; /agents /delegate. max_delegate_concurrency bounds active workers (default 8, max 64); orchestration_mode single-model or multi-model; worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no new permissions.\njobs: Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs pause, never self-grant.\nplan: OpenSpec plans belong to the chat that created them. /plan starts a guided planning interview or shows this chat's plan; reply in plain language to revise it. /plan list|show|approve|start|done|archive review and execute it. Dependencies block starts; completion needs evidence; archive applies deltas and moves the change.\nusage: `machina usage` and /usage show recorded tokens/requests; budgets: usage_session_token_limit, usage_session_request_limit, usage_agent_token_limit, usage_agent_request_limit (0 = unlimited).\nmodels: Models/providers: /models /provider /effort; `machina providers` /keys (git-ignored .env, 0600). The router ranks planner/supervisor/worker by credentials, capability, cost and quota; route_explain/model_inventory inspect without a call; /route explains a route; /mode switches Single Model or Multi Auto. Multi Auto is the default and keeps the session model as anchor; single-model copies one route, multi-model picks per role. Cost tier low|balanced|high; worker_count 0..64.\nauth: /login signs in the ChatGPT account; `machina auth chatgpt|copilot|status|logout` covers subscription sign-in and token removal. Never edits harness auth files; Codex imports are one-way.\ntheme: /theme previews and saves one of 53 UI skins (theme); Esc restores the previous skin.\nmodes: Permissions ask|workspace|sandbox|full: /permission and `machina mode` set them; full is a session grant revoked via /grants. /approvals lists and resolves pending consent; /mode selects Single Model or Multi Auto.\ncontrols: TUI /help lists commands and /help <command> shows usage, aliases and options; /settings manages non-secret settings (--save persists), /artifacts inspects retained tool output, /status reports health, /init writes AGENTS.md, /review reviews changes. Slash commands are UI actions, not model tools; /changes shows the diff.\nself_change: When asked, the agent may change this installation within its offered tools and permissions: config_get/config_set (or `machina config-set`) for non-secret settings, the slash-command surface (/settings, /theme, /models, /permission, /keys, /mcp, /skills, /memory, /harnesses), or permission-gated edits. RSI never rewrites weights, code or permissions; user choices are asked, not guessed.\ninstall: repo_stage builds a digest-bound skills review plan; repo_activate installs reviewed skills. Never runs tests/installers/hooks/package managers. Skill metadata generates once at install. MCP drafts need /mcp review.\nexecution: Offered tools define access; approval-gated actions follow /permission and /approvals. Delegation inherits the parent's authority and returns through the parent, without sibling peer chat; share_memory shares signed memories.\nmcp: TUI /mcp: configured providers show cached tools, unauthorized providers offer Authorize, Remove server cleans up. mcp_connect/mcp_disconnect add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission.\nplugins: Plugins run out of process with manifest capabilities; /plugins lists installed manifests, plugin_list reads them, and plugin_call runs one tool under exec/net approval. The host passes no provider keys or OAuth tokens and accepts only initialize, tools/call, and shutdown.\nharnesses: External OpenCode/Codex/Hermes are detected installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP server (state ~/.machina/interop.json; /interop alias). harness_features caches models/agents/MCP/auth/plugins with staleness; harness_status includes the compact inventory. TUI /harnesses; \"connect to opencode\" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Never touches their auth files.\nhost: Remote persistent host: /host setup installs tmux/ttyd and a loopback browser bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI overlays need human consent.\nimages: The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline to the provider as [image 1] markers and kept in recent context. Understanding needs a vision-capable model; markers alone do not prove an image was supplied.\nmusic: A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; nowplaying_enabled). Detection is local and best-effort (system media APIs, Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed.\nworkspace: The terminal has an editor and optional language servers (/workspace, /editor, /explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, definition, references, symbols or hover for one authorized file: source analysis, not runtime or test success; server text is untrusted data. Unsaved content is shared only when attached (/attach); a visible pane grants no edit, command or file permission.\nCurrent configuration (enabled is not proof of successful learning): {\"memory\":true,\"growth\":true,\"rsi\":true,\"persona_lenses\":true,\"default_emotion\":\"trust\",\"persona_set\":false,\"learning_review\":false,\"rag\":true,\"compaction\":true,\"mode\":\"ask\",\"workspace\":\"none\",\"growth_turn\":\"active\"}\nAnswer from this brief. Do not infer features from chat or empty notes, claim unobserved improvement, or invent unavailable tools. Use harness_status only for requested live settings or learning state. This is a self-knowledge question: answer directly from this brief. Do not inspect source files, page docs, call tools to discover your own features, or add a read-only/verification disclaimer. If a requested live value is missing, name the UI command or harness_status that provides it."
+}

@@ -1,45 +1,128 @@
 # Self-knowledge answers
 
-Questions about Machina itself should not turn into source-file exploration or a
-read-only/verification disclaimer. They are answered from the canonical catalog.
+Questions about Machina itself are answered from a generated, code-grounded
+self-model, not from source-file exploration, guesses, or a thin feature list.
+
+- Canonical deep model: `machina/core/self_model.py`
+- Human-readable rendering: [`docs/SELF_MODEL.md`](SELF_MODEL.md)
+- Pre-change audit and scorecard: [`docs/SELF_KNOWLEDGE_AUDIT.md`](SELF_KNOWLEDGE_AUDIT.md)
+- Deterministic benchmark: `compare/self-knowledge/bench_self_knowledge.py`
 
 ## Detection
 
 `machina.core.self_query.is_self_knowledge_question` is a token-free regex
-classifier for prompts such as:
+classifier. It recognizes identity, features, tools, providers, models,
+architecture, surfaces, mechanisms, workflows, modes, memory, RAG, context,
+compaction, artifacts, reducers, sessions, jobs, skills, playbooks,
+permissions, approvals, security, installation, configuration, costs, usage,
+MCP, plugins, interop, API/CLI/ACP/A2A, host, limitations, non-goals, and
+self-change questions. It requires a self reference for generic topic matches
+and avoids ordinary engineering prompts such as "implement a feature" or "fix
+the feature flag".
 
-- "What is Machina?"
-- "What can you do?"
-- "What is every feature it has?"
-- "List your tools and providers"
-- "Tell me about yourself"
-- "How do you work?"
+`machina.core.capability_router.route_prompt` returns `self_knowledge=True`,
+no playbook, no preferred tools, no ambiguity, no clarification, and
+confidence 0.95 for the same prompts. A self question can never pick the
+repair/verification playbook path.
 
-Ordinary engineering prompts containing "feature" or "you" do not match.
+## Prompt selection
 
-## Prompt
+`machina.core.prompt.build_capability_section` selects one of two surfaces:
 
-When a self-knowledge question is detected, `build_capability_section` uses the
-full `capability_context` instead of the compact pointer:
+| Turn | Context | Measured cost |
+| --- | --- | ---: |
+| Ordinary turn | `compact_capability_context`: current flags plus a pointer to `harness_catalog` and `harness_status` | 532 chars / 118 tokens |
+| Self-knowledge question | `capability_context`: the deep, sectioned self-model brief | 33,257 chars / 7,362 tokens |
 
-- Every feature group from `self_knowledge.FEATURES`.
-- The generated capability index: surfaces, mechanisms, tools, providers,
-  vocabularies, and the currently offered tools.
-- The live session/configuration flags.
-- One direct instruction: answer from the brief; do not inspect source files,
-  page docs, call tools to discover its own features, or add a read-only or
-  verification disclaimer.
+The compact brief is deliberately unchanged byte-for-byte; normal turns do not
+pay for the deep manual. The deep brief is paid only when the user asks about
+Machina. A sectioned two-level design keeps the cost bounded:
 
-`capability_router.route_prompt` returns `self_knowledge=True`, no playbook, no
-tools, no ambiguity, and no clarification for the same prompts. This prevents the
-repair/verification path from firing.
+- the brief contains every section summary, the highest-value bullets, all
+  live tool/provider/surface/mechanism/playbook/mode/workflow names, effects,
+  and a section index;
+- `harness_catalog(section=<id>)` returns the full bullets and generated
+  inventory for one section when an answer needs a precise page.
 
-Normal prompts keep the compact ~500-character orientation and `harness_catalog`
-for on-demand detail, so the full feature manual is not paid on every turn.
+Deep section ids:
+
+```text
+identity, architecture, surfaces, tools, providers, authority, context,
+workflows, delegation, extensions, operations, limitations, self_change
+```
+
+The brief starts with canonical counts and ends with the current allowlisted
+configuration, the offered tool set, and one direct-answer rule:
+
+> Answer directly from this brief. Do not inspect source files, page docs, call
+> tools to discover your own features, or add a read-only/verification
+> preamble. Name the exact section, tool, mode, or command.
+
+No playbook, tool call, ambiguity question, or verification preamble is
+selected for a self question.
+
+## Single source of truth
+
+`machina/core/self_model.py` owns:
+
+- prose sections (`SECTIONS`), including long-form notes used only in the
+  Markdown rendering;
+- tool groups and group guidance, tool effects/descriptions from the live
+  registry at render time;
+- providers and descriptions, surfaces and entry points, mechanisms,
+  workflows, vocabularies, playbooks, modes, config-key groups, limitations,
+  and self-change rules;
+- canonical counts and the deep/section renderers.
+
+`machina/core/capability_catalog.py` imports those inventories and owns only the
+compact index and `harness_catalog` payloads. It does not duplicate prose.
+`docs/SELF_MODEL.md` is generated by `tools/render_self_model.py`; tests fail
+when the checked-in file is stale.
+
+## Canonical counts
+
+Counts are live where a registry exists and pinned where the source is outside
+Python:
+
+| Entity | Count | Source |
+| --- | ---: | --- |
+| Tools | 73 | `machina.tools.base.registry.visible_tools` |
+| Tool groups | 15 | `self_model.TOOL_GROUPS` |
+| Providers | 19 | `machina.core.provider.PROVIDERS` |
+| Surfaces | 9 | `self_model.SURFACE_ROWS` |
+| Mechanisms | 22 | `self_model.MECHANISMS` |
+| Playbooks | 10 | `machina.core.playbooks.PLAYBOOKS` |
+| Modes | 4 | `machina.core.session_mode.MODES` |
+| Workflows | 6 | `self_model.WORKFLOWS` |
+| Built-in agents | 75 | 4 core + 71 specialists (`frozen_roster()`) |
+| UI skins | 72 | `ui/src/design/theme.ts` |
+| Slash commands | 57 | `docs/COMMAND_SURFACE.md` |
+| CLI commands / groups | 49 / 17 | `tests/test_cli_command_set.py` |
+
+## Why the old brief was replaced
+
+The pre-change brief scored **54/100** and **44.3%** deterministic entity
+coverage: names without effects, surfaces without entry points, and no
+playbooks or workflows. It already drifted (it claimed 53 UI skins; the
+checkout defines 72) and missed 30 of 38 self questions in the deterministic
+corpus. The audit records the complete scorecard and top gaps.
+
+After the change, the same benchmark reports:
+
+- entity coverage **100%** (158/158 named and detailed)
+- self-question corpus **38/38**, with **38/38** routed to self-knowledge
+- deep brief **33,257 chars / 7,362 tokens**
+- normal compact brief **532 chars / 118 tokens** (unchanged)
 
 ## Verification
 
-`tests/test_self_knowledge.py` covers detection, routing, the full vs compact
-prompt section, and the absence of a playbook. `machina/core/capability_catalog.py`
-and `tests/test_capability_catalog.py` pin the catalog names to the live
-registries.
+- `tests/test_self_model.py` pins every live tool, provider, surface, mechanism,
+  playbook, mode, workflow, tool group, named config key, canonical count,
+  generated Markdown file, section catalog, size budget, redaction, deep-vs-
+  compact prompt selection, and the 39-question detector matrix.
+- `tests/test_self_knowledge.py` covers detection, routing, the deep prompt
+  section, absence of a playbook, and the compact normal turn.
+- `tests/test_capability_catalog.py` pins the catalog to the live registries.
+- `compare/self-knowledge/bench_self_knowledge.py` writes deterministic
+  before/after results; no provider, database, network, or model is used.
+- `tools/render_self_model.py --check` fails if `docs/SELF_MODEL.md` is stale.
