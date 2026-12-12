@@ -405,9 +405,9 @@ test("modal backdrop dim darkens colors and survives nested resets", () => {
 	assert.ok(dimmed.startsWith("\x1b[2m"), "dim starts the row");
 	assert.ok(dimmed.includes("\x1b[0m\x1b[2m"), "dim is reasserted after a reset");
 	assert.doesNotMatch(dimmed, /38;2;200;100;50/, "original ink is replaced");
-	assert.match(dimmed, /38;2;92;46;23/, "ink is darkened toward black");
+	assert.match(dimmed, /38;2;68;34;17/, "ink is darkened toward black");
 	assert.doesNotMatch(dimmed, /48;2;40;40;40/, "original fill is replaced");
-	assert.match(dimmed, /48;2;12;12;12/, "background recedes harder than ink");
+	assert.match(dimmed, /48;2;9;9;9/, "background recedes harder than ink");
 	assert.equal(visibleWidth(dimmed), visibleWidth(line), "styling never changes cell width");
 });
 

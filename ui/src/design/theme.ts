@@ -1574,7 +1574,7 @@ const BG_COLOR = /\x1b\[48;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g;
  * ignore the ANSI faint attribute. Backgrounds recede harder than ink. */
 function dimColors(line: string, background: boolean): string {
 	const pattern = background ? BG_COLOR : FG_COLOR;
-	const factor = background ? 0.3 : 0.46;
+	const factor = background ? 0.22 : 0.34;
 	return line.replace(pattern, (_match, r, g, b, index) => {
 		const rgb = r === undefined
 			? colorToRgb(parseColor(Number(index)))
