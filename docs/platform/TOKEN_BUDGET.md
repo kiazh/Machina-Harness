@@ -70,7 +70,7 @@ playbook ceilings.
 | `core_system_prompt` | 881 | 908 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 118 | 120 | `compact_capability_context` at default flags |
 | `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,134 | 4,259 | `catalog("all")` as compact wire JSON |
+| `capability_catalog_all` | 4,161 | 4,286 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
 | `tool_schema_full` | 5,905 | 6,083 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |

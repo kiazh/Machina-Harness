@@ -111,8 +111,8 @@ MECHANISMS: dict[str, str] = {
     "sessions": "durable conversations with pins, goals, fork, export, search, and resume",
     "steering": "queued mid-turn user guidance applied at safe tool boundaries",
     "questions": "interactive multiple-choice questions that pause and resume the current turn",
-    "terminal": "foreground commands and background shell jobs with output, wait, and stop",
-    "context": "typed chunks, token budget, projection, compaction/checkpoints, continuity, artifacts, reducers",
+    "terminal": "foreground commands, background shell jobs, and deferred compute with output, wait, and stop",
+    "context": "typed chunks, token budget, projection, compaction/checkpoints, continuity, prompt-matched archive, ranked artifacts, whole-line packing, reducers",
     "memory": "consolidation, scoring, dedupe, redaction/provenance, optional approval, hybrid retrieval, digest, growth/RSI",
     "permissions": "canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation",
     "routing": "connected-model inventory; planner/supervisor/worker/utility fit; cost tiers; pins and fallbacks; native/proxy/MCP transports",
@@ -120,10 +120,10 @@ MECHANISMS: dict[str, str] = {
     "repair": "TaskRun phases, evidence tracking, turn/token caps, repeated-loop stops, verification gate",
     "jobs": "interval, cron, heartbeat, and script jobs; durable approval pause and explicit resume",
     "skills": "catalog-first, stage-aware loading, revisions, learning review, marketplace",
-    "rag": "document ingestion, embeddings, hybrid search, reranking",
+    "rag": "document ingestion, embeddings, hybrid search, optional turbovec dense cache, reranking",
     "workspace": "editor, explorer, language servers, quick open, diagnostics, git review",
     "web": "search, extract, crawl, research, public browser, OpenCLI",
-    "artifacts": "store-before-publish, character paging, literal search, metadata inspection",
+    "artifacts": "store-before-publish, character paging, ranked full-text/trigram search with cursors, metadata inspection",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",
     "host": "persistent remote shell; /host setup installs tmux/ttyd and a loopback browser bridge, with start/status/url/attach/stop; host-level installs need human consent",
@@ -828,8 +828,10 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "digest-bound skill installation and never run repo tests, hooks, installers, or "
             "package managers.",
             "Terminal: `terminal` runs structured commands; `terminal_job` lists, reads, "
-            "waits for, or stops background shell jobs. Opaque shell syntax, redirection, "
-            "expansion, and unknown commands require review.",
+            "waits for, or stops background shell jobs. Deferred `compute` runs a short "
+            "Python/shell/Node program for data-heavy work and retains full output as an "
+            "artifact. Opaque shell syntax, redirection, expansion, and unknown commands "
+            "require review.",
             "Web/browser: search results are leads; extraction is static; browsing renders "
             "public JavaScript pages in a fresh browser; crawl/research index pages into "
             "session RAG; forms require inspect then exact submit; browser_verify/web_verify "
@@ -974,12 +976,16 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "growth/RSI are separate layers.",
             "RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and "
             "dense branches with RRF and can rerank; embedding_backend defaults to off and "
-            "reranker_backend defaults to none, so keyword-only is the validated default. "
+            "reranker_backend defaults to none, so keyword-only is the validated default. An "
+            "optional turbovec dense cache (rag_vector_backend=turbovec) can replace only the "
+            "candidate step; PostgreSQL stays canonical and failures fall back to pgvector. "
             "web_research and web_crawl can save public pages into session RAG.",
             "Artifacts: oversized tool output is stored verbatim before publish, with "
-            "character paging, literal search, metadata, 30-day default retention, a 500-per-"
-            "session quota that refuses rather than evicts, and 2,000,000-character default "
-            "ceiling. Reads re-authorize through the delegation tree, never unrelated sessions.",
+            "character paging, ranked full-text/trigram search with literal fallback and exact "
+            "cursors, metadata, 30-day default retention, a 500-per-session quota that refuses "
+            "rather than evicts, and 2,000,000-character default ceiling. Match lines are "
+            "atomic; whole-line packing uses an artifact pointer when a line does not fit. "
+            "Reads re-authorize through the delegation tree, never unrelated sessions.",
             "Reducers deterministically compress over-cap tests, diffs, JSON, CSV, logs, code, "
             "or head+tail. They fail open: parse failure or no saving leaves the legacy cap; "
             "on the agent path a reduced view is published only when the exact original was "
@@ -1214,8 +1220,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "submitted prompts and tool results under their own retention policies.",
             "Memory/RAG: extraction can be wrong; text digest selection cannot recover a fact "
             "retrieval never returned; embedding and reranking are opt-in and quality depends "
-            "on the configured model. Compaction keeps one summary/checkpoint rather than "
-            "hierarchical reversible ranges.",
+            "on the configured model. The optional turbovec cache is lossy 2/4-bit and "
+            "linear-scan; PostgreSQL remains canonical. Compaction keeps one summary/checkpoint "
+            "rather than hierarchical reversible ranges.",
             "Planning/review: OpenSpec is a reviewed plan layer, not an autonomous runner; "
             "publication is separately authorized. Review is per-prompt and diff-scoped; rules "
             "are pattern-based and the model reviewer can miss issues. Fix in Chat is a "
