@@ -55,6 +55,10 @@ def test_conversation_and_plain_reads_do_not_get_a_workflow() -> None:
     read = route_prompt("read README.md and summarize it")
     assert read.playbook == ""
     assert route_prompt("Please read README.md and summarize it").playbook == ""
+    guarded = route_prompt("Read AGENTS.md and reply with its first heading. Do not edit anything.")
+    assert guarded.playbook == ""
+    assert guarded.ambiguous is False
+    assert "write_file" not in guarded.tools
     assert read.scope == "read-only"
     assert "read_file" in read.tools
     assert "write_file" not in read.tools

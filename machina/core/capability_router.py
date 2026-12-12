@@ -98,6 +98,19 @@ _STRONG_MUTATION_RE = re.compile(
     r"optimi[sz]e)\b",
     re.I,
 )
+_NEGATED_MUTATION_RE = re.compile(
+    r"\b(?:do\s+not|don't|dont|never|without)\s+"
+    r"(?:edit|change|modify|touch|write|delete|remove|run|execute|implement|"
+    r"patch|fix|build|create)\b[^.;\n]*",
+    re.I,
+)
+
+
+def _mutation_text(text: str) -> str:
+    """Remove negated mutation clauses before looking for a primary action."""
+    return _NEGATED_MUTATION_RE.sub(" ", text)
+
+
 _AMBIGUOUS_FIX_RE = re.compile(
     r"\b(?:fix|change|update|improve|make)\s+(?:it|this|that)\b"
     r"(?!\s+(?:bug|test|error|feature|page|file|code|function|class|method))",
@@ -355,7 +368,7 @@ def route_prompt(
         tools = _add(tools, "write_file")
 
     read_only_request = bool(_READ_START_RE.search(prompt)) and not _STRONG_MUTATION_RE.search(
-        prompt
+        _mutation_text(prompt)
     )
     if read_only_request:
         playbook = ""
@@ -378,7 +391,10 @@ def route_prompt(
         else:
             tools = ()
 
-    ambiguous, clarify, candidates = _clarification(prompt, descriptor, playbook)
+    if read_only_request:
+        ambiguous, clarify, candidates = False, "", ()
+    else:
+        ambiguous, clarify, candidates = _clarification(prompt, descriptor, playbook)
     if ambiguous:
         # Do not hand the model a workflow or a mutating tool when the request
         # needs one answer first. Read-only inspection is still useful.
