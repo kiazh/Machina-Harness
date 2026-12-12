@@ -13,8 +13,9 @@ breadth, native-provider compaction, and workspace API breadth. Machina now
 measures lower first-request input overhead on one fixed task
 ([method and limits](HEAD_TO_HEAD.md)). A separate scripted suite checks
 harness/tool-loop fidelity ([method](HEAD_TO_HEAD_SUITE.md)); it does not
-measure model quality. There is still no model-quality task-success or
-total-cost benchmark.
+measure model quality. A 10-task ×3 live suite now records task success, wall
+time, fresh/total tokens, and shadow cost; it is a small-sample,
+provider-variance-limited comparison, not a universal ranking.
 
 The gap narrowed materially: generated HTTP/SSE clients exist, policy rules are
 live, one event schema is live, every canonical operation resolves to a real
@@ -36,10 +37,74 @@ guided action that provisions PostgreSQL and launches the app.
 | Multi-agent | Primary/subagent/all | Ownership, operations, repair turns, durable delegation | Machina |
 | Workspace / VCS / PTY | Uniform first-class APIs | Broad services; `session.get`, `tool.list`, `session.compact`, `artifact.get`, `artifact.list`, and `workspace.get` are canonical | OpenCode (breadth) |
 | Local / zero-ops | No database; single binary | Guided installer: Docker/native/existing choice, native PostgreSQL fallback, setup wizard, auto-launch; macOS native acceptance passed | OpenCode (simplicity), Machina (guided setup) |
-| Token efficiency | Mature | First-request benchmark: 4,226 vs 6,361 input tokens on one fixed task; scripted tool-loop fidelity suite passes for both harnesses; deterministic prompt/tool/compaction budgets with a CI gate; no model-quality or total-cost benchmark | Unproven overall; Machina lower first-request input |
+| Token efficiency | Mature | First request: **2,101 vs 6,361** input tokens (0.33×). Live 10-task ×3 suite: Machina **30/30**, **503,992 total tokens** vs OpenCode 1,977,160 and Hermes 1,252,786; OpenCode is faster on wall time in that run. Optimized turn path measured separately. Deterministic prompt/tool/compaction budgets with a CI gate | Machina on total tokens; OpenCode on wall time in the current suite; unproven overall |
 | Security | Ordered rules; in-process plugins run with host authority | Fail-closed approvals, digest binding, explicit risk rules, env-scrubbed out-of-process plugins | Machina |
 | Onboarding | One binary, no services | One action: asks DB/provider/MCP choices, provisions, verifies, launches | Parity on supported hosts |
 | Release rigor | Mature | Signed, reproducible wheel/sdist/launcher, SBOM, pinned external tests | Machina |
+
+## Live benchmark evidence (2026-12-12)
+
+Fixed 10-task suite, three rotated repetitions, Ember 1.1 max
+(`opencode-go/muse-ember-1.1-free`). Tasks cover bug fix, feature, refactor,
+performance, review, research, explore, complex, design, and web. Pass is the
+task checker plus the static design/code-quality gate; token counts are
+provider-reported; shadow cost is a list-price proxy (the model is currently
+free).
+
+**Before** — commit `4a5d74d`:
+
+| Harness | Pass | Wall median | Fresh tokens | Total tokens | Shadow cost |
+|---|---:|---:|---:|---:|---:|
+| Machina | 30/30 | 403.8s | 162,818 | 647,994 | $0.030 |
+| OpenCode | 28/30 | 838.4s | 145,305 | 2,493,604 | $0.035 |
+| Hermes | 30/30 | 479.2s | 94,445 | 1,500,854 | $0.028 |
+
+**After (pre-perf)** — commit `5604bfc`:
+
+| Harness | Pass | Wall median | Fresh tokens | Total tokens | Shadow cost |
+|---|---:|---:|---:|---:|---:|
+| Machina | 30/30 | 475.2s | 171,600 | **503,992** | **$0.024** |
+| OpenCode | 30/30 | **324.1s** | 160,850 | 1,977,160 | $0.032 |
+| Hermes | 27/30 | 610.4s | **88,948** | 1,252,786 | $0.027 |
+
+Machina kept **30/30**, cut total processed tokens ~22% and shadow cost ~20%,
+but wall time rose ~18% and fresh tokens ~5% versus before. OpenCode became
+reliable (30/30) and is now the wall-time leader in this suite. The before
+OpenCode median includes two run-3 failures/timeouts, so the before/after wall
+comparison is not a clean product delta.
+
+### Turn-time optimization A/B
+
+Four slow tasks (`perf`, `review`, `research`, `complex`), two alternating
+repetitions, Machina only, all checks passing:
+
+| Task | Old median | Optimized median | Ratio |
+|---|---:|---:|---:|
+| `perf` | 140.8s | 32.8s | 0.23× |
+| `review` | 98.3s | 42.7s | 0.43× |
+| `research` | 57.8s | 13.1s | 0.23× |
+| `complex` | 78.9s | 38.3s | 0.49× |
+
+Aggregate: **752s → 253s**, fresh tokens **91.3k → 79.8k**, pass **8/8 → 8/8**.
+Per-phase tracing shows the deterministic part: post-turn memory extraction
+fell from **~8.8s to ~3.5s per task**, and the routine-skill prompt change
+removed extra `tool_load`/`skill_list`/`skill_read` round trips. The large
+wall ratios are partly provider variance; they are not a universal speed
+claim. The full optimized 3×10 run is recorded separately in the workspace
+benchmark artifacts.
+
+### Other measured limits
+
+- **LoCoMo 90:** not reached. Best strict judge 0.7125, published-rubric 0.850;
+  gold-turn oracle 0.750 strict / 0.825 published; token F1 0.554; turn-proxy
+  recall 0.625. Only session recall reaches 0.90 on conversations 1–2
+  (0.915), not on held-out 3–4 (0.730). Full proof in the LoCoMo report.
+- **turbovec:** 4-bit is 6–8× smaller than float32 and answers a 1M×768 index
+  in ~2 ms, but real-text R@10 is 0.937 versus pgvector’s 0.997. It is a
+  local/auto dense cache, not a canonical-store replacement.
+- Raw per-question and per-run artifacts stay in the workspace `compare/`
+  directory (`before-20261212/`, `after-20261212/`, `after-opt-20261212/`,
+  `perf-ab/`); generated JSON is intentionally not committed here.
 
 ## What changed in this pass
 
@@ -79,10 +144,11 @@ guided action that provisions PostgreSQL and launches the app.
    PostgreSQL 16.15 cluster with pgvector 0.8.7 exercised reuse, extension
    install, and teardown. The run exposed and fixed effective-database
    resolution for DSNs without a path or with percent-encoded names.
-7. **First-request overhead is measured.** On one fixed task, workspace, and
-   loopback mock provider, Machina's first model request was 4,226 input tokens
-   against OpenCode's 6,361 (`cl100k_base` proxy). This measures request size,
-   not success or total cost.
+7. **Request size and live task cost are measured.** On one fixed task,
+   workspace, and loopback mock provider, Machina's first model request was
+   **2,101** input tokens against OpenCode's 6,361 (`cl100k_base` proxy). The
+   live 10-task ×3 suite adds pass rate, wall time, fresh/total tokens, and
+   shadow cost; it is not a model-quality score.
 8. **Plugins execute, not just parse.** A bounded stdio JSON-RPC host starts
    plugins out of process, passes an allowlisted environment with no provider
    keys or OAuth tokens, validates returned tools/capabilities, and bounds
@@ -111,9 +177,11 @@ guided action that provisions PostgreSQL and launches the app.
 4. **Validate native provisioning on live distros.** macOS scratch-cluster
    acceptance passes; real apt/dnf/pacman/systemd paths still need a
    fresh-machine run.
-5. **Head-to-head benchmark suite.** First-request overhead is measured. A
-   fixed task suite that reports success, total tokens, and cost is still
-   missing; token efficiency remains unproven overall.
+5. **Benchmark breadth.** A 10-task ×3 live suite now reports pass rate, wall
+   time, fresh/total tokens, and shadow cost. It is one host/model with three
+   repetitions, and provider latency dominates; it is not a universal ranking.
+   The optimized full run is being measured; more tasks, hosts, and
+   model-quality grading remain.
 
 See [Positioning notes](POSITIONING.md) for the verified outliers, launch hooks,
 and claims to avoid.
