@@ -21,6 +21,25 @@ import { spaceBeforeHeadings } from "./AssistantTurn.ts";
 import { latexBlocks } from "../editor/latexDocument.ts";
 import { markdownBlocks } from "./previewBlocks.ts";
 
+/** Clamp deep Markdown headings to bold text (pi-tui prints ### prefixes). */
+function previewMarkdown(markdown: string): string {
+	const lines = markdown.split("\n");
+	const out: string[] = [];
+	let inFence = false;
+	for (const line of lines) {
+		if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+		if (!inFence) {
+			const deep = /^(#{3,6})\s+(.+)$/.exec(line);
+			if (deep) {
+				out.push(`**${deep[2]}**`);
+				continue;
+			}
+		}
+		out.push(line);
+	}
+	return spaceBeforeHeadings(out.join("\n"));
+}
+
 export interface FilePreviewOptions {
 	data: WorkspacePreviewResult;
 	onClose(): void;
@@ -156,7 +175,7 @@ export class FilePreviewPane implements Component {
 						0,
 						markdownTheme,
 						{ color: theme.text },
-						{ transform: spaceBeforeHeadings },
+						{ transform: previewMarkdown },
 					);
 					lines.push(...markdown.render(width));
 				}
@@ -166,7 +185,15 @@ export class FilePreviewPane implements Component {
 				if (block.kind === "image") {
 					lines.push(this.imageLine(width, block.image));
 				} else {
-					lines.push(...wrapDisplay(block.text, width));
+					const markdown = new Markdown(
+						block.text,
+						0,
+						0,
+						markdownTheme,
+						{ color: theme.text },
+						{ transform: previewMarkdown },
+					);
+					lines.push(...markdown.render(width));
 				}
 			}
 		} else if (this.data.kind === "pdf") {

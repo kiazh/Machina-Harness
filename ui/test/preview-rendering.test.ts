@@ -33,11 +33,11 @@ test("latex documents render sections, math, lists and images", () => {
 		"\\includegraphics{shot.png}",
 	].join("\n");
 	const blocks = latexBlocks(source, [IMAGE]);
-	const text = blocks.filter((block) => block.kind === "text").map((block) => block.text).join("\n");
-	assert.match(text, /Intro/);
-	assert.match(text, /x²/);
-	assert.match(text, /• One/);
-	assert.match(text, /• Two/);
+	const text = blocks.filter((block) => block.kind === "markdown").map((block) => block.text).join("\n");
+	assert.match(text, /#+ Intro/);
+	assert.match(text, /\$x\^2\$/);
+	assert.match(text, /- One/);
+	assert.match(text, /- Two/);
 	assert.ok(blocks.some((block) => block.kind === "image"));
 });
 

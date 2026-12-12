@@ -1711,7 +1711,7 @@ export const theme = {
 };
 
 export const markdownTheme: MarkdownTheme = {
-	heading: fg("accent", { bold: true }),
+	heading: fg("accent", { bold: true, underline: true }),
 	link: fg("accent", { underline: true }),
 	linkUrl: fg("dim"),
 	code: fg("secondary"),
