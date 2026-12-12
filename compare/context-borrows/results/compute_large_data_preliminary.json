@@ -1,0 +1,29 @@
+{
+  "benchmark": "compute-large-data (single compute arm, preliminary)",
+  "note": "One live compute turn completed before the paired benchmark was deferred to the scheduled after-run. Not a baseline comparison.",
+  "provider": "opencode-go",
+  "model": "muse-ember-1.1-free",
+  "reasoning_effort": "max",
+  "dataset_bytes": 1965434,
+  "expected": {
+    "rows": 60000,
+    "north_amount": 7509682.71,
+    "north_units": 156744
+  },
+  "session_id": "ec53b640-82f3-44f1-ae21-ddea19e22230",
+  "answer": "60000, 7509682.71, 156744",
+  "success": true,
+  "wall_time_s_approx": 15.9,
+  "agent_iterations": 3,
+  "tool_calls": 2,
+  "ledger": {
+    "calls": 4,
+    "prompt_tokens": 12140,
+    "completion_tokens": 2592,
+    "fresh_input_tokens": 4996,
+    "cache_read_tokens": 7144,
+    "cache_write_tokens": 0,
+    "total_tokens": 14732,
+    "accepted_calls": 1
+  }
+}

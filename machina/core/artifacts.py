@@ -32,11 +32,13 @@ import base64
 import datetime as _dt
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from machina.core.chunking import chunk_text, heading_path_text
 from machina.core.config import config
 from machina.core.metrics import metrics
 from machina.db.lazy import LazyDb, parse_command_count
@@ -56,6 +58,13 @@ _SEARCH_SCAN_LIMIT = 50
 _MAX_SEARCH_SCAN = 200
 _SEARCH_ORDER = "created_at_desc,id_desc"
 _CURSOR_VERSION = 1
+# Ranked search bounds. Snippets are deliberately small (800 chars) because a
+# hit is orientation, not the evidence itself; artifact_read pages the exact
+# original from the reported character position.
+_SNIPPET_CHARS = 800
+_RANK_WINDOW = 60
+_BACKFILL_ARTIFACTS = 100
+_MAX_RANK_CANDIDATES = 400
 # Opportunistic purge throttling: at most one sweep per session-store burst.
 _PURGE_INTERVAL_SECONDS = 600.0
 _last_purge_at: float = 0.0
@@ -275,6 +284,10 @@ class ArtifactStore:
         metrics.increment_counter("artifacts.stored")
         if upstream_flag:
             metrics.increment_counter("artifacts.stored_upstream_truncated")
+        # Structural chunks are an index, not a second evidence store: a
+        # chunking/index failure never loses the retained original, and the
+        # lazy backfill on search retries it later.
+        await self._index_chunks(created["id"], content, summary)
         await self._maybe_purge()
         return {
             "artifact_id": str(created["id"]),
@@ -287,6 +300,316 @@ class ArtifactStore:
             "upstream_truncated": created["upstream_truncated"],
             "stored_truncated": created["stored_truncated"],
             "record_count": created["record_count"],
+        }
+
+    @staticmethod
+    def _chunk_rows(
+        artifact_id: uuid.UUID, content: str, summary: str | None
+    ) -> list[tuple[Any, ...]]:
+        """Chunk insert tuples for one artifact (pure, testable)."""
+        rows: list[tuple[Any, ...]] = []
+        for chunk in chunk_text(content):
+            heading = heading_path_text(chunk.heading_path)
+            search_text = f"{heading}\n{chunk.content}" if heading else chunk.content
+            if chunk.index == 0 and summary:
+                search_text = f"{summary}\n{search_text}"
+            rows.append(
+                (
+                    artifact_id,
+                    chunk.index,
+                    chunk.char_start,
+                    chunk.char_end,
+                    heading,
+                    chunk.kind,
+                    chunk.content,
+                    search_text,
+                    len(chunk.content) // 4,
+                )
+            )
+        return rows
+
+    async def _index_chunks(
+        self, artifact_id: uuid.UUID, content: str, summary: str | None = None
+    ) -> int:
+        """Index *content* structurally; failure never touches the artifact."""
+        if not db.connected or not content:
+            return 0
+        rows = self._chunk_rows(artifact_id, content, summary)
+        if not rows:
+            return 0
+        try:
+            async with db.acquire() as conn, conn.transaction():
+                await conn.executemany(
+                    "INSERT INTO tool_artifact_chunks "
+                    "(artifact_id, chunk_index, char_start, char_end, heading_path, "
+                    "chunk_kind, content, search_text, token_estimate) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
+                    "ON CONFLICT (artifact_id, chunk_index) DO NOTHING",
+                    rows,
+                )
+        except Exception as error:
+            record_failure("artifacts.index_chunks", error)
+            metrics.increment_counter("artifacts.chunk_index_failed")
+            return 0
+        metrics.increment_counter("artifacts.chunks_indexed", len(rows))
+        return len(rows)
+
+    async def _backfill_chunks(
+        self,
+        session_id: uuid.UUID,
+        *,
+        artifact_id: uuid.UUID | None = None,
+        limit: int = _BACKFILL_ARTIFACTS,
+    ) -> int:
+        """Lazily index readable artifacts that predate chunk indexing."""
+        if not db.connected:
+            return 0
+        try:
+            rows = await db.fetch(
+                "SELECT a.id, a.content, a.summary FROM tool_artifacts a "
+                "JOIN sessions owner ON owner.id = a.session_id "
+                "LEFT JOIN sessions caller ON caller.id = $1 "
+                "WHERE (a.session_id = $1 "
+                "  OR a.session_id = ANY(COALESCE(caller.ancestor_session_ids, '{}')) "
+                "  OR $1 = ANY(owner.ancestor_session_ids)) "
+                "AND (a.expires_at IS NULL OR a.expires_at > now()) "
+                "AND ($2::uuid IS NULL OR a.id = $2) "
+                "AND NOT EXISTS (SELECT 1 FROM tool_artifact_chunks c "
+                "                WHERE c.artifact_id = a.id) "
+                "ORDER BY a.created_at DESC LIMIT $3",
+                session_id,
+                artifact_id,
+                max(1, min(int(limit), _BACKFILL_ARTIFACTS)),
+            )
+        except Exception as error:
+            # A database that has not applied the additive migration keeps the
+            # literal substring path fully functional.
+            record_failure("artifacts.backfill_chunks", error)
+            return 0
+        indexed = 0
+        for row in rows:
+            indexed += (
+                1 if await self._index_chunks(row["id"], row["content"], row["summary"]) else 0
+            )
+        if indexed:
+            metrics.increment_counter("artifacts.chunks_backfilled", indexed)
+        return indexed
+
+    @staticmethod
+    def _snippet(content: str, query: str, limit: int = _SNIPPET_CHARS) -> tuple[str, int]:
+        """Bounded excerpt around the earliest query-term hit (whole lines when possible)."""
+        lower = content.casefold()
+        terms = [term.casefold() for term in re.findall(r"[A-Za-z0-9_]{2,}", query)]
+        positions = [pos for term in terms if (pos := lower.find(term)) >= 0]
+        position = min(positions) if positions else 0
+        start = max(0, position - limit // 3)
+        end = min(len(content), start + limit)
+        line_start = content.rfind("\n", 0, start) + 1
+        line_end = content.find("\n", end)
+        if line_end < 0:
+            line_end = len(content)
+        if line_end - line_start <= limit + 200:
+            start, end = line_start, line_end
+        snippet = content[start:end]
+        if start > 0:
+            snippet = "…" + snippet
+        if end < len(content):
+            snippet = snippet.rstrip() + "…"
+        return snippet, max(0, position - start)
+
+    async def _ranked_search_page(
+        self,
+        query: str,
+        *,
+        session_id: uuid.UUID,
+        artifact_id: str | uuid.UUID | None,
+        limit: int,
+        cursor: str | None,
+        backfilled: int,
+    ) -> dict[str, Any] | None:
+        """Ranked chunk search with tsvector + trigram + recency RRF.
+
+        Returns ``None`` when no chunk index is available or no chunk matches,
+        so the caller can use the literal substring path unchanged.
+        """
+        artifact_ref = str(artifact_id) if artifact_id is not None else None
+        decoded: dict[str, Any] | None = None
+        offset = 0
+        basis: _dt.datetime | None = None
+        if cursor is not None:
+            decoded = _decode_cursor(cursor)
+            if decoded.get("t") == "search":
+                return None
+            if (
+                decoded.get("t") != "ranked_search"
+                or decoded.get("query") != query
+                or decoded.get("session") != str(session_id)
+                or decoded.get("artifact") != artifact_ref
+            ):
+                raise ArtifactError(
+                    "cursor does not match this ranked search; issue a new search",
+                    code="invalid_cursor",
+                )
+            await self._verify_search_head(decoded, session_id)
+            raw_offset = decoded.get("offset")
+            if isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
+                raise ArtifactError("ranked cursor offset is malformed", code="invalid_cursor")
+            offset = raw_offset
+            raw_basis = decoded.get("basis")
+            if isinstance(raw_basis, str):
+                try:
+                    basis = _dt.datetime.fromisoformat(raw_basis)
+                except ValueError as exc:
+                    raise ArtifactError(
+                        "ranked cursor basis is malformed", code="invalid_cursor"
+                    ) from exc
+        rank_limit = min(offset + limit + 2, _MAX_RANK_CANDIDATES)
+        try:
+            rows = await db.fetch(
+                "WITH q AS (SELECT websearch_to_tsquery('english', $2) AS tsq), "
+                "scoped AS ("
+                "  SELECT a.id, a.kind, a.status, a.created_at, a.content_revision, "
+                "         a.source_version, length(a.content) AS total_chars "
+                "  FROM tool_artifacts a "
+                "  JOIN sessions owner ON owner.id = a.session_id "
+                "  LEFT JOIN sessions caller ON caller.id = $1 "
+                "  WHERE (a.session_id = $1 "
+                "    OR a.session_id = ANY(COALESCE(caller.ancestor_session_ids, '{}')) "
+                "    OR $1 = ANY(owner.ancestor_session_ids)) "
+                "  AND (a.expires_at IS NULL OR a.expires_at > now()) "
+                "  AND ($3::uuid IS NULL OR a.id = $3) "
+                "  AND ($4::timestamptz IS NULL OR a.created_at <= $4)"
+                ") "
+                "SELECT c.artifact_id, c.chunk_index, c.content, c.char_start, "
+                "       c.heading_path, s.kind, s.status, s.created_at, "
+                "       s.content_revision, s.source_version, s.total_chars, "
+                "       CASE WHEN c.search_tsv @@ q.tsq "
+                "            THEN ts_rank_cd(c.search_tsv, q.tsq) ELSE 0 END AS fts_score, "
+                "       similarity(c.content, $2) AS trgm_score, "
+                "       COUNT(*) OVER() AS candidate_count "
+                "FROM tool_artifact_chunks c "
+                "JOIN scoped s ON s.id = c.artifact_id CROSS JOIN q "
+                "WHERE c.search_tsv @@ q.tsq "
+                "   OR c.content ILIKE '%' || $2 || '%' "
+                "   OR c.content % $2 "
+                "ORDER BY fts_score DESC, trgm_score DESC, s.created_at DESC, "
+                "         c.artifact_id DESC, c.chunk_index ASC "
+                "LIMIT $5",
+                session_id,
+                query,
+                uuid.UUID(artifact_ref) if artifact_ref else None,
+                basis,
+                rank_limit,
+            )
+        except Exception as error:
+            record_failure("artifacts.ranked_search", error)
+            return None
+        if not rows:
+            return None
+        candidates = [dict(row) for row in rows]
+        candidate_count = int(candidates[0].get("candidate_count") or len(candidates))
+
+        def order(key: str) -> dict[int, int]:
+            valid = [index for index, row in enumerate(candidates) if float(row.get(key) or 0) > 0]
+            valid.sort(
+                key=lambda index: (
+                    -float(candidates[index].get(key) or 0),
+                    -candidates[index]["created_at"].timestamp(),
+                    str(candidates[index]["artifact_id"]),
+                    candidates[index]["chunk_index"],
+                )
+            )
+            return {index: rank + 1 for rank, index in enumerate(valid)}
+
+        fts_rank = order("fts_score")
+        trgm_rank = order("trgm_score")
+        recency_order = sorted(
+            range(len(candidates)),
+            key=lambda index: (
+                -candidates[index]["created_at"].timestamp(),
+                str(candidates[index]["artifact_id"]),
+                candidates[index]["chunk_index"],
+            ),
+        )
+        recency_rank = {index: rank + 1 for rank, index in enumerate(recency_order)}
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for index, row in enumerate(candidates):
+            score = 0.0
+            for ranks in (fts_rank, trgm_rank, recency_rank):
+                rank = ranks.get(index)
+                if rank is not None:
+                    score += 1.0 / (_RANK_WINDOW + rank)
+            scored.append((score, row))
+        scored.sort(
+            key=lambda item: (
+                -item[0],
+                -item[1]["created_at"].timestamp(),
+                str(item[1]["artifact_id"]),
+                item[1]["chunk_index"],
+            )
+        )
+        page = scored[offset : offset + limit]
+        if not page:
+            return None
+        matches: list[dict[str, Any]] = []
+        for score, row in page:
+            excerpt, local_position = self._snippet(str(row["content"] or ""), query)
+            heading = str(row.get("heading_path") or "")
+            matches.append(
+                {
+                    "artifact_id": str(row["artifact_id"]),
+                    "kind": row["kind"],
+                    "status": row["status"],
+                    "total_chars": int(row["total_chars"] or 0),
+                    "position": int(row["char_start"] or 0) + local_position,
+                    "excerpt": excerpt,
+                    "heading": heading,
+                    "score": round(score, 6),
+                    "content_revision": row["content_revision"],
+                    "source_version": row["source_version"],
+                }
+            )
+        first = matches[0]
+        head = {
+            "id": first["artifact_id"],
+            "revision": first["content_revision"],
+            "source_version": first["source_version"],
+        }
+        next_cursor = None
+        more = candidate_count > offset + len(matches)
+        if more:
+            next_cursor = _encode_cursor(
+                {
+                    "v": _CURSOR_VERSION,
+                    "t": "ranked_search",
+                    "query": query,
+                    "session": str(session_id),
+                    "artifact": artifact_ref,
+                    "order": "rrf:fts_trgm_recency",
+                    "offset": offset + len(matches),
+                    "basis": (
+                        basis.isoformat()
+                        if basis is not None
+                        else _dt.datetime.now(_dt.UTC).isoformat()
+                    ),
+                    "head": head,
+                }
+            )
+        return {
+            "matches": matches,
+            "query": query,
+            "scope": {
+                "kind": "artifact" if artifact_ref is not None else "session",
+                "session_id": str(session_id),
+                "artifact_id": artifact_ref,
+            },
+            "order": "rrf:fts_trgm_recency",
+            "mode": "ranked",
+            "backfilled": backfilled,
+            "scanned": candidate_count,
+            "scan_limit": _MAX_RANK_CANDIDATES,
+            "scan_truncated": bool(more),
+            "next_cursor": next_cursor,
         }
 
     async def _authorized(self, artifact_id: uuid.UUID, session_id: uuid.UUID) -> dict | None:
@@ -597,8 +920,14 @@ class ArtifactStore:
         limit: int = 5,
         cursor: str | None = None,
         scan_limit: int = _SEARCH_SCAN_LIMIT,
+        mode: str = "auto",
     ) -> dict[str, Any]:
         """Bounded search with a bound continuation cursor (§14.6/C09).
+
+        ``mode="auto"`` (default) first tries the structural ranked index
+        (tsvector + trigram + recency RRF) and falls back to case-insensitive
+        literal substring scan when the index is unavailable or has no match.
+        ``mode="literal"`` keeps the historical substring behavior exactly.
 
         A cursor binds the query, scope, order, scan window, and the head
         candidate's revision/version; a resume that no longer matches is
@@ -607,6 +936,8 @@ class ArtifactStore:
         ``scan_truncated`` so an empty ``matches`` list is never presented as
         a definitive absence when the window was cut short.
         """
+        if mode not in {"auto", "literal"}:
+            raise ArtifactError("mode must be 'auto' or 'literal'", code="invalid")
         if not isinstance(query, str) or not query.strip():
             raise ArtifactError("query must be a non-empty string", code="invalid")
         query = query.strip()
@@ -617,6 +948,32 @@ class ArtifactStore:
         limit = max(1, min(int(limit), 20))
         scan_limit = max(1, min(int(scan_limit), _MAX_SEARCH_SCAN))
         artifact_ref = str(artifact_id) if artifact_id is not None else None
+        artifact_key: uuid.UUID | None = None
+        if artifact_ref:
+            try:
+                artifact_key = uuid.UUID(artifact_ref)
+            except ValueError:
+                # Let the literal path's describe() produce the typed error.
+                artifact_key = None
+        backfilled = 0
+        if mode == "auto" and (artifact_ref is None or artifact_key is not None):
+            backfilled = await self._backfill_chunks(session_id, artifact_id=artifact_key)
+            ranked = await self._ranked_search_page(
+                query,
+                session_id=session_id,
+                artifact_id=artifact_ref,
+                limit=limit,
+                cursor=cursor,
+                backfilled=backfilled,
+            )
+            if ranked is not None:
+                metrics.increment_counter("artifacts.search_ranked")
+                return ranked
+            if cursor is not None and _decode_cursor(cursor).get("t") == "ranked_search":
+                raise ArtifactError(
+                    "ranked search index is unavailable; issue a new search",
+                    code="store_unavailable",
+                )
         decoded: dict[str, Any] | None = None
         if cursor is not None:
             decoded = _decode_cursor(cursor)
@@ -648,6 +1005,8 @@ class ArtifactStore:
                 "query": query,
                 "scope": scope,
                 "order": _SEARCH_ORDER,
+                "mode": "literal",
+                "backfilled": backfilled,
                 "scanned": 1,
                 "scan_limit": scan_limit,
                 "scan_truncated": False,
@@ -755,6 +1114,8 @@ class ArtifactStore:
             "query": query,
             "scope": scope,
             "order": _SEARCH_ORDER,
+            "mode": "literal",
+            "backfilled": backfilled,
             "scanned": scanned,
             "scan_limit": scan_limit,
             "scan_truncated": bool(has_more),

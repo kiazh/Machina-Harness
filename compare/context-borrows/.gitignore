@@ -1,0 +1,3 @@
+tasks/*/data.csv
+results/*.log
+__pycache__/

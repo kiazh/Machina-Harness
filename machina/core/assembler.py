@@ -745,15 +745,21 @@ class PromptAssembler:
             if hot:
                 result = payload.get("result", payload.get("result_preview", ""))
                 if isinstance(result, str) and result:
-                    preview = result[:2000] + ("..." if len(result) > 2000 else "")
+                    handle = payload.get("artifact_handle")
+                    pointer = (
+                        None
+                        if payload.get("result_truncated")
+                        else (handle if isinstance(handle, str) and handle else None)
+                    )
+                    preview = self._whole_line_preview(result, 2000, pointer)
                     rendered += f"\n  -> {preview}"
             return rendered
         elif chunk_type in ("result", "assistant_message"):
             status = payload.get("status", "ok")
             result = payload.get("result", payload.get("content", ""))
             limit = 2000 if hot else (500 if payload.get("agent") else 200)
-            if isinstance(result, str) and len(result) > limit:
-                result = result[:limit] + "..."
+            if isinstance(result, str):
+                result = self._whole_line_preview(result, limit, None)
             return f"  -> {status}: {result}"
         elif chunk_type == "memory":
             fact = f"[memory fact] {payload.get('content', '')}"
@@ -779,6 +785,34 @@ class PromptAssembler:
     _ARTIFACT_PREVIEW_CHARS = 400
 
     @staticmethod
+    def _whole_line_preview(text: str, limit: int, artifact_id: str | None) -> str:
+        """Keep whole lines; replace an over-budget line with its artifact span."""
+        from machina.core.line_pack import LinePointer, pack_lines
+
+        if len(text) <= limit:
+            return text
+
+        def pointer_for(line: str) -> LinePointer | None:
+            if not artifact_id:
+                return None
+            needle = line.strip()
+            start = text.find(needle)
+            if start < 0:
+                return None
+            return LinePointer("artifact", artifact_id, start, start + len(needle))
+
+        packed = pack_lines(text.splitlines(), limit, pointer_for=pointer_for)
+        if packed.omitted and artifact_id:
+            # One exact span pointer covers the whole omitted remainder; the
+            # reader can recover every omitted line from the retained artifact.
+            pointer = f"\n[machina pointer: artifact={artifact_id} chars=0-{len(text)}]"
+            if len(packed.text) + len(pointer) <= limit:
+                packed.text += pointer
+        elif packed.omitted:
+            packed.text += f"\n[{packed.omitted} lines omitted]"
+        return packed.text
+
+    @staticmethod
     def _artifact_pointer(payload: dict[str, Any]) -> str:
         """Render a tool_call's stored result + retained-artifact pointer (B0/G4).
 
@@ -799,10 +833,12 @@ class PromptAssembler:
             result = payload.get("result")
             preview = result if isinstance(result, str) else ""
         lines: list[str] = []
-        capped = preview[: PromptAssembler._ARTIFACT_PREVIEW_CHARS]
+        capped = PromptAssembler._whole_line_preview(
+            preview,
+            PromptAssembler._ARTIFACT_PREVIEW_CHARS,
+            handle if not payload.get("result_truncated") else None,
+        )
         if capped:
-            if len(preview) > len(capped):
-                capped += "…"
             lines.append(f"  -> {capped}")
         note = f"  [artifact {handle}: retained result; artifact_read pages it if still available"
         if payload.get("result_truncated"):

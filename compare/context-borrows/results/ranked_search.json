@@ -1,0 +1,33 @@
+{
+  "benchmark": "ranked-artifact-search",
+  "model_calls": 0,
+  "artifacts": 60,
+  "needle_position": "oldest artifact",
+  "results": {
+    "literal": {
+      "calls": 2,
+      "tokens": 470,
+      "latency_ms": 142.43,
+      "success": true
+    },
+    "ranked_cold": {
+      "calls": 1,
+      "tokens": 93,
+      "latency_ms": 52.0,
+      "success": true,
+      "mode": "ranked",
+      "backfilled": true,
+      "warm": false
+    },
+    "ranked_warm": {
+      "calls": 1,
+      "tokens": 89,
+      "latency_ms": 2.57,
+      "success": true,
+      "mode": "ranked",
+      "backfilled": false,
+      "warm": true
+    },
+    "ranked_warm_latency_ms_median": 2.31
+  }
+}

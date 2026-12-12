@@ -49,7 +49,9 @@ _FEATURE = (
     "path in the same change; no compatibility shim.\n"
     "4. Verify the user-visible behavior on the real surface, not only unit tests.\n"
     "5. Inspect the diff and report what changed, why, and the evidence. Add a comment "
-    "only when it explains a non-obvious why."
+    "only when it explains a non-obvious why.\n"
+    "6. For a large local dataset, load compute with tool_search and print only the "
+    "answer; keep the raw data out of context."
 )
 
 _REFACTOR = (

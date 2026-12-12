@@ -121,7 +121,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "openspec_inspect",
         "plan_write",
     ),
-    "terminal": ("terminal", "terminal_job"),
+    "terminal": ("terminal", "terminal_job", "compute"),
     "web and browser": (
         "web_search",
         "web_extract",

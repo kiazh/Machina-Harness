@@ -121,6 +121,37 @@ marked. Contract:
   (offset-addressed) are exempt from reducers but still obey their append cap
   (a page-aware 4000-char bound for the artifact tools).
 
+### T3b — Structural chunks + ranked artifact search
+
+`machina/core/chunking.py` and `tool_artifact_chunks` add an index over retained
+artifacts: ~4 KB line-safe chunks, Markdown heading paths, whole fenced blocks,
+exact character spans, tsvector + GIN, and trigram GIN. `artifact_search`
+defaults to ranked retrieval (tsvector + trigram + recency RRF) with 800-char
+snippets and keeps the literal substring path as an explicit fallback
+(`mode="literal"`). The chunk table has no separate ACL, expiry, or content
+ownership: every query joins the existing artifact session ancestry and
+retention predicate. Existing artifacts backfill lazily; the migration never
+rewrites retained content. See [CONTEXT_BORROWS](CONTEXT_BORROWS.md).
+
+### T3c — Deferred compute (Code Mode)
+
+`compute` is a deferred tool (zero resident schema) for data-heavy work. It
+runs Python/shell/Node through the same broker, sandbox backend, and
+session-owned shell-job runner as `terminal`; the approved digest binds program
+text, cwd, argv, and timeout. Full output is retained as an artifact before a
+bounded printed-output view is returned, so a 2 MB CSV aggregation does not
+enter the context window. Discover it with `tool_search("compute")` and call it
+through `tool_invoke`.
+
+### T3d — Whole-line-or-pointer evidence
+
+`machina/core/line_pack.py` keeps packed reducer/checkpoint/evidence lines whole
+or replaces them with an exact artifact character-span pointer. A bounded view
+never emits half a line, and `artifact_read` recovers the exact omitted span.
+Prompt-matched archive evidence (`machina/core/prompt_archive.py`) uses focused
+query expansion, agreement ranking, and live-window dedupe; it only reads the
+existing archive and creates no journal or second state source.
+
 ### T4 — Observation masking with handles
 
 `condense_history` already replaced stale rounds with head+tail previews;
