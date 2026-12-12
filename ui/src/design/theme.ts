@@ -1429,7 +1429,7 @@ export function withBackdropUndimmed<T>(render: () => T): T {
 function backdropColor(color: Color, background: boolean): Color {
 	if (!backdropDimmed) return color;
 	const rgb = colorToRgb(color);
-	const factor = background ? 0.22 : 0.34;
+	const factor = background ? 0.5 : 0.58;
 	return rgbColor(
 		Math.round(rgb.r * factor),
 		Math.round(rgb.g * factor),
