@@ -152,10 +152,8 @@ def get_provider(
 ) -> LLMProvider:
     """Factory: return the configured provider.
 
-    ``reasoning_effort`` (low|medium|high) optionally pins the reasoning depth;
-    otherwise each provider falls back to the ``reasoning_effort`` config key.
-    ``read_timeout`` widens the socket read budget for reasoning-heavy runs;
-    it applies to direct OpenAI-compatible providers.
+    ``reasoning_effort`` pins reasoning depth; otherwise the config key is used.
+    ``read_timeout`` widens the read budget for reasoning-heavy direct providers.
     """
     provider = canonical_provider(provider)
     if provider == "openrouter":
@@ -169,10 +167,8 @@ def get_provider(
     elif provider == "chatgpt":
         return ChatGPTProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "copilot":
-        # GitHub Copilot seat (GitHub token); no API key.
         return CopilotProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "grok":
-        # xAI Grok subscription tokens from the device OAuth flow.
         return GrokProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "opencode-go":
         from machina.security import opencode_go_auth
@@ -234,7 +230,6 @@ def get_provider(
             api_key=api_key,
             model=model or spec.default_model,
             reasoning_effort=reasoning_effort,
-            read_timeout=read_timeout,
         )
     named = _named_provider(provider, model, reasoning_effort)
     if named is not None:

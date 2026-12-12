@@ -77,21 +77,11 @@ class DirectProvider(LLMProvider, RateLimitBinding):
         self.model = model or spec.default_model
         self._default_effort = normalize_reasoning_effort(reasoning_effort, provider=spec.name)
         self._rate_limit_key = spec.name
-        # Reasoning-heavy benchmark runs (e.g. max effort) can exceed the
-        # vendor's normal read budget; callers may widen it without changing
-        # the shared provider spec.
-        timeout = (
-            float(read_timeout)
-            if read_timeout is not None
-            else getattr(spec, "read_timeout", 300.0)
-        )
+        timeout = read_timeout or getattr(spec, "read_timeout", 300.0)
         self.client = httpx.AsyncClient(
             base_url=spec.base_url,
             headers=headers,
-            # Reasoning models can take over two minutes after a tool result.
-            # The provider spec may lower the body-read budget for a fast
-            # subscription route so a stalled stream fails instead of holding
-            # the turn for five minutes.
+            # Respect a provider-specific read budget so a stalled stream fails.
             timeout=httpx.Timeout(timeout, connect=15.0),
         )
 
