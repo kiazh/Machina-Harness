@@ -47,7 +47,9 @@ turbovec (or pgvector with an audited fallback when unavailable); server
 profile → pgvector; local profile + installed turbovec → turbovec.
 `rag_vector_storage=compact` stops writing float32 `embedding` columns to
 PostgreSQL and uses turbovec 4-bit as the only dense store. Text, metadata,
-ACLs, retention, transactions, and FTS remain canonical.
+ACLs, retention, transactions, and FTS remain canonical. An empty cache
+bootstraps from canonical vectors on first search; in compact mode it
+re-embeds canonical text.
 
 `rag_vector_backend` participates in the shared RAG pipeline identity
 (`machina/tools/rag.py`), so changing it rebuilds the pipeline instead of
