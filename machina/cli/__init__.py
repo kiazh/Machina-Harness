@@ -145,6 +145,15 @@ class _LazyModule(ModuleType):
 
     def __getattribute__(self, name: str) -> Any:
         if name in _LAZY_EXPORTS:
+            # An explicit binding in the module dict (a monkeypatch/installer
+            # seam such as ``machina.cli.db``) wins over re-resolving the lazy
+            # export; only a same-named submodule binding (the ``chat``
+            # collision above) falls through to the lazy callable.
+            cached = object.__getattribute__(self, "__dict__").get(name)
+            if cached is not None and not (
+                isinstance(cached, ModuleType) and cached.__name__ == f"machina.cli.{name}"
+            ):
+                return cached
             module_name, attribute = _LAZY_EXPORTS[name]
             module = import_module(module_name)
             value: Any = module if not attribute else getattr(module, attribute)

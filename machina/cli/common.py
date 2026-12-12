@@ -19,7 +19,6 @@ from machina.cli import output
 from machina.cli.output import console
 from machina.core.config import config
 from machina.core.session import session_manager
-from machina.db.connection import db
 
 # Documented headless ``chat`` exit statuses (see the command docstring).
 EXIT_OK = 0
@@ -76,12 +75,20 @@ def _normalize_mode(value: str, *, option: str = "--mode") -> str:
 
 @contextlib.asynccontextmanager
 async def _db_connected():
-    """Yield with a connected pool and always close it afterwards."""
-    await db.connect()
+    """Yield with a connected pool and always close it afterwards.
+
+    The handle is resolved through the ``machina.cli`` package namespace at
+    call time: that is the historical CLI seam (``machina.cli.db``), so a
+    binding installed there is honored instead of a stale import-time alias
+    in this module.
+    """
+    from machina.cli import db as _db
+
+    await _db.connect()
     try:
         yield
     finally:
-        await db.close()
+        await _db.close()
 
 
 def _sync_env_shadow(key: str, value: str) -> None:
