@@ -26,9 +26,9 @@ The larger, centered, padded menu geometry from 2.10.0 is unchanged.
 - TypeScript, ESLint, and the architecture ratchet: clean.
 - Release artifacts rebuilt twice with identical SHA-256 values:
   - `machina-harness-2.10.1.tgz`:
-    `ce018901e9b78e9686640c80e7185c6fe3e1e4c50b89da950770300cb17ce386`
+    `d6f16b93a924ab3966be73b48f66c2694aa1a7acdc3c09fb8e596b2a9a228355`
   - `machina-setup-source-2.10.1.tar.gz`:
-    `e5ad43f22bddf87b7409685827451cbd783d6919862e4918cd16fd88db5e5871`
+    `c8a85888b221e99156332fedb5b904f35e065c5dc3df1c9d5d705e317d0aa893`
 
 ## Install
 
