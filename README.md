@@ -193,6 +193,26 @@ harness went from 4,226 to 2,101 input tokens, a 50.28% reduction, with a
 This is first-request input size. It is not a model-quality or total-cost
 ranking.
 
+### The live task suite
+
+Ten fixed tasks (bug fix, feature, refactor, performance, review, research,
+explore, complex, design, web), three rotated repetitions, same model and
+effort (Ember 1.1 max):
+
+| Harness | Pass | Wall median | Fresh tokens | Total tokens | Shadow cost |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| Machina | **30/30** | **275.5s** | 125,671 | **392,677** | **$0.023** |
+| OpenCode | 29/30 | 522.4s | 153,769 | 2,346,029 | $0.035 |
+| Hermes | 29/30 | 525.3s | **100,650** | 1,442,321 | $0.026 |
+
+Machina kept 30/30, posted the lowest suite wall median and total tokens, and
+won 10/10 paired total-token comparisons (p = 0.001). It won 7/10 per-task wall
+comparisons, so the wall lead is not statistically proven. On six held-out
+tasks repeated twice: Machina 11/12, OpenCode 11/12, Hermes 12/12; Machina and
+OpenCode each hit one flaky 180s web timeout. These are small-sample results
+on one host and model.
+[Method and caveats](docs/platform/OPENCODE-COMPARISON.md#live-benchmark-evidence-2026-12-12).
+
 ## How a turn works
 
 1. **Route.** Infer the task class and families.
