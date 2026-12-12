@@ -400,8 +400,8 @@ Full contracts and failure semantics: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - Docker is optional. It is required only for the Docker database backend or container sandbox modes.
 - Plugins are isolated out of process with a scrubbed environment, not sandboxed by the OS.
 - Provider inference, database round trips, and child model calls are external bounds.
-- The token comparison is first-request input size, not a quality or total-cost ranking.
-- Machina does not yet have a controlled model-quality or task-success benchmark against OpenCode.
+- The first-request comparison is input size. The 10-task ×3 live suite adds pass rate, wall time, total tokens, and shadow cost, but remains small-sample and provider-variance-limited.
+- There is a controlled harness/tool-loop task-success suite, but no independent model-quality grading; checks are deterministic and the sample is small.
 
 ## Contributing
 
