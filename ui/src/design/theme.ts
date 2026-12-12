@@ -1565,15 +1565,39 @@ export function chromeLine(line: string, width: number): string {
 	return `${edge}│${clipped}${pad}│\x1b[0m`;
 }
 
+// eslint-disable-next-line no-control-regex -- ANSI SGR parsing needs ESC.
+const FG_COLOR = /\x1b\[38;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g;
+// eslint-disable-next-line no-control-regex -- ANSI SGR parsing needs ESC.
+const BG_COLOR = /\x1b\[48;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g;
+
+/** Darken one SGR color toward black so the result works on terminals that
+ * ignore the ANSI faint attribute. Backgrounds recede harder than ink. */
+function dimColors(line: string, background: boolean): string {
+	const pattern = background ? BG_COLOR : FG_COLOR;
+	const factor = background ? 0.3 : 0.46;
+	return line.replace(pattern, (_match, r, g, b, index) => {
+		const rgb = r === undefined
+			? colorToRgb(parseColor(Number(index)))
+			: { r: Number(r), g: Number(g), b: Number(b) };
+		const color = rgbColor(
+			Math.round(rgb.r * factor),
+			Math.round(rgb.g * factor),
+			Math.round(rgb.b * factor),
+		);
+		return background ? backgroundAnsi(color, mode) : foregroundAnsi(color, mode);
+	});
+}
+
 /**
  * Dim the frame behind an open dialog. A terminal cannot blur, so the modal
- * scrim lowers ink contrast instead: the page stays readable but recedes.
- * ANSI dim is cleared by the next reset, so reassert it after every full and
- * foreground-intensity reset, then close the row cleanly.
+ * scrim darkens the actual foreground and background colors rather than only
+ * setting the faint attribute (which some terminals ignore). The page stays
+ * readable but visibly recedes, like OpenCode's modal overlay.
  */
 export function dimBackdropLine(line: string): string {
 	const dim = "\x1b[2m";
-	return `${dim}${line
+	const dimmed = dimColors(dimColors(line, false), true);
+	return `${dim}${dimmed
 		.split(FULL_RESET)
 		.join(`${FULL_RESET}${dim}`)
 		.split("\x1b[22m")
