@@ -103,3 +103,29 @@ test("pdf preview pane exposes page navigation", () => {
 	pane.handleInput("]");
 	assert.equal(requested, 1);
 });
+
+test("latex keeps spaces around inline math and turns display math into $$ blocks", () => {
+	const blocks = latexBlocks("Inline $x^2$ and $y$.\n\\begin{equation}\n\\frac{a}{b}\n\\end{equation}");
+	const text = blocks.filter((block) => block.kind === "markdown").map((block) => block.text).join("\n");
+	assert.match(text, /Inline \$x\^2\$ and \$y\$\./);
+	assert.match(text, /\$\$\n\\frac\{a\}\{b\}\n\$\$/);
+});
+
+test("deep markdown headings render as bold text, not literal hashes", () => {
+	const pane = new FilePreviewPane({
+		data: {
+			uri: "file:///tmp/notes.md",
+			path: "notes.md",
+			name: "notes.md",
+			mime: "text/markdown",
+			kind: "markdown",
+			sizeBytes: 20,
+			text: "### Deep heading",
+		},
+		onClose: () => {},
+	});
+	pane.setRows(12);
+	const text = pane.render(60).map(stripTerminalSequences).join("\n");
+	assert.match(text, /Deep heading/);
+	assert.doesNotMatch(text, /### Deep heading/);
+});
