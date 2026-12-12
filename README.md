@@ -156,7 +156,7 @@ Tasks are classified into families: bug fix, feature, refactor, performance,
 review, research, explore, complex, design, and web. The matching playbook is
 loaded for that stage.
 
-The largest playbook is 162 tokens. The previous code-issue protocol was 985
+The largest playbook is 259 tokens. The previous code-issue protocol was 985
 tokens and overlapped the selected skill workflow. Machina gets the procedure
 without carrying the whole manual on every turn.
 
@@ -181,7 +181,7 @@ Same task, same workspace, same mock provider, first request only:
 
 Machina's first request is 4,260 tokens smaller on this fixed task. The same
 harness went from 4,226 to 2,101 input tokens, a 50.28% reduction, with a
-999-token resident prefix.
+1,006-token resident prefix.
 
 This is first-request input size. It is not a model-quality or total-cost
 ranking.
