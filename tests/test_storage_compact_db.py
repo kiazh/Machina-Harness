@@ -11,6 +11,7 @@ import pytest
 from machina.core import storage
 from machina.rag.loaders import Document
 from machina.rag.pipeline import RAGConfig, RAGPipeline
+from machina.rag.turbovec_index import turbovec_available
 
 
 class _Embedder:
@@ -52,6 +53,9 @@ async def test_compact_index_keeps_vectors_out_of_postgres_and_search_works(
     await db.execute("INSERT INTO sessions (id, agent_id) VALUES ($1, $2)", sid, "harness")
     path = tmp_path / "turbovec"
     pipeline = RAGPipeline(embedder=_Embedder(), config=_config(turbovec_path=str(path)))
+    if not turbovec_available():
+        assert pipeline._vector_storage == "postgres"
+        return
     await pipeline.index_document(
         Document(content="alpha beta gamma " * 40, source="compact-doc"), sid, agent_id="harness"
     )
@@ -89,6 +93,9 @@ async def test_compact_search_bootstraps_from_text_when_cache_is_empty(
         embedder=_Embedder(),
         config=_config(turbovec_path=str(tmp_path / "empty-cache"), vector_storage="compact"),
     )
+    if not turbovec_available():
+        assert compact._vector_storage == "postgres"
+        return
     results = await compact.search("lambda", sid, top_k=3, rerank=False)
     assert results, "compact search should bootstrap the empty cache from canonical text"
 
@@ -133,6 +140,10 @@ async def test_compact_vectors_rebuilds_then_nulls_postgres(
         sid,
     )
     assert before[0]["embedded"] > 0
+    if not turbovec_available():
+        result = await storage.compact_vectors(model="fake-embed")
+        assert result["ok"] is False and "turbovec" in result["error"]
+        return
     result = await storage.compact_vectors(model="fake-embed")
     assert result["ok"], result
     assert result["rebuilt"] >= 1
@@ -181,6 +192,10 @@ async def test_rebuild_from_text_recovers_a_deleted_compact_cache(
     path = tmp_path / "turbovec"
     for child in sorted(path.glob("*"), reverse=True):
         child.unlink()
+    if not turbovec_available():
+        result = await storage.rebuild_vectors(model="fake-embed")
+        assert result["ok"] is False and "turbovec" in result["error"]
+        return
     result = await storage.rebuild_vectors(model="fake-embed")
     assert result["ok"], result
     assert result["reembedded"] >= 1
