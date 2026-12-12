@@ -133,8 +133,7 @@ async def harness_status() -> str:
         # dropped before notes (never silently: absence is disclosed).
         safe["features"] = {}
         safe["features_omitted"] = (
-            "See harness_catalog(section='deep') or docs/SELF_MODEL.md; "
-            "omitted for response size"
+            "See harness_catalog(section='deep') or docs/SELF_MODEL.md; omitted for response size"
         )
         serialized = _shrink()
     if len(serialized) > _MAX_STATUS_BYTES:

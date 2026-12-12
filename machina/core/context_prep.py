@@ -223,11 +223,11 @@ class ContextPreparer:
         if not self.host.delegated:
             live_texts: list[str] = []
             for entry in recent:
-                payload = entry.get("payload") if isinstance(entry, dict) else None
-                if not isinstance(payload, dict):
+                entry_payload = entry.get("payload") if isinstance(entry, dict) else None
+                if not isinstance(entry_payload, dict):
                     continue
                 for key in ("content", "text", "result", "result_preview"):
-                    value = payload.get(key)
+                    value = entry_payload.get(key)
                     if isinstance(value, str) and value.strip():
                         live_texts.append(value)
                         break

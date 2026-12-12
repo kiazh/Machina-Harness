@@ -34,9 +34,7 @@ _EXACT = (
         r"\b(?:features?|capabilit(?:y|ies))\b.*\b(?:it|you|machina)\b",
         re.I,
     ),
-    re.compile(
-        r"\bwhat\s+are\s+your\s+(?:limitations?|boundaries|non-goals?|weaknesses?)\b", re.I
-    ),
+    re.compile(r"\bwhat\s+are\s+your\s+(?:limitations?|boundaries|non-goals?|weaknesses?)\b", re.I),
     re.compile(r"\bcan\s+you\s+(?:change|edit|modify|rewrite)\s+yourself\b", re.I),
     re.compile(r"\bhow\s+do\s+you\s+(?:install|update|upgrade|configure)\b", re.I),
     re.compile(r"\bwhat\s+(?:must|should)\s+you\s+never\s+do\b", re.I),

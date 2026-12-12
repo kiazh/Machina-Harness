@@ -267,7 +267,7 @@ FEATURE_BRIEFS: dict[str, str] = {
         "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
         "server (state ~/.machina/interop.json; /interop alias). harness_features caches "
         "models/agents/MCP/auth/plugins with staleness; harness_status includes the compact "
-        "inventory. TUI /harnesses; \"connect to opencode\" means `machina harnesses enable "
+        'inventory. TUI /harnesses; "connect to opencode" means `machina harnesses enable '
         "opencode`; `machina harnesses run` delegates with approval. Never touches their auth "
         "files."
     ),
@@ -854,7 +854,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "mcp_connect, mcp_disconnect, mcp_receipt_status. Plugins: plugin_list, "
             "plugin_call.",
             "Every built-in tool with its declared effects and one-line purpose is listed "
-            "below; harness_catalog(section=\"tools\") returns the same registry detail as "
+            'below; harness_catalog(section="tools") returns the same registry detail as '
             "JSON.",
         ),
         notes=(
@@ -1032,9 +1032,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "The default is no playbook. Greetings, explanations, plain reads, and "
             "self-knowledge questions receive no playbook, no preferred tools, and no "
             "ambiguity question. A bare follow-on, contradictory read-only/mutation request, "
-            "destructive command without a target, or underspecified \"fix it\" returns one "
+            'destructive command without a target, or underspecified "fix it" returns one '
             "clarification instead of guessing.",
-            "Self-knowledge questions route with self_knowledge=True, playbook=\"\", tools=(), "
+            'Self-knowledge questions route with self_knowledge=True, playbook="", tools=(), '
             "ambiguous=False, and needs_clarification=False. They answer from this brief, not "
             "from source paging, tool discovery, or a read-only/verification preamble.",
             "Skills are SKILL.md packages selected catalog-first. Bodies load only when "
@@ -1079,7 +1079,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         ),
         bullets=(
             "Roster: 75 built-in agents = 4 core roles (harness, researcher, spec-planner, "
-            "coder) + 71 bundled specialists. delegate(agent=\"auto\") scores task families "
+            'coder) + 71 bundled specialists. delegate(agent="auto") scores task families '
             "and curated triggers deterministically with zero provider tokens; core roles win "
             "ties. list_agents finds specialists.",
             "A child gets its own session, turn claim, and usage ledger; the parent keeps "
@@ -1496,8 +1496,7 @@ def render_tools_markdown(*, limit: int = 150) -> str:
 
 def _surface_lines() -> list[str]:
     return [
-        f"- {name} — entry: {entry}; boundary: {boundary}"
-        for name, entry, boundary in SURFACE_ROWS
+        f"- {name} — entry: {entry}; boundary: {boundary}" for name, entry, boundary in SURFACE_ROWS
     ]
 
 
@@ -1558,8 +1557,14 @@ def render_section(section_id: str, *, markdown: bool = True) -> str:
     if section_id == "tools":
         item = section("tools")
         body = _section_body(item) if markdown else _section_body(item).replace("## ", "", 1)
-        return body + "\n\n" + (
-            render_tools_markdown() if markdown else render_tools_text(limit=90, include_guidance=True)
+        return (
+            body
+            + "\n\n"
+            + (
+                render_tools_markdown()
+                if markdown
+                else render_tools_text(limit=90, include_guidance=True)
+            )
         )
     if section_id == "providers":
         item = section("providers")
@@ -1574,8 +1579,10 @@ def render_section(section_id: str, *, markdown: bool = True) -> str:
         body = _section_body(item) if markdown else _section_body(item).replace("## ", "", 1)
         return body + "\n\nPlaybooks:\n" + "\n".join(_playbook_lines())
     item = section(section_id)
-    return _section_body(item) if markdown else item.summary + "\n" + "\n".join(
-        f"- {bullet}" for bullet in item.bullets
+    return (
+        _section_body(item)
+        if markdown
+        else item.summary + "\n" + "\n".join(f"- {bullet}" for bullet in item.bullets)
     )
 
 

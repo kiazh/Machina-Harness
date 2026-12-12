@@ -104,9 +104,7 @@ def test_deep_model_covers_every_live_tool_provider_surface_and_workflow() -> No
     grouped = {name for names in self_model.TOOL_GROUPS.values() for name in names}
     assert grouped == set(registry.visible_tools)
     for name in registry.visible_tools:
-        line = next(
-            line for line in text.splitlines() if line.startswith(f"- `{name}` (effects=")
-        )
+        line = next(line for line in text.splitlines() if line.startswith(f"- `{name}` (effects="))
         assert "effects=" in line, name
     for name in PROVIDERS:
         assert f"`{name}`" in text, name
@@ -181,9 +179,12 @@ def test_named_providers_config_keys_and_playbooks_exist() -> None:
 
 def test_no_invented_backticked_names() -> None:
     """Every backticked snake_case identifier is a real tool, key, or term."""
-    allowed = set(registry.visible_tools) | set(DEFAULTS) | set(PROVIDERS) | {
-        value for values in self_model.VOCABULARIES.values() for value in values
-    }
+    allowed = (
+        set(registry.visible_tools)
+        | set(DEFAULTS)
+        | set(PROVIDERS)
+        | {value for values in self_model.VOCABULARIES.values() for value in values}
+    )
     allowed |= {
         "assembler",
         "config-set",
