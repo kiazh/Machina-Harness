@@ -56,9 +56,9 @@ def _read_envelope(page: dict[str, Any]) -> str:
 
 def _search_disclosure(page: dict[str, Any]) -> str:
     disclosure = (
-        f"mode={page.get('mode', 'literal')} "
         f"scanned={page['scanned']} scan_limit={page['scan_limit']} "
-        f"scan_truncated={str(bool(page['scan_truncated'])).lower()}"
+        f"scan_truncated={str(bool(page['scan_truncated'])).lower()} "
+        f"mode={page.get('mode', 'literal')}"
     )
     if page.get("backfilled"):
         disclosure += f" backfilled={page['backfilled']}"
@@ -226,15 +226,20 @@ async def artifact_search(
     page_limit = max(1, min(int(limit), 20))
     for _ in range(_PAGE_ATTEMPTS):
         try:
-            page = await artifact_store.search_page(
-                query,
-                session_id=session_id,
-                agent_id=agent_id,
-                artifact_id=artifact_id or None,
-                limit=page_limit,
-                cursor=cursor or None,
-                mode=mode,
-            )
+            search_kwargs: dict[str, object] = {
+                "session_id": session_id,
+                "agent_id": agent_id,
+                "artifact_id": artifact_id or None,
+                "limit": page_limit,
+                "cursor": cursor or None,
+            }
+            # Preserve the historical call shape for the default path. Custom
+            # stores written before ranked search do not accept ``mode``; the
+            # store's own default is already ``auto``, so omitting it here is
+            # behavior-preserving.
+            if mode != "auto":
+                search_kwargs["mode"] = mode
+            page = await artifact_store.search_page(query, **search_kwargs)
         except ArtifactError as error:
             raise _fail(error) from None
         text = _search_envelope(page, scoped=scoped)

@@ -267,8 +267,13 @@ async def collect_archive_evidence(
     from machina.core.prompt_archive import archive_queries, merge_archive_hits, text_digest
 
     queries = archive_queries(user_message)
-    if not queries:
-        return []
+    whole_message = not queries
+    if whole_message:
+        if not user_message.strip():
+            return []
+        # Short prompts have no focused phrases; preserve the original
+        # whole-message archive lookup and its 5 s bound.
+        queries = [user_message]
     try:
 
         async def search(query: str) -> list[tuple]:
@@ -287,6 +292,8 @@ async def collect_archive_evidence(
         )
         if merged:
             return merged
+        if whole_message:
+            return []
         # Focused phrases can under-match on terse prompts; preserve the old
         # full-message behavior before declaring the archive empty.
         archive_hits = context_manager.search_archive_text(

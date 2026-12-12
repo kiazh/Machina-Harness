@@ -9,7 +9,6 @@ from pathlib import Path
 from machina import interop as interop_mod
 from machina.core.exceptions import ToolError
 from machina.core.self_knowledge import FEATURES, configuration
-from machina.core.self_model import CATALOG_SECTIONS
 from machina.core.session import session_manager
 from machina.memory.growth import growth_store
 from machina.memory.redaction import redact_value
@@ -202,6 +201,13 @@ async def harness_features(refresh: bool = False) -> str:
     return json.dumps(redact_value(payload), ensure_ascii=False, separators=(",", ":"))
 
 
+def _catalog_sections() -> tuple[str, ...]:
+    """Deferred so the tool registry does not add a module-level core import."""
+    from machina.core.self_model import CATALOG_SECTIONS
+
+    return CATALOG_SECTIONS
+
+
 @registry.register(
     name="harness_catalog",
     description=(
@@ -218,7 +224,7 @@ async def harness_features(refresh: bool = False) -> str:
         "properties": {
             "section": {
                 "type": "string",
-                "enum": list(CATALOG_SECTIONS),
+                "enum": list(_catalog_sections()),
                 "description": "Catalog section to return (default summary)",
             }
         },

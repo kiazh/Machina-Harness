@@ -46,6 +46,16 @@ _EXPLAIN_CLAUSE = re.compile(
     r"(?:just\s+|only\s+)?(?:please\s+)?(?:explain|describe)\b",
     re.I,
 )
+#: An explicit request to explain something. Unlike a bare "how do I build …"
+#: how-to, this frame names the deliverable (an explanation), so a mutation
+#: verb in the subordinate clause ("explain how someone would build a site")
+#: is the topic, not authorization. A follow-on action after a clause boundary
+#: still wins ("explain the bug, then fix it").
+_EXPLANATION_OPENING = re.compile(
+    r"\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:just\s+|only\s+)?(?:explain|describe)\b",
+    re.I,
+)
 
 # Task-classifier v2: regex + keyword sets only, no model calls.
 # Precedence is load-bearing: ambiguous short follow-ons first (never guess),
@@ -94,7 +104,7 @@ def strip_non_scope_constraints(text: str) -> str:
 
 _READONLY_MARKERS = re.compile(
     r"(?:just\s+review|review\s+only|(?:don't|dont|do\s+not)\s+implement|"
-    r"do\s+not\s+(?:edit|change|modify|touch)|no\s+changes?|"
+    r"(?:don't|dont|do\s+not)\s+(?:edit|change|modify|touch)|no\s+changes?|"
     r"without\s+(?:chang|modif|edit|touch)|read[\s-]?only|give\s+feedback)",
     re.I,
 )
@@ -121,8 +131,8 @@ _REPAIR_SYMPTOM_RE = re.compile(
 #: Strong mutations that make a review mention secondary ("build and review").
 #: Deliberately excludes write/edit/change: "write a review" is still review.
 _PRIMARY_MUTATION = re.compile(
-    r"\b(?:build|implement|add|create|refactor|rename|remove|delete|move|"
-    r"split|extract|make|fix|repair|migrate|optimi[sz]e|speed\s+up)\b",
+    r"(?<![\w-])(?:build|implement|add|create|refactor|rename|remove|delete|move|"
+    r"split|extract|make|fix|repair|migrate|optimi[sz]e|speed\s+up)(?![\w-])",
     re.I,
 )
 
@@ -135,10 +145,10 @@ _LEARN_DIRECTORY = re.compile(
 )
 
 _ACTION_VERB = re.compile(
-    r"\b(?:fix|build|implement|add|refactor|review|research|create|test|check|"
+    r"(?<![\w-])(?:fix|build|implement|add|refactor|review|research|create|test|check|"
     r"inspect|run|verify|investigate|search|read|write|export|plan|design|"
     r"change|update|modify|edit|remove|delete|set|enable|disable|rename|"
-    r"migrate|deploy|install|configure|switch)\b",
+    r"migrate|deploy|install|configure|switch)(?![\w-])",
     re.I,
 )
 
@@ -369,8 +379,26 @@ def classify_task(query: str) -> str:
     if _AMBIGUOUS_FOLLOW_ON.fullmatch(query):
         return "ambiguous"
     parent_mutation = bool(_PARENT_MUTATION.search(query))
+    if (
+        not parent_mutation
+        and _EXPLANATION_OPENING.match(query)
+        and not _FOLLOW_ON_ACTION.search(query)
+    ):
+        return "explain"
     if _READONLY_MARKERS.search(query) and not parent_mutation:
         return "review-readonly"
+    if _NEGATED_ACTION.search(query) and not parent_mutation:
+        # A negated action is a constraint, not authorization (spec §8.3):
+        # classify what remains once the negated span is removed, so
+        # "don't build anything, just explain how sites work" reads as the
+        # explanation it requests, while "build a website but don't deploy
+        # yet" still reads as a build carrying a no-deploy constraint.
+        remaining = _NEGATED_ACTION.sub(" ", query)
+        if _EXPLAIN_CLAUSE.search(remaining):
+            return "explain"
+        if web_build_request(remaining) or _ACTION_VERB.search(remaining):
+            return "implement"
+        return "ambiguous"
     if (
         _PRIMARY_MUTATION.search(query)
         and not _REPAIR_SYMPTOM_RE.search(query)
@@ -385,18 +413,6 @@ def classify_task(query: str) -> str:
         return "learn-directory"
     if conversational(query):
         return "conversational" if _GREETING.fullmatch(query) else "explain"
-    if _NEGATED_ACTION.search(query):
-        # A negated action is a constraint, not authorization (spec §8.3):
-        # classify what remains once the negated span is removed, so
-        # "don't build anything, just explain how sites work" reads as the
-        # explanation it requests, while "build a website but don't deploy
-        # yet" still reads as a build carrying a no-deploy constraint.
-        remaining = _NEGATED_ACTION.sub(" ", query)
-        if _EXPLAIN_CLAUSE.search(remaining):
-            return "explain"
-        if web_build_request(remaining) or _ACTION_VERB.search(remaining):
-            return "implement"
-        return "ambiguous"
     if web_build_request(query):
         # "make me a website": the narrow action+web-noun rule (spec §8.2).
         return "implement"

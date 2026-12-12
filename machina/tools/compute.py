@@ -25,10 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from machina.core.config import config
 from machina.core.exceptions import ToolError, ValidationError
-from machina.core.line_pack import LinePointer, pack_lines
-from machina.core.shell_jobs import shell_jobs
 from machina.observability.diagnostics import record_failure
 from machina.tools.base import registry
 from machina.tools.sandbox import (
@@ -111,6 +108,8 @@ def _resolve_input(input_path: str) -> str:
 
 def _container_plan(args: list[str], *, workdir: str, sandbox: str) -> tuple[list[str], str | None]:
     """Wrap *args* in the configured OCI sandbox; refuse wasm/unavailable."""
+    from machina.core.config import config
+
     if is_wasm_backend(sandbox):
         raise ValidationError("compute requires a container backend, not wasm")
     try:
@@ -190,6 +189,8 @@ def _bounded_view(
     truncated: bool,
 ) -> str:
     """Printed output if small, else a whole-line summary with a recoverable span."""
+    from machina.core.line_pack import LinePointer, pack_lines
+
     header = (
         f"[compute {language} exit={returncode}"
         + ("; output capture truncated" if truncated else "")
@@ -242,6 +243,7 @@ async def _run_compute(
     timeout: int,
     container_name: str | None,
 ) -> dict[str, Any]:
+    from machina.core.shell_jobs import shell_jobs
     from machina.tools.agents import current_session_id
 
     session_id = current_session_id.get()
@@ -336,6 +338,8 @@ async def compute(
         raise ValidationError("intent must be at most 500 characters")
     if "\x00" in code:
         raise ValidationError("code must not contain a NUL byte")
+
+    from machina.core.config import config
 
     sandbox = validate_backend(str(config.get("terminal_sandbox") or "disabled"))
     is_container = container_backend(sandbox)

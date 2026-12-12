@@ -52,11 +52,28 @@ def test_prompt_capability_context_carries_the_index() -> None:
     class FakeSession:
         execution_mode = "ask"
 
-    text = capability_context(FakeSession(), tool_names={"read_file"}, growth_state="none")
+    text = capability_context(
+        FakeSession(), tool_names={"read_file"}, growth_state="none", self_query=True
+    )
     assert "Machina self-model" in text
     assert "Canonical counts" in text
     assert "harness_catalog" in text
     assert "## Identity and scope" in text
+
+
+def test_default_capability_context_is_a_bounded_feature_brief() -> None:
+    from machina.core.assembler import get_token_count
+
+    class FakeSession:
+        execution_mode = "ask"
+
+    text = capability_context(FakeSession(), tool_names={"harness_status"}, growth_state="none")
+    assert "Feature details:" in text
+    assert "harnesses:" in text
+    assert "machina harnesses enable opencode" in text
+    assert "Use harness_status" in text
+    assert "Machina self-model" not in text
+    assert get_token_count(text) <= 2500
 
 
 def test_compact_prompt_capability_context_is_bounded_but_complete() -> None:

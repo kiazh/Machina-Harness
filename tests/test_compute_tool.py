@@ -13,6 +13,7 @@ from machina.core import tool_batch as batch_module
 from machina.core.exceptions import ToolError, ValidationError
 from machina.core.models import LLMResponse
 from machina.core.prompt import append_tool_messages
+from machina.core.shell_jobs import shell_jobs as global_shell_jobs
 from machina.core.tool_results import ToolResultRecorder
 from machina.tools import compute as compute_module
 from machina.tools.base import registry
@@ -172,8 +173,8 @@ def _fake_job(monkeypatch, *, output: str, returncode: int = 0, truncated: bool 
             "timedOut": False,
         }
 
-    monkeypatch.setattr(compute_module.shell_jobs, "start", start)
-    monkeypatch.setattr(compute_module.shell_jobs, "wait_foreground", wait)
+    monkeypatch.setattr(global_shell_jobs, "start", start)
+    monkeypatch.setattr(global_shell_jobs, "wait_foreground", wait)
 
 
 async def _run_compute(monkeypatch, tmp_path, code: str = "print(1)"):
@@ -256,8 +257,8 @@ async def test_timeout_raises_tool_error(monkeypatch, tmp_path) -> None:
     async def wait(*args, **kwargs):
         return {"foreground": True, "output": "", "returncode": 0, "timedOut": True}
 
-    monkeypatch.setattr(compute_module.shell_jobs, "start", start)
-    monkeypatch.setattr(compute_module.shell_jobs, "wait_foreground", wait)
+    monkeypatch.setattr(global_shell_jobs, "start", start)
+    monkeypatch.setattr(global_shell_jobs, "wait_foreground", wait)
     from machina.tools.agents import current_session_id
 
     token = current_session_id.set(uuid.uuid4())
@@ -280,7 +281,7 @@ async def test_cancellation_propagates(monkeypatch, tmp_path) -> None:
     async def start(*args, **kwargs):
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(compute_module.shell_jobs, "start", start)
+    monkeypatch.setattr(global_shell_jobs, "start", start)
     from machina.tools.agents import current_session_id
 
     token = current_session_id.set(uuid.uuid4())

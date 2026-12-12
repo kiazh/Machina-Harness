@@ -72,7 +72,7 @@ playbook ceilings.
 | `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 4,134 | 4,259 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 5,906 | 6,084 | every registered tool, compacted for the wire (74 tools) |
+| `tool_schema_full` | 5,905 | 6,083 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |

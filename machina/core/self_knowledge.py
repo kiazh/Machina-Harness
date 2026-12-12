@@ -153,8 +153,9 @@ def _mcp_connector_summary(tool_names: set[str]) -> str:
 
 
 # Compatibility surface for external harness tests and custom-agent callers.
-# Production selects the compact brief for ordinary turns and this deep brief
-# only for a detected self-knowledge question.
+# The default stays the bounded feature brief callers already know; the deep
+# sectioned model is opt-in and is what production pays for a detected
+# self-knowledge question.
 def capability_context(
     session: Session,
     *,
@@ -162,11 +163,28 @@ def capability_context(
     growth_state: str,
     self_query: bool = False,
 ) -> str:
-    """Deep sectioned self-model, even with a custom prompt or failed growth store."""
+    """Bounded feature brief by default; the deep self-model for self questions."""
     flags = {**configuration(session), "growth_turn": growth_state}
-    return render_deep_brief(
-        offered=tool_names,
-        flags=flags,
-        extras=_mcp_connector_summary(tool_names),
-        self_query=self_query,
+    if self_query:
+        return render_deep_brief(
+            offered=tool_names,
+            flags=flags,
+            extras=_mcp_connector_summary(tool_names),
+            self_query=True,
+        )
+    facts = "\n".join(f"{name}: {description}" for name, description in FEATURES.items())
+    inspection = (
+        " Use harness_status only for requested live settings or learning state."
+        if "harness_status" in tool_names
+        else " Live inspection is unavailable to this agent; offer the relevant UI command."
+    )
+    return (
+        "\n\nHarness capabilities (implementation facts):\n"
+        "Feature details:\n"
+        + facts
+        + "\nCurrent configuration (enabled is not proof of successful learning): "
+        + json.dumps(flags, separators=(",", ":"))
+        + _mcp_connector_summary(tool_names)
+        + "\nAnswer from this brief. Do not infer features from chat or empty notes, "
+        "claim unobserved improvement, or invent unavailable tools." + inspection
     )

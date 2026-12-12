@@ -791,6 +791,12 @@ class PromptAssembler:
 
         if len(text) <= limit:
             return text
+        if "\n" not in text and not artifact_id:
+            # No recovery pointer exists for a single over-budget line. A
+            # bounded character preview is more useful than dropping the line
+            # entirely; this is a preview, not exact evidence, so the ellipsis
+            # discloses the cut.
+            return text[:limit] + "..."
 
         def pointer_for(line: str) -> LinePointer | None:
             if not artifact_id:

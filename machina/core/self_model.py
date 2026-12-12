@@ -146,10 +146,10 @@ FEATURE_BRIEFS: dict[str, str] = {
         "(learn_personality; /growth). Empty notes mean none saved, not a missing feature."
     ),
     "rsi": (
-        "RSI adapts retrieval, skill ranks, tool order and approach from weak outcomes; /rsi "
-        "reviews proposals and versions (/growth shows evidence); persona trials need three "
-        "human-rated episodes to stabilize or roll back. No model weights, code or permission "
-        "rewriting; more turns are not proof."
+        "RSI automatically adapts retrieval, skill ranks, tool order and approach from weak "
+        "outcomes; /rsi reviews proposals and versions (/growth shows evidence); persona trials "
+        "need three human-rated episodes to stabilize or roll back. No model weights, code or "
+        "permission rewriting; more turns are not proof."
     ),
     "memory": (
         "remember/recall retrieve durable facts; session_recall searches conversations (not "
@@ -209,7 +209,7 @@ FEATURE_BRIEFS: dict[str, str] = {
         ".env, 0600). The router ranks planner/supervisor/worker/utility by credentials, "
         "capability, cost and quota; route_explain/model_inventory inspect without a call; "
         "/route explains a route; /mode switches Single Model or Multi Auto. Multi Auto is "
-        "the default and keeps the session model as anchor; single-model copies one route, "
+        "default and keeps the session model as anchor; single-model copies one route, "
         "multi-model picks per role. Cost tier low|balanced|high; worker_count 0..64."
     ),
     "auth": (
@@ -265,11 +265,9 @@ FEATURE_BRIEFS: dict[str, str] = {
     "harnesses": (
         "External OpenCode/Codex/Hermes are detected installed/running/registered; `machina "
         "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
-        "server (state ~/.machina/interop.json; /interop alias). harness_features caches "
-        "models/agents/MCP/auth/plugins with staleness; harness_status includes the compact "
-        'inventory. TUI /harnesses; "connect to opencode" means `machina harnesses enable '
-        "opencode`; `machina harnesses run` delegates with approval. Never touches their auth "
-        "files."
+        "server (/interop alias). harness_features caches models/agents/MCP/auth/plugins. TUI "
+        '/harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina '
+        "harnesses run` delegates with approval. Never touches their auth files."
     ),
     "host": (
         "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser "
@@ -287,19 +285,11 @@ FEATURE_BRIEFS: dict[str, str] = {
         "Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed."
     ),
     "workspace": (
-        "The terminal has an editor and optional language servers (/workspace, /editor, "
+        "Terminal has an editor and optional language servers (/workspace, /editor, "
         "/explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, "
         "definition, references, symbols or hover for one authorized file: source analysis, "
-        "not runtime or test success; server text is untrusted data. Unsaved content is "
-        "shared only when attached (/attach); a visible pane grants no edit, command or file "
-        "permission."
-    ),
-    "api": (
-        "HTTP API: public /health and /ready, authenticated /metrics, REST sessions/memory/"
-        "jobs/documents/approvals/agents, A2A at /a2a, authenticated /rpc subset (refuses "
-        "host.credentials and interop.run), and an SSE prompt stream. ACP is the editor "
-        "bridge; the MCP server is `python -m machina.mcp_server`. Single operator; no "
-        "per-user isolation."
+        "not runtime or test success. Unsaved content is shared only when attached "
+        "(/attach); a visible pane grants no edit, command or file permission."
     ),
 }
 
