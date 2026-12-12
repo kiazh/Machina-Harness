@@ -162,6 +162,24 @@ def _complex(root: Path) -> tuple[bool, str]:
     )
 
 
+_REMOTE_RUNTIME = re.compile(
+    r"""(?ix)
+    (?:src|href)\s*=\s*["'](?:https?:)?//
+    |url\(\s*["']?(?:https?:)?//
+    |@import\s+(?:url\()?\s*["']?(?:https?:)?//
+    """
+)
+
+
+def _has_remote_runtime(html: str, css: str) -> bool:
+    """True only for remote src/href/import/url references.
+
+    A data: URI may contain the SVG XML namespace (``http://www.w3.org/...``);
+    that is an inline asset, not a runtime dependency.
+    """
+    return bool(_REMOTE_RUNTIME.search(html) or _REMOTE_RUNTIME.search(css))
+
+
 def _design(root: Path) -> tuple[bool, str]:
     required = ("index.html", "styles.css", "script.js", "README.md")
     missing = [name for name in required if not (root / name).is_file()]
@@ -179,7 +197,7 @@ def _design(root: Path) -> tuple[bool, str]:
         return False, "no responsive media query"
     if "prefers-reduced-motion" not in css:
         return False, "no reduced-motion rule"
-    if re.search(r"https?://", html + css):
+    if _has_remote_runtime(html, css):
         return False, "external runtime resource"
     proc = subprocess.run(
         ["node", "--check", str(root / "script.js")],

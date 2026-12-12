@@ -69,3 +69,21 @@ def test_plain_reference_prompt_routes_design_and_taste_without_tool_names() -> 
     registry.load_all()
     workflow = plan_workflow(prompt, skills=registry)
     assert "design-taste" in [skill.name for skill in workflow.skills]
+
+
+def test_design_checker_ignores_svg_namespace_inside_a_data_uri() -> None:
+    from tools.bench_playbooks import _has_remote_runtime
+
+    html = (
+        '<link rel="icon" href="data:image/svg+xml,'
+        "%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E\">"
+    )
+    assert _has_remote_runtime(html, "") is False
+
+
+def test_design_checker_still_rejects_remote_runtime_resources() -> None:
+    from tools.bench_playbooks import _has_remote_runtime
+
+    assert _has_remote_runtime('<script src="https://cdn.test/a.js"></script>', "") is True
+    assert _has_remote_runtime("", "body{background:url(https://cdn.test/a.png)}") is True
+    assert _has_remote_runtime("", '@import url("//cdn.test/a.css");') is True
