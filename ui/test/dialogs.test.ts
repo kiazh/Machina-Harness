@@ -8,7 +8,7 @@ import { SecretForm } from "../src/components/Form.ts";
 import { parseCommand } from "../src/commands.ts";
 import { runCommand } from "../src/features/index.ts";
 import type { GatewayClient } from "../src/gateway.ts";
-import { editorTheme } from "../src/theme.ts";
+import { editorTheme, isBackdropDimmed } from "../src/theme.ts";
 
 test("session checklist retains checks while filtering and requires a selection to continue", () => {
 	const menu = new Menu("Delete sessions", [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }], { multiSelect: true });
@@ -220,15 +220,12 @@ test("exit settles outstanding dialogs and prevents new overlays", async () => {
 	assert.equal(await app.pick("After exit", []), undefined);
 });
 
-test("the app shell sees an open menu as an active overlay", async (t) => {
+test("an open menu turns on the backdrop dim", async (t) => {
 	const { app } = await boot();
 	t.after(() => app.exit());
-	const shell = (app as unknown as {
-		shell: { overlayActive?: () => boolean };
-	}).shell;
-	assert.equal(shell.overlayActive?.(), false, "no dim without a dialog");
+	assert.equal(isBackdropDimmed(), false, "no dim without a dialog");
 	const picking = app.pick("Choice", [{ value: "a", label: "A" }]);
-	assert.equal(shell.overlayActive?.(), true, "the menu dims the page behind it");
+	assert.equal(isBackdropDimmed(), true, "the menu dims the page behind it");
 	void picking;
 });
 

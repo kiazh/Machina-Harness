@@ -21,12 +21,15 @@ import {
 	REQUIRED_THEME_IDS,
 	SKIN_NAMES,
 	getSkin,
+	isBackdropDimmed,
 	isValidTheme,
-	dimBackdropLine,
 	selectionFill,
 	semanticPalette,
+	setBackdropDim,
 	setSkin,
 	skinBase,
+	theme,
+	withBackdropUndimmed,
 } from "../src/design/theme.ts";
 
 const LEGACY_IDS = [
@@ -399,16 +402,24 @@ test("H01 required themes are readable with distinct semantic roles", async () =
 });
 
 
-test("modal backdrop dim darkens colors and survives nested resets", () => {
-	const line = "\x1b[38;2;200;100;50mtext\x1b[48;2;40;40;40m bg\x1b[0m plain";
-	const dimmed = dimBackdropLine(line);
-	assert.ok(dimmed.startsWith("\x1b[2m"), "dim starts the row");
-	assert.ok(dimmed.includes("\x1b[0m\x1b[2m"), "dim is reasserted after a reset");
-	assert.doesNotMatch(dimmed, /38;2;200;100;50/, "original ink is replaced");
-	assert.match(dimmed, /38;(?:2|5);/, "ink carries a remapped dim color");
-	assert.doesNotMatch(dimmed, /48;2;40;40;40/, "original fill is replaced");
-	assert.match(dimmed, /48;(?:2|5);/, "background carries a remapped dim color");
-	assert.equal(visibleWidth(dimmed), visibleWidth(line), "styling never changes cell width");
+test("modal backdrop dims theme colors and overlays opt out", () => {
+	const bright = theme.text("text");
+	assert.equal(isBackdropDimmed(), false);
+	setBackdropDim(true);
+	try {
+		const dimmed = theme.text("text");
+		assert.equal(isBackdropDimmed(), true);
+		assert.notEqual(dimmed, bright, "theme ink changes while the modal is open");
+		assert.match(dimmed, /38;/);
+		assert.equal(
+			withBackdropUndimmed(() => theme.text("text")),
+			bright,
+			"an overlay paints with the undimmed palette",
+		);
+	} finally {
+		setBackdropDim(false);
+	}
+	assert.equal(isBackdropDimmed(), false);
 });
 
 test("sanitizePastedText removes terminal colour residue but keeps prose", () => {

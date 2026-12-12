@@ -68,7 +68,7 @@ import { AppBootstrap, type BootstrapHost, type WorkspaceReview } from "./app/bo
 export { isKiroQuotaError } from "./app/events.ts";
 export { commandCarriesSecret } from "./app/commands.ts";
 
-import { editorTheme, getSkin, setSkin, SKIN_NAMES, skinDescription } from "./theme.ts";
+import { editorTheme, getSkin, setSkin, setBackdropDim, SKIN_NAMES, skinDescription, withBackdropUndimmed } from "./theme.ts";
 import { Transcript, TranscriptView } from "./transcript.ts";
 import {
 	type ConflictResolution,
@@ -112,6 +112,12 @@ export function defaultProfileId(): string {
  * ({@link DEFAULT_MENU_VISIBLE_ROWS}) while still scrolling within the box.
  */
 const SHORTCUTS_VISIBLE_ROWS = 14;
+
+/** Dialog surfaces paint with the undimmed palette while the base recedes. */
+function wrapDialogRender(component: Component): void {
+	const render = component.render.bind(component);
+	component.render = (width: number) => withBackdropUndimmed(() => render(width));
+}
 
 /** One dialog title/row label sink: never render decoded or server text raw. */
 function sanitizeSelectItems(items: SelectItem[]): SelectItem[] {
@@ -304,7 +310,6 @@ export class App implements FeatureHost {
             return true;
 		};
 		this.shell = new AppShell(tui, this.transcriptView, this.composer, this.footer);
-		this.shell.overlayActive = () => this.dialogs.length > 0 || this.turnSession.approvalDialogCount() > 0;
 		this.shell.onViewportResize = () => this.syncWorkspaceShellIfChanged();
 		this.workspaceCoordinator = new WorkspaceCoordinator(this.workspaceCoordinatorHost());
 		this.approvals = new ApprovalController(this.approvalHost());
@@ -1567,7 +1572,7 @@ export class App implements FeatureHost {
 				const liveStop = (component as { stopLiveWork?: () => void } | undefined)?.stopLiveWork;
 				if (liveStop) liveStop.call(component);
 				dialog.handle.hide();
-				this.dialogs.splice(this.dialogs.indexOf(dialog), 1);
+				this.dialogs.splice(this.dialogs.indexOf(dialog), 1); setBackdropDim(this.dialogs.length > 0);
 				const previous = this.dialogs.at(-1);
 				if (this.view === "chat" && this.turnSession.approvalDialogCount()) this.showApprovalDock();
 				else if (previous) { previous.handle.setHidden(false); previous.hidden = false; previous.handle.focus(); }
@@ -1586,7 +1591,7 @@ export class App implements FeatureHost {
 				this.tui.requestRender();
 				done(value);
 			};
-			const component = create(close);
+			const component = create(close); wrapDialogRender(component);
 			// Each dialog owns its handle, including when approvals interrupt a form.
 			// Existing dialogs use a bottom sheet; focused settings can request
 			// a centered, bounded overlay through overlayOptions.
@@ -1596,7 +1601,7 @@ export class App implements FeatureHost {
 				anchor: "bottom-center",
 			});
 			const dialog = { handle, cancel: () => close(), hidden: false };
-			this.dialogs.push(dialog);
+			this.dialogs.push(dialog); setBackdropDim(true);
 			// Late management RPCs may finish after an approval arrives. Preserve
 			// their draft invisibly until the bound decision releases focus.
 			if (this.view === "chat" && this.turnSession.approvalDialogCount()) this.showApprovalDock();

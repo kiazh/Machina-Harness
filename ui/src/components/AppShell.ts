@@ -12,7 +12,7 @@
 
 import { HStack, isViewportTUI, ScrollView, VStack, type Component, type TUI } from "@earendil-works/pi-tui";
 import { LIMITS } from "../design/tokens.ts";
-import { dimBackdropLine, surfaceLine } from "../theme.ts";
+import { surfaceLine } from "../theme.ts";
 import type { LayoutInput } from "../workspace/state.ts";
 import type { Footer } from "./Footer.ts";
 import { WorkspaceShell } from "./WorkspaceShell.ts";
@@ -46,8 +46,6 @@ export class AppShell {
 	onWorkspaceExplorerToggle?: () => void;
 	/** Notify the app before layout measurement when terminal dimensions change. */
 	onViewportResize?: () => void;
-	/** True while a modal owns the screen; the base frame recedes behind it. */
-	overlayActive?: () => boolean;
 	private currentRoot: VStack;
 	private readonly viewportRoot: Component;
 	private readonly tui: TUI;
@@ -100,11 +98,7 @@ export class AppShell {
 				const node = this.currentRoot as unknown as { [LAYOUT_NODE](): unknown };
 				return node[LAYOUT_NODE]();
 			},
-			render: (width: number) => {
-				this.sync();
-				const lines = this.currentRoot.render(width);
-				return this.overlayActive?.() ? lines.map(dimBackdropLine) : lines;
-			},
+			render: (width: number) => { this.sync(); return this.currentRoot.render(width); },
 			invalidate: () => this.currentRoot.invalidate(),
 		};
 		this.viewportRoot = root;

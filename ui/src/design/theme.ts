@@ -1399,6 +1399,44 @@ export function setOpaqueBackground(enabled: boolean): void {
 	opaqueBackground = enabled;
 }
 
+/**
+ * Modal scrim switch. While true, every theme color resolves darker, so the
+ * whole base frame recedes behind a dialog even when the layout engine paints
+ * components directly (bypassing a wrapper component's render method).
+ * Overlays temporarily clear it while they paint themselves.
+ */
+let backdropDimmed = false;
+
+export function setBackdropDim(active: boolean): void {
+	backdropDimmed = active;
+}
+
+export function isBackdropDimmed(): boolean {
+	return backdropDimmed;
+}
+
+export function withBackdropUndimmed<T>(render: () => T): T {
+	const previous = backdropDimmed;
+	backdropDimmed = false;
+	try {
+		return render();
+	} finally {
+		backdropDimmed = previous;
+	}
+}
+
+/** Darken one theme color toward black. Fills recede harder than ink. */
+function backdropColor(color: Color, background: boolean): Color {
+	if (!backdropDimmed) return color;
+	const rgb = colorToRgb(color);
+	const factor = background ? 0.22 : 0.34;
+	return rgbColor(
+		Math.round(rgb.r * factor),
+		Math.round(rgb.g * factor),
+		Math.round(rgb.b * factor),
+	);
+}
+
 /** True when theme surfaces paint an explicit background (the default). */
 export function isOpaqueBackground(): boolean {
 	return opaqueBackground;
@@ -1489,8 +1527,14 @@ const skinSelectionInk: Record<string, Color> = Object.fromEntries(
 
 function selectionColors(): { ink: Color; fill: Color } {
 	return {
-		ink: skinSelectionInk[currentSkin] ?? skinSelectionInk["default"]!,
-		fill: skinSelectionFill[currentSkin] ?? skinSelectionFill["default"]!,
+		ink: backdropColor(
+			skinSelectionInk[currentSkin] ?? skinSelectionInk["default"]!,
+			false,
+		),
+		fill: backdropColor(
+			skinSelectionFill[currentSkin] ?? skinSelectionFill["default"]!,
+			true,
+		),
 	};
 }
 
@@ -1556,52 +1600,13 @@ export function chromeInner(width: number): number {
 export function chromeLine(line: string, width: number): string {
 	const total = Math.max(0, Math.floor(width));
 	if (opaqueBackground || total < 3) return line;
-	const edge = foregroundAnsi(colors().border, mode);
+	const edge = foregroundAnsi(backdropColor(colors().border, false), mode);
 	const inner = total - 2;
 	// Silent clip: the edge cells replace two padding cells, so no ellipsis is
 	// added to rows that were already sized for the full width.
 	const clipped = truncateToWidth(line, inner, "");
 	const pad = " ".repeat(Math.max(0, inner - visibleWidth(clipped)));
 	return `${edge}│${clipped}${pad}│\x1b[0m`;
-}
-
-// eslint-disable-next-line no-control-regex -- ANSI SGR parsing needs ESC.
-const FG_COLOR = /\x1b\[38;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g;
-// eslint-disable-next-line no-control-regex -- ANSI SGR parsing needs ESC.
-const BG_COLOR = /\x1b\[48;(?:2;(\d+);(\d+);(\d+)|5;(\d+))m/g;
-
-/** Darken one SGR color toward black so the result works on terminals that
- * ignore the ANSI faint attribute. Backgrounds recede harder than ink. */
-function dimColors(line: string, background: boolean): string {
-	const pattern = background ? BG_COLOR : FG_COLOR;
-	const factor = background ? 0.22 : 0.34;
-	return line.replace(pattern, (_match, r, g, b, index) => {
-		const rgb = r === undefined
-			? colorToRgb(parseColor(Number(index)))
-			: { r: Number(r), g: Number(g), b: Number(b) };
-		const color = rgbColor(
-			Math.round(rgb.r * factor),
-			Math.round(rgb.g * factor),
-			Math.round(rgb.b * factor),
-		);
-		return background ? backgroundAnsi(color, mode) : foregroundAnsi(color, mode);
-	});
-}
-
-/**
- * Dim the frame behind an open dialog. A terminal cannot blur, so the modal
- * scrim darkens the actual foreground and background colors rather than only
- * setting the faint attribute (which some terminals ignore). The page stays
- * readable but visibly recedes, like OpenCode's modal overlay.
- */
-export function dimBackdropLine(line: string): string {
-	const dim = "\x1b[2m";
-	const dimmed = dimColors(dimColors(line, false), true);
-	return `${dim}${dimmed
-		.split(FULL_RESET)
-		.join(`${FULL_RESET}${dim}`)
-		.split("\x1b[22m")
-		.join(`\x1b[22m${dim}`)}\x1b[0m`;
 }
 
 /** Paint a complete overlay row, including whitespace and nested ANSI resets.
@@ -1614,8 +1619,8 @@ export function surfaceLine(line: string, width: number, raised = false): string
 	// without it the bars, panes and composer dissolve into the terminal.
 	if (!opaqueBackground) return chromeLine(line, total);
 	const palette = semanticPalette(currentSkin)!;
-	const ink = foregroundAnsi(colors().text, mode);
-	const fill = bgAnsi(parseColor(raised ? palette.raisedSurface : palette.surface));
+	const ink = foregroundAnsi(backdropColor(colors().text, false), mode);
+	const fill = bgAnsi(backdropColor(parseColor(raised ? palette.raisedSurface : palette.surface), true));
 	const padded = `${line}${" ".repeat(Math.max(0, width - visibleWidth(line)))}`;
 	const body = padded.split(FULL_RESET).join(`${FULL_RESET}${ink}${fill}`)
 		.split("\x1b[39m").join(`\x1b[39m${ink}`)
@@ -1625,7 +1630,7 @@ export function surfaceLine(line: string, width: number, raised = false): string
 
 /** Keep draft ink explicit across the editor's reverse-video cursor reset. */
 export function styleComposerText(line: string): string {
-	const ink = foregroundAnsi(colors().text, mode);
+	const ink = foregroundAnsi(backdropColor(colors().text, false), mode);
 	return `${ink}${line.split(FULL_RESET).join(`${FULL_RESET}${ink}`)}\x1b[39m`;
 }
 
@@ -1690,12 +1695,17 @@ export function skinArt(name: string = currentSkin): string[] {
 const mode = getTerminalColorMode();
 
 function fg(name: PaletteName, attrs: TextAttributes = {}): (text: string) => string {
-	return (text) => styleTextWithAnsi(text, foregroundAnsi(colors()[name], mode), undefined, attrs);
+	return (text) => styleTextWithAnsi(
+		text,
+		foregroundAnsi(backdropColor(colors()[name], false), mode),
+		undefined,
+		attrs,
+	);
 }
 
 function bg(name: PaletteName): (text: string) => string {
 	return (text) => {
-		const fill = bgAnsi(colors()[name]);
+		const fill = bgAnsi(backdropColor(colors()[name], true));
 		return fill ? styleTextWithAnsi(text, undefined, fill, {}) : text;
 	};
 }
@@ -1728,7 +1738,7 @@ export const theme = {
 	activity(text: string, intensity: number, tint: number): string {
 		const palette = colors();
 		const highlight = mixColors(palette.accent, palette.secondary, tint);
-		const ink = mixColors(palette.dim, highlight, intensity);
+		const ink = backdropColor(mixColors(palette.dim, highlight, intensity), false);
 		return styleTextWithAnsi(text, foregroundAnsi(ink, mode), undefined, {});
 	},
 	accentBold: fg("accent", { bold: true }),
