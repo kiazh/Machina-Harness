@@ -328,13 +328,25 @@ def build_capability_section(
     session,
     tool_names: set[str],
     growth_state: str,
+    user_message: str = "",
 ) -> tuple[str, str]:
     """Capability-context suffix as a ``(role, content)`` piece.
 
     Verbatim move of the ``capability_context`` block of ``_prepare_context``.
     """
-    from machina.core.self_knowledge import compact_capability_context
+    from machina.core.self_knowledge import capability_context, compact_capability_context
+    from machina.core.self_query import is_self_knowledge_question
 
+    if is_self_knowledge_question(user_message):
+        return (
+            "system",
+            capability_context(
+                session,
+                tool_names=tool_names,
+                growth_state=growth_state,
+                self_query=True,
+            ),
+        )
     return (
         "system",
         compact_capability_context(
@@ -472,7 +484,9 @@ def build_system_prompt(
     _role, persona_text = build_persona_section(
         soul_spec, allowed_tools, growth_notes, growth_state, rsi_choice or {}
     )
-    _role, capability_text = build_capability_section(session, tool_names, growth_state)
+    _role, capability_text = build_capability_section(
+        session, tool_names, growth_state, user_message
+    )
     system_base = persona_text + capability_text
     if project_instructions.strip():
         system_base = f"{system_base}\n\n{project_instructions.strip()}\n\n"

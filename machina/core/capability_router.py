@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from machina.core.playbooks import task_playbook_name
+from machina.core.self_query import is_self_knowledge_question
 from machina.core.task_descriptor import TaskDescriptor, build_task_descriptor
 
 __all__ = [
@@ -198,6 +199,7 @@ class CapabilityRoute:
     clarify: str
     candidates: tuple[str, ...]
     reason: str
+    self_knowledge: bool = False
     descriptor: TaskDescriptor | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -214,6 +216,7 @@ class CapabilityRoute:
             "clarify": self.clarify,
             "candidates": list(self.candidates),
             "reason": self.reason,
+            "self_knowledge": self.self_knowledge,
         }
 
 
@@ -337,6 +340,23 @@ def route_prompt(
             clarify="What would you like me to do?",
             candidates=(),
             reason="empty prompt",
+        )
+
+    if is_self_knowledge_question(prompt):
+        return CapabilityRoute(
+            task_class="explain",
+            playbook="",
+            scope="none",
+            tools=(),
+            skills=(),
+            agent="harness",
+            confidence=0.95,
+            ambiguous=False,
+            needs_clarification=False,
+            clarify="",
+            candidates=(),
+            reason="self-knowledge: answer from the canonical catalog",
+            self_knowledge=True,
         )
 
     descriptor = build_task_descriptor(prompt, task_state=task_state)

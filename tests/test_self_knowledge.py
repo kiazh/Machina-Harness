@@ -1,0 +1,110 @@
+"""Machina answers self-knowledge questions from its canonical catalog."""
+
+from __future__ import annotations
+
+import uuid
+
+from machina.core.capability_router import route_prompt
+from machina.core.models import Session
+from machina.core.prompt import build_capability_section, build_system_prompt
+from machina.core.self_query import is_self_knowledge_question
+from machina.soulspec.schema import SoulSpec
+
+QUESTIONS = (
+    "Whats machina",
+    "what is every feature it has",
+    "what can you do",
+    "list your tools and providers",
+    "tell me about yourself",
+    "how do you work",
+    "what are your capabilities",
+)
+NOT_QUESTIONS = (
+    "fix the feature flag",
+    "implement a feature",
+    "what is the feature flag",
+    "what is a monad",
+    "what is your code doing",
+    "read README.md and summarize it",
+)
+
+
+def _session() -> Session:
+    session = Session(id=uuid.uuid4())
+    session.execution_mode = "ask"
+    session.context_budget = 8000
+    return session
+
+
+def test_self_question_detector_matrix() -> None:
+    for prompt in QUESTIONS:
+        assert is_self_knowledge_question(prompt), prompt
+    for prompt in NOT_QUESTIONS:
+        assert not is_self_knowledge_question(prompt), prompt
+
+
+def test_self_questions_route_without_tools_or_playbook() -> None:
+    for prompt in QUESTIONS:
+        route = route_prompt(prompt)
+        assert route.self_knowledge is True, prompt
+        assert route.playbook == "", prompt
+        assert route.tools == (), prompt
+        assert route.ambiguous is False, prompt
+        assert route.needs_clarification is False, prompt
+        assert route.confidence >= 0.9, prompt
+
+
+def test_engineering_prompts_do_not_take_the_self_knowledge_path() -> None:
+    route = route_prompt("fix the feature flag")
+    assert route.self_knowledge is False
+    assert route.playbook == "feature"
+    assert "write_file" in route.tools
+
+
+def test_self_capability_section_is_full_and_direct() -> None:
+    session = _session()
+    role, text = build_capability_section(
+        session,
+        {"harness_catalog", "harness_status", "read_file"},
+        "active",
+        "what is every feature it has",
+    )
+    assert role == "system"
+    assert "Feature details:" in text
+    assert "Providers:" in text
+    assert "self-knowledge question" in text
+    assert "Do not inspect source files" in text
+    assert len(text) > 5000
+
+
+def test_normal_capability_section_stays_compact() -> None:
+    session = _session()
+    _role, text = build_capability_section(
+        session,
+        {"harness_catalog", "harness_status", "read_file"},
+        "active",
+        "read README.md and summarize it",
+    )
+    assert len(text) < 1200
+    assert "Feature details:" not in text
+    assert "harness_catalog" in text
+
+
+def test_system_prompt_self_answer_has_no_playbook() -> None:
+    soul = SoulSpec(name="t", persona=SoulSpec.Persona(name="t", system_prompt="CORE IDENTITY"))
+    prompt = build_system_prompt(
+        soul,
+        None,
+        _session(),
+        "what is every feature it has",
+        [],
+        None,
+        "skipped",
+        {},
+        [],
+        set(),
+    )
+    assert "Feature details:" in prompt
+    assert "self-knowledge question" in prompt
+    assert "Harness playbook" not in prompt
+    assert "Do not inspect source files" in prompt
