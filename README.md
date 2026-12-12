@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme/machina-emblem.svg" width="144" height="90" alt="Machina emblem">
+  <img src="docs/assets/readme/machina-emblem.svg" width="368" height="36" alt="Machina Harness">
 </p>
 
 <h1 align="center">Machina</h1>
