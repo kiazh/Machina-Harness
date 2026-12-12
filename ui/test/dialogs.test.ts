@@ -220,7 +220,7 @@ test("exit settles outstanding dialogs and prevents new overlays", async () => {
 	assert.equal(await app.pick("After exit", []), undefined);
 });
 
-test("dialogs request a full-height overlay with no bottom margin", async (t) => {
+test("menus request the shared larger centered overlay", async (t) => {
 	const { app, tui, type } = await boot();
 	t.after(() => app.exit());
 	const captured: Array<Record<string, unknown>> = [];
@@ -232,14 +232,15 @@ test("dialogs request a full-height overlay with no bottom margin", async (t) =>
 	const choice = app.pick("Floor", [{ value: "a", label: "A" }]);
 	assert.equal(captured.length, 1, "one overlay opened");
 	const options = captured[0]!;
-	assert.equal(options.width, "100%");
-	assert.equal(options.maxHeight, "100%", "no 70% height cap");
-	assert.equal((options.margin as { bottom?: number } | undefined)?.bottom ?? 0, 0, "no bottom margin offsets the box");
+	assert.equal(options.width, 92, "wider than the old 68-column panel");
+	assert.equal(options.minWidth, 64);
+	assert.equal(options.maxHeight, "78%", "long lists stay bounded");
+	assert.equal(options.anchor, "center");
 	type("\x1b");
-	assert.equal(await choice, undefined, "Esc still cancels the full-height picker");
+	assert.equal(await choice, undefined, "Esc still cancels the centered picker");
 });
 
-test("a picker on a 24-row terminal is bounded by the default cap and bottom-anchored", async (t) => {
+test("a picker on a 24-row terminal is bounded by the default cap and centered", async (t) => {
 	const { app, tui, type } = await boot(80, 24);
 	t.after(() => app.exit());
 	const items = Array.from({ length: 40 }, (_, i) => ({ value: `v${i}`, label: `Item ${i}` }));
@@ -248,8 +249,9 @@ test("a picker on a 24-row terminal is bounded by the default cap and bottom-anc
 	const dialogs = (app as unknown as { dialogs: Array<{ handle: { getBounds(): { row: number; height: number } | undefined } }> }).dialogs;
 	const bounds = dialogs.at(-1)?.handle.getBounds();
 	assert.ok(bounds, "overlay rendered");
-	assert.equal(bounds!.height, DEFAULT_MENU_VISIBLE_ROWS + 3, "default cap plus title/filter/hint chrome");
-	assert.equal(bounds!.row, 24 - (DEFAULT_MENU_VISIBLE_ROWS + 3), "bottom-anchored inside the page");
+	const height = DEFAULT_MENU_VISIBLE_ROWS + 3;
+	assert.equal(bounds!.height, height, "default cap plus title/filter/hint chrome");
+	assert.equal(bounds!.row, Math.floor((24 - height) / 2), "centered inside the page");
 	const screen = tui.getScreenLines().map(stripTerminalSequences).join("\n");
 	assert.match(screen, /Item 11\b/, "the default twelve rows are visible");
 	assert.doesNotMatch(screen, /Item 12\b/, "the menu scrolls instead of filling the page");

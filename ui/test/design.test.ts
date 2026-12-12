@@ -22,6 +22,7 @@ import {
 	SKIN_NAMES,
 	getSkin,
 	isValidTheme,
+	dimBackdropLine,
 	selectionFill,
 	semanticPalette,
 	setSkin,
@@ -397,6 +398,14 @@ test("H01 required themes are readable with distinct semantic roles", async () =
 	}
 });
 
+
+test("modal backdrop dim survives nested resets and keeps visible width", () => {
+	const line = "\x1b[31mred\x1b[0m plain";
+	const dimmed = dimBackdropLine(line);
+	assert.ok(dimmed.startsWith("\x1b[2m"), "dim starts the row");
+	assert.ok(dimmed.includes("\x1b[0m\x1b[2m"), "dim is reasserted after a reset");
+	assert.equal(visibleWidth(dimmed), visibleWidth(line), "styling never changes cell width");
+});
 
 test("sanitizePastedText removes terminal colour residue but keeps prose", () => {
 	const input = "\x1b[38;5;28mhello\x1b[0m [38;5;80mworld[0m\nnext line";

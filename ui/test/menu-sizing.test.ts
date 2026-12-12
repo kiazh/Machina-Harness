@@ -100,7 +100,7 @@ test("setVisibleRows keeps the menu bounded on resize", () => {
 
 test("a count override replaces or hides the automatic title counter", () => {
 	const replaced = new Menu("Servers", items(2), { count: "3 configured" });
-	assert.match(clean(replaced)[0]!, /^Servers\s+3 configured/);
+	assert.match(clean(replaced)[0]!, /^\s*Servers\s+3 configured/);
 	const hidden = new Menu("Servers", items(2), { count: false });
 	assert.doesNotMatch(clean(hidden)[0]!, /\(2\/2\)/);
 });

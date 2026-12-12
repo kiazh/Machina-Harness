@@ -17,6 +17,7 @@ export {
 	selectionBar,
 	chromeInner,
 	chromeLine,
+	dimBackdropLine,
 	semanticPalette,
 	setOpaqueBackground,
 	setSkin,

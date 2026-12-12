@@ -1565,6 +1565,21 @@ export function chromeLine(line: string, width: number): string {
 	return `${edge}│${clipped}${pad}│\x1b[0m`;
 }
 
+/**
+ * Dim the frame behind an open dialog. A terminal cannot blur, so the modal
+ * scrim lowers ink contrast instead: the page stays readable but recedes.
+ * ANSI dim is cleared by the next reset, so reassert it after every full and
+ * foreground-intensity reset, then close the row cleanly.
+ */
+export function dimBackdropLine(line: string): string {
+	const dim = "\x1b[2m";
+	return `${dim}${line
+		.split(FULL_RESET)
+		.join(`${FULL_RESET}${dim}`)
+		.split("\x1b[22m")
+		.join(`\x1b[22m${dim}`)}\x1b[0m`;
+}
+
 /** Paint a complete overlay row, including whitespace and nested ANSI resets.
  * Ordinary text always has explicit ink; a terminal's own light/dark defaults
  * must never decide whether a menu label or form value can be read.

@@ -53,6 +53,8 @@ export interface MenuOptions {
 // one slack row so the bottom-anchored overlay never claims the exact
 // terminal height.
 const MENU_RESERVED_ROWS = 4;
+/** Breathing room inside every menu so rows don't touch the panel edge. */
+const MENU_PADDING_X = 2;
 
 /**
  * Default number of item rows a Menu (and every Picker wrapping it) shows
@@ -280,13 +282,15 @@ export class Menu implements Component {
 		}
 		if (!this.multiSelect || event.button !== "left") return undefined;
 		const content = Math.max(1, event.width);
+		const pad = content >= 8 ? MENU_PADDING_X : content >= 4 ? 1 : 0;
+		const inner = Math.max(1, content - pad * 2);
 		const selected = this.selectedValue;
-		const window = this.visibleWindow(this.filtered(), content);
+		const window = this.visibleWindow(this.filtered(), inner);
 		// Item rows start after the (possibly multi-line) title + filter row.
 		let row = event.y - this.titleLines().length - 1;
 		if (row < 0) return undefined;
 		for (const item of window) {
-			const entry = this.itemRows(item, content, selected);
+			const entry = this.itemRows(item, inner, selected);
 			if (row < entry.rows.length) {
 				if (entry.section) return undefined;
 				if (event.type === "click") {
@@ -361,6 +365,13 @@ export class Menu implements Component {
 	render(width: number): string[] {
 		const content = Math.max(1, width);
 		const total = Math.max(0, width);
+		const pad = content >= 8 ? MENU_PADDING_X : content >= 4 ? 1 : 0;
+		const inner = Math.max(1, content - pad * 2);
+		const frame = (line: string): string => {
+			const clipped = truncateToWidth(line, inner);
+			const fill = Math.max(0, inner - visibleWidth(clipped));
+			return `${" ".repeat(pad)}${clipped}${" ".repeat(fill)}${" ".repeat(pad)}`;
+		};
 		const visible = this.filtered();
 		// The selected value is already the canonical selection; resolving it
 		// through getSelectedItem() would re-filter the whole list on every
@@ -378,36 +389,47 @@ export class Menu implements Component {
 		// into physical rows so a payload cannot corrupt the viewport.
 		const titleRows = this.titleLines();
 		const out = titleRows
-			.map((line, index) => truncateToWidth(`${theme.accentBold(line)}${index === 0 && count ? ` ${count}` : ""}`, content));
+			.map((line, index) => frame(truncateToWidth(`${theme.accentBold(line)}${index === 0 && count ? ` ${count}` : ""}`, inner)));
 		out.push(
-			this.filter
-				? truncateToWidth(`${theme.secondary("Filter:")} ${theme.text(this.filter)}`, content)
-				: truncateToWidth(theme.dim("Type to filter"), content),
+			frame(truncateToWidth(
+				this.filter
+					? `${theme.secondary("Filter:")} ${theme.text(this.filter)}`
+					: theme.dim("Type to filter"),
+				inner,
+			)),
 		);
 		if (visible.length === 0) {
-			out.push(truncateToWidth(theme.dim("(no matches — esc to go back)"), content));
+			out.push(frame(truncateToWidth(theme.dim("(no matches — esc to go back)"), inner)));
 		} else {
 			// Live budget: follow the constructed cap and the viewport so the
 			// selection and cancel hint stay visible on short windows.
-			for (const item of this.visibleWindow(visible, content)) {
-				const entry = this.itemRows(item, content, selected);
+			for (const item of this.visibleWindow(visible, inner)) {
+				const entry = this.itemRows(item, inner, selected);
 				if (entry.section) {
 					const style = (item as MenuSectionItem).muted ? theme.dim : theme.secondary;
 					for (const line of entry.rows) {
-						out.push(truncateToWidth(style(line), content));
+						out.push(frame(style(line)));
 					}
 					continue;
 				}
 				// Each embedded newline becomes its own physical row; the
 				// selection bar spans every row of the selected entry.
 				for (const row of entry.rows) {
-					const padded = `${row}${" ".repeat(Math.max(0, content - visibleWidth(row)))}`;
-					out.push(item.value === selected ? selectionBar(padded, content) : padded);
+					const full = frame(row);
+					out.push(item.value === selected ? selectionBar(full, content) : full);
 				}
 			}
 		}
-		out.push(truncateToWidth(theme.dim(this.hint), content));
-		return out.map((line) => surfaceLine(truncateToWidth(line, total), total));
+		// The action hint keeps the full row: it is a footer, and truncating it
+		// for decorative side padding would hide the escape/confirm affordance.
+		// Indent it only when the complete hint still fits inside the padding.
+		const hint = truncateToWidth(theme.dim(this.hint), content);
+		out.push(
+			visibleWidth(this.hint) + pad * 2 <= content
+				? `${" ".repeat(pad)}${hint}`
+				: hint,
+		);
+		return out.map((line) => surfaceLine(truncateToWidth(line, total), total, true));
 	}
 
 	invalidate(): void {}

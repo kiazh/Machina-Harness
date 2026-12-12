@@ -174,9 +174,9 @@ test("R4-023: Menu sanitizes hostile payloads and splits embedded newlines into 
 	// Title, filter, 2 label rows, 1 hostile item row, hint.
 	assert.equal(rows.length, 6, JSON.stringify(rows.map(stripTerminalSequences)));
 	const clean = rows.map((row) => stripTerminalSequences(row).trimEnd());
-	assert.match(clean[0]!, /^Title \(2\/2\)/);
+	assert.match(clean[0]!, /^\s*Title \(2\/2\)/);
 	assert.match(clean[2]!, /❯ one/);
-	assert.equal(clean[3], "two");
+	assert.equal(clean[3]!.trim(), "two");
 	assert.match(clean[4]!, /label /);
 	assert.ok(!rows.some((row) => row.includes("\n")), "no row may embed a newline");
 	assert.ok(!plain(menu).includes("evil title"), "OSC payload text must not survive");
@@ -187,8 +187,8 @@ test("R4-023: Menu sanitizes hostile payloads and splits embedded newlines into 
 	assertRowsClean(described, "Menu/description");
 	assert.equal(described.length, 1 + 1 + 2 + 1);
 	const descRows = described.map((row) => stripTerminalSequences(row).trimEnd());
-	assert.match(descRows[2]!, /^❯ l {2}d1$/);
-	assert.equal(descRows[3], "d2");
+	assert.match(descRows[2]!, /^\s*❯ l {2}d1$/);
+	assert.equal(descRows[3]!.trim(), "d2");
 
 	// Section headers split and stay dim chrome rows.
 	const sectionItem: MenuSectionItem = {
@@ -216,9 +216,9 @@ test("R4-023: Picker inherits Menu sanitization for titles, labels and descripti
 	assertRowsClean(rows, "Picker");
 	assert.equal(rows.length, 1 + 1 + 2 + 1 + 1, JSON.stringify(rows.map(stripTerminalSequences)));
 	const clean = rows.map((row) => stripTerminalSequences(row));
-	assert.match(clean[0]!, /^Pick/);
+	assert.match(clean[0]!, /^\s*Pick/);
 	assert.ok(clean.some((row) => row.includes("alpha")));
-	assert.ok(clean.some((row) => row.trimEnd().startsWith("beta")), JSON.stringify(clean));
+	assert.ok(clean.some((row) => row.trim().startsWith("beta")), JSON.stringify(clean));
 	assert.ok(!plain(picker).includes("Y2xpcGJvYXJk"), "OSC-52 payload text must not survive");
 });
 

@@ -113,6 +113,15 @@ export function defaultProfileId(): string {
  */
 const SHORTCUTS_VISIBLE_ROWS = 14;
 
+/** Shared menu overlay: wider than the old 68-column panel, centered, and
+ * capped so long catalogs still scroll instead of covering the page. */
+const MENU_OVERLAY: OverlayOptions = {
+	width: 92,
+	minWidth: 64,
+	maxHeight: "78%",
+	anchor: "center",
+};
+
 /** One dialog title/row label sink: never render decoded or server text raw. */
 function sanitizeSelectItems(items: SelectItem[]): SelectItem[] {
 	return items.map((item) => ({
@@ -304,6 +313,7 @@ export class App implements FeatureHost {
             return true;
 		};
 		this.shell = new AppShell(tui, this.transcriptView, this.composer, this.footer);
+		this.shell.overlayActive = () => this.dialogs.length > 0 || this.turnSession.approvalDialogCount() > 0;
 		this.shell.onViewportResize = () => this.syncWorkspaceShellIfChanged();
 		this.workspaceCoordinator = new WorkspaceCoordinator(this.workspaceCoordinatorHost());
 		this.approvals = new ApprovalController(this.approvalHost());
@@ -1364,6 +1374,7 @@ export class App implements FeatureHost {
 				this.tui,
 				options?.count,
 			),
+			MENU_OVERLAY,
 		);
 	}
 
@@ -1371,7 +1382,7 @@ export class App implements FeatureHost {
 		return this.openDialog<SelectItem>((close) => new Picker(
 			sanitizeDisplay(title), sanitizeSelectItems(items), close, () => close(),
 			DEFAULT_MENU_VISIBLE_ROWS, undefined, this.tui, options?.count,
-		), { width: 68, maxHeight: 19, anchor: "center" });
+		), MENU_OVERLAY);
 	}
 
 	pickMany(title: string, items: SelectItem[]): Promise<SelectItem[] | undefined> {
@@ -1384,7 +1395,7 @@ export class App implements FeatureHost {
 			menu.onConfirm = close;
 			menu.onCancel = () => close();
 			return menu;
-		});
+		}, MENU_OVERLAY);
 	}
 
 	/**
@@ -1415,7 +1426,7 @@ export class App implements FeatureHost {
 				close();
 			};
 			return menu;
-		});
+		}, MENU_OVERLAY);
 	}
 	askText(options: AskTextOptions): Promise<string | undefined> {
 		// Titles/descriptions/placeholders are chrome: sanitize once here so no
