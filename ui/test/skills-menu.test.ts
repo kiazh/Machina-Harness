@@ -899,7 +899,7 @@ test("SM-08 real /skills opens the Menu dialog; typing drives skills.search; ID 
 	assert.match(screen(), /web-deploy/);
 });
 
-test("SM-08 the dialog is a bottom-anchored bounded box on an 80x24 terminal", async (t) => {
+test("SM-08 the dialog is a centered bounded box on an 80x24 terminal", async (t) => {
 	const { app, tui, client, type } = await boot(80, 24);
 	t.after(() => app.exit());
 	client.candidates = Array.from({ length: 30 }, (_v, index) => candidate({ skillId: `skill-${index}`, name: `skill-${index}` }));
@@ -909,8 +909,9 @@ test("SM-08 the dialog is a bottom-anchored bounded box on an 80x24 terminal", a
 	tui.renderNow(true);
 	const bounds = dialogBounds(app);
 	assert.ok(bounds, "the overlay rendered");
-	assert.equal(bounds!.height, DEFAULT_MENU_VISIBLE_ROWS + 3, "default cap + title/filter/hint chrome");
-	assert.equal(bounds!.row, 24 - (DEFAULT_MENU_VISIBLE_ROWS + 3), "bottom-anchored inside the page");
+	const height = DEFAULT_MENU_VISIBLE_ROWS + 3;
+	assert.equal(bounds!.height, height, "default cap + title/filter/hint chrome");
+	assert.equal(bounds!.row, Math.floor((24 - height) / 2), "centered inside the page");
 	const screen = () => tui.getScreenLines().map(stripTerminalSequences).join("\n");
 	assert.match(screen(), /skill-11\b/, "the default twelve rows are visible");
 	assert.doesNotMatch(screen(), /skill-12\b/, "the dialog scrolls instead of filling the page");

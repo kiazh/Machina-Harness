@@ -18,11 +18,11 @@
 //   inline key) never enter input history. See commandCarriesSecret().
 // - Errors are reported through the same print/transcript notice paths as the
 //   composition root; no error is swallowed.
-import type { Component, Editor, TUI } from "@earendil-works/pi-tui";
+import type { Component, Editor, OverlayOptions, TUI } from "@earendil-works/pi-tui";
 import type { ActivityStore, ShellJob } from "../activity.ts";
 import { guardSubmit } from "../commandDispatch.ts";
 import { parseCommand, splitSub, type ParsedCommand } from "../commands.ts";
-import { DEFAULT_MENU_VISIBLE_ROWS } from "../components/Menu.ts";
+import { DEFAULT_MENU_VISIBLE_ROWS, MENU_OVERLAY_OPTIONS } from "../components/Menu.ts";
 import { SkillsMenu } from "../components/SkillsMenu.ts";
 import type { NoticeKind } from "../features/index.ts";
 import { ImageDraft, type ImageAttachment } from "../images.ts";
@@ -84,7 +84,10 @@ export interface CommandHost {
 	inspectShellJob(sessionId: string, jobId: string): Promise<void>;
 	syncWorkspaceShell(): void;
 
-	openDialog<T>(create: (close: (value?: T) => void) => Component): Promise<T | undefined>;
+	openDialog<T>(
+		create: (close: (value?: T) => void) => Component,
+		overlayOptions?: OverlayOptions,
+	): Promise<T | undefined>;
 	runCommand(command: ParsedCommand): Promise<void>;
 
 	imageState(): CommandImageState;
@@ -323,7 +326,7 @@ export class CommandController {
 			this.skillsMenu = menu;
 			menu.activate();
 			return menu;
-		}).then((result) => {
+		}, MENU_OVERLAY_OPTIONS).then((result) => {
 			this.skillsMenu = undefined;
 			// Keep the legacy command as the only delete path: same
 			// confirmation, same authorization, same RPC as `/skills delete`.

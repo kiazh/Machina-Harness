@@ -18,7 +18,7 @@ import { ArgumentAwareAutocompleteProvider } from "./autocomplete.ts";
 import { parseCommand } from "./commands.ts";
 import { ComposerBox, Footer, Picker, SecretForm, TextForm, ThinkingIndicator } from "./components.ts";
 import { NavBar, type NavSnapshot, type NavView } from "./components/NavBar.ts";
-import { DEFAULT_MENU_VISIBLE_ROWS, Menu } from "./components/Menu.ts";
+import { DEFAULT_MENU_VISIBLE_ROWS, MENU_OVERLAY_OPTIONS, Menu } from "./components/Menu.ts";
 import { OAuthProgress } from "./components/OAuthProgress.ts";
 import { AppShell } from "./components/AppShell.ts";
 import { SessionSidebar } from "./components/SessionSidebar.ts";
@@ -112,15 +112,6 @@ export function defaultProfileId(): string {
  * ({@link DEFAULT_MENU_VISIBLE_ROWS}) while still scrolling within the box.
  */
 const SHORTCUTS_VISIBLE_ROWS = 14;
-
-/** Shared menu overlay: wider than the old 68-column panel, centered, and
- * capped so long catalogs still scroll instead of covering the page. */
-const MENU_OVERLAY: OverlayOptions = {
-	width: 92,
-	minWidth: 64,
-	maxHeight: "78%",
-	anchor: "center",
-};
 
 /** One dialog title/row label sink: never render decoded or server text raw. */
 function sanitizeSelectItems(items: SelectItem[]): SelectItem[] {
@@ -516,7 +507,7 @@ export class App implements FeatureHost {
 			commandAction: (sessionId, jobId, action) => this.commandAction(sessionId, jobId, action),
 			flushSteering: (sessionId, includeRetained) => this.flushSteering(sessionId, includeRetained),
 			openFamily: (sessionId) => this.sessions.openFamily(sessionId),
-			openDialog: (create) => this.openDialog(create),
+			openDialog: <T>(create: (close: (value?: T) => void) => Component, overlayOptions?: OverlayOptions) => this.openDialog<T>(create, overlayOptions),
 		};
 	}
 
@@ -687,7 +678,7 @@ export class App implements FeatureHost {
 			setCommandRunning: (active) => this.setCommandRunning(active),
 			inspectShellJob: (sessionId, jobId) => this.inspectShellJob(sessionId, jobId),
 			syncWorkspaceShell: () => this.syncWorkspaceShell(),
-			openDialog: (create) => this.openDialog(create),
+			openDialog: <T>(create: (close: (value?: T) => void) => Component, overlayOptions?: OverlayOptions) => this.openDialog<T>(create, overlayOptions),
 			runCommand: (command) => runCommand(command, this),
 			imageState: () => ({
 				pending: this.pendingImageLoads,
@@ -1374,7 +1365,7 @@ export class App implements FeatureHost {
 				this.tui,
 				options?.count,
 			),
-			MENU_OVERLAY,
+			MENU_OVERLAY_OPTIONS,
 		);
 	}
 
@@ -1382,7 +1373,7 @@ export class App implements FeatureHost {
 		return this.openDialog<SelectItem>((close) => new Picker(
 			sanitizeDisplay(title), sanitizeSelectItems(items), close, () => close(),
 			DEFAULT_MENU_VISIBLE_ROWS, undefined, this.tui, options?.count,
-		), MENU_OVERLAY);
+		), MENU_OVERLAY_OPTIONS);
 	}
 
 	pickMany(title: string, items: SelectItem[]): Promise<SelectItem[] | undefined> {
@@ -1395,7 +1386,7 @@ export class App implements FeatureHost {
 			menu.onConfirm = close;
 			menu.onCancel = () => close();
 			return menu;
-		}, MENU_OVERLAY);
+		}, MENU_OVERLAY_OPTIONS);
 	}
 
 	/**
@@ -1426,7 +1417,7 @@ export class App implements FeatureHost {
 				close();
 			};
 			return menu;
-		}, MENU_OVERLAY);
+		}, MENU_OVERLAY_OPTIONS);
 	}
 	askText(options: AskTextOptions): Promise<string | undefined> {
 		// Titles/descriptions/placeholders are chrome: sanitize once here so no
@@ -1747,7 +1738,7 @@ export class App implements FeatureHost {
 				const command = parseCommand("/help");
 				if (command) void runCommand(command, this);
 			}
-		}, () => close(), SHORTCUTS_VISIBLE_ROWS, "↑↓ browse · Enter/Esc close", this.tui));
+		}, () => close(), SHORTCUTS_VISIBLE_ROWS, "↑↓ browse · Enter/Esc close", this.tui), MENU_OVERLAY_OPTIONS);
 		return { consume: true };
 	}
 

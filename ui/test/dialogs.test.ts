@@ -234,7 +234,7 @@ test("menus request the shared larger centered overlay", async (t) => {
 	const options = captured[0]!;
 	assert.equal(options.width, 92, "wider than the old 68-column panel");
 	assert.equal(options.minWidth, 64);
-	assert.equal(options.maxHeight, "78%", "long lists stay bounded");
+	assert.equal(options.maxHeight, "100%", "the Menu's live row budget does the height cap");
 	assert.equal(options.anchor, "center");
 	type("\x1b");
 	assert.equal(await choice, undefined, "Esc still cancels the centered picker");

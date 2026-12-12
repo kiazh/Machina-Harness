@@ -3,7 +3,7 @@
 // separate from displayed labels. The installed SelectList only prefix-matches
 // on values, so this menu filters explicitly and renders its own rows.
 
-import { Key, matchesKey, truncateToWidth, visibleWidth, type Component, type SelectItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, visibleWidth, type Component, type OverlayOptions, type SelectItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { ICONS } from "../design/icons.ts";
 import { sanitizeDisplay } from "../design/text.ts";
 import { selectionBar, surfaceLine, theme } from "../theme.ts";
@@ -65,6 +65,19 @@ const MENU_PADDING_X = 2;
  * needs the whole viewport opts out with `visibleRows: "full"`.
  */
 export const DEFAULT_MENU_VISIBLE_ROWS = 12;
+
+/**
+ * Shared overlay geometry for menu/picker dialogs. Wider than the old
+ * 68-column MCP panel and centered. Height stays 100% so the Menu's own live
+ * row budget (which reserves the title/filter/hint chrome) keeps the close
+ * controls visible even on a 9-row terminal.
+ */
+export const MENU_OVERLAY_OPTIONS: OverlayOptions = {
+	width: 92,
+	minWidth: 64,
+	maxHeight: "100%",
+	anchor: "center",
+};
 
 export class Menu implements Component {
 	onSelect: ((item: SelectItem) => void) | undefined;
