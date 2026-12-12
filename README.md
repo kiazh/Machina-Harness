@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme/machina-emblem.svg" width="368" height="36" alt="Machina Harness">
+  <img src="docs/assets/readme/machina-thermal.png" width="900" alt="Machina Harness: Slipstream rendered as a dithered thermal image">
 </p>
 
 <h1 align="center">Machina</h1>
