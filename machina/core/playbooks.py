@@ -16,7 +16,14 @@ import re
 
 from machina.core.intent import classify_task_conservative
 
-__all__ = ["PLAYBOOKS", "PLAYBOOK_SUMMARIES", "playbook_for", "task_playbook"]
+__all__ = [
+    "PLAYBOOKS",
+    "PLAYBOOK_SUMMARIES",
+    "playbook_for",
+    "playbook_name_for",
+    "task_playbook",
+    "task_playbook_name",
+]
 
 _BUG_FIX = (
     "Harness playbook: bug fix.\n"
@@ -117,19 +124,25 @@ _COMPLEX = (
 
 _DESIGN = (
     "Harness playbook: design and UI.\n"
-    "1. Resolve scope: one screen, flow, or repo. Include empty, loading, error, disabled, "
-    "and 320px states; state what you did not inspect.\n"
-    "2. Recon the project's framework, tokens, components, breakpoints, and written "
-    "conventions before judging. Write fixes in the project's idiom.\n"
-    "3. Review in order: accessibility, layout, writing, typography, color, surface/icon "
-    "polish, motion. A hard trigger (missing name, no focus, clipping, contrast fail, "
-    "motion without reduced-motion) is HIGH regardless of style.\n"
-    "4. Evidence: cite file:line. For visual claims, render at the project's widths; mark "
+    "1. Scope one screen, flow, or repo. Cover empty, loading, error, disabled, and 320px "
+    "states; note what you did not inspect.\n"
+    "2. Recon framework, tokens, components, breakpoints, conventions; fix in the "
+    "project's idiom.\n"
+    "3. If a reference URL or screenshot is present, learn its principles with design_extract "
+    "(or the routed design-taste skill); take taste, never copy tokens, text, or layout. "
+    "Load one skill only.\n"
+    "4. Review order: accessibility, layout, writing, typography, color, surface polish, "
+    "motion. A hard trigger (missing name, no focus, clipping, contrast, motion without "
+    "reduced-motion) is HIGH.\n"
+    "5. Evidence: cite file:line. Render visual claims at project widths; mark "
     "unverified claims Not verified.\n"
-    "5. Prefer the cheaper fix: delete, native element, existing token, correct value, add "
+    "6. Prefer the cheaper fix: delete, native element, existing token, correct value, add "
     "last.\n"
-    "6. Verify with the project's checks and at 320px, each breakpoint, and a wide "
-    "viewport. Report findings by severity, coverage, and verdict."
+    "7. For a substantial build, delegate one focused design review with delegate_task; "
+    "incorporate one finding.\n"
+    "8. Verify with project checks and browser_verify/web_verify when available at 320px, "
+    "each breakpoint, and wide views; call named tools directly (tool_load only if "
+    "deferred) and confirm deliverables. Report findings by severity, coverage, and verdict."
 )
 
 _WEB = (
@@ -179,8 +192,9 @@ PLAYBOOK_SUMMARIES: dict[str, str] = {
 # deliberately narrow: a false positive costs a few dozen tokens, while a miss
 # falls back to the general feature checklist.
 _RESEARCH_RE = re.compile(
-    r"\b(?:research|investigate|literature|sources?|cite|comparison|compare|"
-    r"find\s+out|look\s+up|survey)\b",
+    r"\b(?:research|investigate|literature|cite\s+(?:the\s+)?sources?|"
+    r"comparison|compare\s+(?:options|approaches|models|tools)|find\s+out|"
+    r"look\s+up|survey)\b",
     re.I,
 )
 _PERF_RE = re.compile(
@@ -190,8 +204,9 @@ _PERF_RE = re.compile(
     re.I,
 )
 _REFACTOR_RE = re.compile(
-    r"\b(?:refactor|restructure|reorganize|rename|extract|simplify|dedupe|"
-    r"deduplicate|clean\s*up|cleanup|move|split|inline|consolidate)\b",
+    r"\b(?:refactor|restructure|reorganize|rename|simplify|dedupe|"
+    r"deduplicate|clean\s*up|cleanup|move|split|inline|consolidate|"
+    r"extract\s+(?:a\s+)?(?:helper|function|method|class|module|component))\b",
     re.I,
 )
 _COMPLEX_RE = re.compile(
@@ -215,11 +230,18 @@ _NON_UI_RE = re.compile(
     re.I,
 )
 _WEB_RE = re.compile(
-    r"\b(?:scrape|scraping|crawl|crawler|spider|browser|playwright|selenium|"
-    r"puppeteer|navigate|login|web\s+search|search\s+the\s+web|website\s+automation|"
-    r"interact\s+with)\b",
+    r"\b(?:scrape|scraping|crawl|crawler|spider|playwright|selenium|puppeteer|"
+    r"navigate|login|web\s+search|search\s+the\s+web|website\s+automation|"
+    r"interact\s+with|visit\s+https?://|extract\s+(?:the\s+)?(?:price|data|content|text)|"
+    r"browser\s+(?:automation|control|session|tool))\b",
     re.I,
 )
+_EXPLORE_RE = re.compile(
+    r"^\s*(?:explore|walk\s+through|map)\b|\b(?:call flow|entry point|"
+    r"where\s+(?:does|is)\b[^.]*\blive)\b",
+    re.I,
+)
+_MULTI_STEP_RE = re.compile(r"\b(?:add|fix|remove|refactor|migrate|implement|rewrite)\b", re.I)
 _HARD_DEBUG_RE = re.compile(
     r"\b(?:crash|traceback|stack\s*trace|exception|segfault|failing\s+test|"
     r"broken\s+build|error)\b",
@@ -250,6 +272,10 @@ def _subclass(text: str) -> str:
         return "perf"
     if _WEB_RE.search(text):
         return "web"
+    if _EXPLORE_RE.search(text):
+        return "explore"
+    if len(_MULTI_STEP_RE.findall(text)) >= 3 and _ENGINEERING_RE.search(text):
+        return "complex"
     if _REFACTOR_RE.search(text):
         return "refactor"
     if _COMPLEX_RE.search(text):
@@ -259,35 +285,63 @@ def _subclass(text: str) -> str:
     return "feature"
 
 
-def playbook_for(task_class: str, text: str = "") -> str:
-    """Return the compact playbook for a deterministic task class."""
+def playbook_name_for(task_class: str, text: str = "") -> str:
+    """Return the playbook name for a deterministic task class."""
     if task_class == "debug":
-        return PLAYBOOKS["bug-fix"]
+        return "bug-fix"
     if task_class == "review-readonly":
-        return PLAYBOOKS["review"]
+        return "review"
     if task_class == "learn-directory":
-        return PLAYBOOKS["explore"]
+        return "explore"
     if task_class == "implement":
-        return PLAYBOOKS[_subclass(text)]
+        return _subclass(text)
     return ""
 
 
-def task_playbook(user_message: str, triage: str | None = None) -> str:
-    """Classify a message and return its playbook, with no model call."""
+def playbook_for(task_class: str, text: str = "") -> str:
+    """Return the compact playbook for a deterministic task class."""
+    return PLAYBOOKS.get(playbook_name_for(task_class, text), "")
+
+
+def task_playbook_name(user_message: str, triage: str | None = None) -> str:
+    """Classify a message and return its playbook name, with no model call."""
     if not isinstance(user_message, str) or not user_message.strip():
         return ""
     task_class = triage or classify_task_conservative(user_message)
+    subclass = _subclass(user_message)
+    if task_class == "review-readonly" and subclass in {
+        "refactor",
+        "perf",
+        "web",
+        "explore",
+        "complex",
+        "design",
+    }:
+        return subclass
+    if task_class == "debug" and subclass in {
+        "complex",
+        "design",
+        "web",
+        "explore",
+        "perf",
+        "refactor",
+        "research",
+    }:
+        # Meta-harness triage is coarse ("debug" for any prompt with a failure
+        # word). A concrete design/web/perf/explore/refactor signal is more
+        # specific than the triage label and must win, or a build brief with
+        # "fix issues" runs the bug-fix playbook.
+        return subclass
     if task_class == "ambiguous":
         # A concrete engineering noun is enough to select a checklist even
         # when the conservative classifier cannot name the action. A question
         # ("why is it slow?") classifies as explain, so it still gets none.
         # ``_subclass`` owns the research > perf > web > refactor > complex >
         # design priority (including the non-UI guard) for every caller.
-        subclass = _subclass(user_message)
         if subclass != "feature":
-            return PLAYBOOKS[subclass]
+            return subclass
         if _ENGINEERING_RE.search(user_message):
-            return PLAYBOOKS["feature"]
+            return "feature"
     if (
         # ``implement`` is excluded: ``_subclass`` already routes it with the
         # priority above, so an override here would trump an explicit
@@ -300,7 +354,7 @@ def task_playbook(user_message: str, triage: str | None = None) -> str:
         and not _NON_UI_RE.search(user_message)
         and not _HARD_DEBUG_RE.search(user_message)
     ):
-        return PLAYBOOKS["design"]
+        return "design"
     if task_class == "implement" and not (
         _ENGINEERING_RE.search(user_message)
         or _RESEARCH_RE.search(user_message)
@@ -310,4 +364,9 @@ def task_playbook(user_message: str, triage: str | None = None) -> str:
         or _DESIGN_RE.search(user_message)
     ):
         return ""
-    return playbook_for(task_class, user_message)
+    return playbook_name_for(task_class, user_message)
+
+
+def task_playbook(user_message: str, triage: str | None = None) -> str:
+    """Classify a message and return its playbook, with no model call."""
+    return PLAYBOOKS.get(task_playbook_name(user_message, triage), "")

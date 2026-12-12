@@ -24,9 +24,7 @@ def _paths() -> dict[str, str]:
     data = home
     log = home / "logs"
     tmp = Path(config.get("tmpdir") or tempfile.gettempdir()).expanduser()
-    workspace = Path(
-        config.get("workspace_root") or config.get("machina_home") or Path.cwd()
-    ).expanduser()
+    workspace = Path(config.get("workspace_root") or Path.cwd()).expanduser()
     database = str(config.get("database_url") or "")
     db_label = "(unset)"
     if database:

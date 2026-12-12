@@ -491,9 +491,20 @@ def build_system_prompt(
     if policy_text:
         composed = f"{composed}\n\n{policy_text}"
     if include_repair:
-        from machina.core.playbooks import task_playbook
+        from machina.core.playbooks import PLAYBOOKS, task_playbook_name
 
-        repair_text = task_playbook(user_message, triage)
+        playbook_name = task_playbook_name(user_message, triage)
+        if playbook_name:
+            from machina.core.provider import audit_log
+
+            audit_log(
+                "playbook_selected",
+                playbook=playbook_name,
+                triage=triage,
+                session_id=str(session.id),
+                agent_id=session.agent_id,
+            )
+        repair_text = PLAYBOOKS.get(playbook_name, "")
     else:
         repair_text = ""
     if repair_text:

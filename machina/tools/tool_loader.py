@@ -145,6 +145,13 @@ def tool_search(query: str, limit: int = 5) -> str:
     if not text:
         return "Provide a query, for example 'browser screenshot' or 'memory search'."
     available = set(searchable_tool_names()) or set(registry.visible_tools)
+    visible = currently_visible_tool_names(available)
+    named = [token for token in _tokens(text) if token in visible]
+    if named:
+        # The caller already has the tool. Saying "invoke with tool_invoke"
+        # sent agents into a tool_search -> tool_load round trip for core tools
+        # such as terminal. Keep the answer short and actionable.
+        return "Already available; call directly: " + ", ".join(dict.fromkeys(named))
     documents = {name: counts for name, counts in _search_documents().items() if name in available}
     ranked = [name for _, name in _bm25_scores(text, documents)]
     exact = text.lower().replace(" ", "_")
@@ -156,23 +163,33 @@ def tool_search(query: str, limit: int = 5) -> str:
             "No matching tools. Call tool_load with no arguments for the full "
             "name catalog, or try a shorter capability phrase."
         )
-    deferred, rejected = mark_tools_deferred(selected, available)
+    visible = currently_visible_tool_names(available)
+    already = [name for name in selected if name in visible]
+    deferred_names = [name for name in selected if name not in visible]
+    deferred, rejected = mark_tools_deferred(deferred_names, available)
     definitions = {
         tool.name: tool for tool in compact_tool_definitions(registry.get_tool_definitions())
     }
-    lines = ["Matching tools (invoke with tool_invoke):"]
-    for name in deferred:
-        definition = definitions.get(name)
-        if definition is None:
-            continue
-        lines.append(f"- {name}: {compact_description(definition.description, 180)}")
-        lines.append(
-            "  arguments: "
-            + json.dumps(definition.parameters, ensure_ascii=False, separators=(",", ":"))
-        )
+    lines: list[str] = []
+    if already:
+        lines.append("Already available; call directly: " + ", ".join(already))
+    if deferred:
+        lines.append("Matching deferred tools (invoke with tool_invoke):")
+        for name in deferred:
+            definition = definitions.get(name)
+            if definition is None:
+                continue
+            lines.append(f"- {name}: {compact_description(definition.description, 180)}")
+            lines.append(
+                "  arguments: "
+                + json.dumps(definition.parameters, ensure_ascii=False, separators=(",", ":"))
+            )
     if rejected:
         lines.append("Not available to this agent: " + ", ".join(rejected))
-    lines.append("Call tool_invoke(name=<tool>, arguments=<object>) to run one.")
+    if deferred:
+        lines.append("Call tool_invoke(name=<tool>, arguments=<object>) to run one.")
+    elif already:
+        lines.append("No tool_load is needed for tools already on the surface.")
     return "\n".join(lines)
 
 

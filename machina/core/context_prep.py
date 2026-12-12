@@ -252,7 +252,12 @@ class ContextPreparer:
         )
         # Keep the task-critical repair protocol outside the truncatable system
         # prefix. A long persona/skill section must not silently remove it.
-        required_tail = repair_protocol_tail(self.host, user_message)
+        required_tail = repair_protocol_tail(
+            self.host,
+            user_message,
+            session_id=session.id,
+            agent_id=session.agent_id,
+        )
         messages = build_context_messages(
             system_prompt,
             summary,

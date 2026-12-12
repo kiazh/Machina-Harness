@@ -46,6 +46,17 @@ def test_bug_fix_playbook_is_selected_for_a_code_issue() -> None:
     assert len(protocol) < 1200
 
 
+def test_coarse_debug_triage_does_not_override_a_design_build() -> None:
+    from machina.core.playbooks import task_playbook_name
+
+    prompt = (
+        "Build a landing page for a coffee shop. Verify at 390px and 1440px and fix issues. "
+        "Deliver index.html and styles.css."
+    )
+    assert task_playbook_name(prompt, triage="debug") == "design"
+    assert task_playbook_name("Fix the failing test in src/app.py", triage="debug") == "bug-fix"
+
+
 def test_playbooks_are_small_and_distinct() -> None:
     assert all(text and len(text) < 1200 for text in PLAYBOOKS.values())
     assert len(set(PLAYBOOKS.values())) == len(PLAYBOOKS)
@@ -142,3 +153,52 @@ def test_playbook_survives_system_prompt_truncation() -> None:
     )
     assert "Harness playbook: bug fix" in messages[0]["content"]
     assert "first wrong decision" in messages[0]["content"]
+
+
+def test_design_reference_selects_design_and_names_taste_and_delegation() -> None:
+    from machina.core.playbooks import task_playbook_name
+
+    name = task_playbook_name("Build a portfolio site inspired by https://kiarad.dev/")
+    assert name == "design"
+    text = PLAYBOOKS["design"]
+    assert "design_extract" in text
+    assert "design-taste" in text
+    assert "delegate_task" in text
+
+
+def test_design_reference_routes_the_taste_skill_automatically() -> None:
+    from machina.skills.registry import SkillRegistry
+    from machina.skills.workflow import plan_workflow
+
+    registry = SkillRegistry()
+    registry.load_all()
+    workflow = plan_workflow(
+        "Redesign the dashboard using this screenshot as a visual reference",
+        skills=registry,
+    )
+    assert "design-taste" in [skill.name for skill in workflow.skills]
+
+
+def test_reference_build_prompt_carries_the_design_playbook() -> None:
+    prompt = _build("Build a portfolio site inspired by https://kiarad.dev/")
+    assert "Harness playbook: design and UI" in prompt
+    assert "design_extract" in prompt
+    assert "delegate_task" in prompt
+
+
+def test_benchmark_task_prompts_route_to_their_intended_playbook() -> None:
+    from machina.core.playbooks import task_playbook_name
+
+    cases = {
+        "bug-fix": "The test suite is failing. Reproduce it, find the root cause, make the smallest source fix, and run the focused test again.",
+        "refactor": "Refactor the duplicated discount logic into a discount_for(total) helper. Do not change behavior. Keep the tests green.",
+        "perf": "Make sum_squares much faster without changing its result. Keep the tests green and measure before/after.",
+        "review": "Review diff.patch for correctness. Write review.md with the defect, severity, and a file:line reference. Do not edit the source.",
+        "research": "Research the current release code from the local docs and cite the source path.",
+        "explore": "Explore this repository. Write explore.md with the entry point, the call flow, and file:line references.",
+        "complex": "Add a restock method, fix the negative-stock bug, and remove duplicated validation. Keep tests green and add a regression test.",
+        "design": "Build a small landing page for a fictional coffee shop with a hero, menu, and contact section. Verify it in a browser.",
+        "web": "Visit https://example.com/product and extract the product price into answer.md.",
+    }
+    for expected, prompt in cases.items():
+        assert task_playbook_name(prompt) == expected, (expected, prompt)

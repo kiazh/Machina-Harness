@@ -89,3 +89,13 @@ def test_tool_search_respects_agent_allowlist() -> None:
     result = tool_search("browser page", limit=5)
     assert "Not available to this agent" in result
     assert "web_browse" not in deferred_tool_names()
+
+
+def test_tool_search_marks_already_visible_core_tools_as_direct_calls() -> None:
+    reset_dynamic_tool_state()
+    set_dynamic_allowed_tools(None)
+    result = tool_search("terminal shell execute command", limit=5)
+    assert "Already available; call directly" in result
+    assert "terminal" in result.splitlines()[0]
+    assert "tool_invoke" not in result
+    assert "terminal" not in deferred_tool_names()

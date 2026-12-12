@@ -256,21 +256,40 @@ def prefer_free_hermes_routes(
     session_provider: str | None,
     session_model: str | None,
 ) -> tuple[ModelRoute, ...]:
-    """Keep a free Hermes session from routing onto paid Nous models.
+    """Keep a free session from routing onto paid models.
 
-    The catalog advertises paid Nous models that an account without credits
-    cannot call. When the user explicitly chose a ``:free`` Hermes route, every
-    planner/supervisor/worker candidate stays on free Hermes rows (other
-    providers are unaffected). A paid session model opts back into the full
+    The catalog advertises paid models that an account without credits cannot
+    call. When the user explicitly chose a free route (Hermes ``:free`` or
+    OpenCode Go ``*-free``), every planner/supervisor/worker candidate stays on
+    free rows from that provider. A paid session model opts back into the full
     catalog.
     """
     candidates = tuple(routes)
-    if not (
-        session_provider == "hermes" and session_model and str(session_model).endswith(":free")
-    ):
+    is_free = bool(
+        session_model
+        and (
+            str(session_model).endswith(":free")
+            or str(session_model).endswith("-free")
+            or "-free-" in str(session_model)
+        )
+    )
+    if not (session_provider and is_free):
         return candidates
+    if session_provider == "hermes":
+        # Historical behavior: Hermes free sessions may still use other
+        # providers, but never paid Hermes rows (paid Nous models 402).
+        free_only = tuple(
+            route
+            for route in candidates
+            if route.profile.provider != "hermes" or route.profile.free
+        )
+        return free_only or candidates
+    # For other free routes (e.g. OpenCode Go *-free), stay on that provider's
+    # free rows instead of silently upgrading a child to a paid model.
     free_only = tuple(
-        route for route in candidates if route.profile.provider != "hermes" or route.profile.free
+        route
+        for route in candidates
+        if route.profile.provider == session_provider and route.profile.free
     )
     return free_only or candidates
 

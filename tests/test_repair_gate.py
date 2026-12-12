@@ -35,6 +35,15 @@ def test_implement_is_a_build_verb_not_repair_intent() -> None:
     assert is_repair_task("Fix the failing test and repair the regression") is True
     assert is_repair_task("The unit tests are failing with an ImportError") is True
     assert is_repair_task("The Linux build still fails after the dependency update") is True
+    # A build brief can say "fix issues" as generic quality guidance; that must
+    # not put the turn into the 600s lean repair loop and drop skills/delegation.
+    assert (
+        is_repair_task(
+            "Build a landing page. Verify with headless Chrome at both widths and fix issues."
+        )
+        is False
+    )
+    assert is_repair_task("Fix the negative-stock bug in inventory.py") is True
     assert (
         is_repair_task("Apply via the connected account. On failure, stop and check the receipt.")
         is False

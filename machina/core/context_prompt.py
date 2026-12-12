@@ -13,7 +13,6 @@ from typing import Any
 
 from machina.core.config import config
 from machina.core.openspec import context_hint as openspec_context_hint
-from machina.core.playbooks import task_playbook
 from machina.core.project_instructions import _workspace_root
 from machina.core.prompt import (
     build_project_instruction_section,
@@ -133,9 +132,26 @@ async def build_system_prompt_for_turn(
 def repair_protocol_tail(
     host: Any,
     user_message: str,
+    *,
+    session_id: Any = None,
+    agent_id: str | None = None,
 ) -> str:
     """The task-critical playbook kept outside the truncatable prefix."""
     # A long persona/skill section must not silently remove it.
     if host.delegated:
         return ""
-    return task_playbook(user_message, getattr(host, "_last_triage", None))
+    from machina.core.playbooks import PLAYBOOKS, task_playbook_name
+
+    triage = getattr(host, "_last_triage", None)
+    name = task_playbook_name(user_message, triage)
+    if name:
+        from machina.core.provider import audit_log
+
+        audit_log(
+            "playbook_selected",
+            playbook=name,
+            triage=triage,
+            session_id=str(session_id) if session_id is not None else None,
+            agent_id=agent_id,
+        )
+    return PLAYBOOKS.get(name, "")

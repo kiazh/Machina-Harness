@@ -65,6 +65,16 @@ _TEST_ONLY_EDIT_CONSTRAINT = re.compile(
     r"(?:the\s+)?(?:tests?|test\s+files?|specs?)\b[.!;:]?",
     re.I,
 )
+#: "Without changing behavior" is a correctness requirement, not a request to
+#: stop editing. Treating it as read-only made refactor/perf prompts run in the
+#: review tool scope, so the model inspected the files and refused to edit.
+_BEHAVIOR_PRESERVATION = re.compile(
+    r"\b(?:without|do\s+not|don't|dont|never)\s+"
+    r"(?:changing|change|modifying|modify|altering|alter|breaking|break)\b"
+    r"[^.;\n]{0,60}?\b(?:behavior|behaviour|semantics|results?|outputs?|"
+    r"api|interfaces?|signatures?)\b",
+    re.I,
+)
 
 
 def strip_test_only_edit_constraints(text: str) -> str:
@@ -75,6 +85,11 @@ def strip_test_only_edit_constraints(text: str) -> str:
     turns a bug-fix request into a review turn.
     """
     return _TEST_ONLY_EDIT_CONSTRAINT.sub(" ", text)
+
+
+def strip_non_scope_constraints(text: str) -> str:
+    """Remove constraints that preserve behavior but do not forbid edits."""
+    return _BEHAVIOR_PRESERVATION.sub(" ", strip_test_only_edit_constraints(text))
 
 
 _READONLY_MARKERS = re.compile(
@@ -295,7 +310,7 @@ def web_build_request(query: str) -> bool:
 
 def detect_constraints(query: str) -> tuple[str, ...]:
     """Canonical read-only/negation constraints stated in *query* (spec §8.3)."""
-    query = strip_test_only_edit_constraints(query)
+    query = strip_non_scope_constraints(query)
     found: set[str] = set()
     if _READONLY_CONSTRAINT.search(query):
         found.add("read-only")
@@ -306,7 +321,7 @@ def detect_constraints(query: str) -> tuple[str, ...]:
 
 def released_constraints(query: str) -> frozenset[str]:
     """Constraint tokens explicitly released by *query* (sticky otherwise)."""
-    query = strip_test_only_edit_constraints(query)
+    query = strip_non_scope_constraints(query)
     if not (_CONSTRAINT_RELEASE.search(query) or _PARENT_MUTATION.search(query)):
         return frozenset()
     return _RELEASABLE_CONSTRAINTS
@@ -338,7 +353,7 @@ def classify_task(query: str) -> str:
     ``just write the file``) return ``ambiguous`` — the caller resolves
     those against explicit task state instead of guessing.
     """
-    query = strip_test_only_edit_constraints(query)
+    query = strip_non_scope_constraints(query)
     if _AMBIGUOUS_FOLLOW_ON.fullmatch(query):
         return "ambiguous"
     parent_mutation = bool(_PARENT_MUTATION.search(query))

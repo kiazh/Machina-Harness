@@ -20,7 +20,14 @@ _REPAIR_INTENT_RE = re.compile(
     # "implement" and "issue" are ordinary product/build words; treating them
     # as repair intent made normal implementation prompts enter the lean repair
     # loop (and lose delegation/skills). Require an actual repair symptom.
-    r"\b(?:fix|bugs?|regression|patch|repair|broken)\b"
+    # A bare "fix issues" in a build brief is generic quality guidance, not a
+    # repair task: require a concrete object or an explicit failure predicate.
+    r"\bfix(?:es|ed|ing)?\s+"
+    r"(?:(?:the|a|an|this|that|my|our|these|those|all)\s+)?"
+    r"(?:\w+[- ]){0,3}"
+    r"(?:bugs?|errors?|tests?|regressions?|failures?|crashes?|tracebacks?|"
+    r"exceptions?|builds?|lints?|typos?|leaks?|races?)\b"
+    r"|\b(?:repair|hotfix|bugfix|broken)\b"
     r"|\b(?:failing|failed)\s+(?:tests?|builds?|checks?|linters?)\b"
     # Require a failure predicate, so a reporting requirement such as "test
     # was passed or failed" does not impose repair budgets or tool restrictions.
@@ -74,9 +81,7 @@ def workspace_is_clean(workspace: str | Path | None = None) -> bool:
     Unknown state fails closed: no continuation is sent when the workspace is
     not a working git checkout or git cannot be inspected.
     """
-    root = Path(
-        workspace or config.get("workspace_root") or config.get("machina_home") or Path.cwd()
-    )
+    root = Path(workspace or config.get("workspace_root") or Path.cwd())
     try:
         result = subprocess.run(
             ["git", "status", "--porcelain"],

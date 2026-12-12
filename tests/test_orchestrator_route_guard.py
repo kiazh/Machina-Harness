@@ -9,6 +9,15 @@ def test_free_hermes_parent_route_is_sticky_for_children():
     ) == ("hermes", "tencent/hy4-flash:free")
 
 
+def test_free_opencode_parent_route_is_sticky_for_children():
+    # Machina delegated design reviews from an Ember session; the router sent
+    # them to ChatGPT because model_selection=auto. Free OpenCode Go routes are
+    # now as sticky as free Hermes routes.
+    assert keep_free_hermes_parent_route(
+        "opencode-go", "muse-ember-1.1-free", "openai", "gpt-5.4"
+    ) == ("opencode-go", "muse-ember-1.1-free")
+
+
 def test_paid_or_other_provider_routes_are_left_alone():
     assert keep_free_hermes_parent_route(
         "hermes", "~z-ai/glm-flash-latest", "hermes", "tencent/hy4-flash:free"

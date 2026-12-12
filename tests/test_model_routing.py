@@ -223,6 +223,24 @@ def test_free_hermes_session_keeps_routing_on_free_models() -> None:
     assert list(prefer_free_hermes_routes([paid, free], "hermes", "paid-model")) == [paid, free]
 
 
+def test_free_opencode_session_keeps_routing_on_its_free_models() -> None:
+    from types import SimpleNamespace
+
+    from machina.core.routing.router import prefer_free_hermes_routes
+
+    free = SimpleNamespace(profile=SimpleNamespace(provider="opencode-go", free=True))
+    paid = SimpleNamespace(profile=SimpleNamespace(provider="opencode-go", free=False))
+    other = SimpleNamespace(profile=SimpleNamespace(provider="openai", free=False))
+
+    assert list(
+        prefer_free_hermes_routes([paid, free, other], "opencode-go", "muse-ember-1.1-free")
+    ) == [free]
+    assert list(prefer_free_hermes_routes([paid, free], "opencode-go", "paid-model")) == [
+        paid,
+        free,
+    ]
+
+
 def test_free_proxy_catalog_rows_are_marked_free_and_zero_cost() -> None:
     from machina.core.routing.catalog import profile_from_row
 

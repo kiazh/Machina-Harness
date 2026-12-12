@@ -24,8 +24,8 @@
       "ceiling": 1022
     },
     "tool_schema_full": {
-      "baseline": 5756,
-      "ceiling": 5929
+      "baseline": 5757,
+      "ceiling": 5930
     },
     "transcript_50_before": {
       "baseline": 2310,
@@ -72,8 +72,8 @@
       "ceiling": 127
     },
     "playbook_design": {
-      "baseline": 199,
-      "ceiling": 205
+      "baseline": 261,
+      "ceiling": 269
     },
     "playbook_web": {
       "baseline": 224,

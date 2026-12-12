@@ -74,7 +74,14 @@ class ExecutionContext:
 
 
 def configured_workspace() -> Path:
-    return Path(config.get("workspace_root") or config.get("machina_home") or Path.cwd()).resolve()
+    """Resolve the workspace root for tools.
+
+    ``machina_home`` is the install/state directory, never the user's project.
+    Falling back to it made headless runs write into ``~/.machina`` whenever the
+    packaged runtime populated that default. Only an explicit workspace_root
+    overrides the process working directory.
+    """
+    return Path(config.get("workspace_root") or Path.cwd()).resolve()
 
 
 def workspace_from_state(state: Mapping) -> Path:

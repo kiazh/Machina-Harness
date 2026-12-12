@@ -84,7 +84,7 @@ async def skill_list(query: str = "", offset: int = 0) -> str:
 def _skill_read_impl(
     skill_name: str,
     offset: int = 0,
-    limit: int = 800,
+    limit: int = 4000,
     query: str = "",
     section: str = "",
     revision: str = "",
@@ -125,7 +125,7 @@ def _skill_read_impl(
 
 @registry.register(
     name="skill_read",
-    description="Read skill instructions. query jumps to a relevant heading or passage; offset continues an excerpt; section reads one exact versioned section (revision from a previous section read detects edits). limit defaults to 800, up to 8000 characters. Read relevant workflow steps before using them.",
+    description="Read skill instructions. query jumps to a relevant heading or passage; offset continues an excerpt; section reads one exact versioned section (revision from a previous section read detects edits). limit defaults to 4000, up to 8000 characters. Read relevant workflow steps before using them.",
     parameters={
         "type": "object",
         "properties": {
@@ -143,8 +143,8 @@ def _skill_read_impl(
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 8000,
-                "default": 800,
-                "description": "Maximum characters to return (1–8000, default 800)",
+                "default": 4000,
+                "description": "Maximum characters to return (1–8000, default 4000)",
             },
             "query": {
                 "type": "string",
@@ -177,7 +177,7 @@ def _skill_read_impl(
 async def skill_read(
     skill_name: str,
     offset: int = 0,
-    limit: int = 800,
+    limit: int = 4000,
     query: str = "",
     section: str = "",
     revision: str = "",
@@ -241,9 +241,7 @@ def _skill_read_section(
     return body
 
 
-def _skill_resource_impl(
-    skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
-) -> str:
+def _skill_resource_impl(skill_name: str, path: str = "", offset: int = 0, limit: int = 800) -> str:
     skills = skills_module.skill_registry
     skills.load_all()
     skill = skills.get(skill_name)
@@ -279,9 +277,7 @@ def _skill_resource_impl(
     name="skill_resource",
     description="List or read bundled supporting files. Empty path lists files; path accepts skill-relative references/scripts or bundle-root paths such as agents/planner.md. Paginate with offset and limit (max 8000 characters). Reading does not execute scripts.",
 )
-async def skill_resource(
-    skill_name: str, path: str = "", offset: int = 0, limit: int = 4000
-) -> str:
+async def skill_resource(skill_name: str, path: str = "", offset: int = 0, limit: int = 800) -> str:
     return await asyncio.to_thread(_skill_resource_impl, skill_name, path, offset, limit)
 
 

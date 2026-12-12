@@ -72,7 +72,7 @@ playbook ceilings.
 | `capability_index_full` | 946 | 975 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 4,520 | 4,656 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 5,756 | 5,929 | every registered tool, compacted for the wire (73 tools) |
+| `tool_schema_full` | 5,757 | 5,930 | every registered tool, compacted for the wire (73 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
@@ -84,7 +84,7 @@ playbook ceilings.
 | `playbook_research` | 84 | 88 | deterministic research checklist |
 | `playbook_explore` | 64 | 68 | deterministic exploration checklist |
 | `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
-| `playbook_design` | 199 | 205 | deterministic design/UI checklist |
+| `playbook_design` | 261 | 269 | deterministic design/UI checklist with reference learning and review delegation |
 | `playbook_web` | 224 | 231 | deterministic web-task routing checklist |
 
 Derived details (not separate ceilings):

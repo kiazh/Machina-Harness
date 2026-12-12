@@ -255,6 +255,25 @@ def plan_workflow(
         add("requested workflow", explicit.name)
     if domain is not None and not (coding and domain.name == "web-search"):
         add("domain", domain.name)
+    design_reference = bool(
+        re.search(
+            r"https?://|\.(?:png|jpe?g|webp|gif|pdf)\b|screenshot|"
+            r"reference\s+(?:site|image|design)|design\s+reference",
+            routing_query,
+            re.I,
+        )
+    )
+    design_intent = bool(
+        re.search(
+            r"\b(?:design|redesign|ui|ux|layout|typography|website|webpage|"
+            r"portfolio|landing\s+page|component|screen|visual|dashboard|"
+            r"settings\s+page|brand)\b",
+            routing_query,
+            re.I,
+        )
+    )
+    if design_reference and design_intent:
+        add("design reference", "design-taste")
     if coding:
         # The harness playbook owns inspect/test/verify now. Routing every
         # code task to generic process skills duplicated that loop and pointed
