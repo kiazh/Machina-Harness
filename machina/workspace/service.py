@@ -50,6 +50,8 @@ import io
 import logging
 import mimetypes
 import os
+import posixpath
+import re
 import secrets
 import urllib.parse
 import weakref
@@ -118,6 +120,7 @@ from machina.workspace.models import (
     lsp_language_for,
     lsp_state_event,
 )
+from machina.workspace.preview_render import convert_image, render_pdf_page
 
 logger = logging.getLogger(__name__)
 
@@ -185,9 +188,103 @@ class _OpenRecord:
 
 
 _PREVIEW_IMAGE_SUFFIXES = frozenset(
-    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif"}
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".ico",
+        ".avif",
+        ".tif",
+        ".tiff",
+        ".svg",
+        ".heic",
+        ".heif",
+    }
 )
 _PREVIEW_MARKDOWN_SUFFIXES = frozenset({".md", ".markdown", ".mdx"})
+_PREVIEW_LATEX_SUFFIXES = frozenset({".tex", ".latex", ".ltx"})
+_MAX_EMBEDDED_IMAGES = 8
+_MAX_EMBEDDED_IMAGE_BYTES = 5 * 1024 * 1024
+_MAX_EMBEDDED_TOTAL_BYTES = 12 * 1024 * 1024
+_MARKDOWN_IMAGE_RE = re.compile(
+    r"!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+)
+_LATEX_INCLUDE_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
+
+
+def _embedded_image(
+    source: str,
+    alt: str,
+    base_rel: str,
+    files: WorkspaceFiles,
+    seen: set[str],
+    total: int,
+) -> tuple[dict[str, Any] | None, int]:
+    """Resolve one local image reference and return a bounded terminal image."""
+    clean = urllib.parse.unquote(source.split("#", 1)[0].split("?", 1)[0]).strip()
+    if not clean or clean.startswith("/") or "://" in clean or clean.startswith("data:"):
+        return None, total
+    rel = posixpath.normpath(posixpath.join(posixpath.dirname(base_rel), clean))
+    if rel == ".." or rel.startswith("../") or rel in seen:
+        return None, total
+    suffix = Path(rel).suffix.casefold()
+    if suffix not in _PREVIEW_IMAGE_SUFFIXES:
+        return None, total
+    try:
+        data = files.read_bytes(rel, max_bytes=_MAX_EMBEDDED_IMAGE_BYTES)
+    except WorkspaceError:
+        return None, total
+    if total + len(data) > _MAX_EMBEDDED_TOTAL_BYTES:
+        return None, total
+    mime = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+    converted = convert_image(data, mime=mime, suffix=suffix)
+    if converted is None:
+        return None, total
+    render_mime, rendered = converted
+    seen.add(rel)
+    return (
+        {
+            "source": source,
+            "path": rel,
+            "alt": alt,
+            "mime": render_mime,
+            "base64": base64.b64encode(rendered).decode("ascii"),
+        },
+        total + len(data),
+    )
+
+
+def _markdown_preview_images(
+    text: str, base_rel: str, files: WorkspaceFiles
+) -> list[dict[str, Any]]:
+    images: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    total = 0
+    for match in _MARKDOWN_IMAGE_RE.finditer(text):
+        if len(images) >= _MAX_EMBEDDED_IMAGES:
+            break
+        source = (match.group(2) or match.group(3) or "").strip()
+        image, total = _embedded_image(source, match.group(1) or "", base_rel, files, seen, total)
+        if image is not None:
+            images.append(image)
+    return images
+
+
+def _latex_preview_images(text: str, base_rel: str, files: WorkspaceFiles) -> list[dict[str, Any]]:
+    images: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    total = 0
+    for match in _LATEX_INCLUDE_RE.finditer(text):
+        if len(images) >= _MAX_EMBEDDED_IMAGES:
+            break
+        source = match.group(1).strip()
+        image, total = _embedded_image(source, Path(source).name, base_rel, files, seen, total)
+        if image is not None:
+            images.append(image)
+    return images
 
 
 def _pdf_preview(data: bytes) -> tuple[str | None, int | None, str]:
@@ -664,13 +761,14 @@ class WorkspaceService:
         result = files.read_text(rel, max_bytes=MAX_READ_BYTES)
         return replace(result, uri=self._rel_to_uri(rel))
 
-    def preview(self, uri: str) -> dict[str, Any]:
-        """Bounded side-pane preview for text, Markdown, images and PDFs.
+    def preview(self, uri: str, page: int | None = None) -> dict[str, Any]:
+        """Bounded side-pane preview for text, Markdown, LaTeX, images and PDFs.
 
-        Text is returned as UTF-8; images as base64 for the terminal image
-        protocol; PDFs as bounded extracted text when pypdf is available.
-        Binary/unsupported files return an honest ``binary`` result rather than
-        guessing an encoding.
+        Text is returned as UTF-8; images as terminal-ready base64; Markdown
+        and LaTeX also carry bounded embedded images; PDFs carry extracted text
+        plus a rendered page image when the text layer is empty or a page was
+        requested. Binary/unsupported files return an honest ``binary`` result
+        rather than guessing an encoding.
         """
         files = self._require_files()
         rel = self._uri_to_rel(uri)
@@ -685,16 +783,26 @@ class WorkspaceService:
         }
         if suffix in _PREVIEW_IMAGE_SUFFIXES:
             data = files.read_bytes(rel, max_bytes=MAX_PREVIEW_BYTES)
+            converted = convert_image(data, mime=mime, suffix=suffix)
+            if converted is None:
+                return {
+                    **base,
+                    "kind": "binary",
+                    "sizeBytes": len(data),
+                    "message": "Could not render this image format; press o to open it externally.",
+                }
+            render_mime, rendered = converted
             return {
                 **base,
                 "kind": "image",
                 "sizeBytes": len(data),
-                "base64": base64.b64encode(data).decode("ascii"),
+                "mime": render_mime,
+                "base64": base64.b64encode(rendered).decode("ascii"),
             }
         if suffix == ".pdf":
             data = files.read_bytes(rel, max_bytes=MAX_PREVIEW_BYTES)
             text, pages, message = _pdf_preview(data)
-            return {
+            payload = {
                 **base,
                 "kind": "pdf",
                 "sizeBytes": len(data),
@@ -702,6 +810,23 @@ class WorkspaceService:
                 "text": text,
                 "message": message,
             }
+            render_page = page if page is not None else (0 if not text and pages else None)
+            if render_page is not None:
+                png, rendered_pages, index, render_message = render_pdf_page(data, render_page)
+                if png is not None:
+                    payload.update(
+                        {
+                            "mime": "image/png",
+                            "base64": base64.b64encode(png).decode("ascii"),
+                            "page": index,
+                            "pages": rendered_pages or pages,
+                        }
+                    )
+                elif render_message:
+                    payload["message"] = " ".join(
+                        part for part in (message, render_message) if part
+                    )
+            return payload
         try:
             result = files.read_text(rel, max_bytes=MAX_PREVIEW_TEXT_BYTES)
         except WorkspaceError as error:
@@ -711,9 +836,29 @@ class WorkspaceService:
                 "sizeBytes": 0,
                 "message": error.message,
             }
+        if suffix in _PREVIEW_MARKDOWN_SUFFIXES:
+            images = _markdown_preview_images(result.text, rel, files)
+            return {
+                **base,
+                "kind": "markdown",
+                "sizeBytes": result.size_bytes,
+                "text": result.text,
+                "languageId": result.language_id,
+                "images": images,
+            }
+        if suffix in _PREVIEW_LATEX_SUFFIXES:
+            images = _latex_preview_images(result.text, rel, files)
+            return {
+                **base,
+                "kind": "latex",
+                "sizeBytes": result.size_bytes,
+                "text": result.text,
+                "languageId": "latex",
+                "images": images,
+            }
         return {
             **base,
-            "kind": "markdown" if suffix in _PREVIEW_MARKDOWN_SUFFIXES else "text",
+            "kind": "text",
             "sizeBytes": result.size_bytes,
             "text": result.text,
             "languageId": result.language_id,

@@ -398,9 +398,11 @@ async def workspace_read(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
 async def workspace_preview(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     service = _require(gw, params)
     uri = _raw_str(params, "uri", max_len=MAX_URI_CHARS)
+    page = _optional_int(params, "page", 0, _MAX_INT32)
     try:
-        # Image/PDF reads can be several MiB; never block the gateway loop.
-        return await asyncio.to_thread(service.preview, uri)
+        # Image/PDF reads and rasterization can take a moment; never block the
+        # gateway loop.
+        return await asyncio.to_thread(service.preview, uri, page=page)
     except WorkspaceError as exc:
         return _refusal(exc)
 

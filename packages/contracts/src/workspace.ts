@@ -105,6 +105,18 @@ export interface WorkspaceReadResult {
 	sizeBytes: number;
 }
 
+/** One embedded image discovered in a Markdown or LaTeX preview. */
+export interface WorkspacePreviewImage {
+	/** The exact reference written in the source (for block matching). */
+	source: string;
+	/** Resolved workspace-relative POSIX path. */
+	path: string;
+	alt: string;
+	/** Terminal-ready MIME type after conversion (PNG/JPEG/GIF/WebP). */
+	mime: string;
+	base64: string;
+}
+
 /** One side-pane preview payload. Text/Markdown/PDF text and image bytes are
  * mutually exclusive; `message` is the honest fallback when a format cannot
  * be rendered in the terminal. */
@@ -113,11 +125,14 @@ export interface WorkspacePreviewResult {
 	path: string;
 	name: string;
 	mime: string;
-	kind: "text" | "markdown" | "image" | "pdf" | "binary";
+	kind: "text" | "markdown" | "latex" | "image" | "pdf" | "binary";
 	sizeBytes: number;
 	text?: string | null;
 	base64?: string;
 	pages?: number | null;
+	/** Zero-based PDF page rendered into `base64`. */
+	page?: number | null;
+	images?: WorkspacePreviewImage[];
 	message?: string;
 	languageId?: string;
 }

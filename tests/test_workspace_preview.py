@@ -75,3 +75,99 @@ def test_preview_refuses_paths_outside_the_workspace(tmp_path: Path) -> None:
     outside.write_text("secret\n", encoding="utf-8")
     with pytest.raises(WorkspaceError):
         _service(tmp_path).preview(outside.as_uri())
+
+
+def _bmp_bytes() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buffer, format="BMP")
+    return buffer.getvalue()
+
+
+def _blank_pdf(pages: int = 1) -> bytes:
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_latex_preview_returns_kind_and_embedded_images(tmp_path: Path) -> None:
+    (tmp_path / "figure.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+        '<rect width="20" height="20" fill="blue"/></svg>',
+        encoding="utf-8",
+    )
+    target = tmp_path / "paper.tex"
+    target.write_text(
+        "\\section{Intro}\nInline $x^2$.\n\\includegraphics{figure.svg}\n",
+        encoding="utf-8",
+    )
+    result = _service(tmp_path).preview(target.as_uri())
+    assert result["kind"] == "latex"
+    assert result["languageId"] == "latex"
+    assert result["images"][0]["source"] == "figure.svg"
+    assert result["images"][0]["mime"] == "image/png"
+
+
+def test_markdown_preview_includes_local_images_and_skips_traversal(tmp_path: Path) -> None:
+    (tmp_path / "shot.bmp").write_bytes(_bmp_bytes())
+    outside = tmp_path.parent / "outside-preview.png"
+    outside.write_bytes(PNG)
+    target = tmp_path / "PLAN.md"
+    target.write_text(
+        "![shot](shot.bmp)\n![secret](../outside-preview.png)\n",
+        encoding="utf-8",
+    )
+    result = _service(tmp_path).preview(target.as_uri())
+    assert result["kind"] == "markdown"
+    assert len(result["images"]) == 1
+    assert result["images"][0]["path"] == "shot.bmp"
+    assert result["images"][0]["mime"] == "image/png"
+
+
+def test_scanned_pdf_preview_renders_the_first_page_as_png(tmp_path: Path) -> None:
+    target = tmp_path / "scan.pdf"
+    target.write_bytes(_blank_pdf())
+    result = _service(tmp_path).preview(target.as_uri())
+    assert result["kind"] == "pdf"
+    assert result["mime"] == "image/png"
+    assert result["page"] == 0
+    assert result["pages"] == 1
+    assert base64.b64decode(result["base64"])[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_pdf_preview_renders_the_requested_page(tmp_path: Path) -> None:
+    target = tmp_path / "scan.pdf"
+    target.write_bytes(_blank_pdf(pages=2))
+    result = _service(tmp_path).preview(target.as_uri(), page=1)
+    assert result["kind"] == "pdf"
+    assert result["page"] == 1
+    assert result["pages"] == 2
+    assert base64.b64decode(result["base64"])[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_workspace_preview_rpc_forwards_the_requested_pdf_page(tmp_path: Path) -> None:
+    from machina.gateway.features.workspace import workspace_preview
+
+    target = tmp_path / "scan.pdf"
+    target.write_bytes(_blank_pdf(pages=2))
+    service = _service(tmp_path)
+    gw = SimpleNamespace(workspace_service=service)
+    result = asyncio.run(
+        workspace_preview(
+            gw,
+            {"workspaceId": service.workspace_id, "uri": target.as_uri(), "page": 1},
+        )
+    )
+    assert result["kind"] == "pdf"
+    assert result["page"] == 1
+    assert result["pages"] == 2

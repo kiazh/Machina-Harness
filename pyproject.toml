@@ -36,6 +36,9 @@ dependencies = [
     "keyring>=25.0.0",
     "agent-client-protocol>=1.0.0,<2",
     "pypdf>=5.0",
+    "pillow>=11.0",
+    "pypdfium2>=4.30",
+    "resvg-py>=0.5",
 ]
 
 [project.optional-dependencies]

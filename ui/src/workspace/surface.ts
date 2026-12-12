@@ -24,6 +24,7 @@ import { WorkspaceController, type WorkspacePersistenceLike } from "./controller
 import { WorkspaceGatewayAdapter, type WorkspaceRequestFn } from "./gateway.ts";
 import { WorkspacePersistence } from "./persistence.ts";
 import { computeLayout, explorerTreeRowBudget } from "./layout.ts";
+import { isPreviewablePath } from "./previewExtensions.ts";
 import type { FocusRegion, LayoutInput, LayoutResult, WorkspacePersistedState } from "./state.ts";
 import type { WorkspaceEvent, WorkspacePreviewResult } from "./protocol.ts";
 
@@ -275,10 +276,10 @@ export class WorkspaceSurface {
 		const explorerPane = new ExplorerPane(explorerModel, { onChange: () => this.host.requestRender() });
 		explorerPane.onFocusRequested = () => this.host.noteRegionFocus("explorer");
 		explorerPane.onOpenFile = (entry) => {
-			if (entry.kind === "file") void this.host.openWorkspacePath(entry.path, { preview: false });
+			if (entry.kind === "file") this.openExplorerFile(entry.path, false, true);
 		};
 		explorerPane.onPreviewFile = (entry, focus = true) => {
-			if (entry.kind === "file") void this.host.openWorkspacePath(entry.path, { preview: true, focus });
+			if (entry.kind === "file") this.openExplorerFile(entry.path, true, focus);
 		};
 		const problemsModel = new ProblemsModel({ request: this.host.intelligenceRequest() });
 		const problemsPane = new ProblemsPane({
@@ -480,8 +481,23 @@ export class WorkspaceSurface {
 		this.syncShell();
 	}
 
+	/** Explorer open: render previewable files, keep code in the text editor. */
+	private openExplorerFile(path: string, previewTab: boolean, focus: boolean): void {
+		if (!isPreviewablePath(path)) {
+			void this.host.openWorkspacePath(path, { preview: previewTab, focus });
+			return;
+		}
+		void this.previewPath(path, {
+			focus,
+			onEditSource: () => { void this.host.openWorkspacePath(path, { preview: false, focus }); },
+		});
+	}
+
 	/** Open a Markdown/LaTeX/image/PDF preview in the right-side editor pane. */
-	async previewPath(path: string): Promise<{ ok: boolean; message: string }> {
+	async previewPath(
+		path: string,
+		options: { page?: number; focus?: boolean; onEditSource?: (absolute: string) => void } = {},
+	): Promise<{ ok: boolean; message: string }> {
 		const integration = this.integration;
 		const identity = integration?.controller.identity;
 		if (!integration || !identity) return { ok: false, message: "Open a workspace first." };
@@ -490,40 +506,62 @@ export class WorkspaceSurface {
 		if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
 			return { ok: false, message: "That file is outside the open workspace." };
 		}
-		let result: unknown;
-		try {
-			result = await this.host.request("workspace.preview", {
-				workspaceId: identity.workspaceId,
-				epoch: identity.epoch,
-				clientId: identity.clientId,
-				uri: pathToFileURL(absolute).href,
-			}, 30_000);
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
-			return { ok: false, message: `Could not read that file: ${detail}` };
-		}
-		if (typeof result === "object" && result !== null && "refused" in result) {
-			const refused = (result as { refused?: { message?: unknown } }).refused;
-			const message = typeof refused?.message === "string" ? refused.message : "preview refused";
-			this.host.notify("warning", message);
-			return { ok: false, message };
-		}
-		if (!isPreviewResult(result)) return { ok: false, message: "The preview response was invalid." };
+		const load = async (page?: number): Promise<
+			| { ok: true; data: WorkspacePreviewResult }
+			| { ok: false; message: string }
+		> => {
+			let result: unknown;
+			try {
+				result = await this.host.request("workspace.preview", {
+					workspaceId: identity.workspaceId,
+					epoch: identity.epoch,
+					clientId: identity.clientId,
+					uri: pathToFileURL(absolute).href,
+					...(page === undefined ? {} : { page }),
+				}, 30_000);
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				return { ok: false, message: `Could not read that file: ${detail}` };
+			}
+			if (typeof result === "object" && result !== null && "refused" in result) {
+				const refused = (result as { refused?: { message?: unknown } }).refused;
+				const message = typeof refused?.message === "string" ? refused.message : "preview refused";
+				this.host.notify("warning", message);
+				return { ok: false, message };
+			}
+			if (!isPreviewResult(result)) {
+				return { ok: false, message: "The preview response was invalid." };
+			}
+			return { ok: true, data: result };
+		};
+		const first = await load(options.page);
+		if (!first.ok) return first;
 		const close = () => {
 			integration.pane.setPreview(undefined);
 			this.host.requestRender();
 		};
 		const preview = new FilePreviewPane({
-			data: result,
+			data: first.data,
 			onClose: close,
 			onOpenExternal: () => { void openExternalPath(absolute); },
+			onEditSource: options.onEditSource ? () => {
+				close();
+				options.onEditSource?.(absolute);
+			} : undefined,
+			onPageChange: (page) => {
+				void load(page).then((next) => {
+					if (!next.ok) return;
+					preview.setData(next.data);
+					this.host.requestRender();
+				});
+			},
 		});
 		integration.pane.setPreview(preview, close);
 		if (integration.controller.getLayoutInput().requestedMode === "chat") {
 			integration.controller.setMode("split");
 		}
 		this.syncShell();
-		this.host.setFocusForRegion("editor");
+		if (options.focus !== false) this.host.setFocusForRegion("editor");
 		this.host.requestRender();
 		return { ok: true, message: "" };
 	}
