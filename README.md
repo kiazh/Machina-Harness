@@ -1,13 +1,6 @@
-<pre align="center">
-+--------------------------+
-|                          |
-|         |\  /|           |
-|         | \/ |           |
-|         |    |           |
-|                          |
-|   &gt; machina_             |
-+--------------------------+
-</pre>
+<p align="center">
+  <img src="docs/assets/readme/machina-emblem.svg" width="144" height="90" alt="Machina emblem">
+</p>
 
 <h1 align="center">Machina</h1>
 
