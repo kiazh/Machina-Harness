@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <strong>LoCoMo memory benchmark:</strong> 85.0% published-rubric judge · 71.3% strict · 91.5% session recall on conversations 1–2.
+  <strong>LoCoMo memory benchmark:</strong> best arm 85.0% published-rubric judge · 71.2% strict · 91.5% session recall (conversations 1–2).
   <a href="docs/platform/OPENCODE-COMPARISON.md#other-measured-limits">Method and ceilings</a>
 </p>
 
