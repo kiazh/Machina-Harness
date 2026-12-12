@@ -151,7 +151,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: kiazh/Machina-DevTools
-          ref: 03c3728a1d23bea99b8413a19ef418eab4502f6b
+          ref: 02aae1930a1ec933f6b089b02ac7aaa23986a510
           path: .ci-devtools
           persist-credentials: false
 
