@@ -139,11 +139,17 @@ def _current_vector_backend_identity() -> tuple[str, str, int, bool]:
         from machina.core.config import config as _cfg
         from machina.rag.vector_backend import resolve_vector_backend
 
+        try:
+            from machina.rag.embedder import resolve_embedding_settings
+
+            embeddings_enabled = resolve_embedding_settings().kind != "none"
+        except Exception:
+            embeddings_enabled = str(_cfg.get("embedding_backend") or "off").lower() != "off"
         decision = resolve_vector_backend(
             configured=str(_cfg.get("rag_vector_backend") or "auto"),
             profile=str(_cfg.get("rag_vector_profile") or "local"),
             storage=str(_cfg.get("rag_vector_storage") or "postgres"),
-            embeddings_enabled=str(_cfg.get("embedding_backend") or "off").lower() != "off",
+            embeddings_enabled=embeddings_enabled,
         )
         return (
             decision.backend,

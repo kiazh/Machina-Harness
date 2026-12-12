@@ -147,6 +147,15 @@ def resolve_vector_storage(
     return "postgres", "compact storage requires turbovec; PostgreSQL storage kept"
 
 
+def _embeddings_enabled(config) -> bool:
+    try:
+        from machina.rag.embedder import resolve_embedding_settings
+
+        return resolve_embedding_settings().kind != "none"
+    except Exception:
+        return str(config.get("embedding_backend") or "off").lower() != "off"
+
+
 def vector_backend_status(*, config=None) -> dict[str, object]:
     """Resolved backend/storage facts for the storage report and self-model."""
     if config is None:
@@ -155,7 +164,7 @@ def vector_backend_status(*, config=None) -> dict[str, object]:
     configured = str(config.get("rag_vector_backend") or "auto")
     profile = str(config.get("rag_vector_profile") or "local")
     storage_config = str(config.get("rag_vector_storage") or "postgres")
-    embeddings_enabled = str(config.get("embedding_backend") or "off").lower() != "off"
+    embeddings_enabled = _embeddings_enabled(config)
     decision = resolve_vector_backend(
         configured=configured,
         profile=profile,
