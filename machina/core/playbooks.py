@@ -247,12 +247,16 @@ _HARD_DEBUG_RE = re.compile(
     r"broken\s+build|error)\b",
     re.I,
 )
+_DATA_RE = re.compile(
+    r"\b(?:csv|json|dataset|data\s+cleaning|dedupe|deduplicat\w*|normalize)\b",
+    re.I,
+)
 _ENGINEERING_RE = re.compile(
     r"\b(?:code|coding|implement|feature|bug|fix|test|tests|pytest|error|"
     r"exception|traceback|refactor|performance|perf|latency|optimi[sz]e|api|"
     r"function|method|class|module|package|repository|repo|source|script|"
     r"library|framework|types?|compile|lint|build|debug|patch|diff|commit|"
-    r"branch|pr|flag|command|endpoint|schema|database|migration)\b",
+    r"branch|pr|flag|command|endpoint|schema|database|migration|csv|json|dataset)\b",
     re.I,
 )
 
@@ -278,6 +282,8 @@ def _subclass(text: str) -> str:
         return "complex"
     if _REFACTOR_RE.search(text):
         return "refactor"
+    if _DATA_RE.search(text):
+        return "feature"
     if _COMPLEX_RE.search(text):
         return "complex"
     if _DESIGN_RE.search(text) and not _NON_UI_RE.search(text):

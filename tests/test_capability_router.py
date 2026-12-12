@@ -144,3 +144,27 @@ def test_router_is_sub_millisecond_after_warmup() -> None:
     # 1,700 decisions; CPU time avoids flaking when the full suite shares the
     # host. A provider or filesystem scan would blow well past this ceiling.
     assert elapsed < 1.5, f"routing too slow: {elapsed:.3f}s CPU for 1,700 decisions"
+
+
+def test_heldout_style_prompts_do_not_confuse_specs_with_repairs() -> None:
+    assert (
+        route_prompt(
+            "The inventory test is failing. Find the cause and fix it without changing "
+            "the public API."
+        ).playbook
+        == "bug-fix"
+    )
+    assert (
+        route_prompt(
+            "Add `parse_duration(text)` to durations.py. Invalid input raises ValueError. "
+            "Add tests and make the suite pass."
+        ).playbook
+        == "feature"
+    )
+    assert (
+        route_prompt(
+            "Clean contacts.csv: trim names, lowercase emails, drop invalid or duplicate "
+            "emails, and write contacts.json."
+        ).playbook
+        == "feature"
+    )

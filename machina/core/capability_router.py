@@ -282,7 +282,7 @@ def _clarification(
             ("review", playbook),
         )
 
-    if _AMBIGUOUS_FIX_RE.search(text):
+    if _AMBIGUOUS_FIX_RE.search(text) and not _OBJECT_HINT_RE.search(text):
         return (
             True,
             "What exactly is broken, and what should success look like?",

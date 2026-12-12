@@ -113,6 +113,11 @@ _REVIEW_VERBS = re.compile(
     r"look\s+at\b.{0,40}\bfailures?\b|give\s+feedback)",
     re.I,
 )
+_REPAIR_SYMPTOM_RE = re.compile(
+    r"\b(?:failing|failed|failure|traceback|stack\s*trace|crash|segfault|"
+    r"broken|bug|regression|exception)\b",
+    re.I,
+)
 #: Strong mutations that make a review mention secondary ("build and review").
 #: Deliberately excludes write/edit/change: "write a review" is still review.
 _PRIMARY_MUTATION = re.compile(
@@ -366,10 +371,14 @@ def classify_task(query: str) -> str:
     parent_mutation = bool(_PARENT_MUTATION.search(query))
     if _READONLY_MARKERS.search(query) and not parent_mutation:
         return "review-readonly"
+    if (
+        _PRIMARY_MUTATION.search(query)
+        and not _REPAIR_SYMPTOM_RE.search(query)
+        and not parent_mutation
+    ):
+        return "implement"
     if _DEBUG_SIGNALS.search(query):
         return "debug"
-    if _PRIMARY_MUTATION.search(query) and not parent_mutation:
-        return "implement"
     if _REVIEW_VERBS.search(query) and not parent_mutation:
         return "review-readonly"
     if _LEARN_DIRECTORY.search(query):
