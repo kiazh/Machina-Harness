@@ -15,7 +15,6 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
-from machina.core.config import config
 from machina.core.context import NULL_EVENT_SEQ_ASC, context_manager
 from machina.core.models import ContextChunk
 from machina.core.provider import LLMProvider, audit_log
@@ -869,6 +868,7 @@ class MemoryConsolidator:
         extraction (checkpoint valid).
         """
         try:
+            from machina.core.config import config
             from machina.core.usage import usage_store
 
             extraction_timeout = float(config.get("memory_extraction_timeout") or 30.0)
