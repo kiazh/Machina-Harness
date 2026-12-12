@@ -82,10 +82,10 @@ comparison is not a clean product delta.
 | OpenCode | 29/30 | 522.4s | 153,769 | 2,346,029 | $0.035 |
 | Hermes | 29/30 | 525.3s | **100,650** | 1,442,321 | $0.026 |
 
-The optimized turn path cut Machina wall time **31.8%** versus before
-(403.8s → 275.5s), fresh tokens **22.8%** (162,818 → 125,671), total tokens
-**39.4%** (647,994 → 392,677), and shadow cost **23.3%**. Against the pre-perf
-run, wall fell **42.0%** and total tokens **22.1%**.
+In this suite, Machina wall time fell **31.8%** versus before (403.8s →
+275.5s), fresh tokens **22.8%** (162,818 → 125,671), total tokens **39.4%**
+(647,994 → 392,677), and shadow cost **23.3%**. Against the pre-perf run, wall
+fell **42.0%** and total tokens **22.1%**.
 
 The paired per-task wall ratio versus OpenCode is 0.863 with 7/10 wins
 (p ≈ 0.17); the total-token ratio is 0.202 with 10/10 wins (p = 0.001).
