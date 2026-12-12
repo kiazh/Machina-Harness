@@ -31,6 +31,11 @@
 </p>
 
 <p align="center">
+  <strong>LoCoMo memory benchmark:</strong> 85.0% published-rubric judge · 71.3% strict · 91.5% session recall on conversations 1–2.
+  <a href="docs/platform/OPENCODE-COMPARISON.md#other-measured-limits">Method and ceilings</a>
+</p>
+
+<p align="center">
   <a href="#install"><strong>Install Machina</strong></a>
   ·
   <a href="docs/ARCHITECTURE.md">What is included</a>
