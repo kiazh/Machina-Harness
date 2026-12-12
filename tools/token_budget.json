@@ -4,8 +4,8 @@
   "headroom_ratio": 0.03,
   "metrics": {
     "core_system_prompt": {
-      "baseline": 881,
-      "ceiling": 908
+      "baseline": 888,
+      "ceiling": 915
     },
     "capability_compact": {
       "baseline": 118,
@@ -52,8 +52,8 @@
       "ceiling": 128
     },
     "playbook_perf": {
-      "baseline": 106,
-      "ceiling": 110
+      "baseline": 141,
+      "ceiling": 146
     },
     "playbook_review": {
       "baseline": 112,
@@ -72,8 +72,8 @@
       "ceiling": 127
     },
     "playbook_design": {
-      "baseline": 261,
-      "ceiling": 269
+      "baseline": 259,
+      "ceiling": 267
     },
     "playbook_web": {
       "baseline": 224,

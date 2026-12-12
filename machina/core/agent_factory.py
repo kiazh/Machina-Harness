@@ -206,10 +206,16 @@ async def build_agent_for_session(
                 memory_retriever = None
             if not delegated:
                 try:
+                    from machina.core.config import config as _cfg
                     from machina.memory.consolidator import MemoryConsolidator
 
+                    extraction_effort = str(_cfg.get("memory_extraction_effort") or "")
                     memory_consolidator = MemoryConsolidator(
-                        provider_factory=lambda: get_provider(provider=provider_name, model=model)
+                        provider_factory=lambda: get_provider(
+                            provider=provider_name,
+                            model=model,
+                            reasoning_effort=extraction_effort or None,
+                        )
                     )
                 except Exception:
                     memory_consolidator = None

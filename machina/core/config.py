@@ -561,6 +561,9 @@ DEFAULTS: dict[str, Any] = {
     # Output budget for one extraction call. Reasoning-heavy models spend part
     # of this before emitting JSON, so long sessions need headroom.
     "memory_extraction_max_tokens": 4096,
+    # Background extraction is a small structured task; low effort avoids
+    # paying max-reasoning latency on every post-turn consolidation.
+    "memory_extraction_effort": "low",
     # Forgetting was implemented but never scheduled, so `memories` grew
     # without bound. Eviction runs after consolidation, preserves explicitly
     # important and quarantined rows, and deletes only rows below the strength
@@ -690,7 +693,7 @@ def _validate_value(key: str, value: Any) -> Any:
         if normalized not in choices:
             raise ValueError(f"{key} must be {'|'.join(choices)}")
         return normalized
-    if key == "reasoning_effort":
+    if key in ("reasoning_effort", "memory_extraction_effort"):
         # low/medium/high are the wire-wide transport tiers; minimal/xhigh/max
         # are live-verified wider tiers (ChatGPT Codex catalog) stored only
         # after the chatgpt provider validates them per model. The unset
@@ -701,7 +704,7 @@ def _validate_value(key: str, value: Any) -> Any:
             return ""
         if normalized not in REASONING_EFFORTS + REASONING_CATALOG_EFFORTS:
             tiers = "|".join(REASONING_EFFORTS + REASONING_CATALOG_EFFORTS)
-            raise ValueError(f"reasoning_effort must be ''|{tiers} (or none|off|default|auto)")
+            raise ValueError(f"{key} must be ''|{tiers} (or none|off|default|auto)")
         return normalized
     if key == "pricing_table_json":
         if not isinstance(value, str):
@@ -1108,6 +1111,7 @@ class Config:
     memory_consolidation_enabled: bool = True
     memory_extraction_timeout: float = 30.0
     memory_extraction_max_tokens: int = 4096
+    memory_extraction_effort: str = "low"
     memory_forgetting_enabled: bool = True
     memory_eviction_threshold: float = 0.05
     memory_max_per_agent: int = 5000

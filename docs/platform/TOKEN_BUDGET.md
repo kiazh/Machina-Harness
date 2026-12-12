@@ -67,7 +67,7 @@ playbook ceilings.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
-| `core_system_prompt` | 881 | 908 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
+| `core_system_prompt` | 888 | 915 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 118 | 120 | `compact_capability_context` at default flags |
 | `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 4,263 | 4,391 | `catalog("all")` as compact wire JSON |
@@ -79,17 +79,17 @@ playbook ceilings.
 | `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
 | `playbook_feature` | 156 | 161 | deterministic feature checklist |
 | `playbook_refactor` | 124 | 128 | deterministic refactor checklist |
-| `playbook_perf` | 106 | 110 | deterministic performance checklist |
+| `playbook_perf` | 141 | 146 | deterministic performance checklist |
 | `playbook_review` | 112 | 116 | deterministic review checklist |
 | `playbook_research` | 84 | 88 | deterministic research checklist |
 | `playbook_explore` | 64 | 68 | deterministic exploration checklist |
 | `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
-| `playbook_design` | 261 | 269 | deterministic design/UI checklist with reference learning and review delegation |
+| `playbook_design` | 259 | 267 | deterministic design/UI checklist with reference learning and review delegation |
 | `playbook_web` | 224 | 231 | deterministic web-task routing checklist |
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **999** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **1,006** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.

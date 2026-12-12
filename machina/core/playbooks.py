@@ -70,8 +70,10 @@ _REFACTOR = (
 _PERF = (
     "Harness playbook: performance.\n"
     "1. Capture a baseline on the real path before changing code. Record p50/p95, run "
-    "count, and the limiter.\n"
-    "2. Change one thing, then remeasure with the same harness. Revert any change that "
+    "count, and the limiter. Use the offered file/terminal tools directly; do not load "
+    "skills or create extra benchmark files.\n"
+    "2. Change one thing, then remeasure with the same harness. One baseline and one "
+    "after measurement are enough; do not repeat a passing run. Revert any change that "
     "does not move the number beyond noise.\n"
     "3. Explain the number. Name the bound and rule out errors, skipped or cached work, "
     "and wrong-surface measurement.\n"
@@ -142,9 +144,9 @@ _DESIGN = (
     "last.\n"
     "7. For a substantial build, delegate one focused design review with delegate_task; "
     "incorporate one finding.\n"
-    "8. Verify with project checks and browser_verify/web_verify when available at 320px, "
-    "each breakpoint, and wide views; call named tools directly (tool_load only if "
-    "deferred) and confirm deliverables. Report findings by severity, coverage, and verdict."
+    "8. Verify once after the final edit with project checks and browser_verify/web_verify "
+    "at 320px, each breakpoint, and wide views; call named tools directly (tool_load only "
+    "if deferred). Report findings by severity, coverage, and verdict."
 )
 
 _WEB = (
