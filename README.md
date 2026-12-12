@@ -2,7 +2,7 @@
   <img src="docs/assets/readme/machina-thermal.png" width="900" alt="Machina Harness: Slipstream rendered as a dithered thermal image">
 </p>
 
-<h1 align="center">Machina</h1>
+<h1 align="center">Machina - MAH-ki-nuh</h1>
 
 <h3 align="center">The all-in-one coding agent, min-maxed.</h3>
 
