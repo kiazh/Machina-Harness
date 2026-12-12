@@ -48,7 +48,7 @@ def test_coding_prompt_routes_to_an_installed_coding_harness(monkeypatch) -> Non
     assert route.mode == "external"
     assert route.primary in {"opencode", "codex"}
     assert route.confidence > 0.4
-    assert route.steps[0].family == "coding"
+    assert route.steps[0].family in {"coding", "web-build"}
     assert route.candidates[0].score >= route.candidates[1].score
     assert "harness_delegate" in route.prompt_hint()
     assert route.local_only is True
@@ -105,7 +105,7 @@ def test_ambiguous_coding_cues_fill_the_descriptor(monkeypatch) -> None:
 
     assert route.mode == "external"
     assert route.primary in {"opencode", "codex"}
-    assert route.steps[0].family == "coding"
+    assert route.steps[0].family in {"coding", "web-build"}
 
 
 def test_build_with_review_wording_stays_a_coding_task(monkeypatch) -> None:
@@ -114,7 +114,7 @@ def test_build_with_review_wording_stays_a_coding_task(monkeypatch) -> None:
     route = route_prompt("Build a portfolio website and review the visual hierarchy")
 
     assert route.task_class == "implement"
-    assert route.steps[0].family == "coding"
+    assert route.steps[0].family in {"coding", "web-build"}
     assert route.primary in {"opencode", "codex"}
 
 

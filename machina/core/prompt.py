@@ -491,16 +491,25 @@ def build_system_prompt(
     if policy_text:
         composed = f"{composed}\n\n{policy_text}"
     if include_repair:
-        from machina.core.playbooks import PLAYBOOKS, task_playbook_name
+        from machina.core.capability_router import route_prompt
+        from machina.core.playbooks import PLAYBOOKS
 
-        playbook_name = task_playbook_name(user_message, triage)
-        if playbook_name:
+        route = route_prompt(user_message, triage=triage)
+        playbook_name = route.playbook
+        if playbook_name or route.ambiguous:
             from machina.core.provider import audit_log
 
+            if playbook_name:
+                audit_log(
+                    "playbook_selected",
+                    playbook=playbook_name,
+                    triage=triage,
+                    session_id=str(session.id),
+                    agent_id=session.agent_id,
+                )
             audit_log(
-                "playbook_selected",
-                playbook=playbook_name,
-                triage=triage,
+                "capability_route",
+                **route.to_dict(),
                 session_id=str(session.id),
                 agent_id=session.agent_id,
             )

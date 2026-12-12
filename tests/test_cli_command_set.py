@@ -38,6 +38,7 @@ COMMANDS = (
     "fork",
     "delete",
     "context",
+    "capability-route",
     "compress",
     "learn",
     "curator",

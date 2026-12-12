@@ -140,17 +140,26 @@ def repair_protocol_tail(
     # A long persona/skill section must not silently remove it.
     if host.delegated:
         return ""
-    from machina.core.playbooks import PLAYBOOKS, task_playbook_name
+    from machina.core.capability_router import route_prompt
+    from machina.core.playbooks import PLAYBOOKS
 
     triage = getattr(host, "_last_triage", None)
-    name = task_playbook_name(user_message, triage)
-    if name:
+    route = route_prompt(user_message, triage=triage)
+    name = route.playbook
+    if name or route.ambiguous:
         from machina.core.provider import audit_log
 
+        if name:
+            audit_log(
+                "playbook_selected",
+                playbook=name,
+                triage=triage,
+                session_id=str(session_id) if session_id is not None else None,
+                agent_id=agent_id,
+            )
         audit_log(
-            "playbook_selected",
-            playbook=name,
-            triage=triage,
+            "capability_route",
+            **route.to_dict(),
             session_id=str(session_id) if session_id is not None else None,
             agent_id=agent_id,
         )

@@ -77,6 +77,7 @@ from machina.cli.parity import models, run, session_app, undo, update
 from machina.cli.plan import app as plan_app
 from machina.cli.plugin import app as plugin_app
 from machina.cli.providers import app as providers_app
+from machina.cli.route import route
 from machina.cli.service import app as service_app
 from machina.cli.sessions import (
     compress,
@@ -235,6 +236,7 @@ app.command(name="export")(export)
 app.command(name="fork")(fork)
 app.command(name="delete")(delete)
 app.command(name="context")(context)
+app.command(name="capability-route")(route)
 app.command(name="compress")(compress)
 app.command(name="learn")(learn)
 app.command(name="curator")(curator)

@@ -294,7 +294,9 @@ def test_high_risk_work_prefers_an_independent_supervisor_family() -> None:
     )
 
     assert decision.task.risk == "high"
-    assert decision.supervisor.profile.provider == "anthropic"
+    # The invariant is independence, not a specific vendor: the supervisor
+    # must not be the same provider family as the worker it is judging.
+    assert decision.supervisor.profile.provider != decision.workers[0].profile.provider
 
 
 def test_context_and_tool_constraints_are_hard_filters() -> None:

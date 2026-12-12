@@ -220,7 +220,7 @@ _COMPLEX_RE = re.compile(
 _DESIGN_RE = re.compile(
     r"\b(?:design(?:\s+system)?|ui|ux|interface|accessibility|a11y|responsive|layout|"
     r"typography|motion|animation|component|screen|website|webpage|web\s+site|"
-    r"homepage|portfolio\s+(?:site|page|website)|landing\s+page|dashboard|visual|"
+    r"homepage|portfolio|landing\s+page|dashboard|visual|"
     r"settings\s+page)\b",
     re.I,
 )
@@ -316,6 +316,7 @@ def task_playbook_name(user_message: str, triage: str | None = None) -> str:
         "explore",
         "complex",
         "design",
+        "research",
     }:
         return subclass
     if task_class == "debug" and subclass in {

@@ -54,6 +54,9 @@ _SPECS: dict[str, LazySpec] = {
     "fork": LazySpec("machina.cli.sessions", "fork", "Fork a session."),
     "delete": LazySpec("machina.cli.sessions", "delete", "Delete a session."),
     "context": LazySpec("machina.cli.sessions", "context", "Inspect session context."),
+    "capability-route": LazySpec(
+        "machina.cli.route", "route", "Show the deterministic capability route."
+    ),
     "compress": LazySpec("machina.cli.sessions", "compress", "Compress session context."),
     "learn": LazySpec("machina.cli.skills", "learn", "Learn a skill from a trajectory."),
     "curator": LazySpec("machina.cli.skills", "curator", "Run the skill curator."),
