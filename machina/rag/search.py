@@ -75,12 +75,18 @@ class HybridSearch:
         final_top_k: int = DEFAULT_FINAL_TOP_K,
         dense_weight: float = 1.0,
         keyword_weight: float = 1.0,
+        dense_backend: Any | None = None,
     ) -> None:
         self._rrf_k = rrf_k
         self._top_k = top_k
         self._final_top_k = final_top_k
         self._dense_weight = dense_weight
         self._keyword_weight = keyword_weight
+        # Optional dense candidate generator (e.g. the turbovec adapter).
+        # PostgreSQL remains canonical; the backend only ranks ids that a
+        # canonical SQL scope already allowed. Any backend failure falls
+        # through to the pgvector statement below.
+        self._dense_backend = dense_backend
 
     async def search(
         self,
@@ -91,6 +97,7 @@ class HybridSearch:
         top_k: int | None = None,
         chunk_types: tuple[str, ...] | None = None,
         concurrent: bool = True,
+        embedding_model: str | None = None,
     ) -> list[SearchResult]:
         """Perform hybrid search: PostgreSQL FTS + dense vector + RRF fusion.
 
@@ -109,7 +116,14 @@ class HybridSearch:
 
         # Run dense and sparse retrieval (concurrently when the caller owns a
         # pool/direct executor; serially on one snapshot connection).
-        dense_task = self._dense_search(session_id, query_embedding, retrieval_k, db, scope)
+        dense_task = self._dense_search(
+            session_id,
+            query_embedding,
+            retrieval_k,
+            db,
+            scope,
+            embedding_model=embedding_model,
+        )
         sparse_task = self._bm25_search(session_id, query_text, retrieval_k, db, scope)
 
         if concurrent:
@@ -191,6 +205,7 @@ class HybridSearch:
         db: Any,
         top_k: int | None = None,
         chunk_types: tuple[str, ...] | None = None,
+        embedding_model: str | None = None,
     ) -> list[SearchResult]:
         """Return dense vector matches without the keyword search or RRF."""
         matches = await self._dense_search(
@@ -199,6 +214,7 @@ class HybridSearch:
             top_k or self._final_top_k,
             db,
             tuple(chunk_types) if chunk_types else DOCUMENT_TYPES,
+            embedding_model=embedding_model,
         )
         return [
             SearchResult(chunk=chunk, score=score, dense_score=score) for chunk, score in matches
@@ -229,6 +245,47 @@ class HybridSearch:
         ]
 
     async def _dense_search(
+        self,
+        session_id: uuid.UUID,
+        query_embedding: list[float],
+        top_k: int,
+        db: Any,
+        chunk_types: tuple[str, ...] = DOCUMENT_TYPES,
+        embedding_model: str | None = None,
+    ) -> list[tuple[ContextChunk, float]]:
+        """Dense candidate generation through the configured backend.
+
+        When an optional backend (turbovec) is configured it ranks canonical
+        ids; any failure — missing/corrupt/stale index, model change, lock
+        contention — is audited and the pgvector statement runs instead. A
+        degraded dense branch must never silently become an empty branch.
+        """
+        if self._dense_backend is not None:
+            try:
+                return await self._dense_backend.search(
+                    session_id,
+                    query_embedding,
+                    top_k,
+                    db,
+                    chunk_types,
+                    embedding_model=embedding_model,
+                )
+            except Exception as error:
+                logger.warning(
+                    "configured dense backend failed, falling back to pgvector: %s",
+                    error,
+                )
+                audit_log(
+                    "rag_dense_backend_fallback",
+                    session_id=str(session_id),
+                    backend=getattr(self._dense_backend, "name", type(self._dense_backend).__name__),
+                    error=type(error).__name__,
+                )
+        return await self._pgvector_dense_search(
+            session_id, query_embedding, top_k, db, chunk_types
+        )
+
+    async def _pgvector_dense_search(
         self,
         session_id: uuid.UUID,
         query_embedding: list[float],
