@@ -130,6 +130,34 @@ def action_for_tool(name: str, args: dict, *, session_id: str = "") -> dict:
         }
     if name in ("list_files", "search_files"):
         return {"operation": "file.read", "targets": [str(args.get("path", "."))]}
+    if name == "compute":
+        # Bind the actual program text, language, cwd, argv, and deadline. The
+        # digest includes content, so an approval for one program can never
+        # authorize a different one.
+        from machina.tools.compute import build_compute_argv
+
+        language = str(args.get("language", "")).strip().lower()
+        code = str(args.get("code", ""))
+        try:
+            timeout = int(args.get("timeout", 60))
+        except Exception:
+            timeout = 60
+        try:
+            from machina.core.config import config
+            from machina.tools.sandbox import container_backend
+
+            container = container_backend(str(config.get("terminal_sandbox") or "disabled"))
+        except Exception:
+            container = False
+        argv, shell_payload = build_compute_argv(language, code, container=container)
+        return {
+            "operation": "process.exec",
+            "argv": argv,
+            "shell_payload": shell_payload,
+            "cwd": str(args.get("workdir", ".")),
+            "timeout": timeout,
+            "content": code,
+        }
     if name in ("terminal",):
         cmd = str(args.get("command", ""))
         from machina.permissions.shell import parse_terminal_command

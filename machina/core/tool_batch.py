@@ -79,6 +79,7 @@ _TOOL_TIMEOUTS: dict[str, float] = {
     "delegate_status": 320.0,
     "peer_message": 85.0,
     "index_document": 120.0,
+    "compute": 305.0,
     "terminal": 60.0,
     # N6 (final pass): a cold scan of a large repo can exceed the 30s default;
     # 120s matches the other "legitimately slow read" tools above.
@@ -110,6 +111,24 @@ _CANCEL_JOIN_TIMEOUT_SECONDS = 5.0
 # Independent tool calls in one assistant message run concurrently, capped so a
 # model that emits a large batch cannot spawn unbounded subprocesses / queries.
 _MAX_PARALLEL_TOOLS = 8
+
+
+def _set_tool_timeout(run: _ToolRun, spec: dict[str, Any]) -> None:
+    """Align the wrapper deadline with the approved tool-specific budget."""
+    if run.tool_name in {"mcp_call", "mcp_connect", "mcp_disconnect"}:
+        run.timeout = int(spec.get("timeout", 60)) + 1
+    elif run.tool_name == "terminal":
+        # Background authorization has no execution deadline; admission still
+        # gets a normal startup window.
+        run.timeout = (
+            60
+            if run.tool_args.get("background") is True
+            else min(max(int(spec.get("timeout", 60)), 1), _TERMINAL_CAP)
+        )
+    elif run.tool_name == "compute":
+        # The program deadline is part of the approved digest; the wrapper adds
+        # container startup/teardown slack so it never cancels first.
+        run.timeout = min(max(int(spec.get("timeout", 60)), 1), _TERMINAL_CAP) + 5
 
 
 @dataclass
@@ -815,16 +834,7 @@ class ToolBatchExecutor:
         from machina.permissions.tools import action_for_tool
 
         spec = action_for_tool(run.tool_name, run.tool_args, session_id=str(run.session_id))
-        if run.tool_name in {"mcp_call", "mcp_connect", "mcp_disconnect"}:
-            run.timeout = int(spec.get("timeout", 60)) + 1
-        elif run.tool_name == "terminal":
-            # Background authorization has no execution deadline; admission
-            # still gets a normal startup window.
-            run.timeout = (
-                60
-                if run.tool_args.get("background") is True
-                else min(max(int(spec.get("timeout", 60)), 1), _TERMINAL_CAP)
-            )
+        _set_tool_timeout(run, spec)
         return spec
 
     def _build_request(

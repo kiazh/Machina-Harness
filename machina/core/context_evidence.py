@@ -255,9 +255,40 @@ async def collect_archive_evidence(
     user_message: str,
     *,
     boundary_id: str | None = None,
+    exclude_texts: list[str] | None = None,
 ) -> list[tuple]:
-    """Retrieve original evidence that is outside this session's active history."""
+    """Retrieve archive evidence matched to the prompt's focused phrases.
+
+    The whole-message query is kept as a fallback. Focused queries only read
+    the existing archive path; no journal, chunk, or session state is written.
+    Hits already present in the live window are dropped before projection so
+    the same evidence is never paid for twice.
+    """
+    from machina.core.prompt_archive import archive_queries, merge_archive_hits, text_digest
+
+    queries = archive_queries(user_message)
+    if not queries:
+        return []
     try:
+
+        async def search(query: str) -> list[tuple]:
+            return await context_manager.search_archive_text(
+                session_id, query, boundary_id=boundary_id
+            )
+
+        groups = await asyncio.wait_for(
+            asyncio.gather(*(search(query) for query in queries), return_exceptions=True),
+            timeout=5,
+        )
+        usable = [group for group in groups if not isinstance(group, BaseException)]
+        merged = merge_archive_hits(
+            usable,
+            excluded_digests={text_digest(text) for text in (exclude_texts or []) if text},
+        )
+        if merged:
+            return merged
+        # Focused phrases can under-match on terse prompts; preserve the old
+        # full-message behavior before declaring the archive empty.
         archive_hits = context_manager.search_archive_text(
             session_id, user_message, boundary_id=boundary_id
         )

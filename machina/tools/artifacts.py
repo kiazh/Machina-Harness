@@ -56,9 +56,12 @@ def _read_envelope(page: dict[str, Any]) -> str:
 
 def _search_disclosure(page: dict[str, Any]) -> str:
     disclosure = (
+        f"mode={page.get('mode', 'literal')} "
         f"scanned={page['scanned']} scan_limit={page['scan_limit']} "
         f"scan_truncated={str(bool(page['scan_truncated'])).lower()}"
     )
+    if page.get("backfilled"):
+        disclosure += f" backfilled={page['backfilled']}"
     if page.get("next_cursor"):
         disclosure += f"\nnext_cursor={page['next_cursor']}"
     return disclosure
@@ -67,7 +70,9 @@ def _search_disclosure(page: dict[str, Any]) -> str:
 def _search_match_lines(matches: list[dict[str, Any]]) -> list[str]:
     return [
         f"artifact={m['artifact_id']} kind={m['kind']} chars={m['total_chars']} "
-        f"pos={m['position']}: {m['excerpt']!r}"
+        f"pos={m['position']}"
+        + (f" heading={m['heading']!r}" if m.get("heading") else "")
+        + f": {m['excerpt']!r}"
         for m in matches
     ]
 
@@ -171,16 +176,17 @@ async def artifact_read(
 @registry.register(
     name="artifact_search",
     description=(
-        "Search retained artifacts (one handle, or the session's recent "
-        "artifacts) for a case-insensitive substring. Returns match positions "
-        "and excerpts for precise paging with artifact_read, plus the scan "
-        "window (scanned/scan_limit/scan_truncated) and a continuation cursor "
-        "so an empty page never implies the query is absent."
+        "Search retained artifacts (one handle, or the session's artifacts) by "
+        "ranked full-text/trigram relevance with structural Markdown-heading "
+        "context, falling back to a case-insensitive substring scan. Returns "
+        "exact character positions and bounded excerpts for artifact_read, plus "
+        "the scan window and a continuation cursor so an empty page never "
+        "implies the query is absent."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "query": {"type": "string", "description": "Case-insensitive substring to find"},
+            "query": {"type": "string", "description": "Words or substring to find"},
             "artifact_id": {
                 "type": "string",
                 "description": "Artifact UUID to search (empty = all session artifacts)",
@@ -190,12 +196,17 @@ async def artifact_read(
                 "type": "string",
                 "description": "Continuation cursor from a previous artifact_search result",
             },
+            "mode": {
+                "type": "string",
+                "enum": ["auto", "literal"],
+                "description": "auto = ranked search with literal fallback; literal = substring only",
+            },
         },
         "required": ["query"],
     },
 )
 async def artifact_search(
-    query: str, artifact_id: str = "", limit: int = 5, cursor: str = ""
+    query: str, artifact_id: str = "", limit: int = 5, cursor: str = "", mode: str = "auto"
 ) -> str:
     """Return match positions and bounded excerpts with scan disclosure.
 
@@ -222,6 +233,7 @@ async def artifact_search(
                 artifact_id=artifact_id or None,
                 limit=page_limit,
                 cursor=cursor or None,
+                mode=mode,
             )
         except ArtifactError as error:
             raise _fail(error) from None

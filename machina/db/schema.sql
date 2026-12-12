@@ -654,6 +654,35 @@ CREATE INDEX IF NOT EXISTS idx_tool_artifacts_session
 CREATE INDEX IF NOT EXISTS idx_tool_artifacts_expiry
     ON tool_artifacts(expires_at) WHERE expires_at IS NOT NULL;
 
+-- Structural chunks are an index over the retained original, not a second
+-- evidence store: every row is an exact substring span of tool_artifacts
+-- content, cascades with the artifact, and carries no independent ACL.
+-- tsvector + trigram power ranked search; the original remains authoritative.
+CREATE TABLE IF NOT EXISTS tool_artifact_chunks (
+    id BIGSERIAL PRIMARY KEY,
+    artifact_id UUID NOT NULL REFERENCES tool_artifacts(id) ON DELETE CASCADE,
+    chunk_index INT NOT NULL CHECK (chunk_index >= 0),
+    char_start INT NOT NULL CHECK (char_start >= 0),
+    char_end INT NOT NULL CHECK (char_end >= char_start),
+    heading_path TEXT NOT NULL DEFAULT '',
+    chunk_kind TEXT NOT NULL DEFAULT 'text',
+    content TEXT NOT NULL,
+    search_text TEXT NOT NULL,
+    token_estimate INT NOT NULL DEFAULT 0 CHECK (token_estimate >= 0),
+    search_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', search_text)) STORED,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (artifact_id, chunk_index)
+);
+ALTER TABLE tool_artifact_chunks
+    ADD COLUMN IF NOT EXISTS search_tsv tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', search_text)) STORED;
+CREATE INDEX IF NOT EXISTS idx_tool_artifact_chunks_fts
+    ON tool_artifact_chunks USING GIN (search_tsv);
+CREATE INDEX IF NOT EXISTS idx_tool_artifact_chunks_trgm
+    ON tool_artifact_chunks USING GIN (content gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_tool_artifact_chunks_artifact
+    ON tool_artifact_chunks(artifact_id, chunk_index);
+
 -- ─── Optimization: semantic response cache (Tier 2) ───────────────────────
 -- Fixed 1536 width matches the existing pgvector storage width; embedding
 -- backends zero-pad to it. Only scope/task/tool hashes and response text are

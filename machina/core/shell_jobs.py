@@ -36,6 +36,7 @@ class ShellJob:
     started: float = field(default_factory=time.time)
     status: str = "running"
     output: str = ""
+    output_cap: int = MAX_TAIL
     truncated: bool = False
     task: Any = None
     cleanup: Any = None
@@ -127,6 +128,7 @@ class ShellJobs:
         *,
         foreground: bool = False,
         timeout: int | None = None,
+        output_cap: int = MAX_TAIL,
     ) -> ShellJob:
         if self.closing:
             raise RuntimeError("background commands are shutting down")
@@ -134,7 +136,15 @@ class ShellJobs:
         self.admissions.add(retired)
         try:
             return await self._start(
-                session_id, args, cwd, env, command, cleanup, foreground, timeout
+                session_id,
+                args,
+                cwd,
+                env,
+                command,
+                cleanup,
+                foreground,
+                timeout,
+                output_cap,
             )
         finally:
             self.admissions.discard(retired)
@@ -151,6 +161,7 @@ class ShellJobs:
         cleanup=None,
         foreground: bool = False,
         timeout: int | None = None,
+        output_cap: int = MAX_TAIL,
     ) -> ShellJob:
         from machina.core.background_tasks import CompletedOnCancellation, await_joined
 
@@ -217,6 +228,7 @@ class ShellJobs:
             session_id,
             command or " ".join(args),
             process,
+            output_cap=max(MAX_TAIL, int(output_cap)),
             cleanup=cleanup,
             foreground=foreground,
             deadline=time.time() + timeout if timeout else None,
@@ -245,11 +257,11 @@ class ShellJobs:
                 while data := process.stdout.read1(4096):
                     text = decoder.decode(data)
                     combined = job.output + text
-                    job.truncated |= len(combined) > MAX_TAIL
-                    job.output = combined[-MAX_TAIL:]
+                    job.truncated |= len(combined) > job.output_cap
+                    job.output = combined[-job.output_cap :]
                     if job.foreground and job.truncated:
                         loop.call_soon_threadsafe(job.output_limit.set)
-                job.output = (job.output + decoder.decode(b"", final=True))[-MAX_TAIL:]
+                job.output = (job.output + decoder.decode(b"", final=True))[-job.output_cap :]
                 process.wait()
                 if os.name == "nt":
                     from machina.core.windows_job import active_script_processes

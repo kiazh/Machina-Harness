@@ -221,8 +221,23 @@ class ContextPreparer:
             self.host._last_rag_mode = "disabled"
 
         if not self.host.delegated:
+            live_texts: list[str] = []
+            for entry in recent:
+                payload = entry.get("payload") if isinstance(entry, dict) else None
+                if not isinstance(payload, dict):
+                    continue
+                for key in ("content", "text", "result", "result_preview"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and value.strip():
+                        live_texts.append(value)
+                        break
             retrieved_chunks.extend(
-                await collect_archive_evidence(session_id, user_message, boundary_id=boundary_id)
+                await collect_archive_evidence(
+                    session_id,
+                    user_message,
+                    boundary_id=boundary_id,
+                    exclude_texts=live_texts,
+                )
             )
 
         # T5 evidence projection (dedup + budget) with prompt disclosure.

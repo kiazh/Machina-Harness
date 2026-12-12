@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from machina.core.assembler import get_token_count
+from machina.core.line_pack import LinePointer, pack_lines
 
 __all__ = ["ReductionResult", "VIEW_MARKER", "reduce_tool_result", "terminal_noise_view"]
 
@@ -110,27 +111,49 @@ def _disclosure(
 
 
 def _truncate_line(line: str, cap: int = 400) -> str:
-    return line if len(line) <= cap else line[:cap] + "…"
+    """Keep the whole line; the packer decides between keep and pointer.
+
+    Cutting a line changes commands, paths, numbers, and error text. A line is
+    never shortened here: if it cannot fit the view budget, :func:`_pack`
+    replaces it with its exact artifact span or drops it with disclosure.
+    """
+    return line
 
 
-def _pack(lines: list[tuple[int, str]], budget: int) -> tuple[str, int]:
-    """Pack ``(priority, line)`` candidates into *budget* chars.
+def _pack(
+    lines: list[tuple[int, str]],
+    budget: int,
+    *,
+    artifact_id: str | None = None,
+    source_text: str = "",
+) -> tuple[str, int]:
+    """Pack ``(priority, line)`` candidates whole-line-or-pointer.
 
     Candidates are stably sorted by priority (0 first) so decisive lines are
     attempted before details regardless of detector append order. Within a
     priority the input order is kept. Returns ``(text, dropped_count)``.
     """
-    kept: list[str] = []
-    used = 0
-    dropped = 0
-    for _priority, line in sorted(lines, key=lambda item: item[0]):
-        cost = len(line) + 1
-        if used + cost > budget:
-            dropped += 1
-            continue
-        kept.append(line)
-        used += cost
-    return "\n".join(kept), dropped
+
+    def pointer_for(line: str) -> LinePointer | None:
+        if not artifact_id or not source_text:
+            return None
+        needle = line.strip()
+        if not needle:
+            return None
+        start = source_text.find(needle)
+        if start < 0:
+            return None
+        return LinePointer("artifact", artifact_id, start, start + len(needle))
+
+    ordered = [line for _priority, line in sorted(lines, key=lambda item: item[0])]
+    packed = pack_lines(ordered, budget, pointer_for=pointer_for)
+    if packed.omitted and artifact_id and source_text:
+        # The whole omitted remainder is one exact artifact span; every line
+        # stays recoverable even when per-line pointers no longer fit.
+        pointer = f"\n[machina pointer: artifact={artifact_id} chars=0-{len(source_text)}]"
+        if len(packed.text) + len(pointer) <= budget:
+            packed.text += pointer
+    return packed.text, packed.omitted
 
 
 def _reduce_tests(text: str, budget: int) -> list[tuple[int, str]] | None:
@@ -348,9 +371,17 @@ def _reduce_head_tail(text: str, budget: int) -> list[tuple[int, str]] | None:
         return None
     head = max(1, int(usable * 0.6))
     tail = max(1, usable - head)
-    omitted = len(text) - head - tail
+    head_text = text[:head]
+    head_break = head_text.rfind("\n")
+    if head_break > 0:
+        head_text = head_text[:head_break]
+    tail_text = text[-tail:]
+    tail_break = tail_text.find("\n")
+    if tail_break >= 0:
+        tail_text = tail_text[tail_break + 1 :]
+    omitted = len(text) - len(head_text) - len(tail_text)
     marker = f"…[{omitted} chars omitted]…"
-    return [(0, text[:head]), (1, marker), (2, text[-tail:])]
+    return [(0, head_text), (1, marker), (2, tail_text)]
 
 
 _DETECTORS = (
@@ -435,7 +466,9 @@ def reduce_tool_result(
             continue
         if not candidates:
             continue
-        body, dropped = _pack(candidates, detector_budget)
+        body, dropped = _pack(
+            candidates, detector_budget, artifact_id=artifact_id, source_text=text
+        )
         if not body or len(body) >= len(text):
             continue
         omitted = {"lines": dropped} if dropped else {}

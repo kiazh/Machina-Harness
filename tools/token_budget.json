@@ -12,20 +12,20 @@
       "ceiling": 122
     },
     "capability_index_full": {
-      "baseline": 895,
-      "ceiling": 922
+      "baseline": 950,
+      "ceiling": 979
     },
     "capability_catalog_all": {
-      "baseline": 4088,
-      "ceiling": 4211
+      "baseline": 4558,
+      "ceiling": 4695
     },
     "tool_schema_default": {
       "baseline": 992,
       "ceiling": 1022
     },
     "tool_schema_full": {
-      "baseline": 5781,
-      "ceiling": 5955
+      "baseline": 5882,
+      "ceiling": 6059
     },
     "transcript_50_before": {
       "baseline": 2310,
@@ -44,8 +44,8 @@
       "ceiling": 167
     },
     "playbook_feature": {
-      "baseline": 129,
-      "ceiling": 133
+      "baseline": 156,
+      "ceiling": 161
     },
     "playbook_refactor": {
       "baseline": 124,
