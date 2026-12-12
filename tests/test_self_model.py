@@ -131,7 +131,7 @@ def test_canonical_counts_match_live_sources() -> None:
     assert counts["mechanisms"] == len(self_model.MECHANISMS) == 22
     assert counts["playbooks"] == len(PLAYBOOKS) == 10
     assert counts["modes"] == len(MODES) == 4
-    assert counts["workflows"] == len(self_model.WORKFLOWS) == 6
+    assert counts["workflows"] == len(self_model.WORKFLOWS) == 7
 
     from machina.core.agent_def import frozen_roster
 
@@ -154,7 +154,7 @@ def test_canonical_counts_match_live_sources() -> None:
     from machina import cli
 
     assert counts["cli_commands"] == len(cli.app.registered_commands) == 49
-    assert counts["cli_groups"] == len(cli.app.registered_groups) == 17
+    assert counts["cli_groups"] == len(cli.app.registered_groups) == 18
 
     # Known drift found by the audit: the old map claimed 53 skins and omitted
     # two supported subscription auth flows.

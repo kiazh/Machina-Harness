@@ -82,6 +82,7 @@ GROUPS = (
     "plugin",
     "plugins",
     "service",
+    "storage",
     "debug",
     "maintenance",
 )

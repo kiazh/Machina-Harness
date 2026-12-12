@@ -1,12 +1,15 @@
 # Optional turbovec dense-vector backend
 
-Status: **opt-in prototype**, default remains **pgvector**. See
-[`compare/turbovec/`](../compare/turbovec/README.md) for measured results and
-the release verdict. On the 8 GB arm64 benchmark host, 4-bit turbovec was
+Status: **dynamic**, default policy `rag_vector_backend=auto`. A local
+single-writer profile prefers 4-bit turbovec when the optional dependency is
+installed; a server profile keeps pgvector. Explicit `pgvector`/`turbovec`
+values always win. See [`compare/turbovec/`](../compare/turbovec/README.md)
+for measured results. On the 8 GB arm64 benchmark host, 4-bit turbovec was
 6–8× smaller than float32, built a 1M × 768 index in 17.5 s, loaded it in
 0.9 s, and answered k=10 in ~2 ms, with R@10 0.78–0.87 on clustered synthetic
 data and 0.94 on real text; 2-bit was substantially less accurate. pgvector
-HNSW remained better on a small real-text corpus and is still the default.
+HNSW remained better on a small real-text corpus, so server and recall-first
+profiles keep it.
 
 PostgreSQL is and stays the canonical store: chunk text, metadata, search
 text, ACL/session ancestry, retention, transactions, and the full-text (FTS)
@@ -28,13 +31,23 @@ selecting `turbovec` logs a line and keeps using pgvector.
 
 ```yaml
 # ~/.machina/config.yaml
-rag_vector_backend: turbovec       # pgvector (default) | turbovec
+rag_vector_backend: auto           # auto (default) | pgvector | turbovec
+rag_vector_profile: local          # local (default) | server
+rag_vector_storage: postgres       # postgres (default) | compact
 rag_turbovec_path: ""              # default: MACHINA_HOME/rag/turbovec
 rag_turbovec_bit_width: 4          # 4 (default) | 2
 ```
 
 Environment equivalents: `MACHINA_RAG_VECTOR_BACKEND`,
+`MACHINA_RAG_VECTOR_PROFILE`, `MACHINA_RAG_VECTOR_STORAGE`,
 `MACHINA_RAG_TURBOVEC_PATH`, `MACHINA_RAG_TURBOVEC_BIT_WIDTH`.
+
+`auto` is deterministic: dense disabled → pgvector; compact storage →
+turbovec (or pgvector with an audited fallback when unavailable); server
+profile → pgvector; local profile + installed turbovec → turbovec.
+`rag_vector_storage=compact` stops writing float32 `embedding` columns to
+PostgreSQL and uses turbovec 4-bit as the only dense store. Text, metadata,
+ACLs, retention, transactions, and FTS remain canonical.
 
 `rag_vector_backend` participates in the shared RAG pipeline identity
 (`machina/tools/rag.py`), so changing it rebuilds the pipeline instead of
@@ -53,8 +66,9 @@ there is no dense branch and this setting has no effect.
   rolls back or fails the insert.
 - **Fallback, never empty.** A missing, corrupt, stale, model-mismatched, or
   locked index raises a typed adapter error; `HybridSearch` audits
-  (`rag_dense_backend_fallback`) and runs the pgvector statement. The dense
-  branch does not silently become empty.
+  (`rag_dense_backend_fallback`) and runs the pgvector statement. In compact
+  storage there is no pgvector column, so the same failure degrades to the
+  keyword branch with an audit event instead of an empty dense branch.
 - **Deletes.** A re-index removes the source's previous vectors. Deletes
   outside the pipeline (retention/session cascade) can leave stale ids; the
   SQL-derived allowlist keeps them out of results, searches opportunistically
@@ -63,15 +77,36 @@ there is no dense branch and this setting has no effect.
   schema version, chunk count, and created/updated timestamps. A model or
   dimension change invalidates the cache (fallback to pgvector) until rebuilt.
 - **Allowlists are canonical.** Scope ids come from a PostgreSQL predicate
-  (`session_id` + `chunk_type` + non-NULL embedding), then map to turbovec
-  ids. Project/ACL/retention predicates belong to that same SQL scope; the
-  adapter never authorizes from its manifest.
+  (`session_id` + `chunk_type`, plus non-NULL embedding only when PostgreSQL
+  stores vectors), then map to turbovec ids. Project/ACL/retention predicates
+  belong to that same SQL scope; the adapter never authorizes from its
+  manifest.
 - **Single writer.** Writers take an OS file lock; a concurrent writer fails
   closed (`TurboVecBusy`). Readers keep an in-memory snapshot and refresh when
   the manifest generation changes.
 - **Rebuildable.** `python -m machina.rag.turbovec_index --model <model-id>`
-  streams canonical document rows and rewrites the index. Deleting the whole
-  index directory is always safe.
+  streams canonical document rows and rewrites the index. In compact storage,
+  `machina storage rebuild --model <model-id>` re-embeds canonical text when
+  the cache is lost. Deleting the whole index directory is always safe.
+
+## Storage accounting and compaction
+
+```bash
+machina storage report                 # table/index sizes, vector bytes, policy
+machina storage compact --dry-run      # measure without changing data
+machina storage compact --model <id> --yes [--vacuum]
+machina storage rebuild --model <id>   # recover a lost compact cache from text
+machina storage prune --yes            # run configured retention now
+```
+
+`storage compact` builds turbovec from the existing float32 document vectors,
+nulls only `context_chunks.embedding` for `chunk_type='document'` in bounded
+batches, and drops the pgvector dense index when no other chunk type still
+needs it; it never nulls `context_archive` vectors (turbovec is a RAG-document
+cache, so nulling archive vectors would lose context-recall candidates). It
+optionally runs `VACUUM FULL`. Set `rag_vector_storage=compact` to keep new
+writes compact. `storage report` also reports retention settings and dead
+tuples.
 
 ## Limits
 

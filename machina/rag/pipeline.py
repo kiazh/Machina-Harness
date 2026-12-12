@@ -120,7 +120,9 @@ class RAGConfig:
     # Optional dense candidate backend. "pgvector" (default) keeps the
     # canonical SQL statement; "turbovec" uses a local lossy index purely for
     # candidate generation and falls back to pgvector on any failure.
-    vector_backend: str = "pgvector"
+    vector_backend: str = "auto"
+    vector_profile: str = "local"
+    vector_storage: str = "postgres"
     turbovec_path: str = ""
     turbovec_bit_width: int = 4
     enable_embeddings: bool = True
@@ -148,7 +150,9 @@ def _default_rag_config() -> RAGConfig:
 
         config.rrf_keyword_weight = float(_cfg.get("rrf_keyword_weight"))
         config.rrf_dense_weight = float(_cfg.get("rrf_dense_weight"))
-        config.vector_backend = str(_cfg.get("rag_vector_backend") or "pgvector")
+        config.vector_backend = str(_cfg.get("rag_vector_backend") or "auto")
+        config.vector_profile = str(_cfg.get("rag_vector_profile") or "local")
+        config.vector_storage = str(_cfg.get("rag_vector_storage") or "postgres")
         config.turbovec_path = str(_cfg.get("rag_turbovec_path") or "")
         config.turbovec_bit_width = int(_cfg.get("rag_turbovec_bit_width") or 4)
     except Exception as e:
@@ -210,9 +214,26 @@ class RAGPipeline:
             chunk_overlap=self._config.chunk_overlap,
         )
         self._reranker = reranker or IdentityReranker()
+        from machina.rag.vector_backend import (
+            resolve_vector_backend,
+            resolve_vector_storage,
+        )
+
+        decision = resolve_vector_backend(
+            configured=self._config.vector_backend,
+            profile=self._config.vector_profile,
+            storage=self._config.vector_storage,
+            embeddings_enabled=self._embedder is not None,
+        )
+        self._resolved_vector_backend = decision.backend
+        self._vector_storage, storage_fallback = resolve_vector_storage(
+            storage=self._config.vector_storage, backend=decision.backend
+        )
+        if storage_fallback:
+            logger.warning(storage_fallback)
+            audit_log("rag_vector_storage_fallback", reason=storage_fallback)
         self._vector_backend = None
-        backend_name = str(self._config.vector_backend or "pgvector").strip().lower()
-        if backend_name == "turbovec":
+        if decision.backend == "turbovec":
             # Guarded import: a core install without the optional extra keeps
             # working on pgvector. build_turbovec_backend never raises.
             from machina.rag.turbovec_index import build_turbovec_backend
@@ -220,11 +241,12 @@ class RAGPipeline:
             self._vector_backend = build_turbovec_backend(
                 self._config.turbovec_path,
                 bit_width=self._config.turbovec_bit_width,
+                compact=self._vector_storage == "compact",
+                embedder=self._embedder,
             )
-        elif backend_name != "pgvector":
-            logger.warning(
-                "unknown rag_vector_backend %r; using pgvector", self._config.vector_backend
-            )
+            if self._vector_backend is None:
+                self._resolved_vector_backend = "pgvector"
+                self._vector_storage = "postgres"
         self._search = search or HybridSearch(
             rrf_k=self._config.rrf_k,
             top_k=self._config.retrieval_top_k,
@@ -232,6 +254,7 @@ class RAGPipeline:
             dense_weight=self._config.rrf_dense_weight,
             keyword_weight=self._config.rrf_keyword_weight,
             dense_backend=self._vector_backend,
+            dense_fallback=self._vector_storage != "compact",
         )
         self._loader = loader or FileLoader(
             max_document_bytes=self._config.max_document_bytes,
@@ -384,7 +407,13 @@ class RAGPipeline:
                 "source": doc_source,
             }
             payload_msgpack = payload_to_msgpack(payload)
-            embedding_str = embedding_to_str(embedding) if embedding else None
+            store_embedding = (
+                None
+                if self._vector_storage == "compact"
+                else embedding_to_str(embedding)
+                if embedding
+                else None
+            )
             records.append(
                 (
                     session_id,
@@ -392,7 +421,7 @@ class RAGPipeline:
                     "document",
                     payload_msgpack,
                     chunk.token_count,
-                    embedding_str,
+                    store_embedding,
                     search_text,
                     doc_source,
                 )
@@ -488,9 +517,16 @@ class RAGPipeline:
 
         # Best-effort cache maintenance AFTER the canonical transaction. A
         # failure here is logged/audited and never fails the insert; the next
-        # search falls back to pgvector and a rebuild repairs the cache.
+        # search falls back to pgvector (or keyword-only in compact mode) and
+        # a rebuild repairs the cache.
+        index_chunks = stored_chunks
+        if self._vector_storage == "compact":
+            index_chunks = [
+                replace(chunk, embedding=embedding)
+                for chunk, embedding in zip(stored_chunks, embeddings)
+            ]
         await self._update_vector_index(
-            stored_chunks,
+            index_chunks,
             session_id=session_id,
             document_source=doc_source,
             embedding_model=str(embed_model_name),
@@ -664,7 +700,24 @@ class RAGPipeline:
             # Optional fallback preserves the primary outcome; report no payload.
             record_failure("pipeline.search", _boundary_error)
 
-        if self._embedding_space_verdict_cached(session_id, str(embed_model), scope):
+        if self._vector_storage == "compact":
+            # PostgreSQL stores no dense vectors in compact mode; the
+            # turbovec manifest is the embedding-space authority.
+            async with self._snapshot_connection(require_transaction=False) as (
+                executor,
+                concurrent,
+            ):
+                results = await self._dense_retrieval(
+                    executor,
+                    concurrent,
+                    session_id,
+                    query_embedding,
+                    query,
+                    k,
+                    scope,
+                    str(embed_model),
+                )
+        elif self._embedding_space_verdict_cached(session_id, str(embed_model), scope):
             # Verdict is fresh; a single statement needs no snapshot wrapper,
             # but still uses one acquired connection when the executor is a
             # pool (a bare test double may expose only ``fetch``).

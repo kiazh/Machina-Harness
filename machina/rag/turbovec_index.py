@@ -1010,8 +1010,12 @@ class TurboVecBackend:
 
     name = "turbovec"
 
-    def __init__(self, store: TurboVecStore) -> None:
+    def __init__(
+        self, store: TurboVecStore, *, compact: bool = False, embedder: Any | None = None
+    ) -> None:
         self._store = store
+        self._compact = bool(compact)
+        self._embedder = embedder
 
     @property
     def store(self) -> TurboVecStore:
@@ -1036,10 +1040,26 @@ class TurboVecBackend:
         type + non-NULL embedding), so ACL/retention/session rules stay
         PostgreSQL-owned. No text or metadata is read from the index.
         """
+        if int(self.metadata().get("chunk_count") or 0) == 0 and embedding_model:
+            try:
+                if self._compact and self._embedder is not None:
+                    await self.rebuild_from_text(
+                        db,
+                        embedder=self._embedder,
+                        embedding_model=embedding_model,
+                        dimension=len(query_embedding),
+                    )
+                elif not self._compact:
+                    await self.rebuild_from_db(
+                        db, embedding_model=embedding_model, dimension=len(query_embedding)
+                    )
+            except Exception as error:
+                _audit("rag_turbovec_bootstrap_failed", error=type(error).__name__)
+        embedding_filter = "" if self._compact else " AND embedding IS NOT NULL"
         scope_rows = await db.fetch(
             """SELECT id FROM context_chunks
-               WHERE session_id = $1 AND chunk_type = ANY($2::text[])
-                 AND embedding IS NOT NULL""",
+                WHERE session_id = $1 AND chunk_type = ANY($2::text[])"""
+            + embedding_filter,
             session_id,
             list(chunk_types),
         )
@@ -1206,11 +1226,113 @@ class TurboVecBackend:
         await asyncio.to_thread(self._store.rebuild_finish)
         return total
 
+    async def rebuild_from_text(
+        self,
+        db: Any,
+        *,
+        embedder: Any,
+        embedding_model: str,
+        dimension: int = 1536,
+        session_id: uuid.UUID | None = None,
+        batch_size: int = 64,
+    ) -> int:
+        """Rebuild from canonical text when PostgreSQL no longer stores vectors.
+
+        Compact storage keeps ``payload_msgpack`` text and nulls the float32
+        embedding columns. The embedder is the recovery path: it re-embeds
+        pages of document text and rewrites the turbovec cache. The operation
+        aborts and restores the previous manifest generation on any failure.
+        """
+        if embedder is None:
+            raise TurboVecError("text rebuild requires an embedding backend")
+        import msgpack
+
+        await asyncio.to_thread(
+            self._store.rebuild_begin,
+            embedding_model=embedding_model,
+            dimension=dimension,
+        )
+        total = 0
+        last: uuid.UUID | None = None
+        pending_rows: list[TurboVecRow] = []
+        pending_texts: list[str] = []
+
+        async def flush() -> None:
+            nonlocal total
+            if not pending_texts:
+                return
+            embeddings = await embedder.embed_batch(list(pending_texts))
+            if len(embeddings) != len(pending_rows):
+                raise TurboVecError("embedder returned a different batch size during text rebuild")
+            rows = [
+                TurboVecRow(
+                    chunk_id=row.chunk_id,
+                    session_id=row.session_id,
+                    chunk_type=row.chunk_type,
+                    document_source=row.document_source,
+                    embedding=[float(value) for value in embedding],
+                )
+                for row, embedding in zip(pending_rows, embeddings)
+                if embedding
+            ]
+            if rows:
+                total += await asyncio.to_thread(self._store.rebuild_add, rows)
+            pending_rows.clear()
+            pending_texts.clear()
+
+        try:
+            while True:
+                page = await db.fetch(
+                    """SELECT id, session_id, chunk_type, document_source,
+                              payload_msgpack
+                       FROM context_chunks
+                       WHERE chunk_type = 'document'
+                         AND ($2::uuid IS NULL OR id > $2::uuid)
+                         AND ($3::uuid IS NULL OR session_id = $3::uuid)
+                       ORDER BY id LIMIT $1""",
+                    _REBUILD_PAGE_SIZE,
+                    last,
+                    session_id,
+                )
+                if not page:
+                    break
+                for row in page:
+                    try:
+                        payload = msgpack.unpackb(row["payload_msgpack"], raw=False)
+                        text = payload.get("text") or ""
+                    except Exception:
+                        continue
+                    if not str(text).strip():
+                        continue
+                    pending_rows.append(
+                        TurboVecRow(
+                            chunk_id=row["id"],
+                            session_id=row["session_id"],
+                            chunk_type=row["chunk_type"],
+                            document_source=row["document_source"],
+                            embedding=[],
+                        )
+                    )
+                    pending_texts.append(str(text))
+                    if len(pending_texts) >= batch_size:
+                        await flush()
+                last = page[-1]["id"]
+                if len(page) < _REBUILD_PAGE_SIZE:
+                    break
+            await flush()
+        except Exception:
+            await asyncio.to_thread(self._store.rebuild_abort)
+            raise
+        await asyncio.to_thread(self._store.rebuild_finish)
+        return total
+
 
 def build_turbovec_backend(
     path: str = "",
     *,
     bit_width: int = DEFAULT_BIT_WIDTH,
+    compact: bool = False,
+    embedder: Any | None = None,
 ) -> TurboVecBackend | None:
     """Build the backend when the optional dependency is importable.
 
@@ -1227,7 +1349,7 @@ def build_turbovec_backend(
         logger.warning("turbovec backend unavailable, using pgvector: %s", error)
         _audit("rag_turbovec_unavailable", error=type(error).__name__)
         return None
-    return TurboVecBackend(store)
+    return TurboVecBackend(store, compact=compact, embedder=embedder)
 
 
 def _audit(event: str, **fields: Any) -> None:

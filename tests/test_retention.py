@@ -90,6 +90,36 @@ async def test_optional_session_retention_deletes_inactive_roots(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_context_retention_prunes_only_cold_non_summary_rows(monkeypatch):
+    class _SqlDb(_Db):
+        def __init__(self):
+            super().__init__()
+            self.sqls: list[str] = []
+
+        async def execute(self, sql: str, days: int):
+            self.sqls.append(sql)
+            return await super().execute(sql, days)
+
+    fake = _SqlDb()
+    monkeypatch.setattr(retention, "db", fake)
+
+    removed = await retention.prune_expired(
+        config=_Settings(
+            {
+                "context_retention_days": 30,
+                "context_archive_retention_days": 90,
+            }
+        )
+    )
+
+    assert removed == {"context_chunks": 2, "context_archive": 2}
+    assert fake.calls == [("context_chunks", 30), ("context_archive", 90)]
+    sql = " ".join(fake.sqls)
+    assert "compression_summary" in sql and "document" in sql
+    assert "LIMIT 1000" in sql
+
+
+@pytest.mark.asyncio
 async def test_zero_disables_the_pruner(monkeypatch):
     fake = _Db()
     monkeypatch.setattr(retention, "db", fake)

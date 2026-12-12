@@ -131,7 +131,8 @@ measures ranking mechanics on real text, not semantic quality.
 
 ## Verdict
 
-**Opt-in. Do not make turbovec the default; do not reject it.**
+**Dynamic. A local single-writer profile selects 4-bit turbovec; server and
+recall-first profiles keep pgvector. Compact storage is an explicit mode.**
 
 Where it helps:
 
@@ -157,10 +158,11 @@ Where it does not help:
 - Small corpora where pgvector at high `ef_search` is fast enough and has
   better recall (the 563-chunk text arm).
 
-Why not default: pgvector remains transactional, multi-writer, and already
-integrated with the canonical schema. Turbovec requires a derived cache, an
-explicit consistency/rebuild contract, and a fallback path. The measured
-wins are real on this host, but they are workload-dependent; dense retrieval
+Why not a global replacement: pgvector remains transactional, multi-writer,
+and already integrated with the canonical schema. Turbovec requires a derived
+cache, an explicit consistency/rebuild contract, and a fallback path. The
+measured wins are real on this host but workload-dependent, so `auto` uses a
+local profile for turbovec and a server profile for pgvector. Dense retrieval
 itself remains opt-in (`embedding_backend` defaults to `off`).
 
 Raw index numbers exclude the adapter's two PostgreSQL round trips (scope

@@ -101,6 +101,7 @@ from machina.cli.skills import (
     skills_list,
 )
 from machina.cli.snapshots import app as snapshots_app
+from machina.cli.storage import app as storage_app
 from machina.db.connection import db
 from machina.ui_launcher import launch_ui
 
@@ -192,6 +193,7 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(plugin_app, name="plugin")
 app.add_typer(plugin_app, name="plugins")
 app.add_typer(service_app, name="service")
+app.add_typer(storage_app, name="storage")
 app.add_typer(debug_app, name="debug")
 app.add_typer(maintenance_app, name="maintenance")
 

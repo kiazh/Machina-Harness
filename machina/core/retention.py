@@ -18,6 +18,36 @@ db = LazyDb()
 
 __all__ = ["prune_expired"]
 
+_CONTEXT_BATCH = 1000
+_CONTEXT_MAX_BATCHES = 20
+_PRESERVED_CONTEXT_TYPES = ("compression_summary", "document")
+
+
+async def _prune_context_table(table: str, column: str, days: int) -> int:
+    """Delete cold transcript/archive rows in bounded batches.
+
+    ``compression_summary`` and ``document`` rows are product/recovery state
+    and survive. A legacy archive row without a chunk type is also kept.
+    """
+    from machina.db.connection import parse_command_count
+
+    deleted = 0
+    sql = (
+        f"DELETE FROM {table} WHERE id IN ("  # nosec B608 - fixed identifiers
+        f"SELECT id FROM {table} "
+        f"WHERE {column} IS NOT NULL "
+        f"AND {column} < now() - ($1 * interval '1 day') "
+        "AND chunk_type IS NOT NULL "
+        "AND chunk_type NOT IN ('compression_summary', 'document') "
+        f"LIMIT {_CONTEXT_BATCH})"
+    )
+    for _ in range(_CONTEXT_MAX_BATCHES):
+        count = parse_command_count(await db.execute(sql, days))
+        deleted += count
+        if count < _CONTEXT_BATCH:
+            break
+    return deleted
+
 
 async def prune_expired(*, config: Any | None = None) -> dict[str, int]:
     """Delete operational rows older than their configured retention.
@@ -51,6 +81,20 @@ async def prune_expired(*, config: Any | None = None) -> dict[str, int]:
                 days,
             )
             removed[table] = parse_command_count(result)
+        except Exception as error:
+            record_failure(f"retention.{table}", error)
+    for table, key, column in (
+        ("context_chunks", "context_retention_days", "created_at"),
+        ("context_archive", "context_archive_retention_days", "archived_at"),
+    ):
+        try:
+            days = int(settings.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if days <= 0:
+            continue
+        try:
+            removed[table] = await _prune_context_table(table, column, days)
         except Exception as error:
             record_failure(f"retention.{table}", error)
     try:

@@ -76,6 +76,7 @@ class HybridSearch:
         dense_weight: float = 1.0,
         keyword_weight: float = 1.0,
         dense_backend: Any | None = None,
+        dense_fallback: bool = True,
     ) -> None:
         self._rrf_k = rrf_k
         self._top_k = top_k
@@ -87,6 +88,10 @@ class HybridSearch:
         # canonical SQL scope already allowed. Any backend failure falls
         # through to the pgvector statement below.
         self._dense_backend = dense_backend
+        # Compact storage has no pgvector dense column to fall back to; a
+        # failed cache degrades to the keyword branch instead of an empty
+        # dense statement.
+        self._dense_fallback = bool(dense_fallback)
 
     async def search(
         self,
@@ -283,6 +288,8 @@ class HybridSearch:
                     ),
                     error=type(error).__name__,
                 )
+                if not self._dense_fallback:
+                    return []
         return await self._pgvector_dense_search(
             session_id, query_embedding, top_k, db, chunk_types
         )

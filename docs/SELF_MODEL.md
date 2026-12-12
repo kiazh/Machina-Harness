@@ -19,12 +19,12 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Mechanisms | 22 | `MECHANISMS` |
 | Playbooks | 10 | `machina.core.playbooks.PLAYBOOKS` |
 | Modes | 4 | `machina.core.session_mode.MODES` |
-| Workflows | 6 | `WORKFLOWS` |
+| Workflows | 7 | `WORKFLOWS` |
 | Route roles | 4 | `machina.core.routing.types.ROLES` |
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
 | Slash commands | 57 | `docs/COMMAND_SURFACE.md` |
-| CLI commands / groups | 49 / 17 | `tests/test_cli_command_set.py` |
+| CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
 are pinned by `tests/test_self_model.py`; the Markdown file is pinned byte-for-byte
@@ -255,9 +255,9 @@ Approval waits renew logical ownership without holding a database transaction. F
 Durable transcripts are the source of truth. Each provider request gets a fitted, recoverable view; memory and RAG are separate retrieval paths; oversized output is retained verbatim before any reduced view (store-before-publish), then artifact_read or deterministic reducers such as head_tail recover it.
 
 - Context stores typed chunks plus an archive. continuity loads native user/assistant turns after the compaction boundary and a bounded summary anchor. Recent Activity keeps up to 2,000 characters of tool output for the newest three user turns; older rows become tombstones. context_search finds folded/archived chunks and context_read restores one exact chunk.
-- Compaction triggers at compression_threshold 0.8 of the budget and targets compression_target_ratio 0.5, preserving compression_preserve_recent 3 turns verbatim. It uses an LLM summary when available and a deterministic fallback otherwise, writes a validated structured checkpoint, and stores the boundary atomically in session.state. The durable transcript remains authoritative.
+- Compaction triggers at compression_threshold 0.8 of the budget and targets compression_target_ratio 0.5, preserving compression_preserve_recent 3 turns verbatim. It uses an LLM summary when available and a deterministic fallback otherwise, writes a validated structured checkpoint, and stores the boundary atomically in session.state. The durable transcript remains authoritative. context_retention_days and context_archive_retention_days optionally prune cold non-summary/non-document rows; 0 keeps forever.
 - Memory is structured PostgreSQL data with provenance/corrections/forgetting, importance and access tracking, an entity/time graph, dedupe, redaction, optional approval (memory_approval_enabled, with pending memories), and hybrid retrieval. The query-conditioned digest retrieves 16 candidates and selects at most 6 facts / memory_digest_max_chars (1,200) by MMR, disclosing omissions. Persona memories and growth/RSI are separate layers.
-- RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and dense branches with RRF and can rerank; embedding_backend defaults to off and reranker_backend defaults to none, so keyword-only is the validated default. An optional turbovec dense cache (rag_vector_backend=turbovec) can replace only the candidate step; PostgreSQL stays canonical and failures fall back to pgvector. web_research and web_crawl can save public pages into session RAG.
+- RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and dense branches with RRF and can rerank; embedding_backend defaults to off and reranker_backend defaults to none, so keyword-only is the validated default. An dynamic dense backend (rag_vector_backend=auto|pgvector|turbovec) can replace only the candidate step. rag_vector_storage=compact stops writing float32 vectors and uses turbovec 4-bit; PostgreSQL stays canonical for text/metadata and failures fall back to pgvector or keyword-only. web_research and web_crawl can save public pages into session RAG.
 - Artifacts: oversized tool output is stored verbatim before publish, with character paging, ranked full-text/trigram search with literal fallback and exact cursors, metadata, 30-day default retention, a 500-per-session quota that refuses rather than evicts, and 2,000,000-character default ceiling. Match lines are atomic; whole-line packing uses an artifact pointer when a line does not fit. Reads re-authorize through the delegation tree, never unrelated sessions.
 - Reducers deterministically compress over-cap tests, diffs, JSON, CSV, logs, code, or head+tail. They fail open: parse failure or no saving leaves the legacy cap; on the agent path a reduced view is published only when the exact original was retained first. Reduced views and positionally addressed skill pages are exempt from stale-history condensation.
 - Prompt caching is capability-gated: Anthropic gets explicit cache_control breakpoints within a 4-breakpoint budget; OpenRouter marks Anthropic-routed models. Unknown providers stay unsupported, and off-path payloads remain byte-identical. Stable native roles and an append-only history prefix preserve the cacheable prefix.
@@ -375,7 +375,7 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - repair — TaskRun phases, evidence tracking, turn/token caps, repeated-loop stops, verification gate
 - jobs — interval, cron, heartbeat, and script jobs; durable approval pause and explicit resume
 - skills — catalog-first, stage-aware loading, revisions, learning review, marketplace
-- rag — document ingestion, embeddings, hybrid search, optional turbovec dense cache, reranking
+- rag — document ingestion, embeddings, hybrid search, dynamic pgvector/turbovec dense backend, optional compact vector storage, reranking
 - workspace — editor, explorer, language servers, quick open, diagnostics, git review
 - web — search, extract, crawl, research, public browser, OpenCLI
 - artifacts — store-before-publish, character paging, ranked full-text/trigram search with cursors, metadata inspection
@@ -394,6 +394,7 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - add_subagent — Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with name, description, system_prompt, tools[], optional model/provider, and task_families[]. Repo agent docs are inventory only. Auto-routing covers the 75 built-ins.
 - self_host — /host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs and consent are human steps; the agent cannot drive TUI overlays.
 - inspect_self — The self-model brief answers identity, architecture, tools, providers, authority, context/memory/RAG, workflows, delegation, extensions, operations, limits, and self-change rules. harness_catalog(section) returns one precise section; harness_status returns live flags and learning state; /help lists TUI commands.
+- inspect_storage — `machina storage report` measures table/index/vector bytes, retention, and the resolved backend policy. `machina storage compact --dry-run` then `machina storage compact --yes --model <id>` moves float32 RAG vectors to turbovec and drops the pgvector indexes; `machina storage rebuild` re-embeds canonical text if the cache is lost; `machina storage prune --yes` runs retention.
 
 ## Configuration keys named by this model
 

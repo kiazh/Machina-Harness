@@ -51,7 +51,7 @@ SPECIALIST_AGENTS = 71
 UI_SKINS = 72
 SLASH_COMMANDS = 57
 CLI_COMMANDS = 49
-CLI_GROUPS = 17
+CLI_GROUPS = 18
 
 # ---------------------------------------------------------------------------
 # Inventories
@@ -120,7 +120,7 @@ MECHANISMS: dict[str, str] = {
     "repair": "TaskRun phases, evidence tracking, turn/token caps, repeated-loop stops, verification gate",
     "jobs": "interval, cron, heartbeat, and script jobs; durable approval pause and explicit resume",
     "skills": "catalog-first, stage-aware loading, revisions, learning review, marketplace",
-    "rag": "document ingestion, embeddings, hybrid search, optional turbovec dense cache, reranking",
+    "rag": "document ingestion, embeddings, hybrid search, dynamic pgvector/turbovec dense backend, optional compact vector storage, reranking",
     "workspace": "editor, explorer, language servers, quick open, diagnostics, git review",
     "web": "search, extract, crawl, research, public browser, OpenCLI",
     "artifacts": "store-before-publish, character paging, ranked full-text/trigram search with cursors, metadata inspection",
@@ -329,6 +329,13 @@ WORKFLOWS: dict[str, str] = {
         "context/memory/RAG, workflows, delegation, extensions, operations, limits, and "
         "self-change rules. harness_catalog(section) returns one precise section; "
         "harness_status returns live flags and learning state; /help lists TUI commands."
+    ),
+    "inspect_storage": (
+        "`machina storage report` measures table/index/vector bytes, retention, and the "
+        "resolved backend policy. `machina storage compact --dry-run` then `machina storage "
+        "compact --yes --model <id>` moves float32 RAG vectors to turbovec and drops the "
+        "pgvector indexes; `machina storage rebuild` re-embeds canonical text if the cache "
+        "is lost; `machina storage prune --yes` runs retention."
     ),
 }
 
@@ -967,7 +974,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "compression_target_ratio 0.5, preserving compression_preserve_recent 3 turns "
             "verbatim. It uses an LLM summary when available and a deterministic fallback "
             "otherwise, writes a validated structured checkpoint, and stores the boundary "
-            "atomically in session.state. The durable transcript remains authoritative.",
+            "atomically in session.state. The durable transcript remains authoritative. "
+            "context_retention_days and context_archive_retention_days optionally prune cold "
+            "non-summary/non-document rows; 0 keeps forever.",
             "Memory is structured PostgreSQL data with provenance/corrections/forgetting, "
             "importance and access tracking, an entity/time graph, dedupe, redaction, optional "
             "approval (memory_approval_enabled, with pending memories), and hybrid retrieval. The "
@@ -977,9 +986,11 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and "
             "dense branches with RRF and can rerank; embedding_backend defaults to off and "
             "reranker_backend defaults to none, so keyword-only is the validated default. An "
-            "optional turbovec dense cache (rag_vector_backend=turbovec) can replace only the "
-            "candidate step; PostgreSQL stays canonical and failures fall back to pgvector. "
-            "web_research and web_crawl can save public pages into session RAG.",
+            "dynamic dense backend (rag_vector_backend=auto|pgvector|turbovec) can replace "
+            "only the candidate step. rag_vector_storage=compact stops writing float32 "
+            "vectors and uses turbovec 4-bit; PostgreSQL stays canonical for text/metadata "
+            "and failures fall back to pgvector or keyword-only. web_research and web_crawl "
+            "can save public pages into session RAG.",
             "Artifacts: oversized tool output is stored verbatim before publish, with "
             "character paging, ranked full-text/trigram search with literal fallback and exact "
             "cursors, metadata, 30-day default retention, a 500-per-session quota that refuses "

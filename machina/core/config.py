@@ -347,10 +347,18 @@ DEFAULTS: dict[str, Any] = {
     # Dense-vector backend for RAG candidate generation. PostgreSQL stays
     # canonical (text, metadata, ACLs, retention, transactions); "turbovec"
     # adds an optional local 2/4-bit TurboQuant index (linear scan, lossy)
-    # and falls back to pgvector on any failure. Default pgvector.
-    "rag_vector_backend": "pgvector",
+    # and falls back to pgvector on any failure. "auto" picks turbovec for a
+    # local/single-writer profile when it is installed and pgvector otherwise.
+    "rag_vector_backend": "auto",
+    # Host profile for the auto rule. "server" keeps pgvector (multi-writer,
+    # recall-critical); "local" prefers the compact local cache.
+    "rag_vector_profile": "local",
+    # "postgres" keeps canonical vector columns + pgvector indexes. "compact"
+    # stops writing float32 embeddings to PostgreSQL and uses turbovec 4-bit
+    # as the only dense store (text/metadata/FTS remain canonical).
+    "rag_vector_storage": "postgres",
     # Directory for the turbovec cache + manifest (empty = MACHINA_HOME/rag/
-    # turbovec). Deleting it only forces pgvector until an explicit rebuild.
+    # turbovec). Deleting it only forces a rebuild.
     "rag_turbovec_path": "",
     # 4-bit is the measured default (better recall); 2-bit halves the file.
     "rag_turbovec_bit_width": 4,
@@ -568,6 +576,11 @@ DEFAULTS: dict[str, Any] = {
     # memories, approvals, and jobs are product state and are never pruned.
     "audit_retention_days": 365,
     "usage_retention_days": 730,
+    # 0 keeps the durable transcript and archive forever (the default).
+    # When >0, cold context/archive rows older than this are deleted in
+    # bounded batches; summaries, checkpoints, and pinned evidence survive.
+    "context_retention_days": 0,
+    "context_archive_retention_days": 0,
     # 0 keeps sessions and transcripts forever. Set >0 to prune inactive
     # sessions (and their context) after that many days.
     "session_retention_days": 0,
@@ -639,7 +652,9 @@ _ENUM_VALIDATORS: dict[str, tuple[str, ...]] = {
     "cost_tier": ("low", "balanced", "high"),
     "browser_verification": ("auto", "off"),
     "embedding_backend": ("auto", "local", "onnx", "openai", "off"),
-    "rag_vector_backend": ("pgvector", "turbovec"),
+    "rag_vector_backend": ("auto", "pgvector", "turbovec"),
+    "rag_vector_profile": ("local", "server"),
+    "rag_vector_storage": ("postgres", "compact"),
     "optimization_semantic_cache_mode": ("off", "shadow", "wired"),
     "optimization_warmers_prompt_cache_mode": ("off", "shadow", "wired"),
     "optimization_compression_mode": ("off", "shadow", "wired"),
@@ -841,6 +856,8 @@ def _check_int_bounds(key: str, val: int) -> None:
         "memory_extraction_max_tokens": (256, 32768),
         "audit_retention_days": (0, 3650),
         "usage_retention_days": (0, 3650),
+        "context_retention_days": (0, 3650),
+        "context_archive_retention_days": (0, 3650),
         "session_retention_days": (0, 3650),
         "max_worker_routes": (1, 8),
         "delegate_inline_wait_seconds": (0, 3600),
@@ -978,7 +995,9 @@ class Config:
     # RRF fusion weights for hybrid search (dense vs keyword branches).
     rrf_keyword_weight: float = 1.0
     rrf_dense_weight: float = 0.25
-    rag_vector_backend: str = "pgvector"
+    rag_vector_backend: str = "auto"
+    rag_vector_profile: str = "local"
+    rag_vector_storage: str = "postgres"
     rag_turbovec_path: str = ""
     rag_turbovec_bit_width: int = 4
     prompt_cache_enabled: bool = True
@@ -1095,6 +1114,8 @@ class Config:
     memory_rerank_enabled: bool = False
     audit_retention_days: int = 365
     usage_retention_days: int = 730
+    context_retention_days: int = 0
+    context_archive_retention_days: int = 0
     session_retention_days: int = 0
     auto_compaction_enabled: bool = True
     eviction_max_tokens: int = 0
