@@ -206,6 +206,28 @@ _PREVIEW_IMAGE_SUFFIXES = frozenset(
 )
 _PREVIEW_MARKDOWN_SUFFIXES = frozenset({".md", ".markdown", ".mdx"})
 _PREVIEW_LATEX_SUFFIXES = frozenset({".tex", ".latex", ".ltx"})
+_PREVIEW_MIMES = {
+    ".pdf": "application/pdf",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".mdx": "text/markdown",
+    ".tex": "application/x-tex",
+    ".latex": "application/x-tex",
+    ".ltx": "application/x-tex",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".svg": "image/svg+xml",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
 _MAX_EMBEDDED_IMAGES = 8
 _MAX_EMBEDDED_IMAGE_BYTES = 5 * 1024 * 1024
 _MAX_EMBEDDED_TOTAL_BYTES = 12 * 1024 * 1024
@@ -239,7 +261,7 @@ def _embedded_image(
         return None, total
     if total + len(data) > _MAX_EMBEDDED_TOTAL_BYTES:
         return None, total
-    mime = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+    mime = _PREVIEW_MIMES.get(suffix) or mimetypes.guess_type(rel)[0] or "application/octet-stream"
     converted = convert_image(data, mime=mime, suffix=suffix)
     if converted is None:
         return None, total
@@ -774,7 +796,11 @@ class WorkspaceService:
         rel = self._uri_to_rel(uri)
         name = Path(rel).name
         suffix = Path(name).suffix.casefold()
-        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        mime = (
+            _PREVIEW_MIMES.get(suffix)
+            or mimetypes.guess_type(name)[0]
+            or "application/octet-stream"
+        )
         base: dict[str, Any] = {
             "uri": self._rel_to_uri(rel),
             "path": rel,
