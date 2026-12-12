@@ -84,10 +84,7 @@ export interface CommandHost {
 	inspectShellJob(sessionId: string, jobId: string): Promise<void>;
 	syncWorkspaceShell(): void;
 
-	openDialog<T>(
-		create: (close: (value?: T) => void) => Component,
-		overlayOptions?: OverlayOptions,
-	): Promise<T | undefined>;
+	openDialog<T>(create: (close: (value?: T) => void) => Component, overlayOptions?: OverlayOptions): Promise<T | undefined>;
 	runCommand(command: ParsedCommand): Promise<void>;
 
 	imageState(): CommandImageState;

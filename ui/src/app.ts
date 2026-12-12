@@ -1364,9 +1364,7 @@ export class App implements FeatureHost {
 				undefined,
 				this.tui,
 				options?.count,
-			),
-			MENU_OVERLAY_OPTIONS,
-		);
+			), MENU_OVERLAY_OPTIONS);
 	}
 
 	pickCentered(title: string, items: SelectItem[], options?: PickOptions): Promise<SelectItem | undefined> {
