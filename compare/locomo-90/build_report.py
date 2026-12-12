@@ -314,9 +314,10 @@ def main() -> None:
         "(CI upper 90.0). The judge accepts the gold answer itself "
         f"({pct(oracle_gold_judge)}), so this is an answer-model "
         "ceiling, not a judge defect. The 0.90 target is 15+ points above it.",
-        "2. **Per-category ceiling.** Gold evidence gives 70.8% multi-hop, 87.5% temporal, "
-        "62.5% open-domain, and 70.8% single-hop. No category except temporal is close; "
-        "the best arm reaches 95.8% on temporal but 54.2/62.5/66.7 on the other three.",
+        "2. **Per-category ceiling.** Strict-rubric gold evidence gives 70.8% multi-hop, "
+        "87.5% temporal, 62.5% open-domain, and 70.8% single-hop; the published-rubric "
+        "oracle gives 87.5/87.5/75.0/75.0. No category reaches 90 except temporal in the "
+        "best arm; the best published arm is 79.2/100/87.5/75.0.",
         "3. **F1 ceiling.** The best possible grounded bag-of-tokens answer from gold "
         f"evidence averages {pct(f1_ceiling['grounded_bag_f1_mean'])}. Only "
         f"{f1_ceiling['questions_with_grounded_bag_f1_ge_090']}/"
