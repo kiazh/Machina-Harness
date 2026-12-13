@@ -185,9 +185,13 @@ function usage(command: SlashCommand): string {
 export function commandDetail(command: SlashCommand): string {
 	const category = COMMAND_CATEGORIES[command.name] ?? "Other";
 	const aliasList = (command as { aliases?: string[] }).aliases ?? [];
+	const aliases = aliasList.length
+		? `  ·  aliases: ${aliasList.map((alias) => `/${alias}`).join(" ")}`
+		: "";
 	const lines = [
 		`/${usage(command)}`,
-		`${category}${aliasList.length ? `  ·  aliases: ${aliasList.map((alias) => `/${alias}`).join(" ")}` : ""}`,
+		`${category}${aliases}`,
+		"",
 		command.description?.trim() || "No description.",
 	];
 	if (command.name !== "help" && command.getArgumentCompletions) {
@@ -195,7 +199,8 @@ export function commandDetail(command: SlashCommand): string {
 		if (Array.isArray(choices) && choices.length) {
 			lines.push("", "Options:");
 			for (const choice of choices.slice(0, 16)) {
-				lines.push(`  ${choice.value}${choice.description ? ` — ${choice.description}` : ""}`);
+				const detail = choice.description ? ` — ${choice.description}` : "";
+				lines.push(`- ${choice.value}${detail}`);
 			}
 		}
 	}
@@ -223,11 +228,15 @@ export function helpText(commands: SlashCommand[], query = ""): string {
 		groups.set(category, names);
 	}
 	const order = ["Chat", "Sessions", "Context", "Learning", "Models", "Controls", "Workspace", "Automation", "Integrations", "Other"];
+	const sections = order
+		.filter((category) => groups.has(category))
+		.map((category) => {
+			const names = groups.get(category)!.sort().join("  ");
+			return `${category}\n  ${names}`;
+		});
 	return [
-		...order
-			.filter((category) => groups.has(category))
-			.map((category) => `${category}\n  ${groups.get(category)!.sort().join(" ")}`),
-		"",
+		"Commands by category",
+		...sections,
 		"Type /help <command> for usage and details.",
-	].join("\n");
+	].join("\n\n");
 }

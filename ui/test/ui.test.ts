@@ -117,7 +117,9 @@ test("help lists every command by category", () => {
 	const help = helpText(SLASH_COMMANDS);
 	for (const command of SLASH_COMMANDS) assert.match(help, new RegExp(`/${command.name}\\b`));
 	assert.match(help, /^Chat$/m);
+	assert.match(help, /^ {2}\/activity {2}\/changes/m, "commands are separated for scanning");
 	assert.match(help, /^Sessions$/m);
+	assert.match(help, /\n\nSessions\n/, "categories have breathing room");
 	assert.ok(help.length < 2500, `help is too long: ${help.length} chars`);
 	assert.doesNotMatch(help, /^Other$/m, "every command has a category");
 });
@@ -142,7 +144,8 @@ test("help <command> returns usage, aliases, description, and options", () => {
 	assert.match(help, /Models/);
 	assert.match(help, /aliases: \/model/);
 	assert.match(help, /Pick a concrete model/);
-	assert.match(help, /Options:/);
+	assert.match(help, /\n\nOptions:/, "detail sections are separated");
+	assert.match(help, /^- catalog/m, "options render as a list");
 });
 
 test("a streamed turn renders text, a tool card and a final summary", () => {
