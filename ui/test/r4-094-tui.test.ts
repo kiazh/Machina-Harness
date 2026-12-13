@@ -26,6 +26,7 @@ import {
 	type Terminal,
 } from "@earendil-works/pi-tui";
 import { App } from "../src/app.ts";
+import { WorkGroup } from "../src/components/WorkGroup.ts";
 import { ComposerBox, SecretForm, TextForm } from "../src/components.ts";
 import { editorTheme } from "../src/theme.ts";
 import type { GatewayClient } from "../src/gateway.ts";
@@ -134,6 +135,12 @@ async function boot(options: { sessions?: SessionInfo[]; resume?: Array<[string,
 }
 
 /** The visible transcript rendered as plain text. */
+function expandLastWork(app: App): void {
+	const view = (app as unknown as { transcriptView: { children: Array<unknown> } }).transcriptView;
+	const group = view.children.find((child) => child instanceof WorkGroup) as WorkGroup | undefined;
+	if (group?.collapsedNow) group.toggle();
+}
+
 function transcriptText(app: App): string {
 	const view = (app as unknown as {
 		transcriptView: { children: Array<{ render(width: number): string[] }> };
@@ -166,6 +173,7 @@ test("R4-094(a) re-resuming the visible session mid-turn keeps live output and t
 
 	client.emit(MAIN.id, "t-auto", { type: "tool.complete", id: "tool-live", name: "terminal", result: "UNIQUE_TOOL_OUTPUT", isError: false });
 	client.emit(MAIN.id, "t-auto", { type: "message.complete", text: "UNIQUE_LIVE_TEXT", tokens: 3, iterations: 1, toolCalls: 1, cancelled: false });
+	expandLastWork(app);
 	const final = transcriptText(app);
 	assert.match(final, /UNIQUE_TOOL_OUTPUT/, "the running tool's completion reconciles with its card");
 	assert.equal((final.match(/UNIQUE_LIVE_TEXT/g) ?? []).length, 1, "assistant text renders exactly once");

@@ -68,6 +68,10 @@ export class WorkGroup implements Component {
 		return this.counts.commands + this.counts.edits + this.counts.reads + this.counts.agents + this.counts.other;
 	}
 
+	get collapsedNow(): boolean {
+		return this.collapsed;
+	}
+
 	get empty(): boolean {
 		return this.children.length === 0;
 	}

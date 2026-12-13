@@ -8,8 +8,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, TuiAltScreen, type Terminal } from "@earendil-works/pi-tui";
 import { App } from "../src/app.ts";
+import { WorkGroup } from "../src/components/WorkGroup.ts";
 import type { GatewayClient } from "../src/gateway.ts";
 import type { GatewayEvent, ResumeResult, SessionInfo } from "../src/protocol.ts";
+
+function expandLastWork(app: App): void {
+	const view = (app as unknown as { transcriptView: { children: Array<unknown> } }).transcriptView;
+	const group = view.children.find((child) => child instanceof WorkGroup) as WorkGroup | undefined;
+	if (group?.collapsedNow) group.toggle();
+}
 
 const MAIN: SessionInfo = {
 	id: "11111111-1111-4111-8111-111111111111",
@@ -125,6 +132,7 @@ test("switch-back reconciles a live turn instead of duplicating it", async () =>
 	const view = (app as unknown as {
 		transcriptView: { children: Array<{ render(width: number): string[] }> };
 	}).transcriptView;
+	expandLastWork(app);
 	const final = view.children
 		.flatMap((child) => child.render(100))
 		.map(stripTerminalSequences)

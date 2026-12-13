@@ -171,13 +171,18 @@ test("a streamed turn renders text, a tool card and a final summary", () => {
 	assert.deepEqual(summary, { tokens: 120, cancelled: false });
 	const out = plain(view);
 	assert.match(out, /read a\.py/);
-	assert.match(out, /Thought/);
-	assert.match(out, /Let me look\./);
-	assert.match(out, /✔ Read file a\.py/);
-	assert.match(out, /print\('hi'\)/);
+	assert.match(out, /\+ 1 thought, 1 read/, "the finished turn collapses into one row");
 	assert.match(out, /It prints hi\./);
+	assert.doesNotMatch(out, /Let me look\./, "the thought is folded away");
+	assert.doesNotMatch(out, /✔ Read file a\.py/, "the tool card is folded away");
 	assert.equal(out.match(/It prints hi\./g)?.length, 1, "final text is not duplicated");
 	assert.doesNotMatch(out, /\(spinner\)/);
+	assert.equal(transcript.toggleLastTool(), true);
+	const expanded = plain(view);
+	assert.match(expanded, /Thought/);
+	assert.match(expanded, /Let me look\./);
+	assert.match(expanded, /✔ Read file a\.py/);
+	assert.match(expanded, /print\('hi'\)/);
 });
 
 test("toggleLastTool expands and collapses the newest tool card", () => {
@@ -238,10 +243,13 @@ test("cancelling marks unfinished tools interrupted and says so", () => {
 	);
 	assert.equal(summary?.cancelled, true);
 	const out = plain(view);
-	assert.match(out, /○ Shell pytest/);
-	assert.match(out, /interrupted; outcome unknown/);
+	assert.match(out, /\+ 1 command/, "the interrupted tool is folded into the turn row");
 	assert.match(out, /Stopped\./);
 	assert.doesNotMatch(out, /✔ Shell/, "interruption is a presentation fact, never success");
+	assert.equal(transcript.toggleLastTool(), true);
+	const expanded = plain(view);
+	assert.match(expanded, /○ Shell pytest/);
+	assert.match(expanded, /interrupted; outcome unknown/);
 });
 
 test("a normal completion marks unfinished tools unknown, never success or interrupted", () => {
@@ -254,11 +262,14 @@ test("a normal completion marks unfinished tools unknown, never success or inter
 	);
 	assert.equal(summary?.cancelled, false);
 	const out = plain(view);
-	assert.match(out, /\? Shell pytest/);
-	assert.match(out, /completion not reported/, "missing completion is honestly unknown");
-	assert.doesNotMatch(out, /✔ Shell/, "missing completion is never success");
+	assert.match(out, /\+ 1 command/, "the unfinished tool is folded into the turn row");
 	assert.doesNotMatch(out, /interrupted/, "unfinished tool is not marked interrupted on normal completion");
 	assert.doesNotMatch(out, /Stopped\./, "no cancellation notice on normal completion");
+	assert.equal(transcript.toggleLastTool(), true);
+	const expanded = plain(view);
+	assert.match(expanded, /\? Shell pytest/);
+	assert.match(expanded, /completion not reported/, "missing completion is honestly unknown");
+	assert.doesNotMatch(expanded, /✔ Shell/, "missing completion is never success");
 });
 
 test("replay renders stored history", () => {
@@ -271,8 +282,13 @@ test("replay renders stored history", () => {
 	]);
 	const out = plain(view);
 	assert.match(out, /hello/);
-	assert.match(out, /web_search/);
+	assert.match(out, /\+ 1 tool/, "replayed work is collapsed");
 	assert.match(out, /Hi there/);
+	assert.doesNotMatch(out, /web_search/);
+	assert.equal(transcript.toggleLastTool(), true);
+	assert.match(plain(view), /web_search/);
+	assert.equal(transcript.toggleLastTool(), true);
+	assert.match(plain(view), /3 results/);
 });
 
 test("every widget respects the render width", async () => {
@@ -377,7 +393,7 @@ test("a thought row expands and collapses on click", async () => {
 	assert.match(plain(thought, 80), /I should inspect the installer\./);
 });
 
-test("a short turn keeps its tools visible instead of creating a work block", () => {
+test("a short turn collapses and expands like a longer one", () => {
 	const view = new Container();
 	const transcript = new Transcript(view, new FakeSpinner());
 	transcript.addUser("check it");
@@ -386,8 +402,10 @@ test("a short turn keeps its tools visible instead of creating a work block", ()
 	transcript.apply(ev({ type: "tool.complete", id: "one", name: "read_file", result: "ok", isError: false }));
 	transcript.apply(ev({ type: "message.complete", text: "Looks good.", tokens: 2, iterations: 1, toolCalls: 1, cancelled: false }));
 	const out = plain(view, 80);
-	assert.match(out, /Read file a\.py/);
-	assert.doesNotMatch(out, /1 read/);
+	assert.match(out, /\+ 1 read/);
+	assert.doesNotMatch(out, /Read file a\.py/);
+	assert.equal(transcript.toggleLastTool(), true);
+	assert.match(plain(view, 80), /Read file a\.py/);
 });
 
 test("user turns are plain dim-prefixed text without boxes", async () => {

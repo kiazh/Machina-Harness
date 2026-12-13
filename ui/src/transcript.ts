@@ -182,7 +182,7 @@ export class Transcript {
 	}
 
 	toggleLastTool(): boolean {
-		if (this.lastWork && this.lastWork.toolCount >= 3) {
+		if (this.lastWork && (this.lastWork.toolCount >= 3 || this.lastWork.collapsedNow)) {
 			this.lastWork.toggle();
 			this.invalidateRows();
 			return true;
@@ -347,12 +347,10 @@ export class Transcript {
 						notices.push(item);
 					}
 				}
-				if (group.toolCount >= 3) {
+				if (!group.empty) {
 					this.container.addChild(group);
 					group.finish(0);
 					this.lastWork = group;
-				} else {
-					for (const child of group.dissolve()) this.retain(child);
 				}
 				if (finalIndex >= 0) {
 					const final = segment[finalIndex]!;
@@ -532,22 +530,14 @@ export class Transcript {
 			}
 			const elapsed = this.turnStartedAt > 0 ? Date.now() - this.turnStartedAt : 0;
 			const final = this.current;
-			let keepWork = false;
 			if (this.work) {
 				if (final) {
 					this.work.detach(final);
 					if (!this.container.children.includes(final)) this.container.addChild(final);
 				}
 				this.work.finish(elapsed);
-				if (this.work.toolCount < 3) {
-					const index = this.container.children.indexOf(this.work);
-					const children = this.work.dissolve();
-					if (index >= 0) this.container.children.splice(index, 1, ...children);
-					this.lastWork = undefined;
-					this.enforceScrollbackCap();
-				} else {
+				if (!this.work.empty) {
 					this.lastWork = this.work;
-					keepWork = true;
 				}
 				if (this.work.empty) {
 					this.container.removeChild(this.work);
@@ -560,16 +550,14 @@ export class Transcript {
 			this.tools.clear();
 			this.current = undefined;
 			this.turnStartedAt = 0;
-			if (!keepWork) {
-				this.retain(
-					new TurnSummaryLine({
-						elapsedMs: elapsed,
-						tools: this.turnTools,
-						tokens: event.tokens,
-						cancelled: event.cancelled,
-					}),
-				);
-			}
+			this.retain(
+				new TurnSummaryLine({
+					elapsedMs: elapsed,
+					tools: this.turnTools,
+					tokens: event.tokens,
+					cancelled: event.cancelled,
+				}),
+			);
 			this.turnTools = 0;
 			return { tokens: event.tokens, cancelled: event.cancelled };
 		}

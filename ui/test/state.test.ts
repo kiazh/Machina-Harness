@@ -16,6 +16,7 @@ import { applyModel } from "../src/features/models.ts";
 import type { GatewayClient } from "../src/gateway.ts";
 import type { GatewayEvent, SessionInfo } from "../src/protocol.ts";
 import { Transcript } from "../src/transcript.ts";
+import { WorkGroup } from "../src/components/WorkGroup.ts";
 
 const SESSION_A: SessionInfo = {
 	id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
@@ -551,6 +552,11 @@ class FakeSpinner implements Component {
 
 const tev = (e: Record<string, unknown>) => ({ sessionId: "s", turnId: "t", ...e }) as GatewayEvent;
 
+function expandWork(view: Container): void {
+	const group = view.children.find((child) => child instanceof WorkGroup) as WorkGroup | undefined;
+	if (group?.collapsedNow) group.toggle();
+}
+
 function textOf(view: Container, width = 60): string {
 	return view.children
 		.flatMap((child) => (child as Component).render(width))
@@ -564,6 +570,7 @@ test("S07 missing tool completion at normal retirement is unknown, never success
 	transcript.apply(tev({ type: "message.start" }));
 	transcript.apply(tev({ type: "tool.start", id: "1", name: "terminal", args: { command: "npm test" } }));
 	transcript.apply(tev({ type: "message.complete", text: "", tokens: 4, iterations: 1, toolCalls: 1, cancelled: false }));
+	expandWork(view);
 	const out = textOf(view);
 	assert.match(out, /completion not reported/);
 	assert.doesNotMatch(out, /✔ Shell/, "missing completion is never success");
@@ -577,6 +584,7 @@ test("S07 known tool results survive alongside unknown ones", () => {
 	transcript.apply(tev({ type: "tool.complete", id: "1", name: "read_file", result: "ok", isError: false }));
 	transcript.apply(tev({ type: "tool.start", id: "2", name: "terminal", args: {} }));
 	transcript.apply(tev({ type: "message.complete", text: "", tokens: 4, iterations: 1, toolCalls: 2, cancelled: false }));
+	expandWork(view);
 	const out = textOf(view);
 	assert.match(out, /✔ Read file/, "completed tool keeps its reported success");
 	assert.match(out, /completion not reported/);
@@ -590,6 +598,7 @@ test("S08 cancel keeps success and marks the unresolved interrupted", () => {
 	transcript.apply(tev({ type: "tool.complete", id: "1", name: "read_file", result: "ok", isError: false }));
 	transcript.apply(tev({ type: "tool.start", id: "2", name: "terminal", args: {} }));
 	transcript.apply(tev({ type: "message.complete", text: "", tokens: 1, iterations: 1, toolCalls: 2, cancelled: true }));
+	expandWork(view);
 	const out = textOf(view);
 	assert.match(out, /✔ Read file/, "known success survives cancellation");
 	assert.match(out, /interrupted/, "unresolved tool is honestly interrupted");
