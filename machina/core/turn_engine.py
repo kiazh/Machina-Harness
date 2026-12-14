@@ -591,7 +591,9 @@ class TurnEngine:
             return TurnEvent("tool_complete", payload)
         if event_type == "token_usage":
             self._tokens += event.tokens_used
-            self._completion_tokens = int(getattr(self, "_completion_tokens", 0)) + int(getattr(event, "completion_tokens", 0) or 0)
+            self._completion_tokens = int(getattr(self, "_completion_tokens", 0)) + int(
+                getattr(event, "completion_tokens", 0) or 0
+            )
             return TurnEvent(
                 "usage",
                 {
