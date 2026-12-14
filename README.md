@@ -49,7 +49,6 @@
   <img src="docs/assets/readme/demo-turn-collapse.jpg" width="100%" alt="Machina TUI: a finished turn keeps tool loads and model thoughts inside one collapsed + 2 tools row">
 </p>
 
-<p align="center"><sub>Finished turns fold tool calls and model thoughts into one row. Click <code>+</code> or press <code>Ctrl+O</code> to expand.</sub></p>
 
 ## Install
 
