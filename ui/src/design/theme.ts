@@ -1288,25 +1288,31 @@ export function isValidTheme(name: string): boolean {
 
 const MOONSTONE = { surface: "#282339", raisedSurface: "#342e47", border: "#887b9c" };
 
-/** Raw semantic hex palette for a skin (resolved runtime roles). */
+/** Raw semantic hex palette for a skin (resolved runtime roles).
+ * On a transparent canvas the roles are re-derived against the terminal's
+ * default background, so light and dark skins stay legible whatever surface
+ * the operator's terminal uses.
+ */
 export function semanticPalette(name: string): SemanticPalette | undefined {
 	const def = SKINS[name];
-	const full = skinColors[name];
-	if (!def || !full) return undefined;
-	const background = full.background;
+	const base = skinColors[name];
+	if (!def || !base) return undefined;
+	const transparent = !opaqueBackground;
+	const full = transparent ? transparentColorsFor(name) : base;
+	const background = transparent ? activeTerminalBackground() : full.background;
 	const soft = (color: Color) => colorToHex(mixColors(background, color, 0.2));
 	return {
 		background: colorToHex(background),
-		surface: colorToHex(full.toolBg),
-		raisedSurface: colorToHex(full.userBg),
+		surface: transparent ? colorToHex(background) : colorToHex(full.toolBg),
+		raisedSurface: transparent ? colorToHex(background) : colorToHex(full.userBg),
 		border: colorToHex(full.border),
 		text: colorToHex(full.text),
 		muted: colorToHex(full.muted),
 		faint: colorToHex(full.dim),
 		accent: colorToHex(full.accent),
-		accentSoft: name === "codex" ? CODEX_SEMANTIC_START.accentSoft : soft(full.accent),
+		accentSoft: !transparent && name === "codex" ? CODEX_SEMANTIC_START.accentSoft : soft(full.accent),
 		secondary: colorToHex(full.secondary),
-		secondarySoft: name === "codex" ? CODEX_SEMANTIC_START.secondarySoft : soft(full.secondary),
+		secondarySoft: !transparent && name === "codex" ? CODEX_SEMANTIC_START.secondarySoft : soft(full.secondary),
 		success: colorToHex(full.success),
 		warning: colorToHex(full.warning),
 		danger: colorToHex(full.error),
@@ -1384,6 +1390,117 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 
 let currentSkin = "codex";
 
+export type TerminalColorScheme = "dark" | "light";
+export type TerminalBackgroundColor = string | { r: number; g: number; b: number };
+
+let terminalBackground: Color | undefined;
+let terminalColorScheme: TerminalColorScheme | undefined;
+const transparentColorCache = new Map<string, Record<PaletteName, Color>>();
+
+function environmentTerminalScheme(): TerminalColorScheme | undefined {
+	const raw = (process.env.COLORFGBG ?? "").trim();
+	if (!raw) return undefined;
+	const parts = raw.split(";").map((part) => Number.parseInt(part, 10));
+	const index = parts[parts.length - 1];
+	if (index === undefined || !Number.isFinite(index)) return undefined;
+	return index >= 7 ? "light" : "dark";
+}
+
+function activeTerminalBackground(): Color {
+	if (terminalBackground) return terminalBackground;
+	const scheme = terminalColorScheme ?? environmentTerminalScheme() ?? "dark";
+	return parseColor(scheme === "light" ? "#f6f3ec" : "#0b0b0c");
+}
+
+/** Current background colour the transparent canvas resolves against. */
+export function getTerminalBackground(): string {
+	return colorToHex(activeTerminalBackground());
+}
+
+/**
+ * Report the terminal's default background (OSC 11 or a test double).
+ * Transparent palettes are re-derived against it; returns true when the
+ * effective background changed and the UI should restyle.
+ */
+export function setTerminalBackground(color: TerminalBackgroundColor | undefined): boolean {
+	const before = colorToHex(activeTerminalBackground());
+	let next: Color | undefined;
+	if (typeof color === "string") {
+		next = parseColor(color);
+	} else if (
+		color
+		&& Number.isFinite(color.r)
+		&& Number.isFinite(color.g)
+		&& Number.isFinite(color.b)
+	) {
+		next = rgbColor(
+			Math.max(0, Math.min(255, Math.round(color.r))),
+			Math.max(0, Math.min(255, Math.round(color.g))),
+			Math.max(0, Math.min(255, Math.round(color.b))),
+		);
+	}
+	terminalBackground = next;
+	transparentColorCache.clear();
+	return before !== colorToHex(activeTerminalBackground());
+}
+
+/** Report the terminal's light/dark scheme (e.g. DSR 996 notifications). */
+export function setTerminalColorScheme(scheme: TerminalColorScheme | undefined): boolean {
+	if (terminalColorScheme === scheme) return false;
+	const before = colorToHex(activeTerminalBackground());
+	terminalColorScheme = scheme;
+	if (terminalBackground && scheme) {
+		const reported = relativeLuminance(terminalBackground) >= 0.5 ? "light" : "dark";
+		if (reported !== scheme) terminalBackground = undefined;
+	}
+	transparentColorCache.clear();
+	return before !== colorToHex(activeTerminalBackground());
+}
+
+/**
+ * Re-derive one skin's foreground roles for a transparent canvas: no fills
+ * exist, so every role must clear its contrast floor against the terminal's
+ * own background instead of the skin's nominal neutral. Hue is preserved by
+ * mixing toward black/white only as far as the contrast floor requires.
+ */
+function transparentColorsFor(name: string): Record<PaletteName, Color> {
+	const background = activeTerminalBackground();
+	const key = `${name}\0${colorToHex(background)}`;
+	const cached = transparentColorCache.get(key);
+	if (cached) return cached;
+	const base = skinColors[name] ?? skinColors["default"]!;
+	const full: Record<PaletteName, Color> = { ...base };
+	const surfaces = [background];
+	full.text = raiseInk(base.text, surfaces, 7.2);
+	const textContrast = contrastRatio(full.text, background);
+	full.dim = raiseInk(base.dim, surfaces, Math.max(4.5, Math.min(5.4, textContrast - 1.6)));
+	const dimContrast = contrastRatio(full.dim, background);
+	const mutedFloor = Math.max(
+		5.4,
+		Math.min(6.4, textContrast - 0.5, Math.max(dimContrast + 0.8, 5.4)),
+	);
+	full.muted = raiseInk(
+		base.muted,
+		surfaces,
+		Math.min(mutedFloor, Math.max(dimContrast + 0.4, textContrast - 0.4)),
+	);
+	if (contrastRatio(full.muted, background) <= dimContrast + 0.3) {
+		full.muted = raiseInk(
+			base.muted,
+			surfaces,
+			Math.min(Math.max(textContrast - 0.4, dimContrast + 0.4), dimContrast + 0.8),
+		);
+	}
+	for (const role of ["accent", "secondary", "success", "warning", "error", "info"] as const) {
+		full[role] = raiseInk(base[role], surfaces, 5.0);
+	}
+	full.border = raiseInk(base.border, surfaces, 3.2);
+	full.promptInk = full.text;
+	full.background = background;
+	transparentColorCache.set(key, full);
+	return full;
+}
+
 /**
  * Opaque canvas switch. ON (the default) paints every theme surface with its
  * background color exactly as before. OFF emits no background SGR anywhere, so
@@ -1450,6 +1567,7 @@ export function backgroundColorAnsi(color: Color): string {
 const bgAnsi = backgroundColorAnsi;
 
 function colors(): Record<PaletteName, Color> {
+	if (!opaqueBackground) return transparentColorsFor(currentSkin);
 	return skinColors[currentSkin] ?? skinColors["default"]!;
 }
 
@@ -1587,15 +1705,16 @@ export function repairFill(bg: PaletteName, filledLine: string): string {
 	return `${open}${repaired}${BG_CLOSE}`;
 }
 
-/** Content width of a chrome row: transparent chrome spends two cells on edges. */
+/** Content width of a chrome row: transparent rows keep a one-cell margin. */
 export function chromeInner(width: number): number {
 	const total = Math.max(1, Math.floor(width));
 	return opaqueBackground ? total : Math.max(1, total - 2);
 }
 
 /**
- * One chrome row on a transparent canvas: no fill, so a dim `│` edge on each
- * side keeps the region readable. In opaque mode the row is returned as-is.
+ * One chrome row on a transparent canvas: no fill, no side rules. Used for
+ * pane rows that live inside an explicit frame (the editor splits its own
+ * frame); in opaque mode the row is returned as-is.
  */
 export function chromeLine(line: string, width: number): string {
 	const total = Math.max(0, Math.floor(width));
@@ -1609,17 +1728,28 @@ export function chromeLine(line: string, width: number): string {
 	return `${edge}│${clipped}${pad}│\x1b[0m`;
 }
 
-/** Paint a complete overlay row, including whitespace and nested ANSI resets.
- * Ordinary text always has explicit ink; a terminal's own light/dark defaults
- * must never decide whether a menu label or form value can be read.
+/** Paint a complete surface row, including whitespace and nested ANSI resets.
+ * On an opaque canvas this fills the row; on a transparent canvas it drops
+ * every background SGR and keeps a clean one-cell margin instead of drawing
+ * side rules around every bar, rail and pane. Explicit frames belong to the
+ * components that render boxes (menus, composer, editor, cards).
  */
-export function surfaceLine(line: string, width: number, raised = false): string {
+export function surfaceLine(line: string, width: number, raised = false, margin = true): string {
 	const total = Math.max(0, Math.floor(width));
-	// Transparent canvas paints no fill, so chrome keeps a visible outline:
-	// without it the bars, panes and composer dissolve into the terminal.
-	if (!opaqueBackground) return chromeLine(line, total);
-	const palette = semanticPalette(currentSkin)!;
 	const ink = foregroundAnsi(backdropColor(colors().text, false), mode);
+	if (!opaqueBackground) {
+		const margined = margin && total >= 3;
+		const inner = Math.max(0, total - (margined ? 2 : 0));
+		const body = stripBackground(line);
+		const clipped = truncateToWidth(body, inner, "");
+		const padded = `${clipped}${" ".repeat(Math.max(0, inner - visibleWidth(clipped)))}`;
+		const normalized = padded
+			.split(FULL_RESET).join(`${FULL_RESET}${ink}`)
+			.split("\x1b[39m").join(`\x1b[39m${ink}`);
+		const edge = margined ? " " : "";
+		return `${edge}${ink}${normalized}${edge}${FULL_RESET}`;
+	}
+	const palette = semanticPalette(currentSkin)!;
 	const fill = bgAnsi(backdropColor(parseColor(raised ? palette.raisedSurface : palette.surface), true));
 	const padded = `${line}${" ".repeat(Math.max(0, width - visibleWidth(line)))}`;
 	const body = padded.split(FULL_RESET).join(`${FULL_RESET}${ink}${fill}`)

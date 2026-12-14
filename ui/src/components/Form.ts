@@ -12,12 +12,13 @@ import {
 	Key,
 	matchesKey,
 	truncateToWidth,
+	visibleWidth,
 	wrapTextWithAnsi,
 	type Component,
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { ICONS } from "../design/icons.ts";
-import { surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, surfaceLine, theme } from "../theme.ts";
 
 export interface TextFormOptions {
 	title: string;
@@ -103,7 +104,7 @@ export class TextForm implements Component {
 	}
 
 	render(width: number): string[] {
-		const content = Math.max(1, width);
+		const content = Math.max(1, width - (isOpaqueBackground() ? 0 : 2));
 		// Follow App's full-screen overlay sheet (100%, no bottom margin):
 		// optional guidance yields space to the cursor, count, errors, and
 		// controls.
@@ -147,7 +148,7 @@ export class TextForm implements Component {
 		out.push(...errors.map((line) => truncateToWidth(theme.error(`✗ ${line}`), content)));
 		const hints = content >= 56 ? "enter save · shift+enter newline · ctrl+s save · esc cancel" : "enter save · ctrl+s save · esc cancel";
 		if (statusRows >= 1) out.push(truncateToWidth(theme.dim(hints), content));
-		return out.map((line) => surfaceLine(line, content));
+		return out.map((line) => surfaceLine(line, width));
 	}
 
 	invalidate(): void {
@@ -281,7 +282,9 @@ export class SecretForm implements Component {
 	}
 
 	render(width: number): string[] {
-		const content = Math.max(1, width);
+		const transparent = !isOpaqueBackground();
+		const framed = transparent && width >= 4;
+		const content = Math.max(1, width - (transparent ? 2 : 0));
 		const out = [truncateToWidth(theme.accentBold(this.title), content)];
 		if (this.description) out.push(truncateToWidth(theme.dim(this.description), content));
 		this.input.focused = this.focused;
@@ -294,7 +297,19 @@ export class SecretForm implements Component {
 					: "enter save · ctrl+s save · esc cancel"
 				: "enter save · ctrl+s save · esc cancel";
 		out.push(truncateToWidth(theme.dim(hints), content));
-		return out.map((line) => surfaceLine(line, content));
+		if (!framed) return out.map((line) => surfaceLine(line, width));
+		const border = theme.border;
+		const padTo = (line: string): string => {
+			const clipped = truncateToWidth(line, content);
+			return `${clipped}${" ".repeat(Math.max(0, content - visibleWidth(clipped)))}`;
+		};
+		const rule = (left: string, right: string): string =>
+			border(`${left}${"─".repeat(Math.max(0, width - 2))}${right}`);
+		return [
+			rule("╭", "╮"),
+			...out.map((line) => `${border("│")}${padTo(line)}${border("│")}`),
+			rule("╰", "╯"),
+		];
 	}
 
 	invalidate(): void {}

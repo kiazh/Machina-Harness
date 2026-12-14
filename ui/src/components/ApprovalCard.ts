@@ -295,21 +295,33 @@ export class ApprovalCard implements Component {
 			const clipped = truncateToWidth(` Approval required · ${this.recorded}`, room, "…", true);
 			heading = `${clipped}${" ".repeat(Math.max(1, room - visibleWidth(clipped) + 1))}${theme.muted(request)} `;
 		}
+		if (!isOpaqueBackground() && width >= 4) {
+			// Transparent canvas: the dock as a complete bordered box. Every
+			// content row stays inside the side rules; selection fills only the
+			// inner width so the frame stays intact around it.
+			const title = truncateToWidth(` Approval required · ${this.recorded}`, Math.max(0, width - 4), "…", true);
+			const fill = Math.max(0, width - 4 - visibleWidth(title));
+			const top = `${theme.border("╭─")}${theme.bold(theme.warning(title))}${theme.border(`${"─".repeat(fill)}─╮`)}`;
+			const bottom = theme.border(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
+			const frameRow = (line: string): string => {
+				const clipped = truncateToWidth(line, inner, "…");
+				const padded = `${clipped}${" ".repeat(Math.max(0, inner - visibleWidth(clipped)))}`;
+				return `${theme.border("│")}${padded}${theme.border("│")}`;
+			};
+			const body = [
+				frameRow(theme.text(` ${question}`)),
+				...choices.map(frameRow),
+				...(this.error ? [frameRow(theme.error(` ${this.error}`))] : []),
+				frameRow(theme.muted(` ${hint}`)),
+			];
+			return [truncateToWidth(top, width, "", true), ...body, truncateToWidth(bottom, width, "", true)];
+		}
 		const body = [
 			surfaceLine(theme.text(truncateToWidth(` ${question}`, width, "…", true)), width, true),
 			...choices.map(line => surfaceLine(line, width, true)),
 			...(this.error ? [surfaceLine(` ${theme.error(truncateToWidth(this.error, Math.max(0, width - 1), "…"))}`, width, true)] : []),
 			surfaceLine(truncateToWidth(` ${theme.muted(hint)}`, width, "…"), width, true),
 		];
-		if (!isOpaqueBackground()) {
-			// Transparent canvas: the same dock, drawn as a real box. Very narrow
-			// widths clip the frame rather than overflow the pane.
-			const title = truncateToWidth(` Approval required · ${this.recorded}`, Math.max(0, width - 4), "…", true);
-			const fill = Math.max(0, width - 4 - visibleWidth(title));
-			const top = `${theme.border("╭─")}${theme.bold(theme.warning(title))}${theme.border(`${"─".repeat(fill)}─╮`)}`;
-			const bottom = theme.border(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
-			return [truncateToWidth(top, width, "", true), ...body, truncateToWidth(bottom, width, "", true)];
-		}
 		const lines = tight
 			? body
 			: [surfaceLine(theme.bold(theme.warning(heading)), width, true), ...body];

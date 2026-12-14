@@ -1177,11 +1177,11 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "docker, native, and existing. Setup writes .env at 0600, applies the schema, and "
             "exits nonzero when the post-setup check fails. `machina doctor` and `machina "
             "status` verify installation and runtime health.",
-            "Update: the installer pins a release/commit; auto-update checks origin/main only "
-            "for a clean source checkout and refuses a dirty worktree. MACHINA_AUTO_UPDATE=0 "
-            "disables it. `machina update`/`upgrade` are CLI commands. There are no destructive "
-            "reverse migrations; rollback is a verified backup restore plus the prior pinned "
-            "artifacts.",
+            "Update: source checkouts fast-forward origin/main when clean; package installs "
+            "check published releases at launch and via `machina update`/`upgrade`, verify "
+            "checksums, and switch runtimes without Setup. MACHINA_AUTO_UPDATE=0 disables it. "
+            "Rollback is a verified backup restore plus prior artifacts; there are no "
+            "destructive reverse migrations.",
             "Configuration precedence: per-call/session override, then MACHINA_<KEY>, then a "
             "documented legacy variable, then config.yaml, then default. Secrets use the same "
             "environment precedence, then mounted <ENV_NAME>_FILE, then Vault/AWS. YAML "

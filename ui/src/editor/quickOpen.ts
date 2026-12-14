@@ -30,7 +30,7 @@ import {
 import { ICONS } from "../design/icons.ts";
 import { truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "./display.ts";
-import { selectionBar, surfaceLine, theme } from "../theme.ts";
+import { chromeInner, selectionBar, surfaceLine, theme } from "../theme.ts";
 import type {
 	WorkspaceQuickOpenEntry,
 	WorkspaceQuickOpenResult,
@@ -225,10 +225,11 @@ export class QuickOpenPane implements Component {
 
 	render(width: number): string[] {
 		const total = Math.max(0, width);
+		const contentWidth = chromeInner(total);
 		return this.layout().map((row) => {
-			const line = truncateDisplay(this.styleRow(row), total);
+			const line = truncateDisplay(this.styleRow(row), contentWidth);
 			if (row.kind === "entry" && row.selected) {
-				return surfaceLine(selectionBar(line, total), total);
+				return surfaceLine(selectionBar(line, contentWidth), total);
 			}
 			return surfaceLine(line, total);
 		});

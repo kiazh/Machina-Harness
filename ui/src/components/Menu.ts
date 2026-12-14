@@ -6,7 +6,7 @@
 import { Key, matchesKey, truncateToWidth, visibleWidth, type Component, type OverlayOptions, type SelectItem, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { ICONS } from "../design/icons.ts";
 import { sanitizeDisplay } from "../design/text.ts";
-import { selectionBar, surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, selectionBar, surfaceLine, theme } from "../theme.ts";
 
 export type { SelectItem };
 
@@ -214,7 +214,8 @@ export class Menu implements Component {
 	private rowBudget(): number {
 		const cap = this.visibleRows;
 		if (!this.tui) return cap === "full" ? Number.MAX_SAFE_INTEGER : cap;
-		const live = Math.max(1, (this.tui.terminal.rows ?? 24) - MENU_RESERVED_ROWS);
+		const frameRows = isOpaqueBackground() ? 0 : 2;
+		const live = Math.max(1, (this.tui.terminal.rows ?? 24) - MENU_RESERVED_ROWS - frameRows);
 		return cap === "full" ? live : Math.min(cap, live);
 	}
 
@@ -294,13 +295,15 @@ export class Menu implements Component {
 			return { handled: true, focus: true, render: true };
 		}
 		if (!this.multiSelect || event.button !== "left") return undefined;
-		const content = Math.max(1, event.width);
+		const framed = !isOpaqueBackground() && event.width >= 4;
+		const content = Math.max(1, event.width - (framed ? 2 : 0));
 		const pad = content >= 8 ? MENU_PADDING_X : content >= 4 ? 1 : 0;
 		const inner = Math.max(1, content - pad * 2);
 		const selected = this.selectedValue;
 		const window = this.visibleWindow(this.filtered(), inner);
-		// Item rows start after the (possibly multi-line) title + filter row.
-		let row = event.y - this.titleLines().length - 1;
+		// Item rows start after the top border (transparent frame), the
+		// (possibly multi-line) title, and the filter row.
+		let row = event.y - (framed ? 1 : 0) - this.titleLines().length - 1;
 		if (row < 0) return undefined;
 		for (const item of window) {
 			const entry = this.itemRows(item, inner, selected);
@@ -376,8 +379,9 @@ export class Menu implements Component {
 	}
 
 	render(width: number): string[] {
-		const content = Math.max(1, width);
 		const total = Math.max(0, width);
+		const framed = !isOpaqueBackground() && total >= 4;
+		const content = Math.max(1, total - (framed ? 2 : 0));
 		const pad = content >= 8 ? MENU_PADDING_X : content >= 4 ? 1 : 0;
 		const inner = Math.max(1, content - pad * 2);
 		const frame = (line: string): string => {
@@ -436,12 +440,32 @@ export class Menu implements Component {
 		// The action hint keeps the full row: it is a footer, and truncating it
 		// for decorative side padding would hide the escape/confirm affordance.
 		// Indent it only when the complete hint still fits inside the padding.
-		const hint = truncateToWidth(theme.dim(this.hint), content);
-		out.push(
-			visibleWidth(this.hint) + pad * 2 <= content
-				? `${" ".repeat(pad)}${hint}`
-				: hint,
-		);
+		if (framed) {
+			const hintPad = Math.max(1, Math.min(pad, content - 1));
+			const hint = truncateToWidth(theme.dim(this.hint), Math.max(1, content - hintPad * 2));
+			out.push(`${" ".repeat(hintPad)}${hint}`);
+		} else {
+			const hint = truncateToWidth(theme.dim(this.hint), content);
+			out.push(
+				visibleWidth(this.hint) + pad * 2 <= content
+					? `${" ".repeat(pad)}${hint}`
+					: hint,
+			);
+		}
+		if (framed) {
+			const border = theme.border;
+			const padTo = (line: string): string => {
+				const clipped = truncateToWidth(line, content);
+				return `${clipped}${" ".repeat(Math.max(0, content - visibleWidth(clipped)))}`;
+			};
+			const rule = (left: string, right: string): string =>
+				border(`${left}${"─".repeat(Math.max(0, total - 2))}${right}`);
+			return [
+				rule("╭", "╮"),
+				...out.map((line) => `${border("│")}${padTo(line)}${border("│")}`),
+				rule("╰", "╯"),
+			];
+		}
 		return out.map((line) => surfaceLine(truncateToWidth(line, total), total, true));
 	}
 

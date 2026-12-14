@@ -163,9 +163,10 @@ export class WorkspaceDivider implements Component {
 		// The HStack clips the column to its real height after the footer and
 		// gap rows are taken; rendering the full viewport height paints the rule
 		// to the last row without duplicating the shell's row math.
-		// Opaque canvases get a quiet colour gutter; transparent terminals keep
-		// the one-cell edge because there is no fill to separate the panes.
-		const gutter = isOpaqueBackground() ? theme.toolBg(" ") : theme.border("│");
+		// Opaque canvases get a quiet colour gutter. On a transparent canvas
+		// the adjacent panes draw their own complete frames, so the divider
+		// stays a plain gap instead of doubling their side rules.
+		const gutter = isOpaqueBackground() ? theme.toolBg(" ") : " ";
 		return Array.from({ length: rows }, () => gutter);
 	}
 

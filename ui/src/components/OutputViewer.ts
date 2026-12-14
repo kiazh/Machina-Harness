@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { LIMITS } from "../design/tokens.ts";
 import { sanitizeDisplay, truncateUtf8ByBytes } from "../design/text.ts";
-import { surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, surfaceLine, theme } from "../theme.ts";
 
 export interface OutputRecord {
 	sessionId: string;
@@ -170,7 +170,8 @@ export class OutputViewer implements Component {
 
 	render(width: number): string[] {
 		const total = Math.max(0, width);
-		const content = Math.max(1, width);
+		const margin = !isOpaqueBackground() && width >= 3 ? 2 : 0;
+		const content = Math.max(1, width - margin);
 		const rows = this.tui?.terminal.rows ?? 24;
 		const wrapped = this.wrappedCache?.text === this.record.text && this.wrappedCache.width === content
 			? this.wrappedCache.rows : sanitizeDisplay(this.record.text || "(empty result)")

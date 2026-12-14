@@ -5,7 +5,7 @@
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { sanitizeLabelText } from "../design/text.ts";
 import type { StatusRow } from "./StatusPage.ts";
-import { surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, surfaceLine, theme } from "../theme.ts";
 
 export interface SidebarFamilyRow {
 	title: string;
@@ -62,15 +62,19 @@ export class SessionSidebar implements Component {
 	render(width: number): string[] {
 		const total = Math.max(0, width);
 		if (total < 8) return [];
-		const inner = Math.max(1, total - 2);
-		const row = (text: string): string =>
-			surfaceLine(truncateToWidth(`  ${text}`, total, "…"), total, true);
+		const transparent = !isOpaqueBackground();
+		const inner = Math.max(1, total - (transparent ? 3 : 2));
+		const row = (text: string): string => transparent
+			? `${theme.border("│")}${surfaceLine(truncateToWidth(text, inner, "…"), total - 1, true)}`
+			: surfaceLine(truncateToWidth(`  ${text}`, total, "…"), total, true);
 		const section = (label: string): string => row(theme.dim(label));
 		const snap = this.snapshot();
 		// The command bar already carries the session title. Start one row
 		// below it and let Context lead, so "Buddy" is not printed twice.
-		// One unfilled row keeps the rail from touching the command bar.
-		const out: string[] = [""];
+		// One unfilled row keeps the rail from touching the command bar; on a
+		// transparent canvas it still carries the single divider column so the
+		// rule spans the rail's full height.
+		const out: string[] = [transparent ? row("") : ""];
 
 		const tokens = compactTokens(snap.contextTokens);
 		const percent = snap.contextPercent === null ? "—" : `${Math.round(snap.contextPercent)}%`;

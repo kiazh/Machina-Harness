@@ -11,12 +11,13 @@ import {
 	matchesKey,
 	renderImage,
 	truncateToWidth,
+	visibleWidth,
 	type Component,
 	type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import type { WorkspacePreviewImage, WorkspacePreviewResult } from "../workspace/protocol.ts";
 import { sanitizeDisplay, wrapDisplay } from "../design/text.ts";
-import { markdownTheme, surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, markdownTheme, surfaceLine, theme } from "../theme.ts";
 import { spaceBeforeHeadings } from "./AssistantTurn.ts";
 import { latexBlocks } from "../editor/latexDocument.ts";
 import { markdownBlocks } from "./previewBlocks.ts";
@@ -134,8 +135,15 @@ export class FilePreviewPane implements Component {
 		this.top = Math.max(0, Math.min(this.top + delta, max));
 	}
 
+	private framed(): boolean {
+		// Borders cost two rows; keep the header, one body row and the footer
+		// visible (6 rows); shorter panes fall back to the unframed surface.
+		return !isOpaqueBackground() && this.rows >= 6;
+	}
+
 	private bodyRows(): number {
-		return Math.max(1, this.rows - this.header().length - this.footer().length);
+		const borderRows = this.framed() ? 2 : 0;
+		return Math.max(1, this.rows - this.header().length - this.footer().length - borderRows);
 	}
 
 	private header(): string[] {
@@ -247,19 +255,34 @@ export class FilePreviewPane implements Component {
 		const inner = Math.max(1, total - 2);
 		const header = this.header();
 		const footer = this.footer();
+		const framed = this.framed();
 		const body = this.bodyLines(inner);
-		const budget = Math.max(1, this.rows - header.length - footer.length);
+		const borderRows = framed ? 2 : 0;
+		const rowBudget = this.rows - borderRows;
+		const budget = Math.max(1, rowBudget - header.length - footer.length);
 		const max = Math.max(0, body.length - budget);
 		this.top = Math.max(0, Math.min(this.top, max));
 		const visible = body.slice(this.top, this.top + budget);
 		const out = [...header, ...visible, ...footer];
-		while (out.length < this.rows) out.push("");
-		if (out.length > this.rows) out.length = this.rows;
-		return out.map((line) => {
-			// Image protocol lines are placement commands, never text rows.
+		while (out.length < rowBudget) out.push("");
+		if (out.length > rowBudget) out.length = rowBudget;
+		if (!framed) {
+			return out.map((line) => {
+				// Image protocol lines are placement commands, never text rows.
+				if (line.includes("\x1b_G") || line.includes("\x1b]1337;File=")) return line;
+				return surfaceLine(truncateToWidth(line, total), total, true);
+			});
+		}
+		const border = theme.border;
+		const rule = (left: string, right: string): string =>
+			border(`${left}${"─".repeat(Math.max(0, total - 2))}${right}`);
+		const rows = out.map((line) => {
 			if (line.includes("\x1b_G") || line.includes("\x1b]1337;File=")) return line;
-			return surfaceLine(truncateToWidth(line, total), total, true);
+			const clipped = truncateToWidth(line, inner, "…");
+			const padded = `${clipped}${" ".repeat(Math.max(0, inner - visibleWidth(clipped)))}`;
+			return `${border("│")}${padded}${border("│")}`;
 		});
+		return [rule("╭", "╮"), ...rows, rule("╰", "╯")];
 	}
 }
 

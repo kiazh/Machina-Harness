@@ -4,7 +4,7 @@
 
 import { Key, matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { sanitizeDisplay } from "../design/text.ts";
-import { surfaceLine, theme } from "../theme.ts";
+import { isOpaqueBackground, surfaceLine, theme } from "../theme.ts";
 
 export interface OAuthProgressCallbacks {
 	onOpen(): void;
@@ -91,7 +91,8 @@ export class OAuthProgress implements Component {
 	}
 
 	render(width: number): string[] {
-		const content = Math.max(1, width);
+		const margin = !isOpaqueBackground() && width >= 3 ? 2 : 0;
+		const content = Math.max(1, width - margin);
 		const out = [truncateToWidth(theme.accentBold(this.title), content)];
 		out.push(truncateToWidth(this.status, content));
 		const hint = this.loginUrl
@@ -111,6 +112,6 @@ export class OAuthProgress implements Component {
 			out.push(...wrapped.slice(this.scrollTop, this.scrollTop + this.viewportRows));
 		}
 		out.push(...controls);
-		return out.map((line) => surfaceLine(line, content));
+		return out.map((line) => surfaceLine(line, width));
 	}
 }

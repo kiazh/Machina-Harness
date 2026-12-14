@@ -88,7 +88,7 @@ Then run:
 machina install
 ```
 
-Run `machina` to open the workbench again, or `machina uninstall` to review what to remove.
+Run `machina` to open the workbench again, or `machina uninstall` to review what to remove. Package installs check for a newer release at interactive launch and via `machina update`; set `MACHINA_AUTO_UPDATE=0` to skip launch-time checks.
 
 Setup asks for your database, model provider, and optional MCP connectors. It
 provisions PostgreSQL, applies the schema, verifies the install, and launches

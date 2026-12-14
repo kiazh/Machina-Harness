@@ -134,6 +134,8 @@ export interface FeatureHost {
 	clear(): void;
 	/** Re-resolve theme colors without clearing the transcript (skin change). */
 	restyle(): void;
+	/** Re-query terminal default colors after transparent background changes. */
+	refreshTerminalTheme?(): void;
 	exit(): Promise<void>;
 	/**
 	 * Integrated workspace surface (T3/T6/T12). Optional: hosts without the

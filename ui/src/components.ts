@@ -392,13 +392,22 @@ export class ComposerBox extends Box {
 		const paint = (line: string) => `${margin}${surfaceLine(truncateToWidth(line, outer, "…", true), outer, true)}`;
 		// Transparent canvas: a real box (corners, side rules) so the input is
 		// an object on the terminal instead of floating text.
+		const boxInner = Math.max(0, outer - 2);
+		const paintBox = (line: string): string => {
+			const clipped = truncateToWidth(line, boxInner, "…");
+			const padded = `${clipped}${" ".repeat(Math.max(0, boxInner - visibleWidth(clipped)))}`;
+			return `${margin}${theme.border("│")}${padded}${theme.border("│")}`;
+		};
 		const boxTop = (): string => `${margin}${theme.border(`╭${"─".repeat(Math.max(0, outer - 2))}╮`)}`;
 		const boxBottom = (): string => `${margin}${theme.border(`╰${"─".repeat(Math.max(0, outer - 2))}╯`)}`;
 		const withDock = (rows: string[]): string[] =>
 			framed
 				? [
 					transparent ? boxTop() : paint(""),
-					...rows.map(line => paint(`  ${truncateToWidth(line, outer - 4, "…")}`)),
+					...rows.map(line => {
+						const innerLine = `  ${truncateToWidth(line, outer - 4, "…")}`;
+						return transparent ? paintBox(innerLine) : paint(innerLine);
+					}),
 					transparent ? boxBottom() : paint(""),
 				]
 				: rows;
@@ -458,7 +467,8 @@ export class ComposerBox extends Box {
 	override handleMouse(event: TuiMouseEvent): ReturnType<Box["handleMouse"]> {
 		const { framed, inset, editorWidth } = this.geometry(event.width);
 		const topRule = framed ? 1 : 0;
-		const xOffset = inset + (framed ? 4 : 2);
+		const border = framed && !isOpaqueBackground() ? 1 : 0;
+		const xOffset = inset + border + (framed ? 4 : 2);
 		if (event.x < xOffset || event.x >= xOffset + editorWidth || event.y < topRule) return undefined;
 		return super.handleMouse({
 			...event,

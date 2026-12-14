@@ -15,6 +15,9 @@ export {
 	repairFill,
 	selectListTheme,
 	selectionBar,
+	getTerminalBackground,
+	setTerminalBackground,
+	setTerminalColorScheme,
 	chromeInner,
 	chromeLine,
 	isBackdropDimmed,
@@ -30,4 +33,9 @@ export {
 	skinDescription,
 	theme,
 } from "./design/theme.ts";
-export type { PaletteName, SemanticPalette } from "./design/theme.ts";
+export type {
+	PaletteName,
+	SemanticPalette,
+	TerminalBackgroundColor,
+	TerminalColorScheme,
+} from "./design/theme.ts";

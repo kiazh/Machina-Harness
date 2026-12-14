@@ -57,6 +57,7 @@ export async function applySkin(host: FeatureHost, name: string): Promise<void> 
 export async function applyBackgroundTransparency(host: FeatureHost, transparent: boolean): Promise<void> {
 	setOpaqueBackground(!transparent);
 	host.restyle();
+	host.refreshTerminalTheme?.();
 	try {
 		await host.request("config.set", { key: "transparent_background", value: transparent, persist: true });
 	} catch {

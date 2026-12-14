@@ -19,7 +19,7 @@
 
 import { type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { sanitizeLabelText } from "../design/text.ts";
-import { chromeInner, theme } from "../design/theme.ts";
+import { chromeInner, isOpaqueBackground, surfaceLine, theme } from "../design/theme.ts";
 
 /** Equalizer frames for the "audio is playing" animation. */
 export const SOUND_FRAMES = ["▂▄▆", "▄▆▂", "▆▂▄", "▂▆▄"] as const;
@@ -213,18 +213,29 @@ export class NowPlayingBar implements PinnedBarBudget {
 	render(width: number): string[] {
 		if (!this.visible || width <= 0 || this.rows <= 0) return [];
 		const state = this.state;
+		const opaque = isOpaqueBackground();
+		const contentWidth = opaque ? width : Math.max(1, width - 2);
+		const finish = (lines: string[]): string[] => opaque
+			? lines
+			: lines.map((line) => surfaceLine(line, width));
 		if (!state?.title) {
 			// No track: one honest line. A denied Automation permission keeps
 			// its needs-permission wording (with the actionable error), never
 			// the "Nothing playing" empty line.
+			if (!opaque) return finish([` ${this.compactLine(Math.max(1, contentWidth - 1))}`]);
 			return [` ${this.compactLine(chromeInner(width) - 1)}`];
 		}
 		if (this.rows >= 3) {
-			return [this.titleLine(width), this.metaLine(width), this.transportLine(width)];
+			return finish([
+				this.titleLine(contentWidth),
+				this.metaLine(contentWidth),
+				this.transportLine(contentWidth),
+			]);
 		}
 		if (this.rows === 2) {
-			return [this.titleLine(width), this.transportLine(width)];
+			return finish([this.titleLine(contentWidth), this.transportLine(contentWidth)]);
 		}
+		if (!opaque) return finish([` ${this.compactLine(Math.max(1, contentWidth - 1))}`]);
 		return [` ${this.compactLine(chromeInner(width) - 1)}`];
 	}
 

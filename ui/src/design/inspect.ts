@@ -16,7 +16,7 @@ export function inspectLayout(width: number, height: number) {
 		combine(list = "", detail = ""): string {
 			const prefix = " ".repeat(inset);
 			if (!split) return prefix + (list || detail);
-			return `${prefix}${surfaceLine(truncateToWidth(list, listWidth, "…", true), listWidth)} ${theme.border("│")} ${detail}`;
+			return `${prefix}${surfaceLine(truncateToWidth(list, listWidth, "…", true), listWidth, false, false)} ${theme.border("│")} ${detail}`;
 		},
 	};
 }

@@ -39,7 +39,7 @@ import {
 import { ICONS } from "../design/icons.ts";
 import { displayWidth, truncateDisplay } from "../design/text.ts";
 import { sanitizeDisplay } from "./display.ts";
-import { chromeInner, selectionBar, surfaceLine, theme } from "../theme.ts";
+import { chromeInner, isOpaqueBackground, selectionBar, surfaceLine, theme } from "../theme.ts";
 import type { WorkspaceListEntry, WorkspaceListResult } from "../workspace/protocol.ts";
 
 /** Disclosure and marker glyphs; every state also carries text, never color alone. */
@@ -573,12 +573,13 @@ export class ExplorerPane implements Component {
 	render(width: number): string[] {
 		const total = Math.max(0, Math.floor(width));
 		this.lastWidth = total;
+		const contentWidth = chromeInner(total);
 		const selectedId = this.model.selectedId();
 		return this.layoutRows().map((row) => {
 			const selected = selectedId !== null && rowId(row) === selectedId;
-			const line = truncateDisplay(this.styleRow(row, selected), total);
+			const line = truncateDisplay(this.styleRow(row, selected), contentWidth);
 			if (selected) {
-				return surfaceLine(selectionBar(stripTerminalSequences(line), total), total);
+				return surfaceLine(selectionBar(stripTerminalSequences(line), contentWidth), total);
 			}
 			return surfaceLine(line, total, row.type === "header");
 		});
@@ -637,8 +638,9 @@ export class ExplorerPane implements Component {
 			case "entry": {
 				const node = row.node;
 				this.model.select(node.id);
+				const pointerX = event.x - (isOpaqueBackground() ? 0 : 1);
 				// The disclosure cell (glyph + its trailing space) toggles.
-				if (node.expandable && event.x >= row.glyphColumn && event.x <= row.glyphColumn + 1) {
+				if (node.expandable && pointerX >= row.glyphColumn && pointerX <= row.glyphColumn + 1) {
 					void this.model.toggleDirectory(node.entry.path);
 					return { handled: true, focus: true, render: true };
 				}

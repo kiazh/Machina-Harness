@@ -2,15 +2,225 @@
 
 from __future__ import annotations
 
+import base64
+import contextlib
+import hashlib
+import http.server
 import json
 import os
 import shutil
 import subprocess
+import tarfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+NPM_DIR = ROOT / "distribution" / "npm"
+NPM_VERSION = json.loads((NPM_DIR / "package.json").read_text(encoding="utf-8"))["version"]
+requires_node_posix = pytest.mark.skipif(
+    os.name == "nt" or not shutil.which("node"),
+    reason="requires Node and POSIX",
+)
+
+_FAKE_UPDATE_INSTALL_SH = """#!/bin/sh
+set -eu
+printf 'install:%s\\n' "$*" >> "$MACHINA_HOME/update-calls"
+mkdir -p .venv/bin
+cat > .venv/bin/machina <<'MACHINA_FAKE_EOF'
+#!/bin/sh
+printf 'new:%s\\n' "$*" >> "$MACHINA_HOME/calls"
+echo "FAKE-RUNTIME-new $*"
+exit 0
+MACHINA_FAKE_EOF
+chmod +x .venv/bin/machina
+"""
+
+
+def _launcher_cmd(*args: str) -> list[str]:
+    return ["node", str(NPM_DIR / "bin" / "machina.cjs"), *args]
+
+
+def _launcher_env(home: Path, registry_url: str, **overrides: str) -> dict[str, str]:
+    env = {
+        **os.environ,
+        "MACHINA_HOME": str(home),
+        "MACHINA_ENV_FILE": str(home / ".env"),
+        "MACHINA_UPDATE_REGISTRY_URL": registry_url,
+    }
+    env.pop("MACHINA_AUTO_UPDATE", None)
+    env.pop("CI", None)
+    env.update(overrides)
+    return env
+
+
+def _fake_runtime(home: Path, runtime_version: str, name: str = "old") -> Path:
+    checkout = home / "package-install" / runtime_version
+    executable = checkout / ".venv" / "bin" / "machina"
+    executable.parent.mkdir(parents=True)
+    executable.write_text(
+        "#!/bin/sh\n"
+        f'printf \'{name}:%s\\n\' "$*" >> "$MACHINA_HOME/calls"\n'
+        f'echo "FAKE-RUNTIME-{name} $*"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    (checkout / ".package-setup-complete").write_text("", encoding="utf-8")
+    (home / ".env").write_text("MACHINA_API_KEY=test\n", encoding="utf-8")
+    return checkout
+
+
+@contextlib.contextmanager
+def _http_registry():
+    routes: dict[str, tuple[int, bytes, str]] = {}
+    requests: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            entry = routes.get(self.path)
+            if entry is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            status, body, content_type = entry
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        yield f"http://{host}:{port}", routes, requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _build_update_release(
+    tmp_path: Path,
+    version: str,
+    base_url: str,
+    *,
+    bad_package_integrity: bool = False,
+    bad_source_sha: bool = False,
+) -> tuple[dict[str, tuple[bytes, str]], dict]:
+    source_top = tmp_path / f"release-source-{version}" / f"machina-setup-source-{version}"
+    source_top.mkdir(parents=True)
+    install = source_top / "install.sh"
+    install.write_text(_FAKE_UPDATE_INSTALL_SH, encoding="utf-8")
+    install.chmod(0o755)
+    source_tar = tmp_path / f"machina-setup-source-{version}.tar.gz"
+    with tarfile.open(source_tar, "w:gz") as archive:
+        archive.add(source_top, arcname=source_top.name)
+    source_bytes = source_tar.read_bytes()
+    source_route = f"/machina-setup-source-{version}.tar.gz"
+
+    package_dir = tmp_path / f"release-npm-{version}" / "package"
+    package_dir.mkdir(parents=True)
+    (package_dir / "source.json").write_text(
+        json.dumps(
+            {
+                "url": f"{base_url}{source_route}",
+                "sha256": "0" * 64 if bad_source_sha else hashlib.sha256(source_bytes).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (package_dir / "package.json").write_text(
+        json.dumps({"name": "machina-harness", "version": version}),
+        encoding="utf-8",
+    )
+    npm_tar = tmp_path / f"machina-harness-{version}.tgz"
+    with tarfile.open(npm_tar, "w:gz") as archive:
+        archive.add(package_dir, arcname="package")
+    npm_bytes = npm_tar.read_bytes()
+    npm_route = f"/machina-harness-{version}.tgz"
+    digest = hashlib.sha512(b"tampered" if bad_package_integrity else npm_bytes).digest()
+    latest = {
+        "name": "machina-harness",
+        "version": version,
+        "dist": {
+            "tarball": f"{base_url}{npm_route}",
+            "integrity": "sha512-" + base64.b64encode(digest).decode("ascii"),
+            "shasum": hashlib.sha1(npm_bytes).hexdigest(),
+        },
+    }
+    payloads = {
+        source_route: (source_bytes, "application/gzip"),
+        npm_route: (npm_bytes, "application/octet-stream"),
+    }
+    return payloads, latest
+
+
+def _publish_latest(
+    routes: dict[str, tuple[int, bytes, str]],
+    payloads: dict[str, tuple[bytes, str]],
+    latest: dict,
+) -> None:
+    for path, (body, content_type) in payloads.items():
+        routes[path] = (200, body, content_type)
+    routes["/machina-harness/latest"] = (
+        200,
+        json.dumps(latest).encode("utf-8"),
+        "application/json",
+    )
+
+
+def _run_pty(cmd: list[str], env: dict[str, str], timeout: float = 20.0) -> tuple[int, str]:
+    import pty
+    import select
+
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(
+        cmd,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env,
+        close_fds=True,
+    )
+    os.close(slave)
+    output = bytearray()
+    started = time.monotonic()
+    try:
+        while True:
+            if proc.poll() is not None:
+                while select.select([master], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                break
+            if time.monotonic() - started > timeout:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise AssertionError(f"command timed out: {cmd}\n{output.decode(errors='replace')}")
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    chunk = b""
+                if chunk:
+                    output.extend(chunk)
+    finally:
+        os.close(master)
+    return proc.wait(timeout=5), output.decode("utf-8", errors="replace")
 
 
 def _run_helper_snippet(tmp_path, body: str, extra_env=None):
@@ -91,6 +301,275 @@ def test_npm_uninstall_never_bootstraps_and_can_use_an_older_runtime(tmp_path) -
     assert installed.returncode == 0, installed.stderr
     assert installed.stdout.splitlines() == ["uninstall", str(checkout)]
     assert tuple(checkout.parent.iterdir()) == (checkout,)
+
+
+@requires_node_posix
+def test_npm_explicit_update_installs_latest_runtime_and_reports_version(tmp_path) -> None:
+    home = tmp_path / "home"
+    old = _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        payloads, latest = _build_update_release(tmp_path, "2.11.0", base_url)
+        _publish_latest(routes, payloads, latest)
+        env = _launcher_env(home, base_url, MACHINA_AUTO_UPDATE="0")
+
+        result = subprocess.run(
+            _launcher_cmd("update"), env=env, capture_output=True, text=True, timeout=20
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"Updated Machina v{NPM_VERSION} -> v2.11.0. Run machina to use it." in result.stdout
+        new_checkout = home / "package-install" / "2.11.0"
+        assert (new_checkout / ".package-setup-complete").exists()
+        assert (new_checkout / ".venv" / "bin" / "machina").exists()
+        assert (home / "update-calls").read_text(encoding="utf-8").splitlines() == [
+            "install:--yes --no-shell-rc --interop none"
+        ]
+        assert requests.count("/machina-harness/latest") == 1
+        assert old.exists()
+
+        version = subprocess.run(
+            _launcher_cmd("--version"), env=env, capture_output=True, text=True, timeout=10
+        )
+        assert version.returncode == 0, version.stderr
+        assert version.stdout.strip() == "Machina 2.11.0"
+
+        launched = subprocess.run(
+            _launcher_cmd(), env=env, capture_output=True, text=True, timeout=10
+        )
+        assert launched.returncode == 0, launched.stderr
+        assert "FAKE-RUNTIME-new" in launched.stdout
+        assert (home / "calls").read_text(encoding="utf-8").splitlines() == ["new:"]
+
+
+@requires_node_posix
+def test_npm_explicit_update_up_to_date_help_and_forwarded_flags(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        routes["/machina-harness/latest"] = (
+            200,
+            json.dumps({"version": NPM_VERSION, "dist": {}}).encode("utf-8"),
+            "application/json",
+        )
+        env = _launcher_env(home, base_url, MACHINA_AUTO_UPDATE="0")
+
+        result = subprocess.run(
+            _launcher_cmd("upgrade"), env=env, capture_output=True, text=True, timeout=15
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout.strip() == f"Machina is up to date (v{NPM_VERSION})."
+        assert requests == ["/machina-harness/latest"]
+
+        rollback = subprocess.run(
+            _launcher_cmd("update", "--rollback"),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert rollback.returncode == 0, rollback.stdout + rollback.stderr
+        assert "FAKE-RUNTIME-old update --rollback" in rollback.stdout
+        assert (home / "calls").read_text(encoding="utf-8").splitlines() == [
+            "old:update --rollback"
+        ]
+        assert requests == ["/machina-harness/latest"]
+
+        help_result = subprocess.run(
+            _launcher_cmd("update", "--help"),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert help_result.returncode == 0, help_result.stderr
+        assert "Usage: machina update" in help_result.stdout
+        assert requests == ["/machina-harness/latest"]
+
+        missing = subprocess.run(
+            _launcher_cmd("update"),
+            env=_launcher_env(tmp_path / "empty-home", base_url),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert missing.returncode == 1
+        assert "Machina needs first-run setup" in missing.stderr
+
+        missing_help = subprocess.run(
+            _launcher_cmd("update", "--help"),
+            env=_launcher_env(tmp_path / "empty-home", base_url),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert missing_help.returncode == 0, missing_help.stderr
+        assert "Usage: machina update" in missing_help.stdout
+
+
+@requires_node_posix
+@pytest.mark.parametrize(
+    ("bad_integrity", "bad_source", "expected"),
+    [
+        (True, False, "Launcher package checksum mismatch"),
+        (False, True, "Release checksum mismatch"),
+    ],
+)
+def test_npm_explicit_update_checksum_mismatch_keeps_runtime(
+    tmp_path, bad_integrity, bad_source, expected
+) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        payloads, latest = _build_update_release(
+            tmp_path,
+            "2.11.0",
+            base_url,
+            bad_package_integrity=bad_integrity,
+            bad_source_sha=bad_source,
+        )
+        _publish_latest(routes, payloads, latest)
+        env = _launcher_env(home, base_url, MACHINA_AUTO_UPDATE="0")
+
+        result = subprocess.run(
+            _launcher_cmd("update"), env=env, capture_output=True, text=True, timeout=20
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"Machina update failed: {expected}" in result.stderr
+        assert not (home / "package-install" / "2.11.0").exists()
+        assert not list((home / "package-install").glob(".update-*"))
+        assert not (home / "update-calls").exists()
+
+        version = subprocess.run(
+            _launcher_cmd("--version"), env=env, capture_output=True, text=True, timeout=10
+        )
+        assert version.returncode == 0, version.stderr
+        assert version.stdout.strip() == f"Machina {NPM_VERSION}"
+
+        launched = subprocess.run(
+            _launcher_cmd(), env=env, capture_output=True, text=True, timeout=10
+        )
+        assert launched.returncode == 0, launched.stderr
+        assert "FAKE-RUNTIME-old" in launched.stdout
+        assert (home / "calls").read_text(encoding="utf-8").splitlines() == ["old:"]
+
+
+@requires_node_posix
+def test_npm_auto_update_on_interactive_launch_switches_to_new_runtime(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        payloads, latest = _build_update_release(tmp_path, "2.11.0", base_url)
+        _publish_latest(routes, payloads, latest)
+        env = _launcher_env(home, base_url, TERM="dumb", NO_COLOR="1")
+
+        status, output = _run_pty(_launcher_cmd(), env)
+        assert status == 0, output
+        assert f"Update  v{NPM_VERSION} -> v2.11.0" in output
+        assert "  ›  Updated to Machina 2.11.0" in output
+        assert "FAKE-RUNTIME-new" in output
+        assert "FAKE-RUNTIME-old" not in output
+        assert (home / "package-install" / "2.11.0" / ".package-setup-complete").exists()
+        assert (home / "calls").read_text(encoding="utf-8").splitlines() == ["new:"]
+        assert requests[0] == "/machina-harness/latest"
+
+
+@requires_node_posix
+def test_npm_auto_update_failure_warns_and_continues_current_runtime(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        payloads, latest = _build_update_release(
+            tmp_path, "2.11.0", base_url, bad_package_integrity=True
+        )
+        _publish_latest(routes, payloads, latest)
+        env = _launcher_env(home, base_url, TERM="dumb", NO_COLOR="1")
+
+        status, output = _run_pty(_launcher_cmd(), env)
+        assert status == 0, output
+        assert "Machina update skipped: Launcher package checksum mismatch" in output
+        assert "FAKE-RUNTIME-old" in output
+        assert "Updated to Machina" not in output
+        assert not (home / "package-install" / "2.11.0").exists()
+        assert (home / "calls").read_text(encoding="utf-8").splitlines() == ["old:"]
+        assert requests[0] == "/machina-harness/latest"
+
+
+@requires_node_posix
+def test_npm_auto_update_skips_when_disabled_or_not_interactive(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION)
+    with _http_registry() as (base_url, routes, requests):
+        payloads, latest = _build_update_release(tmp_path, "2.11.0", base_url)
+        _publish_latest(routes, payloads, latest)
+
+        non_tty = subprocess.run(
+            _launcher_cmd(),
+            env=_launcher_env(home, base_url),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert non_tty.returncode == 0, non_tty.stderr
+        assert "FAKE-RUNTIME-old" in non_tty.stdout
+        assert requests == []
+
+        for value in ("0", "false", "no", "off"):
+            status, output = _run_pty(
+                _launcher_cmd(),
+                _launcher_env(home, base_url, TERM="dumb", MACHINA_AUTO_UPDATE=value),
+            )
+            assert status == 0, output
+            assert "FAKE-RUNTIME-old" in output
+            assert requests == []
+
+        status, output = _run_pty(
+            _launcher_cmd(),
+            _launcher_env(home, base_url, TERM="dumb", CI="1"),
+        )
+        assert status == 0, output
+        assert "FAKE-RUNTIME-old" in output
+        assert requests == []
+
+        for args in (("doctor",), ("--help",)):
+            status, output = _run_pty(
+                _launcher_cmd(*args),
+                _launcher_env(home, base_url, TERM="dumb"),
+            )
+            assert status == 0, output
+            assert f"FAKE-RUNTIME-old {' '.join(args)}" in output
+            assert requests == []
+
+
+@requires_node_posix
+def test_npm_version_and_uninstall_use_the_newer_ready_runtime(tmp_path) -> None:
+    home = tmp_path / "home"
+    old = _fake_runtime(home, NPM_VERSION, "old")
+    incomplete = home / "package-install" / "2.12.0" / ".venv" / "bin"
+    incomplete.mkdir(parents=True)
+    (incomplete / "machina").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (incomplete / "machina").chmod(0o755)
+    env = _launcher_env(home, "http://127.0.0.1:9")
+
+    before = subprocess.run(
+        _launcher_cmd("--version"), env=env, capture_output=True, text=True, timeout=10
+    )
+    assert before.returncode == 0, before.stderr
+    assert before.stdout.strip() == f"Machina {NPM_VERSION}"
+
+    newer = _fake_runtime(home, "2.11.0", "new")
+    after = subprocess.run(
+        _launcher_cmd("--version"), env=env, capture_output=True, text=True, timeout=10
+    )
+    assert after.returncode == 0, after.stderr
+    assert after.stdout.strip() == "Machina 2.11.0"
+
+    removed = subprocess.run(
+        _launcher_cmd("uninstall"), env=env, capture_output=True, text=True, timeout=10
+    )
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert "FAKE-RUNTIME-new uninstall" in removed.stdout
+    assert (home / "calls").read_text(encoding="utf-8").splitlines() == ["new:uninstall"]
+    assert old.exists()
+    assert newer.exists()
 
 
 def test_installer_skip_init_does_not_run_a_misleading_doctor() -> None:

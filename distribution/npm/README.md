@@ -18,6 +18,10 @@ postinstall. Setup runs when you invoke the launcher. Upgrades reuse
 the existing `.env`, database, credentials, memory, and sessions without
 repeating the prompts.
 
+Run `machina update` (or let an interactive launch check) to fetch the latest
+published release, verify its checksums, and switch to the new runtime. Set
+`MACHINA_AUTO_UPDATE=0` to disable launch-time checks.
+
 The launcher requires Node.js 22.19 or newer. Bun can install the same package.
 
 [Source and installation options](https://github.com/kiazh/Machina-Harness)

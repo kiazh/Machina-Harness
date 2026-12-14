@@ -65,6 +65,7 @@ import type { ApprovalHost, SessionHost, StatusHost, ChangesHost, ScreenView } f
 import { EventRouter, type EventHost } from "./app/events.ts";
 import { WorkspaceCoordinator, type WorkspaceHost as WorkspaceCoordinatorHost, type WorkspaceSurfaceWiring } from "./app/workspace.ts";
 import { AppBootstrap, type BootstrapHost, type WorkspaceReview } from "./app/bootstrap.ts";
+import { TerminalThemeSync } from "./terminal-theme.ts";
 export { isKiroQuotaError } from "./app/events.ts";
 export { commandCarriesSecret } from "./app/commands.ts";
 
@@ -196,6 +197,7 @@ export class App implements FeatureHost {
 	private readonly events: EventRouter;
 	private readonly workspaceCoordinator: WorkspaceCoordinator;
 	private readonly bootstrap: AppBootstrap;
+	private readonly terminalTheme: TerminalThemeSync;
 	private navBar!: NavBar;
 	private statusPage!: StatusPage;
 	private changesPage!: ChangesPage;
@@ -347,6 +349,7 @@ export class App implements FeatureHost {
 		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
 		this.editor.setAutocompleteMaxVisible(8);
 		this.editor.onSubmit = (text) => void this.submit(text);
+		this.terminalTheme = new TerminalThemeSync(tui, () => this.restyle());
 		this.bootstrap = new AppBootstrap(this.bootstrapHost());
 	}
 
@@ -750,6 +753,7 @@ export class App implements FeatureHost {
 
 	async start(): Promise<void> {
 		await this.bootstrap.start();
+		this.terminalTheme.sync();
 		// Load the rail's MCP slice before the first frame so the sidebar is
 		// deterministic instead of resolving a promise after paint.
 		await this.status.refreshSidebar();
@@ -1680,8 +1684,13 @@ export class App implements FeatureHost {
 		this.tui.requestRender(true);
 	}
 
+	refreshTerminalTheme(): void {
+		this.terminalTheme.sync();
+	}
+
 	async exit(): Promise<void> {
-		return this.bootstrap.exit();
+		await this.bootstrap.exit();
+		if (this.exiting) this.terminalTheme.dispose();
 	}
 
 
