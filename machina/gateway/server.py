@@ -1640,19 +1640,21 @@ class Gateway:
             owner = self._turn_tokens.get(key, "")
             if owner.split(":", 2)[1:2] != [expected_turn]:
                 return {"cancelled": False}
+        starting = self._cancel_starting_turn(key)
         task = self._turns.get(key)
-        cancelled = task is not None and not task.done()
-        if cancelled and not self._cancel_starting_turn(key):
-            task.cancel()
+        cancelled = starting or (task is not None and not task.done())
         if not cancelled:
             return {"cancelled": False}
+        if task is not None and not starting:
+            task.cancel()
         await asyncio.sleep(0)  # let the cancellation deliver before reporting
-        try:
-            # Best-effort join so the turn's cleanup runs before we answer.
-            # shield() keeps a cancelled turn from cancelling this handler.
-            await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
-        except (asyncio.CancelledError, TimeoutError):
-            pass
+        if task is not None:
+            try:
+                # Best-effort join so the turn's cleanup runs before we answer.
+                # shield() keeps a cancelled turn from cancelling this handler.
+                await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
+            except (asyncio.CancelledError, TimeoutError):
+                pass
         # Entry removal is left to _run_turn's finally block, which deletes
         # only if the stored task is still the current one (identity check).
         # Report the accepted cancellation request: cleanup may finish the

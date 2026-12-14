@@ -555,6 +555,7 @@ export class Transcript {
 					elapsedMs: elapsed,
 					tools: this.turnTools,
 					tokens: event.tokens,
+					completionTokens: event.completionTokens,
 					cancelled: event.cancelled,
 				}),
 			);

@@ -915,6 +915,38 @@ test("Escape requires two deliberate presses to stop a running turn", async () =
 	await app.exit();
 });
 
+test("cancel during a pending submit is re-issued once the turn id is bound", async () => {
+	const { app, client } = makeApp(SESSION_A);
+	await app.start();
+	try {
+		let accept: ((value: { turnId: string }) => void) | undefined;
+		const original = client.request.bind(client);
+		client.request = <T>(method: string, params: Record<string, unknown> = {}) => {
+			if (method === "prompt.submit") {
+				return new Promise<T>((resolve) => {
+					accept = resolve as (value: { turnId: string }) => void;
+				});
+			}
+			return original<T>(method, params);
+		};
+		client.responses.set("prompt.cancel", { cancelled: false });
+		const pending = app.submitTurn("work");
+		await new Promise((resolve) => setImmediate(resolve));
+		(app as unknown as { onInput(data: string): unknown }).onInput("\x03");
+		const first = client.requests.filter((entry) => entry.method === "prompt.cancel");
+		assert.equal(first.length, 1, "cancel is sent while submit is still pending");
+		client.responses.set("prompt.cancel", { cancelled: true });
+		accept?.({ turnId: "t1" });
+		await pending;
+		await new Promise((resolve) => setImmediate(resolve));
+		const cancels = client.requests.filter((entry) => entry.method === "prompt.cancel");
+		assert.ok(cancels.length >= 2, "cancel is re-issued after submit binds the turn");
+		assert.equal(cancels.at(-1)?.params.turnId, "t1");
+	} finally {
+		await app.exit();
+	}
+});
+
 test("a Kiro quota error switches the current chat to the fallback", async () => {
 	const { app, client } = makeApp({ ...SESSION_A, provider: "kiro", model: "auto" });
 	await app.start();

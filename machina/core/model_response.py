@@ -42,6 +42,7 @@ def record_stream_usage(
     return StreamEvent(
         type="token_usage",
         tokens_used=usage.get("total_tokens", 0),
+        completion_tokens=completion_tokens,
         context_tokens=context_tokens,
         context_usage_percentage=context_percent,
         credits_used=(

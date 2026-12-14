@@ -9,13 +9,19 @@ export interface TurnSummaryInfo {
 	elapsedMs: number;
 	tools: number;
 	tokens: number;
+	/** Provider-reported generated tokens; absent on legacy/unknown streams. */
+	completionTokens?: number;
 	cancelled: boolean;
 }
 
+function compactCount(tokens: number): string {
+	if (tokens < 1000) return `${tokens}`;
+	if (tokens < 10_000) return `${(tokens / 1000).toFixed(1)}k`;
+	return `${Math.round(tokens / 1000)}k`;
+}
+
 function compactTokens(tokens: number): string {
-	if (tokens < 1000) return `${tokens} tokens`;
-	if (tokens < 10_000) return `${(tokens / 1000).toFixed(1)}k tokens`;
-	return `${Math.round(tokens / 1000)}k tokens`;
+	return `${compactCount(tokens)} tokens`;
 }
 
 function compactRate(tokensPerSecond: number): string {
@@ -48,8 +54,11 @@ export class TurnSummary implements Component {
 		if (this.info.tools > 0) parts.push(`${this.info.tools} tool${this.info.tools === 1 ? "" : "s"}`);
 		if (this.info.tokens > 0) {
 			parts.push(compactTokens(this.info.tokens));
+			const completion = Math.max(0, this.info.completionTokens ?? 0);
+			if (completion > 0) parts.push(`${compactCount(completion)} out`);
 			if (this.info.elapsedMs >= 250) {
-				parts.push(compactRate(this.info.tokens / (this.info.elapsedMs / 1000)));
+				const rateTokens = completion > 0 ? completion : this.info.tokens;
+				parts.push(compactRate(rateTokens / (this.info.elapsedMs / 1000)));
 			}
 		}
 		if (!parts.length) return [];

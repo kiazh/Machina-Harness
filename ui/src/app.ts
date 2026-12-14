@@ -177,6 +177,9 @@ export class App implements FeatureHost {
 	private contextReadVersion = 0;
 	private pendingAbortEscAt = 0;
 	private pendingAbortEscTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Sessions whose user asked to stop; used to re-issue cancel after a
+	 * provisional submit is accepted and while the gateway reports no task. */
+	private readonly cancelRequested = new Set<string>();
 	private readonly defaultProfile = defaultProfileId();
 	private currentProfile: string = this.defaultProfile;
 	private running = false;
@@ -1898,6 +1901,7 @@ export class App implements FeatureHost {
 			return;
 		}
 		this.clearPendingAbortEsc();
+		this.cancelRequested.delete(sessionId);
 		this.turnSession.setInterrupted(sessionId, false);
 		this.transcript.addUser(text);
 		this.setRunning(true);
@@ -1917,6 +1921,9 @@ export class App implements FeatureHost {
 				);
 				this.tui.requestRender();
 			}
+			if (this.cancelRequested.has(sessionId)) {
+				void this.requestCancel(sessionId, result?.turnId, 0);
+			}
 		} catch (error) {
 			// Rejection known to precede acceptance (no dispatch evidence)
 			// retires the submitting record. After possible dispatch the
@@ -1927,7 +1934,10 @@ export class App implements FeatureHost {
 				dispatched,
 				error: describeError(error),
 			});
-			if (!dispatched) this.turnSession.clearInFlight(sessionId);
+			if (!dispatched) {
+				this.turnSession.clearInFlight(sessionId);
+				this.cancelRequested.delete(sessionId);
+			}
 			this.setRunning(this.turnSession.visibleInFlight());
 			throw error;
 		}
@@ -1961,15 +1971,48 @@ export class App implements FeatureHost {
 		this.log.info("turn.cancel", { sessions: inFlight });
 		// Cancel every in-flight turn, not just the most recent: two sessions
 		// can each have a turn running after a quick switch.
-		for (const sessionId of inFlight) {
-			this.client.request("prompt.cancel", { sessionId }).catch(() => {});
-		}
+		for (const sessionId of inFlight) { this.cancelRequested.add(sessionId); void this.requestCancel(sessionId, this.turnSession.turnId(sessionId), 0); }
 		// Don't setRunning(false) while any session is still in inFlight —
 		// the completion event hasn't arrived yet and the guard will reject
 		// the next submit if we clear running now.
 		if (!this.turnSession.visibleInFlight()) {
 			this.setRunning(false);
 		}
+	}
+
+	private async requestCancel(
+		sessionId: string,
+		turnId: string | undefined,
+		attempt: number,
+	): Promise<void> {
+		// Re-issue while the guard exists: a cancel can race submit/gateway start.
+		if (!this.turnSession.isInFlight(sessionId)) {
+			this.cancelRequested.delete(sessionId);
+			return;
+		}
+		const params: Record<string, unknown> = { sessionId };
+		if (turnId) params.turnId = turnId;
+		let cancelled: boolean | undefined;
+		try {
+			const result = await this.client.request<{ cancelled?: boolean }>("prompt.cancel", params);
+			cancelled = result?.cancelled;
+		} catch (error) {
+			this.log.warn("turn.cancel.failed", {
+				session: sessionId,
+				attempt,
+				error: describeError(error),
+			});
+			cancelled = false;
+		}
+		if (!this.turnSession.isInFlight(sessionId)) {
+			this.cancelRequested.delete(sessionId);
+			return;
+		}
+		if (cancelled !== false || attempt >= 5) return;
+		const timer = setTimeout(() => {
+			void this.requestCancel(sessionId, this.turnSession.turnId(sessionId), attempt + 1);
+		}, 250);
+		timer.unref?.();
 	}
 
 	private setRunning(running: boolean): void {

@@ -215,6 +215,7 @@ class TurnEngine:
         self._tail_flushed = False
         self._final: Any | None = None
         self._tokens = 0
+        self._completion_tokens = 0
         self._tool_count = 0
         self._open_tools: dict[str, str] = {}
         self._loss_event = asyncio.Event()
@@ -275,6 +276,11 @@ class TurnEngine:
     def tokens(self) -> int:
         """Tokens accumulated from ``token_usage`` events (raw stream counter)."""
         return self._tokens
+
+    @property
+    def completion_tokens(self) -> int:
+        """Generated/completion tokens accumulated from provider usage."""
+        return self._completion_tokens
 
     @property
     def tool_count(self) -> int:
@@ -585,6 +591,7 @@ class TurnEngine:
             return TurnEvent("tool_complete", payload)
         if event_type == "token_usage":
             self._tokens += event.tokens_used
+            self._completion_tokens += int(getattr(event, "completion_tokens", 0) or 0)
             return TurnEvent(
                 "usage",
                 {
@@ -682,6 +689,7 @@ class TurnEngine:
         payload: dict[str, Any] = {
             "text": text,
             "tokens": (final.tokens_used or self._tokens) if final is not None else self._tokens,
+            "completionTokens": self._completion_tokens,
             "iterations": final.iterations if final is not None else 0,
             "toolCalls": len(final.tool_calls) if final is not None else 0,
             "cancelled": cancelled,

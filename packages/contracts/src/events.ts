@@ -14,7 +14,7 @@ export type CanonicalEvent = { protocolVersion: 2; sessionId: string; turnId: st
 	| { type: "question.asked"; requestId: string; question: string; options: Record<string, unknown>[]; allowOther: boolean }
 	| { type: "shell.job"; job: Record<string, unknown> }
 	| { type: "harness.job"; job: Record<string, unknown> }
-	| { type: "message.complete"; text: string; tokens: number; iterations: number; toolCalls: number; cancelled: boolean; needsApproval?: Record<string, unknown>[] }
+	| { type: "message.complete"; text: string; tokens: number; completionTokens?: number; iterations: number; toolCalls: number; cancelled: boolean; needsApproval?: Record<string, unknown>[] }
 	| { type: "error"; message: string }
 	| { type: "needs_approval"; requestId: string; operation: string; target: string; argv: string[]; cwd: string; backend: string; capabilities: string[]; tool?: string; shell?: string; timeout?: number; network?: string[]; contentDigest?: string; contentPreview?: string; contentLength?: number; fileDiff?: Record<string, unknown>; durable?: boolean|null; status?: string; originTurnId?: string }
 	| { type: "approval.resolved"; requestId: string; status: string; originTurnId?: string }
@@ -45,7 +45,7 @@ export type LegacyGatewayEvent = { protocolVersion?: 1; sessionId: string; turnI
 	| { type: "question.asked"; requestId: string; question: string; options: Record<string, unknown>[]; allowOther: boolean }
 	| { type: "shell.job"; job: Record<string, unknown> }
 	| { type: "harness.job"; job: Record<string, unknown> }
-	| { type: "message.complete"; text: string; tokens: number; iterations: number; toolCalls: number; cancelled: boolean; needsApproval?: Record<string, unknown>[] }
+	| { type: "message.complete"; text: string; tokens: number; completionTokens?: number; iterations: number; toolCalls: number; cancelled: boolean; needsApproval?: Record<string, unknown>[] }
 	| { type: "error"; message: string }
 	| { type: "permission.required"; requestId: string; operation: string; target: string; argv: string[]; cwd: string; backend: string; capabilities: string[]; tool?: string; shell?: string; timeout?: number; network?: string[]; contentDigest?: string; contentPreview?: string; contentLength?: number; fileDiff?: Record<string, unknown>; durable?: boolean|null; status?: string; originTurnId?: string }
 	| { type: "permission.resolved"; requestId: string; status: string; originTurnId?: string }

@@ -57,6 +57,7 @@
     "message.complete": {
       "text": "string",
       "tokens": "number",
+      "completionTokens?": "number",
       "iterations": "number",
       "toolCalls": "number",
       "cancelled": "boolean",

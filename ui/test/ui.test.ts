@@ -376,6 +376,10 @@ test("turn summary shows average tokens per second beside total tokens", () => {
 	const text = plain(new TurnSummary({ elapsedMs: 2000, tools: 1, tokens: 100, cancelled: false }), 80);
 	assert.match(text, /100 tokens/);
 	assert.match(text, /50 tok\/s/);
+	const withOutput = plain(new TurnSummary({ elapsedMs: 2000, tools: 1, tokens: 10_000, completionTokens: 100, cancelled: false }), 80);
+	assert.match(withOutput, /10k tokens/);
+	assert.match(withOutput, /100 out/);
+	assert.match(withOutput, /50 tok\/s/, "rate uses generated tokens, not prompt tokens");
 });
 
 test("a thought row expands and collapses on click", async () => {
