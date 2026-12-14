@@ -39,9 +39,9 @@ Older streams without a completion breakdown keep the previous fallback.
   validation: clean.
 - Release artifacts rebuilt twice with identical SHA-256 values:
   - `machina-harness-2.10.6.tgz`:
-    `4b48c19a3250daeb19ccb04292ab41727ffc24600bdddf128429a1979f9adba3`
+    `e8927acd709b603781adb8a2adbcf62a362bed7fe70cce51d984583d784ea0c2`
   - `machina-setup-source-2.10.6.tar.gz`:
-    `6f074abd7f8dfb87c1d8115a2748b6cbad7331b761fe38bfd9b58c1a5161b77c`
+    `93683f8abf7228c32d58b098a0eb813ca8926e30d41d9e37e89fc30601529390`
 
 ## Install
 
