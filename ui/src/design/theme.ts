@@ -75,7 +75,7 @@ interface SkinDef {
 
 const SKINS: Record<string, SkinDef> = {
 	default: {
-		description: "OpenCode-inspired (dark) — peach and violet accents; fallback skin",
+		description: "OpenCode-inspired · peach and violet on near-black (dark) — fallback",
 		art: ["  ◆──────◆", " │ AGENT  │", " │ HARNESS│", "  ◆──────◆"],
 		base: {
 			text: "#eeeeee",
@@ -91,7 +91,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	tokyonight: {
-		description: "Tokyonight (dark)",
+		description: "Tokyonight · neon blue and violet on stormy navy (dark)",
 		art: ["   .--.  ", "  ( moon)", "   `--'  ", "  *  . * "],
 		base: {
 			text: "#c0caf5",
@@ -107,7 +107,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	catppuccin: {
-		description: "Catppuccin Mocha (dark)",
+		description: "Catppuccin Mocha · pastel blue and rose on coffee (dark)",
 		art: ["  (=^.^=)", "  │mocha│", "  │latte│", "  └─────┘"],
 		base: {
 			text: "#cdd6f4",
@@ -123,7 +123,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	dracula: {
-		description: "Dracula (dark)",
+		description: "Dracula · violet and pink on midnight slate (dark)",
 		art: ["  ◇────◇", "  │DRAC │", "  │ ULA │", "  ◇────◇"],
 		base: {
 			text: "#f8f8f2",
@@ -139,7 +139,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	gruvbox: {
-		description: "Gruvbox (dark)",
+		description: "Gruvbox · retro amber and sage on warm charcoal (dark)",
 		art: ["  ┌─────┐", "  │GRUV │", "  │ BOX │", "  └─────┘"],
 		base: {
 			text: "#ebdbb2",
@@ -155,7 +155,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	rosepine: {
-		description: "Rosé Pine (dark)",
+		description: "Rosé Pine · muted rose and lilac on deep pine (dark)",
 		art: ["  ♡────♡", "  │ROSE │", "  │ PINE│", "  ♡────♡"],
 		base: {
 			text: "#e0def4",
@@ -171,7 +171,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	nord: {
-		description: "Nord (dark)",
+		description: "Nord · arctic blue and frost on polar slate (dark)",
 		art: ["  ▲────▲", "  │NORD │", "  │FROST│", "  ▲────▲"],
 		base: {
 			text: "#e5e9f0",
@@ -187,7 +187,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	everforest: {
-		description: "Everforest (dark)",
+		description: "Everforest · moss, sage and forest greens (dark)",
 		art: ["    ▲    ", "   ▲▲▲   ", "  ▲▲▲▲▲  ", "    │    "],
 		base: {
 			text: "#d3c6aa",
@@ -203,7 +203,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	matrix: {
-		description: "Matrix (dark)",
+		description: "Matrix · phosphor green and digital violet on black (dark)",
 		art: ["  0101010", "  MATRIX ", "  1010101", "  HACKER "],
 		base: {
 			text: "#62ff94",
@@ -219,7 +219,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	codex: {
-		description: "Ink & Sage (codex quiet chrome) - warm bone text, soft sage accent",
+		description: "Ink & Sage (codex quiet chrome) · warm bone, sage accent, mauve secondary (dark)",
 		art: ["  ┌─────┐", "  │ >_  │", "  │ AH  │", "  └─────┘"],
 		base: {
 			text: CODEX_SEMANTIC_START.text,
@@ -236,7 +236,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	"catppuccin-frappe": {
-		description: "Catppuccin Frappé (dark)",
+		description: "Catppuccin Frappé · cool pastel blue and rose on slate (dark)",
 		art: ["  ƒ────ƒ", "  │FRAP │", "  │PUCC │", "  ƒ────ƒ"],
 		base: {
 			text: "#c6d0f5",
@@ -252,7 +252,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	cobalt2: {
-		description: "Cobalt2 (dark)",
+		description: "Cobalt2 · electric blue and cyan on deep sea (dark)",
 		art: ["  ◆────◆", "  │COBA │", "  │ LT2 │", "  ◆────◆"],
 		base: {
 			text: "#ffffff",
@@ -268,7 +268,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	ayu: {
-		description: "Ayu Dark",
+		description: "Ayu Dark · amber sky and coral on volcanic black (dark)",
 		art: ["  ○────○", "  │AYU  │", "  │DARK │", "  ○────○"],
 		base: {
 			text: "#d6dae0",
@@ -284,7 +284,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	nightowl: {
-		description: "Night Owl (dark)",
+		description: "Night Owl · moonlit blue and violet on ink (dark)",
 		art: ["  ◑────◑", "  │NIGHT│", "  │ OWL │", "  ◑────◑"],
 		base: {
 			text: "#d6deeb",
@@ -300,7 +300,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	"one-dark": {
-		description: "One Dark",
+		description: "One Dark · steel blue and violet on graphite (dark)",
 		art: ["  ◇────◇", "  │ONE  │", "  │DARK │", "  ◇────◇"],
 		base: {
 			text: "#abb2bf",
@@ -316,7 +316,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	flexoki: {
-		description: "Flexoki Dark",
+		description: "Flexoki Dark · warm paper ink and rust on soot (dark)",
 		art: ["  ≈────≈", "  │FLEX │", "  │ OKI │", "  ≈────≈"],
 		base: {
 			text: "#cecdc3",
@@ -348,7 +348,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	monokai: {
-		description: "Monokai (dark)",
+		description: "Monokai · acid green and violet on charcoal (dark)",
 		art: ["  □────□", "  │MONO │", "  │ KAI │", "  □────□"],
 		base: {
 			text: "#f8f8f2",
@@ -364,7 +364,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	github: {
-		description: "GitHub Dark",
+		description: "GitHub Dark · link blue and lavender on primer grey (dark)",
 		art: ["  ●────●", "  │HUB  │", "  │ GIT │", "  ●────●"],
 		base: {
 			text: "#e6edf3",
@@ -380,7 +380,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	solarized: {
-		description: "Solarized Dark",
+		description: "Solarized Dark · teal, amber and magenta on deep cyan (dark)",
 		art: ["  ◐────◐", "  │SOLAR│", "  │IZED │", "  ◐────◐"],
 		base: {
 			text: "#93a1a1",
@@ -396,14 +396,14 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	kanagawa: {
-		description: "Kanagawa Wave (dark)",
+		description: "Kanagawa Wave · indigo ink, wave blue and autumn coral (dark)",
 		art: ["  ≈────≈", "  │KANA │", "  │GAWA │", "  ≈────≈"],
 		base: {
 			text: "#dcd7ba",
 			muted: "#888ea0",
 			dim: "#828796",
 			accent: "#7e9cd8",
-			secondary: "#957fb8",
+			secondary: "#d98e73",
 			success: "#98bb6c",
 			warning: "#e6c384",
 			error: "#e46876",
@@ -412,7 +412,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	palenight: {
-		description: "Palenight (dark)",
+		description: "Palenight · periwinkle and lavender on night slate (dark)",
 		art: ["  ◑────◑", "  │PALE │", "  │NIGHT│", "  ◑────◑"],
 		base: {
 			text: "#a6accd",
@@ -428,14 +428,14 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	opencode: {
-		description: "Opencode (dark) — calm blue/indigo accent",
+		description: "OpenCode · calm blue and peach on near-black (dark)",
 		art: ["  ┌─────┐", "  │OPEN │", "  │CODE │", "  └─────┘"],
 		base: {
 			text: "#e4e4e7",
 			muted: "#96969e",
 			dim: "#797984",
 			accent: "#91afe3",
-			secondary: "#af9ac8",
+			secondary: "#e0a58c",
 			success: "#9ece6a",
 			warning: "#e0af68",
 			error: "#f7768e",
@@ -444,7 +444,7 @@ const SKINS: Record<string, SkinDef> = {
 		},
 	},
 	light: {
-		description: "Light — dark text on neutral light surfaces",
+		description: "Light · dark ink on neutral paper surfaces (light)",
 		art: ["  ┌─────┐", "  │LIGH │", "  │  T  │", "  └─────┘"],
 		base: {
 			text: "#1a1a1e",
@@ -595,7 +595,7 @@ const SKINS: Record<string, SkinDef> = {
 			muted: "#5f5c55",
 			dim: "#6e6b64",
 			accent: "#5b6b8c",
-			secondary: "#7a5e8c",
+			secondary: "#8a4e6b",
 			success: "#4a7a4a",
 			warning: "#8a6a1e",
 			error: "#a6444a",
@@ -1119,7 +1119,7 @@ const SKINS: Record<string, SkinDef> = {
 			muted: "#a3a3a8",
 			dim: "#8f8f94",
 			accent: "#9fb0c8",
-			secondary: "#c0a4c8",
+			secondary: "#c9a7a0",
 			success: "#8fcfa2",
 			warning: "#e4c47a",
 			error: "#f08a8a",
@@ -1203,7 +1203,7 @@ const SKINS: Record<string, SkinDef> = {
 			muted: "#a3b1c6",
 			dim: "#8d9cb2",
 			accent: "#a5c8ff",
-			secondary: "#d1b3ff",
+			secondary: "#e0a6c8",
 			success: "#9ed9b0",
 			warning: "#e9c98a",
 			error: "#f79b9b",
@@ -1328,14 +1328,14 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 			warning: parseColor(def.base.warning),
 			error: parseColor(def.base.error),
 			info: parseColor(def.base.info),
-			border: mixColors(neutral, text, 0.20),
-			userBg: mixColors(neutral, text, 0.1),
+			border: mixColors(neutral, text, 0.26),
+			userBg: mixColors(neutral, text, 0.13),
 			assistantBg: mixColors(neutral, text, 0.06),
-			toolBg: mixColors(neutral, text, 0.09),
-			toolOkBg: mixColors(neutral, parseColor(def.base.success), 0.13, "srgb"),
-			toolErrBg: mixColors(neutral, parseColor(def.base.error), 0.13, "srgb"),
+			toolBg: mixColors(neutral, text, 0.08),
+			toolOkBg: mixColors(neutral, parseColor(def.base.success), 0.15, "srgb"),
+			toolErrBg: mixColors(neutral, parseColor(def.base.error), 0.15, "srgb"),
 			background: neutral,
-			promptBg: mixColors(neutral, parseColor(def.base.accent), 0.16),
+			promptBg: mixColors(neutral, parseColor(def.base.accent), 0.18),
 			promptInk: text,
 		};
 		if (name === "moonstone") {
@@ -1367,12 +1367,12 @@ const skinColors: Record<string, Record<PaletteName, Color>> = Object.fromEntrie
 		full.text = raiseInk(
 			full.text,
 			surfaces,
-			Math.max(textFloor, 6.8, dimCanvas + 1.6)
+			Math.max(textFloor, 7.2, dimCanvas + 1.6)
 		);
 		const textCanvas = contrastRatio(full.text, neutral);
 		const mutedFloor = Math.max(
 			4.5,
-			Math.min(6.2, textCanvas - 0.5, Math.max(dimCanvas + 0.7, 5.2))
+			Math.min(6.4, textCanvas - 0.5, Math.max(dimCanvas + 0.8, 5.4))
 		);
 		if (mutedFloor > minContrast(full.muted, surfaces)) {
 			full.muted = raiseInk(full.muted, surfaces, mutedFloor);
@@ -1492,7 +1492,7 @@ function raiseInk(ink: Color, surfaces: Color[], target: number): Color {
 
 /** Preserve the intended hue while reaching AA on every supplied surface. */
 function readableInk(ink: Color, surfaces: Color[]): Color {
-	return raiseInk(ink, surfaces, 4.5);
+	return raiseInk(ink, surfaces, 5.0);
 }
 
 /** Selected-row fill: the skin's accent; codex keeps its own selection fill. */
