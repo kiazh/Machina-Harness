@@ -6,14 +6,14 @@ from types import SimpleNamespace
 
 from machina.core.context_prompt import repair_protocol_tail
 from machina.core.playbooks import PLAYBOOKS, task_playbook_name
-from tools.bench_playbooks import _tasks
+from tools.bench_playbooks import BENCH_PLAYBOOKS, _tasks
 
 
 def test_benchmark_has_one_task_per_playbook_and_the_prompt_routes_there() -> None:
     tasks = _tasks()
     try:
-        assert {task.playbook for task in tasks} == set(PLAYBOOKS)
-        assert len(tasks) == len(PLAYBOOKS)
+        assert {task.playbook for task in tasks} == BENCH_PLAYBOOKS
+        assert len(tasks) == len(BENCH_PLAYBOOKS)
         for task in tasks:
             assert task_playbook_name(task.prompt) == task.playbook, task.playbook
     finally:

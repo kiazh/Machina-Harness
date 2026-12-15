@@ -37,11 +37,16 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from machina.core.playbooks import task_playbook_name  # noqa: E402
+from machina.core.playbooks import PLAYBOOKS, task_playbook_name  # noqa: E402
 
 DEFAULT_MODEL = "muse-ember-1.1-free"
 DEFAULT_PROVIDER = "opencode-go"
 DEFAULT_TIMEOUT = 300.0
+
+# Self-configuration changes the live installation, so it has no safe
+# provider-loop benchmark fixture. Its route and prompt text are covered by
+# tests/test_playbooks.py and tests/test_capability_router.py.
+BENCH_PLAYBOOKS: frozenset[str] = frozenset(PLAYBOOKS) - {"self-config"}
 
 
 def _read(path: Path) -> str:

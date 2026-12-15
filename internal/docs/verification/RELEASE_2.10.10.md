@@ -44,9 +44,9 @@ provider/MCP/skill instructions on every normal turn.
 - UI unchanged since 2.10.8
 - Release artifacts rebuilt reproducibly:
   - `machina-harness-2.10.10.tgz`:
-    `6c304aaa209494adfe6b62cb2b25bde9d56f09066a2f5dc78b9b65d4804706de`
+    `0dec7e07cf62b8444236127216618795f12c8bee60b40158883b0c61b2b30d1d`
   - `machina-setup-source-2.10.10.tar.gz`:
-    `c55691512d73e1f734aa4318549f76d98cd3d33e8e9f3aef8895ef4a5fe68f0d`
+    `54803180d3d275c7c9b7a8268571381ac65b964e9c24b82c1ab5f3ecf902919c`
 
 ## Install
 
