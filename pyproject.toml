@@ -62,7 +62,7 @@ rag-turbovec = ["turbovec>=1.1,<2"]
 # an installed Chrome/Edge channel by default; no browser download is required
 # when MACHINA_BROWSER_CHANNEL is set to chrome or msedge.
 browser = ["playwright>=1.50"]
-workflow-trial = ["langgraph>=1.2.14", "langgraph-checkpoint-postgres>=3.1.2", "psycopg[binary]>=3.1"]
+workflow-trial = ["langgraph>=1.2.14", "langgraph-checkpoint-postgres>=3.1.2", "psycopg[binary]>=3.3.10"]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
