@@ -89,6 +89,31 @@ def test_normal_capability_section_stays_compact() -> None:
     assert len(text) < 1200
     assert "Machina self-model" not in text
     assert "harness_catalog" in text
+    assert "you are Machina (not OpenCode/Codex/Hermes)" in text
+
+
+def test_provider_configure_request_targets_machina_not_external_harness() -> None:
+    from machina.core.agent_prompts import SYSTEM_PROMPT
+
+    session = _session()
+    soul = SoulSpec(name="t", persona=SoulSpec.Persona(name="t", system_prompt=SYSTEM_PROMPT))
+    prompt = build_system_prompt(
+        soul,
+        None,
+        session,
+        "add a qwen-home provider",
+        [],
+        None,
+        "none",
+        {},
+        [],
+        {"config_get", "config_set", "harness_catalog", "harness_status"},
+    )
+    assert "Own installation" in prompt
+    assert "Machina config lives under ~/.machina" in prompt
+    assert "not OpenCode/Codex/Hermes" in prompt
+    assert "edit another harness's config only when asked" in prompt
+    assert "never edit another harness's config unless asked" in prompt
 
 
 def test_system_prompt_self_answer_has_no_playbook() -> None:

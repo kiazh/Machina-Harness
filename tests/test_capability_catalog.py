@@ -31,9 +31,14 @@ def test_catalog_matches_live_registries() -> None:
     assert vocab["route_roles"] == list(ROLES)
     assert vocab["transports"] == list(TRANSPORTS)
     assert vocab["cost_tiers"] == list(COST_TIERS)
-    assert {"install_skill", "install_mcp", "change_setting", "add_subagent", "self_host"} <= set(
-        payload["workflows"]
-    )
+    assert {
+        "install_skill",
+        "install_mcp",
+        "change_setting",
+        "add_provider",
+        "add_subagent",
+        "self_host",
+    } <= set(payload["workflows"])
 
 
 def test_capability_index_names_every_tool_and_provider() -> None:
@@ -71,6 +76,8 @@ def test_default_capability_context_is_a_bounded_feature_brief() -> None:
     assert "Feature details:" in text
     assert "harnesses:" in text
     assert "machina harnesses enable opencode" in text
+    assert "machina providers add" in text
+    assert "Never edit OpenCode/Codex/Hermes configs for a Machina provider" in text
     assert "Use harness_status" in text
     assert "Machina self-model" not in text
     assert get_token_count(text) <= 2500
@@ -118,11 +125,14 @@ def test_catalog_sections_are_present_and_bounded() -> None:
 
 def test_catalog_summary_carries_the_workflow_recipes() -> None:
     summary = catalog_module.catalog("summary")
-    assert {"install_skill", "install_mcp", "change_setting", "self_host"} <= set(
+    assert {"install_skill", "install_mcp", "change_setting", "add_provider", "self_host"} <= set(
         summary["workflows"]
     )
     assert "repo_stage" in summary["workflows"]["install_skill"]
     assert "machina config-set" in summary["workflows"]["change_setting"]
+    assert "machina providers add" in summary["workflows"]["add_provider"]
+    assert "opencode" in summary["workflows"]["add_provider"].lower()
+    assert "~/.machina/providers.json" in summary["workflows"]["add_provider"]
 
 
 def test_catalog_rejects_unknown_sections() -> None:

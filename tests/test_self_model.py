@@ -131,7 +131,7 @@ def test_canonical_counts_match_live_sources() -> None:
     assert counts["mechanisms"] == len(self_model.MECHANISMS) == 22
     assert counts["playbooks"] == len(PLAYBOOKS) == 10
     assert counts["modes"] == len(MODES) == 4
-    assert counts["workflows"] == len(self_model.WORKFLOWS) == 7
+    assert counts["workflows"] == len(self_model.WORKFLOWS) == 8
 
     from machina.core.agent_def import frozen_roster
 
@@ -266,8 +266,42 @@ def test_compact_normal_turn_stays_small_and_does_not_carry_the_model() -> None:
     assert "Machina self-model" not in text
     assert "Harness capabilities" in text
     assert "harness_catalog" in text
-    assert len(text) <= 560
-    assert get_token_count(text) <= 125
+    assert "not OpenCode/Codex/Hermes" in text
+    assert "never edit another harness's config" in text
+    assert len(text) <= 700
+    assert get_token_count(text) <= 175
+
+
+def test_own_installation_guidance_keeps_settings_in_machina() -> None:
+    from machina.core.agent_prompts import SYSTEM_PROMPT
+
+    assert "Own installation" in SYSTEM_PROMPT
+    assert "not OpenCode/Codex/Hermes" in SYSTEM_PROMPT
+    assert "~/.machina" in SYSTEM_PROMPT
+    assert "edit another harness's config only when asked" in SYSTEM_PROMPT
+
+    session = _Session()
+    _role, compact = build_capability_section(
+        session,
+        {"config_get", "config_set", "harness_catalog", "harness_status", "mcp_connect"},
+        "none",
+        "add a qwen-home provider",
+    )
+    assert "you are Machina (not OpenCode/Codex/Hermes)" in compact
+    assert "never edit another harness's config unless asked" in compact
+    assert "config_get/config_set" in compact
+    assert "mcp_connect" in compact
+    assert "harness_catalog" in compact
+
+    workflows = self_model.WORKFLOWS
+    assert "add_provider" in workflows
+    recipe = workflows["add_provider"].lower()
+    assert "machina providers add" in recipe
+    assert "/provider add" in recipe
+    assert "~/.machina/providers.json" in recipe
+    assert "opencode" in recipe
+    assert "change_setting" in workflows
+    assert "opencode" in workflows["change_setting"].lower()
 
 
 def test_self_prompt_selects_deep_brief_and_normal_prompt_stays_compact() -> None:

@@ -4,20 +4,20 @@
   "headroom_ratio": 0.03,
   "metrics": {
     "core_system_prompt": {
-      "baseline": 888,
-      "ceiling": 915
+      "baseline": 976,
+      "ceiling": 1006
     },
     "capability_compact": {
-      "baseline": 118,
-      "ceiling": 122
+      "baseline": 170,
+      "ceiling": 176
     },
     "capability_index_full": {
       "baseline": 899,
       "ceiling": 926
     },
     "capability_catalog_all": {
-      "baseline": 4263,
-      "ceiling": 4391
+      "baseline": 4483,
+      "ceiling": 4618
     },
     "tool_schema_default": {
       "baseline": 992,
