@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from machina.core.intent import classify_task_conservative
+from machina.core.self_query import is_self_knowledge_question
 
 __all__ = [
     "PLAYBOOKS",
@@ -166,6 +167,26 @@ _WEB = (
     "After two failures, report the exact failure and the next backend; do not guess."
 )
 
+
+_SELF_CONFIG = (
+    "Harness playbook: self configuration.\n"
+    "You are changing Machina itself, not a project codebase or another harness.\n"
+    "1. Providers: /provider add in the TUI or `machina providers add NAME BASE_URL` "
+    "(hidden key prompt; --no-key for local endpoints); it writes ~/.machina/providers.json "
+    "and MACHINA_PROVIDER_<NAME>_API_KEY in ~/.machina/.env. Then choose a model with "
+    "/models or `machina config-set model <id> --persist`.\n"
+    "2. Non-secret settings: config_get/config_set or /settings; secrets: /keys or "
+    "`machina auth`.\n"
+    "3. MCP: mcp_connect(url=...) or mcp_connect(command=..., argv=[...]) or /mcp; config "
+    "is ~/.machina/mcp.json.\n"
+    "4. Skills: skill_learn or repo_stage -> repo_activate, or /skills learn.\n"
+    "5. Never edit ~/.config/opencode/opencode.json, Codex, or Hermes configs unless the "
+    "user explicitly asks to change that harness.\n"
+    "6. If a secret or UI overlay is required, give the exact Machina command/step.\n"
+    "7. Verify with `machina providers list|models`, config_get, mcp_list, skill_list, or "
+    "harness_status. Never claim success without evidence."
+)
+
 PLAYBOOKS: dict[str, str] = {
     "bug-fix": _BUG_FIX,
     "feature": _FEATURE,
@@ -177,6 +198,7 @@ PLAYBOOKS: dict[str, str] = {
     "complex": _COMPLEX,
     "design": _DESIGN,
     "web": _WEB,
+    "self-config": _SELF_CONFIG,
 }
 
 PLAYBOOK_SUMMARIES: dict[str, str] = {
@@ -190,6 +212,7 @@ PLAYBOOK_SUMMARIES: dict[str, str] = {
     "complex": "falsifiable done, harness first, verifiable units, decision log",
     "design": "scope, tokens, domain review, evidence, cheaper fix, widths",
     "web": "static, browse, crawl, computer; escalate once, then report",
+    "self-config": "Machina provider/MCP/skill/settings changes; never another harness config",
 }
 
 # Subclass an ``implement`` request before injecting a playbook. The rules are
@@ -313,10 +336,52 @@ def playbook_for(task_class: str, text: str = "") -> str:
     return PLAYBOOKS.get(playbook_name_for(task_class, text), "")
 
 
+_SELF_CONFIG_ACTION_RE = re.compile(
+    r"\b(?:add|configure|set\s*up|setup|update|change|remove|delete|install|enable|"
+    r"disable|edit|switch|choose|select|point)\b[^.\n]{0,80}\b(?:provider|model|mcp"
+    r"(?:\s+server)?|skill|theme|settings?|config(?:uration)?|connector|harness|"
+    r"api\s+key|keys?)\b",
+    re.I,
+)
+_CODE_CONTEXT_RE = re.compile(
+    r"\b(?:code|repo(?:sitory)?|project|file|module|class|function|test|tests|api|schema|"
+    r"database|db|endpoint|interface|implementation|feature|package|library|service|"
+    r"app(?:lication)?|website|site|page|component|architecture|abstraction|adapter|support|training|model\s+card|cli|parser|option|flag|"
+    r"src|py|ts|js)\b|[/\\]|\.(?:py|js|ts|tsx|jsx|md|json|ya?ml|toml|sh)\b",
+    re.I,
+)
+_SELF_READ_ONLY_RE = re.compile(
+    r"\b(?:don't|dont|do\s+not|never)\b[^.\n]{0,40}\b(?:edit|change|modify|touch|write)\b",
+    re.I,
+)
+
+
+def is_self_configuration_request(text: str) -> bool:
+    """Deterministic: does this action request target Machina's own config?
+
+    The rule is intentionally narrow: a configuration action plus a Machina
+    noun, with no code/project target. It is a workflow hint, not authority.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return False
+    prompt = " ".join(text.split())
+    if is_self_knowledge_question(prompt):
+        return False
+    if not _SELF_CONFIG_ACTION_RE.search(prompt):
+        return False
+    if _CODE_CONTEXT_RE.search(prompt):
+        return False
+    if _SELF_READ_ONLY_RE.search(prompt):
+        return False
+    return True
+
+
 def task_playbook_name(user_message: str, triage: str | None = None) -> str:
     """Classify a message and return its playbook name, with no model call."""
     if not isinstance(user_message, str) or not user_message.strip():
         return ""
+    if is_self_configuration_request(user_message):
+        return "self-config"
     task_class = triage or classify_task_conservative(user_message)
     subclass = _subclass(user_message)
     if task_class == "review-readonly" and subclass in {

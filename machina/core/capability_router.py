@@ -45,7 +45,17 @@ __all__ = [
 #: written; that is added from an explicit deliverable.
 READ_ONLY_PLAYBOOKS = frozenset({"review", "explore"})
 MUTATING_PLAYBOOKS = frozenset(
-    {"bug-fix", "feature", "refactor", "perf", "research", "complex", "design", "web"}
+    {
+        "bug-fix",
+        "feature",
+        "refactor",
+        "perf",
+        "research",
+        "complex",
+        "design",
+        "web",
+        "self-config",
+    }
 )
 NO_WORKFLOW_CLASSES = frozenset({"conversational", "explain"})
 
@@ -177,6 +187,18 @@ ROUTE_TABLE: dict[str, CapabilityProfile] = {
     "web": CapabilityProfile(
         tools=("web_extract", "web_browse", "browser_verify", "write_file"),
         agent="researcher",
+    ),
+    "self-config": CapabilityProfile(
+        tools=(
+            "config_get",
+            "config_set",
+            "harness_status",
+            "harness_catalog",
+            "mcp_connect",
+            "skill_learn",
+            "repo_stage",
+            "terminal",
+        ),
     ),
 }
 

@@ -1040,13 +1040,13 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="workflows",
         title="Playbooks, routing, skills, and repair control",
         summary=(
-            "A deterministic, token-free router selects one of ten compact playbooks and "
+            "A deterministic, token-free router selects one of eleven compact playbooks and "
             "preferred capabilities; conversation, plain reads, and self-knowledge questions "
             "get no workflow."
         ),
         bullets=(
             "Playbooks are bug-fix, feature, refactor, perf, review, research, explore, "
-            "complex, design, and web. Each is a compact checklist, not a skill body. "
+            "complex, design, web, and self-config. Each is a compact checklist, not a skill body. "
             "capability_router returns preferred tools, skills, and an agent as advice; "
             "permissions still enforce execution.",
             "The default is no playbook. Greetings, explanations, plain reads, and "
@@ -1529,7 +1529,7 @@ def _provider_lines() -> list[str]:
     return [f"- `{name}` — {description}" for name, description in PROVIDER_ROWS]
 
 
-def _playbook_lines() -> list[str]:
+def _playbook_lines(*, short: bool = False) -> list[str]:
     from machina.core.capability_router import ROUTE_TABLE
 
     lines = []
@@ -1537,6 +1537,8 @@ def _playbook_lines() -> list[str]:
         profile = ROUTE_TABLE.get(name)
         agent = profile.agent if profile else "harness"
         summary = PLAYBOOK_SUMMARIES.get(name, "")
+        if short:
+            summary = _short(summary, 46)
         lines.append(f"- {name} — {summary}; preferred agent: {agent}")
     return lines
 
@@ -1643,7 +1645,7 @@ def render_deep_brief(
         elif item.id == "workflows":
             lines.append("")
             lines.append("Playbook inventory:")
-            lines.extend(_playbook_lines())
+            lines.extend(_playbook_lines(short=True))
         elif item.id == "authority":
             lines.append("")
             lines.append("Mode inventory:")

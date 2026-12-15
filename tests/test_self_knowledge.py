@@ -89,7 +89,7 @@ def test_normal_capability_section_stays_compact() -> None:
     assert len(text) < 1200
     assert "Machina self-model" not in text
     assert "harness_catalog" in text
-    assert "you are Machina (not OpenCode/Codex/Hermes)" in text
+    assert "you are Machina, not OpenCode/Codex/Hermes" in text
 
 
 def test_provider_configure_request_targets_machina_not_external_harness() -> None:

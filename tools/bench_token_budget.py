@@ -98,6 +98,7 @@ METRICS: dict[str, str] = {
     "playbook_complex": "deterministic complex-work checklist",
     "playbook_design": "deterministic design/UI checklist",
     "playbook_web": "deterministic web-task routing checklist",
+    "playbook_self_config": "deterministic Machina self-configuration checklist",
 }
 
 

@@ -8,7 +8,7 @@ import uuid
 from machina.core.assembler import PromptAssembler
 from machina.core.continuity import build_context_messages
 from machina.core.models import Session
-from machina.core.playbooks import PLAYBOOKS, task_playbook
+from machina.core.playbooks import PLAYBOOKS, task_playbook, task_playbook_name
 from machina.core.prompt import build_system_prompt
 from machina.soulspec.schema import SoulSpec
 
@@ -70,6 +70,43 @@ def test_no_playbook_for_greeting_or_plain_read() -> None:
 def test_playbook_is_added_to_issue_prompts() -> None:
     assert "Harness playbook: feature" in _build("pytest --collect-only needs a shortcut")
     assert "Harness playbook: bug fix" in _build("Fix the traceback in src/app.py")
+
+
+def test_self_configuration_requests_route_deterministically() -> None:
+    from machina.core.capability_router import route_prompt
+    from machina.core.playbooks import is_self_configuration_request
+
+    for prompt in (
+        "add qwen-home provider",
+        "change the theme",
+        "add an MCP server",
+        "install a skill",
+        "update config",
+        "add a provider to your config",
+    ):
+        assert is_self_configuration_request(prompt), prompt
+        assert task_playbook_name(prompt) == "self-config", prompt
+        route = route_prompt(prompt)
+        assert route.playbook == "self-config", prompt
+        assert "config_get" in route.tools, prompt
+
+    for prompt in (
+        "add provider interface to the app",
+        "add a provider abstraction",
+        "fix provider bug",
+        "change model architecture",
+        "read config file",
+        "review the provider code",
+        "Add a provider option to the CLI parser",
+    ):
+        assert not is_self_configuration_request(prompt), prompt
+        assert task_playbook_name(prompt) != "self-config", prompt
+
+    playbook = task_playbook("add qwen-home provider")
+    assert "Harness playbook: self configuration" in playbook
+    assert "machina providers add" in playbook
+    assert "never edit ~/.config/opencode/opencode.json" in playbook.lower()
+    assert len(playbook) < 1200
 
 
 def test_playbook_selection_is_deterministic() -> None:

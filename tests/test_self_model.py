@@ -129,7 +129,7 @@ def test_canonical_counts_match_live_sources() -> None:
     assert counts["providers"] == len(PROVIDERS) == 19
     assert counts["surfaces"] == len(self_model.SURFACES) == 9
     assert counts["mechanisms"] == len(self_model.MECHANISMS) == 22
-    assert counts["playbooks"] == len(PLAYBOOKS) == 10
+    assert counts["playbooks"] == len(PLAYBOOKS) == 11
     assert counts["modes"] == len(MODES) == 4
     assert counts["workflows"] == len(self_model.WORKFLOWS) == 8
 
@@ -267,9 +267,9 @@ def test_compact_normal_turn_stays_small_and_does_not_carry_the_model() -> None:
     assert "Harness capabilities" in text
     assert "harness_catalog" in text
     assert "not OpenCode/Codex/Hermes" in text
-    assert "never edit another harness's config" in text
-    assert len(text) <= 720
-    assert get_token_count(text) <= 180
+    assert "never edit another harness's config unless asked" in text
+    assert len(text) <= 600
+    assert get_token_count(text) <= 145
 
 
 def test_own_installation_guidance_keeps_settings_in_machina() -> None:
@@ -287,11 +287,17 @@ def test_own_installation_guidance_keeps_settings_in_machina() -> None:
         "none",
         "add a qwen-home provider",
     )
-    assert "you are Machina (not OpenCode/Codex/Hermes)" in compact
+    assert "you are Machina, not OpenCode/Codex/Hermes" in compact
     assert "never edit another harness's config unless asked" in compact
-    assert "config_get/config_set" in compact
-    assert "mcp_connect" in compact
     assert "harness_catalog" in compact
+
+    from machina.core.playbooks import task_playbook
+
+    recipe = task_playbook("add a qwen-home provider")
+    assert "Harness playbook: self configuration" in recipe
+    assert "machina providers add" in recipe
+    assert "~/.machina/providers.json" in recipe
+    assert "never edit ~/.config/opencode/opencode.json" in recipe.lower()
 
     workflows = self_model.WORKFLOWS
     assert "add_provider" in workflows

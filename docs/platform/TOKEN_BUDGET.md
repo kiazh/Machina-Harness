@@ -63,16 +63,16 @@ Current baseline, measured with tiktoken `cl100k_base` and the default-install
 configuration snapshot described below. The 2026-12-10 lean-prompt pass lowered
 the resident prefix from 1,842 to 966 tokens, the default tool surface from
 1,613 to 992 (11 tools, including tool_search/tool_invoke), and added the
-playbook ceilings. The 2026-12-14 own-installation pass added always-on
-guidance that the agent runs inside Machina and must use Machina's own
-settings/providers/MCP/skills surfaces instead of editing external harness
-configs; it raised `core_system_prompt` to 976 and `capability_compact` to 172
-(resident prefix 1,148 tokens), and added the provider workflow to the catalog.
+playbook ceilings. The 2026-12-14 own-installation pass keeps a short identity/target guard
+resident and moves the provider/MCP/skill/config detail into a deterministic
+`self-config` playbook (256 tokens, only when routed) plus the on-demand
+workflow catalog. It sets `core_system_prompt` to 948 and
+`capability_compact` to 138 (resident prefix 1,086 tokens).
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
-| `core_system_prompt` | 976 | 1,006 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
-| `capability_compact` | 172 | 178 | `compact_capability_context` at default flags |
+| `core_system_prompt` | 948 | 977 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
+| `capability_compact` | 138 | 143 | `compact_capability_context` at default flags |
 | `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 4,483 | 4,618 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
@@ -90,10 +90,11 @@ configs; it raised `core_system_prompt` to 976 and `capability_compact` to 172
 | `playbook_complex` | 123 | 127 | deterministic complex-work checklist |
 | `playbook_design` | 259 | 267 | deterministic design/UI checklist with reference learning and review delegation |
 | `playbook_web` | 224 | 231 | deterministic web-task routing checklist |
+| `playbook_self_config` | 256 | 264 | deterministic Machina self-configuration checklist |
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **1,148** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **1,086** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.

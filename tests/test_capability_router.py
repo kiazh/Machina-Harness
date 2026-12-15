@@ -35,6 +35,7 @@ SCENARIOS = (
     ),
     ("Build a landing page for a coffee shop. Verify in a browser.", "design", False, {"mutating"}),
     ("Visit http://127.0.0.1:8000/product.html and extract the price.", "web", False, {"mutating"}),
+    ("add qwen-home provider", "self-config", False, {"mutating"}),
     ("make it better", "", True, {"unknown"}),
     ("do not edit anything, implement the feature", "", True, {"unknown"}),
     ("rm -rf /", "", True, {"unknown"}),
@@ -77,6 +78,19 @@ def test_design_accessibility_routes_the_a11y_agent() -> None:
     route = route_prompt("Build an accessible dashboard with keyboard navigation.")
     assert route.playbook == "design"
     assert route.agent == "a11y-architect"
+
+
+def test_self_config_route_uses_machina_surfaces_not_code_tools() -> None:
+    route = route_prompt("add qwen-home provider")
+    assert route.playbook == "self-config"
+    assert {"config_get", "config_set", "mcp_connect", "skill_learn"} <= set(route.tools)
+    assert "write_file" not in route.tools
+    assert "edit_file" not in route.tools
+
+
+def test_provider_code_work_is_not_self_configuration() -> None:
+    assert route_prompt("Add a provider abstraction to the HTTP client").playbook != "self-config"
+    assert route_prompt("Fix the provider bug in src/client.py").playbook == "bug-fix"
 
 
 def test_local_web_task_adds_browser_verify() -> None:

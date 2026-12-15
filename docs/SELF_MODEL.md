@@ -17,7 +17,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Providers | 19 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
 | Mechanisms | 22 | `MECHANISMS` |
-| Playbooks | 10 | `machina.core.playbooks.PLAYBOOKS` |
+| Playbooks | 11 | `machina.core.playbooks.PLAYBOOKS` |
 | Modes | 4 | `machina.core.session_mode.MODES` |
 | Workflows | 8 | `WORKFLOWS` |
 | Route roles | 4 | `machina.core.routing.types.ROLES` |
@@ -268,9 +268,9 @@ Billion-context-style reversible range compression, model-facing compress/decomp
 
 ## Playbooks, routing, skills, and repair control
 
-A deterministic, token-free router selects one of ten compact playbooks and preferred capabilities; conversation, plain reads, and self-knowledge questions get no workflow.
+A deterministic, token-free router selects one of eleven compact playbooks and preferred capabilities; conversation, plain reads, and self-knowledge questions get no workflow.
 
-- Playbooks are bug-fix, feature, refactor, perf, review, research, explore, complex, design, and web. Each is a compact checklist, not a skill body. capability_router returns preferred tools, skills, and an agent as advice; permissions still enforce execution.
+- Playbooks are bug-fix, feature, refactor, perf, review, research, explore, complex, design, web, and self-config. Each is a compact checklist, not a skill body. capability_router returns preferred tools, skills, and an agent as advice; permissions still enforce execution.
 - The default is no playbook. Greetings, explanations, plain reads, and self-knowledge questions receive no playbook, no preferred tools, and no ambiguity question. A bare follow-on, contradictory read-only/mutation request, destructive command without a target, or underspecified "fix it" returns one clarification instead of guessing.
 - Self-knowledge questions route with self_knowledge=True, playbook="", tools=(), ambiguous=False, and needs_clarification=False. They answer from this brief, not from source paging, tool discovery, or a read-only/verification preamble.
 - Skills are SKILL.md packages selected catalog-first. Bodies load only when chosen, stage-aware disclosure can serve current-stage sections, revisions are retained, and skill tools read more on demand. Installed and bundled skills grant no permissions; repo_stage/repo_activate install reviewed repos, and skill_learn creates one skill plus schema-v2 metadata.
@@ -291,6 +291,7 @@ A deterministic, token-free router selects one of ten compact playbooks and pref
 - complex — falsifiable done, harness first, verifiable units, decision log; preferred agent: harness
 - design — scope, tokens, domain review, evidence, cheaper fix, widths; preferred agent: harness
 - web — static, browse, crawl, computer; escalate once, then report; preferred agent: researcher
+- self-config — Machina provider/MCP/skill/settings changes; never another harness config; preferred agent: harness
 
 The largest playbook is 162 tokens; harness_playbook can return one on demand if the task changes mid-turn. The capability router makes no provider, network, embedding, subprocess, or filesystem call.
 OpenSpec planning is separate from the playbook path: plans are for behavior changes, ambiguous requirements, and delegated work; direct fixes can stay in the normal edit-and-test flow.
