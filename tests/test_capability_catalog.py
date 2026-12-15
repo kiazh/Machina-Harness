@@ -77,7 +77,7 @@ def test_default_capability_context_is_a_bounded_feature_brief() -> None:
     assert "harnesses:" in text
     assert "machina harnesses enable opencode" in text
     assert "machina providers add" in text
-    assert "Never edit OpenCode/Codex/Hermes configs for a Machina provider" in text
+    assert "not OpenCode" in text
     assert "Use harness_status" in text
     assert "Machina self-model" not in text
     assert get_token_count(text) <= 2500

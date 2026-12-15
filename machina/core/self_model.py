@@ -177,11 +177,9 @@ FEATURE_BRIEFS: dict[str, str] = {
     ),
     "skills": (
         "First-party and bundled skills activate by request, trigger or task evidence with "
-        "bounded context; skill tools read more when offered. Add one with skill_learn or "
-        "repo_stage/repo_activate, /skills learn, or `machina learn`; /skills "
-        "list|proposals|approve|reject|revert|delete|curator and `machina hub|curator` manage "
-        "Machina's catalog. Never edit OpenCode/Codex Skill directories for Machina. Skills "
-        "grant no permissions."
+        "bounded context; skill tools read more when offered. /skills "
+        "list|learn|proposals|approve|reject|revert|delete|curator and `machina "
+        "learn|hub|curator` manage them. Skills grant no permissions."
     ),
     "agents": (
         "75 built-in agents (4 core + 71 specialists); delegated subagents inherit parent "
@@ -207,16 +205,12 @@ FEATURE_BRIEFS: dict[str, str] = {
         "usage_agent_request_limit (0 = unlimited)."
     ),
     "models": (
-        "Models/providers: /models /provider /effort; `machina providers list|add|models|remove` "
-        "/keys (provider entries in ~/.machina/providers.json, keys in ~/.machina/.env, 0600). "
-        "Add/update a Machina provider with `/provider add` or `machina providers add NAME "
-        "BASE_URL` (hidden key prompt; --no-key for local endpoints), then choose its model "
-        "with /models. Never edit OpenCode/Codex/Hermes configs for a Machina provider. The "
-        "router ranks planner/supervisor/worker/utility by credentials, capability, cost and "
-        "quota; route_explain/model_inventory inspect without a call; /route explains a route; "
-        "/mode switches Single Model or Multi Auto. Multi Auto is default and keeps the "
-        "session model as anchor; single-model copies one route, multi-model picks per role. "
-        "Cost tier low|balanced|high; worker_count 0..64."
+        "Models/providers: /models /provider /effort; `machina providers` /keys "
+        "(~/.machina, 0600); add via /provider add or `machina providers add`, not OpenCode. "
+        "Router ranks planner/supervisor/worker/utility by credentials, capability, cost, "
+        "quota; route_explain/model_inventory inspect without a call; /route explains; /mode "
+        "switches Single Model or Multi Auto (default, keeps session model; single copies one "
+        "route, multi picks per role). Cost tier low|balanced|high; worker_count 0..64."
     ),
     "auth": (
         "/login signs in a subscription account; `machina auth chatgpt|copilot|grok|"
@@ -239,15 +233,12 @@ FEATURE_BRIEFS: dict[str, str] = {
         "diff."
     ),
     "self_change": (
-        "When asked, the agent may change this Machina installation within its offered tools "
-        "and permissions: config_get/config_set (or `machina config-set`) for non-secret "
-        "settings, `/provider add` or `machina providers add` for providers, mcp_connect or "
-        "/mcp for servers, skill_learn/repo_stage or /skills for skills, and the other "
-        "slash commands (/settings, /theme, /models, /permission, /keys, /memory, "
-        "/harnesses) or permission-gated edits. Own config lives under ~/.machina; never edit "
-        "OpenCode/Codex/Hermes configs for a Machina change unless the user asked to change "
-        "that harness. RSI never rewrites weights, code or permissions; user choices are "
-        "asked, not guessed."
+        "When asked, the agent may change this installation within its offered tools and "
+        "permissions: config_get/config_set (or `machina config-set`) for non-secret "
+        "settings, the slash-command surface (/settings, /theme, /provider, /models, "
+        "/permission, /keys, /mcp, /skills, /memory, /harnesses), or permission-gated edits. "
+        "Own config is ~/.machina. RSI never rewrites weights, code or permissions; user "
+        "choices are asked, not guessed."
     ),
     "install": (
         "repo_stage builds a digest-bound skills review plan; repo_activate installs reviewed "
@@ -261,12 +252,10 @@ FEATURE_BRIEFS: dict[str, str] = {
         "parent, without sibling peer chat; share_memory shares signed memories."
     ),
     "mcp": (
-        "Machina MCP lives in ~/.machina/mcp.json. TUI /mcp: configured providers show cached "
-        "tools, unauthorized providers offer Authorize, Remove server cleans up. "
-        "mcp_connect(url=...) or mcp_connect(command=..., argv=[...]) / mcp_disconnect "
-        "add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact "
-        "approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution "
-        "permission. Never edit OpenCode/Codex/Hermes MCP configs for Machina."
+        "TUI /mcp: configured providers show cached tools, unauthorized providers offer "
+        "Authorize, Remove server cleans up. mcp_connect/mcp_disconnect add/remove; "
+        "@provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval "
+        "unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission."
     ),
     "plugins": (
         "Plugins run out of process with manifest capabilities; /plugins lists installed "
@@ -279,8 +268,7 @@ FEATURE_BRIEFS: dict[str, str] = {
         "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
         "server (state ~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. "
         '/harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina '
-        "harnesses run` delegates with approval. Never touches their auth files, and their "
-        "configs are separate from Machina's own settings."
+        "harnesses run` delegates with approval. Never touches their auth files."
     ),
     "host": (
         "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser "

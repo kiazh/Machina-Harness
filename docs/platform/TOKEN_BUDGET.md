@@ -66,13 +66,13 @@ the resident prefix from 1,842 to 966 tokens, the default tool surface from
 playbook ceilings. The 2026-12-14 own-installation pass added always-on
 guidance that the agent runs inside Machina and must use Machina's own
 settings/providers/MCP/skills surfaces instead of editing external harness
-configs; it raised `core_system_prompt` to 976 and `capability_compact` to 170
-(resident prefix 1,146 tokens), and added the provider workflow to the catalog.
+configs; it raised `core_system_prompt` to 976 and `capability_compact` to 172
+(resident prefix 1,148 tokens), and added the provider workflow to the catalog.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 976 | 1,006 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
-| `capability_compact` | 170 | 176 | `compact_capability_context` at default flags |
+| `capability_compact` | 172 | 178 | `compact_capability_context` at default flags |
 | `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
 | `capability_catalog_all` | 4,483 | 4,618 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
@@ -93,7 +93,7 @@ configs; it raised `core_system_prompt` to 976 and `capability_compact` to 170
 
 Derived details (not separate ceilings):
 
-- Resident prefix, `core_system_prompt + capability_compact`: **1,146** tokens.
+- Resident prefix, `core_system_prompt + capability_compact`: **1,148** tokens.
 - 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
   checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.

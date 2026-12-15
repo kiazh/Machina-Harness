@@ -268,8 +268,8 @@ def test_compact_normal_turn_stays_small_and_does_not_carry_the_model() -> None:
     assert "harness_catalog" in text
     assert "not OpenCode/Codex/Hermes" in text
     assert "never edit another harness's config" in text
-    assert len(text) <= 700
-    assert get_token_count(text) <= 175
+    assert len(text) <= 720
+    assert get_token_count(text) <= 180
 
 
 def test_own_installation_guidance_keeps_settings_in_machina() -> None:

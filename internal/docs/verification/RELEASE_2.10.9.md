@@ -29,8 +29,8 @@ than editing another harness's config.
   self-knowledge answers point at the right Machina paths/commands.
 - **Token budget deliberately re-baselined** (documented in
   `docs/platform/TOKEN_BUDGET.md`): `core_system_prompt` 888 → 976,
-  `capability_compact` 118 → 170, `capability_catalog_all` 4263 → 4483;
-  resident prefix 1,146 tokens. The deep self-brief stays within its
+  `capability_compact` 118 → 172, `capability_catalog_all` 4263 → 4483;
+  resident prefix 1,148 tokens. The deep self-brief stays within its
   34,000-character budget.
 
 ## Verification
@@ -41,9 +41,9 @@ than editing another harness's config.
 - UI unchanged since 2.10.8 (1511 passed, 6 skipped).
 - Release artifacts rebuilt reproducibly:
   - `machina-harness-2.10.9.tgz`:
-    `fa480c74a5fc294481953919c6c9009ffa9f8a4f263fb54976ec9b2e9d3ac789`
+    `5623e60d58817283a6377a6d88d0ebc364f7462e9bb09876f1c9b51cc2936c15`
   - `machina-setup-source-2.10.9.tar.gz`:
-    `25480d902674176efe6366818528993ef5c4f5426ef6121b15370f47fdbbb5d1`
+    `85026ec1af0f36937bc1ea1f94734fc93a8ff8725baa767dfed274203d81cbe2`
 
 ## Install
 

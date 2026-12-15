@@ -54,7 +54,7 @@ def compact_capability_context(session: Session, *, tool_names: set[str], growth
         "own settings/providers/MCP/skills with Machina tools/commands (config_get/config_set, "
         "mcp_connect, skill_learn/repo_stage, /provider /settings /mcp /skills, `machina` CLI); "
         "never edit another harness's config unless asked. Feature facts: harness_catalog, not "
-        "guesses. Current config (enabled ≠ learned; RSI: no code or weights; /growth): "
+        "guesses. Current config (enabled ≠ learned; RSI: no code or weights; /growth shows evidence): "
         + json.dumps(flags, separators=(",", ":"))
         + _mcp_connector_summary(tool_names)
         + catalog
