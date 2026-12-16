@@ -63,11 +63,16 @@ The compressor lives in `machina/core/compression.py`; checkpoints live in
 - Preserve: `compression_preserve_recent: 3` turns verbatim.
 - Method: LLM summarization when a provider is available
   (`compression_llm_summarize: true`); deterministic truncation otherwise.
+  The summary is a forward-looking task brief (original task, current work,
+  plan, completion criteria, exact pointers), not an even recap.
 - Output: a `compression_summary` chunk with:
-  - a free-form summary
-  - a validated structured checkpoint: objective, expected artifact,
-    constraints, read-only scope, findings with exact counts, open questions,
-    next action
+  - a free-form task brief
+  - a validated structured checkpoint: the verbatim task (bounded), objective,
+    expected artifact, constraints, read-only scope, findings with exact
+    counts, open questions, next action
+- Anchor continuity: the prior checkpoint is folded forward on every
+  compaction, so constraints, questions, findings, and the original task do not
+  erode after the first summary.
 - Boundary: `compaction_boundary_msg_id` and `compaction_summary` are written
   to session state atomically; the durable transcript remains authoritative.
 - Recovery: the summary is protected evidence in projection; artifacts keep

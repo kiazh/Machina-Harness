@@ -371,6 +371,9 @@ jobs:
         shell: bash
         run: |
           python -c "import importlib.metadata as m; ep = next(e for e in m.entry_points(group='console_scripts') if e.name == 'machina'); assert ep.value == 'machina.entrypoint:main', ep.value"
+      - name: Check launcher syntax
+        shell: bash
+        run: node --check distribution/npm/bin/machina.cjs
       - name: Run platform-sensitive startup and update tests
         shell: bash
         run: python -m pytest tests/test_entrypoint.py tests/test_gateway_branch.py tests/test_provider_catalog_fast.py tests/test_update.py -q -p no:cacheprovider

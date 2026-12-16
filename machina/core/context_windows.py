@@ -20,11 +20,12 @@ _refresh_after = 0.0
 # "mistral-small" beats bare "mistral" (local) for "mistral-small-latest".
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     # Vendor-documented windows for the ids the picker currently ships
-    # (2026-10 catalog). Conservative where the vendor offers a beta/expansion
+    # (2026-12 catalog). Conservative where the vendor offers a beta/expansion
     # tier: the standard window is used so a turn is never refused against a
     # capacity the model may not actually serve.
     "gemini-4": 1_048_576,
     "gemini-3.8": 1_048_576,
+    "gemini-omni": 131_072,
     "gemini-2.5-flash": 1_048_576,
     "gemini-2.5-pro": 1_048_576,
     "gemini-2.0-flash": 1_048_576,
@@ -48,6 +49,11 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-sonnet-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-haiku-5": 1_000_000,
+    "claude-fable-5": 1_000_000,
+    "claude-sonnet-4-6": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4-6": 1_000_000,
     "claude-sonnet-4": 200_000,
     "claude-opus-4": 200_000,
     "claude-haiku-4": 200_000,
@@ -55,7 +61,11 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "claude-3-5-sonnet": 200_000,
     "llama-3.3-70b": 128_000,
     "mistral-large-4": 1_048_576,
+    "mistral-large-2512": 262_144,
+    "mistral-large-latest": 1_048_576,
     "mistral-large": 128_000,
+    "mistral-medium": 262_144,
+    "magistral-medium": 262_144,
     "mistral-small": 262_144,
     # DeepSeek's hosted API is 64K for the chat/reasoner families; V4 reports
     # a 1M window in the OpenRouter catalog (provider-scoped lookup wins).
@@ -65,9 +75,9 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "deepseek-chat": 64_000,
     "deepseek-reasoner": 64_000,
     # DeepSeek V4.1 Flash (direct API id `deepseek-flash`). The provider
-    # catalogue does not publish a window for this alias; 128k is the
-    # documented serving capacity and remains within the API limit.
-    "deepseek-flash": 128_000,
+    # serves the V4 family at 1M since the 2026-12-14 release; `deepseek-v4`
+    # covers the versioned ids and this alias shares the same capacity.
+    "deepseek-flash": 1_048_576,
     # Qwen hosted families. qwen-max is the 32K DashScope entry; the
     # 2.5/3 families are documented at 128K.
     "qwen3.8": 131_072,

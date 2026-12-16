@@ -15,7 +15,7 @@ def test_direct_provider_instance_resolves_its_own_catalog():
     class Provider:
         spec = PROVIDER_SPECS["openai"]
 
-    assert context_window_for("gpt-5.6-sol", Provider()) == 1_050_000
+    assert context_window_for("gpt-6.3-astra", Provider()) == 1_050_000
 
 
 def test_chatgpt_subscription_keeps_its_account_catalog_capacity():

@@ -189,6 +189,41 @@ async function resolveActiveVersion(runtime, installedVersion) {
   return installedVersion;
 }
 
+async function pruneInactiveRuntimes(runtime, activeDir) {
+  // Superseded installs cost ~400 MB each and accumulated forever. Once the
+  // active runtime has launched successfully, delete the other version
+  // directories. Best-effort only: a failed removal must never block a launch.
+  // Set MACHINA_KEEP_OLD_VERSIONS=1 to opt out (e.g. to keep a rollback copy).
+  if (["1", "true", "yes"].includes((process.env.MACHINA_KEEP_OLD_VERSIONS || "").trim().toLowerCase())) {
+    return 0;
+  }
+  let entries;
+  try {
+    entries = await fs.readdir(runtime, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  const keep = resolve(activeDir);
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !parseVersion(entry.name)) continue;
+    const dir = join(runtime, entry.name);
+    if (resolve(dir) === keep) continue;
+    // Never delete a runtime another launcher process is setting up/updating,
+    // or one whose setup never finished.
+    if (existsSync(join(runtime, `.${entry.name}.setup`))) continue;
+    if (existsSync(join(runtime, `.${entry.name}.update`))) continue;
+    if (existsSync(join(dir, ".package-setup-pending"))) continue;
+    try {
+      await fs.rm(dir, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // Best effort: a later launch retries.
+    }
+  }
+  return removed;
+}
+
 function capture(command, args, options = {}) {
   return new Promise((done, fail) => {
     const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
@@ -580,8 +615,14 @@ async function main(args) {
 
   if (installed) {
     await maybeAutoUpdate();
+    // The active runtime just proved it launches; reclaim superseded installs
+    // in the background so launch latency stays flat. Explicit
+    // `machina update` deliberately keeps the previous version for rollback
+    // until the new one has run.
+    void pruneInactiveRuntimes(runtime, checkout).catch(() => {});
     return runInstalled();
   }
+  if (isInstalled()) void pruneInactiveRuntimes(runtime, checkout).catch(() => {});
   return run(executable, launchAfterInstall ? [] : args, { env });
 }
 

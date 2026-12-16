@@ -38,6 +38,11 @@ PER_PROVIDER = {
     "kimi": 10,
 }
 OUTPUT = Path(__file__).resolve().parents[1] / "machina" / "core" / "provider" / "models_dev.json"
+# Rows a subscription route still serves but models.dev no longer lists.
+# Carrying the prior snapshot row forward keeps the picker honest without
+# inventing metadata; the row is dropped once models.dev lists it again or
+# the subscription drops it from ``machina.security.grok_auth.MODELS``.
+PRESERVE_IDS = {"xai": {"grok-build-0.1"}}
 
 
 def _read(path: Path) -> dict:
@@ -91,6 +96,9 @@ def _row(path: Path, root: Path, repo: Path) -> dict | None:
             "live",
             "guard",
             "robotics",
+            # Specialty healthcare variants of general models crowd the
+            # per-provider top-N; the base models are listed separately.
+            "healthcare",
         )
     ):
         return None
@@ -123,6 +131,17 @@ def main() -> int:
     import sys
 
     repo = Path(sys.argv[1] if len(sys.argv) > 1 else "models.dev")
+    previous: dict[str, list[dict]] = {}
+    if OUTPUT.is_file():
+        try:
+            existing = json.loads(OUTPUT.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = {}
+        providers = existing.get("providers") if isinstance(existing, dict) else None
+        if isinstance(providers, dict):
+            previous = {
+                str(name): rows for name, rows in providers.items() if isinstance(rows, list)
+            }
     snapshot = {
         "schema": 1,
         "source": "https://github.com/anomalyco/models.dev",
@@ -138,6 +157,13 @@ def main() -> int:
             for path in sorted(root.rglob("*.toml"))
             if (row := _row(path, root, repo)) is not None
         ]
+        keep = PRESERVE_IDS.get(provider)
+        if keep:
+            present = {row["id"] for row in rows}
+            for row in previous.get(provider, []):
+                identifier = row.get("id")
+                if identifier in keep and identifier not in present:
+                    rows.append(row)
         rows.sort(key=lambda row: (row["release_date"], row["id"]), reverse=True)
         # Prefer current rows, but keep a stable, bounded list per provider.
         snapshot["providers"][provider] = rows[: PER_PROVIDER.get(provider, 20)]

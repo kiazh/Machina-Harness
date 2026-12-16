@@ -67,7 +67,10 @@ playbook ceilings. The 2026-12-14 own-installation pass keeps a short identity/t
 resident and moves the provider/MCP/skill/config detail into a deterministic
 `self-config` playbook (256 tokens, only when routed) plus the on-demand
 workflow catalog. It sets `core_system_prompt` to 948 and
-`capability_compact` to 138 (resident prefix 1,086 tokens).
+`capability_compact` to 138 (resident prefix 1,086 tokens). The 2026-12-15
+continuation-anchor pass adds the verbatim task brief to the structured
+checkpoint and folds the anchor forward across repeated compactions; the
+50-turn compacted transcript rises from 1,316 to 1,355 tokens.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
@@ -78,7 +81,7 @@ workflow catalog. It sets `core_system_prompt` to 948 and
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
 | `tool_schema_full` | 5,909 | 6,087 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
-| `transcript_50_after` | 1,316 | 1,356 | same transcript after deterministic compaction + checkpoint |
+| `transcript_50_after` | 1,355 | 1,396 | same transcript after deterministic compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
 | `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
 | `playbook_feature` | 156 | 161 | deterministic feature checklist |
@@ -95,8 +98,8 @@ workflow catalog. It sets `core_system_prompt` to 948 and
 Derived details (not separate ceilings):
 
 - Resident prefix, `core_system_prompt + capability_compact`: **1,086** tokens.
-- 50-turn transcript: 50 chunks to 30, **57.0%** of tokens retained,
-  checkpoint **106** tokens, method `truncate`, 3 recent turns preserved.
+- 50-turn transcript: 50 chunks to 30, **58.7%** of tokens retained,
+  checkpoint **145** tokens, method `truncate`, 3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
 - Default agent surface: 11 tool schemas; full registry surface: 73.
 - Tool search defers extension schemas: default surface **992** tokens vs

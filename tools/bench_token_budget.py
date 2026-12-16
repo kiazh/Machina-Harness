@@ -15,7 +15,8 @@ Measured metrics:
 * ``tool_schema_full`` — every registered tool, compacted for the wire
 * ``transcript_50_before`` — a fixed 50-turn synthetic transcript
 * ``transcript_50_after`` — the same transcript after deterministic
-  truncation compaction with a structured checkpoint
+  truncation compaction with a structured checkpoint (including the verbatim
+  task brief)
 * ``memory_digest_sample`` — a fixed query-conditioned memory digest
 
 Run from the repository root (``PYTHONPATH=.`` is convenient but the script
@@ -387,6 +388,12 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
     chronological = _synthetic_transcript()
     newest_first = list(reversed(chronological))
     checkpoint = build_checkpoint(
+        task_brief=(
+            "Make deterministic compaction keep the exact user request. The anchor "
+            "must start with the original ask, carry the plan and completion "
+            "criteria, and survive repeated compactions without becoming a "
+            "paraphrase."
+        ),
         objective="Harden deterministic compaction without changing behavior.",
         expected_artifact="A passing focused test and an updated token budget.",
         constraints=[

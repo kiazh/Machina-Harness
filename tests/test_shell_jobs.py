@@ -453,3 +453,23 @@ async def test_background_admission_can_take_longer_than_one_second(monkeypatch,
         for event in events
         if event.type == "tool_result"
     )
+
+
+def test_close_tolerates_guards_from_a_closed_loop(tmp_path) -> None:
+    """The singleton outlives loops; close() on a fresh loop must not raise."""
+    jobs = ShellJobs()
+    session = uuid4()
+
+    async def run_short() -> None:
+        job = await jobs.start(
+            session,
+            [sys.executable, "-c", "print('done')"],
+            str(tmp_path),
+            {},
+            timeout=30,
+        )
+        await asyncio.wait_for(asyncio.shield(job.task), 10)
+        assert job.guard is not None  # deadline guard armed on this loop
+
+    asyncio.run(run_short())
+    asyncio.run(jobs.close())

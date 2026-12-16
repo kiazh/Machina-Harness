@@ -873,12 +873,17 @@ class PromptAssembler:
             except ValueError:
                 logger.warning("invalid compaction checkpoint dropped from prompt")
             else:
-                lines = [
-                    f"objective: {validated['objective']}",
-                    f"artifact: {validated['expected_artifact']}",
-                    f"constraints: {'; '.join(validated['constraints']) or '(none)'}",
-                    f"read-only scope: {validated['read_only_scope'] or '(none)'}",
-                ]
+                lines = []
+                if validated["task_brief"]:
+                    lines.append(f"task: {validated['task_brief']}")
+                lines.extend(
+                    [
+                        f"objective: {validated['objective']}",
+                        f"artifact: {validated['expected_artifact']}",
+                        f"constraints: {'; '.join(validated['constraints']) or '(none)'}",
+                        f"read-only scope: {validated['read_only_scope'] or '(none)'}",
+                    ]
+                )
                 lines.extend(
                     f"finding ({finding['count']}): {finding['finding']}"
                     for finding in validated["findings"]

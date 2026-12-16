@@ -91,7 +91,29 @@ class ShellJobs:
         self.closing = False
         self.admissions: set[asyncio.Future] = set()
 
+    @staticmethod
+    def _on_current_loop(future) -> bool:
+        """True when a task/future belongs to the running loop (or none runs).
+
+        The singleton outlives individual event loops (embedded hosts, tests,
+        gateway restarts). A finished guard from a closed loop must never make
+        ``close()`` raise "future belongs to a different loop"; those tasks
+        are already done and are simply not awaited again.
+        """
+        get_loop = getattr(future, "get_loop", None)
+        if get_loop is None:
+            return True
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return True
+        try:
+            return get_loop() is loop
+        except RuntimeError:
+            return False
+
     def reopen(self) -> None:
+        self.admissions = {f for f in self.admissions if self._on_current_loop(f)}
         if self.admissions or any(
             job.status in {"running", "stopping"} for job in self.jobs.values()
         ):
@@ -431,7 +453,10 @@ class ShellJobs:
     async def close(self) -> None:
         self.closing = True
         if self.admissions:
-            await asyncio.gather(*list(self.admissions))
+            await asyncio.gather(
+                *(f for f in self.admissions if self._on_current_loop(f)),
+                return_exceptions=True,
+            )
         results = await asyncio.gather(
             *(
                 self.stop(job.session_id, job.id)
@@ -446,7 +471,12 @@ class ShellJobs:
             if isinstance(result, Exception):
                 record_failure("shell_jobs.close", result)
         await asyncio.gather(
-            *(job.guard for job in self.jobs.values() if job.guard), return_exceptions=True
+            *(
+                job.guard
+                for job in self.jobs.values()
+                if job.guard and self._on_current_loop(job.guard)
+            ),
+            return_exceptions=True,
         )
 
     def close_sync(self) -> None:

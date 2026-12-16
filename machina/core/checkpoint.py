@@ -1,13 +1,12 @@
-"""Compaction checkpoints extracted from ``machina/core/compression.py`` (moves-only).
+"""Compaction checkpoints shared by compression, prompts, and services.
 
 Validated structured checkpoints travel alongside free-form summaries so a
-compacted session retains its objective, expected artifact, constraints,
-read-only scope, findings with exact counts, open questions, and next action.
-Incomplete checkpoints are rejected at build/extract time rather than used
-silently.
+compacted session retains the verbatim task, its objective, expected artifact,
+constraints, read-only scope, findings with exact counts, open questions, and
+next action. Incomplete checkpoints are rejected at build/extract time rather
+than used silently.
 
-Every definition here is a verbatim move from ``compression.py`` — no logic
-changes. ``compression.py`` re-exports all of these names so existing callers
+``compression.py`` re-exports these names so existing callers
 (``tests/test_compaction_checkpoint.py``, ``machina/services.py``) keep
 working.
 """
@@ -19,7 +18,9 @@ from typing import Any
 
 __all__ = [
     "CHECKPOINT_VERSION",
+    "TASK_BRIEF_MAX_CHARS",
     "CompactionCheckpoint",
+    "bound_task_brief",
     "build_checkpoint",
     "effective_instruction",
     "extract_checkpoint",
@@ -28,15 +29,39 @@ __all__ = [
 
 CHECKPOINT_VERSION = 1
 
+# The verbatim task is the single most accuracy-preserving part of a
+# compaction (NVIDIA, arXiv:2611.05306, Appendix A), but it is also resident in
+# every prompt until the next compaction. Bound it so a pasted log cannot turn
+# the anchor into a second transcript; keep both ends because the request often
+# opens with context and closes with the actual ask.
+TASK_BRIEF_MAX_CHARS = 1_600
+
+
+def bound_task_brief(text: str, *, limit: int = TASK_BRIEF_MAX_CHARS) -> str:
+    """Bound a verbatim task brief while keeping its opening and final ask."""
+    brief = str(text or "").strip()
+    if limit <= 0:
+        return ""
+    if len(brief) <= limit:
+        return brief
+    marker = "\n[... task truncated ...]\n"
+    if limit <= len(marker):
+        return brief[:limit]
+    keep = limit - len(marker)
+    head = (keep * 2) // 3
+    return f"{brief[:head]}{marker}{brief[-(keep - head) :]}"
+
 
 @dataclass
 class CompactionCheckpoint:
     """Validated structured compaction checkpoint (alongside free-form summary).
 
-    Fields: objective, expected artifact path, user constraints including an
-    explicit read-only scope, findings WITH exact counts, unresolved
-    questions, and the immediate next action. Incomplete checkpoints are
-    rejected at build/extract time rather than used silently.
+    Fields: the verbatim task brief, objective, expected artifact path, user
+    constraints including an explicit read-only scope, findings WITH exact
+    counts, unresolved questions, and the immediate next action. The task
+    brief is optional so checkpoints written by older builds still validate;
+    a forward-looking compaction should always populate it. Incomplete
+    checkpoints are rejected at build/extract time rather than used silently.
     """
 
     objective: str
@@ -46,10 +71,12 @@ class CompactionCheckpoint:
     findings: list[dict[str, Any]]
     unresolved_questions: list[str]
     next_action: str
+    task_brief: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": CHECKPOINT_VERSION,
+            "task_brief": self.task_brief,
             "objective": self.objective,
             "expected_artifact": self.expected_artifact,
             "constraints": list(self.constraints),
@@ -104,7 +131,12 @@ def validate_checkpoint(data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("checkpoint unresolved_questions must be a list of strings")
     if not isinstance(data["next_action"], str) or not data["next_action"].strip():
         raise ValueError("checkpoint next_action must be a non-empty string")
+    task_brief = data.get("task_brief", "")
+    if not isinstance(task_brief, str):
+        raise ValueError("checkpoint task_brief must be a string")
+    task_brief = bound_task_brief(task_brief)
     normalized = {
+        "task_brief": task_brief,
         "objective": data["objective"],
         "expected_artifact": data["expected_artifact"],
         "constraints": list(data["constraints"]),
@@ -127,11 +159,13 @@ def build_checkpoint(
     findings: list[dict[str, Any]],
     unresolved_questions: list[str],
     next_action: str,
+    task_brief: str = "",
 ) -> dict[str, Any]:
     """Build and validate a checkpoint dict (rejects incomplete input)."""
     return validate_checkpoint(
         {
             "version": CHECKPOINT_VERSION,
+            "task_brief": task_brief,
             "objective": objective,
             "expected_artifact": expected_artifact,
             "constraints": constraints,

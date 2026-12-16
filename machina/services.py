@@ -10,10 +10,16 @@ import asyncio as _asyncio
 import inspect as _inspect
 import json
 import logging as _logging
+import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from machina.core.compression import CompressionConfig, CompressionResult, ContextCompressor
+from machina.core.compression import (
+    CompressionConfig,
+    CompressionResult,
+    ContextCompressor,
+)
 from machina.core.config import config, is_configured_secret
 from machina.core.context import context_manager
 from machina.core.metrics import metrics
@@ -89,6 +95,25 @@ async def _export_one_session(session: Session) -> str:
 
     projector = TranscriptProjector(redact=True, tool_name_default="unknown")
     chunks = await context_manager.get_transcript_chunks(session.id, include_embedding=False)
+    # Compaction checkpoints embed the verbatim task brief, which duplicates
+    # the original user turn in this transcript. Drop the brief value from
+    # summary renderings when the identical original is present below, so
+    # every original appears exactly once.
+    user_contents = {
+        projector.chunk(chunk).content
+        for chunk in chunks
+        if chunk.chunk_type == "user_message" and projector.chunk(chunk) is not None
+    }
+
+    def _summary_content(text: str) -> str:
+        for original in user_contents:
+            if not original:
+                continue
+            for prefix in ("task: ", "[Checkpoint] task: ", "task (verbatim): "):
+                if prefix + original in text:
+                    text = text.replace(prefix + original, prefix.strip())
+        return text
+
     # AH-AUDIT-012: title/goal are outward-facing export fields subject to
     # the same structured redaction policy as message content. Raw stored
     # conversation (DB chunks) is intentionally untouched.
@@ -115,7 +140,12 @@ async def _export_one_session(session: Session) -> str:
             heading = "### Assistant (interrupted)" if turn.interrupted else "### Assistant"
             lines += [heading, "", turn.content, ""]
         elif turn.role == "system":
-            lines += ["### Summary of earlier context", "", turn.content, ""]
+            lines += [
+                "### Summary of earlier context",
+                "",
+                _summary_content(turn.content),
+                "",
+            ]
         elif turn.role == "tool" and turn.tool is not None:
             tool = turn.tool
             detail = projector.tool_detail(chunk.payload)
@@ -221,50 +251,149 @@ async def session_context_window(session: Session) -> int:
     return context_window_for(model, provider)
 
 
-def _checkpoint_for_session(session: Session) -> dict[str, Any] | None:
+_SLASH_COMMAND_ONLY = re.compile(r"^/[a-z][a-z0-9_-]*$")
+
+
+def _string_list(value: Any) -> list[Any]:
+    """Treat only a real list/tuple as a checkpoint string source."""
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _unique_strings(values: Any, *, cap: int) -> list[str]:
+    """Trim, drop blanks/duplicates, and cap a checkpoint string list."""
+    out: list[str] = []
+    seen: set[str] = set()
+    if not isinstance(values, (list, tuple)):
+        return out
+    for value in values:
+        text = str(value).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append(text)
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _checkpoint_for_session(
+    session: Session, chunks: Sequence[Any] | None = None
+) -> dict[str, Any] | None:
     """Build the structured anchor automatic compaction must preserve.
 
-    The free-form LLM summary is lossy. Constraints, read-only scope, and the
-    objective are security state, so they travel as a validated checkpoint and
-    are rendered verbatim beside the summary. A malformed state never blocks
+    The free-form LLM summary is lossy. The verbatim task, constraints,
+    read-only scope, and objective are security and continuation state, so they
+    travel as a validated checkpoint and are rendered verbatim beside the
+    summary. A prior checkpoint is folded forward so repeated compactions do
+    not erode the anchor, and the original user message supplies the verbatim
+    task when it is still in the window. A malformed state never blocks
     compaction; it only skips the anchor.
     """
-    from machina.core.checkpoint import build_checkpoint
+    from machina.core.checkpoint import build_checkpoint, extract_checkpoint
+    from machina.core.transcript import INTERNAL_WORKER_REPORT_MARKER
 
     state = getattr(session, "state", None)
     state = state if isinstance(state, dict) else {}
-    raw_constraints = state.get("constraints")
-    constraints = (
-        [str(value) for value in raw_constraints if str(value).strip()][:16]
-        if isinstance(raw_constraints, list)
-        else []
+
+    prior: dict[str, Any] = {}
+    first_user = ""
+    fallback_user = ""
+    # ``chunks`` arrive newest-first (the compressor's canonical order), so
+    # walk oldest-first: the first user request is the task anchor and the
+    # last validated checkpoint seen is the most recent prior anchor.
+    for chunk in reversed(list(chunks or ())):
+        payload = chunk.payload if isinstance(chunk.payload, dict) else {}
+        if chunk.chunk_type == "user_message":
+            content = payload.get("content")
+            if isinstance(content, str) and content.strip():
+                candidate = content.strip()
+                if candidate.startswith(INTERNAL_WORKER_REPORT_MARKER):
+                    continue
+                if not fallback_user:
+                    fallback_user = candidate
+                if not first_user and not _SLASH_COMMAND_ONLY.match(candidate):
+                    first_user = candidate
+        elif chunk.chunk_type == "compression_summary":
+            try:
+                extracted = extract_checkpoint(payload)
+            except ValueError:
+                extracted = None
+            if extracted is not None:
+                # Chunks arrive oldest-first; the last validated checkpoint is
+                # the most recent anchor covering the original task.
+                prior = extracted
+
+    task_brief = str(prior.get("task_brief") or "").strip() or (first_user or fallback_user)
+    if task_brief:
+        from machina.memory.redaction import redact_secrets
+
+        # build_checkpoint bounds the text; redaction may lengthen a marker, so
+        # bound there to keep both the opening and final ask.
+        task_brief = redact_secrets(task_brief).text
+
+    constraints = _unique_strings(
+        [
+            *_string_list(state.get("constraints")),
+            *_string_list(prior.get("constraints")),
+        ],
+        cap=16,
     )
-    raw_questions = state.get("unresolved_questions")
-    questions = (
-        [str(value) for value in raw_questions if str(value).strip()][:8]
-        if isinstance(raw_questions, list)
-        else []
+    questions = _unique_strings(
+        [
+            *_string_list(state.get("unresolved_questions")),
+            *_string_list(prior.get("unresolved_questions")),
+        ],
+        cap=8,
     )
+    findings = [
+        entry
+        for entry in (prior.get("findings") or [])
+        if isinstance(entry, dict) and isinstance(entry.get("finding"), str)
+    ][:16]
+
     goal = str(getattr(session, "goal", "") or "").strip()
-    expected_artifact = str(state.get("expected_artifact") or "").strip()
-    read_only_scope = str(state.get("read_only_scope") or "").strip()
-    if not (goal or constraints or questions or expected_artifact or read_only_scope):
-        # Nothing security-relevant to anchor. Adding a generic checkpoint to
-        # every small compression can make the "compressed" context larger
-        # than the original.
+    expected_artifact = (
+        str(state.get("expected_artifact") or "").strip()
+        or str(prior.get("expected_artifact") or "").strip()
+    )
+    read_only_scope = (
+        str(state.get("read_only_scope") or "").strip()
+        or str(prior.get("read_only_scope") or "").strip()
+    )
+    if not (
+        goal
+        or task_brief
+        or constraints
+        or questions
+        or findings
+        or expected_artifact
+        or read_only_scope
+    ):
+        # Nothing to anchor. Adding a generic checkpoint to every small
+        # compression can make the "compressed" context larger than the
+        # original.
         return None
-    objective = goal or "Continue the current task"
+    # The objective defaults to the generic continuation when the session has
+    # no goal: deriving it from the task brief would duplicate the verbatim
+    # task line (already rendered) in every checkpoint.
+    objective = goal or str(prior.get("objective") or "").strip() or "Continue the current task"
+    next_action = (
+        str(state.get("next_action") or "").strip()
+        or str(prior.get("next_action") or "").strip()
+        or objective
+    )
     try:
         return build_checkpoint(
+            task_brief=task_brief,
             objective=objective,
             expected_artifact=(expected_artifact or "A verified result for the current objective")[
                 :500
             ],
             constraints=constraints,
             read_only_scope=read_only_scope[:500],
-            findings=[],
+            findings=findings,
             unresolved_questions=questions,
-            next_action=objective[:1000],
+            next_action=next_action[:1000],
         )
     except (TypeError, ValueError) as error:
         record_failure("services.compaction_checkpoint", error)
@@ -337,7 +466,7 @@ async def compress_session_with_status(
             session_id=session.id,
             agent_id=session.agent_id,
             llm_provider=llm_provider,
-            checkpoint=_checkpoint_for_session(session),
+            checkpoint=_checkpoint_for_session(session, chunks),
         )
         if result.original_count == 0:
             return CompressOutcome(status="no_op", result=result)

@@ -986,7 +986,8 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "Compaction triggers at compression_threshold 0.8 of the budget and targets "
             "compression_target_ratio 0.5, preserving compression_preserve_recent 3 turns "
             "verbatim. It uses an LLM summary when available and a deterministic fallback "
-            "otherwise, writes a validated structured checkpoint, and stores the boundary "
+            "otherwise, writes a validated structured checkpoint that keeps the verbatim "
+            "task and folds the prior anchor forward, and stores the boundary "
             "atomically in session.state. The durable transcript remains authoritative. "
             "context_retention_days and context_archive_retention_days optionally prune cold "
             "non-summary/non-document rows; 0 keeps forever.",

@@ -341,6 +341,36 @@ def test_npm_explicit_update_installs_latest_runtime_and_reports_version(tmp_pat
 
 
 @requires_node_posix
+def test_npm_launcher_prunes_superseded_runtimes_on_launch(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION, name="old")
+    active = _fake_runtime(home, "2.11.0", name="new")
+    env = _launcher_env(home, "http://127.0.0.1:9", MACHINA_AUTO_UPDATE="0")
+
+    launched = subprocess.run(_launcher_cmd(), env=env, capture_output=True, text=True, timeout=15)
+
+    assert launched.returncode == 0, launched.stdout + launched.stderr
+    assert "FAKE-RUNTIME-new" in launched.stdout
+    assert active.exists()
+    assert not (home / "package-install" / NPM_VERSION).exists()
+
+
+@requires_node_posix
+def test_npm_launcher_keep_old_versions_opt_out(tmp_path) -> None:
+    home = tmp_path / "home"
+    _fake_runtime(home, NPM_VERSION, name="old")
+    _fake_runtime(home, "2.11.0", name="new")
+    env = _launcher_env(
+        home, "http://127.0.0.1:9", MACHINA_AUTO_UPDATE="0", MACHINA_KEEP_OLD_VERSIONS="1"
+    )
+
+    launched = subprocess.run(_launcher_cmd(), env=env, capture_output=True, text=True, timeout=15)
+
+    assert launched.returncode == 0, launched.stdout + launched.stderr
+    assert (home / "package-install" / NPM_VERSION).exists()
+
+
+@requires_node_posix
 def test_npm_explicit_update_up_to_date_help_and_forwarded_flags(tmp_path) -> None:
     home = tmp_path / "home"
     _fake_runtime(home, NPM_VERSION)
