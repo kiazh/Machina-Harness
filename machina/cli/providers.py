@@ -11,10 +11,11 @@ Commands:
 * ``machina providers remove NAME`` — delete the entry, its ``.env`` key
   line, and its cached models; when it was the configured provider, fall
   back to openrouter visibly (``--yes`` skips the confirm).
-* ``machina providers models [PROVIDER]`` — print the catalog for a provider:
-  the live ChatGPT/Codex catalog for ``chatgpt`` (per-model efforts + context
-  windows), the detected Hermes proxy catalog for ``hermes``, or a named
-  provider's pulled ``/models`` list.
+* ``machina providers models [PROVIDER]`` — print any built-in or user-added
+  provider's catalog: the live ChatGPT/Codex catalog, the live GitHub Copilot
+  seat catalog, the Grok subscription catalog, OpenCode Go, Kiro, the Hermes
+  proxy, direct models.dev families, or a named provider's pulled ``/models``
+  list.
 
 The API key is resolved at call time through the shared secret resolver
 (environment -> ``*_FILE`` mount -> Vault/AWS backend), exactly like every
@@ -296,13 +297,74 @@ def _fall_back_from_removed_provider(name: str) -> None:
     )
 
 
+def _builtin_models_cmd(provider: str, *, refresh: bool, json_output: bool) -> None:
+    """Print a built-in provider's catalog through the gateway catalog layer.
+
+    Covers the subscription sign-in options (Copilot, Grok, OpenCode Go,
+    Kiro) and direct models.dev families without duplicating each provider's
+    discovery/filtering logic in the CLI.
+    """
+    import asyncio as _asyncio
+
+    from machina.gateway.features.providers_feature import models_list
+
+    class _GatewayStub:
+        def require_db(self) -> None:
+            return None
+
+    payload = _asyncio.run(models_list(_GatewayStub(), {"provider": provider, "refresh": refresh}))
+    source = payload.get("source") or "none"
+    fetch_error = payload.get("fetchError")
+    rows = payload.get("models") or []
+    if json_output:
+        typer.echo(
+            json_lib.dumps(
+                {
+                    "provider": provider,
+                    "source": source,
+                    "fetchError": fetch_error,
+                    "models": rows,
+                },
+                indent=2,
+            )
+        )
+        return
+    if not rows:
+        console.print(
+            f"[yellow]No models for {escape(provider)}"
+            f"{f' ({escape(str(fetch_error))})' if fetch_error else ''}.[/yellow]"
+        )
+        if fetch_error:
+            raise typer.Exit(EXIT_FAILED)
+        return
+    table = Table(title=f"{provider} models ({source})")
+    table.add_column("Model")
+    table.add_column("Efforts")
+    table.add_column("Context", justify="right")
+    table.add_column("Output", justify="right")
+    table.add_column("Description")
+    for row in rows:
+        table.add_row(
+            escape(str(row.get("id") or row.get("model") or "")),
+            escape("/".join(row.get("efforts") or [])) or "—",
+            _fmt_context(row.get("contextWindow")),
+            _fmt_context(row.get("maxOutputTokens")),
+            escape(str(row.get("description") or "")),
+        )
+    console.print(table)
+    if fetch_error:
+        console.print(
+            f"[yellow]Live fetch failed, showing {escape(source)}: {escape(str(fetch_error))}[/yellow]"
+        )
+
+
 @app.command("models")
 def models(
     provider: str = typer.Argument(None, help="Provider name (default: the configured provider)."),
     refresh: bool = typer.Option(False, "--refresh", help="Force a live fetch."),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
 ) -> None:
-    """Print a provider's model catalog (chatgpt: live, with efforts)."""
+    """Print a provider's model catalog (live where the provider has discovery)."""
     selected = canonical_provider(provider or config.get("provider") or "openrouter")
     if selected == "chatgpt":
         _chatgpt_models_cmd(refresh=refresh, json_output=json_output)
@@ -313,11 +375,14 @@ def models(
     if store.is_named_provider(selected):
         _named_models_cmd(selected, refresh=refresh, json_output=json_output)
         return
+    if selected in PROVIDERS:
+        _builtin_models_cmd(selected, refresh=refresh, json_output=json_output)
+        return
     console.print(
-        f"[yellow]Provider '{escape(selected)}' has no catalog surface here.[/yellow] "
-        "Use it with an explicit model id, or list chatgpt/user-added providers: "
-        "[bold]machina providers models chatgpt[/bold] · [bold]machina providers list[/bold]"
+        f"[yellow]Unknown provider '{escape(selected)}'.[/yellow] "
+        "List built-in and user-added providers with [bold]machina providers list[/bold]."
     )
+    raise typer.Exit(EXIT_FAILED)
 
 
 def _hermes_models_cmd(*, refresh: bool, json_output: bool) -> None:

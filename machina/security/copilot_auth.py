@@ -3,9 +3,11 @@
 Machina can run turns on a GitHub Copilot seat against the same public API the
 Copilot CLI/VS Code use (``https://api.githubcopilot.com``). The credential is
 a GitHub user token (``gho_`` / ``ghu_`` / fine-grained ``github_pat_``); the
-API accepts it directly as a Bearer token — the legacy
-``api.github.com/copilot_internal/v2/token`` JWT exchange answers HTTP 403 for
-non-first-party clients (probed live 2026-10-14) and is not used. Tokens live
+API accepts it directly as a Bearer token. For GitHub App user tokens from the
+device flow (``ghu_``), :func:`resolve_session` performs the short-lived
+session-token exchange at ``api.github.com/copilot_internal/v2/token`` so the
+API honors the VS Code identity headers and model entitlement. OAuth-app
+tokens and fine-grained PATs keep using the raw bearer token. Tokens live
 in ``~/.machina/auth/copilot.json`` (0600, atomic replace);
 ``import_from_gh_cli`` reads the token ``gh auth token`` already holds
 (read-only; the keyring is never modified).
@@ -22,6 +24,7 @@ No token value is ever logged or embedded in an error message; callers get
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -46,6 +49,13 @@ COPILOT_CLIENT_ID = "Iv1.b507a08c87ecfe98"
 DEVICE_CODE_URL = "https://github.com/login/device/code"
 ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
 USER_URL = "https://api.github.com/user"
+TOKEN_EXCHANGE_URL = "https://api.github.com/copilot_internal/v2/token"
+DEFAULT_API_BASE_URL = "https://api.githubcopilot.com"
+# VS Code Copilot Chat identity headers. The session token returned by the
+# exchange is scoped to these; the Copilot provider sends the same values.
+COPILOT_USER_AGENT = "GitHubCopilotChat/0.26.7"
+COPILOT_EDITOR_VERSION = "vscode/1.104.1"
+COPILOT_INTEGRATION_ID = "vscode-chat"
 DEVICE_SCOPE = "read:user"
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 DEVICE_POLL_INTERVAL = 5.0
@@ -592,3 +602,135 @@ def resolve_tokens(
             code="copilot_token_unsupported",
         )
     return tokens
+
+
+# ---------------------------------------------------------------------------
+# Copilot session token (VS Code identity-scoped access)
+# ---------------------------------------------------------------------------
+
+_SESSION_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_SESSION_CACHE_LOCK = threading.Lock()
+_SESSION_REFRESH_SKEW_SECONDS = 60.0
+_SESSION_FAILURE_TTL_SECONDS = 60.0
+
+
+def identity_headers() -> dict[str, str]:
+    """The VS Code Copilot Chat identity headers tied to the session token."""
+    return {
+        "User-Agent": COPILOT_USER_AGENT,
+        "Editor-Version": COPILOT_EDITOR_VERSION,
+        "Copilot-Integration-Id": COPILOT_INTEGRATION_ID,
+    }
+
+
+def clear_session_cache() -> None:
+    """Drop cached Copilot session tokens (tests and reconfiguration)."""
+    with _SESSION_CACHE_LOCK:
+        _SESSION_CACHE.clear()
+
+
+def _configured_base_url() -> str:
+    return (
+        os.environ.get("MACHINA_COPILOT_BASE_URL", "").strip().rstrip("/") or DEFAULT_API_BASE_URL
+    )
+
+
+def resolve_session(
+    tokens: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    base_url: str = "",
+    client: httpx.Client | None = None,
+    now: float | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Resolve the bearer token + API base to use for a Copilot request.
+
+    GitHub App user tokens from the device flow (``ghu_``) exchange for a
+    short-lived ``tid=…`` session token whose model entitlement follows the
+    VS Code identity headers; raw ``ghu_`` tokens are classified as the
+    ``copilot-language-server`` integrator and rejected for several current
+    models. OAuth-app tokens (``gho_``) and fine-grained PATs are sent raw —
+    the exchange only accepts ``ghu_``.
+
+    Returns ``{"token", "api_base", "sku", "session", "expires_at"}``. The
+    exchange is best-effort: any failure (offline, 4xx) falls back to the raw
+    token and configured base so existing flows keep working. Never logs or
+    embeds the token value.
+    """
+    raw = str(tokens.get("token") or "").strip()
+    override_base = str(base_url or "").strip().rstrip("/")
+    fallback_base = override_base or _configured_base_url()
+    result: dict[str, Any] = {
+        "token": raw,
+        "api_base": fallback_base,
+        "sku": "",
+        "session": False,
+        "expires_at": None,
+    }
+    if not raw or token_family(raw) != "ghu":
+        return result
+    identity = dict(headers or identity_headers())
+    stamp = time.time() if now is None else float(now)
+    key = hashlib.sha256(
+        (
+            raw
+            + "|"
+            + fallback_base
+            + "|"
+            + "|".join(f"{name}:{identity.get(name, '')}" for name in sorted(identity))
+        ).encode("utf-8")
+    ).hexdigest()
+    with _SESSION_CACHE_LOCK:
+        cached = _SESSION_CACHE.get(key)
+    if cached is not None and not force and stamp < cached[0]:
+        return dict(cached[1])
+    failure_until = stamp + _SESSION_FAILURE_TTL_SECONDS
+    try:
+        request_headers = {"Authorization": f"token {raw}", "Accept": "application/json"}
+        request_headers.update(identity)
+        if client is not None:
+            response = client.get(TOKEN_EXCHANGE_URL, headers=request_headers, timeout=10.0)
+        else:
+            with httpx.Client(timeout=10.0) as http:
+                response = http.get(TOKEN_EXCHANGE_URL, headers=request_headers)
+        if response.status_code != 200:
+            raise CopilotAuthError(
+                f"Copilot session exchange returned HTTP {response.status_code}",
+                code="copilot_session_exchange_failed",
+            )
+        payload = response.json()
+        session_token = str(payload.get("token") or "").strip() if isinstance(payload, dict) else ""
+        if not session_token:
+            raise CopilotAuthError(
+                "Copilot session exchange returned no token",
+                code="copilot_session_exchange_invalid",
+            )
+        expires_raw = payload.get("expires_at")
+        try:
+            expires_at = float(expires_raw)
+        except (TypeError, ValueError):
+            expires_at = stamp + 3600.0
+        endpoints = payload.get("endpoints")
+        api_base = fallback_base
+        if not override_base:
+            candidate = endpoints.get("api") if isinstance(endpoints, dict) else None
+            if isinstance(candidate, str) and candidate.strip():
+                api_base = candidate.strip().rstrip("/")
+        resolved = {
+            "token": session_token,
+            "api_base": api_base,
+            "sku": str(payload.get("sku") or ""),
+            "session": True,
+            "expires_at": expires_at,
+        }
+        with _SESSION_CACHE_LOCK:
+            _SESSION_CACHE[key] = (
+                max(expires_at - _SESSION_REFRESH_SKEW_SECONDS, stamp + 1.0),
+                resolved,
+            )
+        return dict(resolved)
+    except Exception:
+        with _SESSION_CACHE_LOCK:
+            _SESSION_CACHE[key] = (failure_until, result)
+        return dict(result)

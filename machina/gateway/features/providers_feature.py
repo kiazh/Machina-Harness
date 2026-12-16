@@ -210,6 +210,53 @@ async def _hermes_models(provider: str, refresh: bool, *, fast: bool = False) ->
         )
 
 
+async def _copilot_models(provider: str, refresh: bool, *, fast: bool = False) -> dict[str, Any]:
+    """Copilot catalog: live per-account rows, warm cache, bundled fallback.
+
+    Copilot is account-scoped, so a signed-out surface answers honestly with
+    no models instead of offering ids the user cannot call. Once signed in,
+    the picker (`fast`) serves the in-process cache or the bundled
+    models.dev fallback without touching the network; `/models catalog` and
+    explicit refreshes fetch live and fall back to cache/fallback on failure.
+    """
+    from machina.core.provider import copilot_catalog
+    from machina.security import copilot_auth
+
+    def signed_in() -> bool:
+        try:
+            copilot_auth.resolve_tokens()
+            return True
+        except Exception:
+            return False
+
+    if fast and not refresh:
+        cached = copilot_catalog.cached_models()
+        if cached is not None:
+            return _models_payload(provider, source="cache", models=cached)
+        if await asyncio.to_thread(signed_in):
+            rows = copilot_catalog.fallback_models()
+            return _models_payload(
+                provider,
+                source="fallback" if rows else "none",
+                models=rows,
+                fetch_error=None if rows else "no Copilot catalog available",
+            )
+        return _models_payload(provider, source="none", models=[])
+    try:
+        rows = await asyncio.to_thread(copilot_catalog.fetch_models, force=refresh)
+        return _models_payload(provider, source="live", models=rows)
+    except Exception as exc:
+        error = str(exc) or type(exc).__name__
+        stale = copilot_catalog.cached_models(include_stale=True)
+        if stale:
+            return _models_payload(provider, source="cache", models=stale, fetch_error=error)
+        if await asyncio.to_thread(signed_in):
+            rows = copilot_catalog.fallback_models()
+            if rows:
+                return _models_payload(provider, source="fallback", models=rows, fetch_error=error)
+        return _models_payload(provider, source="none", models=[], fetch_error=error)
+
+
 async def _named_models(provider: str, refresh: bool, *, fast: bool = False) -> dict[str, Any]:
     entry = store.get_provider_entry(provider)
     if entry is None:
@@ -290,6 +337,8 @@ async def models_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     fast = _bool(params, "fast") and not refresh
     if provider == "chatgpt":
         return await _chatgpt_models(provider, refresh, fast=fast)
+    if provider == "copilot":
+        return await _copilot_models(provider, refresh, fast=fast)
     if provider == "kiro":
         return await _kiro_models(provider, refresh, fast=fast)
     if provider == "hermes":

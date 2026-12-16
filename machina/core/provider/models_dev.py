@@ -30,15 +30,52 @@ def provider_models(provider: str) -> list[dict[str, Any]]:
         return []
     rows = providers.get(provider)
     if provider == "grok":
-        rows = providers.get("xai")
         try:
             from machina.security.grok_auth import MODELS
 
-            allowed = set(MODELS)
-            rows = [row for row in (rows or []) if row.get("id") in allowed]
+            base_rows = providers.get("xai")
+            by_id = {
+                str(row.get("id")): row
+                for row in (base_rows or [])
+                if isinstance(row, dict) and isinstance(row.get("id"), str)
+            }
+            # Every model the Grok subscription serves gets its own catalog
+            # row, in subscription order. Ids models.dev dropped or never
+            # listed inherit metadata from their base family row.
+            rows = []
+            for model_id in MODELS:
+                row = by_id.get(model_id)
+                if row is not None:
+                    rows.append(row)
+                    continue
+                base: dict[str, Any] | None = None
+                parts = model_id.split("-")
+                for cut in range(len(parts) - 1, 0, -1):
+                    base = by_id.get("-".join(parts[:cut]))
+                    if base is not None:
+                        break
+                derived = dict(
+                    base
+                    or {
+                        "family": "grok",
+                        "context": 500_000,
+                        "output": 0,
+                        "reasoning": True,
+                        "tools": True,
+                        "efforts": [],
+                        "release_date": "",
+                    }
+                )
+                derived["id"] = model_id
+                derived["name"] = model_id.replace("-", " ").title()
+                derived["description"] = (
+                    "Grok subscription, faster build variant"
+                    if model_id.endswith("-build-fast")
+                    else f"Grok subscription ({model_id})"
+                )
+                rows.append(derived)
         except Exception:
             return []
-        rows = [row for row in rows if row.get("id") in allowed]
     if not isinstance(rows, list):
         return []
     result: list[dict[str, Any]] = []

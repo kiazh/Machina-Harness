@@ -6,9 +6,12 @@ Speaks the OpenAI-compatible endpoint the Copilot CLI / VS Code use against
 2026-10-14 (see ``internal/docs/verification/proofs/oauth_research_2026-10-14/``):
 
 * The API accepts the GitHub OAuth token directly as
-  ``Authorization: Bearer <gho_…>``; the legacy
-  ``api.github.com/copilot_internal/v2/token`` exchange answers HTTP 403 for
-  non-first-party clients and is not used.
+  ``Authorization: Bearer <gho_…>``. For ``ghu_`` device-flow tokens the
+  short-lived ``copilot_internal/v2/token`` session exchange is used (see
+  :func:`machina.security.copilot_auth.resolve_session`) so the API honors
+  the VS Code identity headers and model entitlement; a failed exchange falls
+  back to the raw token. The legacy exchange still answers HTTP 403 for
+  OAuth-app tokens, so those are sent raw.
 * Requests self-identify with ``Copilot-Integration-Id``, ``Editor-Version``,
   ``User-Agent``, ``Openai-Intent`` and ``x-initiator`` (the same headers VS
   Code's Copilot Chat sends); ``Accept: text/event-stream`` selects SSE.
@@ -136,11 +139,9 @@ class CopilotProvider(LLMProvider, RateLimitBinding):
         self.model = self._normalize_model(model) or self.DEFAULT_MODEL
         self._rate_limit_key = _PROVIDER_NAME
         self._auth_path = auth_path
-        base = (
-            base_url
-            or os.environ.get("MACHINA_COPILOT_BASE_URL", "").strip().rstrip("/")
-            or _DEFAULT_BASE_URL
-        )
+        override = base_url or os.environ.get("MACHINA_COPILOT_BASE_URL", "").strip().rstrip("/")
+        self._base_url_override = override or ""
+        base = override or _DEFAULT_BASE_URL
         self.client = httpx.AsyncClient(
             base_url=base,
             headers={
@@ -169,6 +170,14 @@ class CopilotProvider(LLMProvider, RateLimitBinding):
 
     def _headers(self, tokens: dict[str, Any]) -> dict[str, str]:
         return {"Authorization": f"Bearer {tokens['token']}"}
+
+    @staticmethod
+    def _identity_headers() -> dict[str, str]:
+        return {
+            "User-Agent": _UA,
+            "Editor-Version": _EDITOR_VERSION,
+            "Copilot-Integration-Id": _INTEGRATION_ID,
+        }
 
     def _payload(
         self,
@@ -238,8 +247,23 @@ class CopilotProvider(LLMProvider, RateLimitBinding):
         start = time.monotonic()
         try:
             tokens = await self._resolve_tokens()
+            raw_token = str(tokens.get("token") or "").strip()
+            auth_token = raw_token
+            request_url = "/chat/completions"
+            if not getattr(self, "_base_url_override", ""):
+                session = await asyncio.to_thread(
+                    copilot_auth.resolve_session,
+                    tokens,
+                    headers=self._identity_headers(),
+                )
+                auth_token = str(session.get("token") or raw_token)
+                if session.get("session") and session.get("api_base"):
+                    request_url = f"{str(session['api_base']).rstrip('/')}/chat/completions"
             async with self.client.stream(
-                "POST", "/chat/completions", json=payload, headers=self._headers(tokens)
+                "POST",
+                request_url,
+                json=payload,
+                headers=self._headers({"token": auth_token}),
             ) as response:
                 if response.status_code == 401:
                     await response.aread()
