@@ -126,7 +126,7 @@ def test_canonical_counts_match_live_sources() -> None:
     counts = self_model.canonical_counts()
     assert counts["tools"] == len(registry.visible_tools) == 74
     assert counts["tool_groups"] == len(self_model.TOOL_GROUPS) == 15
-    assert counts["providers"] == len(PROVIDERS) == 19
+    assert counts["providers"] == len(PROVIDERS) == 20
     assert counts["surfaces"] == len(self_model.SURFACES) == 9
     assert counts["mechanisms"] == len(self_model.MECHANISMS) == 22
     assert counts["playbooks"] == len(PLAYBOOKS) == 11
@@ -160,7 +160,7 @@ def test_canonical_counts_match_live_sources() -> None:
     # two supported subscription auth flows.
     assert "one of 72 UI skins" in self_model.FEATURE_BRIEFS["theme"]
     assert "53 UI skins" not in self_model.FEATURE_BRIEFS["theme"]
-    for flow in ("chatgpt", "copilot", "grok", "opencode-go"):
+    for flow in ("chatgpt", "copilot", "grok", "opencode-go", "claude-code"):
         assert flow in self_model.FEATURE_BRIEFS["auth"]
 
 

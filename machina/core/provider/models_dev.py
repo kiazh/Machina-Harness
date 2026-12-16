@@ -29,6 +29,48 @@ def provider_models(provider: str) -> list[dict[str, Any]]:
     if not isinstance(providers, dict):
         return []
     rows = providers.get(provider)
+    if provider == "claude-code":
+        # Claude Code login exposes model aliases plus the Anthropic catalog
+        # (the CLI resolves aliases to its current model generation).
+        rows = [
+            {
+                "id": "sonnet",
+                "name": "Claude Sonnet (Claude Code alias)",
+                "description": "Claude Code default Sonnet alias",
+                "family": "claude-sonnet",
+                "context": 1_000_000,
+                "output": 64_000,
+                "efforts": ["low", "medium", "high", "xhigh", "max"],
+                "tools": True,
+                "reasoning": True,
+                "release_date": "",
+            },
+            {
+                "id": "opus",
+                "name": "Claude Opus (Claude Code alias)",
+                "description": "Claude Code Opus alias",
+                "family": "claude-opus",
+                "context": 1_000_000,
+                "output": 64_000,
+                "efforts": ["low", "medium", "high", "xhigh", "max"],
+                "tools": True,
+                "reasoning": True,
+                "release_date": "",
+            },
+            {
+                "id": "haiku",
+                "name": "Claude Haiku (Claude Code alias)",
+                "description": "Claude Code Haiku alias",
+                "family": "claude-haiku",
+                "context": 200_000,
+                "output": 32_000,
+                "efforts": [],
+                "tools": True,
+                "reasoning": False,
+                "release_date": "",
+            },
+            *[dict(row) for row in (providers.get("anthropic") or []) if isinstance(row, dict)],
+        ]
     if provider == "grok":
         try:
             from machina.security.grok_auth import MODELS

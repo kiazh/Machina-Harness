@@ -14,7 +14,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | --- | ---: | --- |
 | Built-in tools | 74 | `machina.tools.base.registry.visible_tools` |
 | Tool groups | 15 | `TOOL_GROUPS` |
-| Providers | 19 | `machina.core.provider.PROVIDERS` |
+| Providers | 20 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
 | Mechanisms | 22 | `MECHANISMS` |
 | Playbooks | 11 | `machina.core.playbooks.PLAYBOOKS` |
@@ -195,9 +195,9 @@ The broker treats the reviewed action, not the tool string, as authority. Timeou
 
 ## Providers, models, routing, and accounting
 
-Nineteen built-in providers connect through native, OpenAI-compatible, subscription, local-proxy, and local-server transports. Routing is deterministic and token-free.
+Twenty built-in providers use native, OpenAI-compatible, subscription, local-proxy, and local-server transports. Routing is deterministic.
 
-- Providers: openrouter, openai, deepseek, xai, groq, together, mistral, google, opencode, opencode-go, kimi, kiro, hermes, anthropic, chatgpt, copilot, grok, custom, ollama. User-added named providers extend the selectable set.
+- Providers: openrouter, openai, deepseek, xai, groq, together, mistral, google, opencode, opencode-go, kimi, kiro, hermes, anthropic, claude-code, chatgpt, copilot, grok, custom, ollama. User-added named providers extend the selectable set.
 - There is no single hard-coded global model list. `/models` and `machina models` inspect provider catalogs; model_inventory reports the connected inventory with role-fit scores, context window capacity, tool support, and transport. Context capacity resolves per model and is reused when the session's tagged model matches.
 - Routing roles are planner, supervisor, worker, and utility. orchestration_mode is single_model or multi_model; multi_model is the default and keeps the session model as anchor; single_model copies one route to every role. worker_transport is native, proxy, or mcp; MCP harness transports are text-only and cannot carry Machina tool schemas. Cost tiers are low, balanced, and high (`cost_tier`). worker_count 0..64; max_delegate_concurrency defaults to 8 with a hard cap of 64.
 - route_explain and model_inventory inspect a route without a model call; `/route` explains a route; `/mode` switches Single Model or Multi Auto. Pricing and usage that cannot be established stay unknown rather than guessed.
@@ -220,6 +220,7 @@ Nineteen built-in providers connect through native, OpenAI-compatible, subscript
 - `kiro` — local Kiro proxy (community interop; user-managed)
 - `hermes` — local Hermes proxy to Nous Portal or xAI OAuth
 - `anthropic` — Anthropic native Messages API
+- `claude-code` — Claude Code CLI login
 - `chatgpt` — ChatGPT subscription through the Codex protocol (auth file; no API key)
 - `copilot` — GitHub Copilot seat through its OpenAI-compatible API (auth file)
 - `grok` — xAI Grok subscription through OAuth device login (no API key)

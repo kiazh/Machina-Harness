@@ -178,6 +178,10 @@ def subscription_signed_in(provider: str) -> bool:
             from machina.security import opencode_go_auth
 
             return opencode_go_auth.load_tokens() is not None
+        if provider == "claude-code":
+            from machina.security import claude_code_auth
+
+            return bool(claude_code_auth.status().get("signed_in"))
     except Exception:
         return False
     return False
@@ -211,6 +215,8 @@ def _run_subscription_login(provider: str) -> bool:
                 no_browser=False,
                 timeout=auth_cli.DEFAULT_DEVICE_TIMEOUT_SECONDS,
             )
+        elif provider == "claude-code":
+            auth_cli.cc_login()
         else:
             return False
     except typer.Exit as error:

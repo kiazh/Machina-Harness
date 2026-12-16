@@ -28,6 +28,11 @@ from machina.gateway.features.auth_chatgpt import (
     auth_chatgpt_logout,
     auth_chatgpt_status,
 )
+from machina.gateway.features.auth_claude import (
+    auth_claude_login,
+    auth_claude_logout,
+    auth_claude_status,
+)
 from machina.gateway.features.auth_hermes import (
     auth_hermes_setup,
     auth_hermes_start,
@@ -266,6 +271,9 @@ METHODS: dict[str, Handler] = {
     "auth.chatgpt.login": auth_chatgpt_login,
     "auth.chatgpt.logout": auth_chatgpt_logout,
     "auth.chatgpt.importCodex": auth_chatgpt_import_codex,
+    "auth.claude.status": auth_claude_status,
+    "auth.claude.login": auth_claude_login,
+    "auth.claude.logout": auth_claude_logout,
     "auth.grok.status": auth_grok_status,
     "auth.grok.login": auth_grok_login,
     "auth.grok.logout": auth_grok_logout,

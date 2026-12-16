@@ -185,7 +185,14 @@ test("/login (bare) prints the signed-in status card with actions", async () => 
 	assert.equal(host.calls[0]!.method, "auth.chatgpt.status");
 	assert.deepEqual(
 		host.calls.slice(1).map((call) => call.method),
-		["auth.grok.status", "auth.copilot.status", "auth.opencode.status", "auth.kiro.status", "auth.hermes.status"],
+		[
+			"auth.grok.status",
+			"auth.copilot.status",
+			"auth.opencode.status",
+			"auth.claude.status",
+			"auth.kiro.status",
+			"auth.hermes.status",
+		],
 	);
 	const text = host.text();
 	assert.match(text, /signed in via Machina token store/);
@@ -329,6 +336,7 @@ test("/login offers completion-friendly subcommands", async () => {
 		"grok",
 		"copilot",
 		"opencode",
+		"claude",
 		"kiro",
 		"hermes",
 		"sign-in",
@@ -414,6 +422,48 @@ test("/login copilot status is shown alongside the other providers", async () =>
 	await run("/login status", host);
 	assert.match(host.text(), /GitHub Copilot: signed in \(octocat, fine-grained\)/);
 	assert.match(host.text(), /\/login grok/);
+});
+
+test("/login claude status reads the Claude Code CLI login state", async () => {
+	const host = new AuthFakeHost();
+	host.responses["auth.claude.status"] = {
+		status: {
+			signedIn: true,
+			installed: true,
+			source: "claude-code",
+			version: "2.1.150",
+			authMethod: "oauth_token",
+			apiProvider: "firstParty",
+		},
+	};
+	await run("/login claude status", host);
+	assert.deepEqual(host.calls.map((call) => call.method), ["auth.claude.status"]);
+	const text = host.text();
+	assert.match(text, /Claude Code: signed in v2\.1\.150 via oauth_token \(firstParty\)/);
+});
+
+test("/login claude sign-in activates the claude-code provider when already signed in", async () => {
+	const host = new AuthFakeHost();
+	host.responses["auth.claude.login"] = {
+		started: false,
+		message: "Claude Code is already signed in.",
+		command: "claude auth login",
+		status: { signedIn: true, installed: true, version: "2.1.150" },
+	};
+	host.responses["models.list"] = {
+		provider: "claude-code",
+		source: "models.dev",
+		models: [{ id: "sonnet", displayName: "Claude Sonnet" }],
+	};
+	host.responses["config.set"] = { key: "provider", value: "claude-code" };
+	host.responses["session.setModel"] = {
+		sessionId: "s1",
+		model: "sonnet",
+		provider: "claude-code",
+	};
+	await run("/login claude sign-in", host);
+	assert.match(host.text(), /Claude Code is already signed in/);
+	assert.match(host.text(), /Active provider: claude-code · model: sonnet/);
 });
 
 test("/login <provider> status reads only the requested provider", async () => {

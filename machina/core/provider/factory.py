@@ -11,6 +11,7 @@ from machina.core.provider.aliases import canonical_provider
 from machina.core.provider.anthropic import AnthropicProvider
 from machina.core.provider.base import LLMProvider
 from machina.core.provider.chatgpt import ChatGPTProvider
+from machina.core.provider.claude_code import ClaudeCodeProvider
 from machina.core.provider.copilot import CopilotProvider
 from machina.core.provider.direct import DirectProvider
 from machina.core.provider.grok import GrokProvider
@@ -22,10 +23,9 @@ from machina.core.provider.specs import PROVIDER_SPECS, ProviderSpec, provider_n
 def _custom_provider(model: str | None, reasoning_effort: str | None) -> LLMProvider:
     """Any OpenAI-compatible endpoint: CUSTOM_BASE_URL + optional CUSTOM_API_KEY.
 
-    Keyless is a supported mode (local LM Studio/vLLM/llama.cpp servers and
-    the Hermes loopback proxy all accept unauthenticated requests), so the
-    dynamic spec sets ``requires_key=False``. Deliberately absent from
-    PROVIDER_SPECS: it is built per call from config, not a fixed vendor.
+    Keyless is supported (local LM Studio/vLLM/llama.cpp and the Hermes proxy
+    accept unauthenticated requests); the dynamic spec sets
+    ``requires_key=False`` and stays out of PROVIDER_SPECS, built per call.
     """
     base_url = str(config.get("custom_base_url") or "").strip()
     if not base_url:
@@ -55,8 +55,8 @@ def _hermes_provider(model: str | None, reasoning_effort: str | None) -> LLMProv
     if not ok:
         raise ValidationError(message)
     resolved = model or hermes_proxy.default_model()
-    # Legacy Hermes catalogs used a `:free` suffix that the current gateway
-    # omits. Keep the same family instead of failing an old saved session.
+    # Legacy Hermes catalogs used a `:free` suffix the current gateway omits.
+    # Keep the same family instead of failing an old saved session.
     if resolved.endswith(":free"):
         rows = hermes_proxy.cached_models() or []
         ids = {str(row.get("id") or "") for row in rows if row.get("id")}
@@ -73,8 +73,7 @@ def _hermes_provider(model: str | None, reasoning_effort: str | None) -> LLMProv
         reasoning="openai",
     )
     # The proxy attaches the OAuth credential upstream and accepts any local
-    # bearer; HERMES_PROXY_API_KEY is only needed for a user-fronted token
-    # check.
+    # bearer; HERMES_PROXY_API_KEY is only needed for a user-fronted token check.
     local_key = str(config.get("hermes_proxy_api_key") or "").strip() or "machina"
     return DirectProvider(
         spec,
@@ -152,8 +151,8 @@ def get_provider(
 ) -> LLMProvider:
     """Factory: return the configured provider.
 
-    ``reasoning_effort`` pins reasoning depth; otherwise the config key is used.
-    ``read_timeout`` widens the read budget for reasoning-heavy direct providers.
+    ``reasoning_effort`` pins reasoning depth (else config); ``read_timeout``
+    widens the read budget for reasoning-heavy direct providers.
     """
     provider = canonical_provider(provider)
     if provider == "openrouter":
@@ -164,6 +163,8 @@ def get_provider(
         return AnthropicProvider(
             model=model or AnthropicProvider.DEFAULT_MODEL, reasoning_effort=reasoning_effort
         )
+    elif provider == "claude-code":
+        return ClaudeCodeProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "chatgpt":
         return ChatGPTProvider(model=model, reasoning_effort=reasoning_effort)
     elif provider == "copilot":
@@ -214,15 +215,13 @@ def get_provider(
         if provider == "opencode":
             spec = _opencode_spec()
         elif provider == "kiro":
-            # The upstream Kiro login lives in the local proxy's credential
-            # store. This bearer value is only the proxy's loopback password
-            # (default: the documented dummy-local-only), never an AWS key.
+            # The Kiro login lives in the local proxy's credential store; this
+            # bearer is only the proxy's loopback password, never an AWS key.
             import machina.core.provider.kiro_proxy as kiro_proxy
 
             spec = _kiro_spec()
             api_key = kiro_proxy.api_key()
-            # Earlier builds exposed the gateway's ``auto-kiro`` spelling.
-            # Always normalize it before a saved session reaches upstream.
+            # Normalize the legacy ``auto-kiro`` spelling for saved sessions.
             if model:
                 model = kiro_proxy.canonical_model_id(model)
         return DirectProvider(

@@ -21,6 +21,7 @@ _DEFAULT_MODELS = {
     "chatgpt": "gpt-6.1-sol",
     "copilot": "gpt-6.1-sol",
     "grok": "grok-4.7",
+    "claude-code": "sonnet",
     "ollama": "llama3.1",
     "hermes": "auto",
 }
@@ -32,6 +33,7 @@ SUBSCRIPTION_LOGINS: dict[str, tuple[str, str]] = {
     "copilot": ("machina auth copilot login", "GitHub Copilot"),
     "grok": ("machina auth grok login", "xAI Grok"),
     "opencode-go": ("machina auth opencode login", "OpenCode Go"),
+    "claude-code": ("machina auth cc login", "Claude Code"),
 }
 
 

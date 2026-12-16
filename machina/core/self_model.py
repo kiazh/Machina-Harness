@@ -213,9 +213,8 @@ FEATURE_BRIEFS: dict[str, str] = {
         "route, multi picks per role). Cost tier low|balanced|high; worker_count 0..64."
     ),
     "auth": (
-        "/login signs in a subscription account; `machina auth chatgpt|copilot|grok|"
-        "opencode-go|status|logout` covers subscription sign-in and token removal. Never edits "
-        "harness auth files; Codex imports are one-way."
+        "/login signs in accounts; `machina auth chatgpt|copilot|grok|opencode-go|cc|status|logout`; "
+        "claude-code uses the installed Claude CLI (no token); Codex imports are one-way."
     ),
     "theme": (
         "/theme previews and saves one of 72 UI skins (theme); Esc restores the previous skin."
@@ -512,6 +511,7 @@ PROVIDER_ROWS: tuple[tuple[str, str], ...] = (
     ("kiro", "local Kiro proxy (community interop; user-managed)"),
     ("hermes", "local Hermes proxy to Nous Portal or xAI OAuth"),
     ("anthropic", "Anthropic native Messages API"),
+    ("claude-code", "Claude Code CLI login"),
     ("chatgpt", "ChatGPT subscription through the Codex protocol (auth file; no API key)"),
     ("copilot", "GitHub Copilot seat through its OpenAI-compatible API (auth file)"),
     ("grok", "xAI Grok subscription through OAuth device login (no API key)"),
@@ -880,13 +880,12 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="providers",
         title="Providers, models, routing, and accounting",
         summary=(
-            "Nineteen built-in providers connect through native, OpenAI-compatible, "
-            "subscription, local-proxy, and local-server transports. Routing is deterministic "
-            "and token-free."
+            "Twenty built-in providers use native, OpenAI-compatible, subscription, "
+            "local-proxy, and local-server transports. Routing is deterministic."
         ),
         bullets=(
             "Providers: openrouter, openai, deepseek, xai, groq, together, mistral, google, "
-            "opencode, opencode-go, kimi, kiro, hermes, anthropic, chatgpt, copilot, grok, "
+            "opencode, opencode-go, kimi, kiro, hermes, anthropic, claude-code, chatgpt, copilot, grok, "
             "custom, ollama. User-added named providers extend the selectable set.",
             "There is no single hard-coded global model list. `/models` and `machina models` "
             "inspect provider catalogs; model_inventory reports the connected inventory with "

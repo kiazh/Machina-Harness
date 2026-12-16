@@ -7,6 +7,8 @@ Three providers are covered, each with ``login|status|logout``:
 * ``copilot`` — GitHub's device flow (or a read-only ``gh auth token`` import)
   for a Copilot seat.
 * ``grok`` — xAI's device flow for SuperGrok / X Premium+ subscriptions.
+* ``cc`` — Claude Code CLI login: delegates to the installed Claude Code
+  binary (`claude auth login`); Machina never reads or stores its token.
 * ``hermes`` — one-click install/sign-in for the Hermes local proxy
   (``status|setup|start|stop``); the OAuth consent itself belongs to Hermes.
 
@@ -40,11 +42,17 @@ from rich.markup import escape
 
 from machina.cli import output
 from machina.cli.output import console
-from machina.security import chatgpt_auth, copilot_auth, grok_auth, opencode_go_auth
+from machina.security import (
+    chatgpt_auth,
+    claude_code_auth,
+    copilot_auth,
+    grok_auth,
+    opencode_go_auth,
+)
 
 app = typer.Typer(
     name="auth",
-    help="Sign in to subscription LLM providers (chatgpt, copilot, grok, opencode).",
+    help="Sign in to subscription LLM providers (chatgpt, copilot, grok, opencode, cc).",
     no_args_is_help=True,
 )
 
@@ -532,6 +540,64 @@ def opencode_logout() -> None:
         output.success(f"Signed out of OpenCode Go (removed {opencode_go_auth.auth_path()}).")
     else:
         console.print("[yellow]Already signed out of OpenCode Go.[/yellow]")
+
+
+# ─── cc (Claude Code CLI login) ─────────────────────────────────────────────
+
+
+cc_app = typer.Typer(
+    name="cc",
+    help="Claude Code login through the installed Claude Code CLI.",
+    no_args_is_help=True,
+)
+app.add_typer(cc_app, name="cc")
+
+
+@cc_app.command("login")
+def cc_login() -> None:
+    """Run Claude Code's own sign-in flow in this terminal, then verify."""
+    ok, message = claude_code_auth.login_interactive()
+    if ok:
+        output.success(message)
+    else:
+        output.error(message)
+    raise typer.Exit(EXIT_OK if ok else EXIT_FAILED)
+
+
+@cc_app.command("status")
+def cc_status(
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable JSON output"),
+) -> None:
+    """Show Claude Code sign-in status; exit 0 when signed in, 1 otherwise."""
+    report = claude_code_auth.status()
+    if json_output:
+        typer.echo(json.dumps(report, sort_keys=True))
+    else:
+        console.print("[bold]Claude Code[/bold]")
+        if not report.get("installed"):
+            output.status_line("Status", "not installed", "warning")
+            output.muted(f"Install it from {claude_code_auth.INSTALL_URL}.")
+            raise typer.Exit(EXIT_FAILED)
+        version = report.get("version") or "unknown version"
+        if report.get("signed_in"):
+            output.status_line("Status", "signed in", "success")
+            output.status_line("Version", str(version))
+            output.status_line("Auth method", str(report.get("auth_method") or "unknown"))
+            output.status_line("API provider", str(report.get("api_provider") or "unknown"))
+        else:
+            output.status_line("Status", "not signed in", "warning")
+            output.muted(f"Run `{claude_code_auth.LOGIN_COMMAND}` in a terminal.")
+    raise typer.Exit(EXIT_OK if report.get("signed_in") else EXIT_FAILED)
+
+
+@cc_app.command("logout")
+def cc_logout() -> None:
+    """Run Claude Code's own logout command when signed in."""
+    removed, message = claude_code_auth.logout()
+    if removed:
+        output.success(message)
+    else:
+        console.print(f"[yellow]{escape(message)}[/yellow]")
 
 
 # ─── copilot ─────────────────────────────────────────────────────────────────

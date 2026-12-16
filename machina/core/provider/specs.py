@@ -187,10 +187,9 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
 # the direct families above, Anthropic (native API), ChatGPT subscription
 # accounts (Codex protocol; auth-file based, no API key), GitHub Copilot
 # seats (GitHub token; auth-file based), OpenCode Go subscriptions (device
-# login; auth-file based), and "custom" — any
-# OpenAI-compatible endpoint configured via CUSTOM_BASE_URL (built dynamically
-# in factory.py, so it is deliberately absent from PROVIDER_SPECS, the fixed
-# vendor table).
+# login; auth-file based), and "custom" — any OpenAI-compatible endpoint configured
+# via CUSTOM_BASE_URL (built dynamically in factory.py, deliberately absent from
+# PROVIDER_SPECS, the fixed vendor table).
 #
 # User-added named providers (machina.security.providers store, Phase B) are
 # also deliberately absent from this tuple: ``PROVIDERS`` is a registry whose
@@ -238,6 +237,7 @@ PROVIDERS: tuple[str, ...] = _ProviderRegistry(
         "openrouter",
         *tuple(PROVIDER_SPECS),
         "anthropic",
+        "claude-code",
         "chatgpt",
         "copilot",
         "grok",
