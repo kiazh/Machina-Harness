@@ -1,9 +1,14 @@
 # Compaction-chain benchmark
 
-This page records the reproducible evidence for deterministic receipt
+This page records the reproducible deterministic evidence for receipt
 compaction versus the legacy truncation baseline. The runner lives at
 `tools/bench_compaction_chains.py`; the frozen pre-change truncation baseline
 lives at `tools/legacy_compaction.py` and is benchmark-only code.
+
+For the **live-model graded A/B** (real provider tasks, hidden code/JSON
+graders, full-context/truncation/LLM-summary/receipts arms), see
+[COMPACTION_LIVE.md](COMPACTION_LIVE.md) and
+`docs/platform/COMPACTION_LIVE.json`.
 
 Run it from the checkout root:
 
@@ -48,8 +53,8 @@ No database, network, provider, or developer config is used.
 
 | Metric | Receipts | Legacy truncation | Change |
 |---|---:|---:|---:|
-| Final context tokens | **873** | 1,030 | **-157 (-15.2%)** |
-| Cumulative prompt tokens | **3,891** | 4,814 | **-923 (-19.2%)** |
+| Final context tokens | **921** | 1,030 | **-109 (-10.6%)** |
+| Cumulative prompt tokens | **4,011** | 4,814 | **-803 (-16.7%)** |
 | Live chunks after chain | **5** | 26 | -21 |
 | Probe retention | **89.8%** | 65.3% | **+24.5 pts** |
 | Provider calls | **0** | 0 | none |
@@ -85,9 +90,9 @@ retain the same working-state facts, while legacy truncation drops facts:
 
 | Target ratio | Receipts final tokens | Receipts retention | Legacy final tokens | Legacy retention |
 |---:|---:|---:|---:|---:|
-| 0.25 | 873 | 89.8% | 631 | 40.8% |
-| 0.50 | 873 | 89.8% | 1,030 | 65.3% |
-| 0.75 | 873 | 89.8% | 1,490 | 85.7% |
+| 0.25 | 921 | 89.8% | 631 | 40.8% |
+| 0.50 | 921 | 89.8% | 1,030 | 65.3% |
+| 0.75 | 921 | 89.8% | 1,490 | 85.7% |
 
 At the default 0.5 budget, receipts are both smaller and substantially more
 retentive. At the tightest 0.25 budget, legacy uses fewer tokens but loses
@@ -101,9 +106,9 @@ failures.
 
 | Metric | Pre-change legacy truncation | Current receipts |
 |---|---:|---:|
-| `transcript_50_after` | 1,355 tokens | **1,194 tokens** |
+| `transcript_50_after` | 1,355 tokens | **1,203 tokens** |
 | Chunks after compaction | 30 | **4** |
-| Tokens retained | 58.7% | **51.7%** |
+| Tokens retained | 58.7% | **52.1%** |
 
 The chain benchmark and token benchmark are both checked in CI. Any change to
 the receipts/ledger output must update the deliberate baselines and the

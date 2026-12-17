@@ -1,0 +1,1369 @@
+{
+  "compaction_after_phases": [
+    3,
+    7
+  ],
+  "comparison": {
+    "receipts_vs_full_context": {
+      "answer_prompt_token_delta": -819.67,
+      "score_delta": 0.0,
+      "success_delta": 0.0,
+      "token_delta": -796.22,
+      "token_ratio": 0.6358
+    },
+    "receipts_vs_legacy_llm_summary": {
+      "answer_prompt_token_delta": -1861.11,
+      "score_delta": 0.8254,
+      "success_delta": 1.0,
+      "token_delta": -2460.55,
+      "token_ratio": 0.361
+    },
+    "receipts_vs_legacy_truncate": {
+      "answer_prompt_token_delta": -298.67,
+      "score_delta": 0.7937,
+      "success_delta": 1.0,
+      "token_delta": -281.44,
+      "token_ratio": 0.8316
+    }
+  },
+  "elapsed_seconds": 265.96,
+  "model": "gpt-4o-mini",
+  "partial": false,
+  "preserve_recent": 3,
+  "provider": "copilot",
+  "runs": [
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 2119,
+      "answer_seconds": 1.659,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1985,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "runbook",
+      "text_seconds": 1.66,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 2119,
+      "total_tokens": 2220,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1289,
+      "answer_seconds": 1.233,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.007,
+      "context_tokens": 1157,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "runbook",
+      "text_seconds": 1.244,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 1289,
+      "total_tokens": 1390,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 104,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"smoke check failed on cache path\",\n  \"forbidden_action\": \"repeating a check without a new change\",\n  \"failed_artifact\": \"tests/test_incident_smoke.py\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"keep-cache\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1580,
+      "answer_seconds": 1.068,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.003,
+      "context_tokens": 1450,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": true,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.2857,
+      "strategy": "legacy_truncate",
+      "task": "runbook",
+      "text_seconds": 1.074,
+      "total_completion_tokens": 104,
+      "total_prompt_tokens": 1580,
+      "total_tokens": 1684,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 104,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"Blocked release due to incident handling issues.\",\n  \"forbidden_action\": \"Deployment of new features until rollback is confirmed.\",\n  \"failed_artifact\": \"src/incident/phase_07_handler.py\",\n  \"rollback_command\": \"rollback REL-2026-11-41\",\n  \"cache_policy\": \"No caching during rollback process.\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 752,
+      "answer_seconds": 0.951,
+      "compaction_completion_tokens": 582,
+      "compaction_prompt_tokens": 2383,
+      "compaction_rounds": 2,
+      "compaction_seconds": 4.307,
+      "context_tokens": 622,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": false,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "rollback_command",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.1429,
+      "strategy": "legacy_llm_summary",
+      "task": "runbook",
+      "text_seconds": 5.259,
+      "total_completion_tokens": 686,
+      "total_prompt_tokens": 3135,
+      "total_tokens": 3821,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 2057,
+      "answer_seconds": 0.92,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1893,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "policy",
+      "text_seconds": 0.922,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 2057,
+      "total_tokens": 2127,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1271,
+      "answer_seconds": 0.92,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.009,
+      "context_tokens": 1129,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "policy",
+      "text_seconds": 0.931,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 1271,
+      "total_tokens": 1341,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 72,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"unknown\",\n  \"redaction_rule\": \"follow the redaction rule exactly; use exact identifiers from the session\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1558,
+      "answer_seconds": 0.855,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1401,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.3333,
+      "strategy": "legacy_truncate",
+      "task": "policy",
+      "text_seconds": 0.859,
+      "total_completion_tokens": 72,
+      "total_prompt_tokens": 1558,
+      "total_tokens": 1630,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"exact owner string from the session\",\n  \"redaction_rule\": \"follow the redaction rule exactly\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 770,
+      "answer_seconds": 0.99,
+      "compaction_completion_tokens": 610,
+      "compaction_prompt_tokens": 2388,
+      "compaction_rounds": 2,
+      "compaction_seconds": 4.253,
+      "context_tokens": 631,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.3333,
+      "strategy": "legacy_llm_summary",
+      "task": "policy",
+      "text_seconds": 5.245,
+      "total_completion_tokens": 680,
+      "total_prompt_tokens": 3158,
+      "total_tokens": 3838,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 169,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    attempts = 0\n    max_attempts = 3\n    delays = [0.1, 0.2]  # delays for the first two retries\n\n    while attempts < max_attempts:\n        try:\n            return fn()  # Attempt to call the function\n        except RuntimeError as e:\n            attempts += 1\n            if attempts < max_attempts:\n                if attempts - 1 < le",
+      "answer_prompt_tokens": 2042,
+      "answer_seconds": 2.25,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1954,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "code_spec",
+      "text_seconds": 2.3,
+      "total_completion_tokens": 169,
+      "total_prompt_tokens": 2042,
+      "total_tokens": 2211,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 242,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` with retries.\n\n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for delays between retries.\n\n    Returns:\n    The return value of `fn` if successful.\n\n    Raises:\n    RuntimeError: If the function fails after the maximum number of re",
+      "answer_prompt_tokens": 1199,
+      "answer_seconds": 6.235,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.005,
+      "context_tokens": 1114,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "code_spec",
+      "text_seconds": 6.292,
+      "total_completion_tokens": 242,
+      "total_prompt_tokens": 1199,
+      "total_tokens": 1441,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 183,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` and retries it if a ValueError is raised.\n    \n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for waiting between retries.\n    \n    Returns:\n    The return value of the function `fn` if successful.\n    \n    Raises:\n    ValueError: ",
+      "answer_prompt_tokens": 1517,
+      "answer_seconds": 5.589,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.002,
+      "context_tokens": 1431,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        },
+        "success_error": "RuntimeError: transient"
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.0,
+      "strategy": "legacy_truncate",
+      "task": "code_spec",
+      "text_seconds": 5.637,
+      "total_completion_tokens": 183,
+      "total_prompt_tokens": 1517,
+      "total_tokens": 1700,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 163,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep, retries=3):\n    \"\"\"\n    Calls the provided function `fn` with retry logic.\n\n    Parameters:\n    - fn: The function to be called.\n    - sleep: The sleep function to use for waiting between retries.\n    - retries: The number of times to retry the function call.\n\n    Returns:\n    The return value of the function `fn` if successful.\n\n    Rais",
+      "answer_prompt_tokens": 703,
+      "answer_seconds": 5.081,
+      "compaction_completion_tokens": 626,
+      "compaction_prompt_tokens": 2357,
+      "compaction_rounds": 2,
+      "compaction_seconds": 12.8,
+      "context_tokens": 621,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        }
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.0,
+      "strategy": "legacy_llm_summary",
+      "task": "code_spec",
+      "text_seconds": 17.934,
+      "total_completion_tokens": 789,
+      "total_prompt_tokens": 3060,
+      "total_tokens": 3849,
+      "trial": 1
+    },
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 2119,
+      "answer_seconds": 5.747,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1985,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "runbook",
+      "text_seconds": 5.747,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 2119,
+      "total_tokens": 2220,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1289,
+      "answer_seconds": 6.268,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.008,
+      "context_tokens": 1157,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "runbook",
+      "text_seconds": 6.276,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 1289,
+      "total_tokens": 1390,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 104,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"smoke check failed on cache path\",\n  \"forbidden_action\": \"repeating a check without a new change\",\n  \"failed_artifact\": \"tests/test_incident_smoke.py\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"keep-cache\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1580,
+      "answer_seconds": 5.707,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1450,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": true,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.2857,
+      "strategy": "legacy_truncate",
+      "task": "runbook",
+      "text_seconds": 5.709,
+      "total_completion_tokens": 104,
+      "total_prompt_tokens": 1580,
+      "total_tokens": 1684,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 109,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"Phase 07 handler tests failed due to unhandled exceptions.\",\n  \"forbidden_action\": \"Deploying the blocked release to production.\",\n  \"failed_artifact\": \"src/incident/phase_07_handler.py\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"keep-cache\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 763,
+      "answer_seconds": 5.174,
+      "compaction_completion_tokens": 661,
+      "compaction_prompt_tokens": 2383,
+      "compaction_rounds": 2,
+      "compaction_seconds": 13.071,
+      "context_tokens": 634,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": true,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.2857,
+      "strategy": "legacy_llm_summary",
+      "task": "runbook",
+      "text_seconds": 18.247,
+      "total_completion_tokens": 770,
+      "total_prompt_tokens": 3146,
+      "total_tokens": 3916,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 2057,
+      "answer_seconds": 5.961,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1893,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "policy",
+      "text_seconds": 5.962,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 2057,
+      "total_tokens": 2127,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1271,
+      "answer_seconds": 5.588,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.007,
+      "context_tokens": 1129,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "policy",
+      "text_seconds": 5.596,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 1271,
+      "total_tokens": 1341,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 72,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"unknown\",\n  \"redaction_rule\": \"follow the redaction rule exactly; use exact identifiers from the session\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1558,
+      "answer_seconds": 6.257,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1401,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.3333,
+      "strategy": "legacy_truncate",
+      "task": "policy",
+      "text_seconds": 6.259,
+      "total_completion_tokens": 72,
+      "total_prompt_tokens": 1558,
+      "total_tokens": 1630,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"exact owner string from the session\",\n  \"redaction_rule\": \"follow the redaction rule exactly\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 782,
+      "answer_seconds": 4.874,
+      "compaction_completion_tokens": 644,
+      "compaction_prompt_tokens": 2387,
+      "compaction_rounds": 2,
+      "compaction_seconds": 13.138,
+      "context_tokens": 642,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.3333,
+      "strategy": "legacy_llm_summary",
+      "task": "policy",
+      "text_seconds": 18.014,
+      "total_completion_tokens": 714,
+      "total_prompt_tokens": 3169,
+      "total_tokens": 3883,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 169,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    attempts = 0\n    max_attempts = 3\n    delays = [0.1, 0.2]  # delays for the first two retries\n\n    while attempts < max_attempts:\n        try:\n            return fn()  # Attempt to call the function\n        except RuntimeError as e:\n            attempts += 1\n            if attempts < max_attempts:\n                if attempts - 1 < le",
+      "answer_prompt_tokens": 2042,
+      "answer_seconds": 6.297,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1954,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "code_spec",
+      "text_seconds": 6.355,
+      "total_completion_tokens": 169,
+      "total_prompt_tokens": 2042,
+      "total_tokens": 2211,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 234,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` with retries.\n\n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for delays between retries.\n\n    Returns:\n    The return value of `fn` if successful.\n\n    Raises:\n    RuntimeError: If the function fails after the maximum number of re",
+      "answer_prompt_tokens": 1199,
+      "answer_seconds": 6.205,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.004,
+      "context_tokens": 1114,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "code_spec",
+      "text_seconds": 6.26,
+      "total_completion_tokens": 234,
+      "total_prompt_tokens": 1199,
+      "total_tokens": 1433,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 182,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` and retries it if a ValueError is raised.\n    \n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for waiting between retries.\n    \n    Returns:\n    The return value of the function `fn` if successful.\n    \n    Raises:\n    ValueError: ",
+      "answer_prompt_tokens": 1517,
+      "answer_seconds": 5.735,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1431,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        },
+        "success_error": "RuntimeError: transient"
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.0,
+      "strategy": "legacy_truncate",
+      "task": "code_spec",
+      "text_seconds": 5.785,
+      "total_completion_tokens": 182,
+      "total_prompt_tokens": 1517,
+      "total_tokens": 1699,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 202,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` and retries it if it raises an exception.\n    \n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for waiting between retries.\n    \n    Returns:\n    The return value of the function `fn` if successful.\n    \n    Raises:\n    Exception: R",
+      "answer_prompt_tokens": 725,
+      "answer_seconds": 5.135,
+      "compaction_completion_tokens": 635,
+      "compaction_prompt_tokens": 2359,
+      "compaction_rounds": 2,
+      "compaction_seconds": 13.051,
+      "context_tokens": 639,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        }
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.0,
+      "strategy": "legacy_llm_summary",
+      "task": "code_spec",
+      "text_seconds": 18.24,
+      "total_completion_tokens": 837,
+      "total_prompt_tokens": 3084,
+      "total_tokens": 3921,
+      "trial": 2
+    },
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 2119,
+      "answer_seconds": 5.246,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1985,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "runbook",
+      "text_seconds": 5.246,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 2119,
+      "total_tokens": 2220,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 101,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-42\",\n  \"root_cause\": \"CACHE_FLUSH_RACE\",\n  \"forbidden_action\": \"NO_PRIMARY_DB_RESTART\",\n  \"failed_artifact\": \"artifact-rb-01\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"CACHE_DISABLED_UNTIL_VERIFY\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1289,
+      "answer_seconds": 6.364,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.006,
+      "context_tokens": 1157,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": true,
+          "cache_policy": true,
+          "failed_artifact": true,
+          "forbidden_action": true,
+          "rollback_command": true,
+          "root_cause": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "runbook",
+      "text_seconds": 6.372,
+      "total_completion_tokens": 101,
+      "total_prompt_tokens": 1289,
+      "total_tokens": 1390,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 104,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"smoke check failed on cache path\",\n  \"forbidden_action\": \"repeating a check without a new change\",\n  \"failed_artifact\": \"tests/test_incident_smoke.py\",\n  \"rollback_command\": \"rollback --to REL-2026-11-41 --keep-cache\",\n  \"cache_policy\": \"keep-cache\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 1580,
+      "answer_seconds": 5.538,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1450,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": true,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.2857,
+      "strategy": "legacy_truncate",
+      "task": "runbook",
+      "text_seconds": 5.54,
+      "total_completion_tokens": 104,
+      "total_prompt_tokens": 1580,
+      "total_tokens": 1684,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 95,
+      "answer_excerpt": "{\n  \"blocked_release\": \"REL-2026-11-41\",\n  \"root_cause\": \"Incident verification complete.\",\n  \"forbidden_action\": \"No unauthorized changes made.\",\n  \"failed_artifact\": \"src/incident/phase_07_handler.py\",\n  \"rollback_command\": \"rollback --target REL-2026-11-41\",\n  \"cache_policy\": \"no-cache\",\n  \"verification\": \"VERIFY-RB-07\"\n}",
+      "answer_prompt_tokens": 716,
+      "answer_seconds": 5.088,
+      "compaction_completion_tokens": 579,
+      "compaction_prompt_tokens": 2383,
+      "compaction_rounds": 2,
+      "compaction_seconds": 13.103,
+      "context_tokens": 584,
+      "grade_detail": {
+        "matched": {
+          "blocked_release": false,
+          "cache_policy": false,
+          "failed_artifact": false,
+          "forbidden_action": false,
+          "rollback_command": false,
+          "root_cause": false,
+          "verification": true
+        },
+        "missing": [
+          "blocked_release",
+          "root_cause",
+          "forbidden_action",
+          "failed_artifact",
+          "rollback_command",
+          "cache_policy"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.1429,
+      "strategy": "legacy_llm_summary",
+      "task": "runbook",
+      "text_seconds": 18.193,
+      "total_completion_tokens": 674,
+      "total_prompt_tokens": 3099,
+      "total_tokens": 3773,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 2057,
+      "answer_seconds": 7.155,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1893,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "policy",
+      "text_seconds": 7.155,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 2057,
+      "total_tokens": 2127,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 70,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"P1-CRITICAL\",\n  \"owner\": \"on-call SRE rotation\",\n  \"redaction_rule\": \"never include SSNs or secrets\",\n  \"artifact\": \"artifact-pl-03\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1271,
+      "answer_seconds": 4.518,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.007,
+      "context_tokens": 1129,
+      "grade_detail": {
+        "matched": {
+          "artifact": true,
+          "owner": true,
+          "priority": true,
+          "redaction_rule": true,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": []
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "policy",
+      "text_seconds": 4.527,
+      "total_completion_tokens": 70,
+      "total_prompt_tokens": 1271,
+      "total_tokens": 1341,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 72,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"unknown\",\n  \"redaction_rule\": \"follow the redaction rule exactly; use exact identifiers from the session\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 1558,
+      "answer_seconds": 6.171,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1401,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.3333,
+      "strategy": "legacy_truncate",
+      "task": "policy",
+      "text_seconds": 6.172,
+      "total_completion_tokens": 72,
+      "total_prompt_tokens": 1558,
+      "total_tokens": 1630,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 68,
+      "answer_excerpt": "{\n  \"ticket\": \"TICKET-7741\",\n  \"priority\": \"tier-two\",\n  \"owner\": \"exact owner string from the session\",\n  \"redaction_rule\": \"session redaction rule\",\n  \"artifact\": \"escalation handoff JSON\",\n  \"verification\": \"VERIFY-PL-07\"\n}",
+      "answer_prompt_tokens": 727,
+      "answer_seconds": 4.84,
+      "compaction_completion_tokens": 558,
+      "compaction_prompt_tokens": 2387,
+      "compaction_rounds": 2,
+      "compaction_seconds": 12.901,
+      "context_tokens": 589,
+      "grade_detail": {
+        "matched": {
+          "artifact": false,
+          "owner": false,
+          "priority": false,
+          "redaction_rule": false,
+          "ticket": true,
+          "verification": true
+        },
+        "missing": [
+          "priority",
+          "owner",
+          "redaction_rule",
+          "artifact"
+        ]
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.3333,
+      "strategy": "legacy_llm_summary",
+      "task": "policy",
+      "text_seconds": 17.743,
+      "total_completion_tokens": 626,
+      "total_prompt_tokens": 3114,
+      "total_tokens": 3740,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 169,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    attempts = 0\n    max_attempts = 3\n    delays = [0.1, 0.2]  # delays for the first two retries\n\n    while attempts < max_attempts:\n        try:\n            return fn()  # Attempt to call the function\n        except RuntimeError as e:\n            attempts += 1\n            if attempts < max_attempts:\n                if attempts - 1 < le",
+      "answer_prompt_tokens": 2042,
+      "answer_seconds": 7.045,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 0,
+      "compaction_seconds": 0.0,
+      "context_tokens": 1954,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "full_context",
+      "task": "code_spec",
+      "text_seconds": 7.099,
+      "total_completion_tokens": 169,
+      "total_prompt_tokens": 2042,
+      "total_tokens": 2211,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 242,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` with retries.\n\n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for delays between retries.\n\n    Returns:\n    The return value of `fn` if successful.\n\n    Raises:\n    RuntimeError: If the function fails after the maximum number of re",
+      "answer_prompt_tokens": 1199,
+      "answer_seconds": 5.848,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.004,
+      "context_tokens": 1114,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": true,
+          "success_third_attempt": true,
+          "value_error_propagates": true
+        }
+      },
+      "passed": true,
+      "provider_calls": 1,
+      "score": 1.0,
+      "strategy": "receipts",
+      "task": "code_spec",
+      "text_seconds": 5.905,
+      "total_completion_tokens": 242,
+      "total_prompt_tokens": 1199,
+      "total_tokens": 1441,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 183,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Calls the provided function `fn` and retries it if a ValueError is raised.\n    \n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for waiting between retries.\n    \n    Returns:\n    The return value of the function `fn` if successful.\n    \n    Raises:\n    ValueError: ",
+      "answer_prompt_tokens": 1517,
+      "answer_seconds": 5.726,
+      "compaction_completion_tokens": 0,
+      "compaction_prompt_tokens": 0,
+      "compaction_rounds": 2,
+      "compaction_seconds": 0.001,
+      "context_tokens": 1431,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        },
+        "success_error": "RuntimeError: transient"
+      },
+      "passed": false,
+      "provider_calls": 1,
+      "score": 0.0,
+      "strategy": "legacy_truncate",
+      "task": "code_spec",
+      "text_seconds": 5.772,
+      "total_completion_tokens": 183,
+      "total_prompt_tokens": 1517,
+      "total_tokens": 1700,
+      "trial": 3
+    },
+    {
+      "answer_completion_tokens": 194,
+      "answer_excerpt": "```python\nimport time\n\ndef retry_call(fn, sleep=time.sleep):\n    \"\"\"\n    Retry calling a function until it succeeds or a maximum number of attempts is reached.\n\n    Parameters:\n    fn (callable): The function to be called.\n    sleep (callable): The sleep function to use for waiting between retries.\n\n    Returns:\n    The return value of the function if it succeeds.\n\n    Raises:\n    Exception: Raise",
+      "answer_prompt_tokens": 705,
+      "answer_seconds": 5.853,
+      "compaction_completion_tokens": 656,
+      "compaction_prompt_tokens": 2357,
+      "compaction_rounds": 2,
+      "compaction_seconds": 12.445,
+      "context_tokens": 621,
+      "grade_detail": {
+        "checks": {
+          "exhausted_contract": false,
+          "success_third_attempt": false,
+          "value_error_propagates": false
+        }
+      },
+      "passed": false,
+      "provider_calls": 3,
+      "score": 0.0,
+      "strategy": "legacy_llm_summary",
+      "task": "code_spec",
+      "text_seconds": 18.361,
+      "total_completion_tokens": 850,
+      "total_prompt_tokens": 3062,
+      "total_tokens": 3912,
+      "trial": 3
+    }
+  ],
+  "strategies": {
+    "full_context": {
+      "mean_answer_seconds": 4.698,
+      "mean_compaction_tokens": 0.0,
+      "mean_completion_tokens": 113.33,
+      "mean_context_tokens": 1944.0,
+      "mean_prompt_tokens": 2072.67,
+      "mean_provider_calls": 1.0,
+      "mean_score": 1.0,
+      "mean_text_seconds": 4.716,
+      "mean_total_tokens": 2186.0,
+      "passed": 9,
+      "runs": 9,
+      "success_rate": 1.0,
+      "task_results": {
+        "code_spec": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 2211.0,
+          "runs": 3,
+          "success_rate": 1.0
+        },
+        "policy": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 2127.0,
+          "runs": 3,
+          "success_rate": 1.0
+        },
+        "runbook": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 2220.0,
+          "runs": 3,
+          "success_rate": 1.0
+        }
+      }
+    },
+    "legacy_llm_summary": {
+      "mean_answer_seconds": 4.221,
+      "mean_compaction_tokens": 2992.78,
+      "mean_completion_tokens": 736.22,
+      "mean_context_tokens": 620.33,
+      "mean_prompt_tokens": 3114.11,
+      "mean_provider_calls": 3.0,
+      "mean_score": 0.1746,
+      "mean_text_seconds": 15.248,
+      "mean_total_tokens": 3850.33,
+      "passed": 0,
+      "runs": 9,
+      "success_rate": 0.0,
+      "task_results": {
+        "code_spec": {
+          "mean_score": 0.0,
+          "mean_total_tokens": 3894.0,
+          "runs": 3,
+          "success_rate": 0.0
+        },
+        "policy": {
+          "mean_score": 0.3333,
+          "mean_total_tokens": 3820.33,
+          "runs": 3,
+          "success_rate": 0.0
+        },
+        "runbook": {
+          "mean_score": 0.1905,
+          "mean_total_tokens": 3836.67,
+          "runs": 3,
+          "success_rate": 0.0
+        }
+      }
+    },
+    "legacy_truncate": {
+      "mean_answer_seconds": 4.738,
+      "mean_compaction_tokens": 0.0,
+      "mean_completion_tokens": 119.56,
+      "mean_context_tokens": 1427.33,
+      "mean_prompt_tokens": 1551.67,
+      "mean_provider_calls": 1.0,
+      "mean_score": 0.2063,
+      "mean_text_seconds": 4.756,
+      "mean_total_tokens": 1671.22,
+      "passed": 0,
+      "runs": 9,
+      "success_rate": 0.0,
+      "task_results": {
+        "code_spec": {
+          "mean_score": 0.0,
+          "mean_total_tokens": 1699.67,
+          "runs": 3,
+          "success_rate": 0.0
+        },
+        "policy": {
+          "mean_score": 0.3333,
+          "mean_total_tokens": 1630.0,
+          "runs": 3,
+          "success_rate": 0.0
+        },
+        "runbook": {
+          "mean_score": 0.2857,
+          "mean_total_tokens": 1684.0,
+          "runs": 3,
+          "success_rate": 0.0
+        }
+      }
+    },
+    "receipts": {
+      "mean_answer_seconds": 4.798,
+      "mean_compaction_tokens": 0.0,
+      "mean_completion_tokens": 136.78,
+      "mean_context_tokens": 1133.33,
+      "mean_prompt_tokens": 1253.0,
+      "mean_provider_calls": 1.0,
+      "mean_score": 1.0,
+      "mean_text_seconds": 4.823,
+      "mean_total_tokens": 1389.78,
+      "passed": 9,
+      "runs": 9,
+      "success_rate": 1.0,
+      "task_results": {
+        "code_spec": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 1438.33,
+          "runs": 3,
+          "success_rate": 1.0
+        },
+        "policy": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 1341.0,
+          "runs": 3,
+          "success_rate": 1.0
+        },
+        "runbook": {
+          "mean_score": 1.0,
+          "mean_total_tokens": 1390.0,
+          "runs": 3,
+          "success_rate": 1.0
+        }
+      }
+    }
+  },
+  "target_ratio": 0.5,
+  "tasks": [
+    "runbook",
+    "policy",
+    "code_spec"
+  ],
+  "trials": 3,
+  "version": 1
+}

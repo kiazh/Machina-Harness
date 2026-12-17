@@ -101,6 +101,16 @@ def _excerpt(value: Any, *, max_chars: int = _RECEIPT_EXCERPT_CHARS) -> str:
     return _redact(f"{text[:head]}...{text[-tail:] if tail > 0 else ''}")
 
 
+def _leading_excerpt(value: Any, *, max_chars: int = 110) -> str:
+    """Bounded prefix excerpt, used for decision/memory ledger notes."""
+    if value is None:
+        return ""
+    text = _WHITESPACE_RE.sub(" ", str(value)).strip()
+    if len(text) <= max_chars:
+        return _redact(text)
+    return _redact(text[: max_chars - 3] + "...")
+
+
 def _scalar_arg(value: Any) -> str:
     if value is None:
         return "null"
@@ -555,7 +565,7 @@ def build_ledger(
         if kind == "memory":
             add_note(
                 {
-                    "text": _excerpt(entry.get("text", ""), max_chars=70),
+                    "text": _leading_excerpt(entry.get("text", ""), max_chars=110),
                     "chunk_id": entry.get("chunk_id", ""),
                 }
             )
@@ -566,7 +576,7 @@ def build_ledger(
             if stripped.startswith(_DECISION_PREFIXES):
                 add_note(
                     {
-                        "text": _excerpt(text, max_chars=70),
+                        "text": _leading_excerpt(text, max_chars=110),
                         "chunk_id": entry.get("chunk_id", ""),
                     }
                 )

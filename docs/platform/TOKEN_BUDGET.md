@@ -71,7 +71,7 @@ workflow catalog. It sets `core_system_prompt` to 948 and
 continuation-anchor pass adds the verbatim task brief to the structured
 checkpoint and folds the anchor forward across repeated compactions; the
 receipt/ledger compaction pass replaces narrative summarization and lowers the
-50-turn compacted transcript from 1,355 to 1,194 tokens (4 chunks).
+50-turn compacted transcript from 1,355 to 1,203 tokens (4 chunks).
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
@@ -82,7 +82,7 @@ receipt/ledger compaction pass replaces narrative summarization and lowers the
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
 | `tool_schema_full` | 5,909 | 6,087 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
-| `transcript_50_after` | 1,194 | 1,230 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
+| `transcript_50_after` | 1,203 | 1,240 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
 | `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
 | `playbook_feature` | 156 | 161 | deterministic feature checklist |
@@ -99,8 +99,8 @@ receipt/ledger compaction pass replaces narrative summarization and lowers the
 Derived details (not separate ceilings):
 
 - Resident prefix, `core_system_prompt + capability_compact`: **1,086** tokens.
-- 50-turn transcript: 50 chunks to 4, **51.7%** of tokens retained,
-  summary content **938** tokens (ledger + receipts), method `receipts`,
+- 50-turn transcript: 50 chunks to 4, **52.1%** of tokens retained,
+  summary content **947** tokens (ledger + receipts), method `receipts`,
   3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
 - Default agent surface: 11 tool schemas; full registry surface: 73.
