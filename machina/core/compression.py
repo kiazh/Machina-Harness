@@ -149,9 +149,31 @@ class ContextCompressor:
         agent_id: str,
         checkpoint: dict[str, Any] | None,
     ) -> list[ContextChunk] | None:
-        """Build the deterministic receipt summary for *old_chunks*."""
+        """Build the deterministic receipt summary for *old_chunks*.
+
+        A prior receipt summary is carried forward at its existing content
+        budget instead of being halved again; only newly evicted chunks are
+        compressed toward ``target_ratio``. That keeps repeated compactions in
+        a steady state instead of starving the summary down to the checkpoint.
+        """
         original_tokens = self._effective_tokens(old_chunks)
-        target_tokens = int(original_tokens * self.config.target_ratio)
+        prior_summaries = [
+            chunk
+            for chunk in old_chunks
+            if chunk.chunk_type == "compression_summary"
+            and isinstance(chunk.payload, dict)
+            and isinstance(chunk.payload.get("receipts"), list)
+        ]
+        prior_content_tokens = sum(
+            get_token_count(str(chunk.payload.get("content", ""))) for chunk in prior_summaries
+        )
+        new_old_tokens = self._effective_tokens(
+            [chunk for chunk in old_chunks if chunk not in prior_summaries]
+        )
+        if prior_summaries:
+            target_tokens = prior_content_tokens + int(new_old_tokens * self.config.target_ratio)
+        else:
+            target_tokens = int(original_tokens * self.config.target_ratio)
         chunk = build_receipt_chunk(
             old_chunks,
             session_id,

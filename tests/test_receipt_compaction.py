@@ -14,8 +14,10 @@ from machina.core.compression import CompressionConfig, ContextCompressor
 from machina.core.models import ContextChunk
 from machina.core.receipts import (
     RECEIPTS_VERSION,
+    build_ledger,
     build_receipts,
     render_compaction_payload,
+    render_ledger_lines,
     render_receipt,
 )
 
@@ -135,11 +137,14 @@ async def test_receipts_compaction_is_deterministic() -> None:
     assert summary.created_at == max(c.created_at for c in chunks[2:])
 
     body = summary.payload["content"]
-    assert body.startswith("Receipts (oldest -> newest):")
-    assert "read_file(path=src/parser.py)" in body
-    assert "artifact=artifact-parse-001" in body
-    assert f"[chunk {uuid.UUID(int=2)}]" in body
+    assert body.startswith("Ledger:\n")
+    assert "artifacts: artifact-parse-001 (read_file)" in body
+    assert "targets: path=src/parser.py" in body
+    assert "outcomes: read_file -> ok: def parse(tokens): return tokens[:-1]" in body
+    assert "Receipts (oldest -> newest):" in body
     assert "memory: User prefers focused pytest runs." in body
+    assert summary.payload["ledger"]["artifacts"][0]["chunk_id"] == str(uuid.UUID(int=2))
+    assert summary.payload["ledger"]["notes"][0]["chunk_id"] == str(uuid.UUID(int=3))
     assert "sk-proj-abcdefghijklmnopqrstuvwx" not in body
     assert "[REDACTED" in body
     assert summary.payload["compaction_mode"] == "receipts"
@@ -163,7 +168,8 @@ async def test_receipts_compaction_is_deterministic() -> None:
         query="continue",
     )
     assert "## Compacted Context" in prompt
-    assert "read_file(path=src/parser.py)" in prompt
+    assert "targets: path=src/parser.py" in prompt
+    assert "outcomes: read_file -> ok: def parse(tokens): return tokens[:-1]" in prompt
     assert prompt.count("task: Fix the parser off-by-one bug") == 1
 
 
@@ -332,6 +338,128 @@ async def test_services_compaction_uses_receipts(monkeypatch) -> None:
     assert summary.payload["compaction_mode"] == "receipts"
     assert summary.payload["checkpoint"]["task_brief"].startswith("Fix the parser bug")
     assert summary.payload["checkpoint"]["constraints"] == ["no network"]
+
+
+def test_tool_pairs_merge_into_one_receipt_with_both_pointers() -> None:
+    call = _chunk(
+        1,
+        "tool_call",
+        {
+            "tool": "read_file",
+            "args": {"path": "src/parser.py"},
+            "call_id": "call-1",
+            "artifact_handle": "artifact-1",
+        },
+        seconds_ago=2,
+    )
+    result = _chunk(
+        2,
+        "result",
+        {
+            "tool": "read_file",
+            "call_id": "call-1",
+            "status": "ok",
+            "result": "def parse(tokens): return tokens",
+        },
+        seconds_ago=1,
+    )
+    receipts = build_receipts([result, call])
+    assert len(receipts) == 1
+    entry = receipts[0]
+    assert entry["kind"] == "tool"
+    assert entry["chunk_id"] == str(call.id)
+    assert entry["result_chunk_id"] == str(result.id)
+    assert entry["args"] == "path=src/parser.py"
+    assert entry["target"] == "path=src/parser.py"
+    assert entry["artifact"] == "artifact-1"
+    assert entry["status"] == "ok"
+    assert "def parse(tokens)" in entry["text"]
+    rendered = render_receipt(entry)
+    assert f"[chunk {result.id}]" in rendered
+    assert "read_file(path=src/parser.py)" in rendered
+
+
+def test_ledger_folds_prior_state_and_renders_only_uncovered_entries() -> None:
+    receipts = [
+        {
+            "kind": "tool",
+            "chunk_id": "call-2",
+            "result_chunk_id": "result-2",
+            "tool": "terminal",
+            "args": "command=pytest -q",
+            "target": "command=pytest -q",
+            "status": "ok",
+            "text": "VERIFY-02 passed",
+            "artifact": "new-artifact",
+        },
+        {
+            "kind": "assistant",
+            "chunk_id": "assistant-decision",
+            "text": "DECISION: keep the bounded helper",
+        },
+        {
+            "kind": "memory",
+            "chunk_id": "memory-fact",
+            "text": "Project policy: no network access",
+        },
+    ]
+    prior = [
+        {
+            "artifacts": [{"artifact": "old-artifact", "tool": "read_file", "chunk_id": "old"}],
+            "targets": ["path=src/old.py"],
+            "failures": [
+                {"tool": "terminal", "status": "failed", "text": "boom", "chunk_id": "fail-1"}
+            ],
+            "outcomes": [
+                {"tool": "read_file", "status": "ok", "text": "old read", "chunk_id": "old-out"}
+            ],
+            "notes": [{"text": "Old decision", "chunk_id": "old-note"}],
+        }
+    ]
+    ledger = build_ledger(receipts, prior=prior)
+    assert [item["artifact"] for item in ledger["artifacts"]] == [
+        "old-artifact",
+        "new-artifact",
+    ]
+    assert "path=src/old.py" in ledger["targets"]
+    assert "command=pytest -q" in ledger["targets"]
+    assert ledger["failures"][0]["chunk_id"] == "fail-1"
+    assert [item["chunk_id"] for item in ledger["outcomes"]] == ["old-out", "result-2"]
+    assert [item["chunk_id"] for item in ledger["notes"]] == [
+        "old-note",
+        "assistant-decision",
+        "memory-fact",
+    ]
+
+    covered = render_ledger_lines(ledger, covered_by=[receipts[0]])
+    text = "\n".join(covered)
+    # Covered entries are omitted; uncovered prior/decision/memory state stays pinned.
+    assert "new-artifact" not in text
+    assert "command=pytest -q" not in text
+    assert "VERIFY-02" not in text
+    assert "old-artifact" in text
+    assert "path=src/old.py" in text
+    assert "boom" in text
+    assert "old read" in text
+    assert "Old decision" in text
+    assert "DECISION: keep the bounded helper" in text
+    assert "Project policy: no network access" in text
+
+
+@pytest.mark.asyncio
+async def test_ledger_survives_without_receipt_budget() -> None:
+    chunks = _oldest_first_fixture()
+    result = await ContextCompressor(
+        CompressionConfig(preserve_recent=1, target_ratio=0.01)
+    ).acompress(list(chunks), SESSION_ID, "harness", checkpoint=_checkpoint())
+    assert result.method == "receipts"
+    summary = next(c for c in result.compressed_chunks if c.chunk_type == "compression_summary")
+    body = summary.payload["content"]
+    assert "Ledger:" in body
+    assert "artifacts: artifact-parse-001 (read_file)" in body
+    assert "targets: path=src/parser.py" in body
+    assert "outcomes: read_file -> ok:" in body
+    assert summary.payload["ledger"]["artifacts"][0]["chunk_id"] == str(uuid.UUID(int=2))
 
 
 def test_continuity_summary_text_keeps_receipts_and_checkpoint(monkeypatch) -> None:

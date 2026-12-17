@@ -70,8 +70,8 @@ workflow catalog. It sets `core_system_prompt` to 948 and
 `capability_compact` to 138 (resident prefix 1,086 tokens). The 2026-12-15
 continuation-anchor pass adds the verbatim task brief to the structured
 checkpoint and folds the anchor forward across repeated compactions; the
-receipt-compaction pass replaces narrative summarization and lowers the
-50-turn compacted transcript from 1,355 to 1,333 tokens (4 chunks).
+receipt/ledger compaction pass replaces narrative summarization and lowers the
+50-turn compacted transcript from 1,355 to 1,194 tokens (4 chunks).
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
@@ -82,7 +82,7 @@ receipt-compaction pass replaces narrative summarization and lowers the
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
 | `tool_schema_full` | 5,909 | 6,087 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
-| `transcript_50_after` | 1,333 | 1,373 | same transcript after deterministic receipt compaction + checkpoint (verbatim task brief included) |
+| `transcript_50_after` | 1,194 | 1,230 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
 | `playbook_bug_fix` | 162 | 167 | deterministic bug-fix checklist |
 | `playbook_feature` | 156 | 161 | deterministic feature checklist |
@@ -99,9 +99,9 @@ receipt-compaction pass replaces narrative summarization and lowers the
 Derived details (not separate ceilings):
 
 - Resident prefix, `core_system_prompt + capability_compact`: **1,086** tokens.
-- 50-turn transcript: 50 chunks to 4, **57.7%** of tokens retained,
-  summary **1,077** tokens (receipts + checkpoint), method `receipts`, 3 recent
-  turns preserved.
+- 50-turn transcript: 50 chunks to 4, **51.7%** of tokens retained,
+  summary content **938** tokens (ledger + receipts), method `receipts`,
+  3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
 - Default agent surface: 11 tool schemas; full registry surface: 73.
 - Tool search defers extension schemas: default surface **992** tokens vs
@@ -158,9 +158,11 @@ the output, no random IDs, and no reading of live sessions or transcripts.
   evidence, the goal, recent-activity text, and the current query are not part
   of the resident numbers. They vary by task and are already bounded by their
   own budgets.
-- **Compaction quality.** The benchmark pins the deterministic receipt token
-  surface; it does not grade long-horizon continuation accuracy across
-  repeated compactions.
+- **Compaction quality.** This benchmark pins the deterministic receipt token
+  surface; `docs/COMPACTION_BENCHMARK.md` separately measures repeated-
+  compaction token cost, probe retention, pointer validity, determinism, and
+  provider isolation against the frozen legacy truncation baseline. Neither
+  replaces a live-model continuation evaluation.
 - **Provider-side costs.** Prompt-cache discounts, cache hit rates, reasoning
   tokens, retries, and billed usage are not modeled.
 - **Native tokenizers.** `cl100k_base` is used for every provider. Anthropic,

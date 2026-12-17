@@ -65,24 +65,38 @@ The compressor lives in `machina/core/compression.py`; checkpoints live in
 - Preserve: `compression_preserve_recent: 3` turns verbatim.
 - Method: deterministic state/evidence receipts from the stored chunks —
   typed user/assistant/tool/result/memory/prior-summary lines with bounded
-  excerpts, exact chunk ids on evidence lines, and artifact handles. No model
-  call and no provider resolution; repeated compactions merge prior structured
-  receipts instead of summarizing a summary. Inputs with no receipt or
-  checkpoint are left unchanged.
+  excerpts. Matching tool-call/result chunks merge into one receipt with both
+  source pointers, and argument targets, artifact handles, outcomes, and
+  failures feed a compact pinned working ledger (artifacts, targets, failures,
+  outcomes, decisions, and memory notes). Entries already covered by selected
+  receipt lines are omitted from the ledger block, while entries whose receipt
+  did not fit the budget remain pinned. No model call and no provider
+  resolution; repeated compactions merge prior structured receipts and prior
+  ledger state instead of summarizing a summary. A prior receipt summary
+  carries forward at its existing content budget so repeated compactions reach
+  a steady state instead of shrinking toward the checkpoint. Inputs with no
+  receipt or checkpoint are left unchanged.
 - Output: a `compression_summary` chunk with:
-  - rendered deterministic receipts
+  - rendered deterministic ledger + receipts (or ledger alone when the receipt
+    budget is exhausted)
   - a validated structured checkpoint: the verbatim task (bounded), objective,
     expected artifact, constraints, read-only scope, findings with exact
     counts, open questions, next action
-- Anchor continuity: the prior checkpoint is folded forward on every
-  compaction, and the checkpoint/content renderer is shared by the assembler
-  and continuity seeding, so constraints, questions, findings, and the
-  original task do not erode after the first compaction.
+  - structured `receipts` and `ledger` payloads for deterministic folding
+- Anchor continuity: the prior checkpoint and working ledger are folded forward
+  on every compaction, and the checkpoint/content renderer is shared by the
+  assembler and continuity seeding, so constraints, questions, findings,
+  artifacts, targets, outcomes, decisions, and the original task do not erode
+  after the first compaction.
 - Boundary: `compaction_boundary_msg_id` and `compaction_summary` are written
   to session state atomically; the durable transcript remains authoritative.
 - Recovery: the summary is protected evidence in projection; artifacts keep
   the original tool results, and receipt chunk ids restore exact archived
   chunks through `context_read`.
+- Evidence: `docs/COMPACTION_BENCHMARK.md` pins the deterministic chain
+  benchmark against the frozen legacy truncation baseline (lower token cost,
+  higher long-horizon probe retention, 100% pointer validity, zero provider
+  calls).
 
 This is proper compaction. It is not the same as billion-context:
 
@@ -92,6 +106,7 @@ This is proper compaction. It is not the same as billion-context:
 | LLM summary | no (deterministic receipts instead) | yes |
 | Deterministic fallback | n/a | not the same model |
 | Deterministic receipts | yes | no |
+| Pinned working ledger | yes (artifacts, targets, outcomes, failures, notes) | no |
 | Structured checkpoint | yes | summary blocks |
 | Verbatim recent turns | yes | configurable recent window |
 | Reversible read | partial: `context_read` restores one chunk | yes, range-level |

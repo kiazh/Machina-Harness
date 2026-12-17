@@ -430,7 +430,7 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
 
     before = result.original_tokens
     after = result.compressed_tokens
-    checkpoint_tokens = sum(
+    summary_content_tokens = sum(
         get_token_count(_chunk_text(chunk))
         for chunk in result.compressed_chunks
         if chunk.chunk_type == "compression_summary"
@@ -447,7 +447,7 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
         "preserved_recent": compressor.config.preserve_recent,
         "method": result.method,
         "retained_ratio": round(after / before, 4) if before else 0.0,
-        "checkpoint_tokens": checkpoint_tokens,
+        "summary_content_tokens": summary_content_tokens,
     }
     return metrics, details
 
