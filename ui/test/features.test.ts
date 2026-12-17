@@ -1637,6 +1637,9 @@ test("/models curated list includes subscription defaults and both OpenCode prov
 	const copilot = CURATED_MODELS.find((e) => e.provider === "copilot");
 	assert.equal(copilot?.model, "gpt-6.1-sol");
 	assert.match(copilot?.description ?? "", /\/login copilot/);
+	const claude = CURATED_MODELS.find((e) => e.provider === "claude-code");
+	assert.equal(claude?.model, "sonnet");
+	assert.match(claude?.description ?? "", /\/login claude/);
 	const opencode = CURATED_MODELS.find((e) => e.provider === "opencode");
 	assert.equal(opencode?.model, "big-pickle");
 	assert.match(opencode?.description ?? "", /OPENCODE_API_KEY/);

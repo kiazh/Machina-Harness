@@ -1,5 +1,6 @@
-// /login — account sign-in for ChatGPT, Grok, GitHub Copilot, and OpenCode Go, plus
-// one-click setup for the Kiro and Hermes local proxies.
+// /login — account sign-in for ChatGPT, Grok, GitHub Copilot, OpenCode Go, and
+// Claude Code (through the installed Claude CLI), plus one-click setup for
+// the Kiro and Hermes local proxies.
 //
 // The gateway owns every browser/device flow and every token store. The UI
 // receives public metadata only (status fields, device codes, terminal events).
@@ -28,7 +29,7 @@ import type {
 import { splitSub } from "../commands.ts";
 import { options, type Command, type FeatureHost } from "./types.ts";
 
-type Provider = "chatgpt" | "grok" | "copilot" | "opencode" | "kiro";
+type Provider = "chatgpt" | "grok" | "copilot" | "opencode" | "claude" | "kiro";
 
 const SUBCOMMANDS: Array<[string, string]> = [
 	["status", "Show sign-in status for all providers"],
@@ -36,6 +37,7 @@ const SUBCOMMANDS: Array<[string, string]> = [
 	["grok", "Grok subscription: status, sign-in, sign-out"],
 	["copilot", "GitHub Copilot: status, sign-in, import-gh, sign-out"],
 	["opencode", "OpenCode Go: status, sign-in, sign-out"],
+	["claude", "Claude Code: status, sign-in, sign-out (uses the installed Claude CLI)"],
 	["kiro", "Kiro account: status, usage, start, stop, setup (local proxy)"],
 	["hermes", "Hermes proxy: status, setup, start, stop (one-click install + sign-in)"],
 	["sign-in", "Alias for /login chatgpt sign-in"],
@@ -51,6 +53,7 @@ const PROVIDER_DEFAULT_MODEL: Record<Provider | "hermes", string> = {
 	grok: "grok-4.7",
 	copilot: "gpt-6.1-sol",
 	opencode: "deepseek-v4.1-flash",
+	claude: "sonnet",
 	kiro: "auto",
 	hermes: "auto",
 };
@@ -97,6 +100,19 @@ function renderGrokStatus(status: SubscriptionStatus): string {
 function renderCopilotStatus(status: SubscriptionStatus): string {
 	if (!status.signedIn) return "GitHub Copilot: not signed in.";
 	return `GitHub Copilot: signed in (${status.accountId ?? "GitHub account"}, ${status.tokenFamily ?? "token"}).`;
+}
+
+function renderClaudeStatus(status: SubscriptionStatus): string {
+	if (status.installed === false) {
+		return "Claude Code: not installed. Install Claude Code from https://code.claude.com/docs/en/setup, then run claude auth login.";
+	}
+	if (!status.signedIn) {
+		return `Claude Code: not signed in.${status.loginHint ? ` ${status.loginHint}` : " Run /login claude sign-in."}`;
+	}
+	const version = status.version ? ` v${status.version}` : "";
+	const method = status.authMethod ? ` via ${status.authMethod}` : "";
+	const api = status.apiProvider ? ` (${status.apiProvider})` : "";
+	return `Claude Code: signed in${version}${method}${api}.`;
 }
 
 function renderOpenCodeStatus(status: SubscriptionStatus): string {
@@ -150,7 +166,7 @@ async function showStatus(host: FeatureHost, only?: Provider | "hermes"): Promis
 	// A scoped status (`/login grok status`) reads that provider only. Fetching
 	// every provider would spend four irrelevant round-trips and let an
 	// unrelated slow status delay the one the user asked for.
-	const [chatgpt, grok, copilot, opencode, kiro, hermes] = await Promise.all([
+	const [chatgpt, grok, copilot, opencode, claude, kiro, hermes] = await Promise.all([
 		wanted("chatgpt")
 			? host.request<ChatGPTStatusResult>("auth.chatgpt.status").then((result) => result.status).catch(() => null)
 			: null,
@@ -163,6 +179,9 @@ async function showStatus(host: FeatureHost, only?: Provider | "hermes"): Promis
 		wanted("opencode")
 			? host.request<SubscriptionStatusResult>("auth.opencode.status").then((result) => result.status).catch(() => null)
 			: null,
+		wanted("claude")
+			? host.request<SubscriptionStatusResult>("auth.claude.status").then((result) => result.status).catch(() => null)
+			: null,
 		wanted("kiro") ? kiroStatus(host) : null,
 		wanted("hermes") ? hermesStatus(host) : null,
 	]);
@@ -171,11 +190,12 @@ async function showStatus(host: FeatureHost, only?: Provider | "hermes"): Promis
 	if (!only || only === "grok") lines.push(grok ? renderGrokStatus(grok) : "Grok subscription: status unavailable.");
 	if (!only || only === "copilot") lines.push(copilot ? renderCopilotStatus(copilot) : "GitHub Copilot: status unavailable.");
 	if (!only || only === "opencode") lines.push(opencode ? renderOpenCodeStatus(opencode) : "OpenCode Go: status unavailable.");
+	if (!only || only === "claude") lines.push(claude ? renderClaudeStatus(claude) : "Claude Code: status unavailable.");
 	if (!only || only === "kiro") lines.push(kiro ? renderKiroStatus(kiro) : "Kiro account: status unavailable.");
 	if (!only || only === "hermes") lines.push(hermes ? renderHermesStatus(hermes) : "Hermes proxy: status unavailable.");
 	lines.push("");
 	lines.push("Actions: /login sign-in · /login import-codex · /login sign-out");
-	lines.push("More: /login chatgpt · /login grok · /login copilot · /login opencode · /login kiro · /login hermes");
+	lines.push("More: /login chatgpt · /login grok · /login copilot · /login opencode · /login claude · /login kiro · /login hermes");
 	host.print(lines.join("\n"), "plain");
 }
 
@@ -233,7 +253,7 @@ async function waitForOutcome(
  *  next turn does not keep using an API-key provider/model combination. */
 async function activateProvider(host: FeatureHost, provider: Provider | "hermes"): Promise<void> {
 	let model = PROVIDER_DEFAULT_MODEL[provider];
-	const providerId = provider === "opencode" ? "opencode-go" : provider;
+	const providerId = provider === "opencode" ? "opencode-go" : provider === "claude" ? "claude-code" : provider;
 	try {
 		const catalog = await host.request<ModelsListResult>("models.list", { provider: providerId });
 		const first = catalog.models.find((entry) => entry.id);
@@ -367,6 +387,45 @@ async function signInOpenCode(host: FeatureHost): Promise<void> {
 	});
 }
 
+async function signInClaude(host: FeatureHost): Promise<void> {
+	const started = await host.request<{
+		started: boolean;
+		message: string;
+		command?: string;
+		status: SubscriptionStatus;
+	}>("auth.claude.login", {});
+	host.print(started.message, "plain");
+	if (started.status?.signedIn) {
+		await activateProvider(host, "claude");
+		return;
+	}
+	if (!started.started && started.status?.installed === false) {
+		return;
+	}
+	const deadline = Date.now() + 300_000;
+	let signedIn = false;
+	let lastStatus: SubscriptionStatus | null = started.status ?? null;
+	while (Date.now() < deadline) {
+		await new Promise<void>((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+		try {
+			const result = await host.request<SubscriptionStatusResult>("auth.claude.status");
+			lastStatus = result.status;
+			if (result.status?.signedIn) {
+				signedIn = true;
+				break;
+			}
+		} catch {
+			// Transient status failures keep polling until the deadline.
+		}
+	}
+	if (signedIn) {
+		host.print(`Signed in to Claude Code${lastStatus?.version ? ` v${lastStatus.version}` : ""}.`, "success");
+		await activateProvider(host, "claude");
+		return;
+	}
+	host.print("Claude Code sign-in timed out. Run /login claude sign-in to try again.", "warning");
+}
+
 async function importCodex(host: FeatureHost): Promise<void> {
 	const result = await host.request<ChatGPTImportResult>("auth.chatgpt.importCodex", {});
 	if (result.imported) {
@@ -407,7 +466,7 @@ async function signOut(host: FeatureHost, provider: Provider): Promise<void> {
 		}
 		return;
 	}
-	const label = provider === "opencode" ? "OpenCode Go" : provider;
+	const label = provider === "opencode" ? "OpenCode Go" : provider === "claude" ? "Claude Code" : provider;
 	if (result.removed) host.print(`Signed out of ${label}.`, "success");
 	else host.print(`Already signed out of ${label}.`, "plain");
 }
@@ -442,8 +501,18 @@ function providerLabel(provider: Provider, status: SubscriptionStatus | null): s
 	if (provider === "chatgpt") return `ChatGPT subscription — ${state}`;
 	if (provider === "grok") return `Grok subscription — ${state}`;
 	if (provider === "opencode") return `OpenCode Go — ${state}`;
+	if (provider === "claude") return `Claude Code — ${state}${status?.version ? ` (v${status.version})` : ""}`;
 	if (provider === "kiro") return "Kiro account — local proxy";
 	return `GitHub Copilot — ${state}`;
+}
+
+function providerDisplayName(provider: Provider): string {
+	if (provider === "chatgpt") return "ChatGPT";
+	if (provider === "grok") return "Grok";
+	if (provider === "copilot") return "GitHub Copilot";
+	if (provider === "opencode") return "OpenCode Go";
+	if (provider === "claude") return "Claude Code";
+	return "Kiro";
 }
 
 function kiroProviderLabel(status: KiroGatewayStatus | null): string {
@@ -736,17 +805,26 @@ async function providerMenu(host: FeatureHost, provider: Provider): Promise<void
 	}
 	const status = await providerStatus(host, provider);
 	const signedIn = status?.signedIn === true;
+	const name = providerDisplayName(provider);
+	const signInDescription =
+		provider === "claude"
+			? "Runs Claude Code's own sign-in command in a terminal window"
+			: signedIn
+				? "Re-run authorization and replace the stored token"
+				: "Browser/device authorization";
 	const items: Array<{ value: string; label: string; description?: string }> = [
 		{
 			value: "sign-in",
-			label: signedIn
-				? `Sign in again to ${provider === "opencode" ? "OpenCode Go" : provider}`
-				: `Sign in to ${provider === "opencode" ? "OpenCode Go" : provider}`,
-			description: signedIn ? "Re-run authorization and replace the stored token" : "Browser/device authorization",
+			label: signedIn ? `Sign in again to ${name}` : `Sign in to ${name}`,
+			description: signInDescription,
 		},
 	];
 	if (signedIn) {
-		items.push({ value: "sign-out", label: `Sign out of ${provider}`, description: "Remove Machina's token store for this provider" });
+		items.push({
+			value: "sign-out",
+			label: `Sign out of ${name}`,
+			description: provider === "claude" ? "Runs Claude Code's own logout command" : "Remove Machina's token store for this provider",
+		});
 	}
 	items.push({ value: "status", label: "Show status" });
 	if (provider === "chatgpt") items.push({ value: "import-codex", label: "Import Codex CLI credentials" });
@@ -766,6 +844,7 @@ async function openAuthMenu(host: FeatureHost): Promise<void> {
 		{ value: "grok", label: "Grok subscription", description: "xAI Grok account — sign in or manage status" },
 		{ value: "copilot", label: "GitHub Copilot", description: "GitHub Copilot seat — sign in or manage status" },
 		{ value: "opencode", label: "OpenCode Go", description: "OpenCode Go subscription — sign in or manage status" },
+		{ value: "claude", label: "Claude Code", description: "Claude Pro/Max or Claude Code login — sign in or manage status" },
 		{ value: "kiro", label: "Kiro account — local proxy", description: "Kiro through a local OpenAI-compatible proxy (community interop)" },
 		{ value: "hermes", label: "Hermes proxy — local proxy", description: "Hermes local proxy (Nous Portal / xAI OAuth) — one-click setup" },
 		{ value: "status", label: "Show all sign-in statuses", description: "Fetch status for every account (may take a moment)" },
@@ -843,6 +922,7 @@ async function dispatch(host: FeatureHost, provider: Provider, sub: string): Pro
 		if (provider === "chatgpt") await signInChatGPT(host);
 		else if (provider === "grok") await signInGrok(host);
 		else if (provider === "copilot") await signInCopilot(host);
+		else if (provider === "claude") await signInClaude(host);
 		else await signInOpenCode(host);
 		return;
 	}
@@ -888,6 +968,10 @@ export const authCommand: Command = {
 			case "opencode":
 				await dispatch(host, "opencode", rest);
 				return;
+			case "claude":
+			case "claude-code":
+				await dispatch(host, "claude", rest);
+				return;
 			case "kiro":
 				await dispatch(host, "kiro", rest);
 				return;
@@ -907,7 +991,7 @@ export const authCommand: Command = {
 				return;
 			default:
 				throw new Error(
-					`Unknown /login option "${sub}". Try: status, sign-in, import-codex, sign-out, or chatgpt/grok/copilot/opencode/kiro/hermes.`,
+					`Unknown /login option "${sub}". Try: status, sign-in, import-codex, sign-out, or chatgpt/grok/copilot/opencode/claude/kiro/hermes.`,
 				);
 		}
 	},

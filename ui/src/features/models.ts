@@ -61,6 +61,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 	kiro: "Kiro local proxy",
 	chatgpt: "ChatGPT subscription",
 	copilot: "GitHub Copilot",
+	"claude-code": "Claude Code",
 	"opencode-go": "OpenCode Go",
 	ollama: "Ollama (local)",
 	custom: "Custom endpoint",
@@ -106,6 +107,8 @@ export const CURATED_MODELS: ModelEntry[] = [
 	{ model: "gpt-6.1-sol", provider: "copilot", description: "GitHub Copilot — /login copilot sign-in first" },
 	{ model: "gpt-4o", provider: "copilot", description: "GitHub Copilot legacy model" },
 	{ model: "gpt-4.1", provider: "copilot", description: "GitHub Copilot GPT-4.1" },
+	{ model: "sonnet", provider: "claude-code", description: "Claude Code login — /login claude sign-in first" },
+	{ model: "opus", provider: "claude-code", description: "Claude Code Opus alias" },
 	{ model: "gemini-4-argon", provider: "google", description: "Google direct, 1M context" },
 	{ model: "mistral-large-4", provider: "mistral", description: "Mistral direct flagship" },
 	{ model: "qwen/qwen3.8-27b", provider: "groq", description: "Groq direct, fast inference" },
@@ -465,8 +468,9 @@ export async function openGroupedModelPicker(
 	if (applied.provider === "chatgpt") {
 		hints.push(["Efforts", "OpenAI account models accept low/medium/high/xhigh/max per model — see /models catalog"]);
 	}
-	if (applied.provider === "chatgpt" || applied.provider === "grok" || applied.provider === "copilot") {
-		hints.push(["Sign-in", `Account access is managed with /login ${applied.provider}`]);
+	if (applied.provider === "chatgpt" || applied.provider === "grok" || applied.provider === "copilot" || applied.provider === "claude-code") {
+		const label = applied.provider === "claude-code" ? "claude" : applied.provider;
+		hints.push(["Sign-in", `Account access is managed with /login ${label}`]);
 	} else if (applied.provider === "kiro") {
 		hints.push(["Proxy", "Manage the Kiro local gateway with /login kiro"]);
 	} else {

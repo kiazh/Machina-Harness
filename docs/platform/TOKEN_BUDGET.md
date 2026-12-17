@@ -76,8 +76,8 @@ checkpoint and folds the anchor forward across repeated compactions; the
 |---|---:|---:|---|
 | `core_system_prompt` | 948 | 977 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 138 | 143 | `compact_capability_context` at default flags |
-| `capability_index_full` | 899 | 926 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,483 | 4,618 | `catalog("all")` as compact wire JSON |
+| `capability_index_full` | 903 | 931 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 4,487 | 4,622 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 992 | 1,022 | default agent's active tool schema surface (11 tools) |
 | `tool_schema_full` | 5,909 | 6,087 | every registered tool, compacted for the wire (74 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |

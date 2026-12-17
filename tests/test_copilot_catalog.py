@@ -400,7 +400,15 @@ async def test_every_signin_option_has_its_own_catalog(monkeypatch) -> None:
     )
 
     catalogs: dict[str, list[dict]] = {}
-    for provider in ("chatgpt", "grok", "copilot", "opencode-go", "kiro", "hermes"):
+    for provider in (
+        "chatgpt",
+        "grok",
+        "copilot",
+        "claude-code",
+        "opencode-go",
+        "kiro",
+        "hermes",
+    ):
         result = await feature.models_list(_Gateway(), {"provider": provider, "fast": True})
         assert result["provider"] == provider
         assert result["models"], f"{provider} has no catalog"

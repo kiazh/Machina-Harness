@@ -1039,6 +1039,12 @@ export interface SubscriptionStatus {
  orgId?: string | null;
  orgName?: string | null;
  storagePath?: string | null;
+ /** Claude Code CLI status fields (provider claude-code). */
+ installed?: boolean | null;
+ version?: string | null;
+ authMethod?: string | null;
+ apiProvider?: string | null;
+ loginHint?: string | null;
 }
 
 export interface SubscriptionStatusResult {

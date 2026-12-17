@@ -12,12 +12,12 @@
       "ceiling": 143
     },
     "capability_index_full": {
-      "baseline": 899,
-      "ceiling": 926
+      "baseline": 903,
+      "ceiling": 931
     },
     "capability_catalog_all": {
-      "baseline": 4483,
-      "ceiling": 4618
+      "baseline": 4487,
+      "ceiling": 4622
     },
     "tool_schema_default": {
       "baseline": 992,
