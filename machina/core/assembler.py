@@ -7,7 +7,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from machina.core.checkpoint import validate_checkpoint
+from machina.core.checkpoint import render_compaction_payload
 from machina.core.models import ContextChunk
 
 __all__ = [
@@ -856,46 +856,11 @@ class PromptAssembler:
     def _render_compaction_summary(self, payload: dict[str, Any]) -> str:
         """Render a compaction summary explicitly (H04).
 
-        Free-form summary text is never reduced to a payload-dict preview;
-        a persisted checkpoint is validated first and its full structured
-        content is appended (an incomplete checkpoint is rejected with a
-        warning instead of being used silently). The section budget, not this
-        renderer, bounds the final text.
+        Shared with continuity seeding so content and validated checkpoint
+        render identically through both prompt paths. The section budget, not
+        this renderer, bounds the final text.
         """
-        parts: list[str] = []
-        content = payload.get("content")
-        if isinstance(content, str) and content:
-            parts.append(content)
-        checkpoint = payload.get("checkpoint")
-        if isinstance(checkpoint, dict):
-            try:
-                validated = validate_checkpoint(checkpoint)
-            except ValueError:
-                logger.warning("invalid compaction checkpoint dropped from prompt")
-            else:
-                lines = []
-                if validated["task_brief"]:
-                    lines.append(f"task: {validated['task_brief']}")
-                lines.extend(
-                    [
-                        f"objective: {validated['objective']}",
-                        f"artifact: {validated['expected_artifact']}",
-                        f"constraints: {'; '.join(validated['constraints']) or '(none)'}",
-                        f"read-only scope: {validated['read_only_scope'] or '(none)'}",
-                    ]
-                )
-                lines.extend(
-                    f"finding ({finding['count']}): {finding['finding']}"
-                    for finding in validated["findings"]
-                )
-                if validated["unresolved_questions"]:
-                    lines.append("open: " + "; ".join(validated["unresolved_questions"]))
-                lines.append(f"next: {validated['next_action']}")
-                lines.append("Latest explicit user instruction overrides this checkpoint.")
-                parts.append("\n".join(lines))
-        if not parts:
-            return f"[compression_summary] {str(payload)[:100]}"
-        return "\n".join(parts)
+        return render_compaction_payload(payload)
 
     def _estimate_tokens(self, text: str) -> int:
         """Accurate token count via tiktoken (documented fallback if absent)."""

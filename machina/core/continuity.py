@@ -9,12 +9,12 @@ boundary plus summary atomically.
 
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from typing import Any
 
 from machina.core.assembler import PromptAssembler, get_token_count, truncate_to_tokens
+from machina.core.checkpoint import render_compaction_payload
 from machina.core.prompt import (
     _request_context_tokens,
     assemble_turn_prompt,
@@ -58,11 +58,10 @@ async def prepare_continuity(
             payload = entry.get("payload")
             if not isinstance(payload, dict):
                 continue
-            candidate = payload.get("content")
-            if not isinstance(candidate, str) or not candidate.strip():
-                checkpoint = payload.get("checkpoint")
-                candidate = json.dumps(checkpoint, ensure_ascii=False) if checkpoint else None
-            if isinstance(candidate, str) and candidate.strip():
+            candidate = render_compaction_payload(payload)
+            if candidate.startswith("[compression_summary] "):
+                continue
+            if candidate.strip():
                 summary = candidate[-8000:] if len(candidate) > 8000 else candidate
                 break
 
@@ -128,16 +127,12 @@ def _compaction_summary_text(entry: dict[str, Any]) -> str:
     payload = entry.get("payload")
     if not isinstance(payload, dict):
         return ""
-    content = payload.get("content")
-    if isinstance(content, str):
-        return content
-    checkpoint = payload.get("checkpoint")
-    if checkpoint:
-        try:
-            return json.dumps(checkpoint, ensure_ascii=False)
-        except (TypeError, ValueError):
-            return ""
-    return ""
+    if not (
+        (isinstance(payload.get("content"), str) and payload["content"].strip())
+        or isinstance(payload.get("checkpoint"), dict)
+    ):
+        return ""
+    return render_compaction_payload(payload)
 
 
 def make_dynamic_assembler(

@@ -13,6 +13,7 @@ working.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,8 +25,12 @@ __all__ = [
     "build_checkpoint",
     "effective_instruction",
     "extract_checkpoint",
+    "render_compaction_payload",
+    "render_checkpoint_lines",
     "validate_checkpoint",
 ]
+
+logger = logging.getLogger(__name__)
 
 CHECKPOINT_VERSION = 1
 
@@ -189,6 +194,53 @@ def extract_checkpoint(payload: dict[str, Any]) -> dict[str, Any] | None:
     if data is None:
         return None
     return validate_checkpoint(data)
+
+
+def render_checkpoint_lines(checkpoint: dict[str, Any]) -> list[str]:
+    """Deterministic rendering of a validated checkpoint (shared by prompts)."""
+    validated = validate_checkpoint(checkpoint)
+    lines: list[str] = []
+    if validated["task_brief"]:
+        lines.append(f"task: {validated['task_brief']}")
+    lines.extend(
+        [
+            f"objective: {validated['objective']}",
+            f"artifact: {validated['expected_artifact']}",
+            f"constraints: {'; '.join(validated['constraints']) or '(none)'}",
+            f"read-only scope: {validated['read_only_scope'] or '(none)'}",
+        ]
+    )
+    lines.extend(
+        f"finding ({finding['count']}): {finding['finding']}" for finding in validated["findings"]
+    )
+    if validated["unresolved_questions"]:
+        lines.append("open: " + "; ".join(validated["unresolved_questions"]))
+    lines.append(f"next: {validated['next_action']}")
+    lines.append("Latest explicit user instruction overrides this checkpoint.")
+    return lines
+
+
+def render_compaction_payload(payload: dict[str, Any]) -> str:
+    """Render a compaction summary payload (content + validated checkpoint).
+
+    Shared by the prompt assembler and continuity seeding so a receipt
+    summary and its checkpoint stay visible through both prompt paths.
+    """
+    parts: list[str] = []
+    content = payload.get("content")
+    if isinstance(content, str) and content:
+        parts.append(content)
+    checkpoint = payload.get("checkpoint")
+    if isinstance(checkpoint, dict):
+        try:
+            lines = render_checkpoint_lines(checkpoint)
+        except ValueError:
+            logger.warning("invalid compaction checkpoint dropped from prompt")
+        else:
+            parts.append("\n".join(lines))
+    if not parts:
+        return f"[compression_summary] {str(payload)[:100]}"
+    return "\n".join(parts)
 
 
 def effective_instruction(

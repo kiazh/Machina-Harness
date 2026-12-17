@@ -26,6 +26,7 @@ from machina.core.checkpoint import (
     validate_checkpoint,
 )
 from machina.core.models import ContextChunk
+from machina.core.receipts import build_receipt_chunk
 from machina.observability.diagnostics import record_failure
 
 __all__ = [
@@ -105,6 +106,10 @@ class CompressionConfig:
         target_ratio: Target fraction of context_budget after compression (0.0-1.0).
         preserve_recent: Number of most-recent chunks to always preserve uncompressed.
         llm_summarize: Whether to use LLM for summarization (falls back to truncation if False).
+        mode: Compression strategy: ``auto`` (legacy llm_summarize behavior),
+            ``receipts`` (deterministic state/evidence receipts, no model call),
+            ``truncate`` (deterministic truncation ladder only), or ``llm``
+            (LLM summary when a provider is available, truncation otherwise).
     """
 
     enabled: bool = True
@@ -112,6 +117,7 @@ class CompressionConfig:
     target_ratio: float = 0.5
     preserve_recent: int = 3
     llm_summarize: bool = True
+    mode: str = "auto"
 
 
 @dataclass
@@ -124,7 +130,7 @@ class CompressionResult:
         original_tokens: Total tokens in original chunks.
         compressed_tokens: Total tokens in compressed chunks.
         compression_ratio: Ratio of compressed to original tokens (0.0-1.0).
-        method: Compression method used ("llm_summarize" or "truncate").
+        method: Compression method used ("llm_summarize", "receipts", or "truncate").
     """
 
     compressed_chunks: list[ContextChunk]
@@ -191,6 +197,38 @@ class ContextCompressor:
         recent_chunks, old_chunks = self._split_preserve_recent(chunks, preserve_count)
         return (recent_chunks, old_chunks, checked_checkpoint, original_tokens)
 
+    def _receipt_compress(
+        self,
+        old_chunks: list[ContextChunk],
+        session_id: uuid.UUID,
+        agent_id: str,
+        checkpoint: dict[str, Any] | None,
+    ) -> list[ContextChunk] | None:
+        """Deterministic state/evidence receipts (no provider call)."""
+        effective_tokens = []
+        for chunk in old_chunks:
+            if chunk.token_count and chunk.token_count > 0:
+                effective_tokens.append(chunk.token_count)
+            else:
+                try:
+                    effective_tokens.append(max(1, get_token_count(str(chunk.payload))))
+                except Exception:
+                    effective_tokens.append(1)
+        original_tokens = sum(effective_tokens)
+        target_tokens = int(original_tokens * self.config.target_ratio)
+        chunk = build_receipt_chunk(
+            old_chunks,
+            session_id,
+            agent_id,
+            count_tokens=get_token_count,
+            checkpoint=checkpoint,
+            target_tokens=target_tokens,
+            original_tokens=original_tokens,
+        )
+        if chunk is None:
+            return None
+        return [chunk]
+
     def _truncate_old(
         self,
         old_chunks: list[ContextChunk],
@@ -232,7 +270,23 @@ class ContextCompressor:
         if isinstance(plan, CompressionResult):
             return plan
         recent_chunks, old_chunks, checked_checkpoint, original_tokens = plan
-        if self.config.llm_summarize and llm_provider is not None:
+        mode = str(getattr(self.config, "mode", "auto") or "auto").strip().lower()
+        if mode == "receipts":
+            try:
+                receipt_chunks = self._receipt_compress(
+                    old_chunks, session_id, agent_id, checked_checkpoint
+                )
+                if receipt_chunks is None:
+                    compressed, method = self._truncate_old(old_chunks, session_id, agent_id)
+                else:
+                    compressed = receipt_chunks
+                    method = "receipts"
+            except Exception as exc:
+                record_failure("compression.receipts", exc)
+                compressed, method = self._truncate_old(old_chunks, session_id, agent_id)
+        elif mode == "truncate":
+            compressed, method = self._truncate_old(old_chunks, session_id, agent_id)
+        elif (mode == "llm" or self.config.llm_summarize) and llm_provider is not None:
             try:
                 compressed = await self._llm_summarize(
                     old_chunks, session_id, agent_id, llm_provider, checked_checkpoint
@@ -272,7 +326,7 @@ class ContextCompressor:
         ratio.
         """
         all_compressed = compressed + recent_chunks
-        if checked_checkpoint is not None and method != "llm_summarize":
+        if checked_checkpoint is not None and method not in ("llm_summarize", "receipts"):
             old_stamps = [c.created_at for c in old_chunks if c.created_at is not None]
             checkpoint_chunk = _checkpoint_chunk(
                 session_id,

@@ -613,6 +613,7 @@ CONFIG_KEY_GROUPS: dict[str, tuple[str, ...]] = {
         "compression_target_ratio",
         "compression_preserve_recent",
         "compression_llm_summarize",
+        "compression_mode",
         "artifacts_enabled",
         "artifact_retention_days",
         "artifact_max_per_session",
@@ -982,14 +983,14 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "Recent Activity keeps up to 2,000 characters of tool output for the newest three "
             "user turns; older rows become tombstones. context_search finds folded/archived "
             "chunks and context_read restores one exact chunk.",
-            "Compaction triggers at compression_threshold 0.8 of the budget and targets "
-            "compression_target_ratio 0.5, preserving compression_preserve_recent 3 turns "
-            "verbatim. It uses an LLM summary when available and a deterministic fallback "
-            "otherwise, writes a validated structured checkpoint that keeps the verbatim "
-            "task and folds the prior anchor forward, and stores the boundary "
-            "atomically in session.state. The durable transcript remains authoritative. "
-            "context_retention_days and context_archive_retention_days optionally prune cold "
-            "non-summary/non-document rows; 0 keeps forever.",
+            "Compaction triggers at compression_threshold 0.8 of budget, targets "
+            "compression_target_ratio 0.5, preserves compression_preserve_recent 3 turns "
+            "verbatim. It writes a validated checkpoint (verbatim task folded) and stores "
+            "the boundary in session.state. compression_mode selects auto, "
+            "receipts (deterministic state/evidence receipts, no model call), llm, or "
+            "truncate; receipt compactions merge prior receipts. The durable transcript stays "
+            "authoritative. context_retention_days/context_archive_retention_days prune cold "
+            "non-summary/document rows; 0 keeps forever.",
             "Memory is structured PostgreSQL data with provenance/corrections/forgetting, "
             "importance and access tracking, an entity/time graph, dedupe, redaction, optional "
             "approval (memory_approval_enabled, with pending memories), and hybrid retrieval. The "

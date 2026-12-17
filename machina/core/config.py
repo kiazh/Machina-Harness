@@ -463,6 +463,7 @@ DEFAULTS: dict[str, Any] = {
     "compression_target_ratio": 0.5,
     "compression_preserve_recent": 3,
     "compression_llm_summarize": True,
+    "compression_mode": "auto",
     # ── Token-efficiency policy (2026-10-16) ─────────────────────────────
     # Durable tool artifacts: oversized tool results are retained verbatim
     # (session-scoped, re-authorized reads via artifact_read/search/describe)
@@ -660,6 +661,7 @@ _ENUM_VALIDATORS: dict[str, tuple[str, ...]] = {
     "rag_vector_storage": ("postgres", "compact"),
     "optimization_semantic_cache_mode": ("off", "shadow", "wired"),
     "optimization_warmers_prompt_cache_mode": ("off", "shadow", "wired"),
+    "compression_mode": ("auto", "receipts", "llm", "truncate"),
     "optimization_compression_mode": ("off", "shadow", "wired"),
     "optimization_compression_backend": ("llmlingua2", "none"),
     "reranker_backend": ("auto", "cohere", "local", "http", "none"),
@@ -1074,6 +1076,7 @@ class Config:
     compression_target_ratio: float = 0.5
     compression_preserve_recent: int = 3
     compression_llm_summarize: bool = True
+    compression_mode: str = "auto"
     # ── Token-efficiency policy (2026-10-16); see DEFAULTS for contracts ──
     artifacts_enabled: bool = True
     artifact_retention_days: int = 30

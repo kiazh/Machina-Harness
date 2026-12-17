@@ -167,6 +167,7 @@ def _compression_config() -> CompressionConfig:
         target_ratio=config.get("compression_target_ratio"),
         preserve_recent=config.get("compression_preserve_recent"),
         llm_summarize=config.get("compression_llm_summarize"),
+        mode=config.get("compression_mode"),
     )
 
 
@@ -442,7 +443,11 @@ async def compress_session_with_status(
             return CompressOutcome(status="no_op")
 
         comp_config = _compression_config()
-        if comp_config.llm_summarize:
+        mode = str(getattr(comp_config, "mode", "auto") or "auto").strip().lower()
+        wants_llm = mode == "llm" or (
+            mode not in ("receipts", "truncate") and bool(comp_config.llm_summarize)
+        )
+        if wants_llm:
             from machina.core.provider import get_provider
 
             # H20: route summarization through the session's effective
