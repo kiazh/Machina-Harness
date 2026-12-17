@@ -22,7 +22,7 @@ the project's widths, and report evidence.
 
 ### What now exists
 
-`machina/core/playbooks.py` adds a **design and UI** playbook (199 tokens,
+`machina/core/playbooks.py` adds a **design and UI** playbook (259 tokens,
 only injected for design tasks). It requires:
 
 1. Scope, including empty/loading/error/disabled/320px states.
@@ -34,7 +34,7 @@ only injected for design tasks). It requires:
 7. Verification at 320px, each breakpoint, and a wide viewport.
 8. One ranked findings table and a verdict.
 
-`skills/design-review/SKILL.md` (802 body tokens, read on demand) holds the
+`skills/design-review/SKILL.md` (713 body tokens, read on demand) holds the
 domain detail behind that playbook. It is first-party, not a copied bundle.
 
 ### What the referenced projects changed
@@ -49,16 +49,23 @@ installable for teams that want the full manuals.
 
 **[meta/astryx](https://github.com/meta/astryx)** is a React 19 + StyleX design
 system with 150+ components, themes, templates, and a CLI built for people and
-agents. It is an **optional stack**, not a Machina dependency. The design
-skill now says: if the project uses Astryx, read `astryx docs` and
-`astryx component` output and use its components and tokens; do not guess
-props or restyle around the system.
+agents. It is an **optional stack**, not a Machina dependency.
 
 **[vercel-labs/ui](https://github.com/vercel-labs/ui)** is a behavior SDK for
 keyboard, focus, selection, popup, and drag, with React/Vue/Svelte/Solid/Web
-Component/Angular adapters. It is also optional. The design skill says: if the
-project uses `@ui-sdk/*`, use its primitives instead of hand-rolling ARIA and
-focus management.
+Component/Angular adapters. It is also optional.
+
+Optional stack guidance lives in the modular registry
+`machina/core/ui_stacks.py`, not in the base playbook or skill. Each entry owns
+its prompt pattern, package names, and compact guidance. For a design task,
+guidance is appended only when the prompt names the stack (`astryx`, `@ui-sdk`,
+`UI SDK`) or the workspace's `package.json` / `packages/*/package.json` /
+`apps/*/package.json` manifests declare `astryx`/`@astryx/*` or `@ui-sdk/*`.
+Ordinary design tasks stay byte-identical to the base playbook, and each
+matched stack adds ~34-35 tokens. Manifest detection is read-only, bounded
+(25 files, 256 KB each, stat-cached), and malformed or oversized manifests are
+ignored. `design-review` lists `astryx`, `ui-sdk`, and `@ui-sdk` as triggers
+so mentioning either stack selects the review skill explicitly.
 
 ## Web, scraping, and computer use
 
@@ -108,7 +115,9 @@ dependencies, so a default install stays one-click and fast.
 
 - No new always-on prompt text. The design and web playbooks appear only when
   the task classifier selects them.
-- `design-review` is 802 body tokens and loads only through `skill_read`.
+- `design-review` is 713 body tokens and loads only through `skill_read`.
+- Optional UI stack guidance (`machina/core/ui_stacks.py`) is injected only on
+  a prompt or workspace-manifest match; no stack is mentioned always-on.
 - Optional backend detection is a local PATH/env check and appears only in
   `harness_status` output.
 - The web playbook forbids repeating the same failing call. That is both a

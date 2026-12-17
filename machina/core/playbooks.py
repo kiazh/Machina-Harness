@@ -13,6 +13,7 @@ general engineering loop that should work with no setup.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from machina.core.intent import classify_task_conservative
 from machina.core.self_query import is_self_knowledge_question
@@ -22,6 +23,7 @@ __all__ = [
     "PLAYBOOK_SUMMARIES",
     "playbook_for",
     "playbook_name_for",
+    "playbook_text",
     "task_playbook",
     "task_playbook_name",
 ]
@@ -443,6 +445,37 @@ def task_playbook_name(user_message: str, triage: str | None = None) -> str:
     return playbook_name_for(task_class, user_message)
 
 
-def task_playbook(user_message: str, triage: str | None = None) -> str:
+def playbook_text(
+    name: str,
+    user_message: str = "",
+    *,
+    workspace: Path | str | None = None,
+) -> str:
+    """Playbook body plus opt-in UI-stack guidance for a matching design task.
+
+    The base playbook stays byte-identical for ordinary tasks. Only the design
+    playbook consults the modular :mod:`machina.core.ui_stacks` registry, and
+    only a prompt or workspace manifest match adds its compact stack guidance.
+    """
+    text = PLAYBOOKS.get(name, "")
+    if text and name == "design":
+        from machina.core.ui_stacks import optional_stack_guidance
+
+        guidance = optional_stack_guidance(user_message, workspace=workspace)
+        if guidance:
+            text = f"{text}\n{guidance}"
+    return text
+
+
+def task_playbook(
+    user_message: str,
+    triage: str | None = None,
+    *,
+    workspace: Path | str | None = None,
+) -> str:
     """Classify a message and return its playbook, with no model call."""
-    return PLAYBOOKS.get(task_playbook_name(user_message, triage), "")
+    return playbook_text(
+        task_playbook_name(user_message, triage),
+        user_message,
+        workspace=workspace,
+    )

@@ -19,6 +19,9 @@ triggers:
 - button
 - screen
 - component
+- astryx
+- ui-sdk
+- "@ui-sdk"
 version: 1.0.0
 schema_version: 2
 skill_id: design-review
@@ -121,14 +124,6 @@ Take the earliest fix that works:
 3. Reuse an existing token, spacing step, component, or motion curve.
 4. Correct the value to the project's system.
 5. Add a token, wrapper, or attribute only when the first four cannot work.
-
-## Optional stacks
-
-- **Astryx** projects: use the project's `astryx docs` and `astryx component`
-  output, its components and tokens. Do not guess props or restyle around the
-  system.
-- **UI SDK** projects: use `@ui-sdk/*` behavior primitives for focus, keyboard,
-  selection, popup, and drag. Do not hand-roll the ARIA they own.
 
 ## Verify
 

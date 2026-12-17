@@ -272,6 +272,7 @@ class ContextPreparer:
             user_message,
             session_id=session.id,
             agent_id=session.agent_id,
+            session=session,
         )
         messages = build_context_messages(
             system_prompt,

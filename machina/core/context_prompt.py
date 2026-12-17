@@ -135,17 +135,24 @@ def repair_protocol_tail(
     *,
     session_id: Any = None,
     agent_id: str | None = None,
+    session: Any | None = None,
 ) -> str:
     """The task-critical playbook kept outside the truncatable prefix."""
     # A long persona/skill section must not silently remove it.
     if host.delegated:
         return ""
     from machina.core.capability_router import route_prompt
-    from machina.core.playbooks import PLAYBOOKS
+    from machina.core.playbooks import playbook_text
 
     triage = getattr(host, "_last_triage", None)
     route = route_prompt(user_message, triage=triage)
     name = route.playbook
+    workspace = None
+    if session is not None:
+        try:
+            workspace = _workspace_root(session)
+        except (OSError, ValueError):
+            workspace = None
     if name or route.ambiguous:
         from machina.core.provider import audit_log
 
@@ -163,4 +170,4 @@ def repair_protocol_tail(
             session_id=str(session_id) if session_id is not None else None,
             agent_id=agent_id,
         )
-    return PLAYBOOKS.get(name, "")
+    return playbook_text(name, user_message, workspace=workspace)

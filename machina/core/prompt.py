@@ -506,7 +506,7 @@ def build_system_prompt(
         composed = f"{composed}\n\n{policy_text}"
     if include_repair:
         from machina.core.capability_router import route_prompt
-        from machina.core.playbooks import PLAYBOOKS
+        from machina.core.playbooks import playbook_text
 
         route = route_prompt(user_message, triage=triage)
         playbook_name = route.playbook
@@ -527,7 +527,14 @@ def build_system_prompt(
                 session_id=str(session.id),
                 agent_id=session.agent_id,
             )
-        repair_text = PLAYBOOKS.get(playbook_name, "")
+        workspace = None
+        try:
+            from machina.core.project_instructions import _workspace_root
+
+            workspace = _workspace_root(session)
+        except Exception:
+            workspace = None
+        repair_text = playbook_text(playbook_name, user_message, workspace=workspace)
     else:
         repair_text = ""
     if repair_text:
