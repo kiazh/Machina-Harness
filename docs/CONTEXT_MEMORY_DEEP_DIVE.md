@@ -9,11 +9,10 @@ This page answers three questions:
 
 ## Short answer
 
-Our compaction is real and enabled. We have threshold-triggered compaction,
-LLM summarization with a deterministic fallback, deterministic state/evidence
-receipts (`compression_mode: receipts`) with exact chunk and artifact pointers,
-a structured checkpoint, verbatim recent turns, durable history, and artifacts
-for recovery.
+Our compaction is real and enabled. It is threshold-triggered deterministic
+state/evidence receipt compaction with exact chunk and artifact pointers, a
+structured checkpoint, verbatim recent turns, durable history, and artifacts
+for recovery. No model call is made on the compaction path.
 
 We did **not** implement billion-context's model-driven, reversible,
 incremental compression. There are no `compress`, `decompress`,
@@ -64,27 +63,21 @@ The compressor lives in `machina/core/compression.py`; checkpoints live in
 - Trigger: `compression_threshold: 0.8` of the context budget.
 - Target: `compression_target_ratio: 0.5`.
 - Preserve: `compression_preserve_recent: 3` turns verbatim.
-- Method (`compression_mode`):
-  - `auto`: legacy behavior — LLM summarization when a provider is available
-    (`compression_llm_summarize: true`); deterministic truncation otherwise.
-  - `receipts`: deterministic state/evidence receipts from the stored chunks —
-    typed user/assistant/tool/result/memory/prior-summary lines with bounded
-    excerpts, exact chunk ids on evidence lines, and artifact handles. No model
-    call and no provider resolution; repeated compactions merge prior
-    structured receipts instead of summarizing a summary.
-  - `llm`: LLM summary when a provider is available, truncation otherwise.
-  - `truncate`: deterministic truncation ladder only.
-  The LLM summary is a forward-looking task brief (original task, current
-  work, plan, completion criteria, exact pointers), not an even recap.
+- Method: deterministic state/evidence receipts from the stored chunks —
+  typed user/assistant/tool/result/memory/prior-summary lines with bounded
+  excerpts, exact chunk ids on evidence lines, and artifact handles. No model
+  call and no provider resolution; repeated compactions merge prior structured
+  receipts instead of summarizing a summary. Inputs with no receipt or
+  checkpoint are left unchanged.
 - Output: a `compression_summary` chunk with:
-  - the rendered receipts or free-form task brief
+  - rendered deterministic receipts
   - a validated structured checkpoint: the verbatim task (bounded), objective,
     expected artifact, constraints, read-only scope, findings with exact
     counts, open questions, next action
 - Anchor continuity: the prior checkpoint is folded forward on every
   compaction, and the checkpoint/content renderer is shared by the assembler
   and continuity seeding, so constraints, questions, findings, and the
-  original task do not erode after the first summary.
+  original task do not erode after the first compaction.
 - Boundary: `compaction_boundary_msg_id` and `compaction_summary` are written
   to session state atomically; the durable transcript remains authoritative.
 - Recovery: the summary is protected evidence in projection; artifacts keep
@@ -96,9 +89,9 @@ This is proper compaction. It is not the same as billion-context:
 | Capability | Machina | billion-context |
 |---|---|---|
 | Threshold-triggered compaction | yes | yes, plus model-driven |
-| LLM summary | yes | yes |
-| Deterministic fallback | yes | not the same model |
-| Deterministic receipts | yes (`compression_mode: receipts`) | no |
+| LLM summary | no (deterministic receipts instead) | yes |
+| Deterministic fallback | n/a | not the same model |
+| Deterministic receipts | yes | no |
 | Structured checkpoint | yes | summary blocks |
 | Verbatim recent turns | yes | configurable recent window |
 | Reversible read | partial: `context_read` restores one chunk | yes, range-level |
@@ -126,8 +119,8 @@ This is proper compaction. It is not the same as billion-context:
 4. **RAG and archive** — indexed documents, archive search, and session recall
    are separate retrieval paths with their own budgets.
 
-Memory does not depend on compaction. Compaction may summarize chat turns;
-memory extraction consumes the durable chunks.
+Memory does not depend on compaction. Compaction folds older chat turns into
+deterministic receipts; memory extraction consumes the durable chunks.
 
 ## In-chat context
 
@@ -154,16 +147,15 @@ Token controls:
 ## Did we take billion-context?
 
 No code references exist. We took the **ideas** that fit a DB-backed harness:
-summaries, checkpoints, bounded evidence, prefix-cache awareness, and recovery
-artifacts. We did not take the proxy, the four model-facing context tools, the
-reversible range ledger, or the hierarchical summary engine.
+compaction anchors, checkpoints, bounded evidence, prefix-cache awareness, and
+recovery artifacts. We did not take the proxy, the four model-facing context
+tools, the reversible range ledger, or the hierarchical summary engine.
 
 ## Verdict
 
-- Keep the current compaction. Its control plane (thresholds, ordering,
-  tool-pair atomicity, checkpoint, archive, fallback) is deterministic and
-  auditable; its optional LLM narrative is not. Use `compression_mode:
-  receipts` when reproducible context is required.
+- Keep the current compaction. It is deterministic end to end: thresholds,
+  ordering, tool-pair atomicity, receipts, checkpoint, archive, and boundary
+  state are reproducible and auditable, with no model narrative.
 - If month-long single sessions are a target, add in this order:
   1. `context_search` over archived/compacted ranges (cheap, useful).
   2. `decompress`/span restoration with durable ids.

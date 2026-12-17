@@ -88,7 +88,7 @@ Manual deployment lives in [Operations](OPERATIONS.md). Internals live in the [T
 | Setup | One binary, little to configure | Guided PostgreSQL provisioning; heavier, but durable |
 | Plugins | In-process plugins or shell hooks | Out-of-process plugins with manifest capabilities and a scrubbed environment |
 | Plugin ecosystem | Broad and mature | Smaller; isolation is the priority |
-| Context | Provider thread or summary compaction | Deterministic archive + bounded projection + optional summary |
+| Context | Provider thread or summary compaction | Deterministic receipts + bounded projection + archive |
 | Recovery | Resume the transcript; execution state is best effort | Fenced claims, resumable approvals, crash reconciliation |
 
 Machina is not the simplest harness to install, and its plugin ecosystem is smaller. It is the one that keeps the exact reviewed action, the durable turn, and the recoverable evidence tied together.

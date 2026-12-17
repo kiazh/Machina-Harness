@@ -6,10 +6,7 @@ user-facing message); callers decide how to present it.
 
 from __future__ import annotations
 
-import asyncio as _asyncio
-import inspect as _inspect
 import json
-import logging as _logging
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -166,8 +163,6 @@ def _compression_config() -> CompressionConfig:
         threshold=config.get("compression_threshold"),
         target_ratio=config.get("compression_target_ratio"),
         preserve_recent=config.get("compression_preserve_recent"),
-        llm_summarize=config.get("compression_llm_summarize"),
-        mode=config.get("compression_mode"),
     )
 
 
@@ -404,8 +399,6 @@ def _checkpoint_for_session(
 async def compress_session_with_status(
     session: Session,
     *,
-    model: str | None = None,
-    provider: str | None = None,
     mutation_token: str | None = None,
 ) -> CompressOutcome:
     """Compress with an explicit status (see CompressOutcome).
@@ -413,6 +406,7 @@ async def compress_session_with_status(
     Ownership (LP-11): same fencing as compress_session. Stale ownership and
     stale snapshots abort with rollback and distinct statuses, never partial.
     Unexpected failures are recorded and returned as failed (bounded error).
+    Compaction is deterministic receipts + checkpoint; no provider is called.
     """
     from machina.core.turns import begin_mutation, end_mutation
 
@@ -425,52 +419,22 @@ async def compress_session_with_status(
             return CompressOutcome(status="failed", error=type(exc).__name__, cause=exc)
         if not mutation_token:
             return CompressOutcome(status="busy")
-    # H-04: Ownership lifetime starts immediately after claim acquisition.
-    # All reads, config, provider construction, compression, persistence,
-    # and cleanup happen inside this owning try/finally.
-    llm_provider = None
     try:
         # AH-008: fetch ALL conversational chunks (paginated), not just the
         # newest 1000, and replace only the captured input IDs so concurrent
         # inserts survive. AH-AUDIT-034: indexed documents are excluded at the
         # SQL read — their IDs/text/embeddings/source metadata stay intact
         # through explicit and automatic compression.
-        # Eviction likewise never selects documents (context.py); dedicated
-        # document lifecycle operations own the document index.
         all_chunks = await context_manager.get_all_chunks(session.id, include_documents=False)
         chunks = [c for c in all_chunks if c.chunk_type != "document"]
         if not chunks:
             return CompressOutcome(status="no_op")
 
-        comp_config = _compression_config()
-        mode = str(getattr(comp_config, "mode", "auto") or "auto").strip().lower()
-        wants_llm = mode == "llm" or (
-            mode not in ("receipts", "truncate") and bool(comp_config.llm_summarize)
-        )
-        if wants_llm:
-            from machina.core.provider import get_provider
-
-            # H20: route summarization through the session's effective
-            # provider/model (session pin -> agent definition -> global
-            # config), the same precedence ordinary turns use. Explicit
-            # callers may still override; gateway/global defaults must never
-            # be passed as overrides for an explicit compression.
-            provider_name, model_name = await _effective_session_route(
-                session, provider=provider, model=model
-            )
-            try:
-                llm_provider = get_provider(provider=provider_name, model=model_name)
-            except Exception:
-                llm_provider = None  # no key / provider: fall back to truncation
-
-        # AH-011: await summarization directly instead of blocking the event loop
-        # via Future.result() on a worker thread.
-        compressor = ContextCompressor(config=comp_config)
+        compressor = ContextCompressor(config=_compression_config())
         result = await compressor.acompress(
             chunks=chunks,
             session_id=session.id,
             agent_id=session.agent_id,
-            llm_provider=llm_provider,
             checkpoint=_checkpoint_for_session(session, chunks),
         )
         if result.original_count == 0:
@@ -499,48 +463,27 @@ async def compress_session_with_status(
         record_failure("services.compress_session", exc)
         return CompressOutcome(status="failed", error=type(exc).__name__, cause=exc)
     finally:
-        # Owned compression provider closes on EVERY exit: success, no-op,
-        # summarization/persistence failure, cancellation, or timeout.
-        # AH-AUDIT-026: bounded join (5s) with claim release in an
-        # independent outer finally — a stuck close cannot strand the
-        # mutation claim or the serial runner.
-        try:
-            close = getattr(llm_provider, "close", None)
-            if callable(close):
-                try:
-                    r = close()
-                    if _inspect.isawaitable(r):
-                        await _asyncio.wait_for(r, timeout=5)
-                except Exception as e:
-                    _logging.getLogger(__name__).warning(
-                        "compression provider close failed: %s", e, exc_info=True
-                    )
-        finally:
-            if owned:
-                try:
-                    await end_mutation(session.id, mutation_token)
-                except Exception as _boundary_error:
-                    # Optional fallback preserves the primary outcome; report no payload.
-                    record_failure("services.compress_session", _boundary_error)
+        if owned:
+            try:
+                await end_mutation(session.id, mutation_token)
+            except Exception as _boundary_error:
+                # Optional fallback preserves the primary outcome; report no payload.
+                record_failure("services.compress_session", _boundary_error)
 
 
 async def compress_session(
     session: Session,
     *,
-    model: str | None = None,
-    provider: str | None = None,
     mutation_token: str | None = None,
 ) -> CompressionResult | None:
-    """Compress a session's context in place (backward-compatible wrapper).
+    """Compress a session's context in place (compatibility wrapper).
 
     Delegates to compress_session_with_status: returns the CompressionResult
     on completion, else None for no-op, busy, or stale outcomes. Unexpected
-    failures re-raise the original exception (legacy behavior) — use
+    failures re-raise the original exception — use
     compress_session_with_status when the distinction matters.
     """
-    outcome = await compress_session_with_status(
-        session, model=model, provider=provider, mutation_token=mutation_token
-    )
+    outcome = await compress_session_with_status(session, mutation_token=mutation_token)
     if outcome.status == "completed":
         return outcome.result
     if outcome.status == "failed":

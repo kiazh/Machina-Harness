@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -111,20 +110,17 @@ def _oldest_first_fixture() -> list[ContextChunk]:
 
 
 @pytest.mark.asyncio
-async def test_receipts_mode_is_deterministic_and_never_calls_the_provider() -> None:
+async def test_receipts_compaction_is_deterministic() -> None:
     chunks = _oldest_first_fixture()
-    provider = AsyncMock()
-    config = CompressionConfig(preserve_recent=2, target_ratio=0.5, mode="receipts")
+    config = CompressionConfig(preserve_recent=2, target_ratio=0.5)
     compressor = ContextCompressor(config)
 
     first = await compressor.acompress(
-        list(chunks), SESSION_ID, "harness", llm_provider=provider, checkpoint=_checkpoint()
+        list(chunks), SESSION_ID, "harness", checkpoint=_checkpoint()
     )
     second = await compressor.acompress(
-        list(chunks), SESSION_ID, "harness", llm_provider=provider, checkpoint=_checkpoint()
+        list(chunks), SESSION_ID, "harness", checkpoint=_checkpoint()
     )
-
-    provider.complete.assert_not_awaited()
     assert first.method == "receipts"
     assert second.method == "receipts"
     assert first.compressed_tokens == second.compressed_tokens
@@ -174,7 +170,7 @@ async def test_receipts_mode_is_deterministic_and_never_calls_the_provider() -> 
 @pytest.mark.asyncio
 async def test_receipts_merge_prior_structured_receipts_without_summarizing_them() -> None:
     first_chunks = _oldest_first_fixture()
-    config = CompressionConfig(preserve_recent=2, target_ratio=0.5, mode="receipts")
+    config = CompressionConfig(preserve_recent=2, target_ratio=0.5)
     first = await ContextCompressor(config).acompress(
         list(first_chunks), SESSION_ID, "harness", checkpoint=_checkpoint()
     )
@@ -203,7 +199,7 @@ async def test_receipts_merge_prior_structured_receipts_without_summarizing_them
     second_chunks[2].created_at = max(c.created_at for c in first_chunks[2:])
 
     second = await ContextCompressor(
-        CompressionConfig(preserve_recent=1, target_ratio=0.6, mode="receipts")
+        CompressionConfig(preserve_recent=1, target_ratio=0.6)
     ).acompress(second_chunks, SESSION_ID, "harness", checkpoint=_checkpoint())
     assert second.method == "receipts"
     merged = next(c for c in second.compressed_chunks if c.chunk_type == "compression_summary")
@@ -246,7 +242,7 @@ async def test_receipts_include_delegated_results_legacy_summaries_and_artifact_
         ),
     ]
     result = await ContextCompressor(
-        CompressionConfig(preserve_recent=1, target_ratio=0.9, mode="receipts")
+        CompressionConfig(preserve_recent=1, target_ratio=0.9)
     ).acompress(chunks, SESSION_ID, "harness", checkpoint=None)
     assert result.method == "receipts"
     summary = next(c for c in result.compressed_chunks if c.chunk_type == "compression_summary")
@@ -286,7 +282,7 @@ def test_receipt_rendering_is_compact_and_typed() -> None:
 async def test_receipts_respect_the_target_budget_and_never_grow_the_context() -> None:
     chunks = _oldest_first_fixture()
     result = await ContextCompressor(
-        CompressionConfig(preserve_recent=1, target_ratio=0.25, mode="receipts")
+        CompressionConfig(preserve_recent=1, target_ratio=0.25)
     ).acompress(list(chunks), SESSION_ID, "harness", checkpoint=None)
     assert result.method == "receipts"
     assert result.compressed_tokens < result.original_tokens
@@ -297,52 +293,7 @@ async def test_receipts_respect_the_target_budget_and_never_grow_the_context() -
 
 
 @pytest.mark.asyncio
-async def test_compression_mode_selection_keeps_legacy_auto_behavior() -> None:
-    from machina.core import compression as compression_module
-    from machina.core.models import LLMResponse
-
-    chunks = _oldest_first_fixture()
-    calls: list[int] = []
-
-    class _Provider:
-        async def complete(self, **kwargs):
-            calls.append(1)
-            return LLMResponse(content="brief", model="m", usage={"total_tokens": 5})
-
-    async def fake_complete_call(llm_provider, *args, **kwargs):
-        return await llm_provider.complete(**kwargs)
-
-    mp = pytest.MonkeyPatch()
-    mp.setattr(
-        compression_module.__dict__["get_token_count"].__module__
-        and __import__("machina.core.usage", fromlist=["usage_store"]).usage_store,
-        "complete_call",
-        fake_complete_call,
-    )
-    try:
-        llm_result = await ContextCompressor(
-            CompressionConfig(preserve_recent=2, llm_summarize=True, mode="auto")
-        ).acompress(list(chunks), SESSION_ID, "harness", llm_provider=_Provider())
-        assert llm_result.method == "llm_summarize"
-        assert calls == [1]
-
-        trunc_result = await ContextCompressor(
-            CompressionConfig(preserve_recent=2, mode="truncate")
-        ).acompress(list(chunks), SESSION_ID, "harness", llm_provider=_Provider())
-        assert trunc_result.method == "truncate"
-
-        receipts_result = await ContextCompressor(
-            CompressionConfig(preserve_recent=2, llm_summarize=True, mode="receipts")
-        ).acompress(list(chunks), SESSION_ID, "harness", llm_provider=_Provider())
-        assert receipts_result.method == "receipts"
-        assert calls == [1]
-    finally:
-        mp.undo()
-
-
-@pytest.mark.asyncio
-async def test_services_receipts_mode_skips_provider_resolution(monkeypatch) -> None:
-    import machina.core.provider as provider_module
+async def test_services_compaction_uses_receipts(monkeypatch) -> None:
     from machina import services
     from machina.core import context as context_module
     from machina.core.config import config
@@ -360,13 +311,8 @@ async def test_services_receipts_mode_skips_provider_resolution(monkeypatch) -> 
 
     monkeypatch.setattr(context_module.context_manager, "get_all_chunks", _all_chunks)
     monkeypatch.setattr(context_module.context_manager, "replace_chunks_by_ids", _replace)
-    monkeypatch.setattr(config, "compression_mode", "receipts")
     monkeypatch.setattr(config, "compression_preserve_recent", 2)
 
-    def _forbidden_provider(*_args, **_kwargs):
-        raise AssertionError("receipts mode must not resolve a provider")
-
-    monkeypatch.setattr(provider_module, "get_provider", _forbidden_provider)
     session = SimpleNamespace(
         id=SESSION_ID,
         agent_id="harness",
@@ -425,23 +371,22 @@ def test_continuity_summary_text_keeps_receipts_and_checkpoint(monkeypatch) -> N
     assert entry not in captured["recent"]
 
 
-def test_compression_mode_config_validation_and_project_config() -> None:
-    from machina.core.config import DEFAULTS, validate_value
+def test_legacy_compaction_modes_are_removed(tmp_path) -> None:
+    from dataclasses import fields
+
+    from machina.core.compression import CompressionConfig
+    from machina.core.config import DEFAULTS
     from machina.project_config import load
 
-    assert DEFAULTS["compression_mode"] == "auto"
-    assert validate_value("compression_mode", "receipts") == "receipts"
-    with pytest.raises(ValueError, match="compression_mode"):
-        validate_value("compression_mode", "bogus")
-
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "machina.json"
-        path.write_text(json.dumps({"compression_mode": "receipts"}), encoding="utf-8")
-        assert load(path)["compression_mode"] == "receipts"
-        path.write_text(json.dumps({"compression_mode": "bogus"}), encoding="utf-8")
-        with pytest.raises(ValueError, match="compression_mode"):
-            load(path)
+    assert "compression_llm_summarize" not in DEFAULTS
+    assert "compression_mode" not in DEFAULTS
+    assert {field.name for field in fields(CompressionConfig)} == {
+        "enabled",
+        "threshold",
+        "target_ratio",
+        "preserve_recent",
+    }
+    path = tmp_path / "machina.json"
+    path.write_text('{"compression_mode": "receipts"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported keys"):
+        load(path)

@@ -1,4 +1,4 @@
-"""The async-only compressor keeps the truncation fallback contract."""
+"""The async compressor always uses deterministic receipts."""
 
 from __future__ import annotations
 
@@ -23,22 +23,20 @@ def _chunk(session_id: uuid.UUID, content: str, *, chunk_type: str = "user_messa
 
 
 @pytest.mark.asyncio
-async def test_acompress_truncates_without_an_llm_provider() -> None:
+async def test_acompress_uses_receipts() -> None:
     session_id = uuid.uuid4()
     chunks = [_chunk(session_id, f"message {index}") for index in range(3)]
     compressor = ContextCompressor(CompressionConfig(preserve_recent=1, target_ratio=0.5))
 
-    result = await compressor.acompress(
-        chunks,
-        session_id,
-        "harness",
-        llm_provider=None,
-    )
+    result = await compressor.acompress(chunks, session_id, "harness")
 
-    assert result.method == "truncate"
+    assert result.method == "receipts"
     assert result.original_count == 2
     assert result.compressed_chunks
     assert 0.0 <= result.compression_ratio <= 1.0
+    summary = next(c for c in result.compressed_chunks if c.chunk_type == "compression_summary")
+    assert "message 1" in summary.payload["content"]
+    assert summary.payload["compaction_mode"] == "receipts"
 
 
 @pytest.mark.asyncio
@@ -60,7 +58,6 @@ async def test_acompress_persists_the_structured_checkpoint() -> None:
         chunks,
         session_id,
         "harness",
-        llm_provider=None,
         checkpoint=checkpoint,
     )
 

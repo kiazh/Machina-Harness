@@ -14,9 +14,8 @@ Measured metrics:
 * ``tool_schema_default`` — default agent's active (dynamic) tool surface
 * ``tool_schema_full`` — every registered tool, compacted for the wire
 * ``transcript_50_before`` — a fixed 50-turn synthetic transcript
-* ``transcript_50_after`` — the same transcript after deterministic
-  truncation compaction with a structured checkpoint (including the verbatim
-  task brief)
+* ``transcript_50_after`` — the same transcript after deterministic receipt
+  compaction with a structured checkpoint (including the verbatim task brief)
 * ``memory_digest_sample`` — a fixed query-conditioned memory digest
 
 Run from the repository root (``PYTHONPATH=.`` is convenient but the script
@@ -87,7 +86,7 @@ METRICS: dict[str, str] = {
     "tool_schema_default": "default agent's active tool schema surface",
     "tool_schema_full": "every registered tool, compacted for the wire",
     "transcript_50_before": "fixed 50-turn synthetic transcript before compaction",
-    "transcript_50_after": "same transcript after deterministic truncation + checkpoint",
+    "transcript_50_after": "same transcript after deterministic receipts + checkpoint",
     "memory_digest_sample": "fixed query-conditioned memory digest text",
     "playbook_bug_fix": "deterministic bug-fix checklist",
     "playbook_feature": "deterministic feature checklist",
@@ -403,7 +402,7 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
         read_only_scope="machina/core/compression.py is read-only for this measurement",
         findings=[
             {
-                "finding": "deterministic truncation exercised on the synthetic transcript",
+                "finding": "deterministic receipt compaction exercised on the synthetic transcript",
                 "count": len(chronological),
             }
         ],
@@ -416,7 +415,6 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
             threshold=0.8,
             target_ratio=0.5,
             preserve_recent=3,
-            llm_summarize=False,
         )
     )
     result = asyncio.run(
@@ -424,12 +422,11 @@ def _measure_transcript() -> tuple[dict[str, int], dict[str, Any]]:
             chunks=newest_first,
             session_id=_TRANSCRIPT_SESSION,
             agent_id="harness",
-            llm_provider=None,
             checkpoint=checkpoint,
         )
     )
-    if result.method != "truncate":
-        raise RuntimeError(f"expected deterministic truncation, got {result.method!r}")
+    if result.method != "receipts":
+        raise RuntimeError(f"expected deterministic receipts, got {result.method!r}")
 
     before = result.original_tokens
     after = result.compressed_tokens

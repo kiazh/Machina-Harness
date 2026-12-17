@@ -92,7 +92,7 @@ provider tokens. The shared bundled-agent adaptation header also fell from
 | Area | Current bound | 50% target | Why it cannot be met locally |
 |---|---|---|---|
 | Model turn | provider latency, often 1–30 s/call | 0.5–15 s | The harness cannot make the provider answer faster; local work is milliseconds |
-| Compaction | LLM summary call when configured | half the model time | Same provider bound; deterministic fallback already exists |
+| Compaction | Deterministic receipt compaction (no model call) | local token reduction | Compaction is already provider-free and budgeted |
 | RAG retrieval | PostgreSQL + embedding round trip | half the DB time | Network/DB bound; caching changes freshness semantics |
 | Delegation | child model calls + DB ledger | half | Child work is model-bound; local dispatch is a small fraction |
 | Memory consolidation | extraction model call | half | Model-bound; deterministic prefilter can only skip calls, not speed one |

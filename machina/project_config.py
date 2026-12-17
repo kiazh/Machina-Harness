@@ -23,7 +23,6 @@ PROJECT_CONFIG_KEYS = frozenset(
         "formatter",
         "snapshots_enabled",
         "auto_compaction_enabled",
-        "compression_mode",
         "output_policy",
         "meta_harness_hint",
         "skill_query_expansion_enabled",
@@ -76,23 +75,9 @@ def load(path: Path) -> dict[str, Any]:
     ):
         if key in payload and not isinstance(payload[key], bool):
             raise ValueError(f"project config {key} must be a boolean")
-    for key in (
-        "model",
-        "provider",
-        "reasoning_effort",
-        "compression_mode",
-        "output_policy",
-        "browser_verification",
-    ):
+    for key in ("model", "provider", "reasoning_effort", "output_policy", "browser_verification"):
         if key in payload and not isinstance(payload[key], str):
             raise ValueError(f"project config {key} must be a string")
-    if "compression_mode" in payload and payload["compression_mode"].strip().lower() not in (
-        "auto",
-        "receipts",
-        "llm",
-        "truncate",
-    ):
-        raise ValueError("project config compression_mode must be auto, receipts, llm, or truncate")
     if "retrieval_token_budget" in payload:
         value = payload["retrieval_token_budget"]
         if type(value) is not int or value < 0:

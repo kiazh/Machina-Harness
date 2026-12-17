@@ -298,7 +298,17 @@ def _receipt_from_chunk(chunk: ContextChunk) -> list[dict[str, str]]:
             return []
         return [_receipt("system", chunk_id, text=_excerpt(content))]
 
-    return []
+    # Unknown chunk types still get a bounded deterministic receipt rather
+    # than silently dropping content during compaction.
+    if not payload:
+        return []
+    text = payload.get("content", payload.get("text", payload.get("result", "")))
+    if not isinstance(text, str) or not text.strip():
+        try:
+            text = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            text = str(payload)
+    return [_receipt(_excerpt(chunk_type, max_chars=40) or "chunk", chunk_id, text=_excerpt(text))]
 
 
 def build_receipts(chunks: Sequence[Any]) -> list[dict[str, str]]:
