@@ -1,0 +1,1569 @@
+#!/usr/bin/env python3
+"""Generate verification/FEATURE_COVERAGE.{json,md} from the live repository.
+
+The hand-curated ROWS below record the verification status of every subsystem.
+The script also scans the checkout for exact counts/inventories (Python files,
+TypeScript features, Swift sources, gateway RPC operations, REST routes, CLI
+commands, tests, and Lean theorem names) so the matrix cannot drift silently
+from the code layout. Re-run after changing the feature surface:
+
+    .venv/bin/python verification/generate_feature_matrix.py
+"""
+
+from __future__ import annotations
+
+import ast
+import glob
+import json
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT_DIR = ROOT / "verification"
+
+STATUS_DEFS = {
+    "PROVEN_MODEL": "Machine-checked universal theorems over a pure Lean model of the deterministic kernel, plus executable Lean checks (#guard / MachinaTests).",
+    "PROVEN_MODEL+CONFORMANCE": "PROVEN_MODEL and additionally cross-checked against outputs exported from the real Python implementation (fixtures via IO.Process).",
+    "MODEL_CHECKED": "Executable Lean model examples / bounded invariants or partial model only; no complete universal theorem for the whole real subsystem.",
+    "MODEL_CHECKED+CONFORMANCE": "MODEL_CHECKED subset plus conformance against real Python fixtures and/or repository tests.",
+    "CONFORMANCE": "Validated by running real repository tests and/or exported real-function fixtures; no Lean proof of this subsystem's behavior.",
+    "NOT_MODELED": "Not modeled in Lean; only existing repository tests/conformance evidence, with the unmodeled reason recorded.",
+}
+
+
+def rel_files(pattern: str) -> list[str]:
+    if any(ch in pattern for ch in "*?["):
+        matches = sorted(
+            str(Path(p).relative_to(ROOT))
+            for p in glob.glob(str(ROOT / pattern), recursive=True)
+            if Path(p).is_file()
+        )
+        return matches
+    p = ROOT / pattern
+    if p.is_dir():
+        return sorted(
+            str(x.relative_to(ROOT))
+            for x in p.rglob("*")
+            if x.is_file() and "__pycache__" not in x.parts
+        )
+    if p.exists():
+        return [pattern]
+    return []
+
+
+def expand(patterns: list[str], kind: str, row_id: str) -> list[str]:
+    out: list[str] = []
+    for pattern in patterns:
+        files = rel_files(pattern)
+        if not files:
+            raise SystemExit(f"row {row_id}: no {kind} matched {pattern!r}")
+        out.extend(files)
+    return sorted(dict.fromkeys(out))
+
+
+# ── Hand-curated subsystem coverage rows ────────────────────────────────────
+# Status vocabulary is defined in STATUS_DEFS above. Every row links sources,
+# tests, Lean modules (when applicable), and states what is unmodeled.
+ROWS = [
+    {
+        "id": "permissions-policy",
+        "area": "Permissions: decision policy kernel, sensitive classification, desktop/send rules",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/permissions/policy.py",
+            "machina/permissions/commands.py",
+            "machina/permissions/shell.py",
+            "machina/permissions/tools.py",
+        ],
+        "tests": [
+            "tests/test_permission_ask_room.py",
+            "tests/test_permission_python_m.py",
+            "tests/test_policy_rules_broker.py",
+            "tests/test_desktop_permission_policy.py",
+            "tests/test_life_workspace_policy.py",
+            "tests/test_message_send_approval.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Policy.lean"],
+        "evidence": "confirm_send_pending, mcp_external_pending, full_mode_no_grant_pending, desktop_unknown_review, desktop_auto_no_review_requires_full_grant, sensitive_uncovered_pending, sensitive_allowed_implies_covered, scoped_grant_mutating_requires_digest, scoped_grant_session_requires_full_identity, file_scope_exact/file_scope_backup_not_covered, dir_scope_*; #guard model examples.",
+        "unmodeled": "OS path/symlink canonicalization, sensitive-path regex/traversal/copy-reach classifiers, routine command grammar, real clocks. Supplied to the model as derivedSensitive/routineCommand/expired and exercised by Python fixtures + repo tests.",
+    },
+    {
+        "id": "approvals-store",
+        "area": "Approvals: durable/memory lifecycle, expiry, one-shot claim, completion, agent self-approval ban, fail-closed memory mirror",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/permissions/store.py",
+            "machina/permissions/broker.py",
+            "machina/core/approval_resume.py",
+        ],
+        "tests": [
+            "tests/test_approval_atomicity.py",
+            "tests/test_approval_cross_process.py",
+            "tests/test_approval_resume.py",
+            "tests/test_approval_ttl.py",
+            "tests/test_approval_turn_scope.py",
+            "tests/test_approval_event_binding.py",
+            "tests/test_gateway_local_only.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Approvals.lean"],
+        "evidence": "resolve_agent_principal_none, resolve_only_pending_unconsumed, resolve_fail_closed_durable_without_db, claim_requires_approved_live_digest, claim_only_once, no_resolve_after_claim, claim_fail_closed_durable_without_db, claim_rejects_expired, live_claim_requires_identity, complete_requires_claimed, complete_only_once, complete_then_claim_none, legacy_expiry_requires_recent.",
+        "unmodeled": "PostgreSQL transactions/advisory locks, row-level FOR UPDATE races, multi-process worker fencing, resident-grant revocation join inside live_execution_claim. Conformance fixtures check _approval_live/_agent_principal/grant_capability/_redact_public_text; repo tests exercise DB paths.",
+    },
+    {
+        "id": "approvals-service",
+        "area": "Approvals: shared ApprovalService ownership, verdict, and grant validation",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/core/approval_service.py",
+            "machina/api/routes/approvals.py",
+            "machina/api/routes/mobile.py",
+        ],
+        "tests": [
+            "tests/test_approval_service_parity.py",
+            "tests/test_device_pairing.py",
+            "tests/test_remote_mobile.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Approvals.lean"],
+        "evidence": "get_owned_missing_record, get_owned_requires_session, get_owned_blank_session, get_owned_mismatch, get_owned_ok_implies_match, validate_resolve_ok_requires_ownership, parse_verdict_valid_only, invalid_verdict_rejected, invalid_grant_rejected; model #guards.",
+        "unmodeled": "Async transaction callback writing the session grant; transport error-code mapping (verified by tests/fixtures).",
+    },
+    {
+        "id": "permissions-digest",
+        "area": "Permissions: canonical action digest framing and request normalization",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/permissions/policy.py"],
+        "tests": [
+            "tests/test_approval_event_binding.py",
+            "tests/test_edit_base_revision.py",
+            "tests/test_tool_batch_adversarial.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Policy.lean"],
+        "evidence": "lengthPrefixed_injective (length-prefixed field framing is injective on modeled fields), boundary_encoding_distinct (['echo','a|b'] vs ['echo','a','b']), Policy digest field ordering fixtures.",
+        "unmodeled": "SHA-256 collision resistance and UTF-8 byte encoding; Python digest value/framing checked by conformance fixture (policy.digest.*).",
+    },
+    {
+        "id": "permissions-grants-scope",
+        "area": "Permissions: grants, session/agent binding, expiry, revocation, file/dir scope containment",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/permissions/store.py", "machina/permissions/policy.py"],
+        "tests": [
+            "tests/test_policy_rules_broker.py",
+            "tests/test_resident_delegation_authority.py",
+            "tests/test_desktop_full_grant_authorization.py",
+            "tests/test_approval_ttl.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Policy.lean"],
+        "evidence": "usable_revoked_false, usable_session_mismatch_false, usable_expired_false, full_grant_member, full_grant_identity, file_scope_exact, dir_scope_all_impl, inside_trans.",
+        "unmodeled": "Filesystem normalization differences (symlinks/Windows case/UNC), live global config reads, Windows-specific _norm_path logic. Real scope helpers checked by fixtures policy.scope.*.",
+    },
+    {
+        "id": "broker-batch-authority",
+        "area": "Broker: tool-batch planning/validation, per-call authority guard, cancellations, timeouts",
+        "status": "MODEL_CHECKED+CONFORMANCE",
+        "sources": [
+            "machina/permissions/broker.py",
+            "machina/core/tool_batch.py",
+            "machina/core/tool_batch_guards.py",
+            "machina/core/tool_authority.py",
+            "machina/core/tool_scope.py",
+        ],
+        "tests": [
+            "tests/test_tool_batch_adversarial.py",
+            "tests/test_tool_batch_phases.py",
+            "tests/test_workflow_live_approvals.py",
+            "tests/test_policy_rules_broker.py",
+        ],
+        "lean": [
+            "verification/lean/MachinaVerification/Policy.lean",
+            "verification/lean/MachinaVerification/Approvals.lean",
+        ],
+        "evidence": "Policy decision/scope/grant-usable theorems and approval claim-once theorems cover the per-call authority gate inputs; model checks cover denial/confirm/full-grant behavior.",
+        "unmodeled": "Ordered operator policy rules, batch scheduling/concurrency, cancellation, process-group timeout enforcement, delegation-tree read reauthorization. Covered by repo tests only.",
+    },
+    {
+        "id": "receipts-compaction",
+        "area": "Context compaction: deterministic receipts, tool-call/result pairing, dedupe, working ledger folding, budgeted selection, recent-window split",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/core/receipts.py", "machina/core/compression.py"],
+        "tests": [
+            "tests/test_receipt_compaction.py",
+            "tests/test_continuity_compaction_summary.py",
+            "tests/test_compaction_task_brief.py",
+            "tests/test_bench_compaction_chains.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Receipts.lean"],
+        "evidence": "dedupeReceipts_length_le, mem_dedupeReceipts, boundReceipts_length_le, mergeToolPair_preserves_pointers, greedySelect_length_le, greedySelect_cost_le, greedySelect_mem, splitRecent_partition, boundLedger_*_le, upsertArtifact_mem_new/old, addUnique_mem_old/new, excerptChars_length_le.",
+        "unmodeled": "SHA-256/UUIDv5 naming (checked deterministic in fixture receipts.summary_id_deterministic and payload equality), tiktoken token counts, whitespace/redaction text transforms, tool-pair closure fixed point algorithm beyond concrete fixture compression.pair_preserved.",
+    },
+    {
+        "id": "checkpoint",
+        "area": "Compaction checkpoint schema, task-brief bound, rendering and instruction precedence",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/core/checkpoint.py", "machina/core/compression.py"],
+        "tests": ["tests/test_compaction_task_brief.py", "tests/test_receipt_compaction.py"],
+        "lean": ["verification/lean/MachinaVerification/Receipts.lean"],
+        "evidence": "boundTaskBrief_length_le, truncMarker_length, validate_nonblank_fields, validate_bounds_task_brief, validate_rejects_blank_objective/next_action/finding, latest_instruction_overrides, effective_instruction_falls_back.",
+        "unmodeled": "JSON key/type rejection (adapter; conformance keys checkpoint.validate.* = ValueError) and redaction/Unicode length differences.",
+    },
+    {
+        "id": "context-pipeline",
+        "area": "Context preparation: continuity, prompt assembly, archives, chunking, evidence anchors",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/context_prep.py",
+            "machina/core/continuity.py",
+            "machina/core/assembler.py",
+            "machina/core/context_prompt.py",
+            "machina/core/prompt_archive.py",
+            "machina/core/chunking.py",
+            "machina/core/context_evidence.py",
+            "machina/core/transcript.py",
+        ],
+        "tests": [
+            "tests/test_continuity_compaction_summary.py",
+            "tests/test_context_retrieval_db.py",
+            "tests/test_context_pg_safe_text.py",
+            "tests/test_archive_ordering.py",
+            "tests/test_chunking.py",
+            "tests/test_golden_turns.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Transcript storage/DB boundaries, prompt assembly ordering, tokenizer integration, archive pruning. Covered by repository tests only; receipt/checkpoint sub-kernels are modeled separately.",
+    },
+    {
+        "id": "context-budget-projection-gate",
+        "area": "Context budget fitting: request gate, projection, protected pins/omissions, windows",
+        "status": "MODEL_CHECKED+CONFORMANCE",
+        "sources": [
+            "machina/core/request_gate.py",
+            "machina/core/request_projection.py",
+            "machina/core/projection.py",
+            "machina/core/context_windows.py",
+            "machina/core/token_budget.py",
+        ],
+        "tests": [
+            "tests/test_request_projection_threading.py",
+            "tests/test_transcript_projection.py",
+            "tests/test_evidence_projection.py",
+            "tests/test_context_window_catalog.py",
+            "tests/test_token_budget.py",
+            "tests/test_prompt_token_pressure.py",
+        ],
+        "lean": [
+            "verification/lean/MachinaVerification/Auth.lean",
+            "verification/lean/MachinaVerification/Memory.lean",
+            "verification/lean/MachinaVerification/Receipts.lean",
+        ],
+        "evidence": "Budgeted selection invariant greedySelect_cost_le and Memory.selectDigest_budget (cost never exceeds budget), omission accounting, repair pressure bounded 0..1000 and exceeded-predicate/disabled/zero-budget checks.",
+        "unmodeled": "Message rewriting/pinning algorithms, required-material protection, omission disclosure rendering, dynamic tool-schema projection. Repo tests + fixture budget keys only.",
+    },
+    {
+        "id": "usage-accounting",
+        "area": "LLM usage accounting: request/token budgets, reservations, cost/token normalization, conservative estimates",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/core/usage.py", "machina/core/pricing.py"],
+        "tests": [
+            "tests/test_usage_settlement.py",
+            "tests/test_usage_exact_cache.py",
+            "tests/test_usage_report.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "request_limit_accept_bound, request_limit_rejects_over_budget, token_limit_accept_bound, token_limit_rejects_over_budget, token_budget_step_preserves_bound, budget_accept_both_bounds, estimateTokens_reserves_at_least_completion, estimateTokens_positive, normalized_prompt_ge_uncached, cache_absent_is_upper_bound_for_cache_read.",
+        "unmodeled": "PostgreSQL advisory-lock serialization, retries/settlement failure handling, provider-reported usage shapes, pricing table lookup and unknown-cost NULL semantics. Real _check_limit checked by usage.limit.* fixtures.",
+    },
+    {
+        "id": "rate-limiting",
+        "area": "HTTP rate limiting: per-device/peer sliding window, notch UI budget, trusted proxy parsing",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/api/rate_limit.py"],
+        "tests": [
+            "tests/test_remote_mobile.py",
+            "tests/test_device_pairing.py",
+            "tests/test_rpc_host_oidc.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "rate_limit_zero_unlimited, rate_step_rejects_at_limit, rate_step_accepts_below_limit, rate_step_accepted_within_limit, notch_budget_is_local, operator_budget_is_default.",
+        "unmodeled": "Starlette middleware dispatch, wall-clock monotonic integration, proxy-chain Request header parsing beyond _is_trusted fixtures, bucket pruning/LRU cap. Trusted-proxy parsing checked by ratelimit.trusted.* fixtures.",
+    },
+    {
+        "id": "plan-state-machine",
+        "area": "Plan graph: change/task state machine, dependency blocking, evidence-gated completion, cancel/retry, worker settlement, archive",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/plan/store.py",
+            "machina/plan/service.py",
+            "machina/plan/core.py",
+            "machina/gateway/features/plan.py",
+        ],
+        "tests": [
+            "tests/test_plan.py",
+            "tests/test_plan_rpc.py",
+            "tests/test_plan_publish.py",
+            "tests/test_orchestration_plan.py",
+            "tests/test_plan_publish.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Plan.lean"],
+        "evidence": "approve_requires_draft_or_approved, archived_cannot_be_approved, reopen_only_runnable_to_draft, start_unapproved_none, archived_cannot_start_task, start_done_task_none, start_cancelled_task_none, start_paused_none, depsDone_false_of_unfinished_dep, start_blocked_dependency_none, start_success_sets_active, finish_blank_evidence_none, finish_requires_evidence, finish_only_open_task, finish_done_task_none, finish_cancelled_task_none, cancel_done_task_none, cancel_cancelled_task_idempotent, retry_done_task_none, worker_finished_non_running_none, worker_finished_success_result_status, archive_requires_confirm, archive_success_status, archived_all_archive_transitions_safe.",
+        "unmodeled": "PostgreSQL transactions/FOR UPDATE, tasks.md checkmark file rewrite, goal creation/cancellation side effects, GitHub issue/PR publication via fixed gh argv, filesystem archive move; adapter normalizes titles/keys and supplies paused flag. Repo tests + fixtures plan.*.",
+    },
+    {
+        "id": "openspec-parsing",
+        "area": "OpenSpec parsing/validation: delta spec rules, slug/task-line checking, task normalization constraints",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/core/openspec.py",
+            "machina/core/openspec_workflow.md",
+            "machina/plan/core.py",
+            "machina/plan/service.py",
+            "machina/tools/openspec.py",
+            "machina/tools/plan.py",
+        ],
+        "tests": ["tests/test_openspec.py", "tests/test_plan.py"],
+        "lean": ["verification/lean/MachinaVerification/OpenSpec.lean"],
+        "evidence": "validateSpecModel_distinct_names, validateSpecModel_requires_scenarios, validateSpecModel_non_delta_has_requirement, validateSpecModel_delta_has_section, validateSpecModel_delta_renames_not_noop, checkTask_preserves_length, checkTask_changed_implies_unchecked_match, checkTask_unchanged_no_match, checkTask_idempotent_of_nodup, normalizeTasksModel_length/titles_nodup/titles_nonblank/deps_valid.",
+        "unmodeled": "Markdown fence/heading regex parsing, rename FROM/TO line pairing, dependency cycle DFS (fixture plan.normalize.cycle_rejected=ValueError), apply_delta line-span editing (fixture openspec.apply_delta.adds), casefold/whitespace hash of task keys (fixture plan.task_key.*).",
+    },
+    {
+        "id": "routing",
+        "area": "Deterministic routing: roles, multi-model/single-model, route_explain, model inventory",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/routing",
+            "machina/core/orchestrator.py",
+            "machina/core/agent_routing.py",
+            "machina/core/capability_router.py",
+        ],
+        "tests": [
+            "tests/test_model_routing.py",
+            "tests/test_agent_routing.py",
+            "tests/test_gateway_routing.py",
+            "tests/test_orchestrator_route_guard.py",
+            "tests/test_delegate_auto_route.py",
+            "tests/test_capability_router.py",
+            "tests/test_capability_router_random_env.py",
+            "tests/test_ollama_routing.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Provider/catalog-derived scores, cost/context fit scoring, route ranking/ties, parallel intent heuristics, live provider readiness. Not yet modeled in Lean; repository test suite is the current evidence.",
+    },
+    {
+        "id": "playbooks",
+        "area": "Playbooks and task classification: deterministic playbook selection and ambiguity handling",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/playbooks.py",
+            "machina/core/intent.py",
+            "machina/core/task_descriptor.py",
+        ],
+        "tests": [
+            "tests/test_playbooks.py",
+            "tests/test_bench_playbooks.py",
+            "tests/test_task_descriptor.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Lexical task classification/subclass rules and playbook text content; deterministic router not yet modeled in Lean.",
+    },
+    {
+        "id": "tool-projection-catalog",
+        "area": "Tool registry/projection: deferred tools, tool_search/invoke/load, schemas, capability catalog/self-model",
+        "status": "CONFORMANCE",
+        "sources": [
+            "machina/tools/base.py",
+            "machina/tools/builtins.py",
+            "machina/tools/tool_loader.py",
+            "machina/tools/repo.py",
+            "machina/core/tool_projection.py",
+            "machina/core/tool_surface.py",
+            "machina/core/tool_scope.py",
+            "machina/core/tool_entries.py",
+            "machina/core/capability_catalog.py",
+            "machina/core/self_model.py",
+            "machina/core/self_knowledge.py",
+        ],
+        "tests": [
+            "tests/test_tool_projection.py",
+            "tests/test_capability_catalog.py",
+            "tests/test_self_model.py",
+            "tests/test_self_knowledge.py",
+            "tests/test_tool_batch_adversarial.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Registry inventory, dynamic projection/prefix stability, schema compaction; validated by pinned self-model/registry tests only. Tool authorization decisions still flow through the modeled policy kernel.",
+    },
+    {
+        "id": "turn-engine-lifecycle",
+        "area": "Turn engine/lifecycle: claim ownership, react loop/phases, steering, tool batches, scheduler, post-turn hooks, repair/evidence rails",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/turn_engine.py",
+            "machina/core/turn_lifecycle.py",
+            "machina/core/turn_flow.py",
+            "machina/core/turn_phases.py",
+            "machina/core/turn_rails.py",
+            "machina/core/turn_state.py",
+            "machina/core/react_loop.py",
+            "machina/core/react_phases.py",
+            "machina/core/agent.py",
+            "machina/core/scheduler.py",
+            "machina/core/steering.py",
+            "machina/core/worker_lifecycle.py",
+            "machina/core/task_run.py",
+            "machina/core/repair_gate.py",
+        ],
+        "tests": [
+            "tests/test_agent_loop_parity.py",
+            "tests/test_context_recall_tools.py",
+            "tests/test_execution_context.py",
+            "tests/test_golden_turns.py",
+            "tests/test_task_descriptor.py",
+            "tests/test_workflow_live_approvals.py",
+            "tests/test_empty_final_recovery.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Durable turn claims/leases, provider streaming, model/tool orchestration, retries and repair loops, DB state. Not modeled formally; repo tests cover behaviors.",
+    },
+    {
+        "id": "delegation-team",
+        "area": "Delegation/worker teams: child sessions, narrow authority, concurrency caps, peer messages, agent roster/routing",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/agent_factory.py",
+            "machina/core/agent_routing.py",
+            "machina/core/agent_def.py",
+            "machina/core/delegation_gate.py",
+            "machina/core/team_mesh.py",
+            "machina/core/parent_questions.py",
+            "machina/tools/agents.py",
+            "machina/tools/peer_message.py",
+            "machina/bundled_agents",
+        ],
+        "tests": [
+            "tests/test_delegation_gate.py",
+            "tests/test_delegation_family_routing.py",
+            "tests/test_delegation_prompt.py",
+            "tests/test_unbacked_delegation_guard.py",
+            "tests/test_delegate_status.py",
+            "tests/test_durable_worker_replies.py",
+            "tests/test_agent_decomposition.py",
+            "tests/test_resident_delegation_authority.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Child-session/goal creation, ancestry usage snapshots, mailbox/team mesh, recursive-delegation prohibition, worker lifecycle. Policy/approval models cover only the per-action authority primitives they consume.",
+    },
+    {
+        "id": "resident-authority-goals-batches",
+        "area": "Resident (Maki): profile/grants/approvals, goals/daemon/life/initiative/presence, desktop actions, batches, handoffs, RSI proposals",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/resident/store.py",
+            "machina/resident/runtime.py",
+            "machina/resident/daemon.py",
+            "machina/resident/batches.py",
+            "machina/resident/life.py",
+            "machina/resident/initiative.py",
+            "machina/resident/presence.py",
+            "machina/resident/desktop.py",
+            "machina/resident/project_guidance.py",
+            "machina/resident/project_handoffs.py",
+            "machina/resident/reflection.py",
+            "machina/resident/review.py",
+            "machina/resident/rsi.py",
+            "machina/resident/self_model.py",
+            "machina/tools/resident.py",
+            "machina/gateway/features/resident.py",
+        ],
+        "tests": [
+            "tests/test_resident.py",
+            "tests/test_resident_acceptance.py",
+            "tests/test_resident_goal_clear.py",
+            "tests/test_resident_commitment_approval.py",
+            "tests/test_resident_commitment_progress.py",
+            "tests/test_resident_delegation_authority.py",
+            "tests/test_resident_initiative.py",
+            "tests/test_resident_life.py",
+            "tests/test_resident_presence.py",
+            "tests/test_resident_replies.py",
+            "tests/test_resident_self.py",
+            "tests/test_resident_worker_stop.py",
+            "tests/test_remote_mobile.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Plan.lean"],
+        "evidence": "Plan model covers the `plan_task_id` goal linkage state transitions (task running/review/blocked with goal identity); approval model covers resident approval resolve/claim primitives.",
+        "unmodeled": "Resident grant/profile schema and DB transactions, batch item claim/finish SQL & counts/idempotency, daemon/heartbeat scheduling, desktop action execution, RSI proposal review/apply pipeline. Linux/macOS process effects unmodeled; repo tests + notch tests cover behavior.",
+    },
+    {
+        "id": "resident-token-notch-scope",
+        "area": "Notch local token (0600), /rpc notch credential scope, resident-session read/approval/question authorization",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/resident/token.py",
+            "machina/api/auth.py",
+            "machina/api/routes/rpc.py",
+        ],
+        "tests": [
+            "tests/test_resident_token.py",
+            "tests/test_notch_gateway_transport.py",
+            "tests/test_rpc_host_oidc.py",
+            "tests/test_rpc_initialize.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "notch_absent_expected_false, notch_absent_presented_false, notch_empty_expected_false, notch_token_match_implies_equal, notch_only_resident_methods_allowed, notch_only_generic_method_rejected, notch_forbidden_methods_rejected, notch_only_approvals_require_owner, notch_only_approvals_owned_allowed, notch_only_session_read_requires_owner, notch_only_question_requires_owner, rpc_auth_notch_header_wins, rpc_auth_rejects_device, rpc_auth_result_not_device.",
+        "unmodeled": "Token file O_NOFOLLOW/regular-file/uid/nlink/0600 permission checks, atomic replace/store lock, constant-time hmac primitive, resident DB ownership/is_owned_worker queries, local gateway allow_notch_local channel flag. Real is_notch_token/require_rpc_auth checked by fixtures notch.token.*/auth.rpc.*.",
+    },
+    {
+        "id": "mobile-auth-device",
+        "area": "Mobile auth: device token shape/hash, mobile scopes, denied scopes, device pairing/revocation/expiry, mobile REST facade",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/api/device_tokens.py",
+            "machina/api/auth.py",
+            "machina/api/routes/devices.py",
+            "machina/api/routes/mobile.py",
+        ],
+        "tests": [
+            "tests/test_device_pairing.py",
+            "tests/test_remote_mobile.py",
+            "tests/test_auth_oidc.py",
+            "tests/test_rpc_host_oidc.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "device_token_has_prefix, device_token_length_bounds, normalizeScopes_subset, normalizeScopes_rejects_empty/denied/unknown, denied_scopes_never_mobile, operator_rejects_device, scope_requires_mobile_name, scope_requires_membership, scope_missing_rejected, operator_has_all_mobile_scopes, normalized_device_scopes_subset_mobile.",
+        "unmodeled": "SHA-256 token hashing/storage/revocation/expiry DB rows, constant-time compare, FastAPI dependencies, mobile turn/event streams. Token regex shape/scopes checked by fixtures auth.device.*.",
+    },
+    {
+        "id": "rpc-http-guards",
+        "area": "HTTP /rpc: generic bridge, turn-method refusal, remote control-plane refusal, OIDC host opt-in",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/api/routes/rpc.py",
+            "machina/api/routes/shared.py",
+            "machina/api/routes/models.py",
+            "machina/gateway/features/__init__.py",
+            "machina/gateway/features/_common.py",
+        ],
+        "tests": [
+            "tests/test_rpc_host_oidc.py",
+            "tests/test_rpc_initialize.py",
+            "tests/test_gateway_local_only.py",
+            "tests/test_gateway_call_seam.py",
+            "tests/test_gateway_branch.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "http_prompt_submit_rejected, http_prompt_cancel_rejected, http_prompt_alias_rejected, http_shutdown_rejected, http_initialize_rejected, local_gateway_never_remote_rejected, config_set_rejected_remote, secrets_set_rejected_even_with_host_optin, interop_run_rejected_remote, host_setup_rejected_without_optin, host_setup_rejected_for_apikey_even_with_optin, host_setup_allowed_for_oidc_optin, oidc_host_requires_explicit_optin, oidc_host_allowed_when_opted_in, api_key_host_not_oidc_rejected.",
+        "unmodeled": "Operation alias table resolution beyond session.prompt↔prompt.submit fixture, FastAPI routing, JSON-RPC envelope/error mapping, redaction of results, notch dual-header edge cases beyond modeled predicate. Status codes checked by fixtures rpc.*.",
+    },
+    {
+        "id": "oidc-auth",
+        "area": "Operator OIDC authentication and allowlisted subjects",
+        "status": "CONFORMANCE",
+        "sources": ["machina/api/oidc.py", "machina/api/auth.py"],
+        "tests": ["tests/test_auth_oidc.py", "tests/test_rpc_host_oidc.py"],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "Only the OIDC host-method guard/opt-in is modeled (Auth.lean); token verification/allowlist fail-closed is conformance-tested.",
+        "unmodeled": "JWT signature/issuer/audience verification via optional PyJWT, JWKS network fetch/caching, subject allowlist configuration; not modeled in Lean.",
+    },
+    {
+        "id": "gateway-registry",
+        "area": "Gateway JSON-RPC feature registry (all 237 methods across namespaces)",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/gateway/features/__init__.py",
+            "machina/gateway/features/*.py",
+            "machina/gateway/server.py",
+            "machina/gateway/operations.py",
+            "machina/gateway/local_transport.py",
+            "machina/gateway/serializers.py",
+            "machina/gateway/errors.py",
+        ],
+        "tests": [
+            "tests/test_gateway_operations.py",
+            "tests/test_gateway_routing.py",
+            "tests/test_gateway_local_only.py",
+            "tests/test_gateway_call_seam.py",
+            "tests/test_gateway_branch.py",
+            "tests/test_gateway_writer_priority.py",
+            "tests/test_refactor_gateway_batches.py",
+            "tests/test_refactor_gateway_status.py",
+            "tests/test_contract_operations.py",
+            "tests/test_contracts.py",
+        ],
+        "lean": [],
+        "evidence": "Auth/RPC guard model covers the HTTP bridge gate; individual handlers are not formally modeled.",
+        "unmodeled": "Per-handler DB/provider/filesystem behavior, serialization, streaming/events, local transport token. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+    },
+    {
+        "id": "rest-api",
+        "area": "HTTP API: health/readiness/metrics, sessions, memory, jobs, documents, approvals, agents, devices, mobile, A2A, OpenAPI",
+        "status": "CONFORMANCE",
+        "sources": [
+            "machina/api/app.py",
+            "machina/api/routes/health.py",
+            "machina/api/routes/sessions.py",
+            "machina/api/routes/memory.py",
+            "machina/api/routes/jobs.py",
+            "machina/api/routes/documents.py",
+            "machina/api/routes/approvals.py",
+            "machina/api/routes/agents.py",
+            "machina/api/routes/devices.py",
+            "machina/api/routes/mobile.py",
+            "machina/api/routes/a2a.py",
+            "machina/api/routes/models.py",
+            "machina/api/routes/openapi.py",
+            "machina/api/routes/streaming.py",
+            "machina/api/routes/shared.py",
+        ],
+        "tests": [
+            "tests/test_cli_api.py",
+            "tests/test_openapi_contract.py",
+            "tests/test_session_route_hooks.py",
+            "tests/test_session_cancel_route.py",
+            "tests/test_session_context_parity.py",
+            "tests/test_resident_http_e2e.py",
+            "tests/test_remote_mobile.py",
+            "tests/test_a2a.py",
+            "tests/test_a2a_cancel.py",
+            "tests/test_a2a_idempotency.py",
+            "tests/test_a2a_pending.py",
+        ],
+        "lean": [],
+        "evidence": "Auth scope/RPC guard models cover shared dependencies; route handlers and SSE streams are conformance-tested only.",
+        "unmodeled": "FastAPI/Starlette request handling, DB/transcript streaming, SSE backpressure, A2A protocol details. Route inventory (52 routes) in appendix/JSON.",
+    },
+    {
+        "id": "cli",
+        "area": "Typer CLI: 49 commands + 18 groups, setup/install/update/uninstall, chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, maintenance",
+        "status": "CONFORMANCE",
+        "sources": [
+            "machina/cli/*.py",
+            "machina/cli/_app.py",
+            "machina/entrypoint.py",
+            "machina/__main__.py",
+        ],
+        "tests": [
+            "tests/test_cli_command_set.py",
+            "tests/test_cli_api.py",
+            "tests/test_cli_completions.py",
+            "tests/test_cli_doctor.py",
+            "tests/test_cli_host.py",
+            "tests/test_cli_lazy.py",
+            "tests/test_cli_output_markers.py",
+            "tests/test_cli_parity.py",
+            "tests/test_service_cli.py",
+            "tests/test_audit_cli.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "CLI command wiring, Typer option parsing, subprocess/DB/OS side effects. Command and group names are pinned by tests/test_cli_command_set.py and listed in appendix.",
+    },
+    {
+        "id": "mcp-server-acp-a2a",
+        "area": "MCP server (stdio shim), ACP editor bridge, A2A JSON-RPC endpoint",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/mcp_server/__main__.py",
+            "machina/mcp_server/__init__.py",
+            "machina/acp_bridge.py",
+            "machina/cli/acp.py",
+            "machina/api/routes/a2a.py",
+        ],
+        "tests": [
+            "tests/test_acp_bridge.py",
+            "tests/test_a2a.py",
+            "tests/test_a2a_cancel.py",
+            "tests/test_a2a_idempotency.py",
+            "tests/test_a2a_pending.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Stdio framing, protocol schemas, subprocess group killing, ACP permission translation, A2A HTTP JSON-RPC. Repository tests are the evidence.",
+    },
+    {
+        "id": "mcp-client-connectors",
+        "area": "MCP client and connectors: stdio/Streamable HTTP, catalog-first tools, OAuth PKCE, encrypted config, connectors",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/connectors/*.py",
+            "machina/tools/mcp.py",
+            "machina/gateway/features/connectors.py",
+            "machina/gateway/features/connector_oauth.py",
+            "machina/security/store_fence.py",
+        ],
+        "tests": [
+            "tests/test_connector_catalog.py",
+            "tests/test_connector_management.py",
+            "tests/test_connector_autoconnect.py",
+            "tests/test_connector_action_receipts.py",
+            "tests/test_mcp_catalog_bounds.py",
+            "tests/test_mcp_multi_fixture_lifecycle.py",
+            "tests/test_mcp_session_parse.py",
+            "tests/test_oauth_client_auth.py",
+            "tests/test_oauth_resource_compatibility.py",
+            "tests/test_refactor_tools_mcp.py",
+            "tests/test_refactor_tools_mcp_catalog.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Network/stdio transports, OAuth browser/PKCE/crypto, credential encryption, config generations, remote schema validation. Repository tests + fixture MCP servers only.",
+    },
+    {
+        "id": "interop-harnesses",
+        "area": "External harness interop: OpenCode/Codex/Hermes detection, registration, bounded delegation, meta-harness hints",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/interop.py",
+            "machina/core/harness_inventory.py",
+            "machina/core/harness_jobs.py",
+            "machina/core/harness_team.py",
+            "machina/core/harness_communications.py",
+            "machina/core/meta_harness.py",
+            "machina/gateway/features/interop.py",
+            "machina/gateway/features/meta_harness.py",
+            "machina/tools/harness.py",
+            "machina/tools/meta_harness.py",
+        ],
+        "tests": [
+            "tests/test_interop_fast.py",
+            "tests/test_interop_run_retry.py",
+            "tests/test_interop_state_lock.py",
+            "tests/test_harness_jobs.py",
+            "tests/test_harness_communications.py",
+            "tests/test_harness_config.py",
+            "tests/test_refactor_tools_interop.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "External CLI execution/auth files, subprocess supervision, harness detection heuristics, background jobs. Approval/authority boundary relies on the modeled policy/approval kernel at the tool layer.",
+    },
+    {
+        "id": "plugins",
+        "area": "Plugins: out-of-process JSON-RPC host, manifests/capabilities, plugin_call",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/plugins/*.py",
+            "machina/plugin_sdk.py",
+            "machina/platform/*.py",
+            "machina/gateway/features/platform_feature.py",
+        ],
+        "tests": [
+            "tests/test_plugin_runtime.py",
+            "tests/test_platform_client.py",
+            "tests/test_contract_operations.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Subprocess isolation boundary, line-delimited JSON-RPC, manifest capability enforcement, OS-user environment/scrubbing.",
+    },
+    {
+        "id": "providers-models",
+        "area": "Providers and model catalog: 20 built-in transports, auth stores, model inventory/catalog, pricing",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/provider",
+            "machina/core/routing/catalog.py",
+            "machina/core/pricing.py",
+            "machina/security",
+        ],
+        "tests": [
+            "tests/test_provider_catalog_fast.py",
+            "tests/test_model_routing.py",
+            "tests/test_chatgpt_auth_directory.py",
+            "tests/test_claude_code_provider.py",
+            "tests/test_copilot_catalog.py",
+            "tests/test_opencode_go_catalog.py",
+            "tests/test_kiro_gateway.py",
+            "tests/test_secret_cache.py",
+        ],
+        "lean": [],
+        "evidence": "Usage/budget arithmetic model covers accounting constraints; provider transports/catalog are unmodeled.",
+        "unmodeled": "Network streaming/retries, OAuth/device/keychain auth files, provider-specific payloads, pricing snapshots/catalog fetches, local proxies.",
+    },
+    {
+        "id": "memory-store-learning",
+        "area": "Memory: PostgreSQL store, retrieval/MMR, consolidation, graph, user profile/persona, growth/learning/RSI layers, sharing, forgetting",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/memory/store.py",
+            "machina/memory/retriever.py",
+            "machina/memory/consolidator.py",
+            "machina/memory/graph.py",
+            "machina/memory/forgetting.py",
+            "machina/memory/approval.py",
+            "machina/memory/authority.py",
+            "machina/memory/growth.py",
+            "machina/memory/persona.py",
+            "machina/memory/proposals.py",
+            "machina/memory/rsi.py",
+            "machina/memory/shared_bus.py",
+            "machina/memory/user_profile.py",
+            "machina/memory/experience.py",
+            "machina/memory/identity.py",
+            "machina/tools/memory.py",
+        ],
+        "tests": [
+            "tests/test_memory_consolidation_trust.py",
+            "tests/test_memory_extraction_timeout.py",
+            "tests/test_memory_forgetting.py",
+            "tests/test_memory_fusion_prompt.py",
+            "tests/test_memory_graph.py",
+            "tests/test_locomo_memory.py",
+            "tests/test_post_turn_memory.py",
+            "tests/test_resident_memory_add.py",
+            "tests/test_rsi_checkpoint_reward.py",
+            "tests/test_memory_digest.py",
+        ],
+        "lean": [],
+        "evidence": "Digest selection/scoring kernel is modeled separately (see memory-digest); storage/learning pipeline is not.",
+        "unmodeled": "PostgreSQL/pgvector storage, LLM extraction/consolidation, entity graph, RSI/growth review workflow, sharing bus. Repository tests only.",
+    },
+    {
+        "id": "memory-digest",
+        "area": "Memory digest: duplicate collapse, bounded MMR/top-k selection, omission disclosure, relevance arithmetic, temporal query trigger",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/memory/digest.py", "machina/memory/models.py"],
+        "tests": ["tests/test_memory_digest.py"],
+        "lean": ["verification/lean/MachinaVerification/Memory.lean"],
+        "evidence": "mem_dedupeMemories, dedupeMemories_length_le, dedupeMemories_keysNodup, keysNodup_eq_of_key_eq, selectDigest_below_min_empty, selectDigest_zero_items_empty, selectDigest_length_le_items, selectDigest_mem, selectDigest_budget, selectDigest_length_le_unique, digest_selected_plus_omitted, omitted_accounts_for_all, relevance_bounded, relevance_monotone_score.",
+        "unmodeled": "Tokenization/stopwords/category prefix matching, MMR redundancy penalty/session penalty/float ordering, date rendering, whitespace normalization and Unicode character counts. Real build_memory_digest/select_diverse checked by fixtures digest.*.",
+    },
+    {
+        "id": "redaction",
+        "area": "Secret redaction: provider/credential regex patterns, Luhn gate, configured-secret floor, marker idempotence, fail-closed public text",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/memory/redaction.py",
+            "machina/permissions/store.py",
+            "machina/core/tool_results.py",
+        ],
+        "tests": [
+            "tests/test_tool_results_redaction.py",
+            "tests/test_approval_service_parity.py",
+            "tests/test_memory_digest.py",
+        ],
+        "lean": [
+            "verification/lean/MachinaVerification/Memory.lean",
+            "verification/lean/MachinaVerification/Approvals.lean",
+        ],
+        "evidence": "redactSegments_no_secret_segments, redactSegments_idempotent, short_configured_secret_not_replaced, invalid_luhn_not_redacted, public_text_fails_closed.",
+        "unmodeled": "Regex engine behavior, full pattern catalog, Unicode/encoded/transformed secret evasion, streaming redactor tail handling, configured value matching. Real redact_secrets fixtures redaction.* checked.",
+    },
+    {
+        "id": "rag",
+        "area": "RAG: loaders, chunking, embeddings, hybrid search/RRF, reranking, pgvector/turbovec backends, evaluation",
+        "status": "NOT_MODELED",
+        "sources": ["machina/rag/*.py", "machina/tools/rag.py", "machina/api/routes/documents.py"],
+        "tests": [
+            "tests/test_rag_loader_contract.py",
+            "tests/test_rag_vector_config.py",
+            "tests/test_turbovec_rag_integration.py",
+            "tests/test_chunking.py",
+            "tests/test_storage_compact_db.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "PostgreSQL full-text/pgvector queries, embedding/reranker model backends, RRF fusion, turbovec 4-bit cache, document loaders/network. Repository tests only.",
+    },
+    {
+        "id": "artifacts-reducers",
+        "area": "Artifacts (store-before-publish, paging/search/quota) and deterministic output reducers/line packing/style",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/artifacts.py",
+            "machina/core/reducers.py",
+            "machina/core/line_pack.py",
+            "machina/core/text_search.py",
+            "machina/core/tool_results.py",
+            "machina/core/tool_result_records.py",
+            "machina/tools/artifacts.py",
+            "machina/gateway/features/artifacts.py",
+        ],
+        "tests": [
+            "tests/test_artifact_chunks_db.py",
+            "tests/test_tool_results_redaction.py",
+            "tests/test_evidence_projection.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Receipts.lean"],
+        "evidence": "Only receipt artifact-pointer preservation/ledger artifact upsert bounds modeled (mergeToolPair_preserves_pointers, upsertArtifact_mem_new, boundLedger_artifacts_le).",
+        "unmodeled": "Artifact quota/retention/DB storage, ranked text search/cursors, reducer parse/compression algorithms, line packing. Repository tests only.",
+    },
+    {
+        "id": "workspace-editor-review",
+        "area": "Workspace/editor state: files, LSP/code intelligence, tabs/quick open, review/scans, changes/diffs, git publication",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/workspace",
+            "machina/core/tool_events.py",
+            "machina/gateway/features/workspace.py",
+            "machina/gateway/features/workspace_git.py",
+            "machina/gateway/features/changes.py",
+            "machina/gateway/features/desktop_workspace.py",
+            "machina/tools/code_intelligence.py",
+        ],
+        "tests": [
+            "tests/test_changes_hardening.py",
+            "tests/test_changes_reviews.py",
+            "tests/test_desktop_workspace.py",
+            "tests/test_plan_publish.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Language-server protocol/processes, file watching, diff snapshots, review rules/model reviewer, git/gh execution, UI workspace state. Repository + UI tests only.",
+    },
+    {
+        "id": "desktop-native-apple",
+        "area": "Desktop/native tools: computer-use, accessibility, Apple Mail/Calendar, browser automation, screen/voice surfaces",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/desktop",
+            "machina/tools/computer.py",
+            "machina/tools/apple.py",
+            "machina/tools/browser.py",
+            "machina/tools/web_browse.py",
+            "machina/tools/web_form.py",
+            "machina/tools/private_browser.py",
+            "machina/tools/design_extract.py",
+            "machina/core/web_backends.py",
+        ],
+        "tests": [
+            "tests/test_desktop_bootstrap.py",
+            "tests/test_desktop_runtime.py",
+            "tests/test_notch_desktop_permissions.py",
+            "tests/test_notch_screen_request.py",
+            "tests/test_computer_tool.py",
+            "tests/test_apple_tool.py",
+            "tests/test_browser_setup.py",
+            "tests/test_browser_verify.py",
+            "tests/test_web_verify_snapshot.py",
+            "tests/test_opencli.py",
+        ],
+        "lean": [],
+        "evidence": "Policy model covers desktop review requirement and irreversible-send confirmation at the permission layer; native execution is unmodeled.",
+        "unmodeled": "OS accessibility/TCC permissions, UI automation, headless browser processes, AppleScript/shortcuts, screenshot/speech/voice. Repository + notch tests only.",
+    },
+    {
+        "id": "jobs-cron-scripts",
+        "area": "Jobs: interval/cron/heartbeat prompts, administrator-allowlisted script jobs, background tasks, shell jobs, approval-paused resume",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/cron.py",
+            "machina/core/job_scripts.py",
+            "machina/core/background_tasks.py",
+            "machina/core/shell_jobs.py",
+            "machina/core/windows_job.py",
+            "machina/core/child_process.py",
+            "machina/gateway/features/jobs.py",
+            "machina/api/routes/jobs.py",
+        ],
+        "tests": [
+            "tests/test_shell_jobs.py",
+            "tests/test_background_tasks.py",
+            "tests/test_plan.py",
+            "tests/test_session_cancel_route.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Scheduler timing, cron UTC parsing, script allowlist/root revalidation/dependency hashes, process groups/tree kill, durable resume.",
+    },
+    {
+        "id": "security-db",
+        "area": "Security & persistence: secrets backends, env files, credential stores, OAuth keys, DB lifecycle/schema/migrations, store fencing",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/security/*.py",
+            "machina/db",
+            "machina/fsops.py",
+            "machina/core/config.py",
+        ],
+        "tests": [
+            "tests/test_secret_cache.py",
+            "tests/test_db_env_validation.py",
+            "tests/test_db_lifecycle.py",
+            "tests/test_db_lifecycle_credentials.py",
+            "tests/test_db_provision.py",
+            "tests/test_db_schema_audit_fixes.py",
+            "tests/test_config_home.py",
+            "tests/test_storage_autopilot.py",
+        ],
+        "lean": [],
+        "evidence": "Redaction fail-closed boundary and grant/approval fail-closed rules are modeled; storage/auth backends are not.",
+        "unmodeled": "PostgreSQL/network/OS filesystem/crypto/keychain/Vault/AWS semantics, migrations SQL, file lock/fencing. Repo tests only.",
+    },
+    {
+        "id": "config-install-host",
+        "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH)",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core/config.py",
+            "machina/host_setup.py",
+            "machina/host.py",
+            "machina/update.py",
+            "machina/cli/setup_wizard.py",
+            "machina/cli/setup_providers.py",
+            "machina/cli/setup_ui.py",
+            "machina/cli/host.py",
+            "machina/cli/maintenance.py",
+        ],
+        "tests": [
+            "tests/test_config_home.py",
+            "tests/test_cli_doctor.py",
+            "tests/test_cli_host.py",
+            "tests/test_entrypoint.py",
+            "tests/test_environment_invocation.py",
+            "tests/test_installer_contract.py",
+            "tests/test_install_ps1.py",
+            "tests/test_host_setup.py",
+            "tests/test_setup_wizard.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Environment/YAML precedence, credential backend resolution, installer/network/OS package probing, process supervision, update checksums/rollback, remote host tunnels.",
+    },
+    {
+        "id": "observability",
+        "area": "Observability: metrics, diagnostics/failure records, debug logs, audit events, optimized cache/semantic cache/shadow policy",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/observability/*.py",
+            "machina/core/metrics.py",
+            "machina/core/optimization",
+            "machina/bench",
+        ],
+        "tests": [
+            "tests/test_debug_logs.py",
+            "tests/test_audit_cli.py",
+            "tests/test_cache_status.py",
+            "tests/test_bench_ledger.py",
+            "tests/test_usage_exact_cache.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Metrics/DB event persistence, diagnostics capture, semantic cache similarity/optimization policy, benchmark harnesses.",
+    },
+    {
+        "id": "skills-research-misc",
+        "area": "Skills catalog/staging/marketplace/curator, research/repomap, workspace learn_directory, soulspec/protocol utilities",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/skills",
+            "machina/research",
+            "machina/repomap",
+            "machina/soulspec",
+            "machina/protocol",
+            "machina/core/openspec_workflow.md",
+            "machina/tools/skills.py",
+            "machina/tools/repo.py",
+            "machina/tools/repomap.py",
+            "machina/gateway/features/skills.py",
+            "machina/gateway/features/marketplace.py",
+        ],
+        "tests": [
+            "tests/test_bundled_agent_integrity.py",
+            "tests/test_bundled_skill_checkout.py",
+            "tests/test_skill_catalog.py",
+            "tests/test_connector_catalog.py",
+            "tests/test_family_export.py",
+            "tests/test_cli_parity.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Skill indexing/metadata/ranking, staged repo digest installation/atomic activation, marketplace network, research tools, repo map heuristics, bundled asset inventories.",
+    },
+    {
+        "id": "builtin-tools-files-terminal-web",
+        "area": "Built-in tool implementations: files/repo, terminal/compute/sandbox, web/browser/opencli/form, file edits and repo staging",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/tools/file.py",
+            "machina/tools/terminal.py",
+            "machina/tools/compute.py",
+            "machina/tools/sandbox.py",
+            "machina/tools/browser.py",
+            "machina/tools/web_browse.py",
+            "machina/tools/web_crawl.py",
+            "machina/tools/web_form.py",
+            "machina/tools/web_research.py",
+            "machina/tools/opencli.py",
+            "machina/tools/private_browser.py",
+            "machina/tools/design_extract.py",
+            "machina/tools/design_rules.py",
+        ],
+        "tests": [
+            "tests/test_edit_file.py",
+            "tests/test_compute_tool.py",
+            "tests/test_terminal_auto_shell.py",
+            "tests/test_terminal_network_guard.py",
+            "tests/test_terminal_snapshots.py",
+            "tests/test_web_backends.py",
+            "tests/test_web_browse.py",
+            "tests/test_web_extract_validation.py",
+            "tests/test_web_form.py",
+            "tests/test_web_search_fallback.py",
+            "tests/test_web_tool_limits.py",
+            "tests/test_refactor_tools_web.py",
+            "tests/test_opencli.py",
+            "tests/test_private_browser.py",
+            "tests/test_browser_verify.py",
+            "tests/test_web_verify_snapshot.py",
+            "tests/test_agency_browser_fallback.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Filesystem read-before-write/edit matching, shell parsing/execution, process sandboxing, network/DNS/SSRF/browser automation, form/desktop automation. Authorization for these tools is decided by the modeled policy kernel; tool execution itself is validated by repository tests only.",
+    },
+    {
+        "id": "questions-ask-user",
+        "area": "Structured questions: ask_user tool, durable question broker, resident question answering authorization",
+        "status": "NOT_MODELED",
+        "sources": ["machina/core/questions.py", "machina/tools/questions.py"],
+        "tests": [
+            "tests/test_questions.py",
+            "tests/test_resident_replies.py",
+            "tests/test_questions.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/Auth.lean"],
+        "evidence": "Notch-only question.answer ownership predicate is proven in Auth.lean (notch_only_question_requires_owner).",
+        "unmodeled": "Question lifecycle/DB persistence, multiple-choice validation, turn interruption/resume, resident profile ownership queries. Repository tests only.",
+    },
+    {
+        "id": "core-runtime-support",
+        "area": "Core runtime support modules: session/storage/model-step/prompt/serialization/tool-view helpers, orchestration helpers, controller triage/wiring, package glue and auxiliary runtime modules",
+        "status": "NOT_MODELED",
+        "sources": [
+            "machina/core",
+            "machina/controller",
+            "machina/__init__.py",
+            "machina/services.py",
+            "machina/project_config.py",
+            "machina/ui_launcher.py",
+            "machina/browser_setup.py",
+            "machina/api/__init__.py",
+            "machina/api/__main__.py",
+            "machina/api/routes/__init__.py",
+            "machina/gateway/__init__.py",
+            "machina/gateway/__main__.py",
+            "machina/memory/__init__.py",
+            "machina/memory/embeddings.py",
+            "machina/memory/harness_guard.py",
+            "machina/memory/policy.py",
+            "machina/memory/rl.py",
+            "machina/memory/rsi_economy.py",
+            "machina/memory/scorer.py",
+            "machina/permissions/__init__.py",
+            "machina/plan/__init__.py",
+            "machina/plan/publish.py",
+            "machina/resident/__init__.py",
+            "machina/resident/setup.py",
+            "machina/resident/worker_updates.py",
+            "machina/tools/__init__.py",
+            "machina/tools/context_recall.py",
+            "machina/tools/harness_config.py",
+            "machina/tools/plugins.py",
+            "machina/tools/routing.py",
+            "machina/tools/rsi_propose.py",
+            "machina/tools/session_recall.py",
+        ],
+        "tests": [
+            "tests/test_core_helper_extractions.py",
+            "tests/test_entrypoint.py",
+            "tests/test_streaming_claim_cleanup.py",
+            "tests/test_session_route_hooks.py",
+            "tests/test_cli_api.py",
+            "tests/test_deliverable_discipline.py",
+            "tests/test_steering.py",
+            "tests/test_task_run.py",
+            "tests/test_plan_publish.py",
+        ],
+        "lean": [],
+        "evidence": "—",
+        "unmodeled": "Support/glue modules not individually segregated into a proven kernel: serialization, model response/step parsing, prompt/session/storage helpers, orchestration helpers, controller heuristics, package entry glue, memory scorer/embedding/rl/economy helpers, plan publication, resident setup/worker updates. Repository tests only; plan/approval/memory-build pieces they call are covered by the modeled rows where applicable.",
+    },
+    {
+        "id": "ui-typescript",
+        "area": "Terminal UI (TypeScript): 136 source files, 30 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 114 test files",
+        "status": "CONFORMANCE",
+        "sources": ["ui/src", "ui/package.json", "ui/test"],
+        "tests": [
+            "ui/test/plan-command.test.ts",
+            "ui/test/features.test.ts",
+            "ui/test/auth.test.ts",
+            "ui/test/approval.test.ts",
+            "ui/test/usage-page.test.ts",
+            "ui/test/workspace-app-integration.test.ts",
+            "ui/test/gateway-start.test.ts",
+            "ui/test/protocol-parity.test.ts",
+            "ui/test/theme-blocks.test.ts",
+            "ui/test/keyboard-controller.test.ts",
+        ],
+        "lean": [],
+        "evidence": "Feature surface inventory (30 files) and raw test list in JSON/appendix; targeted node --test subset run by verification/run_verification.sh.",
+        "unmodeled": "All TypeScript UI runtime/rendering/terminal interaction semantics; conformance via node --test UI suite, not Lean.",
+    },
+    {
+        "id": "notch-swift",
+        "area": "macOS notch app (Swift): 34 source files, SwiftUI/AppKit panels, approval cards, voice/shortcuts, desktop outbox/screen requests, 8 native check tests",
+        "status": "CONFORMANCE",
+        "sources": [
+            "notch/Sources/MachinaNotch",
+            "notch/Tests",
+            "notch/test-native.sh",
+            "notch/Package.swift",
+        ],
+        "tests": [
+            "notch/test-native.sh",
+            "notch/Tests/ActivityNoticesCheck.swift",
+            "notch/Tests/DesktopYieldCoverageCheck.swift",
+            "notch/Tests/IslandCadenceCheck.swift",
+            "notch/Tests/MakiOperatorFixCheck.swift",
+            "notch/Tests/NotchPolishCheck.swift",
+            "notch/Tests/ResidentOutboxCheck.swift",
+            "notch/Tests/ScreenRequestCheck.swift",
+            "notch/Tests/VoiceShortcutBindingCheck.swift",
+            "tests/test_notch_gateway_transport.py",
+            "tests/test_notch_bundle.py",
+            "tests/test_notch_signing.py",
+            "tests/test_notch_desktop_permissions.py",
+            "tests/test_notch_activity_notices.py",
+            "tests/test_notch_personal_artifact.py",
+            "tests/test_notch_screen_request.py",
+            "tests/test_notch_setup.py",
+        ],
+        "lean": [],
+        "evidence": "Native check executable built/run by notch/test-native.sh in verification/run_verification.sh; Swift sources listed in appendix/JSON.",
+        "unmodeled": "All Swift/AppKit/SwiftUI/OS TCC/audio/voice semantics; conformance only.",
+    },
+]
+
+
+def parse_gateway_methods() -> dict[str, list[str]]:
+    src = (ROOT / "machina/gateway/features/__init__.py").read_text(encoding="utf-8")
+    m = re.search(r"METHODS:\s*dict\[str,\s*Handler\]\s*=\s*\{(.*?)\n\}", src, re.S)
+    if not m:
+        raise SystemExit("could not parse gateway METHODS")
+    ops = re.findall(r'"([^"]+)":', m.group(1))
+    grouped: dict[str, list[str]] = defaultdict(list)
+    for op in ops:
+        grouped[op.split(".", 1)[0]].append(op)
+    return {k: sorted(v) for k, v in sorted(grouped.items())}
+
+
+def parse_rest_routes() -> dict[str, list[str]]:
+    routes: dict[str, list[str]] = {}
+    for path in sorted((ROOT / "machina/api/routes").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        found = re.findall(r'@router\.(get|post|put|delete|patch)\(\s*"([^"]+)"', text)
+        if found:
+            routes[str(path.relative_to(ROOT))] = [
+                f"{method.upper()} {route}" for method, route in found
+            ]
+    app_text = (ROOT / "machina/api/app.py").read_text(encoding="utf-8")
+    extra = re.findall(r'@app\.(get|post|put|delete|patch)\(\s*"([^"]+)"', app_text)
+    if extra:
+        routes["machina/api/app.py"] = [f"{method.upper()} {route}" for method, route in extra]
+    return routes
+
+
+def parse_cli_surface() -> dict[str, list[str]]:
+    tree = ast.parse((ROOT / "tests/test_cli_command_set.py").read_text(encoding="utf-8"))
+    out: dict[str, list[str]] = {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            name = node.targets[0].id
+            if name in ("COMMANDS", "GROUPS"):
+                out[name] = [elt.value for elt in node.value.elts]  # type: ignore[attr-defined]
+    return out
+
+
+def scan_lean() -> dict:
+    base = ROOT / "verification/lean/MachinaVerification"
+    modules: dict[str, dict] = {}
+    for path in sorted(base.glob("*.lean")):
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        theorems = []
+        defs = []
+        guard_count = 0
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("theorem "):
+                theorems.append(stripped.split()[1].split(":")[0].split("(")[0].strip())
+            elif stripped.startswith("private theorem "):
+                theorems.append(stripped.split()[2].split(":")[0].split("(")[0].strip())
+            elif stripped.startswith("def "):
+                defs.append(stripped.split()[1].split(":")[0].split("(")[0].strip())
+            elif stripped.startswith("private def "):
+                defs.append(stripped.split()[2].split(":")[0].split("(")[0].strip())
+            elif stripped.startswith("#guard"):
+                guard_count += 1
+        modules[str(path.relative_to(ROOT))] = {
+            "theorems": theorems,
+            "defs": defs,
+            "guard_count": guard_count,
+            "theorem_count": len(theorems),
+            "line_count": len(text.splitlines()),
+        }
+    return modules
+
+
+def main() -> None:
+    python_files = sorted(
+        str(p.relative_to(ROOT))
+        for p in (ROOT / "machina").rglob("*.py")
+        if "__pycache__" not in p.parts
+    )
+    ts_src = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "ui/src").rglob("*.ts"))
+    ts_tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "ui/test").rglob("*.test.ts"))
+    swift_src = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "notch/Sources").rglob("*.swift"))
+    swift_tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "notch/Tests").rglob("*.swift"))
+    py_tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("test_*.py"))
+    gateway = parse_gateway_methods()
+    rest_routes = parse_rest_routes()
+    cli_surface = parse_cli_surface()
+    lean_scan = scan_lean()
+
+    packagedirs: dict[str, int] = {}
+    base_m = ROOT / "machina"
+    for d in sorted(
+        [p for p in base_m.iterdir() if p.is_dir() and p.name != "__pycache__"],
+        key=lambda p: p.name,
+    ):
+        count = len([x for x in d.rglob("*.py") if "__pycache__" not in x.parts])
+        packagedirs[f"machina/{d.name}"] = count
+    packagedirs["machina (top-level modules)"] = len([x for x in base_m.glob("*.py")])
+
+    ui_features: dict[str, int] = {}
+    for d in sorted([p for p in (ROOT / "ui/src").iterdir() if p.is_dir()], key=lambda p: p.name):
+        ui_features[f"ui/src/{d.name}"] = len([x for x in d.rglob("*.ts")])
+    ui_features_files = sorted(
+        str(p.relative_to(ROOT)) for p in (ROOT / "ui/src/features").glob("*.ts")
+    )
+
+    rows_out = []
+    theorem_total = 0
+    for row in ROWS:
+        sources_expanded = expand(row["sources"], "source", row["id"])
+        tests_expanded = expand(row["tests"], "test", row["id"])
+        for lpath in row.get("lean", []):
+            if not (ROOT / lpath).exists():
+                raise SystemExit(f"row {row['id']}: missing lean path {lpath}")
+        if row["status"] not in STATUS_DEFS:
+            raise SystemExit(f"row {row['id']}: unknown status {row['status']}")
+        rows_out.append(
+            {**row, "sources_expanded": sources_expanded, "tests_expanded": tests_expanded}
+        )
+
+    cited_sources = set()
+    for r in rows_out:
+        cited_sources.update(r["sources_expanded"])
+    uncited_python = [p for p in python_files if p not in cited_sources]
+    total_python = len(python_files)
+    covered_python = total_python - len(uncited_python)
+
+    theorem_total = sum(v["theorem_count"] for v in lean_scan.values())
+    guard_total = sum(v["guard_count"] for v in lean_scan.values())
+
+    summary = {
+        "python_source_files": len(python_files),
+        "python_source_files_cited_by_matrix_rows": covered_python,
+        "python_test_files": len(py_tests),
+        "typescript_source_files": len(ts_src),
+        "typescript_test_files": len(ts_tests),
+        "typescript_feature_files": len(ui_features_files),
+        "swift_source_files": len(swift_src),
+        "swift_test_checks": len(swift_tests),
+        "gateway_methods": sum(len(v) for v in gateway.values()),
+        "gateway_namespaces": len(gateway),
+        "rest_routes": sum(len(v) for v in rest_routes.values()),
+        "rest_route_modules": len(rest_routes),
+        "cli_commands": len(cli_surface.get("COMMANDS", [])),
+        "cli_groups": len(cli_surface.get("GROUPS", [])),
+        "lean_modules": len(lean_scan),
+        "lean_theorems": theorem_total,
+        "lean_guards": guard_total,
+        "matrix_rows": len(rows_out),
+        "status_counts": dict(Counter(r["status"] for r in rows_out)),
+    }
+
+    data = {
+        "generated_by": "verification/generate_feature_matrix.py",
+        "status_definitions": STATUS_DEFS,
+        "summary": summary,
+        "rows": rows_out,
+        "inventory": {
+            "python_files": python_files,
+            "python_files_uncited_by_rows": uncited_python,
+            "python_package_dir_counts": packagedirs,
+            "python_test_files": py_tests,
+            "typescript_source_files": ts_src,
+            "typescript_test_files": ts_tests,
+            "typescript_features": ui_features_files,
+            "typescript_src_dir_counts": ui_features,
+            "swift_source_files": swift_src,
+            "swift_test_files": swift_tests,
+            "gateway_methods_by_namespace": gateway,
+            "rest_routes_by_file": rest_routes,
+            "cli_surface": cli_surface,
+            "lean_modules": lean_scan,
+        },
+    }
+    (OUT_DIR / "FEATURE_COVERAGE.json").write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8"
+    )
+
+    md: list[str] = []
+    md.append("# Machina verification coverage matrix\n")
+    md.append(
+        "This file and `FEATURE_COVERAGE.json` are generated by `verification/generate_feature_matrix.py` "
+        "from the hand-curated subsystem rows plus live repository scans. Do not edit by hand; update the "
+        "generator and re-run it.\n"
+    )
+    md.append("## Honesty boundary\n")
+    md.append(
+        "A literal formal proof of the complete system (Python/TypeScript/Swift/PostgreSQL/OS/network/LLM providers) "
+        "is not claimed. This matrix separates three different kinds of evidence:\n\n"
+        "1. **Formal universal theorems over pure Lean models** (`PROVEN_MODEL` / `PROVEN_MODEL+CONFORMANCE`): "
+        "machine-checked by Lean's kernel for the deterministic kernels listed below. The models abstract OS/DB/time inputs "
+        "explicitly; theorems say nothing about unmodeled runtime semantics.\n"
+        "2. **Executable model checks** (`MODEL_CHECKED`): concrete `#guard` and `MachinaTests` examples against the models, "
+        "plus conformance cross-checks against real exported Python behavior.\n"
+        "3. **Conformance-tested only** (`CONFORMANCE` / `NOT_MODELED`): exercised by the repository's Python/UI/Swift test suites "
+        "and `verification/conformance/export_fixtures.py`, which runs the real Python implementation in an isolated temp HOME "
+        "from Lean via `IO.Process`. These are tests, not proofs.\n"
+    )
+    md.append("## Canonical counts (live scan)\n")
+    md.append("| Entity | Count | Source |\n| --- | ---: | --- |\n")
+    md.append(f"| Python source files | {summary['python_source_files']} | `machina/**/*.py` |\n")
+    md.append(
+        f"| Python files cited by matrix rows | {summary['python_source_files_cited_by_matrix_rows']} / {summary['python_source_files']} | JSON `inventory.python_files_uncited_by_rows` lists remainder |\n"
+    )
+    md.append(f"| Python test files | {summary['python_test_files']} | `tests/test_*.py` |\n")
+    md.append(
+        f"| TypeScript source files | {summary['typescript_source_files']} | `ui/src/**/*.ts` |\n"
+    )
+    md.append(
+        f"| UI feature modules | {summary['typescript_feature_files']} | `ui/src/features/*.ts` |\n"
+    )
+    md.append(
+        f"| TypeScript test files | {summary['typescript_test_files']} | `ui/test/*.test.ts` |\n"
+    )
+    md.append(
+        f"| Swift source files | {summary['swift_source_files']} | `notch/Sources/MachinaNotch/*.swift` |\n"
+    )
+    md.append(f"| Swift check tests | {summary['swift_test_checks']} | `notch/Tests/*.swift` |\n")
+    md.append(
+        f"| Gateway RPC methods | {summary['gateway_methods']} | `machina/gateway/features/__init__.py` METHODS |\n"
+    )
+    md.append(f"| Gateway namespaces | {summary['gateway_namespaces']} | same |\n")
+    md.append(
+        f"| REST routes | {summary['rest_routes']} | `machina/api/routes/*.py`, `machina/api/app.py` |\n"
+    )
+    md.append(
+        f"| CLI commands / groups | {summary['cli_commands']} / {summary['cli_groups']} | `tests/test_cli_command_set.py` |\n"
+    )
+    md.append(
+        f"| Lean modules / theorems / #guards | {summary['lean_modules']} / {summary['lean_theorems']} / {summary['lean_guards']} | `verification/lean/` |\n"
+    )
+    md.append(f"| Matrix subsystem rows | {summary['matrix_rows']} | this file / JSON |\n\n")
+    md.append(
+        "Status counts: "
+        + ", ".join(f"`{k}`={v}" for k, v in sorted(summary["status_counts"].items()))
+        + ".\n"
+    )
+
+    md.append("## Coverage matrix\n")
+    md.append("Status vocabulary:\n\n")
+    for k, v in STATUS_DEFS.items():
+        md.append(f"- **{k}** — {v}\n")
+    md.append(
+        "\n| ID | Subsystem / feature | Status | Sources | Repo tests | Lean evidence | What is proven / conformance-checked / unmodeled |\n"
+    )
+    md.append("| --- | --- | --- | --- | --- | --- | --- |\n")
+    for r in rows_out:
+        src_links = ", ".join(f"`{s}`" for s in r["sources_expanded"][:8])
+        if len(r["sources_expanded"]) > 8:
+            src_links += f" (+{len(r['sources_expanded']) - 8} more in JSON)"
+        test_links = ", ".join(f"`{t}`" for t in r["tests_expanded"][:8])
+        if len(r["tests_expanded"]) > 8:
+            test_links += f" (+{len(r['tests_expanded']) - 8} more in JSON)"
+        lean_links = ", ".join(f"`{p}`" for p in r.get("lean", [])) or "—"
+        evidence = r["evidence"].replace("|", "\\|")
+        unmodeled = r["unmodeled"].replace("|", "\\|")
+        md.append(
+            f"| `{r['id']}` | {r['area']} | **{r['status']}** | {src_links} | {test_links} | {lean_links} | "
+            f"**Evidence:** {evidence} **Unmodeled/limits:** {unmodeled} |\n"
+        )
+
+    md.append("\n## Lean theorem inventory\n")
+    md.append(
+        "| Module | Defs | Theorems | #guards | Lines |\n| --- | ---: | ---: | ---: | ---: |\n"
+    )
+    for path, info in lean_scan.items():
+        md.append(
+            f"| `{path}` | {len(info['defs'])} | {info['theorem_count']} | {info['guard_count']} | {info['line_count']} |\n"
+        )
+    md.append(
+        "\nFull theorem names per module are in `FEATURE_COVERAGE.json` under `inventory.lean_modules`.\n"
+    )
+
+    md.append("\n## Appendix A — Python package layout\n")
+    md.append("| Package | .py files |\n| --- | ---: |\n")
+    for pkg, n in packagedirs.items():
+        md.append(f"| `{pkg}` | {n} |\n")
+    md.append(
+        "\nAll Python test filenames are recorded in `FEATURE_COVERAGE.json` (`inventory.python_test_files`).\n"
+    )
+
+    md.append("\n## Appendix B — Gateway RPC methods by namespace\n")
+    md.append("| Namespace | Count | Methods |\n| --- | ---: | --- |\n")
+    for ns, ops in gateway.items():
+        md.append(f"| `{ns}` | {len(ops)} | {', '.join(f'`{o}`' for o in ops)} |\n")
+
+    md.append("\n## Appendix C — REST routes by file\n")
+    md.append("| Route module | Count | Routes |\n| --- | ---: | --- |\n")
+    for path, routes in rest_routes.items():
+        md.append(f"| `{path}` | {len(routes)} | {', '.join(f'`{r}`' for r in routes)} |\n")
+
+    md.append("\n## Appendix D — CLI surface\n")
+    md.append("Pinned by `tests/test_cli_command_set.py`.\n\n")
+    md.append("Commands: " + ", ".join(f"`{c}`" for c in cli_surface.get("COMMANDS", [])) + ".\n\n")
+    md.append("Groups: " + ", ".join(f"`{g}`" for g in cli_surface.get("GROUPS", [])) + ".\n")
+
+    md.append("\n## Appendix E — TypeScript UI feature modules\n")
+    md.append(", ".join(f"`{p}`" for p in ui_features_files) + ".\n\n")
+    md.append(
+        "UI src directory counts: "
+        + ", ".join(f"`{k}`={v}" for k, v in ui_features.items())
+        + ".\n"
+    )
+    md.append(f"All {len(ts_tests)} UI test filenames are recorded in `FEATURE_COVERAGE.json`.\n")
+
+    md.append("\n## Appendix F — Swift notch sources and checks\n")
+    md.append("Sources:\n\n" + ", ".join(f"`{p.split('/')[-1]}`" for p in swift_src) + ".\n\n")
+    md.append(
+        "Native checks:\n\n" + ", ".join(f"`{p.split('/')[-1]}`" for p in swift_tests) + ".\n"
+    )
+
+    md.append("\n## How to run\n")
+    md.append(
+        '```bash\n# Lean build + model tests + Python conformance exporter via IO.Process\nverification/run_verification.sh\n# or manually:\nexport PATH="$HOME/.elan/bin:$PATH"\n(cd verification/lean && lake build && lake exe MachinaTests --root ../..)\n# regenerate this matrix:\n.venv/bin/python verification/generate_feature_matrix.py\n```\n'
+    )
+    md.append(
+        "Lean toolchain: `verification/lean/lean-toolchain` pins `leanprover/lean4:v4.37.1`; "
+        "`verification/lean/lake-manifest.json` is checked in. No Mathlib dependency is required.\n"
+    )
+    (OUT_DIR / "FEATURE_COVERAGE.md").write_text("".join(md), encoding="utf-8")
+
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

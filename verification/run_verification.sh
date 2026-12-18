@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Deterministic verification gate for the Lean models, conformance bridge, and
+# targeted Python/TypeScript/Swift conformance suites.
+#
+# Usage:
+#   verification/run_verification.sh              # full gate
+#   verification/run_verification.sh --lean-only  # Lean build + model tests + Python fixture bridge
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MODE="${1:-all}"
+
+if ! command -v lake >/dev/null 2>&1; then
+  if [[ -x "$HOME/.elan/bin/lake" ]]; then
+    export PATH="$HOME/.elan/bin:$PATH"
+  else
+    echo "error: lean/lake not found. Install elan (leanprover/lean4:v4.37.1) and retry." >&2
+    exit 2
+  fi
+fi
+
+PY="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+  PY="$(command -v python3)"
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/machina-verify.XXXXXX")"
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+
+echo "==> Lean build (verification/lean)"
+(cd "$ROOT/verification/lean" && lake build)
+
+echo "==> Lean model tests + Python conformance exporter via IO.Process"
+(cd "$ROOT/verification/lean" && lake exe MachinaTests --root "$ROOT")
+
+if [[ "$MODE" == "--lean-only" ]]; then
+  echo "Lean-only gate passed."
+  exit 0
+fi
+
+echo "==> Python conformance / pure unit test subset (isolated HOME)"
+HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
+  "$ROOT/tests/test_receipt_compaction.py" \
+  "$ROOT/tests/test_compaction_task_brief.py" \
+  "$ROOT/tests/test_memory_digest.py" \
+  "$ROOT/tests/test_openspec.py" \
+  "$ROOT/tests/test_plan.py" \
+  "$ROOT/tests/test_token_budget.py" \
+  "$ROOT/tests/test_playbooks.py" \
+  "$ROOT/tests/test_self_model.py" \
+  "$ROOT/tests/test_cli_command_set.py" \
+  "$ROOT/tests/test_approval_service_parity.py"
+
+echo "==> TypeScript UI targeted tests"
+if (cd "$ROOT/ui" && node --test --test-reporter=spec \
+  test/plan-command.test.ts \
+  test/features.test.ts \
+  test/auth.test.ts \
+  test/protocol-parity.test.ts) >"$TMP/ui.log" 2>&1; then
+  grep -E "^ℹ (tests|pass|fail)" "$TMP/ui.log" || true
+else
+  cat "$TMP/ui.log"
+  exit 1
+fi
+
+echo "==> Swift notch native checks"
+if "$ROOT/notch/test-native.sh" >"$TMP/swift.log" 2>&1; then
+  echo "swift native checks passed"
+else
+  cat "$TMP/swift.log"
+  exit 1
+fi
+
+echo "All verification gates passed."
