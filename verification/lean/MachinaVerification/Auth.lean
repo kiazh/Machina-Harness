@@ -60,12 +60,12 @@ theorem dropPrefix_some_append {pre rest cs : List Char}
       | cons x xs =>
           unfold dropPrefix at h
           by_cases hp : (p == x) = true
-          · rw [if_pos hp] at h
+          · rw [ite_eq_left hp] at h
             have hx : p = x := beq_iff_eq.mp hp
             have htail := ih h
             rw [hx, htail]
             simp
-          · rw [if_neg hp] at h
+          · rw [ite_eq_right hp] at h
             simp at h
 
 def isLowerHexChar (c : Char) : Bool :=
@@ -319,11 +319,11 @@ theorem rpc_auth_result_not_device (notchOk : Bool) (cred : Option AuthCtx)
     (a : AuthCtx) (h : resolveRpcAuth notchOk cred = some a) : a.isDevice = false := by
   unfold resolveRpcAuth at h
   by_cases hn : notchOk = true
-  · rw [if_pos hn] at h
+  · rw [ite_eq_left hn] at h
     injection h with ha
     subst ha
     rfl
-  · rw [if_neg hn] at h
+  · rw [ite_eq_right hn] at h
     unfold requireOperator at h
     cases cred with
     | none => simp at h
@@ -520,8 +520,8 @@ theorem rate_step_rejects_at_limit (limit now : Nat) (b : Bucket) (h : limit ≠
     (rateStep limit now b).2 = false ∧
       (rateStep limit now b).1.times = activeTimes now b.times := by
   unfold rateStep
-  rw [if_neg h]
-  rw [if_pos hlen]
+  rw [ite_eq_right h]
+  rw [ite_eq_left hlen]
   exact ⟨rfl, rfl⟩
 
 theorem rate_step_accepts_below_limit (limit now : Nat) (b : Bucket) (h : limit ≠ 0)
@@ -529,9 +529,9 @@ theorem rate_step_accepts_below_limit (limit now : Nat) (b : Bucket) (h : limit 
     (rateStep limit now b).2 = true ∧
       (rateStep limit now b).1.times = activeTimes now b.times ++ [now] := by
   unfold rateStep
-  rw [if_neg h]
+  rw [ite_eq_right h]
   have hnotGe : ¬ (activeTimes now b.times).length ≥ limit := by omega
-  rw [if_neg hnotGe]
+  rw [ite_eq_right hnotGe]
   exact ⟨rfl, rfl⟩
 
 theorem rate_step_accepted_within_limit (limit now : Nat) (b : Bucket)
@@ -565,7 +565,7 @@ theorem request_limit_accept_bound (requests requestLimit : Nat)
     (hLimit : requestLimit ≠ 0) (h : checkRequestLimit requests requestLimit = true) :
     requests + 1 ≤ requestLimit := by
   unfold checkRequestLimit at h
-  rw [if_neg hLimit] at h
+  rw [ite_eq_right hLimit] at h
   exact of_decide_eq_true h
 
 theorem request_limit_rejects_over_budget (requests requestLimit : Nat)
@@ -573,14 +573,14 @@ theorem request_limit_rejects_over_budget (requests requestLimit : Nat)
     checkRequestLimit requests requestLimit = false := by
   unfold checkRequestLimit
   have hle : ¬ requests + 1 ≤ requestLimit := by omega
-  rw [if_neg hLimit]
+  rw [ite_eq_right hLimit]
   simp [hle]
 
 theorem token_limit_accept_bound (tokens reservation tokenLimit : Nat)
     (hLimit : tokenLimit ≠ 0) (h : checkTokenLimit tokens reservation tokenLimit = true) :
     tokens + reservation ≤ tokenLimit := by
   unfold checkTokenLimit at h
-  rw [if_neg hLimit] at h
+  rw [ite_eq_right hLimit] at h
   exact of_decide_eq_true h
 
 theorem token_limit_rejects_over_budget (tokens reservation tokenLimit : Nat)
@@ -588,7 +588,7 @@ theorem token_limit_rejects_over_budget (tokens reservation tokenLimit : Nat)
     checkTokenLimit tokens reservation tokenLimit = false := by
   unfold checkTokenLimit
   have hle : ¬ tokens + reservation ≤ tokenLimit := by omega
-  rw [if_neg hLimit]
+  rw [ite_eq_right hLimit]
   simp [hle]
 
 theorem token_budget_step_preserves_bound (tokens r1 r2 limit : Nat)
@@ -688,27 +688,27 @@ theorem repair_exceeded_monotone (total1 total2 budget : Nat) (repair : Bool)
   rw [Bool.and_eq_true_iff]
   refine ⟨hr, ?_⟩
   by_cases hb : budget = 0
-  · rw [if_pos hb] at hrest
+  · rw [ite_eq_left hb] at hrest
     simp at hrest
-  · rw [if_neg hb] at hrest
+  · rw [ite_eq_right hb] at hrest
     have hge' : total1 ≥ budget := of_decide_eq_true hrest
     have hge : total2 ≥ budget := by omega
-    rw [if_neg hb]
+    rw [ite_eq_right hb]
     rw [decide_eq_true_eq]
     exact hge
 
 -- ─── Concrete executable unit checks ────────────────────────────────────────
 
 private def validDeviceToken : List Char :=
-  ("mdc_" ++ String.mk (List.replicate 16 'a') ++ "_" ++ String.mk (List.replicate 32 'A')).toList
+  ("mdc_" ++ String.ofList (List.replicate 16 'a') ++ "_" ++ String.ofList (List.replicate 32 'A')).toList
 
 private def shortDeviceToken : List Char :=
-  ("mdc_" ++ String.mk (List.replicate 16 'a') ++ "_" ++ String.mk (List.replicate 31 'A')).toList
+  ("mdc_" ++ String.ofList (List.replicate 16 'a') ++ "_" ++ String.ofList (List.replicate 31 'A')).toList
 
 #guard isDeviceTokenChars validDeviceToken == true
 #guard isDeviceTokenChars shortDeviceToken == false
-#guard isDeviceTokenChars ("mdc_" ++ String.mk (List.replicate 16 'a') ++ "x" ++ String.mk (List.replicate 32 'A')).toList == false
-#guard isDeviceTokenChars ("mdc_" ++ String.mk (List.replicate 16 'A') ++ "_" ++ String.mk (List.replicate 32 'A')).toList == false
+#guard isDeviceTokenChars ("mdc_" ++ String.ofList (List.replicate 16 'a') ++ "x" ++ String.ofList (List.replicate 32 'A')).toList == false
+#guard isDeviceTokenChars ("mdc_" ++ String.ofList (List.replicate 16 'A') ++ "_" ++ String.ofList (List.replicate 32 'A')).toList == false
 #guard normalizeScopes ["chat", "approve"] == some ["chat", "approve"]
 #guard normalizeScopes [] == none
 #guard normalizeScopes ["host"] == none

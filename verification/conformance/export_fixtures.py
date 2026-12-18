@@ -704,6 +704,860 @@ def main() -> int:
         token_budget.bounded_env_int("MACHINA_VERIFY_MISSING_ENV", 42, 100),
     )
 
+    # ── Delegation authority composition ────────────────────────────────
+    from types import SimpleNamespace
+
+    from machina.core.agent_factory import (
+        cap_child_authority,
+        check_mode_cap,
+        definition_tool_cap,
+        merge_authority,
+    )
+    from machina.permissions.broker import ApprovalDenied
+
+    emit("delegation.cap.unrestricted_parent", cap_child_authority({}, ["read_file"]) == ["read_file"])
+    emit(
+        "delegation.cap.parent_none_tools",
+        cap_child_authority({"tools": None}, ["read_file"]) == ["read_file"],
+    )
+    emit("delegation.cap.child_unrestricted", cap_child_authority({"tools": ["a"]}, None) == ["a"])
+    emit(
+        "delegation.cap.intersection",
+        cap_child_authority({"tools": ["a", "b"]}, ["b", "c"]) == ["b"],
+    )
+    emit("delegation.cap.empty_parent", cap_child_authority({"tools": []}, None) == [])
+    emit("delegation.cap.empty_definition", cap_child_authority({"tools": ["a"]}, []) == [])
+    emit("delegation.defcap.empty_none", definition_tool_cap(SimpleNamespace(tools=[])) is None)
+    emit("delegation.defcap.missing_none", definition_tool_cap(SimpleNamespace()) is None)
+    emit(
+        "delegation.defcap.list",
+        definition_tool_cap(SimpleNamespace(tools=["a", "b"])) == ["a", "b"],
+    )
+    merged_auth = merge_authority(
+        {
+            "tools": ["a", "b"],
+            "max_mode": "full",
+            "full_grant_sources": ["x"],
+            "terminal_backend": "host",
+        },
+        {
+            "tools": ["b", "c"],
+            "max_mode": "ask",
+            "full_grant_sources": ["x", "y"],
+            "terminal_backend": "sandbox",
+        },
+    )
+    emit("delegation.merge.tools", merged_auth["tools"] == ["b"])
+    emit("delegation.merge.max_mode", merged_auth["max_mode"] == "ask")
+    emit("delegation.merge.sources", merged_auth["full_grant_sources"] == ["x", "y"])
+    emit("delegation.merge.terminal_backend", merged_auth["terminal_backend"] == "sandbox")
+    merged_empty = merge_authority(
+        {"tools": [], "max_mode": "workspace", "terminal_backend": "sandbox"}, None
+    )
+    emit(
+        "delegation.merge.empty_overlay_preserves_base",
+        merged_empty["tools"] == []
+        and merged_empty["max_mode"] == "workspace"
+        and merged_empty["terminal_backend"] == "sandbox",
+    )
+    emit(
+        "delegation.merge.sandbox_base_pins",
+        merge_authority(
+            {"terminal_backend": "sandbox"}, {"terminal_backend": "host"}
+        )["terminal_backend"]
+        == "sandbox",
+    )
+    emit(
+        "delegation.merge.other_key_override",
+        merge_authority({"foo": 1}, {"bar": 2})["bar"] == 2,
+    )
+
+    def mode_cap_result(parent_authority, requested: str) -> str:
+        try:
+            check_mode_cap(parent_authority, requested)
+            return "ok"
+        except ApprovalDenied:
+            return "denied"
+
+    emit("delegation.mode.no_parent", mode_cap_result(None, "full") == "ok")
+    emit(
+        "delegation.mode.escalation_denied",
+        mode_cap_result({"max_mode": "workspace"}, "full") == "denied",
+    )
+    emit(
+        "delegation.mode.at_cap_ok",
+        mode_cap_result({"max_mode": "workspace"}, "workspace") == "ok",
+    )
+    emit(
+        "delegation.mode.unknown_cap_denies",
+        mode_cap_result({"max_mode": "bogus"}, "workspace") == "denied",
+    )
+    emit(
+        "delegation.mode.unknown_request_rank_zero",
+        mode_cap_result({"max_mode": "ask"}, "bogus") == "ok",
+    )
+
+    # ── Resident grants, runtime mappings, batches, handoffs, desktop ───
+    from datetime import datetime as _dt
+
+    from machina.resident import batches as resident_batches
+    from machina.resident import desktop as resident_desktop
+    from machina.resident import project_handoffs
+    from machina.resident import runtime as resident_runtime
+    from machina.resident import store as resident_store
+    from machina.resident.store import ResidentError
+
+    base_scope = {"operations": ["file.read"], "sessions": ["s1"], "targets": ["a.py"]}
+
+    def grant_rec(**kw):
+        rec = {
+            "revoked_at": None,
+            "expires_at": None,
+            "max_actions": None,
+            "actions_used": 0,
+            "scope": base_scope,
+        }
+        rec.update(kw)
+        return rec
+
+    def grant_ok(**kw):
+        op = kw.pop("operation", "file.read")
+        sid = kw.pop("session_id", "s1")
+        target = kw.pop("target", "a.py")
+        return resident_store.grant_allows(grant_rec(**kw), operation=op, session_id=sid, target=target)
+
+    emit("resident.grant.allowed", grant_ok() is True)
+    emit("resident.grant.revoked", grant_ok(revoked_at=_dt.now(UTC)) is False)
+    emit("resident.grant.expired", grant_ok(expires_at=_dt.now(UTC) - timedelta(hours=1)) is False)
+    emit("resident.grant.max_exhausted", grant_ok(max_actions=2, actions_used=2) is False)
+    emit("resident.grant.max_remaining", grant_ok(max_actions=2, actions_used=1) is True)
+    emit("resident.grant.op_mismatch", grant_ok(operation="file.write") is False)
+    emit("resident.grant.session_mismatch", grant_ok(session_id="s2") is False)
+    emit("resident.grant.target_mismatch", grant_ok(target="b.py") is False)
+    emit(
+        "resident.grant.wildcard",
+        grant_ok(
+            scope={"operations": ["*"], "sessions": [], "targets": []},
+            operation="anything",
+            session_id="s9",
+            target="t",
+        )
+        is True,
+    )
+    emit(
+        "resident.grant.empty_operations",
+        grant_ok(scope={"operations": [], "sessions": ["*"], "targets": ["*"]}) is False,
+    )
+    emit("resident.grant.malformed_scope", grant_ok(scope="not-json") is False)
+    emit("resident.email.valid", resident_store.valid_contact_email("ops@example.test") is True)
+    emit(
+        "resident.email.invalid_space",
+        resident_store.valid_contact_email("bad email@example.test") is False,
+    )
+    emit("resident.email.invalid_none", resident_store.valid_contact_email(None) is False)
+    emit(
+        "resident.email.invalid_long",
+        resident_store.valid_contact_email(("a" * 250) + "@b.co") is False,
+    )
+    emit(
+        "resident.mode.auto_safe",
+        resident_runtime._resident_session_mode({"autonomy_mode": "auto-safe"}) == "workspace",
+    )
+    emit(
+        "resident.mode.full",
+        resident_runtime._resident_session_mode({"autonomy_mode": "full"}) == "full",
+    )
+    emit(
+        "resident.mode.ask",
+        resident_runtime._resident_session_mode({"autonomy_mode": "ask"}) == "ask",
+    )
+    emit(
+        "resident.mode.unknown",
+        resident_runtime._resident_session_mode({"autonomy_mode": "bogus"}) == "ask",
+    )
+    emit(
+        "resident.mode.missing_default",
+        resident_runtime._resident_session_mode({}) == "workspace",
+    )
+    emit(
+        "resident.project_tools_subset_coordinator",
+        all(t in resident_runtime.COORDINATOR_TOOLS for t in resident_runtime.PROJECT_TOOLS),
+    )
+    emit("resident.coordinator_tool_count", len(resident_runtime.COORDINATOR_TOOLS))
+
+    emit("batches.max_items", resident_batches.MAX_BATCH_ITEMS)
+    emit("batches.max_item_bytes", resident_batches.MAX_BATCH_ITEM_BYTES)
+    emit(
+        "batches.idempotency.stable",
+        resident_batches.idempotency_key({"a": 1, "b": 2})
+        == resident_batches.idempotency_key({"b": 2, "a": 1}),
+    )
+    emit(
+        "batches.idempotency.prefix",
+        resident_batches.idempotency_key({"a": 1}, prefix="p:").startswith("p:"),
+    )
+    emit(
+        "batches.idempotency.different",
+        resident_batches.idempotency_key({"a": 1})
+        != resident_batches.idempotency_key({"a": 2}),
+    )
+
+    async def batch_error(coro_factory) -> str:
+        try:
+            await coro_factory()
+            return "ok"
+        except Exception as exc:  # noqa: BLE001 - fixture records exception class
+            return type(exc).__name__
+
+    emit(
+        "batches.create.blank_goal",
+        asyncio.run(
+            batch_error(lambda: resident_batches.create_batch("  ", [{"a": 1}]))
+        )
+        == "ValueError",
+    )
+    emit(
+        "batches.create.no_items",
+        asyncio.run(batch_error(lambda: resident_batches.create_batch("g", []))) == "ValueError",
+    )
+    emit(
+        "batches.create.too_many",
+        asyncio.run(
+            batch_error(lambda: resident_batches.create_batch("g", [{} for _ in range(501)]))
+        )
+        == "ValueError",
+    )
+    emit(
+        "batches.create.oversize_item",
+        asyncio.run(
+            batch_error(lambda: resident_batches.create_batch("g", [{"x": "a" * 65536}]))
+        )
+        == "ValueError",
+    )
+    emit(
+        "batches.create.non_object_item",
+        asyncio.run(
+            batch_error(lambda: resident_batches.create_batch("g", ["not-object"]))
+        )
+        == "ValueError",
+    )
+    emit(
+        "batches.finish.invalid_status",
+        asyncio.run(
+            batch_error(
+                lambda: resident_batches.finish_item("not-a-uuid", status="bogus")
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "batches.finish.invalid_uuid",
+        asyncio.run(resident_batches.finish_item("not-a-uuid", status="done")) is False,
+    )
+    emit(
+        "batches.resolve.invalid_prefix",
+        asyncio.run(resident_batches.resolve_batch_id("bad!")) is None,
+    )
+
+    emit("handoffs.max_checks", project_handoffs.MAX_CHECKS)
+    emit("handoffs.interval_seconds", project_handoffs.CHECK_INTERVAL_SECONDS)
+    emit("handoffs.operations", ",".join(project_handoffs.OPERATIONS))
+
+    from machina.core.exceptions import ToolError
+
+    emit("desktop.keys.count", len(resident_desktop.KEYS))
+    emit("desktop.keys.has_return", "return" in resident_desktop.KEYS)
+
+    def desktop_result(fn) -> str:
+        try:
+            fn()
+            return "ok"
+        except ToolError:
+            return "ToolError"
+        except Exception as exc:  # noqa: BLE001
+            return type(exc).__name__
+
+    emit(
+        "desktop.action.valid",
+        resident_desktop.action_spec({"bundle": "com.example.App", "label": "Save"})[
+            "operation"
+        ]
+        == "tool.resident_desktop_press",
+    )
+    emit(
+        "desktop.action.bad_bundle",
+        desktop_result(
+            lambda: resident_desktop.action_spec({"bundle": "nodot", "label": "Save"})
+        )
+        == "ToolError",
+    )
+    emit(
+        "desktop.action.blank_label",
+        desktop_result(
+            lambda: resident_desktop.action_spec({"bundle": "com.example.App", "label": "   "})
+        )
+        == "ToolError",
+    )
+    emit(
+        "desktop.action.secret_label",
+        desktop_result(
+            lambda: resident_desktop.action_spec(
+                {"bundle": "com.example.App", "label": "sk-proj-abcdefghijklmnopqrstuvwx"}
+            )
+        )
+        == "ToolError",
+    )
+    emit(
+        "desktop.action.too_long_bundle",
+        desktop_result(
+            lambda: resident_desktop.action_spec(
+                {"bundle": "com." + "a" * 160, "label": "Save"}
+            )
+        )
+        == "ToolError",
+    )
+
+    def seq_result(args) -> str:
+        return desktop_result(lambda: resident_desktop.sequence_spec(args))
+
+    emit(
+        "desktop.seq.valid_open_read",
+        resident_desktop.sequence_spec(
+            {"bundle": "com.example.App", "steps": [{"action": "open"}, {"action": "read", "waitMs": 100}]}
+        )["operation"]
+        == "tool.resident_desktop_run",
+    )
+    emit(
+        "desktop.seq.valid_key",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "key", "key": "return"}]})
+        == "ok",
+    )
+    emit(
+        "desktop.seq.valid_click",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "click", "x": 10, "y": -10}]})
+        == "ok",
+    )
+    emit(
+        "desktop.seq.valid_scroll",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "scroll", "lines": -12}]})
+        == "ok",
+    )
+    emit(
+        "desktop.seq.valid_navigate",
+        seq_result(
+            {"bundle": "com.example.App", "steps": [{"action": "navigate", "url": "https://example.test/path"}]}
+        )
+        == "ok",
+    )
+    emit(
+        "desktop.seq.valid_type",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "type", "text": "hello"}]})
+        == "ok",
+    )
+    emit(
+        "desktop.seq.reject_empty",
+        seq_result({"bundle": "com.example.App", "steps": []}) == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_nine",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "open"}] * 9}) == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_read_not_last",
+        seq_result(
+            {"bundle": "com.example.App", "steps": [{"action": "read"}, {"action": "open"}]}
+        )
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_unknown_key",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "key", "key": "cmd+s"}]})
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_click_bounds",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "click", "x": 32769, "y": 0}]})
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_scroll_zero",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "scroll", "lines": 0}]})
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_wait_ms",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "read", "waitMs": 2501}]})
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_bad_url",
+        seq_result(
+            {"bundle": "com.example.App", "steps": [{"action": "navigate", "url": "file:///etc/passwd"}]}
+        )
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_long_type",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "type", "text": "a" * 241}]})
+        == "ToolError",
+    )
+    emit(
+        "desktop.seq.reject_extra_step_key",
+        seq_result({"bundle": "com.example.App", "steps": [{"action": "open", "extra": 1}]})
+        == "ToolError",
+    )
+
+    # ── Evidence/request projection and context windows ─────────────────
+    from machina.core import context_windows
+    from machina.core import projection as evidence_projection
+    from machina.core.models import ToolDefinition
+    from machina.core.request_gate import _project_with_working_set
+    from machina.core.request_projection import (
+        ProjectionInput,
+        ProjectionMessage,
+        ProjectionPins,
+        _validate,
+        project_request,
+    )
+
+    def ev(content: str, *, protected: bool = False) -> dict:
+        # Token estimate for dict rows is len(text)//4 (min 1); lengths below
+        # are chosen so effective costs are explicit multiples of 4 chars.
+        rec: dict = {"payload": {"content": content}}
+        if protected:
+            rec["chunk_type"] = "compression_summary"
+        return rec
+
+    deduped, removed = evidence_projection.dedupe_evidence(
+        [ev("same text"), ev("same   text"), ev("other"), ev("   ")]
+    )
+    emit("evidence.dedupe.kept_count", len(deduped))
+    emit("evidence.dedupe.removed", removed)
+    emitted_entries = [ev("a" * 40), ev("b" * 40)]
+    kept0, om0 = evidence_projection.select_evidence(emitted_entries, 0)
+    emit("evidence.select.zero_budget_keeps_all", kept0 == emitted_entries and om0 == 0)
+    protected_entry = ev("S" * 400, protected=True)
+    kept1, om1 = evidence_projection.select_evidence(
+        [protected_entry, ev("a" * 20), ev("b" * 200)], 20
+    )
+    emit(
+        "evidence.select.protected_over_budget",
+        len(kept1) == 1 and kept1[0] is protected_entry and om1 == 2,
+    )
+    kept2, om2 = evidence_projection.select_evidence([ev("x" * 400)], 10)
+    emit("evidence.select.fallback_first", len(kept2) == 1 and om2 == 0)
+    kept3, om3 = evidence_projection.select_evidence(
+        [ev("a" * 24), ev("b" * 24), ev("c" * 16)], 10
+    )
+    emit(
+        "evidence.select.packs_later_smaller",
+        [e["payload"]["content"] for e in kept3] == ["a" * 24, "c" * 16] and om3 == 1,
+    )
+    kept4, dups4, om4 = evidence_projection.project_evidence(
+        [ev("same"), ev("same"), ev("unique")], 0
+    )
+    emit("evidence.project.dedupe_zero_budget", len(kept4) == 2 and dups4 == 1 and om4 == 0)
+    near_base = (
+        "The production deployment uses PostgreSQL with pgvector and a Redis cache for traffic."
+    )
+    near_other = (
+        "The production deployment uses PostgreSQL with pgvector and a Redis cache for load."
+    )
+    near_kept, near_removed = evidence_projection.suppress_near_duplicates(
+        [ev(near_base), ev(near_other), protected_entry]
+    )
+    emit("evidence.near_dup.removed_count", near_removed)
+    emit(
+        "evidence.near_dup.protected_kept",
+        any(e is protected_entry for e in near_kept),
+    )
+
+    def count_tokens(messages) -> int:
+        total = 0
+        for message in messages:
+            content = message.get("content", "")
+            total += max(1, len(str(content)) // 4)
+        return total
+
+    def pmsg(uid: str, role: str = "user", content: str = "x" * 40, **kw):
+        return ProjectionMessage(unit_id=uid, role=role, content=content, **kw)
+
+    def validation_result(inp) -> str:
+        try:
+            _validate(inp)
+            return "ok"
+        except ValueError:
+            return "ValueError"
+
+    base_inp = ProjectionInput(
+        messages=(pmsg("u1"),),
+        pins=ProjectionPins(),
+        budget_tokens=100,
+        count_tokens=count_tokens,
+    )
+    emit("request_projection.validate.ok", validation_result(base_inp) == "ok")
+    emit(
+        "request_projection.validate.negative_budget",
+        validation_result(
+            ProjectionInput(
+                messages=(pmsg("u1"),),
+                budget_tokens=-1,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.min_groups_zero",
+        validation_result(
+            ProjectionInput(
+                messages=(pmsg("u1"),),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+                min_recent_groups=0,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.duplicate_id",
+        validation_result(
+            ProjectionInput(
+                messages=(pmsg("u1"), pmsg("u1")),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.invalid_role",
+        validation_result(
+            ProjectionInput(
+                messages=(pmsg("u1", role="developer"),),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.required_tool_calls",
+        validation_result(
+            ProjectionInput(
+                messages=(
+                    pmsg("u1", kind="required", tool_calls=({"id": "c1"},)),
+                ),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.tool_kind_required",
+        validation_result(
+            ProjectionInput(
+                messages=(
+                    pmsg("u1", role="tool", kind="required", tool_call_id="c1"),
+                ),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+    emit(
+        "request_projection.validate.provider_required_unknown",
+        validation_result(
+            ProjectionInput(
+                messages=(pmsg("u1"),),
+                pins=ProjectionPins(provider_required_blocks=("missing",)),
+                budget_tokens=100,
+                count_tokens=count_tokens,
+            )
+        )
+        == "ValueError",
+    )
+
+    fit_inp = ProjectionInput(
+        messages=(pmsg("u1", content="hi"),),
+        pins=ProjectionPins(objective=("goal",)),
+        budget_tokens=1000,
+        count_tokens=count_tokens,
+    )
+    fit_res = project_request(fit_inp)
+    emit(
+        "request_projection.fit.ok",
+        fit_res.refusal is None
+        and fit_res.pinned_survived is True
+        and len(fit_res.retained) >= 1
+        and len(fit_res.omitted) == 0
+        and fit_res.passes <= 24,
+    )
+
+    refusal_inp = ProjectionInput(
+        messages=(pmsg("req", kind="required", content="R" * 400),),
+        pins=ProjectionPins(),
+        budget_tokens=5,
+        count_tokens=count_tokens,
+    )
+    refusal_res = project_request(refusal_inp)
+    emit(
+        "request_projection.refusal.floor_over_budget",
+        refusal_res.refusal is not None
+        and refusal_res.planned_messages == ()
+        and len(refusal_res.retained) == 0
+        and len(refusal_res.omitted) == 1
+        and refusal_res.pinned_survived is False,
+    )
+
+    optional_inp = ProjectionInput(
+        messages=(
+            pmsg("sys", role="system", content="S" * 80),
+            pmsg("u1", role="user", content="U" * 80),
+            pmsg("a1", role="assistant", content="A" * 80),
+            pmsg("u2", role="user", content="V" * 80),
+            pmsg("ret1", role="user", content="R" * 80, kind="retrieved", priority=0),
+        ),
+        pins=ProjectionPins(objective=("goal",)),
+        budget_tokens=60,
+        count_tokens=count_tokens,
+        min_recent_groups=1,
+    )
+    optional_res = project_request(optional_inp)
+    emit(
+        "request_projection.optional.latest_retained",
+        optional_res.refusal is None and "u2" in optional_res.retained,
+    )
+    emit(
+        "request_projection.optional.omission_reasons",
+        optional_res.refusal is None
+        and any(o.reason in {"older_group_over_budget", "retrieved_over_budget"} for o in optional_res.omitted)
+        and len(optional_res.retained) + len(optional_res.omitted) + len(optional_res.projected)
+        == len(optional_inp.messages),
+    )
+    protected_inp = ProjectionInput(
+        messages=(
+            pmsg("sys", role="system", content="S" * 80),
+            pmsg("prot", kind="history", content="P" * 80, protected=True),
+            pmsg("u1", role="user", content="U" * 80),
+            pmsg("u2", role="user", content="V" * 80),
+        ),
+        pins=ProjectionPins(),
+        budget_tokens=40,
+        count_tokens=count_tokens,
+        min_recent_groups=1,
+    )
+    protected_res = project_request(protected_inp)
+    emit(
+        "request_projection.protected.retained",
+        protected_res.refusal is None
+        and "prot" in protected_res.retained
+        and "u2" in protected_res.retained,
+    )
+    ws_inp = ProjectionInput(
+        messages=(
+            pmsg("old_user", role="user", content="A" * 40),
+            pmsg("old_assistant", role="assistant", content="B" * 40),
+            pmsg("new_user", role="user", content="C" * 40),
+        ),
+        pins=ProjectionPins(),
+        budget_tokens=1000,
+        count_tokens=count_tokens,
+    )
+    ws_res = _project_with_working_set(ws_inp, 100)
+    emit(
+        "request_projection.working_set.instructions_retained",
+        ws_res.refusal is None
+        and "old_user" in ws_res.retained
+        and "new_user" in ws_res.retained,
+    )
+
+    emit("context_windows.default", context_windows.DEFAULT_CONTEXT_WINDOW)
+    emit(
+        "context_windows.unknown_default",
+        context_windows.context_window_for("unknown-model-xyz", provider=None)
+        == context_windows.DEFAULT_CONTEXT_WINDOW,
+    )
+    emit(
+        "context_windows.turn_budget_matches",
+        context_windows.turn_token_budget(
+            "unknown-model-xyz", configured_budget=1, provider=None
+        )
+        == context_windows.context_window_for("unknown-model-xyz", provider=None),
+    )
+    emit(
+        "context_windows.provider_name",
+        context_windows._provider_name("OpenRouter") == "openrouter",
+    )
+    emit("context_windows.default_positive", context_windows.DEFAULT_CONTEXT_WINDOW > 0)
+
+    # ── Tool projection, surface rules, catalog/self-model ──────────────
+    from machina.core import capability_catalog, self_model, tool_projection
+    from machina.core import tool_surface
+
+    base_available = {"read_file", "terminal", "custom_tool", "tool_load", "computer"}
+    tool_projection.reset_dynamic_tool_state()
+    loaded_names, rejected_names = tool_projection.mark_tools_loaded(
+        ["custom_tool", "missing"], base_available
+    )
+    emit(
+        "tool_projection.load.accepted_rejected",
+        loaded_names == ["custom_tool"] and rejected_names == ["missing"],
+    )
+    visible_after_load = tool_projection.currently_visible_tool_names(base_available)
+    emit(
+        "tool_projection.load.becomes_visible",
+        "custom_tool" in visible_after_load and "missing" not in visible_after_load,
+    )
+    tool_projection.reset_dynamic_tool_state()
+    deferred_names, deferred_rejected = tool_projection.mark_tools_deferred(
+        ["custom_tool", "missing"], base_available
+    )
+    emit(
+        "tool_projection.defer.accepted",
+        deferred_names == ["custom_tool"]
+        and deferred_rejected == ["missing"]
+        and tool_projection.is_deferred_tool("custom_tool"),
+    )
+    emit(
+        "tool_projection.defer.not_visible",
+        "custom_tool" not in tool_projection.currently_visible_tool_names(base_available),
+    )
+    tool_projection.reset_dynamic_tool_state()
+    tool_projection.set_dynamic_allowed_tools(["read_file"])
+    loaded_restricted, _ = tool_projection.mark_tools_loaded(
+        ["custom_tool", "read_file"], base_available
+    )
+    visible_restricted = tool_projection.currently_visible_tool_names(base_available)
+    emit(
+        "tool_projection.allowlist.enforced",
+        loaded_restricted == ["read_file"]
+        and "custom_tool" not in visible_restricted
+        and "read_file" in visible_restricted,
+    )
+
+    defs = [
+        ToolDefinition(
+            name="read_file",
+            description="x" * 200,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "path prose"},
+                },
+                "required": ["path"],
+            },
+        ),
+        ToolDefinition(name="custom_tool", description="y", parameters={}),
+        ToolDefinition(name="tool_load", description="load", parameters={}),
+    ]
+    tool_projection.reset_dynamic_tool_state()
+    active_names = [d.name for d in tool_projection.active_tool_definitions(defs)]
+    emit("tool_projection.active.core_only", active_names == ["read_file", "tool_load"])
+    emit(
+        "tool_projection.active.fail_open_custom",
+        [d.name for d in tool_projection.active_tool_definitions([defs[1]])] == ["custom_tool"],
+    )
+    compacted = tool_projection.compact_tool_definitions(defs)
+    emit(
+        "tool_projection.compact.names",
+        [d.name for d in compacted] == ["read_file", "custom_tool", "tool_load"],
+    )
+    emit(
+        "tool_projection.compact.desc_bounded",
+        all(
+            len(d.description) <= 80
+            for d in compacted
+            if d.name != "tool_load"
+        ),
+    )
+    emit(
+        "tool_projection.compact.schema_constraints",
+        compacted[0].parameters["properties"]["path"]["type"] == "string"
+        and "description" not in compacted[0].parameters["properties"]["path"]
+        and compacted[0].parameters["required"] == ["path"],
+    )
+    emit(
+        "tool_projection.compact.original_immutable",
+        "description" in defs[0].parameters["properties"]["path"],
+    )
+    emit(
+        "tool_projection.compact_description.bound",
+        len(tool_projection.compact_description("word " * 100, 40)) <= 40,
+    )
+
+    agent = SimpleNamespace(
+        delegated=True,
+        resident_coordinator=False,
+        allowed_tools=["read_file", "delegate", "resident_reply_worker", "learn_personality"],
+        dynamic_tools=False,
+    )
+    surface_names = [d.name for d in tool_surface.visible_tool_definitions(agent)]
+    emit(
+        "tool_surface.delegated_hidden_rules",
+        "delegate" not in surface_names
+        and "learn_personality" not in surface_names
+        and "resident_reply_worker" not in surface_names
+        and "read_file" in surface_names,
+    )
+
+    counts = self_model.canonical_counts()
+    emit("self_model.counts.tools", counts["tools"])
+    emit("self_model.counts.tool_groups", counts["tool_groups"])
+    emit("self_model.counts.providers", counts["providers"])
+    emit("self_model.counts.surfaces", counts["surfaces"])
+    emit("self_model.counts.mechanisms", counts["mechanisms"])
+    emit("self_model.counts.playbooks", counts["playbooks"])
+    emit("self_model.counts.modes", counts["modes"])
+    emit("self_model.counts.workflows", counts["workflows"])
+    emit("self_model.counts.route_roles", counts["route_roles"])
+    emit("self_model.counts.agents", counts["agents"])
+    emit("self_model.counts.specialist_agents", counts["specialist_agents"])
+    emit("self_model.counts.core_agents", counts["core_agents"])
+    emit("self_model.counts.ui_skins", counts["ui_skins"])
+    emit("self_model.counts.slash_commands", counts["slash_commands"])
+    emit("self_model.counts.cli_commands", counts["cli_commands"])
+    emit("self_model.counts.cli_groups", counts["cli_groups"])
+    emit(
+        "self_model.counts.agents_sum",
+        counts["agents"] == counts["core_agents"] + counts["specialist_agents"],
+    )
+    summary_payload = capability_catalog.catalog("summary")
+    emit(
+        "catalog.summary.valid",
+        summary_payload["section"] == "summary"
+        and len(summary_payload["tool_groups"]) == counts["tool_groups"]
+        and summary_payload["counts"]["agents"] == counts["agents"],
+    )
+
+    def catalog_error(name: str) -> str:
+        try:
+            capability_catalog.catalog(name)
+            return "ok"
+        except ValueError:
+            return "ValueError"
+
+    emit("catalog.unknown_rejected", catalog_error("bogus-section") == "ValueError")
+    emit(
+        "catalog.sections.deep_present",
+        "all" in capability_catalog.SECTIONS and "deep" in capability_catalog.SECTIONS,
+    )
+    emit(
+        "catalog.index.offered",
+        "Offered to this agent now: read_file"
+        in capability_catalog.capability_index(offered={"read_file"}),
+    )
+    emit(
+        "catalog.index.none",
+        "Offered to this agent now: none" in capability_catalog.capability_index(),
+    )
+    emit(
+        "self_model.tool_entries.count",
+        len(self_model.tool_entries(limit=100)) == counts["tools"],
+    )
+
     print("\n".join(LINES))
     return 0
 

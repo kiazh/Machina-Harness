@@ -7,3 +7,7 @@ import MachinaVerification.Auth
 import MachinaVerification.Memory
 import MachinaVerification.OpenSpec
 import MachinaVerification.Conformance
+import MachinaVerification.Delegation
+import MachinaVerification.Resident
+import MachinaVerification.Projection
+import MachinaVerification.Tooling

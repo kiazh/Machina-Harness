@@ -55,9 +55,9 @@ theorem mem_uniqueStrings {x : String} {xs : List String}
         cases h' with
         | inl hacc =>
             by_cases hc : acc.contains y = true
-            · rw [if_pos hc] at hacc
+            · rw [ite_eq_left hc] at hacc
               exact Or.inl hacc
-            · rw [if_neg hc] at hacc
+            · rw [ite_eq_right hc] at hacc
               simp only [List.mem_append, List.mem_singleton] at hacc
               cases hacc with
               | inl hin => exact Or.inl hin

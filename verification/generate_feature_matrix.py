@@ -234,8 +234,8 @@ ROWS = [
     },
     {
         "id": "context-budget-projection-gate",
-        "area": "Context budget fitting: request gate, projection, protected pins/omissions, windows",
-        "status": "MODEL_CHECKED+CONFORMANCE",
+        "area": "Context budget fitting: request gate, projection, protected pins/omissions, evidence selection, windows",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/core/request_gate.py",
             "machina/core/request_projection.py",
@@ -252,12 +252,13 @@ ROWS = [
             "tests/test_prompt_token_pressure.py",
         ],
         "lean": [
+            "verification/lean/MachinaVerification/Projection.lean",
             "verification/lean/MachinaVerification/Auth.lean",
             "verification/lean/MachinaVerification/Memory.lean",
             "verification/lean/MachinaVerification/Receipts.lean",
         ],
-        "evidence": "Budgeted selection invariant greedySelect_cost_le and Memory.selectDigest_budget (cost never exceeds budget), omission accounting, repair pressure bounded 0..1000 and exceeded-predicate/disabled/zero-budget checks.",
-        "unmodeled": "Message rewriting/pinning algorithms, required-material protection, omission disclosure rendering, dynamic tool-schema projection. Repo tests + fixture budget keys only.",
+        "evidence": "Projection.lean: dedupeEvidence_accounting, dedupeEvidence_mem, dedupeEvidence_blanks_kept, selectEvidence_budget_zero/accounting/protected_kept/kept_nonempty, selectFold_used_le, selectFold_protected_mem, validProjectionInput_parts/min_groups/unique_ids/provider_required_exists/unit_rules, projectRequest_refusal_floor/floor_retained/pinned_retained/latest_group_retained/budget_bound/accounting, protectInstructionUnits_retains_roles, gate_no_failure_within_budget, gate_refusal_always_fails, resolveWindow_unknown_default/positive, turnTokenBudget_ignores_legacy_budget; plus greedySelect_cost_le, Memory.selectDigest_budget, usage repair pressure. Fixtures request_projection.*, evidence.*, context_windows.* cross-checked.",
+        "unmodeled": "Injected count_tokens/tokenizer details, artifact view replacement/recoverable projections, full multi-pass fit loop beyond the modeled floor/optional split, real history round grouping derivation (supplied as historyGroup), omission disclosure rendering, prompt/context assembly and token_budget repair prose. Repo tests + fixtures cover these; no full-program proof is claimed.",
     },
     {
         "id": "usage-accounting",
@@ -369,8 +370,8 @@ ROWS = [
     },
     {
         "id": "tool-projection-catalog",
-        "area": "Tool registry/projection: deferred tools, tool_search/invoke/load, schemas, capability catalog/self-model",
-        "status": "CONFORMANCE",
+        "area": "Tool projection/surface rules, schema/description compaction, capability catalog/self-model counts (registry inventory/execution unmodeled)",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/tools/base.py",
             "machina/tools/builtins.py",
@@ -391,9 +392,9 @@ ROWS = [
             "tests/test_self_knowledge.py",
             "tests/test_tool_batch_adversarial.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "Registry inventory, dynamic projection/prefix stability, schema compaction; validated by pinned self-model/registry tests only. Tool authorization decisions still flow through the modeled policy kernel.",
+        "lean": ["verification/lean/MachinaVerification/Tooling.lean"],
+        "evidence": "Tooling.lean: core_tool_names_length, markLoaded_accepted_available/allowed/visible, markDeferred_visible_unchanged, markDeferred_accepted_available/allowed, visible_subset_available/allowed, activeToolNames_subset/nonempty, compactFields_preserves_field/no_description, compactDescriptionChars_length_le, compactToolDef_name/description_length, compactToolDefs_names/length, filterRoleSurface_subset, delegated_never_sees_delegation_tools, nonresident_no_reply_worker, nondelegated_no_peer_message, surface_subset_input, surface_respects_allowlist, catalog_agents_sum, catalog_pinned_counts, catalog_core_tool_groups_positive, catalog_unknown_section_rejected, catalog_invalid_top_section_rejected. Fixtures tool_projection.*, tool_surface.*, catalog.*, self_model.* cross-checked.",
+        "unmodeled": "Live registry inventory/definition construction, tool_load/search/invoke execution and result handling, prefix stability across registry mutation, arbitrary JSON-schema nesting/extra provider fields, prose quality/rendering, RSI weights, self_knowledge narrative. Tool authorization decisions still flow through the modeled policy kernel; repo tests + fixtures pin these.",
     },
     {
         "id": "turn-engine-lifecycle",
@@ -430,8 +431,8 @@ ROWS = [
     },
     {
         "id": "delegation-team",
-        "area": "Delegation/worker teams: child sessions, narrow authority, concurrency caps, peer messages, agent roster/routing",
-        "status": "NOT_MODELED",
+        "area": "Delegation/worker teams: narrow child authority composition, child sessions, concurrency caps, peer messages, agent roster/routing",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/core/agent_factory.py",
             "machina/core/agent_routing.py",
@@ -453,14 +454,18 @@ ROWS = [
             "tests/test_agent_decomposition.py",
             "tests/test_resident_delegation_authority.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "Child-session/goal creation, ancestry usage snapshots, mailbox/team mesh, recursive-delegation prohibition, worker lifecycle. Policy/approval models cover only the per-action authority primitives they consume.",
+        "lean": [
+            "verification/lean/MachinaVerification/Delegation.lean",
+            "verification/lean/MachinaVerification/Policy.lean",
+            "verification/lean/MachinaVerification/Approvals.lean",
+        ],
+        "evidence": "Delegation.lean: definition_tool_cap_empty/nonempty, cap_child_empty_def_gives_empty, cap_child_subset_parent_opt, cap_child_subset_definition, merge_tools_subset_base, merge_tools_subset_overlay, merge_tools_unrestricted_both, merge_mode_rank_le_base, merge_mode_rank_le_overlay, merge_no_widen_mode_cap, modeCapAllow_implies_le, modeCapAllow_full_cap, modeCapDeny_ask_workspace, merge_cap_allows_both, union_sources_preserves_base/overlay, merge_sandbox_pins_backend, merge_terminal_overlay_when_not_sandbox, merge_definition_cap_restricted_parent, merge_definition_cap_empty_definition; plus Policy/Approvals per-action authority kernels. Fixtures delegation.* cross-checked.",
+        "unmodeled": "Child-session/goal creation and durable delegation rows, ancestry usage snapshots, concurrency caps, mailbox/team mesh, parent questions, recursive-delegation runtime prohibition, worker lifecycle, agent roster routing, bundled agent prompt content. Repo tests cover these; ordered operator policy rules remain unmodeled.",
     },
     {
         "id": "resident-authority-goals-batches",
-        "area": "Resident (Maki): profile/grants/approvals, goals/daemon/life/initiative/presence, desktop actions, batches, handoffs, RSI proposals",
-        "status": "NOT_MODELED",
+        "area": "Resident (Maki): profile autonomy/grants/approvals, goals/heartbeat, batches, handoffs, desktop action/sequence validation and fencing (DB/daemon/RSI unmodeled)",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/resident/store.py",
             "machina/resident/runtime.py",
@@ -494,9 +499,13 @@ ROWS = [
             "tests/test_resident_worker_stop.py",
             "tests/test_remote_mobile.py",
         ],
-        "lean": ["verification/lean/MachinaVerification/Plan.lean"],
-        "evidence": "Plan model covers the `plan_task_id` goal linkage state transitions (task running/review/blocked with goal identity); approval model covers resident approval resolve/claim primitives.",
-        "unmodeled": "Resident grant/profile schema and DB transactions, batch item claim/finish SQL & counts/idempotency, daemon/heartbeat scheduling, desktop action execution, RSI proposal review/apply pipeline. Linux/macOS process effects unmodeled; repo tests + notch tests cover behavior.",
+        "lean": [
+            "verification/lean/MachinaVerification/Resident.lean",
+            "verification/lean/MachinaVerification/Plan.lean",
+            "verification/lean/MachinaVerification/Approvals.lean",
+        ],
+        "evidence": "Resident.lean: grantAllows_revoked_false/expired_false/exhausted_false/no_scope_false/wildcard_scope, grantScopeAllows_requires_operation_match, consumeGrant_revoked_none/expired_none/at_limit_none/bounded/then_exhausted, cleanScope_empty_operations_none/worker_requires_contract/defaults_wildcards, mapAutonomy_never_sandbox/full_iff/auto_safe/ask/unknown_is_ask, invalid_autonomy_rejected, autonomy_downgrade_revokes_full, autonomy_full_mints_with_session, fullIdentity_implies_fields, coordinator_non_coordinator_none/non_full_no_grant/downgrade_never_returns_grant/full_returns_only_exact_live_grant, revokeFamilyGrants_no_live_full, grantFullAuthority_idempotent/mints_when_absent, auto_safe_dispatch_requires_conditions/rejects_other_modes/rejects_paused/rejects_session_mismatch, goal_status_invalid_rejected/parse_valid, goal_done_or_cancelled_clears, goal_heartbeat_claim_requires_live_profile, batchKeysNodup_append_single/insertBatchItem_nodup/dedupeBatchItems_nodup/length_le, createBatch_rejects_invalid/bounds, claimItems_length_le/rejects_cancelled/only_queued, batch_done_plus_failed_le_length, desktopKeys_length, validDesktopSequence_bounds, validDesktopStep_false_read, validDesktopSeq_read_only_last, desktop_invalid_click_rejected/scroll_zero_rejected/wait_bound_rejected, contact_email_none_false/too_long_false, bundle_invalid_blank_rejected/too_long_rejected, control_label_blank_rejected, handoff_dispatch_requires_live_grant/checks_bounded/exhausted_not_dispatchable/no_dispatch, takeback_revokes_authority, replaceHandoff_resets_checks, paused_handoff_unauthorized, dead_grant_handoff_unauthorized, handoff_rollback_after_turn_in_progress, claim_desktop_sets_token/twice_none, cancel_after_claim_none/unclaimed_sets_cancelled, finish_desktop_requires_token_outcome/twice_none, desktop_active_requires_claim, interrupt_outcome_is_terminal; Plan/Approvals goal linkage and approval primitives. Fixtures resident.*, batches.*, handoffs.*, desktop.* cross-checked.",
+        "unmodeled": "PostgreSQL persistence/transactions/SQL predicates, wall-clock expiry and scheduling, daemon/goal heartbeat scheduler, life/initiative/presence/reflection/review/RSI proposal pipeline, project guidance rendering, real macOS desktop/TCC action execution, secret scanners/URL parsing beyond modeled predicates, batch idempotency hashing and DB id resolution, worker-session internals. Repo tests + fixtures cover these; no full-program proof is claimed.",
     },
     {
         "id": "resident-token-notch-scope",

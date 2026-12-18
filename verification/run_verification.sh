@@ -49,6 +49,12 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_token_budget.py" \
   "$ROOT/tests/test_playbooks.py" \
   "$ROOT/tests/test_self_model.py" \
+  "$ROOT/tests/test_tool_projection.py" \
+  "$ROOT/tests/test_capability_catalog.py" \
+  "$ROOT/tests/test_evidence_projection.py" \
+  "$ROOT/tests/test_request_projection_threading.py" \
+  "$ROOT/tests/test_context_window_catalog.py" \
+  "$ROOT/tests/test_resident_delegation_authority.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

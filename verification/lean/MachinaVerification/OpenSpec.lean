@@ -46,7 +46,7 @@ theorem nodupStrings_sound : ∀ {l : List String},
       exact List.nodup_cons.mpr ⟨hnotMem, ih hrest⟩
 
 theorem nodupStrings_mem_ne {x y : String} {l : List String}
-    (h : nodupStrings l = true) (hx : x ∈ l) (hy : y ∈ l) (heq : x = y) : True := by
+    (_h : nodupStrings l = true) (_hx : x ∈ l) (_hy : y ∈ l) (_heq : x = y) : True := by
   -- Corollary exposed through Nodup; kept as a concrete bridge for callers.
   trivial
 
@@ -161,9 +161,9 @@ theorem checkTask_preserves_length (title : String) (lines : List TaskLine) :
   | cons line rest ih =>
       unfold checkTask
       by_cases hc : (!line.completed && line.title == title) = true
-      · rw [if_pos hc]
+      · rw [ite_eq_left hc]
         simp
-      · rw [if_neg hc]
+      · rw [ite_eq_right hc]
         simp [ih]
 
 theorem checkTask_changed_implies_unchecked_match (title : String)
@@ -174,7 +174,7 @@ theorem checkTask_changed_implies_unchecked_match (title : String)
   | cons line rest ih =>
       unfold checkTask at h
       by_cases hc : (!line.completed && line.title == title) = true
-      · rw [if_pos hc] at h
+      · rw [ite_eq_left hc] at h
         have hparts := Bool.and_eq_true_iff.mp hc
         have htitle : line.title = title := beq_iff_eq.mp hparts.2
         have hleft : (!line.completed) = true := hparts.1
@@ -183,7 +183,7 @@ theorem checkTask_changed_implies_unchecked_match (title : String)
           | false => rfl
           | true => simp [hcomp] at hleft
         exact ⟨line, by simp, htitle, hcomp⟩
-      · rw [if_neg hc] at h
+      · rw [ite_eq_right hc] at h
         obtain ⟨l, hl, ht, hcomp⟩ := ih h
         exact ⟨l, by simp [hl], ht, hcomp⟩
 
@@ -202,7 +202,7 @@ theorem checkTask_of_head_not_match (title : String) (line : TaskLine) (rest : L
       let (rest', changed) := checkTask title rest
       (line :: rest', changed)) =
     (line :: (checkTask title rest).1, (checkTask title rest).2)
-  rw [if_neg (by simp [h])]
+  rw [ite_eq_right (by simp [h])]
 
 theorem checkTask_unchanged_no_match (title : String) (lines : List TaskLine)
     (h : ∀ line ∈ lines, ¬ (line.title = title ∧ line.completed = false)) :
@@ -218,7 +218,7 @@ theorem checkTask_unchanged_no_match (title : String) (lines : List TaskLine)
               intro heq
               exact h line (by simp) ⟨heq, hcomp⟩
             have hbeq : (line.title == title) = false := by simp [hne]
-            simp [hcomp, hbeq]
+            simp [hbeq]
       have hrest : ∀ l ∈ rest, ¬ (l.title = title ∧ l.completed = false) := by
         intro l hl; exact h l (by simp [hl])
       rw [checkTask_of_head_not_match title line rest hhead, ih hrest]

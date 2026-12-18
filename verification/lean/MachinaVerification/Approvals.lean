@@ -246,7 +246,7 @@ theorem resolve_fail_closed_durable_without_db (rec : Record) (v : Verdict) (p :
   · by_cases hState : (!rec.status.isPending || rec.consumed) = true
     · simp [hAgent, hState]
     · by_cases hSame : p = rec.agentId
-      · simp [hAgent, hState, hSame]
+      · simp [hState, hSame]
       · simp [hAgent, hState, hSame, hDurable]
 
 theorem resolve_result_status (db : Bool) (rec : Record) (v : Verdict) (p : String)
@@ -421,7 +421,7 @@ theorem get_owned_ok_implies_match (rec r : Record) (sid : Option String)
       simp only [hbF, Bool.false_eq_true, ite_false] at h
       by_cases hm : s = rec.sessionId
       · have hne : (s != rec.sessionId) = false := by simp [hm]
-        simp only [hne, ite_false] at h
+        simp only [hne] at h
         injection h with hr
         exact ⟨hr.symm, s, rfl, hm⟩
       · have hne : (s != rec.sessionId) = true := by simp [hm]

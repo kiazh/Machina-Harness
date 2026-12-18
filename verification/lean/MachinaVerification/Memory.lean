@@ -58,9 +58,9 @@ theorem mem_dedupeMemories {x : Memory} {ms : List Memory}
         | inl hacc =>
             unfold insertMemory at hacc
             by_cases hc : init.any (fun y => keyOf y == keyOf m) = true
-            · rw [if_pos hc] at hacc
+            · rw [ite_eq_left hc] at hacc
               exact Or.inl hacc
-            · rw [if_neg hc] at hacc
+            · rw [ite_eq_right hc] at hacc
               simp only [List.mem_append, List.mem_singleton] at hacc
               cases hacc with
               | inl hin => exact Or.inl hin
@@ -117,9 +117,9 @@ theorem insertMemory_nodup (acc : List Memory) (m : Memory)
     (h : KeysNodup acc) : KeysNodup (insertMemory acc m) := by
   unfold insertMemory
   by_cases hc : acc.any (fun x => keyOf x == keyOf m) = true
-  · rw [if_pos hc]
+  · rw [ite_eq_left hc]
     exact h
-  · rw [if_neg hc]
+  · rw [ite_eq_right hc]
     have hfalse : acc.any (fun x => keyOf x == keyOf m) = false :=
       boolFalse_of_not_true hc
     apply keysNodup_append_single h
@@ -198,8 +198,8 @@ theorem selectDigest_below_min_empty (maxItems maxChars : Nat) (ms : List Memory
     (h : maxChars < MIN_DIGEST_CHARS) : selectDigest maxItems maxChars ms = [] := by
   unfold selectDigest
   by_cases hm : maxItems = 0
-  · rw [if_pos hm]
-  · rw [if_neg hm, if_pos h]
+  · rw [ite_eq_left hm]
+  · rw [ite_eq_right hm, ite_eq_left h]
 
 theorem selectDigest_zero_items_empty (maxChars : Nat) (ms : List Memory) :
     selectDigest 0 maxChars ms = [] := by
@@ -210,10 +210,10 @@ theorem selectStepMem_length_le (maxItems : Nat) (sel : List Memory) (rem : Nat)
     (selectStepMem maxItems (sel, rem) m).1.length ≤ maxItems := by
   unfold selectStepMem
   by_cases hc : sel.length < maxItems ∧ memoryCost m ≤ rem
-  · rw [if_pos hc]
+  · rw [ite_eq_left hc]
     simp only [List.length_append, List.length_singleton]
     omega
-  · rw [if_neg hc]
+  · rw [ite_eq_right hc]
     exact hsel
 
 theorem selectStepMem_sum (maxItems : Nat) (sel : List Memory) (rem : Nat)
@@ -222,20 +222,20 @@ theorem selectStepMem_sum (maxItems : Nat) (sel : List Memory) (rem : Nat)
         (selectStepMem maxItems (sel, rem) m).2 = sumMemoryCost sel + rem := by
   unfold selectStepMem
   by_cases hc : sel.length < maxItems ∧ memoryCost m ≤ rem
-  · rw [if_pos hc]
+  · rw [ite_eq_left hc]
     simp only [sumMemoryCost_append, sumMemoryCost]
     omega
-  · rw [if_neg hc]
+  · rw [ite_eq_right hc]
 
 theorem selectDigest_length_le_items (maxItems maxChars : Nat) (ms : List Memory) :
     (selectDigest maxItems maxChars ms).length ≤ maxItems := by
   unfold selectDigest
   by_cases hm : maxItems = 0
-  · rw [if_pos hm]; simp
-  · rw [if_neg hm]
+  · rw [ite_eq_left hm]; simp
+  · rw [ite_eq_right hm]
     by_cases hc : maxChars < MIN_DIGEST_CHARS
-    · rw [if_pos hc]; simp
-    · rw [if_neg hc]
+    · rw [ite_eq_left hc]; simp
+    · rw [ite_eq_right hc]
       have aux : ∀ (xs : List Memory) (sel : List Memory × Nat),
           sel.1.length ≤ maxItems →
           (xs.foldl (selectStepMem maxItems) sel).1.length ≤ maxItems := by
@@ -252,11 +252,11 @@ theorem selectDigest_mem {x : Memory} {maxItems maxChars : Nat} {ms : List Memor
     (h : x ∈ selectDigest maxItems maxChars ms) : x ∈ ms := by
   unfold selectDigest at h
   by_cases hm : maxItems = 0
-  · rw [if_pos hm] at h; simp at h
-  · rw [if_neg hm] at h
+  · rw [ite_eq_left hm] at h; simp at h
+  · rw [ite_eq_right hm] at h
     by_cases hc : maxChars < MIN_DIGEST_CHARS
-    · rw [if_pos hc] at h; simp at h
-    · rw [if_neg hc] at h
+    · rw [ite_eq_left hc] at h; simp at h
+    · rw [ite_eq_right hc] at h
       have aux : ∀ (xs : List Memory) (sel : List Memory × Nat),
           x ∈ (xs.foldl (selectStepMem maxItems) sel).1 → x ∈ sel.1 ∨ x ∈ xs := by
         intro xs
@@ -270,12 +270,12 @@ theorem selectDigest_mem {x : Memory} {maxItems maxChars : Nat} {ms : List Memor
             | inl hacc =>
                 unfold selectStepMem at hacc
                 by_cases hcond : sel.1.length < maxItems ∧ memoryCost m ≤ sel.2
-                · rw [if_pos hcond] at hacc
+                · rw [ite_eq_left hcond] at hacc
                   simp only [List.mem_append, List.mem_singleton] at hacc
                   cases hacc with
                   | inl hs => exact Or.inl hs
                   | inr hm => exact Or.inr (by simp [hm])
-                · rw [if_neg hcond] at hacc
+                · rw [ite_eq_right hcond] at hacc
                   exact Or.inl hacc
             | inr hms => exact Or.inr (by simp [hms])
       have h' := aux (dedupeMemories ms) ([], _) h
@@ -288,15 +288,15 @@ theorem selectDigest_budget (maxItems maxChars : Nat) (ms : List Memory)
     sumMemoryCost (selectDigest maxItems maxChars ms) + DIGEST_HEADER_RESERVE ≤ maxChars := by
   unfold selectDigest
   by_cases hm : maxItems = 0
-  · rw [if_pos hm]; simp [sumMemoryCost]
+  · rw [ite_eq_left hm]; simp [sumMemoryCost]
     unfold DIGEST_HEADER_RESERVE MIN_DIGEST_CHARS at *
     omega
-  · rw [if_neg hm]
+  · rw [ite_eq_right hm]
     by_cases hc : maxChars < MIN_DIGEST_CHARS
-    · rw [if_pos hc]; simp [sumMemoryCost]
+    · rw [ite_eq_left hc]; simp [sumMemoryCost]
       unfold DIGEST_HEADER_RESERVE MIN_DIGEST_CHARS at *
       omega
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       have aux : ∀ (xs : List Memory) (sel : List Memory × Nat),
           sumMemoryCost (xs.foldl (selectStepMem maxItems) sel).1 +
               (xs.foldl (selectStepMem maxItems) sel).2 = sumMemoryCost sel.1 + sel.2 := by
@@ -317,11 +317,11 @@ theorem selectDigest_length_le_unique (maxItems maxChars : Nat) (ms : List Memor
     (selectDigest maxItems maxChars ms).length ≤ (dedupeMemories ms).length := by
   unfold selectDigest
   by_cases hm : maxItems = 0
-  · rw [if_pos hm]; simp
-  · rw [if_neg hm]
+  · rw [ite_eq_left hm]; simp
+  · rw [ite_eq_right hm]
     by_cases hc : maxChars < MIN_DIGEST_CHARS
-    · rw [if_pos hc]; simp
-    · rw [if_neg hc]
+    · rw [ite_eq_left hc]; simp
+    · rw [ite_eq_right hc]
       have aux : ∀ (xs : List Memory) (sel : List Memory × Nat),
           (xs.foldl (selectStepMem maxItems) sel).1.length ≤ sel.1.length + xs.length := by
         intro xs
@@ -333,10 +333,10 @@ theorem selectDigest_length_le_unique (maxItems maxChars : Nat) (ms : List Memor
             have hstep : (selectStepMem maxItems sel m).1.length ≤ sel.1.length + 1 := by
               unfold selectStepMem
               by_cases hcond : sel.1.length < maxItems ∧ memoryCost m ≤ sel.2
-              · rw [if_pos hcond]
+              · rw [ite_eq_left hcond]
                 simp only [List.length_append, List.length_singleton]
                 omega
-              · rw [if_neg hcond]
+              · rw [ite_eq_right hcond]
                 omega
             have hrest := ih (selectStepMem maxItems sel m)
             omega

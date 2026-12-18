@@ -233,10 +233,10 @@ theorem findTask_updateTask_same_key (tasks : List Task) (key : String)
         have hbeq : (t.key == t.key) = true := by simp
         have hbeq2 : ((f t).key == t.key) = true := by
           rw [hkey t]; simp
-        simp [List.map, List.find?, hbeq, hbeq2]
+        simp [List.map, List.find?, hbeq2]
       · have hbeq : (t.key == key) = false := by simp [hk]
         have hbeq2 : ((f t).key == key) = false := by rw [hkey t]; simp [hk]
-        simp only [List.map, List.find?, hbeq, hbeq2, Bool.false_eq_true, ite_false]
+        simp only [List.map, List.find?, hbeq, Bool.false_eq_true, ite_false]
         exact ih
 
 theorem findTask_some_mem {tasks : List Task} {key : String} {task : Task}
@@ -251,12 +251,12 @@ theorem approve_requires_draft_or_approved (c c' : Change)
     (c.status = .draft ∨ c.status = .approved) ∧ c'.status = .approved := by
   unfold approveChange at h
   by_cases hc : c.status.isApprovable = true
-  · rw [if_pos hc] at h
+  · rw [ite_eq_left hc] at h
     injection h with hEq
     subst hEq
     refine ⟨?_, rfl⟩
     cases hs : c.status <;> simp_all [ChangeStatus.isApprovable]
-  · rw [if_neg hc] at h
+  · rw [ite_eq_right hc] at h
     simp at h
 
 theorem archived_cannot_be_approved (c : Change) (h : c.status = .archived) :
@@ -268,11 +268,11 @@ theorem reopen_only_runnable_to_draft (c c' : Change)
     c.status.isReopenable = true ∧ c'.status = .draft := by
   unfold reopenChange at h
   by_cases hc : c.status.isReopenable = true
-  · rw [if_pos hc] at h
+  · rw [ite_eq_left hc] at h
     injection h with hEq
     subst hEq
     exact ⟨hc, rfl⟩
-  · rw [if_neg hc] at h
+  · rw [ite_eq_right hc] at h
     simp at h
 
 theorem reopen_archived_none (c : Change) (h : c.status = .archived) :
@@ -285,7 +285,7 @@ theorem start_unapproved_none (paused : Bool) (key : String) (c : Change)
   cases ht : findTask c.tasks key with
   | none => rfl
   | some task =>
-      simp only [ht, h, Bool.not_false, ite_true]
+      simp only [h, Bool.not_false, ite_true]
 
 theorem archived_cannot_start_task (paused : Bool) (key : String) (c : Change)
     (h : c.status = .archived) : startTask paused key c = none := by
@@ -343,7 +343,7 @@ theorem start_blocked_dependency_none (paused : Bool) (key : String) (c : Change
     (hRun : c.status.isRunnable = true) (hClosed : task.status.isClosed = false)
     (hNotPaused : paused = false) (depKey : String) (hDep : findTask c.tasks depKey = some dep)
     (hDepends : depKey ∈ task.dependsOn) (hNotDone : dep.status.isDone = false)
-    (hGoal : task.goalId = none) :
+    (_hGoal : task.goalId = none) :
     startTask paused key c = none := by
   have hdeps := depsDone_false_of_unfinished_dep c.tasks task depKey dep hDep hDepends hNotDone
   unfold startTask

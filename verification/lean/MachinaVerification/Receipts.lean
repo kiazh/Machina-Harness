@@ -88,7 +88,7 @@ theorem excerptChars_length_le (text : List Char) (maxChars : Nat) :
     (excerptChars text maxChars).length ≤ maxChars := by
   unfold excerptChars
   by_cases h1 : text.length ≤ maxChars
-  · simpa [h1] using h1
+  · simp [h1]
   · by_cases h2 : maxChars ≤ 8
     · simp [h1, h2, List.length_take]
       omega
@@ -135,9 +135,9 @@ theorem boundTaskBrief_length_le (text : List Char) (limit : Nat) :
   · by_cases h1 : text.length ≤ limit
     · simp [h0, h1]
     · by_cases h2 : limit ≤ truncMarker.length
-      · rw [if_neg h0, if_neg h1, if_pos h2, List.length_take]
+      · rw [ite_eq_right h0, ite_eq_right h1, ite_eq_left h2, List.length_take]
         exact Nat.min_le_left limit text.length
-      · rw [if_neg h0, if_neg h1, if_neg h2]
+      · rw [ite_eq_right h0, ite_eq_right h1, ite_eq_right h2]
         have hm : truncMarker.length = 26 := truncMarker_length
         have hheadLe := two_mul_div_three_le (limit - 26)
         have hheadText : ((limit - 26) * 2) / 3 ≤ text.length := by omega
@@ -347,9 +347,9 @@ theorem mem_dedupeReceipts_aux {r : Receipt} :
       | inl hacc =>
           unfold dedupeStep at hacc
           by_cases hc : init.any (fun y => receiptKey y == receiptKey x) = true
-          · rw [if_pos hc] at hacc
+          · rw [ite_eq_left hc] at hacc
             exact Or.inl hacc
-          · rw [if_neg hc] at hacc
+          · rw [ite_eq_right hc] at hacc
             simp only [List.mem_append, List.mem_singleton] at hacc
             cases hacc with
             | inl hi => exact Or.inl hi
@@ -422,11 +422,11 @@ theorem selectStep_length_le (limit : Nat) (sel : List Receipt) (rem : Nat)
     (selectStep limit (sel, rem) r).1.length ≤ limit := by
   unfold selectStep
   by_cases hc : (sel.length < limit && r.tokens + 1 ≤ rem) = true
-  · rw [if_pos hc]
+  · rw [ite_eq_left hc]
     have hlen : sel.length < limit := of_decide_eq_true (Bool.and_eq_true_iff.mp hc).1
     simp only [List.length_append, List.length_singleton]
     omega
-  · rw [if_neg hc]
+  · rw [ite_eq_right hc]
     exact hsel
 
 theorem selectStep_sum (limit : Nat) (sel : List Receipt) (rem : Nat)
@@ -435,11 +435,11 @@ theorem selectStep_sum (limit : Nat) (sel : List Receipt) (rem : Nat)
       sumCost sel + rem := by
   unfold selectStep
   by_cases hc : (sel.length < limit && r.tokens + 1 ≤ rem) = true
-  · rw [if_pos hc]
+  · rw [ite_eq_left hc]
     have hle : r.tokens + 1 ≤ rem := of_decide_eq_true (Bool.and_eq_true_iff.mp hc).2
     simp only [sumCost_append, sumCost]
     omega
-  · rw [if_neg hc]
+  · rw [ite_eq_right hc]
 
 theorem greedySelect_length_le (budget headerCost limit : Nat) (rs : List Receipt) :
     (greedySelect budget headerCost limit rs).length ≤ limit := by
@@ -483,12 +483,12 @@ theorem selectStep_mem {x : Receipt} {limit : Nat} {sel : List Receipt} {rem : N
     x ∈ sel ∨ x = r := by
   unfold selectStep at h
   by_cases hc : (sel.length < limit && r.tokens + 1 ≤ rem) = true
-  · rw [if_pos hc] at h
+  · rw [ite_eq_left hc] at h
     simp only [List.mem_append, List.mem_singleton] at h
     cases h with
     | inl hsel => exact Or.inl hsel
     | inr hx => exact Or.inr hx
-  · rw [if_neg hc] at h
+  · rw [ite_eq_right hc] at h
     exact Or.inl h
 
 theorem greedySelect_mem {x : Receipt} {budget headerCost limit : Nat}
@@ -580,15 +580,15 @@ theorem addUnique_mem_old {α : Type} [DecidableEq α] {x y : α} {xs : List α}
     (h : x ∈ xs) : x ∈ addUnique xs y := by
   unfold addUnique
   by_cases hc : y ∈ xs
-  · rw [if_pos hc]; exact h
-  · rw [if_neg hc]; simp [h]
+  · rw [ite_eq_left hc]; exact h
+  · rw [ite_eq_right hc]; simp [h]
 
 theorem addUnique_mem_new {α : Type} [DecidableEq α] (xs : List α) (y : α) :
     y ∈ addUnique xs y := by
   unfold addUnique
   by_cases hc : y ∈ xs
-  · rw [if_pos hc]; exact hc
-  · rw [if_neg hc]; simp
+  · rw [ite_eq_left hc]; exact hc
+  · rw [ite_eq_right hc]; simp
 
 def upsertArtifact (xs : List ArtifactEntry) (a : ArtifactEntry) : List ArtifactEntry :=
   xs.filter (fun e => !(e.artifact == a.artifact)) ++ [a]
