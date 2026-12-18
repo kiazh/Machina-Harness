@@ -1,0 +1,10 @@
+name = "machina_verification"
+version = "0.1.0"
+defaultTargets = ["MachinaVerification", "MachinaTests"]
+
+[[lean_lib]]
+name = "MachinaVerification"
+
+[[lean_exe]]
+name = "MachinaTests"
+root = "MachinaTests"
