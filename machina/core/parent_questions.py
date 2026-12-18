@@ -12,6 +12,60 @@ from typing import Any
 from machina.memory.redaction import redact_diagnostic
 from machina.observability.diagnostics import record_failure
 
+_PENDING_WORKER_QUESTIONS = """
+    FROM delegation_peer_messages note
+    JOIN sessions worker ON worker.id=note.sender_session_id
+        AND worker.parent_session_id=note.recipient_session_id AND NOT worker.is_fork
+        AND worker.claim_kind='turn' AND worker.claim_owner=note.question_turn_owner
+    JOIN resident_profile profile ON profile.session_id=note.recipient_session_id
+        AND profile.profile_key='default' AND NOT profile.paused
+    WHERE note.recipient_session_id=$1 AND note.parent_reply IS NULL
+      AND worker.claim_expires_at>clock_timestamp() AND EXISTS (
+          SELECT 1 FROM agent_messages assignment
+          WHERE assignment.child_session_id=worker.id
+            AND assignment.session_id=note.recipient_session_id AND assignment.status='running'
+      )
+"""
+
+
+async def queued_worker_questions(coordinator: uuid.UUID) -> list[dict[str, Any]]:
+    from machina.db.connection import db
+
+    rows = await db.fetch(
+        """SELECT note.id AS "questionId", worker.id::text AS "workerSessionId",
+                  note.sender_agent AS "worker", left(note.body,350) AS question """
+        + _PENDING_WORKER_QUESTIONS
+        + " ORDER BY note.id LIMIT 6",
+        coordinator,
+    )
+    return [dict(row) for row in rows]
+
+
+async def reply_to_worker(coordinator: uuid.UUID, question_id: int, reply: str) -> bool:
+    from machina.db.connection import db
+    from machina.observability.instrumentation import log_event
+
+    answered = await db.fetchval(
+        "WITH current_question AS MATERIALIZED (SELECT note.id,worker.claim_expires_at "
+        + _PENDING_WORKER_QUESTIONS
+        + """ AND note.id=$2 FOR UPDATE OF note FOR SHARE OF worker,profile)
+        UPDATE delegation_peer_messages note SET parent_reply=$3 FROM current_question queued
+        WHERE note.id=queued.id AND note.parent_reply IS NULL
+          AND queued.claim_expires_at>clock_timestamp() RETURNING note.sender_session_id
+        """,
+        coordinator,
+        question_id,
+        redact_diagnostic(reply),
+    )
+    if answered:
+        log_event(
+            "resident.worker_question.answered",
+            session_id=coordinator,
+            worker_id=answered,
+            question_id=question_id,
+        )
+    return bool(answered)
+
 
 class ParentQuestions:
     def __init__(self, agent: Any, session_id: uuid.UUID, objective: str) -> None:

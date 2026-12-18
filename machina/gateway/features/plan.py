@@ -8,6 +8,7 @@ from typing import Any
 from machina.gateway.errors import INVALID_PARAMS, RpcError
 from machina.gateway.features._common import _bool, _require_local_transport, _str
 from machina.plan import service
+from machina.resident.daemon import restore
 
 
 def _error(error: Exception) -> RpcError:
@@ -88,6 +89,7 @@ async def plan_task_start(gw: Any, params: dict[str, Any]) -> dict[str, Any]:
         result = await service.start_task(task_id)
     except ValueError as error:
         raise _error(error) from error
+    await restore(gw)
     return result
 
 

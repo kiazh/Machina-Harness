@@ -286,11 +286,31 @@ def _record_resume_wait(approval: object) -> None:
         pass
 
 
+async def _require_live_resident_worker(req: ActionRequest) -> None:
+    from machina.core.turns import owns_claim
+    from machina.resident.desktop import worker_turn
+
+    owner = worker_turn.get()
+    if owner is not None and not await owns_claim(*owner):
+        reason = "Maki's worker no longer owns this turn"
+        audit_permission_verdict("denied", req, reason=reason)
+        raise ApprovalDenied(reason)
+
+
 class PermissionBroker:
     @instrumented("permissions", "guard")
     async def guard(self, req: ActionRequest) -> ActionRequest:
         """Evaluate *req*; allow, await human approval, or raise."""
         req.turn_id = req.turn_id or _turn.get()
+        await _require_live_resident_worker(req)
+        if req.operation in ("tool.resident_desktop_press", "tool.resident_desktop_run"):
+            import sys
+
+            from machina.resident.desktop import worker_turn
+
+            owner = worker_turn.get()
+            if sys.platform != "darwin" or owner is None or str(owner[0]) != req.session_id:
+                raise ApprovalDenied("This desktop action requires a local Maki worker on macOS")
         log_event(
             "permissions.propose",
             operation=req.operation,
@@ -383,6 +403,16 @@ class PermissionBroker:
             raise ApprovalDenied("grant store unavailable") from None
         decision: Decision = decide(req, grants)
         decision = self._apply_policy(req, decision, policy, policy_resources, rule_decision)
+        if decision.verdict == "pending" and req.tool == req.operation == "delegate":
+            from machina.resident.runtime import allows_auto_safe_dispatch
+
+            if await allows_auto_safe_dispatch(req.session_id, req.turn_id, req.mode):
+                decision = Decision(
+                    "allowed",
+                    "Maki auto-safe worker dispatch",
+                    req,
+                    sensitive=decision.sensitive,
+                )
         log_event(
             "permissions.guard",
             operation=req.operation,
@@ -393,6 +423,19 @@ class PermissionBroker:
             session_id=req.session_id or None,
         )
         if decision.verdict == "allowed":
+            if req.operation in DESKTOP_OPERATIONS and not req.approval_id:
+                # The desktop queue keys one action to one approval row. Under
+                # a live full grant the standing grant IS the authorization,
+                # so record and claim that row without showing a card.
+                try:
+                    from machina.resident.store import approve_worker_desktop
+
+                    approval_id = await approve_worker_desktop(req)
+                except Exception:
+                    logger.exception("desktop full-grant authorization failed")
+                    approval_id = None
+                if approval_id:
+                    req.approval_id = approval_id
             # Stamp the immutable execution snapshot: backends execute
             # exactly what was authorized, even if globals change next.
             _stamp_execution(req)
@@ -417,6 +460,18 @@ class PermissionBroker:
             reason = "the operator already denied this action in this turn"
             audit_permission_verdict("denied", req, reason=reason)
             raise ApprovalDenied(reason)
+        if req.tool == "mcp_call":
+            from machina.resident.store import approve_worker_connector
+
+            if approval_id := await approve_worker_connector(req):
+                if not await _store.claim_execution(
+                    approval_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
+                ):
+                    raise ApprovalDenied("approval already consumed")
+                req.approval_id = approval_id
+                _stamp_execution(req)
+                audit_permission_verdict("allowed", req, reason="resident standing connector grant")
+                return req
         audit_permission_verdict("pending", req, reason=decision.reason)
         if handler is None:
             return await self._guard_headless(req)
@@ -603,6 +658,7 @@ class PermissionBroker:
         if rec.get("digest") != req.digest:
             audit_permission_verdict("denied", req, reason="action changed after approval")
             raise ApprovalDenied("action changed after approval; re-approval required") from None
+        await _require_live_resident_worker(req)
         # Execution claim: exactly one executor per approval (LP-01).
         if not await _store.claim_execution(
             req.request_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
@@ -651,6 +707,7 @@ class PermissionBroker:
                 _notify_resolution({**approval, "status": "expired"})
             raise NeedsApproval({**approval, "status": "expired"}) from None
         if state == "approved" and not current.get("consumed"):
+            await _require_live_resident_worker(req)
             if current.get("digest") == req.digest and await _store.claim_execution(
                 req.request_id, digest=req.digest, session_id=req.session_id, agent_id=req.agent_id
             ):

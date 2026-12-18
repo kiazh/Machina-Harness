@@ -135,6 +135,7 @@ _RUNTIME_SCHEMA_FILES = (
     "delegation_schema.sql",
     "image_context_schema.sql",
     "soulspec_schema.sql",
+    "resident_schema.sql",
     "plan_schema.sql",
     "connector_receipts_schema.sql",
     "steering_schema.sql",
@@ -383,10 +384,12 @@ ALTER TABLE optimization_shadow_events
 """
 
 # Audit hot-path indexes (2026-11-29). Additive/idempotent for existing DBs;
-# schema.sql carry the same indexes for fresh installs.
+# schema.sql/resident_schema.sql carry the same indexes for fresh installs.
 _AUDIT_HOT_INDEXES_MIGRATION = """
 CREATE INDEX IF NOT EXISTS idx_sessions_title_fts
     ON sessions USING GIN (to_tsvector('english', COALESCE(title, '')));
+CREATE INDEX IF NOT EXISTS idx_resident_events_recent
+    ON resident_events(created_at DESC, id DESC);
 """
 
 

@@ -49,37 +49,35 @@ def _http_approval_error(error: ApprovalError) -> HTTPException:
     return HTTPException(500, "approval decision failed")
 
 
-@router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
-async def list_approvals(sessionId: uuid.UUID) -> dict[str, Any]:
-    """List pending human approvals for a session (poll-based recovery)."""
-    session = await session_manager.get(sessionId)
-    if session is None:
-        raise HTTPException(404, "session not found")
-    return {"approvals": await approval_service.list_pending(sessionId)}
-
-
-@router.post("/api/v1/approvals/{request_id}/resolve")
-async def resolve_approval(
+async def apply_approval_decision(
     request_id: str,
-    req: ResolveApprovalRequest,
-    principal: str = Depends(require_principal),
+    *,
+    session_id: uuid.UUID | str | None,
+    verdict: str,
+    grant: str,
+    principal: str,
 ) -> dict[str, Any]:
-    """Resolve a pending approval. Ownership enforced via stored session binding."""
+    """Apply one human decision with the shared, exact approval semantics.
+
+    Shared by the operator route and the mobile facade so a phone can never
+    get a looser interpretation of approval ownership, verdicts, or grants.
+    """
     try:
         decision = await approval_service.resolve(
             request_id,
-            session_id=req.sessionId,
-            verdict=req.verdict,
-            grant=req.grant,
+            session_id=session_id,
+            verdict=verdict,
+            grant=grant,
             principal=principal,
         )
     except ApprovalError as error:
         raise _http_approval_error(error) from None
+    record = decision.record
     event = {
         "type": "approval.resolved",
         "requestId": request_id,
-        "sessionId": decision.record.get("session_id"),
-        "turnId": decision.record.get("turn_id") or "",
+        "sessionId": record.get("session_id"),
+        "turnId": record.get("turn_id") or "",
         "status": decision.verdict,
     }
     # Replay/visibility only: the decision is already durable. A replay write
@@ -89,8 +87,8 @@ async def resolve_approval(
         from machina.core import turn_events
 
         await turn_events.append(
-            str(decision.record.get("session_id") or req.sessionId),
-            str(decision.record.get("turn_id") or ""),
+            str(record.get("session_id") or session_id),
+            str(record.get("turn_id") or ""),
             "approval.resolved",
             event,
         )
@@ -111,6 +109,31 @@ async def resolve_approval(
             f"/api/v1/approvals/{request_id}/resume" if decision.verdict == "approved" else None
         ),
     }
+
+
+@router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
+async def list_approvals(sessionId: uuid.UUID) -> dict[str, Any]:
+    """List pending human approvals for a session (poll-based recovery)."""
+    session = await session_manager.get(sessionId)
+    if session is None:
+        raise HTTPException(404, "session not found")
+    return {"approvals": await approval_service.list_pending(sessionId)}
+
+
+@router.post("/api/v1/approvals/{request_id}/resolve")
+async def resolve_approval(
+    request_id: str,
+    req: ResolveApprovalRequest,
+    principal: str = Depends(require_principal),
+) -> dict[str, Any]:
+    """Resolve a pending approval. Ownership enforced via stored session binding."""
+    return await apply_approval_decision(
+        request_id,
+        session_id=req.sessionId,
+        verdict=req.verdict,
+        grant=req.grant,
+        principal=principal,
+    )
 
 
 @router.post("/api/v1/approvals/{request_id}/resume", dependencies=[Depends(require_api_key)])

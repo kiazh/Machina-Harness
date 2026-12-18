@@ -12,11 +12,11 @@ Where practical, claims name the file, test, or live registry that pins them.
 
 | Entity | Count | Source |
 | --- | ---: | --- |
-| Built-in tools | 74 | `machina.tools.base.registry.visible_tools` |
-| Tool groups | 15 | `TOOL_GROUPS` |
+| Built-in tools | 88 | `machina.tools.base.registry.visible_tools` |
+| Tool groups | 16 | `TOOL_GROUPS` |
 | Providers | 20 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
-| Mechanisms | 22 | `MECHANISMS` |
+| Mechanisms | 23 | `MECHANISMS` |
 | Playbooks | 11 | `machina.core.playbooks.PLAYBOOKS` |
 | Modes | 4 | `machina.core.session_mode.MODES` |
 | Workflows | 8 | `WORKFLOWS` |
@@ -86,7 +86,7 @@ The gateway is the shared JSON-RPC feature registry for the TUI and HTTP /rpc. A
 
 ## Tools, effects, and permissions
 
-The live registry defines 74 built-in tools in 15 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
+The live registry defines 88 built-in tools in 16 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
 
 - Effects vocabulary includes fs.read, fs.write, exec, net, memory, rag.read, rag.write, context.read, skill.read, delegate, and desktop. Effects are declared facts; the broker decides allow, deny, or review for the exact action. Some read-only or control tools declare no effects and still follow policy.
 - Only the offered set is callable now. Dynamic projection and role all-tools can hide tools from a child; tool_search/tool_invoke are the prefix-stable discovery path, while tool_load is the legacy direct-schema path.
@@ -166,6 +166,21 @@ The live registry defines 74 built-in tools in 15 groups. A tool's name is not a
 | `harness_features` | `none` | Inspect the live capability inventory of installed external harnesses: available models, agents, MCP servers, auth providers, and plugins. |
 | `harness_catalog` | `none` | Return Machina's capability catalog: the deep section index, workflows, surfaces, mechanisms, every built-in tool with effects, providers, modes, job… |
 | `harness_playbook` | `none` | Read a deterministic quality checklist for a task type: bug-fix, feature, refactor, perf, review, research, explore. |
+| **resident** | | |
+| `resident_workers` | `none` | Read Maki's own delegated worker tasks and their actual current status. |
+| `resident_project_inspect` | `none` | Inspect an explicitly granted Harness project, its recent history, workers, and exact pending approvals. |
+| `resident_project_direct` | `none` | Steer an existing Harness turn or submit its next prompt when idle, under an explicit project grant. |
+| `resident_project_checkpoint` | `none` | Save a source-grounded handoff checkpoint. |
+| `resident_reply_worker` | `none` | Answer one of Maki's pending worker questions by its exact question ID. |
+| `resident_remember` | `none` | Store a stable fact or preference in Maki's core memory when the operator asks you to remember it. |
+| `resident_voice_update` | `none` | Record one bounded note about how Maki should sound. |
+| `resident_contact_email` | `none` | Read the contact email the operator explicitly saved. |
+| `resident_pending_approvals` | `none` | List approvals currently waiting for the user. |
+| `resident_proxy_resolve` | `none` | Resolve a pending approval on the user's behalf. |
+| `resident_batch_create` | `none` | Create durable batch work. Items are JSON objects. |
+| `resident_batch_claim` | `none` | Claim up to N queued items from a batch for processing. |
+| `resident_batch_finish` | `none` | Record the terminal status of a claimed batch item. |
+| `resident_batch_status` | `none` | Summarize one batch and its latest items. |
 | **routing** | | |
 | `route_explain` | `none` | Inspect the connected-model inventory and the role-specific route Machina would choose for a prompt. |
 | `model_inventory` | `none` | List connected models with their role-fit scores, context, tool support, and whether the route is native/proxy/MCP. |
@@ -369,7 +384,7 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - steering — queued mid-turn user guidance applied at safe tool boundaries
 - questions — interactive multiple-choice questions that pause and resume the current turn
 - terminal — foreground commands, background shell jobs, and deferred compute with output, wait, and stop
-- context — typed chunks, token budget, projection, compaction/checkpoints, continuity, prompt-matched archive, ranked artifacts, whole-line packing, reducers
+- context — typed chunks, token budget, projection, receipt compaction, continuity, archive, artifacts, reducers
 - memory — consolidation, scoring, dedupe, redaction/provenance, optional approval, hybrid retrieval, digest, growth/RSI
 - permissions — canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation
 - routing — connected-model inventory; planner/supervisor/worker/utility fit; cost tiers; pins and fallbacks; native/proxy/MCP transports
@@ -380,24 +395,25 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - rag — document ingestion, embeddings, hybrid search, dynamic pgvector/turbovec dense backend, optional compact vector storage, reranking
 - workspace — editor, explorer, language servers, quick open, diagnostics, git review
 - web — search, extract, crawl, research, public browser, OpenCLI
-- artifacts — store-before-publish, character paging, ranked full-text/trigram search with cursors, metadata inspection
+- artifacts — store-before-publish, paging, ranked search with cursors, metadata
 - mcp — catalog-first remote tools, namespaced calls, optional OAuth
 - interop — register Machina's MCP server with external harnesses, or delegate bounded work to them
 - host — persistent remote shell; /host setup installs tmux/ttyd and a loopback browser bridge, with start/status/url/attach/stop; host-level installs need human consent
 - media — inline images from the UI, pinned now-playing control
 - observability — audit events, traces, metrics, diagnostics, safe logging
 - accounting — normalized usage, cache categories, pricing provenance, budgets
+- resident — Maki companion: core memory, goals, project handoffs, worker batches, desktop actions
 
 ## Workflows
 
-- install_skill — GitHub repo: repo_stage(url) -> show the digest -> if the user asked to install, repo_activate(digest); its approval card confirms. Installed skills get schema-v2 metadata once. Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. Single skill file or URL: skill_learn(source) or `machina learn <source>`; both generate metadata.
-- install_mcp — HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). A GitHub repo is not an endpoint: repo_stage reports config drafts; human reviews /mcp. Approval is required; OAuth needs browser consent.
-- change_setting — Read: config_get(key=...) or harness_status. Set a non-secret key: config_set(key, value, persist=true) with approval, or `machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. Machina config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); never edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key.
-- add_provider — Machina provider: `/provider add` in the TUI, or `machina providers add NAME BASE_URL` in a shell (hidden key prompt; `--no-key` for local endpoints; optionally `--key` only when the user supplied it). It writes the entry to ~/.machina/providers.json and the key to ~/.machina/.env as MACHINA_PROVIDER_<NAME>_API_KEY. Then pick a model with `/models` or `machina config-set model <id> --persist`; inspect with `machina providers list` / `machina providers models NAME`. Never edit ~/.config/opencode/opencode.json (or Codex/Hermes configs) for a Machina provider request; use those only when the user explicitly asks to change that harness. If a key or UI prompt is needed, give the user the exact `/provider add` command/step.
+- install_skill — GitHub repo: repo_stage(url) -> show the digest -> if the user asked to install, repo_activate(digest); its approval card confirms. Installed skills get schema-v2 metadata once. Repo agents/commands/plugins are inventory only; MCP drafts need /mcp review. Single skill file or URL: skill_learn(source) or `machina learn <source>`.
+- install_mcp — HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). A GitHub repo is not an endpoint: repo_stage reports config drafts; /mcp reviews. Approval is required; OAuth needs browser consent.
+- change_setting — Read: config_get(key=...) or harness_status. Set a non-secret key: config_set(key, value, persist=true) with approval, or `machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. Config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); never edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key.
+- add_provider — Use `/provider add` or `machina providers add NAME BASE_URL` (hidden key prompt; `--no-key` for local endpoints; `--key` only when supplied). It writes ~/.machina/providers.json and MACHINA_PROVIDER_<NAME>_API_KEY in ~/.machina/.env. Pick a model with `/models` or `machina config-set model <id> --persist`. Never edit ~/.config/opencode/opencode.json or Codex/Hermes configs unless the user asks to change that harness; when a key or UI prompt is needed, give the exact `/provider add` step.
 - add_subagent — Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with name, description, system_prompt, tools[], optional model/provider, and task_families[]. Repo agent docs are inventory only. Auto-routing covers the 75 built-ins.
 - self_host — /host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs and consent are human steps; the agent cannot drive TUI overlays.
 - inspect_self — The self-model brief answers identity, architecture, tools, providers, authority, context/memory/RAG, workflows, delegation, extensions, operations, limits, and self-change rules. harness_catalog(section) returns one precise section; harness_status returns live flags and learning state; /help lists TUI commands.
-- inspect_storage — `machina storage report` measures table/index/vector bytes, retention, and the resolved backend policy. `machina storage compact --dry-run` then `machina storage compact --yes --model <id>` moves float32 RAG vectors to turbovec and drops the pgvector indexes; `machina storage rebuild` re-embeds canonical text if the cache is lost; `machina storage prune --yes` runs retention.
+- inspect_storage — `machina storage report` shows bytes and retention. `compact --dry-run` then `compact --yes --model <id>` moves float32 RAG vectors to turbovec; `machina storage rebuild` re-embeds canonical text; `prune --yes` runs retention.
 
 ## Configuration keys named by this model
 

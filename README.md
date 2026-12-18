@@ -301,6 +301,10 @@ The model gets a fitted view. The original evidence remains recoverable.
 - Live session, agent, shell, tool, MCP, and job status.
 - `/attach` shares unsaved content; a visible pane grants no file or command permission.
 
+### Maki companion
+
+This branch also ships Maki: the native macOS notch companion, resident heartbeat, personal projects, and the narrow paired-device mobile API. Maki uses the same turn engine, PostgreSQL state, and permission broker; the resident tools stay scoped to the resident session. See [RESIDENT.md](docs/RESIDENT.md), [REMOTE_MOBILE.md](docs/REMOTE_MOBILE.md), and [notch/README.md](notch/README.md).
+
 ### RAG in the same database
 
 - Structure-aware document chunking.

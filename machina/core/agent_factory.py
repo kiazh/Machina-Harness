@@ -119,6 +119,7 @@ async def build_agent_for_session(
     default_model: str | None = None,
     authority: dict | None = None,
     delegated: bool | None = None,
+    resident_worker: bool = False,
 ):
     """Build a ReActAgent honoring definition + shared services + authority.
 
@@ -189,6 +190,20 @@ async def build_agent_for_session(
         allowed_tools = None
         agent_id = session.agent_id
 
+    resident_coordinator = False
+    resident_worker_tools = allowed_tools
+    if not delegated and requested == "harness":
+        from machina.resident.runtime import COORDINATOR_TOOLS, PROJECT_TOOLS, is_coordinator
+
+        resident_coordinator = await is_coordinator(getattr(session, "id", None))
+        if resident_coordinator:
+            from machina.resident.project_handoffs import active_handoff
+
+            resident_tools = PROJECT_TOOLS if active_handoff.get() else COORDINATOR_TOOLS
+            allowed_tools = [
+                name for name in resident_tools if allowed_tools is None or name in allowed_tools
+            ]
+
     llm = get_provider(provider=provider_name, model=model)
 
     rag_pipeline = None
@@ -253,8 +268,12 @@ async def build_agent_for_session(
             allowed_tools=allowed_tools,
             soul_spec=soul_spec,
             delegated=delegated,
-            dynamic_tools=bool(config.get("dynamic_tool_loading")),
+            resident_worker=resident_worker,
+            dynamic_tools=not resident_coordinator and bool(config.get("dynamic_tool_loading")),
         )
+        agent.resident_coordinator = resident_coordinator
+        if resident_coordinator:
+            agent.resident_worker_tools = resident_worker_tools
     except BaseException:
         from machina.core.background_tasks import await_joined
 

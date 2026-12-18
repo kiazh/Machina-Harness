@@ -361,6 +361,10 @@ def init(
             raise typer.Exit(1) from None
         finally:
             await db.close()
+        from machina.resident.token import ensure_notch_token, notch_token_path
+
+        ensure_notch_token()
+        console.print(f"  Notch token: [green]✓[/green] {notch_token_path()}")
         console.print()
         output.success("Machina initialized!")
         output.muted("Run `machina` to open the interactive UI.")
@@ -477,6 +481,9 @@ def setup(
         False,
         "--skip-init",
         help="Write .env only; do not create/verify the database schema",
+    ),
+    without_desktop: bool = typer.Option(
+        False, "--without-desktop", help="Set up Machina without installing the macOS companion"
     ),
 ):
     """First-launch setup — write .env, then provision and verify the schema.
@@ -858,6 +865,22 @@ def setup(
                 "Fix the database issue above, then run `machina init`."
             )
             raise
+    else:
+        console.print()
+        output.muted("Skipped schema creation (--skip-init). Run `machina init` when ready.")
+
+    if not skip_init and not without_desktop:
+        from machina.resident import setup as desktop
+
+        if desktop.supported():
+            console.print("[bold]Setting up Maki on this Mac…[/bold]")
+            try:
+                with output.spinner("Verifying the desktop companion…"):
+                    app = desktop.setup_desktop(target, allow_consent=not non_interactive)
+            except desktop.DesktopSetupError as error:
+                output.error(str(error))
+                raise typer.Exit(1) from None
+            output.success(f"Maki is running and connected from {app}.")
     console.print()
     for line in wizard_messages:
         output.muted(line)

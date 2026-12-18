@@ -132,6 +132,7 @@ const COMMAND_CATEGORIES: Record<string, string> = {
 	growth: "Learning",
 	rsi: "Learning",
 	skills: "Learning",
+	agent: "Learning",
 	agents: "Learning",
 	delegate: "Learning",
 	models: "Models",

@@ -2,7 +2,7 @@
 
 Markdown under ``openspec/changes/<id>/`` remains the reviewable source. The
 database index is refreshed from it, and the execution state is linked back
-between the source files and the durable task index.
+from arbitrary task rows to the resident goal that runs a task.
 """
 
 from __future__ import annotations
@@ -380,10 +380,10 @@ async def _task_change_info(task_id: str) -> dict[str, str]:
 
 
 async def start_task(task_id: str) -> dict[str, Any]:
-    task = await store.start_task(task_id)
+    goal = await store.start_task(task_id)
     info = await _task_change_info(task_id)
     return {
-        **task,
+        "goal": goal,
         "change": await detail(info["change_id"], info["workspace_root"]),
     }
 

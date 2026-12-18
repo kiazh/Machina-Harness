@@ -23,9 +23,11 @@ integration.
 
 ## Agent skills
 
-### Harness acceptance
+### Maki and Harness acceptance
 
-Verify the workflows users run in the terminal. Check Setup, a prompt and queued follow-up, approval, change review, and resumption after interruption.
+Read [what done looks like](docs/MAKI_AND_HARNESS_DONE.md) before debugging Maki
+or the Harness or judging either complete. Use its user-facing checks and
+explain outcomes in plain language.
 
 ### Spec-driven work
 

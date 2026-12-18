@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -210,7 +211,7 @@ async def test_plan_write_scopes_the_change_to_the_current_chat(workspace, monke
 
 
 @pytest.mark.asyncio
-async def test_plan_store_prepares_the_task_prompt_and_closes_the_change(
+async def test_plan_store_links_a_goal_and_closes_the_change(
     disposable_postgres, tmp_path, monkeypatch
 ):
     from machina.plan import store
@@ -243,12 +244,30 @@ async def test_plan_store_prepares_the_task_prompt_and_closes_the_change(
         await store.start_task(task["id"])
 
     await store.approve(change["id"])
-    started = await store.start_task(task["id"])
-    assert started["taskId"] == task["id"]
-    assert "Task: Implement the slice" in started["prompt"]
-    assert "It works" in started["prompt"]
+    await disposable_postgres.execute(
+        "INSERT INTO resident_profile (profile_key, paused) VALUES ('default', TRUE) "
+        "ON CONFLICT (profile_key) DO UPDATE SET paused = TRUE"
+    )
+    with pytest.raises(ValueError, match="resume Maki"):
+        await store.start_task(task["id"])
+    await disposable_postgres.execute(
+        "UPDATE resident_profile SET paused = FALSE WHERE profile_key = 'default'"
+    )
+    goal = await store.start_task(task["id"])
+    assert goal["id"]
     [task] = await store.list_tasks(change["id"])
     assert task["status"] == "running"
+    assert task["goal_id"] == goal["id"]
+
+    worker_id = uuid.uuid4()
+    await disposable_postgres.execute(
+        "UPDATE resident_goals SET heartbeat_worker_id=$1 WHERE id=$2",
+        worker_id,
+        goal["id"],
+    )
+    assert await store.worker_finished(worker_id, "complete") == 1
+    [task] = await store.list_tasks(change["id"])
+    assert task["status"] == "review"
 
     finished = await store.finish_task(task["id"], evidence="focused tests pass")
     assert finished["remaining"] == 0
@@ -299,7 +318,7 @@ async def test_service_approve_start_finish_and_archive(disposable_postgres, tmp
     detail = await service.detail("plan-work-graph")
     task = detail["tasks"][0]
     started = await service.start_task(task["id"])
-    assert started["taskId"]
+    assert started["goal"]["id"]
     with pytest.raises(ValueError, match="running"):
         await service.write_change(
             "plan-work-graph",
@@ -417,14 +436,16 @@ async def test_plan_task_dependencies_block_start(disposable_postgres, tmp_path,
     )
     assert second["dependencies_done"] is True
     goal = await store.start_task(second["id"])
-    assert goal["taskId"]
+    assert goal["id"]
 
 
 @pytest.mark.asyncio
 async def test_plan_task_cancel_and_retry(disposable_postgres, tmp_path, monkeypatch):
     from machina.plan import store
+    from machina.resident import store as resident_store
 
     monkeypatch.setattr(store, "db", disposable_postgres)
+    monkeypatch.setattr(resident_store, "db", disposable_postgres)
     change = await store.ensure_change(str(tmp_path), "cancel-change", "Cancel", "")
     key = core.task_key("Try it")
     await store.sync_tasks(
@@ -450,11 +471,16 @@ async def test_plan_task_cancel_and_retry(disposable_postgres, tmp_path, monkeyp
     assert cancelled["status"] == "cancelled"
     [task] = await store.list_tasks(change["id"])
     assert task["status"] == "cancelled"
+    goal_status = await disposable_postgres.fetchval(
+        "SELECT status FROM resident_goals WHERE id=$1", __import__("uuid").UUID(goal["id"])
+    )
+    assert goal_status == "cancelled"
+
     await store.retry_task(task["id"])
     [task] = await store.list_tasks(change["id"])
-    assert task["status"] == "pending"
+    assert task["status"] == "pending" and task["goal_id"] is None
     retried = await store.start_task(task["id"])
-    assert retried["taskId"] == goal["taskId"]
+    assert retried["id"] and retried["id"] != goal["id"]
 
 
 @pytest.mark.asyncio

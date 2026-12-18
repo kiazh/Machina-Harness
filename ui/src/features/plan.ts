@@ -43,9 +43,14 @@ const HELP = [
 	"list — plans in this chat",
 	"show [changeId] — proposal, specs, and tasks",
 	"approve [changeId] — approve the draft before work starts",
-	"start [task] — prepare a task prompt for this chat",
+	"start [task] — queue a task through the resident worker",
 	"done <task> <evidence...> — close a reviewed task",
+	"cancel <task> — stop a running/queued task and keep it for retry",
+	"retry <task> — reset a stopped/blocked task to pending",
 	"archive [changeId] — apply delta specs and archive",
+	"publish <changeId> [issues|pr] — confirmed GitHub publication",
+	"clear [finished|all] — remove plan rows from Work (files stay)",
+	"sync — re-index active OpenSpec changes from disk",
 ].join("\n");
 
 const GUIDED = [
@@ -209,12 +214,26 @@ async function revisePlan(host: FeatureHost, change: PlanChange, request: string
 	host.print("Revision sent.", "guidance");
 }
 
+const PLAN_OPTIONS = [
+	"list",
+	"show",
+	"approve",
+	"start",
+	"done",
+	"cancel",
+	"retry",
+	"archive",
+	"publish",
+	"clear",
+	"sync",
+];
+
 export const planCommand: Command = {
 	name: "plan",
-	argumentHint: "[list|show|approve|start|done|archive]",
+	argumentHint: `[${PLAN_OPTIONS.join("|")}]`,
 	description: "Plan this chat with OpenSpec",
 	getArgumentCompletions: () => [
-		...["list", "show", "approve", "start", "done", "archive"].map((value) => ({
+		...PLAN_OPTIONS.map((value) => ({
 			value,
 			label: value,
 			description:
@@ -293,15 +312,19 @@ export const planCommand: Command = {
 					host.print(`Blocked by ${task.blocked_by?.join(", ") || "an earlier task"}.`, "warning");
 					return;
 				}
-				const result = await host.request<{ change: PlanChange; prompt: string }>(
+				const result = await host.request<{ change: PlanChange; prompt?: string }>(
 					"plan.task.start",
 					{ taskId: task.id },
 				);
-				if (host.prefillInput) {
-					host.prefillInput(result.prompt);
-					host.print("Task prompt ready in the composer. Send it to start the turn.", "success");
+				if (result.prompt) {
+					if (host.prefillInput) {
+						host.prefillInput(result.prompt);
+						host.print("Task prompt ready in the composer. Send it to start the turn.", "success");
+					} else {
+						host.print(result.prompt, "plain");
+					}
 				} else {
-					host.print(result.prompt, "plain");
+					host.print(`Queued task in ${result.change.change_id}.`, "success");
 				}
 				printSummary(result.change, host);
 				return;
@@ -328,6 +351,26 @@ export const planCommand: Command = {
 				host.print(`Closed task in ${result.change.change_id}.`, "success");
 				return;
 			}
+			case "cancel": {
+				const taskId = rest.trim();
+				if (!taskId) {
+					host.print("Usage: /plan cancel <taskId>", "plain");
+					return;
+				}
+				await host.request("plan.task.cancel", { taskId });
+				host.print("Task stopped. Use /plan retry to try again.", "success");
+				return;
+			}
+			case "retry": {
+				const taskId = rest.trim();
+				if (!taskId) {
+					host.print("Usage: /plan retry <taskId>", "plain");
+					return;
+				}
+				await host.request("plan.task.retry", { taskId });
+				host.print("Task reset to pending.", "success");
+				return;
+			}
 			case "archive": {
 				const explicit = rest.trim();
 				const change = await choosePlan(host, explicit || undefined);
@@ -342,8 +385,48 @@ export const planCommand: Command = {
 				host.print(`Archived to ${result.path} (${result.applied.join(", ") || "no specs"}).`, "success");
 				return;
 			}
+			case "publish": {
+				const [changeId, target = "issues", workspaceRoot] = rest.split(/\s+/).filter(Boolean);
+				if (!changeId) {
+					host.print("Usage: /plan publish <changeId> [issues|pr] [workspaceRoot]", "plain");
+					return;
+				}
+				if (!await confirm(host, `Publish ${target} for ${changeId}?`, "Publish")) return;
+				const result = await host.request<{
+					target: string;
+					url?: string;
+					published?: Array<{ url: string }>;
+				}>("plan.publish", {
+					changeId,
+					target,
+					confirm: true,
+					...(workspaceRoot ? { workspaceRoot } : {}),
+				});
+				const published = (result.published ?? []).map((item) => item.url).join("\n");
+				host.print(result.url ?? (published || "Published."), "success");
+				return;
+			}
+			case "clear": {
+				const scope = rest.trim() || "finished";
+				if (!["finished", "all"].includes(scope)) {
+					host.print("Usage: /plan clear [finished|all]", "plain");
+					return;
+				}
+				if (!await confirm(host, `Clear ${scope} plans from Work? Files stay on disk.`, "Clear")) return;
+				const result = await host.request<{ cleared: number }>("plan.clear", {
+					scope,
+					confirm: true,
+				});
+				host.print(`Cleared ${result.cleared} plan(s) from Work.`, "success");
+				return;
+			}
+			case "sync": {
+				const result = await host.request<{ changes: PlanChange[] }>("plan.sync");
+				host.print(`Indexed ${result.changes.length} plan(s).`, "success");
+				return;
+			}
 			default: {
-				const planOptions = ["list", "show", "approve", "start", "done", "archive"];
+				const planOptions = PLAN_OPTIONS;
 				const suggestion = raw.includes(" ") ? undefined : closestName(raw, planOptions);
 				if (suggestion && suggestion !== raw.toLowerCase()) {
 					host.print(

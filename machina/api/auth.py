@@ -35,6 +35,7 @@ from machina.security.secrets import get_secret
 logger = logging.getLogger(__name__)
 
 API_KEY_ENV = "MACHINA_API_KEY"
+NOTCH_HEADER = "X-Machina-Notch"
 
 #: Operator credentials retain the historical full surface. Device scopes are
 #: intersected with MOBILE_SCOPES at resolution time.
@@ -201,8 +202,13 @@ async def require_api_key(
 async def require_rpc_auth(
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    x_machina_notch: str | None = Header(default=None, alias="X-Machina-Notch"),
 ) -> AuthContext:
-    """Authenticate an operator for ``/rpc`` and return its principal context."""
+    """Authenticate /rpc with an operator credential or the local notch token."""
+    from machina.resident.token import is_notch_token
+
+    if is_notch_token(x_machina_notch):
+        return AuthContext(principal="notch", scopes=ALL_SCOPES, method="notch")
     auth = await authenticate(authorization, x_api_key)
     _reject_device(auth, "/rpc")
     return auth

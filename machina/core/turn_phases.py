@@ -328,10 +328,17 @@ class TurnPhases:
         ``run`` and ``run_stream`` shared this whole block; only the terminal
         event shape differs at the call sites.
         """
+        from machina.resident.runtime import reply_receipt
 
+        receipt = reply_receipt(session_id)
         chunk = _assistant_chunk(session_id, self.agent.agent_id, content)
+        if receipt:
+            chunk["id"] = str(receipt.chunk_id)
+            chunk["payload"].update(receipt.metadata(failed=outcome != "completed"))
         pending_chunks.append(chunk)
-        await self.agent._flush_pending_chunks(pending_chunks)
+        flushed = await self.agent._flush_pending_chunks(pending_chunks)
+        if receipt and flushed:
+            receipt.persisted = True
         try:
             await session_manager.update_activity(session_id)
         except asyncio.CancelledError:
@@ -409,7 +416,9 @@ class TurnPhases:
         )
 
     async def flush_pending_cancellation_joined(self, pending_chunks, session_id, note) -> None:
+        from machina.resident.runtime import reply_receipt
 
+        receipt = reply_receipt(session_id)
         if pending_chunks:
             try:
                 flushed = await asyncio.wait_for(
@@ -423,21 +432,31 @@ class TurnPhases:
                     )
             except Exception as e:
                 logger.warning("Cancellation-safe flush failed: %s", e)
+        if receipt and receipt.persisted:
+            return
         try:
             marker = _assistant_chunk(
                 session_id,
                 self.agent.agent_id,
-                f"[{note}] Turn interrupted; partial effects above are retained.",
+                "This turn was interrupted."
+                if receipt
+                else f"[{note}] Turn interrupted; partial effects above are retained.",
             )
-            await asyncio.wait_for(
-                context_manager.add_chunk(
-                    session_id=session_id,
-                    agent_id=self.agent.agent_id,
-                    chunk_type="assistant_message",
-                    payload=marker["payload"],
-                    token_count=20,
-                ),
-                timeout=10.0,
-            )
+            if receipt:
+                marker["id"] = str(receipt.chunk_id)
+                marker["payload"].update(receipt.metadata(failed=True))
+                await asyncio.wait_for(context_manager.add_chunks_batch([marker]), timeout=10.0)
+                receipt.persisted = True
+            else:
+                await asyncio.wait_for(
+                    context_manager.add_chunk(
+                        session_id=session_id,
+                        agent_id=self.agent.agent_id,
+                        chunk_type="assistant_message",
+                        payload=marker["payload"],
+                        token_count=20,
+                    ),
+                    timeout=10.0,
+                )
         except Exception as e:
             logger.warning("Could not record interruption marker: %s", e)

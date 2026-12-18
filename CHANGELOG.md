@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Restores Maki's macOS companion, resident runtime, mobile API, and notch integration on top of the terminal harness.
+
 ## 2.5.1
 
 Security and release hardening pass across the harness and installer.

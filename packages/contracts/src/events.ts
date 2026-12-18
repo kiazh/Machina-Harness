@@ -29,6 +29,7 @@ export type CanonicalEvent = { protocolVersion: 2; sessionId: string; turnId: st
 	| { type: "auth.copilot.failed"; reason: string }
 	| { type: "auth.opencode.completed"; account_id: string|null; expiry: number|null; org_id: string|null }
 	| { type: "auth.opencode.failed"; reason: string }
+	| { type: "resident.initiative"; initiative: Record<string, unknown> }
 );
 export type LegacyGatewayEvent = { protocolVersion?: 1; sessionId: string; turnId: string } & (
 	{ type: "message.start" }
@@ -60,5 +61,6 @@ export type LegacyGatewayEvent = { protocolVersion?: 1; sessionId: string; turnI
 	| { type: "auth.copilot.failed"; reason: string }
 	| { type: "auth.opencode.completed"; account_id: string|null; expiry: number|null; org_id: string|null }
 	| { type: "auth.opencode.failed"; reason: string }
+	| { type: "resident.initiative"; initiative: Record<string, unknown> }
 );
 export type GatewayEvent = CanonicalEvent | LegacyGatewayEvent;

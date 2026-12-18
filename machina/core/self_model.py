@@ -112,7 +112,7 @@ MECHANISMS: dict[str, str] = {
     "steering": "queued mid-turn user guidance applied at safe tool boundaries",
     "questions": "interactive multiple-choice questions that pause and resume the current turn",
     "terminal": "foreground commands, background shell jobs, and deferred compute with output, wait, and stop",
-    "context": "typed chunks, token budget, projection, compaction/checkpoints, continuity, prompt-matched archive, ranked artifacts, whole-line packing, reducers",
+    "context": "typed chunks, token budget, projection, receipt compaction, continuity, archive, artifacts, reducers",
     "memory": "consolidation, scoring, dedupe, redaction/provenance, optional approval, hybrid retrieval, digest, growth/RSI",
     "permissions": "canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation",
     "routing": "connected-model inventory; planner/supervisor/worker/utility fit; cost tiers; pins and fallbacks; native/proxy/MCP transports",
@@ -123,13 +123,14 @@ MECHANISMS: dict[str, str] = {
     "rag": "document ingestion, embeddings, hybrid search, dynamic pgvector/turbovec dense backend, optional compact vector storage, reranking",
     "workspace": "editor, explorer, language servers, quick open, diagnostics, git review",
     "web": "search, extract, crawl, research, public browser, OpenCLI",
-    "artifacts": "store-before-publish, character paging, ranked full-text/trigram search with cursors, metadata inspection",
+    "artifacts": "store-before-publish, paging, ranked search with cursors, metadata",
     "mcp": "catalog-first remote tools, namespaced calls, optional OAuth",
     "interop": "register Machina's MCP server with external harnesses, or delegate bounded work to them",
     "host": "persistent remote shell; /host setup installs tmux/ttyd and a loopback browser bridge, with start/status/url/attach/stop; host-level installs need human consent",
     "media": "inline images from the UI, pinned now-playing control",
     "observability": "audit events, traces, metrics, diagnostics, safe logging",
     "accounting": "normalized usage, cache categories, pricing provenance, budgets",
+    "resident": "Maki companion: core memory, goals, project handoffs, worker batches, desktop actions",
 }
 
 #: Compact status/feature map surfaced by ``harness_status`` and the full
@@ -187,6 +188,10 @@ FEATURE_BRIEFS: dict[str, str] = {
         "workers (default 8, max 64); orchestration_mode single-model or multi-model; "
         "worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no "
         "new permissions."
+    ),
+    "agent": (
+        "Maki resident companion: /agent status|setup|start|stop|memory|grants|goal|handoff|"
+        "life|rsi; resident tools are scoped to Maki's session and grant no permissions."
     ),
     "jobs": (
         "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs "
@@ -297,33 +302,31 @@ FEATURE_BRIEFS: dict[str, str] = {
 WORKFLOWS: dict[str, str] = {
     "install_skill": (
         "GitHub repo: repo_stage(url) -> show the digest -> if the user asked to "
-        "install, repo_activate(digest); its approval card confirms. Installed skills "
-        "get schema-v2 metadata once. Repo agents/commands/plugins are inventory only; "
-        "MCP drafts need /mcp review. Single skill file or URL: skill_learn(source) or "
-        "`machina learn <source>`; both generate metadata."
+        "install, repo_activate(digest); its approval card confirms. Installed skills get "
+        "schema-v2 metadata once. Repo agents/commands/plugins are inventory only; MCP "
+        "drafts need /mcp review. Single skill file or URL: skill_learn(source) or "
+        "`machina learn <source>`."
     ),
     "install_mcp": (
         "HTTP endpoint: mcp_connect(url=...). Local stdio: mcp_connect(command=..., argv=[...]). "
-        "A GitHub repo is not an endpoint: repo_stage reports config drafts; human reviews /mcp. "
+        "A GitHub repo is not an endpoint: repo_stage reports config drafts; /mcp reviews. "
         "Approval is required; OAuth needs browser consent."
     ),
     "change_setting": (
         "Read: config_get(key=...) or harness_status. Set a non-secret key: "
         "config_set(key, value, persist=true) with approval, or "
         "`machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. "
-        "Machina config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); "
-        "never edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key."
+        "Config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); never "
+        "edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key."
     ),
     "add_provider": (
-        "Machina provider: `/provider add` in the TUI, or `machina providers add NAME BASE_URL` "
-        "in a shell (hidden key prompt; `--no-key` for local endpoints; optionally `--key` only "
-        "when the user supplied it). It writes the entry to ~/.machina/providers.json and the "
-        "key to ~/.machina/.env as MACHINA_PROVIDER_<NAME>_API_KEY. Then pick a model with "
-        "`/models` or `machina config-set model <id> --persist`; inspect with `machina "
-        "providers list` / `machina providers models NAME`. Never edit "
-        "~/.config/opencode/opencode.json (or Codex/Hermes configs) for a Machina provider "
-        "request; use those only when the user explicitly asks to change that harness. If a "
-        "key or UI prompt is needed, give the user the exact `/provider add` command/step."
+        "Use `/provider add` or `machina providers add NAME BASE_URL` (hidden key prompt; "
+        "`--no-key` for local endpoints; `--key` only when supplied). It writes "
+        "~/.machina/providers.json and MACHINA_PROVIDER_<NAME>_API_KEY in ~/.machina/.env. "
+        "Pick a model with `/models` or `machina config-set model <id> --persist`. Never edit "
+        "~/.config/opencode/opencode.json or Codex/Hermes configs unless the user asks to "
+        "change that harness; when a key or UI prompt is needed, give the exact `/provider add` "
+        "step."
     ),
     "add_subagent": (
         "Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with "
@@ -343,11 +346,9 @@ WORKFLOWS: dict[str, str] = {
         "harness_status returns live flags and learning state; /help lists TUI commands."
     ),
     "inspect_storage": (
-        "`machina storage report` measures table/index/vector bytes, retention, and the "
-        "resolved backend policy. `machina storage compact --dry-run` then `machina storage "
-        "compact --yes --model <id>` moves float32 RAG vectors to turbovec and drops the "
-        "pgvector indexes; `machina storage rebuild` re-embeds canonical text if the cache "
-        "is lost; `machina storage prune --yes` runs retention."
+        "`machina storage report` shows bytes and retention. `compact --dry-run` then "
+        "`compact --yes --model <id>` moves float32 RAG vectors to turbovec; "
+        "`machina storage rebuild` re-embeds canonical text; `prune --yes` runs retention."
     ),
 }
 
@@ -403,6 +404,22 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "harness_features",
         "harness_catalog",
         "harness_playbook",
+    ),
+    "resident": (
+        "resident_workers",
+        "resident_project_inspect",
+        "resident_project_direct",
+        "resident_project_checkpoint",
+        "resident_reply_worker",
+        "resident_remember",
+        "resident_voice_update",
+        "resident_contact_email",
+        "resident_pending_approvals",
+        "resident_proxy_resolve",
+        "resident_batch_create",
+        "resident_batch_claim",
+        "resident_batch_finish",
+        "resident_batch_status",
     ),
     "routing": ("route_explain", "model_inventory"),
     "artifacts": ("artifact_describe", "artifact_read", "artifact_search"),
@@ -464,6 +481,11 @@ TOOL_GROUP_GUIDANCE: dict[str, str] = {
         "delegate/list_agents/delegate_status manage Machina subagents; peer_message "
         "coordinates siblings. harness_* tools inspect or run external harnesses under "
         "separate authority. harness_catalog and harness_status are read-only."
+    ),
+    "resident": (
+        "Resident-only tools for Maki: core memory, worker status, project handoff "
+        "inspection/direction, pending approvals, proxy resolution, and durable batches. "
+        "They fail closed outside the resident session and grant no permissions."
     ),
     "routing": (
         "route_explain and model_inventory are read-only and make no provider call. "
@@ -830,7 +852,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="tools",
         title="Tools, effects, and permissions",
         summary=(
-            "The live registry defines 74 built-in tools in 15 groups. A tool's name is not "
+            "The live registry defines 88 built-in tools in 16 groups. A tool's name is not "
             "authority: declared effects and the canonical action are evaluated by the "
             "permission broker."
         ),
@@ -1314,7 +1336,7 @@ SECTION_IDS: tuple[str, ...] = tuple(section.id for section in SECTIONS)
 #: so the core brief answers the common questions directly without paying for
 #: every edge case on each self-knowledge turn.
 _BRIEF_COUNTS: dict[str, int] = {
-    "identity": 4,
+    "identity": 3,
     "architecture": 3,
     "surfaces": 2,
     "tools": 4,
@@ -1388,7 +1410,7 @@ def _tool_line(name: str, tool: Any, *, limit: int, markdown: bool = False) -> s
     if markdown:
         cell = description.replace("|", "\\|")
         return f"| `{name}` | `{effects}` | {cell} |"
-    return f"- `{name}` (effects={effects}) — {description}"
+    return f"- `{name}` (effects={effects}): {description}"
 
 
 def tool_entries(*, limit: int = 90) -> list[dict[str, Any]]:
@@ -1406,7 +1428,7 @@ def tool_entries(*, limit: int = 90) -> list[dict[str, Any]]:
                     "group": group,
                     "effects": list(getattr(tool, "effects", ()) or ()),
                     "description": _first_sentence(
-                        getattr(tool, "description", ""), max(120, limit + 30)
+                        getattr(tool, "description", ""), max(100, limit)
                     ),
                 }
             )
@@ -1417,9 +1439,7 @@ def tool_entries(*, limit: int = 90) -> list[dict[str, Any]]:
                 "name": name,
                 "group": "other",
                 "effects": list(getattr(tool, "effects", ()) or ()),
-                "description": _first_sentence(
-                    getattr(tool, "description", ""), max(120, limit + 30)
-                ),
+                "description": _first_sentence(getattr(tool, "description", ""), max(100, limit)),
             }
         )
     return rows
@@ -1632,7 +1652,7 @@ def render_deep_brief(
         if item.id == "tools":
             lines.append("")
             lines.append("Every live built-in tool (effects are declared, not grants):")
-            lines.append(render_tools_text(limit=62, include_guidance=False))
+            lines.append(render_tools_text(limit=38, include_guidance=False))
         elif item.id == "providers":
             lines.append("")
             lines.append("Providers:")

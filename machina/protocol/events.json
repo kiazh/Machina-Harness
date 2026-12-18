@@ -129,6 +129,9 @@
     },
     "auth.opencode.failed": {
       "reason": "string"
+    },
+    "resident.initiative": {
+      "initiative": "object"
     }
   }
 }

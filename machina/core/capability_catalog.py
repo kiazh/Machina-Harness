@@ -52,12 +52,12 @@ def capability_index(*, offered: set[str] | None = None) -> str:
         "Capability index\n"
         f"Surfaces: {surfaces}.\n"
         f"Mechanisms: {mechanisms}.\n"
-        f"Built-in tools: {tool_groups}.\n"
+        f"Tools: {tool_groups}.\n"
         f"Providers: {', '.join(PROVIDERS)}.\n"
         f"Vocabularies: {vocab}.\n"
         f"Offered to this agent now: {offered_text}.\n"
         "Only offered tools are callable now. "
-        "Use harness_catalog for workflows, tool effects, and descriptions. "
+        "Use harness_catalog for workflows, effects, descriptions. "
         "Help: /help and `machina --help`."
     )
 
@@ -77,7 +77,7 @@ def catalog(section: str = "summary") -> dict[str, Any]:
         payload["sections"] = list(SECTION_IDS)
         payload["counts"] = counts
         return payload
-    tools = tool_entries(limit=110 if section == "all" else 160)
+    tools = tool_entries(limit=100 if section == "all" else 160)
     if section in {"summary", "all"}:
         payload["tool_groups"] = {group: list(names) for group, names in TOOL_GROUPS.items()}
         payload["deep_sections"] = list(SECTION_IDS)

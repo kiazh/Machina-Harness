@@ -48,6 +48,8 @@ CORE_TOOL_NAMES = frozenset(
         "tool_load",
         "tool_search",
         "tool_invoke",
+        # One routed computer-use surface. The old opencli/desktop tools stay
+        # callable as internal backends but are hidden from the model.
         "computer",
     }
 )

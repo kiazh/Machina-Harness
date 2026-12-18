@@ -52,6 +52,7 @@ export const TS_EVENT_TYPES = [
 	"auth.opencode.failed",
 	"permission.required",
 	"permission.resolved",
+	"resident.initiative",
 ] as const satisfies readonly GatewayEvent["type"][];
 
 // ...and the union must have no member outside the list, so adding an
