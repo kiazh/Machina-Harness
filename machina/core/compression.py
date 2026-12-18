@@ -16,6 +16,7 @@ from typing import Any
 
 from machina.core.assembler import get_token_count
 from machina.core.checkpoint import (
+    CHECKPOINT_VERSION,
     CompactionCheckpoint,
     build_checkpoint,
     effective_instruction,
@@ -27,6 +28,7 @@ from machina.core.receipts import build_receipt_chunk
 from machina.observability.diagnostics import record_failure
 
 __all__ = [
+    "CHECKPOINT_VERSION",
     "CompactionCheckpoint",
     "CompressionConfig",
     "CompressionResult",
@@ -36,6 +38,17 @@ __all__ = [
     "extract_checkpoint",
     "validate_checkpoint",
 ]
+
+
+def _checkpoint_security_bearing(checkpoint: dict[str, Any]) -> bool:
+    """Whether a checkpoint carries constraints/scope/findings/questions."""
+    return bool(
+        checkpoint.get("constraints")
+        or str(checkpoint.get("read_only_scope") or "").strip()
+        or checkpoint.get("findings")
+        or checkpoint.get("unresolved_questions")
+    )
+
 
 # Checkpoint schema lives in machina.core.checkpoint;
 # re-exported here so existing import paths keep working.
@@ -185,6 +198,24 @@ class ContextCompressor:
         )
         if chunk is None:
             return None
+        if (
+            checkpoint is not None
+            and not _checkpoint_security_bearing(checkpoint)
+            and chunk.token_count >= original_tokens
+        ):
+            # A task-only anchor must not make a tiny compression grow; keep
+            # security-bearing anchors always, matching the old safety rule.
+            fallback = build_receipt_chunk(
+                old_chunks,
+                session_id,
+                agent_id,
+                count_tokens=get_token_count,
+                checkpoint=None,
+                target_tokens=target_tokens,
+                original_tokens=original_tokens,
+            )
+            if fallback is not None and fallback.token_count < chunk.token_count:
+                chunk = fallback
         return [chunk]
 
     async def acompress(

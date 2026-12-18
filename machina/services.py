@@ -96,11 +96,17 @@ async def _export_one_session(session: Session) -> str:
     # the original user turn in this transcript. Drop the brief value from
     # summary renderings when the identical original is present below, so
     # every original appears exactly once.
+    visible_turns = [projector.chunk(chunk) for chunk in chunks]
     user_contents = {
-        projector.chunk(chunk).content
-        for chunk in chunks
-        if chunk.chunk_type == "user_message" and projector.chunk(chunk) is not None
+        turn.content
+        for chunk, turn in zip(chunks, visible_turns)
+        if chunk.chunk_type == "user_message" and turn is not None
     }
+    visible_contents = [
+        turn.content
+        for turn in visible_turns
+        if turn is not None and turn.role in ("user", "assistant") and turn.content
+    ]
 
     def _summary_content(text: str) -> str:
         for original in user_contents:
@@ -109,7 +115,21 @@ async def _export_one_session(session: Session) -> str:
             for prefix in ("task: ", "[Checkpoint] task: ", "task (verbatim): "):
                 if prefix + original in text:
                     text = text.replace(prefix + original, prefix.strip())
-        return text
+        # Receipt lines repeat bounded excerpts of turns that are already
+        # present verbatim in the exported transcript. Drop those duplicate
+        # preview lines so an original appears exactly once in Markdown export.
+        kept: list[str] = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith(("- user: ", "- assistant: ", "- memory: ")):
+                _, _, body = stripped.partition(": ")
+                head = body.split("...", 1)[0].strip()
+                if len(head) >= 12 and any(
+                    original.startswith(head) or head == original for original in visible_contents
+                ):
+                    continue
+            kept.append(line)
+        return "\n".join(kept)
 
     # AH-AUDIT-012: title/goal are outward-facing export fields subject to
     # the same structured redaction policy as message content. Raw stored

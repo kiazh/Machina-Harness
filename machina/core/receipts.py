@@ -906,6 +906,11 @@ def build_receipt_chunk(
                     break
     selected = [receipts[index] for index in sorted(picked_indices)]
     content = assemble(selected)
+    if not content and receipts and validated is None:
+        # Tiny context/budget: keep the newest receipt line so compaction
+        # still makes progress instead of becoming a no-op.
+        selected = [receipts[-1]]
+        content = header + "\n" + render_receipt(selected[0])
     if not content and validated is None:
         return None
 
