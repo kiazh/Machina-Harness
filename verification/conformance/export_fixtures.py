@@ -92,7 +92,7 @@ def main() -> int:
         normalize_request,
     )
 
-    WS = str(Path("/tmp/machina-verify-ws").resolve())
+    WS = str(Path("/machina-verify-ws").resolve())
 
     def mkreq(**kw):
         base = dict(

@@ -184,14 +184,10 @@ FEATURE_BRIEFS: dict[str, str] = {
     ),
     "agents": (
         "75 built-in agents (4 core + 71 specialists); delegated subagents inherit parent "
-        "authority and tools; /agents /delegate. max_delegate_concurrency bounds active "
+        "authority and tools; /agents /agent /delegate. max_delegate_concurrency bounds active "
         "workers (default 8, max 64); orchestration_mode single-model or multi-model; "
         "worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no "
         "new permissions."
-    ),
-    "agent": (
-        "Maki resident companion: /agent status|setup|start|stop|memory|grants|goal|handoff|"
-        "life|rsi; resident tools are scoped to Maki's session and grant no permissions."
     ),
     "jobs": (
         "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs "

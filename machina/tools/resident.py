@@ -7,11 +7,17 @@ import json
 import uuid
 from contextvars import Context
 
-from machina.core.exceptions import ToolError
 from machina.memory.redaction import redact_value
 from machina.resident import store
 from machina.tools.agents import current_session_id
 from machina.tools.base import registry
+
+
+def _tool_error(message: str) -> Exception:
+    """Create a ToolError without a module-level tools->core import edge."""
+    from machina.core.exceptions import ToolError
+
+    return ToolError(message)
 
 
 async def _project(session_id: str):
@@ -21,21 +27,21 @@ async def _project(session_id: str):
 
     profile, own_session = await _resident_session()
     if profile.get("paused"):
-        raise ToolError("Maki is paused")
+        raise _tool_error("Maki is paused")
     try:
         target_id = uuid.UUID(session_id)
     except (ValueError, TypeError):
-        raise ToolError("A project session ID is required") from None
+        raise _tool_error("A project session ID is required") from None
     if str(target_id) == own_session:
-        raise ToolError("Choose an existing Harness project")
+        raise _tool_error("Choose an existing Harness project")
     if (binding := project_handoffs.active_handoff.get()) is not None and (
         binding.project != target_id
         or not await project_handoffs.authorized(uuid.UUID(own_session), binding)
     ):
-        raise ToolError("The scheduled project handoff is no longer active for this session")
+        raise _tool_error("The scheduled project handoff is no longer active for this session")
     gateway = turn_gateway.get()
     if gateway is None:
-        raise ToolError("Project handoff requires the Harness gateway")
+        raise _tool_error("Project handoff requires the Harness gateway")
     session = await session_manager.get_fresh(target_id)
     if (
         session is None
@@ -44,7 +50,7 @@ async def _project(session_id: str):
         or session.parent_session_id is not None
         or session.agent_id != "harness"
     ):
-        raise ToolError("That Harness project is unavailable")
+        raise _tool_error("That Harness project is unavailable")
     return gateway, session, own_session
 
 
@@ -59,7 +65,7 @@ async def _spend_project_grant(session_id: str, operation: str) -> None:
         ):
             await store.log_action(operation, grant_id=grant["id"], session_id=session_id)
             return
-    raise ToolError("No active grant covers this Harness project action")
+    raise _tool_error("No active grant covers this Harness project action")
 
 
 @registry.register(
@@ -154,7 +160,7 @@ async def resident_project_direct(session_id: str, text: str) -> str:
     from machina.resident import project_guidance, project_handoffs
 
     if not isinstance(text, str) or not text.strip() or len(text) > 20_000:
-        raise ToolError("Project guidance must contain 1–20000 characters")
+        raise _tool_error("Project guidance must contain 1–20000 characters")
     gateway, session, own_session = await _project(session_id)
     params = {"sessionId": str(session.id), "text": text}
     resident_session = uuid.UUID(own_session)
@@ -175,7 +181,7 @@ async def resident_project_direct(session_id: str, text: str) -> str:
                 return f"Next project turn accepted. Turn {result['turnId']}."
             except RpcError as error:
                 if error.code != TURN_IN_PROGRESS:
-                    raise ToolError(
+                    raise _tool_error(
                         "The Harness could not accept this turn. Inspect the project again."
                     ) from None
         receipt = await project_guidance.enqueue(
@@ -183,7 +189,7 @@ async def resident_project_direct(session_id: str, text: str) -> str:
         )
         return f"Guidance queued for the running project. Receipt {receipt}."
     except store.ResidentError as error:
-        raise ToolError(str(error)) from None
+        raise _tool_error(str(error)) from None
 
 
 @registry.register(
@@ -207,11 +213,11 @@ async def resident_project_checkpoint(status: str, summary: str) -> str:
     _, own_session = await _resident_session()
     binding = project_handoffs.active_handoff.get()
     if binding is None:
-        raise ToolError("This turn is not bound to a project handoff")
+        raise _tool_error("This turn is not bound to a project handoff")
     if not isinstance(summary, str) or not summary.strip() or len(summary) > 1_000:
-        raise ToolError("The checkpoint summary must contain 1–1000 characters")
+        raise _tool_error("The checkpoint summary must contain 1–1000 characters")
     if not await project_handoffs.finish(uuid.UUID(own_session), binding, status, summary.strip()):
-        raise ToolError(
+        raise _tool_error(
             "The checkpoint was not saved. Check the grant and any running work or approvals."
         )
     return f"Project checkpoint saved as {status}."
@@ -221,9 +227,9 @@ async def _resident_session() -> tuple[dict, str]:
     profile = await store.get_profile()
     session = current_session_id.get()
     if profile is None:
-        raise ToolError("no resident profile is configured")
+        raise _tool_error("no resident profile is configured")
     if session is None or str(profile.get("session_id") or "") != str(session):
-        raise ToolError("resident tools are available only to the resident session")
+        raise _tool_error("resident tools are available only to the resident session")
     return profile, str(session)
 
 
@@ -247,11 +253,11 @@ async def resident_reply_worker(question_id: int, reply: str) -> str:
 
     _, session = await _resident_session()
     if type(question_id) is not int or not 1 <= question_id < 2**63:
-        raise ToolError("A valid worker question ID is required")
+        raise _tool_error("A valid worker question ID is required")
     if not isinstance(reply, str) or not 1 <= len(reply.strip()) <= 2_000:
-        raise ToolError("A worker reply must contain 1–2000 characters")
+        raise _tool_error("A worker reply must contain 1–2000 characters")
     if not await reply_to_worker(uuid.UUID(session), question_id, reply.strip()):
-        raise ToolError("This worker question is no longer pending")
+        raise _tool_error("This worker question is no longer pending")
     return "Reply sent to the worker’s inbox."
 
 
@@ -284,7 +290,9 @@ async def resident_remember(
 ) -> str:
     await _resident_session()
     if key.strip().casefold() in {"operator_name", "contact_email"}:
-        raise ToolError("Change the operator’s name or contact email through Maki’s profile setup.")
+        raise _tool_error(
+            "Change the operator’s name or contact email through Maki’s profile setup."
+        )
     await store.upsert_core_memory(
         key,
         value,
@@ -324,7 +332,7 @@ async def resident_voice_update(voice: str, evidence: str) -> str:
     text = voice.strip()
     note = evidence.strip()
     if not text or not note:
-        raise ToolError("voice and evidence must be non-empty")
+        raise _tool_error("voice and evidence must be non-empty")
     await self_model.update_voice(
         text,
         source="resident",
@@ -385,9 +393,9 @@ async def resident_pending_approvals() -> str:
 async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> str:
     profile, _ = await _resident_session()
     if profile.get("paused"):
-        raise ToolError("Maki is paused")
+        raise _tool_error("Maki is paused")
     if verdict not in {"approved", "denied"} or not digest:
-        raise ToolError("A reviewed approval digest and decision are required")
+        raise _tool_error("A reviewed approval digest and decision are required")
     from machina.gateway.features.resident import _wake_awaiting_turn
     from machina.permissions import store as permissions
     from machina.resident import project_handoffs
@@ -395,22 +403,22 @@ async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> 
 
     record = await permissions.get_approval(request_id)
     if record is None or record.get("digest") != digest or not record.get("proposal"):
-        raise ToolError("Inspect the exact approval before resolving it")
+        raise _tool_error("Inspect the exact approval before resolving it")
     session_id = str(record.get("session_id") or "")
     binding = project_handoffs.active_handoff.get()
     if binding is not None:
         if not await project_handoffs.authorized(uuid.UUID(str(profile["session_id"])), binding):
-            raise ToolError("The scheduled project handoff is no longer active")
+            raise _tool_error("The scheduled project handoff is no longer active")
         if str(binding.project) != session_id and not await store.is_owned_worker(
             str(binding.project), session_id
         ):
-            raise ToolError("This approval belongs to a different project session")
+            raise _tool_error("This approval belongs to a different project session")
     grants = await store.list_grants(active_only=True)
     matching = [
         grant for grant in grants if await store.approval_grant_covers(grant, record, explicit=True)
     ]
     if not matching:
-        raise ToolError("no active grant covers this approval")
+        raise _tool_error("no active grant covers this approval")
     try:
         resolved = await store.resolve_approval(
             request_id,
@@ -420,9 +428,9 @@ async def resident_proxy_resolve(request_id: str, verdict: str, digest: str) -> 
             expected_digest=digest,
         )
     except store.ResidentError as error:
-        raise ToolError(str(error)) from None
+        raise _tool_error(str(error)) from None
     if resolved is None:
-        raise ToolError("approval already consumed or not permitted")
+        raise _tool_error("approval already consumed or not permitted")
     if (gateway := turn_gateway.get()) is not None:
         _wake_awaiting_turn(gateway, request_id, verdict, record)
     return f"{verdict} {request_id} under grant {matching[0]['id'][:8]}"
@@ -538,7 +546,7 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
         or execution.get("session_id") != str(session)
         or not approval
     ):
-        raise ToolError("This press requires an approved local Maki worker")
+        raise _tool_error("This press requires an approved local Maki worker")
     if steps is None:
         spec = desktop.action_spec({"bundle": bundle, "label": label})
         tool = "resident_desktop_press"
@@ -555,12 +563,12 @@ async def _run_desktop_action(bundle: str, label: str, steps: list[dict] | None 
         backend=execution["backend"],
     )
     if approved.digest != execution.get("digest"):
-        raise ToolError("The requested desktop action changed after approval")
+        raise _tool_error("The requested desktop action changed after approval")
     action = await desktop.enqueue(
         session, scope[1], approval, approved.digest, bundle, label, steps
     )
     if action is None:
-        raise ToolError("The approval is already used or the worker is no longer authorized")
+        raise _tool_error("The approval is already used or the worker is no longer authorized")
     log_event("resident.desktop.queued", receipt=str(action), session_id=str(session))
     try:
         async with asyncio.timeout(41):
