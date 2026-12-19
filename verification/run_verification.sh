@@ -72,6 +72,19 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_provider_failure_detail.py" \
   "$ROOT/tests/test_provider_loopback.py" \
   "$ROOT/tests/test_shell_jobs.py" \
+  "$ROOT/tests/test_gateway_local_only.py" \
+  "$ROOT/tests/test_connector_catalog.py" \
+  "$ROOT/tests/test_connector_management.py" \
+  "$ROOT/tests/test_connector_action_receipts.py" \
+  "$ROOT/tests/test_oauth_resource_compatibility.py" \
+  "$ROOT/tests/test_oauth_client_auth.py" \
+  "$ROOT/tests/test_planned_operations.py" \
+  "$ROOT/tests/test_skill_catalog.py" \
+  "$ROOT/tests/test_skill_search_stopwords.py" \
+  "$ROOT/tests/test_skill_metadata_reconcile.py" \
+  "$ROOT/tests/test_changes_reviews.py" \
+  "$ROOT/tests/test_workspace_git_review.py" \
+  "$ROOT/tests/test_config_home.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

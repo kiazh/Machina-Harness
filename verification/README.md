@@ -10,12 +10,12 @@ matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 ## What is here
 
 - `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (50
-  subsystem rows; 22 `PROVEN_MODEL+CONFORMANCE`, 9
-  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 14 `NOT_MODELED`) plus
+  subsystem rows; 22 `PROVEN_MODEL+CONFORMANCE`, 18
+  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 5 `NOT_MODELED`) plus
   live-scanned inventories of Python packages, gateway RPC methods (237 across 36
   namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (22 modules, 771
-  theorems, 501 `#guard`s at last regeneration).
+  UI features/tests, Swift sources/checks, and Lean theorems (28 modules, 933
+  theorems, 617 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -56,6 +56,12 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Context.lean` | chunk target/hard-max clamps and whole-line ordered partition/nonempty chunk model; deterministic fallback token estimates (ASCII/weighted positivity, quarter weights 1..4); archive query length/dedupe/cap and subset; merge hit model; bounded selection length/subset; summary length cap |
 | `MachinaVerification/Jobs.lean` | cron part validation/expansion preconditions and DOM/DOW OR-vs-AND truth table/search bound; script extension and path-part safety, byte/timeout bounds; shell-job foreground timeout default, output cap floor, admission <16, announce predicate, update-tail 128 cap; gateway job-kind/script-path/interval/prompt/ownership guards; background join timeout |
 | `MachinaVerification/Security.lean` | provider-name grammar/reserved rejection; loopback host classification and base-URL authorization/plaintext opt-in; env-key grammar and file/line byte limits; Host authority IPv6/default-port elision; URL control-character rejection; IP public policy; store-fence constants |
+| `MachinaVerification/PlatformRules.lean` | effect rank ordering (allow < ask < deny) and worst-effect aggregation; last-match rule selection model; plugin id grammar/length properties and uppercase rejection; entrypoint path safety; capability vocabulary; manifest validation contradictions and host limits |
+| `MachinaVerification/Providers.lean` | provider alias canonicalization (`hermes-proxy→hermes`) and identity; per-provider reasoning-effort vocabularies, unset/valid/invalid normalization and kiro rejection; pricing selective cost summation (zero categories skipped, used missing rate unknown, zero total unknown), override provenance defaults/preservation, entry-rate presence; constants |
+| `MachinaVerification/MemoryStore.lean` | memory category vocabulary membership/rejection; importance/base-strength clamp bounds; age-days nonnegative/future zero; forgetting threshold iff/zero-threshold and importance decay-factor bounds; proposal kind/origin/title/payload bounds and pending-cap; teach key/content/notes bounds; bounded tool-name selection; brief budget cap; authority tier cases |
+| `MachinaVerification/Workspace.lean` | CR/LF/CRLF scan ordering and line-ending detection (default LF, CRLF, CR, mixed, no-terminator); language/LSP extension mappings and profile cases; revision token 32-lower-hex+digits format; quickopen subsequence/reflexive/append-left and bounded ranked take; review severity normalization/rank, compact findings caps, reviewed-count bound, constants |
+| `MachinaVerification/Connectors.lean` | connector-id/env-name/tool-name/header-name grammars and rejection/bound theorems; disallowed header set/host rejection; literal-loopback classification; OAuth callback path slash/length/character/traversal guards and segment predicates; OAuth mode/auth vocabularies and limits; config timeout/result/concurrency/retry/name/argv bounds |
+| `MachinaVerification/RuntimeSupport.lean` | JSON-RPC/application error codes; local-only transport admission guard; protocol legacy event canonicalization/idempotence; skill-name grammar and content/trigger/metadata bounds, schema/stage vocabulary, slug character lowering/replacement; constraint dedupe/cap, revision clamp, plan caps; observability retention/truncation-with-marker bounds; config enum/range/policy-rule/byte-cap predicates |
 
 `MachinaTests` also executes concrete model checks (`#guard` examples live in each
 module) and cross-checks selected fixtures from the real Python export against Lean
@@ -76,17 +82,22 @@ model computations.
   and disclosure/cursor helpers, RRF/reranker selection/chunker language and token
   helpers, platform contract/question/config-validation helpers, turn stop/budget/
   steering/task-policy helpers, context chunking/token/archive helpers, cron/script/
-  shell-job/gateway-job guards, and security provider/URL/env/fetch validation helpers).
-  The checked-in golden file pins 683 deterministic key/value lines, and `MachinaTests`
-  executes 854 model/conformance checks (cross-checking selected fixtures against Lean
-  model computations).
+  shell-job/gateway-job guards, security provider/URL/env/fetch validation helpers,
+  policy-rule/plugin-manifest validation, provider alias/effort/pricing lookups, memory
+  category/clamp/proposal/teach/authority validation, workspace line endings/language/
+  quick-open ranking/review bounds, connector config/OAuth validation and derive/URL
+  normalization helpers, and runtime gateway/skill/planned-step/observability/config
+  validation helpers). The checked-in golden file pins 834 deterministic key/value
+  lines, and `MachinaTests` executes 1021 model/conformance checks (cross-checking
+  selected fixtures against Lean model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
   context-window, resident-delegation, line-pack, platform-contract, questions,
   model-routing, agent-routing, playbooks, task-descriptor, tool-batch, chunking,
   repair-gate/intent, steering, turn-state, provider-failure/loopback and shell-jobs
-  suites (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites
-  which remain the authoritative behavioral tests for unmodeled subsystems).
+  suites, plus targeted connector/workspace/skill/config tests where pure
+  (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites which
+  remain the authoritative behavioral tests for unmodeled subsystems).
 - TypeScript UI targeted node tests and Swift `notch/test-native.sh`.
 
 ## What remains unmodeled (and why)
@@ -105,7 +116,9 @@ floating-point routing/RRF/cost arithmetic, recursive chunk-splitting/overlap/ma
 fence parsing, format-specific reducer detectors, async question futures/timeouts,
 config file/env precedence and installer/host behavior, cron datetime arithmetic,
 subprocess/process-group/cancellation scheduling, DNS/TLS/SSRF/network clients,
-DB/migrations/crypto/keychain backends, and all external harness/MCP/plugin runtimes.
+DB/migrations/crypto/keychain backends, skill injection/rule regex engines, LSP and
+git/gh execution, snapshot/diff persistence, connector network/OAuth browser/stdio
+transports, plugin subprocess JSON-RPC transport, and all external harness runtimes.
 The coverage matrix records an explicit unmodeled reason for every such row; nothing
 here is a literal proof of the full program.
 
@@ -139,3 +152,17 @@ export PATH="$HOME/.elan/bin:$PATH"
 # Regenerate golden fixtures (after intentional fixture changes)
 .venv/bin/python verification/conformance/export_fixtures.py > verification/conformance/expected_fixtures.txt
 ```
+
+## CI integration
+
+The repository does not vendor a CI workflow in this branch; a CI job can run the
+self-contained gate directly from the checkout:
+
+```bash
+verification/run_verification.sh --lean-only   # Lean build + MachinaTests + fixture bridge
+verification/run_verification.sh                # full gate (+ isolated-HOME pytest/UI/Swift)
+```
+
+`run_verification.sh` uses an isolated temporary HOME and does not require secrets,
+a database, or network access; the golden fixture file and Lean toolchain are checked
+in. A CI runner can cache `~/.elan` and `verification/lean/.lake` between runs.

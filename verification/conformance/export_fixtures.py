@@ -49,6 +49,14 @@ sys.path.insert(0, str(ROOT))
 LINES: list[str] = []
 
 
+def _raises(fn):
+    try:
+        fn()
+        return False
+    except Exception:
+        return True
+
+
 def emit(key: str, value: object) -> None:
     if isinstance(value, bool):
         text = "true" if value else "false"
@@ -2706,6 +2714,566 @@ def main() -> int:
         emit(f"security.fetch.ip_{label}_rejected", rejected)
     emit("security.fetch.constants", fetch_sec.MAX_BYTES == 200000 and fetch_sec.MAX_REDIRECTS == 3 and fetch_sec.MAX_HEADER_BYTES == 32768)
     emit("security.store.lock_timeout", int(store_fence.STORE_LOCK_TIMEOUT_SECONDS))
+
+    # ── Milestone 5: policy rules / plugin manifests ────────────────────
+    from machina.platform import rules as platform_rules
+    from machina.platform import plugins as platform_plugins
+    import importlib as _importlib
+    plugin_host_mod = _importlib.import_module("machina.platform.plugin_host")
+
+    rule_set = platform_rules.PolicySet((
+        platform_rules.PolicyRule("shell", "*", platform_rules.Effect.DENY),
+        platform_rules.PolicyRule("shell", "git status*", platform_rules.Effect.ALLOW),
+        platform_rules.PolicyRule("edit", "*.env", platform_rules.Effect.DENY),
+    ))
+    decision = rule_set.resolve(["shell"], ["git status --short"])
+    emit("platform.rules.last_match_wins", decision is not None and decision.effect is platform_rules.Effect.ALLOW)
+    deny_decision = rule_set.resolve(["shell"], ["rm -rf /"])
+    emit("platform.rules.deny", deny_decision is not None and deny_decision.effect is platform_rules.Effect.DENY)
+    emit("platform.rules.no_match_none", rule_set.resolve(["edit"], ["src/main.py"]) is None)
+    emit("platform.rules.env_denied", rule_set.resolve(["edit"], ["config/production.env"]).effect is platform_rules.Effect.DENY)
+    strict_set = platform_rules.PolicySet((
+        platform_rules.PolicyRule("shell", "git *", platform_rules.Effect.ALLOW),
+        platform_rules.PolicyRule("shell", "*status*", platform_rules.Effect.ASK),
+    ))
+    strict = strict_set.resolve(["shell"], ["git status"])
+    emit("platform.rules.strictest_across_pairs", strict is not None and strict.effect is platform_rules.Effect.ASK)
+    emit("platform.rules.allows_true", rule_set.allows("shell", ["git status"]))
+    emit("platform.rules.allows_false_deny", rule_set.allows("shell", ["rm -rf /"]) is False)
+    try:
+        platform_rules.PolicyRule("", "*", platform_rules.Effect.ALLOW)
+        rule_bad_action = False
+    except platform_rules.RuleError:
+        rule_bad_action = True
+    emit("platform.rules.bad_action_rejected", rule_bad_action)
+
+    valid_manifest = platform_plugins.PluginManifest.from_mapping({
+        "id": "demo.plugin_1", "version": "1.2.3", "entrypoint": "pkg/mod.py",
+        "capabilities": ["tools", "ui"], "description": "demo",
+    })
+    emit("platform.plugins.valid", valid_manifest.allows(platform_plugins.PluginCapability.TOOLS) and not valid_manifest.allows(platform_plugins.PluginCapability.NETWORK))
+    emit("platform.plugins.api_version", valid_manifest.api_version == "1")
+    for label, payload in (
+        ("bad_id", {"id": "Bad", "version": "1.2.3", "entrypoint": "x.py"}),
+        ("bad_version", {"id": "ok", "version": "1", "entrypoint": "x.py"}),
+        ("bad_api", {"id": "ok", "version": "1.2", "entrypoint": "x.py", "apiVersion": "2"}),
+        ("absolute", {"id": "ok", "version": "1.2", "entrypoint": "/x.py"}),
+        ("traversal", {"id": "ok", "version": "1.2", "entrypoint": "../x.py"}),
+        ("too_long_desc", {"id": "ok", "version": "1.2", "entrypoint": "x.py", "description": "x" * 501}),
+        ("bad_cap", {"id": "ok", "version": "1.2", "entrypoint": "x.py", "capabilities": ["bogus"]}),
+    ):
+        try:
+            platform_plugins.PluginManifest.from_mapping(payload)
+            rejected = False
+        except platform_plugins.PluginManifestError:
+            rejected = True
+        emit(f"platform.plugins.{label}_rejected", rejected)
+    emit("platform.plugins.host_constants", plugin_host_mod.MAX_PLUGINS == 128 and plugin_host_mod.MAX_MANIFEST_BYTES == 65536)
+
+    # ── Milestone 5: providers / reasoning / pricing ────────────────────
+    from machina.core.provider.aliases import canonical_provider
+    from machina.core.provider.reasoning import normalize_reasoning_effort
+    from machina.core import pricing
+
+    emit("providers.alias.canonical", canonical_provider(" Hermes-Proxy ") == "hermes")
+    emit("providers.alias.identity", canonical_provider(" OpenAI ") == "openai")
+    emit("providers.alias.empty", canonical_provider(None) == "")
+    emit("providers.effort.none", normalize_reasoning_effort(None) == "")
+    emit("providers.effort.unset", normalize_reasoning_effort(" OFF ") == "")
+    emit("providers.effort.low", normalize_reasoning_effort(" LOW ") == "low")
+    for label, value, provider, expected in (
+        ("kimi_medium", "medium", "kimi", "ValidationError"),
+        ("kiro_low", "low", "kiro", "ValidationError"),
+        ("opencode_xhigh", "xhigh", "opencode-go", "ok"),
+    ):
+        try:
+            normalize_reasoning_effort(value, provider=provider)
+            result = "ok"
+        except Exception as exc:  # noqa: BLE001
+            result = type(exc).__name__
+        emit(f"providers.effort.{label}", result == expected)
+    emit("providers.pricing.version", pricing.PRICE_TABLE_VERSION == "2026-11-27")
+    emit("providers.pricing.parse_bad", pricing.parse_overrides("{bad") == {})
+    emit("providers.pricing.parse_nonobject", pricing.parse_overrides('[1,2]') == {})
+    parsed_overrides = pricing.parse_overrides('{"p/m": {"input_per_mtok": 1.0}, "bad": 3}')
+    emit("providers.pricing.parse_keeps_objects", parsed_overrides == {"p/m": {"input_per_mtok": 1.0}})
+    emit("providers.pricing.builtin_known", pricing.lookup_price("deepseek", "deepseek-chat") is not None)
+    emit("providers.pricing.builtin_unknown_sibling", pricing.lookup_price("deepseek", "other-model") is None)
+    override_entry = pricing.lookup_price("deepseek", "deepseek-chat", overrides={"deepseek/deepseek-chat": {"input_per_mtok": 0.5}})
+    emit("providers.pricing.override_provenance", override_entry is not None and override_entry.verified_at == "unverified" and override_entry.source == "override")
+    provider_override = pricing.lookup_price("custom", "m1", overrides={"custom": {"input_per_mtok": 2.0, "output_per_mtok": 4.0}})
+    emit("providers.pricing.provider_override", provider_override is not None and provider_override.input_per_mtok == 2.0 and provider_override.output_per_mtok == 4.0)
+    emit("providers.pricing.bad_override_rate", pricing._entry_from_override({"input_per_mtok": -1}, None) is None)
+    emit("providers.pricing.bool_override_rate", pricing._entry_from_override({"input_per_mtok": True}, None) is None)
+    cost, version = pricing.estimate_cost("deepseek", "deepseek-chat", uncached_input_tokens=1_000_000, cache_read_tokens=0, cache_write_tokens=0, output_tokens=0)
+    emit("providers.pricing.cost_known", cost is not None and math.isclose(cost, 0.30, abs_tol=1e-12) and version == "2026-11-27:2026-10-14")
+    emit("providers.pricing.cost_zero_unknown", pricing.estimate_cost("deepseek", "deepseek-chat", uncached_input_tokens=0, cache_read_tokens=0, cache_write_tokens=0, output_tokens=0) == (None, None))
+    emit("providers.pricing.cost_missing_used_rate", pricing.estimate_cost("opencode-go", "deepseek-v4.1-flash", uncached_input_tokens=0, cache_read_tokens=0, cache_write_tokens=5, output_tokens=0) == (None, None))
+    emit("providers.pricing.cost_unknown_model", pricing.estimate_cost("deepseek", "other-model", uncached_input_tokens=10, cache_read_tokens=0, cache_write_tokens=0, output_tokens=0) == (None, None))
+
+    # ── Milestone 5: memory store/learning validation ───────────────────
+    from machina.memory import models as memory_models
+    from machina.memory import forgetting, proposals, growth, experience, authority
+    from machina.core.exceptions import ValidationError
+
+    entry = memory_models.MemoryEntry(uuid.uuid4(), None, "harness", "x", "fact", importance=1.5, base_strength=-1.0)
+    emit("memory.models.importance_clamped", entry.importance == 1.0 and entry.base_strength == 0.0)
+    try:
+        memory_models.MemoryEntry(uuid.uuid4(), None, "harness", "x", "bogus")
+        bad_cat = False
+    except ValidationError:
+        bad_cat = True
+    emit("memory.models.bad_category_rejected", bad_cat)
+    now_dt = _DateTime(2026, 1, 2, tzinfo=_UTC)
+    emit("memory.models.age_days_future_zero", memory_models.age_days(_DateTime(2026, 1, 1, tzinfo=_UTC), now_dt) == 1.0)
+    emit("memory.models.age_days_negative_zero", memory_models.age_days(_DateTime(2026, 1, 3, tzinfo=_UTC), now_dt) == 0.0)
+    emit("memory.models.age_days_none", memory_models.age_days(None, now_dt) == 0.0)
+    fm = forgetting.ForgettingModel()
+    fresh = memory_models.MemoryEntry(uuid.uuid4(), None, "harness", "x", "fact", base_strength=1.0, importance=0.5)
+    weak = memory_models.MemoryEntry(uuid.uuid4(), None, "harness", "y", "fact", base_strength=0.0, importance=0.5)
+    emit("memory.forgetting.fresh_kept", fm.should_forget(fresh) is False)
+    emit("memory.forgetting.weak_forgotten", fm.should_forget(weak) is True)
+    emit("memory.forgetting.half_life_positive", fm.get_half_life(fresh) > 0)
+    emit("memory.forgetting.importance_extends_half_life", fm.get_half_life(memory_models.MemoryEntry(uuid.uuid4(), None, "harness", "x", "fact", importance=0.9)) > fm.get_half_life(fresh))
+    emit("memory.proposals.clip_title", proposals._clip("  "+"x"*200, proposals.MAX_TITLE) == ("  "+"x"*200)[:proposals.MAX_TITLE])
+    emit("memory.proposals.constants", proposals.MAX_PENDING == 64 and proposals.MAX_HISTORY == 200 and proposals.MAX_PAYLOAD_BYTES == 65536)
+    async def proposal_invalid():
+        out = {}
+        store = proposals.ProposalStore(database=object())
+        cases = (
+            ("kind", dict(kind="bogus", title="t")),
+            ("origin", dict(kind="skill", origin="bogus", title="t")),
+            ("title", dict(kind="skill", title="   ")),
+            ("payload", dict(kind="skill", title="t", payload={"x": "a" * 70000})),
+        )
+        for label, kwargs in cases:
+            try:
+                await store.create("harness", **kwargs)
+                out[label] = False
+            except ValueError:
+                out[label] = True
+        return out
+    for key, value in asyncio.run(proposal_invalid()).items():
+        emit(f"memory.proposals.invalid_{key}_rejected", value)
+    emit("memory.growth.constants", growth.MAX_NOTES_CHARS == 2400 and growth.MAX_EPISODES == 500)
+    async def growth_invalid():
+        out = {}
+        store = growth.GrowthStore(database=object())
+        for label, args in (
+            ("origin", ("harness", "preference", "k", "v", {"origin": "bogus"})),
+            ("kind", ("harness", "bogus", "k", "v", {})),
+            ("key", ("harness", "lesson", "bad key!", "v", {})),
+            ("content", ("harness", "lesson", "k", "x" * 501, {})),
+        ):
+            try:
+                await store.teach(args[0], args[1], args[2], args[3], **args[4])
+                out[label] = False
+            except ValueError:
+                out[label] = True
+        return out
+    for key, value in asyncio.run(growth_invalid()).items():
+        emit(f"memory.growth.invalid_{key}_rejected", value)
+    emit("memory.authority.catalog_session", authority.is_catalog_or_echo("session=1 chunk=2") is True)
+    emit("memory.authority.catalog_skill", authority.authority_tier("Skill X [y]: z") == 1)
+    emit("memory.authority.ordinary", authority.authority_tier("Please fix the parser bug") == 0)
+    brief = experience.build_experience_brief("coding", {"observations": 2, "tools": {"read_file": 2.0, "bad_tool": 0.5}, "tool_failures": {"bad_tool": 3}})
+    emit("memory.experience.brief_contains", "Domain experience: coding; 2 observed episodes." in brief and "Strong tools: read_file." in brief and "Failed outcomes: bad_tool (3)." in brief)
+    emit("memory.experience.empty_cold", experience.build_experience_brief("coding", {"observations": 0}) == "")
+    emit("memory.experience.too_small_budget", experience.build_experience_brief("coding", {"observations": 1}, max_chars=79) == "")
+
+    # ── Milestone 5: workspace models / quickopen / reviews ─────────────
+    import hashlib as _hashlib
+    import types as _types
+    from machina.workspace import models as ws_models
+    from machina.workspace import quickopen as ws_quickopen
+    from machina.workspace import reviews as ws_reviews
+
+    emit("workspace.line_endings.empty_lf", ws_models.detect_line_ending(b"") == "LF")
+    emit("workspace.line_endings.lf", ws_models.detect_line_ending(b"a\nb") == "LF")
+    emit("workspace.line_endings.crlf", ws_models.detect_line_ending(b"a\r\nb") == "CRLF")
+    emit("workspace.line_endings.cr", ws_models.detect_line_ending(b"a\rb") == "CR")
+    emit("workspace.line_endings.mixed", ws_models.detect_line_ending(b"a\r\nb\n") == "mixed")
+    emit("workspace.language.py", ws_models.language_id_for("src/main.PY") == "python")
+    emit("workspace.language.tsx", ws_models.language_id_for("App.tsx") == "typescriptreact")
+    emit("workspace.language.makefile", ws_models.language_id_for("Makefile") == "makefile")
+    emit("workspace.language.unknown", ws_models.language_id_for("file.zzz") == "plaintext")
+    emit("workspace.lsp.py", ws_models.lsp_language_for("a/b.py") == "python")
+    emit("workspace.lsp.js", ws_models.lsp_language_for("a/b.js") == "typescript")
+    emit("workspace.lsp.rust_none", ws_models.lsp_language_for("a/b.rs") is None)
+    rev = ws_models.revision_from_bytes(b"hello")
+    emit("workspace.revision.format",
+         rev == _hashlib.sha256(b"hello").hexdigest()[:32] + ":5")
+    emit("workspace.constants",
+         ws_models.MAX_LIST_LIMIT == 200 and ws_models.MAX_READ_BYTES == 1_048_576 and
+         ws_models.MAX_SAVE_BYTES == 1_048_576 and ws_models.MAX_PATH_CHARS == 4096 and
+         ws_models.MAX_QUERY_CHARS == 2000 and ws_models.MAX_CHANGES_PER_REQUEST == 512 and
+         ws_models.MAX_QUICK_OPEN_LIMIT == 200)
+    emit("workspace.quickopen.empty", ws_quickopen.match_score("anything.py", "") == 4)
+    emit("workspace.quickopen.exact", ws_quickopen.match_score("app.py", "app.py") == 0)
+    emit("workspace.quickopen.prefix", ws_quickopen.match_score("app.py", "app") == 1)
+    emit("workspace.quickopen.substring", ws_quickopen.match_score("test_app.py", "app") == 2)
+    emit("workspace.quickopen.subsequence", ws_quickopen.match_score("quickopen.py", "qop") == 3)
+    emit("workspace.quickopen.no_match", ws_quickopen.match_score("app.py", "zzz") is None)
+    ranked, total = ws_quickopen.rank_entries(
+        ["test_app.py", "src/app.py", "app.py", "docs/app.md"], "app", 2)
+    emit("workspace.quickopen.rank_limit",
+         total == 4 and [item.path for item in ranked] == ["app.py", "src/app.py"])
+    ranked_empty, total_empty = ws_quickopen.rank_entries(["b.py", "a.py"], "", 1)
+    emit("workspace.quickopen.empty_query_shortest",
+         total_empty == 2 and len(ranked_empty) == 1 and ranked_empty[0].path == "a.py")
+    emit("workspace.review.constants",
+         ws_reviews.MAX_FINDINGS == 200 and ws_reviews.MODEL_MAX_FINDINGS == 100 and
+         ws_reviews.REVIEW_ROUNDS == 2 and ws_reviews.REVIEW_TOOL_ROUNDS == 3 and
+         ws_reviews.REVIEW_MAX_TOOL_CALLS == 12 and ws_reviews.REVIEW_TOOL_LINES == 400 and
+         ws_reviews.REVIEW_TOOL_CHARS == 60000 and ws_reviews.REVIEW_SEARCH_FILES == 2500 and
+         ws_reviews.REVIEW_SEARCH_MATCHES == 80 and ws_reviews.REVIEW_GUIDANCE_CHARS == 4000)
+    compacted = ws_reviews.compact({"findings": [{"severity": "critical"},
+                                                 {"severity": "high"}, {"severity": "low"}]}, limit=2)
+    emit("workspace.review.compact_bound",
+         len(compacted["findings"]) == 2 and compacted["findingsCount"] == 3)
+    cleaned = ws_reviews._clean_text("a\x00b\nc" + "x" * 20, 10)
+    emit("workspace.review.clean_text_bound", len(cleaned) == 10 and "\x00" not in cleaned)
+    diff_finding = ws_reviews.findings_from_files([
+        {"path": "src/x.py", "text": "--- a/src/x.py\n+++ b/src/x.py\n@@ -1,0 +1,2 @@\n+except:\n+<<<<<<< HEAD\n"}
+    ])
+    emit("workspace.review.rule_findings",
+         sorted(item["rule"] for item in diff_finding) == ["bare-except", "merge-conflict"])
+
+    # ── Milestone 5: connectors / MCP models -- pure validation ─────────
+    from machina.connectors import models as conn_models
+    from machina.connectors import oauth_models as conn_oauth_models
+    from machina.connectors import oauth_network as conn_oauth_network
+    from machina.connectors import management as conn_management
+    from machina.connectors.models import ConfigError as ConnConfigError
+    from machina.connectors.oauth_models import OAuthConfigError, OAuthSettings
+
+    def _conn_raises(fn):
+        try:
+            fn()
+            return False
+        except (ConnConfigError, OAuthConfigError, conn_oauth_network.OAuthNetworkError):
+            return True
+
+    emit("connectors.id.valid", conn_models.validate_connector_id("my-conn_1") == "my-conn_1")
+    emit("connectors.id.invalid_upper", _conn_raises(lambda: conn_models.validate_connector_id("Bad")))
+    emit("connectors.id.invalid_leading_dash",
+         _conn_raises(lambda: conn_models.validate_connector_id("-bad")))
+    emit("connectors.id.max_length",
+         conn_models.validate_connector_id("a" * 64) == "a" * 64 and
+         _conn_raises(lambda: conn_models.validate_connector_id("a" * 65)))
+    emit("connectors.config.stdio_valid",
+         conn_models.ConnectorConfig(id="demo", transport="stdio", command="echo",
+                                     argv=["hi"], env_allowlist=["PATH"]).validate().id == "demo")
+    emit("connectors.config.shell_metachar_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="stdio", command="echo; rm").validate()))
+    emit("connectors.config.argv_cap_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="stdio", command="echo", argv=["x"] * 65).validate()))
+    emit("connectors.config.env_lowercase_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="stdio", command="echo", env_allowlist=["path"]).validate()))
+    emit("connectors.config.http_remote_plaintext_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="http://example.com/mcp").validate()))
+    emit("connectors.config.http_loopback_requires_local",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="http://127.0.0.1:8080/mcp").validate())
+         and conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="http://127.0.0.1:8080/mcp",
+             local_access=True).validate().id == "demo")
+    emit("connectors.config.http_query_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="https://example.com/mcp?x=1").validate()))
+    emit("connectors.config.disallowed_header_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="https://example.com/mcp",
+             header_refs={"Host": "SECRET_HOST"}).validate()))
+    emit("connectors.config.header_ref_valid",
+         conn_models.ConnectorConfig(
+             id="demo", transport="streamable_http", endpoint="https://example.com/mcp",
+             header_refs={"X-Token": "SECRET_TOKEN"},
+             tool_allowlist=["search_tools"]).validate().transport == "streamable_http")
+    emit("connectors.config.invalid_tool_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="stdio", command="echo", tool_allowlist=["bad tool"]).validate()))
+    emit("connectors.config.bounds_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", concurrency=17).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", result_limit=0).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", connect_timeout=0).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", call_timeout=601).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", max_retries=6).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", display_name="x" * 81).validate()) and
+         _conn_raises(lambda: conn_models.ConnectorConfig(id="demo", trust="bogus").validate()))
+    emit("connectors.config.oauth_stdio_rejected",
+         _conn_raises(lambda: conn_models.ConnectorConfig(
+             id="demo", transport="stdio", command="echo", oauth={"client_mode": "auto"}).validate()))
+    emit("connectors.loopback.literals",
+         conn_models._is_literal_loopback("localhost") and
+         conn_models._is_literal_loopback("127.0.0.1") and
+         conn_models._is_literal_loopback("::1") and
+         not conn_models._is_literal_loopback("example.com"))
+    emit("connectors.constants",
+         conn_models.MAX_CATALOG_TOOLS == 200 and conn_models.MAX_SCHEMA_DEPTH == 8 and
+         conn_models.MAX_DESCRIPTION_CHARS == 2000 and conn_models.MAX_SCHEMA_BYTES == 65536 and
+         conn_models.MAX_RESULT_BYTES == 256000 and conn_models.MAX_STDERR_BYTES == 64000 and
+         conn_models.MAX_TOOL_NAME_CHARS == 128 and conn_models.MAX_ARGV_ENTRIES == 64 and
+         conn_models.MAX_ARGV_ENTRY_CHARS == 1024)
+    emit("connectors.headers.disallowed",
+         conn_models._DISALLOWED_HEADERS == frozenset({
+             "host", "content-length", "transfer-encoding", "connection",
+             "upgrade", "proxy-authorization", "proxy-authenticate"}))
+    emit("connectors.oauth.callback_valid",
+         conn_oauth_models.validate_callback_path("/oauth/callback") is None)
+    emit("connectors.oauth.callback_invalid",
+         _conn_raises(lambda: conn_oauth_models.validate_callback_path("//evil")) and
+         _conn_raises(lambda: conn_oauth_models.validate_callback_path("/a/../b")) and
+         _conn_raises(lambda: conn_oauth_models.validate_callback_path("/a b")) and
+         _conn_raises(lambda: conn_oauth_models.validate_callback_path("relative")) and
+         _conn_raises(lambda: conn_oauth_models.validate_callback_path("/" + "a" * 1024)))
+    emit("connectors.oauth.settings_defaults",
+         OAuthSettings.from_dict(None) is None and
+         OAuthSettings.from_dict({}) == OAuthSettings() and
+         OAuthSettings().callback_path == "/oauth/callback")
+    emit("connectors.oauth.settings_rejected",
+         _conn_raises(lambda: OAuthSettings.from_dict({"unknown": 1})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"client_secret": "x"})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"client_mode": "bogus"})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"token_endpoint_auth_method": "bogus"})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"client_mode": "preregistered"})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"client_metadata_url": "https://example.com/x"})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"callback_port": 80})) and
+         _conn_raises(lambda: OAuthSettings.from_dict({"scope_allowlist": ["ok", "bad scope"]})))
+    emit("connectors.oauth.settings_valid",
+         OAuthSettings.from_dict({"client_mode": "metadata_document",
+                                   "client_metadata_url": "https://example.com/client.json",
+                                   "scope_allowlist": ["read", "write"],
+                                   "callback_port": 8080}).callback_port == 8080 and
+         OAuthSettings.from_dict({"client_mode": "preregistered", "client_id": "cid",
+                                   "client_secret_ref": "CLIENT_SECRET",
+                                   "token_endpoint_auth_method": "client_secret_basic"
+                                   }).token_endpoint_auth_method == "client_secret_basic")
+    emit("connectors.oauth.limits",
+         conn_oauth_models.OAUTH_METADATA_MAX_BYTES == 128 * 1024 and
+         conn_oauth_models.OAUTH_TOKEN_MAX_BYTES == 64 * 1024 and
+         conn_oauth_models.OAUTH_MAX_SCOPES == 64 and
+         conn_oauth_models.OAUTH_SCOPE_MAX_CHARS == 256 and
+         conn_oauth_models.OAUTH_CALLBACK_MAX_PARAMS == 16 and
+         conn_oauth_models.OAUTH_MAX_ISSUERS == 8)
+    emit("connectors.oauth.normalize_resource",
+         conn_oauth_network.normalize_resource("HTTPS://Example.COM:443/path/") ==
+           "https://example.com/path" and
+         conn_oauth_network.normalize_resource("http://[::1]:80/") == "http://[::1]")
+    emit("connectors.oauth.origin_compatible",
+         conn_oauth_network.resource_origin_compatible(
+             "https://example.com/mcp", "https://example.com") and
+         not conn_oauth_network.resource_origin_compatible(
+             "https://example.com/mcp", "https://other.example.com") and
+         not conn_oauth_network.resource_origin_compatible(
+             "https://example.com/mcp", "https://example.com/other"))
+    emit("connectors.oauth.outbound_url_policy",
+         conn_oauth_network.validate_outbound_url(
+             "https://93.184.216.34/oauth", local_access=False) ==
+             "https://93.184.216.34/oauth" and
+         conn_oauth_network.validate_outbound_url(
+             "http://127.0.0.1:8080/oauth", local_access=True) ==
+             "http://127.0.0.1:8080/oauth" and
+         _conn_raises(lambda: conn_oauth_network.validate_outbound_url(
+             "http://127.0.0.1:8080/oauth", local_access=False)) and
+         _conn_raises(lambda: conn_oauth_network.validate_outbound_url(
+             "https://169.254.169.254/latest", local_access=True)) and
+         _conn_raises(lambda: conn_oauth_network.validate_outbound_url(
+             "https://user:pass@example.com/x", local_access=False)) and
+         _conn_raises(lambda: conn_oauth_network.validate_outbound_url(
+             "https://10.0.0.5/x", local_access=False)))
+    emit("connectors.oauth.scope_tokens",
+         conn_oauth_network._scope_list("read write") == ("read", "write") and
+         _conn_raises(lambda: conn_oauth_network._scope_list("x" * 257)) and
+         _conn_raises(lambda: conn_oauth_network._scope_list("x " * 65)))
+    emit("connectors.derive.url",
+         conn_management.derive_connector_name(url="https://www.Example.com/mcp/tools") ==
+           "example-com-tools" and
+         conn_management.derive_connector_name(url="https://example.com") == "example-com")
+    emit("connectors.derive.command",
+         conn_management.derive_connector_name(command="C:\\Tools\\my-server.exe") == "my-server" and
+         conn_management.derive_connector_name(command="") == "mcp")
+
+    # ── Milestone 5: runtime support (gateway/protocol/skills/obs/config) ─
+    from machina.gateway import errors as gw_errors
+    from machina.gateway.local_transport import allow_notch_local
+    from machina.gateway.features._common import _require_local_transport, coerce_config_value
+    from machina.protocol import LEGACY_NAMES
+    from machina.skills import metadata as skill_metadata
+    from machina.skills import planned_steps, sections as skill_sections
+    from machina.skills.registry import SkillParser
+    from machina.observability import traces as obs_traces
+    from machina.observability import instrumentation as obs_instrumentation
+    from machina.observability import audit as obs_audit
+    from machina.core import config as core_config
+
+    emit("runtime.gateway.error_codes",
+         gw_errors.PARSE_ERROR == -32700 and gw_errors.INVALID_REQUEST == -32600 and
+         gw_errors.METHOD_NOT_FOUND == -32601 and gw_errors.INVALID_PARAMS == -32602 and
+         gw_errors.INTERNAL_ERROR == -32603 and gw_errors.DATABASE_UNAVAILABLE == 1001 and
+         gw_errors.NOT_FOUND == 1002 and gw_errors.TURN_IN_PROGRESS == 1003 and
+         gw_errors.OPERATION_FAILED == 1004 and gw_errors.UNAUTHORIZED == 1005)
+    http_gw = _types.SimpleNamespace(_local_only=False)
+    local_gw = _types.SimpleNamespace(_local_only=True)
+    try:
+        _require_local_transport(http_gw, "test")
+        local_gate_refused = False
+    except gw_errors.RpcError as exc:
+        local_gate_refused = exc.code == gw_errors.UNAUTHORIZED
+    emit("runtime.gateway.local_gate_http_refused", local_gate_refused)
+    with allow_notch_local():
+        _require_local_transport(http_gw, "test")
+    _require_local_transport(local_gw, "test")
+    emit("runtime.gateway.local_gate_notch_and_local_allowed", True)
+    emit("runtime.protocol.legacy_names",
+         LEGACY_NAMES == {"needs_approval": "permission.required",
+                          "approval.resolved": "permission.resolved"})
+
+    def _skill_metadata_rejected(name, description, triggers):
+        try:
+            SkillParser._validate_metadata(name, description, triggers)
+            return False
+        except ValueError:
+            return True
+
+    SkillParser._validate_metadata("good-name_1", "desc", ["trigger"])
+    emit("runtime.skills.name_valid",
+         _skill_metadata_rejected("ab", "", []) and
+         _skill_metadata_rejected("-bad", "", []) and
+         _skill_metadata_rejected("has space", "", []) and
+         _skill_metadata_rejected("x" * 81, "", []) and
+         not _skill_metadata_rejected("abc", "", []))
+    emit("runtime.skills.metadata_bounds",
+         _skill_metadata_rejected("abc", "x" * 1001, []) and
+         _skill_metadata_rejected("abc", "", ["x"] * 33) and
+         _skill_metadata_rejected("abc", "", [""]) and
+         _skill_metadata_rejected("abc", "", ["x" * 101]) and
+         not _skill_metadata_rejected("abc", "x" * 1000, ["x" * 100] * 32))
+    emit("runtime.skills.content_size",
+         SkillParser._validate_content("hello") == "hello" and
+         SkillParser.MAX_CONTENT_SIZE == 1_000_000)
+    try:
+        SkillParser._validate_content("x" * 1_000_001)
+        skill_oversize_rejected = False
+    except ValueError:
+        skill_oversize_rejected = True
+    emit("runtime.skills.content_oversize_rejected", skill_oversize_rejected)
+    emit("runtime.skills.metadata_constants",
+         skill_metadata.SCHEMA_VERSION == 2 and skill_metadata.SIDECAR_SCHEMA_VERSION == 1 and
+         skill_metadata.MAX_LIST_ITEMS == 32 and skill_metadata.MAX_SECTIONS == 32 and
+         skill_metadata.MAX_REQUIRES_PER_SECTION == 16 and
+         skill_metadata.MAX_DEPENDENCY_DEPTH == 8 and
+         skill_metadata.MAX_IDENTIFIER_LENGTH == 80 and
+         skill_metadata.MAX_STRING_LENGTH == 300 and
+         skill_metadata.MAX_EXTENSION_FIELDS == 16 and
+         skill_metadata.MAX_EXTENSION_VALUE_BYTES == 2048 and
+         skill_metadata.MAX_ENRICHMENT_SKILLS == 64 and
+         skill_metadata.MAX_DIAGNOSTICS == 100 and
+         skill_metadata.MAX_DIAGNOSTIC_MESSAGE == 300)
+    emit("runtime.skills.stage_vocab",
+         skill_metadata.STAGES == frozenset({
+             "plan", "inspect", "implement", "verify", "debug", "review",
+             "deliver", "maintain"}))
+    emit("runtime.skills.slugify",
+         skill_sections.slugify_heading("Hello, World!") == "hello-world" and
+         skill_sections.slugify_heading("!!!") == "section" and
+         skill_sections.slugify_heading("  Foo  Bar ") == "foo-bar")
+    emit("runtime.planned.constraints",
+         planned_steps.normalize_constraints(
+             [" a ", "a", "b", "c", "d", "e", 5, "", "x" * 200]) == ("a", "b", "c", "d"))
+    stage = planned_steps.normalize_stage_state(
+        {"stage": "verify", "stage_source": "model", "stage_revision": -3})
+    emit("runtime.planned.stage_state",
+         stage == planned_steps.StageState("verify", "model", 0) and
+         planned_steps.normalize_stage_state({"stage": "bogus"}) is None and
+         planned_steps.normalize_stage_state({"stage": "verify", "source": "bogus"}) is None)
+    emit("runtime.planned.revision_and_tokens",
+         planned_steps.task_revision_from({"revision": "5"}) == 5 and
+         planned_steps.task_revision_from("bad") == 0 and
+         planned_steps.estimate_tokens("") == 0 and
+         planned_steps.estimate_tokens("abc") == 1 and
+         planned_steps.estimate_tokens("abcdefgh") == 2)
+    emit("runtime.planned.constants",
+         planned_steps.MAX_PLAN_DIAGNOSTICS == 16 and planned_steps.MAX_OMITTED == 12 and
+         planned_steps.MAX_WHOLE_BODY_UNITS == 2 and planned_steps.MAX_CONSTRAINTS == 4 and
+         planned_steps.MAX_CONSTRAINT_CHARS == 120)
+    emit("runtime.observability.constants",
+         obs_traces.MAX_SPANS_PER_TURN == 500 and
+         obs_traces.MAX_LEDGER_ENTRIES_PER_TURN == 500 and
+         obs_traces.MAX_RESERVATIONS == 512 and
+         obs_traces.MAX_TURNS_RETAINED == 128 and
+         obs_traces.ARGS_PREVIEW_CHARS == 500 and
+         obs_traces.DIAGNOSTICS_MAX_CHARS == 2000 and
+         obs_instrumentation.MAX_FIELD_CHARS == 512 and
+         obs_instrumentation.MAX_CONTAINER_ITEMS == 50 and
+         obs_instrumentation.MAX_CONTAINER_DEPTH == 4 and
+         obs_instrumentation.MAX_LOG_BYTES == 10 * 1024 * 1024 and
+         obs_audit.AUDIT_SPILL_MAX_BYTES == 10 * 1024 * 1024)
+    bounded = obs_instrumentation._bound_text("x" * 600)
+    emit("runtime.observability.bound_text",
+         len(bounded) == 512 + len("...[truncated]") and
+         bounded.endswith("...[truncated]") and
+         obs_instrumentation._bound_text("ok") == "ok")
+    emit("runtime.observability.body_keys",
+         obs_instrumentation._is_body_key("content") and
+         obs_instrumentation._is_body_key("tool_body") and
+         not obs_instrumentation._is_body_key("contentType"))
+    emit("runtime.config.enum",
+         core_config.validate_value("execution_mode", " SANDBOX ") == "sandbox" and
+         _raises(lambda: core_config.validate_value("execution_mode", "bogus")))
+    emit("runtime.config.int_bounds",
+         core_config.validate_value("max_tokens", "100") == 100 and
+         core_config.validate_value("max_tokens", 32768) == 32768 and
+         _raises(lambda: core_config.validate_value("max_tokens", 32769)) and
+         _raises(lambda: core_config.validate_value("max_tokens", 0)) and
+         core_config.validate_value("turn_timeout", "0") == 0 and
+         _raises(lambda: core_config.validate_value("turn_timeout", 3601)))
+    emit("runtime.config.float_bounds",
+         core_config.validate_value("temperature", "1.5") == 1.5 and
+         core_config.validate_value("temperature", 0.0) == 0.0 and
+         core_config.validate_value("temperature", 2.0) == 2.0 and
+         _raises(lambda: core_config.validate_value("temperature", 2.1)) and
+         _raises(lambda: core_config.validate_value("temperature", float("nan"))))
+    emit("runtime.config.bool_coercion",
+         core_config.validate_value("kiro_autostart", "yes") is True and
+         core_config.validate_value("kiro_autostart", "OFF") is False and
+         _raises(lambda: core_config.validate_value("kiro_autostart", "maybe")))
+    emit("runtime.config.byte_caps",
+         core_config.validate_value("ui_preferences", "{}") == "{}" and
+         _raises(lambda: core_config.validate_value("ui_preferences", "x" * 16385)) and
+         _raises(lambda: core_config.validate_value("workspace_ui_state", "x" * 65537)) and
+         _raises(lambda: core_config.validate_value("pricing_table_json", "{" + "\"a\":1," * 6000 + "}")))
+    valid_rules = core_config.validate_value("policy_rules", [
+        {"action": "shell", "resource": "git *", "effect": "ALLOW", "source": "s" * 120},
+        {"action": " edit ", "resource": "*.env", "effect": "deny"},
+    ])
+    emit("runtime.config.policy_rules",
+         valid_rules == [
+             {"action": "shell", "resource": "git *", "effect": "allow", "source": "s" * 100},
+             {"action": "edit", "resource": "*.env", "effect": "deny"}] and
+         _raises(lambda: core_config.validate_value("policy_rules",
+             [{"action": "x", "resource": "y", "effect": "allow"}] * 129)) and
+         _raises(lambda: core_config.validate_value("policy_rules",
+             [{"action": "", "resource": "y", "effect": "allow"}])) and
+         _raises(lambda: core_config.validate_value("policy_rules",
+             [{"action": "x", "resource": "y", "effect": "maybe"}])))
+    emit("runtime.config.limits",
+         core_config.MAX_TOKENS == 32768 and
+         core_config.WORKSPACE_UI_STATE_MAX_BYTES == 65536 and
+         core_config.UI_PREFERENCES_MAX_BYTES == 16384 and
+         core_config.PRICING_TABLE_MAX_BYTES == 32768)
+    emit("runtime.config.coerce_transport",
+         coerce_config_value("temperature", 1.0) == 1.0)
+    try:
+        coerce_config_value("temperature", 5.0)
+        coerce_transport_rejected = False
+    except gw_errors.RpcError as exc:
+        coerce_transport_rejected = exc.code == gw_errors.INVALID_PARAMS
+    emit("runtime.config.coerce_transport_rejected", coerce_transport_rejected)
 
     print("\n".join(LINES))
     return 0

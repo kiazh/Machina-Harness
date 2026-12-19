@@ -23,15 +23,15 @@
     "rest_route_modules": 12,
     "cli_commands": 49,
     "cli_groups": 18,
-    "lean_modules": 22,
-    "lean_theorems": 771,
-    "lean_guards": 501,
+    "lean_modules": 28,
+    "lean_theorems": 933,
+    "lean_guards": 617,
     "matrix_rows": 50,
     "status_counts": {
       "PROVEN_MODEL+CONFORMANCE": 22,
-      "MODEL_CHECKED+CONFORMANCE": 9,
+      "MODEL_CHECKED+CONFORMANCE": 18,
       "CONFORMANCE": 5,
-      "NOT_MODELED": 14
+      "NOT_MODELED": 5
     }
   },
   "rows": [
@@ -1029,7 +1029,7 @@
     {
       "id": "gateway-registry",
       "area": "Gateway JSON-RPC feature registry (all 237 methods across namespaces)",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/gateway/features/__init__.py",
         "machina/gateway/features/*.py",
@@ -1051,9 +1051,11 @@
         "tests/test_contract_operations.py",
         "tests/test_contracts.py"
       ],
-      "lean": [],
-      "evidence": "Auth/RPC guard model covers the HTTP bridge gate; individual handlers are not formally modeled.",
-      "unmodeled": "Per-handler DB/provider/filesystem behavior, serialization, streaming/events, local transport token. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+      "lean": [
+        "verification/lean/MachinaVerification/RuntimeSupport.lean"
+      ],
+      "evidence": "RuntimeSupport.lean: JSON-RPC/application error-code constants, local-only transport admission model (`local_only || notch_local`) with allow/refuse equivalence, protocol legacy-event canonicalization/idempotence; plus Auth/RPC guard model covers the HTTP bridge gate. Fixtures runtime.gateway.* and runtime.protocol.* cross-checked.",
+      "unmodeled": "Per-handler DB/provider/filesystem behavior, handler dispatch/serialization, streaming/events, local transport token issuance, 237-method behavior inventory. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
       "sources_expanded": [
         "machina/gateway/errors.py",
         "machina/gateway/features/__init__.py",
@@ -1294,7 +1296,7 @@
     {
       "id": "mcp-client-connectors",
       "area": "MCP client and connectors: stdio/Streamable HTTP, catalog-first tools, OAuth PKCE, encrypted config, connectors",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/connectors/*.py",
         "machina/tools/mcp.py",
@@ -1315,9 +1317,11 @@
         "tests/test_refactor_tools_mcp.py",
         "tests/test_refactor_tools_mcp_catalog.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Network/stdio transports, OAuth browser/PKCE/crypto, credential encryption, config generations, remote schema validation. Repository tests + fixture MCP servers only.",
+      "lean": [
+        "verification/lean/MachinaVerification/Connectors.lean"
+      ],
+      "evidence": "Connectors.lean: connector id/env/tool/header-name grammar properties and rejection theorems; disallowed header set and host rejection; literal loopback case classification; callback path leading-slash/no-double-slash/char/length/segment traversal checks; OAuth client-mode/auth-method vocabularies and limits; config timeout/result-limit/concurrency/retry/display-name/argv bounds. Fixtures connectors.* cross-checked (derive/normalize/origin/URL policy conformance-only).",
+      "unmodeled": "Network/stdio transports, MCP SDK calls, OAuth discovery/browser/PKCE/callback servers/token exchange/refresh, DNS/SSRF resolution beyond literal-IP policy, credential encryption/keychain, config generations/persistence, remote schema validation. Repo tests + fixture MCP servers cover them.",
       "sources_expanded": [
         "machina/connectors/__init__.py",
         "machina/connectors/action_receipts.py",
@@ -1409,8 +1413,8 @@
     },
     {
       "id": "plugins",
-      "area": "Plugins: out-of-process JSON-RPC host, manifests/capabilities, plugin_call",
-      "status": "NOT_MODELED",
+      "area": "Plugins: out-of-process JSON-RPC host, manifests/capabilities, plugin_call (manifest validation pure; host/transport unmodeled)",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/plugins/*.py",
         "machina/plugin_sdk.py",
@@ -1420,11 +1424,14 @@
       "tests": [
         "tests/test_plugin_runtime.py",
         "tests/test_platform_client.py",
-        "tests/test_contract_operations.py"
+        "tests/test_contract_operations.py",
+        "tests/test_platform_contract.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Subprocess isolation boundary, line-delimited JSON-RPC, manifest capability enforcement, OS-user environment/scrubbing.",
+      "lean": [
+        "verification/lean/MachinaVerification/PlatformRules.lean"
+      ],
+      "evidence": "PlatformRules.lean: effect ranks (allow<ask<deny), chooseLastModel nil/ignore-false, worstEffectModel nil/allow aggregation, allowsModel_iff, pluginIdOkCodes_props/upper rejection, entrypointSafeModel_props, manifestValidModel_props, plugin capability vocabulary, manifest size/limit constants; policy-rule selection/aggregation model. Fixtures platform.rules.*, platform.plugins.* cross-checked.",
+      "unmodeled": "Wildcard regex compilation, mappings/JSON parsing, filesystem discovery/symlink handling, plugin subprocess JSON-RPC transport, capability enforcement at runtime, DB/config persistence. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/gateway/features/platform_feature.py",
         "machina/platform/__init__.py",
@@ -1443,13 +1450,14 @@
       "tests_expanded": [
         "tests/test_contract_operations.py",
         "tests/test_platform_client.py",
+        "tests/test_platform_contract.py",
         "tests/test_plugin_runtime.py"
       ]
     },
     {
       "id": "providers-models",
-      "area": "Providers and model catalog: 20 built-in transports, auth stores, model inventory/catalog, pricing",
-      "status": "NOT_MODELED",
+      "area": "Providers and model catalog: alias canonicalization, reasoning-effort vocabularies, pricing lookups/cost units/provenance, context windows",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/provider",
         "machina/core/routing/catalog.py",
@@ -1458,17 +1466,16 @@
       ],
       "tests": [
         "tests/test_provider_catalog_fast.py",
+        "tests/test_provider_aliases.py",
         "tests/test_model_routing.py",
-        "tests/test_chatgpt_auth_directory.py",
-        "tests/test_claude_code_provider.py",
-        "tests/test_copilot_catalog.py",
-        "tests/test_opencode_go_catalog.py",
-        "tests/test_kiro_gateway.py",
         "tests/test_secret_cache.py"
       ],
-      "lean": [],
-      "evidence": "Usage/budget arithmetic model covers accounting constraints; provider transports/catalog are unmodeled.",
-      "unmodeled": "Network streaming/retries, OAuth/device/keychain auth files, provider-specific payloads, pricing snapshots/catalog fetches, local proxies.",
+      "lean": [
+        "verification/lean/MachinaVerification/Providers.lean",
+        "verification/lean/MachinaVerification/Context.lean"
+      ],
+      "evidence": "Providers.lean: canonicalProviderModel alias/id, reasoningEffort unset/valid/invalid/kiro rejection/vocab values, sumCosts/estimateCostUnits zero-total/missing-used-rate/zero-category-skip/sum computation, override provenance defaults/preserve, entryRatesPresent_none_both; Context.lean context window provider-name/lookup fixtures. Fixtures providers.* and context.windows.* cross-checked.",
+      "unmodeled": "Network streaming/OAuth/keychain auth files, provider-specific payloads, JSON override parsing, live catalog/context-window fetches, floating-point cost division/rounding and billing, secret-store/network resolution. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/core/pricing.py",
         "machina/core/provider/__init__.py",
@@ -1518,20 +1525,16 @@
         "machina/security/store_fence.py"
       ],
       "tests_expanded": [
-        "tests/test_chatgpt_auth_directory.py",
-        "tests/test_claude_code_provider.py",
-        "tests/test_copilot_catalog.py",
-        "tests/test_kiro_gateway.py",
         "tests/test_model_routing.py",
-        "tests/test_opencode_go_catalog.py",
+        "tests/test_provider_aliases.py",
         "tests/test_provider_catalog_fast.py",
         "tests/test_secret_cache.py"
       ]
     },
     {
       "id": "memory-store-learning",
-      "area": "Memory: PostgreSQL store, retrieval/MMR, consolidation, graph, user profile/persona, growth/learning/RSI layers, sharing, forgetting",
-      "status": "NOT_MODELED",
+      "area": "Memory: PostgreSQL store, retrieval/MMR, consolidation, graph, user profile/persona, growth/learning/RSI layers, sharing, forgetting (pure validation/clamping/threshold kernels only)",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/memory/store.py",
         "machina/memory/retriever.py",
@@ -1552,19 +1555,18 @@
       ],
       "tests": [
         "tests/test_memory_consolidation_trust.py",
-        "tests/test_memory_extraction_timeout.py",
         "tests/test_memory_forgetting.py",
-        "tests/test_memory_fusion_prompt.py",
         "tests/test_memory_graph.py",
-        "tests/test_locomo_memory.py",
-        "tests/test_post_turn_memory.py",
+        "tests/test_memory_digest.py",
         "tests/test_resident_memory_add.py",
-        "tests/test_rsi_checkpoint_reward.py",
-        "tests/test_memory_digest.py"
+        "tests/test_rsi_checkpoint_reward.py"
       ],
-      "lean": [],
-      "evidence": "Digest selection/scoring kernel is modeled separately (see memory-digest); storage/learning pipeline is not.",
-      "unmodeled": "PostgreSQL/pgvector storage, LLM extraction/consolidation, entity graph, RSI/growth review workflow, sharing bus. Repository tests only.",
+      "lean": [
+        "verification/lean/MachinaVerification/MemoryStore.lean",
+        "verification/lean/MachinaVerification/Memory.lean"
+      ],
+      "evidence": "MemoryStore.lean: validCategoryModel_mem/rejects_other, clampPermilleModel bounds/in-range, ageDaysModel future-zero, shouldForgetModel iff/threshold-zero, importanceDecayFactor bounds, proposal constants/validateProposalModel props/bad-kind/oversize, pendingCapAllows props/full, teach payload/kind/origin validation, takeNamesModel length/mem, briefMaxCharsModel bounds, authority tier cases; plus Memory.lean digest/redaction kernels. Fixtures memory.* and digest/redaction fixtures cross-checked.",
+      "unmodeled": "PostgreSQL/pgvector transactions, embedding/retrieval/MMR floating scores, LLM extraction/consolidation, entity graph, RSI/growth review/apply workflow, sharing bus, full redaction regex catalog, learned policy training. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/memory/approval.py",
         "machina/memory/authority.py",
@@ -1584,14 +1586,10 @@
         "machina/tools/memory.py"
       ],
       "tests_expanded": [
-        "tests/test_locomo_memory.py",
         "tests/test_memory_consolidation_trust.py",
         "tests/test_memory_digest.py",
-        "tests/test_memory_extraction_timeout.py",
         "tests/test_memory_forgetting.py",
-        "tests/test_memory_fusion_prompt.py",
         "tests/test_memory_graph.py",
-        "tests/test_post_turn_memory.py",
         "tests/test_resident_memory_add.py",
         "tests/test_rsi_checkpoint_reward.py"
       ]
@@ -1740,7 +1738,7 @@
     {
       "id": "workspace-editor-review",
       "area": "Workspace/editor state: files, LSP/code intelligence, tabs/quick open, review/scans, changes/diffs, git publication",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/workspace",
         "machina/core/tool_events.py",
@@ -1756,9 +1754,11 @@
         "tests/test_desktop_workspace.py",
         "tests/test_plan_publish.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Language-server protocol/processes, file watching, diff snapshots, review rules/model reviewer, git/gh execution, UI workspace state. Repository + UI tests only.",
+      "lean": [
+        "verification/lean/MachinaVerification/Workspace.lean"
+      ],
+      "evidence": "Workspace.lean: scanLineEndings CR/LF/CRLF ordering and detectLineEndingModel no-terminator/LF/CRLF/CR/mixed theorems; language extension mappings and LSP-profile case theorem; revision token 32-lower-hex + size-digit validation; quickopen subsequence model (empty/reflexive/append-left) and bounded ranked-take length/tier theorems; review severity normalization/membership/rank, compact findings length/total, countTrue reviewed-count bound, constants. Fixtures workspace.* cross-checked.",
+      "unmodeled": "Language-server protocol/processes, file watching, snapshots/diffs and review rule-regex engine, model reviewer calls, git/gh execution, UI workspace state, JSON persistence. Repo + UI tests and fixtures cover behavior.",
       "sources_expanded": [
         "machina/core/tool_events.py",
         "machina/gateway/features/changes.py",
@@ -1957,7 +1957,7 @@
     {
       "id": "config-install-host",
       "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH)",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/config.py",
         "machina/host_setup.py",
@@ -1980,9 +1980,12 @@
         "tests/test_host_setup.py",
         "tests/test_setup_wizard.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Environment/YAML precedence, credential backend resolution, installer/network/OS package probing, process supervision, update checksums/rollback, remote host tunnels.",
+      "lean": [
+        "verification/lean/MachinaVerification/RuntimeSupport.lean",
+        "verification/lean/MachinaVerification/PlatformRules.lean"
+      ],
+      "evidence": "RuntimeSupport.lean: enum normalization membership/rejection, integer range bounds low/high, policy-rule action/resource/effect/count bounds, config byte caps and limits, boolean/float coercion fixtures; PlatformRules.lean policy-rule selection/effect aggregation. Fixtures runtime.config.* and platform.rules.* cross-checked.",
+      "unmodeled": "Environment/YAML precedence and file IO, credential backend resolution, install/setup wizard, network/OS package probing, process supervision, update checksums/rollback, remote host tunnels, CLI wiring. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/cli/host.py",
         "machina/cli/maintenance.py",
@@ -2009,7 +2012,7 @@
     {
       "id": "observability",
       "area": "Observability: metrics, diagnostics/failure records, debug logs, audit events, optimized cache/semantic cache/shadow policy",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/observability/*.py",
         "machina/core/metrics.py",
@@ -2023,9 +2026,11 @@
         "tests/test_bench_ledger.py",
         "tests/test_usage_exact_cache.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Metrics/DB event persistence, diagnostics capture, semantic cache similarity/optimization policy, benchmark harnesses.",
+      "lean": [
+        "verification/lean/MachinaVerification/RuntimeSupport.lean"
+      ],
+      "evidence": "RuntimeSupport.lean: trace span/ledger/reservation/turn retention constants, field/container/log/audit-spill bounds, bounded-retention length/subset/short theorems, field truncation-with-marker budget arithmetic (`length \u2264 limit + marker`), protocol legacy names. Fixtures runtime.observability.* cross-checked.",
+      "unmodeled": "Metrics/DB/log/audit persistence, trace ContextVar/span lifecycle, JSON sanitization recursion, diagnostics capture/flood suppression, semantic-cache similarity/optimization policy, OTLP transport, benchmark harnesses. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/bench/__init__.py",
         "machina/bench/ledger.py",
@@ -2067,7 +2072,7 @@
     {
       "id": "skills-research-misc",
       "area": "Skills catalog/staging/marketplace/curator, research/repomap, workspace learn_directory, soulspec/protocol utilities",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/skills",
         "machina/research",
@@ -2089,9 +2094,11 @@
         "tests/test_family_export.py",
         "tests/test_cli_parity.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Skill indexing/metadata/ranking, staged repo digest installation/atomic activation, marketplace network, research tools, repo map heuristics, bundled asset inventories.",
+      "lean": [
+        "verification/lean/MachinaVerification/RuntimeSupport.lean"
+      ],
+      "evidence": "RuntimeSupport.lean: skill-name grammar properties/rejections, trigger count/length bounds, metadata schema/section/dependency/extension/diagnostic constants, closed stage vocabulary membership, slug character lowering/replacement + allowed-char theorem, stage source normalization, constraint dedupe/cap, revision clamp, diagnostic/omitted caps; protocol legacy-event aliases. Fixtures runtime.skills.* and runtime.planned.* cross-checked.",
+      "unmodeled": "Skill indexing/metadata JSON parsing/ranking, injection regex scanning, staged repo digest installation/atomic activation, marketplace network, research/repomap heuristics, bundled asset inventories, soulspec utilities. Repo tests + fixtures cover them.",
       "sources_expanded": [
         "machina/core/openspec_workflow.md",
         "machina/gateway/features/marketplace.py",
@@ -5035,6 +5042,99 @@
         "theorem_count": 0,
         "line_count": 53
       },
+      "verification/lean/MachinaVerification/Connectors.lean": {
+        "theorems": [
+          "allCodes_mem",
+          "connectorIdCodesOk_props",
+          "connectorIdCodesOk_rejects_upper",
+          "connectorIdCodesOk_rejects_oversize",
+          "envNameCodesOk_props",
+          "envNameCodesOk_rejects_lower",
+          "envNameCodesOk_accepts_underscore",
+          "toolNameCodesOk_props",
+          "toolNameCodesOk_rejects_punct",
+          "headerNameCodesOk_props",
+          "headerAllowedModel_rejects_host",
+          "headerAllowedModel_allows_content_type",
+          "headerAllowedModel_props",
+          "isLiteralLoopbackModel_cases",
+          "isLiteralLoopbackModel_rejects_domain",
+          "callbackPathCodesOk_props",
+          "callbackPathCodesOk_rejects_double_slash",
+          "callbackPathCodesOk_rejects_relative",
+          "callbackSegmentsOk_props",
+          "callbackSegmentsOk_rejects_dotdot",
+          "callbackSegmentsOk_rejects_dot",
+          "oauthVocabularies",
+          "timeoutMillisOkModel_props",
+          "resultLimitOkModel_props",
+          "concurrencyOkModel_props",
+          "maxRetriesOkModel_props",
+          "displayNameOkModel_props",
+          "argvOkModel_props",
+          "connector_limits",
+          "oauth_limits"
+        ],
+        "defs": [
+          "lowerAlphaCode",
+          "upperAlphaCode",
+          "digitCode",
+          "allCodes",
+          "connectorStartOk",
+          "connectorRestOk",
+          "connectorIdCodesOk",
+          "envNameStartOk",
+          "envNameRestOk",
+          "envNameCodesOk",
+          "toolNameStartOk",
+          "toolNameRestOk",
+          "toolNameCodesOk",
+          "headerStartOk",
+          "headerRestOk",
+          "headerNameCodesOk",
+          "disallowedHeaders",
+          "headerAllowedModel",
+          "isLiteralLoopbackModel",
+          "callbackCharOk",
+          "callbackPathCodesOk",
+          "callbackSegmentsOk",
+          "clientModes",
+          "authMethods",
+          "timeoutMillisOkModel",
+          "resultLimitOkModel",
+          "concurrencyOkModel",
+          "maxRetriesOkModel",
+          "displayNameOkModel",
+          "argvOkModel",
+          "MAX_CATALOG_TOOLS",
+          "MAX_SCHEMA_DEPTH",
+          "MAX_DESCRIPTION_CHARS",
+          "MAX_SCHEMA_BYTES",
+          "MAX_RESULT_BYTES",
+          "MAX_STDERR_BYTES",
+          "MAX_TOOL_NAME_CHARS",
+          "MAX_ARGV_ENTRIES",
+          "MAX_ARGV_ENTRY_CHARS",
+          "OAUTH_PREVIEW_DISCOVERY_SECONDS",
+          "OAUTH_METADATA_FETCH_SECONDS",
+          "OAUTH_METADATA_MAX_BYTES",
+          "OAUTH_TOKEN_MAX_BYTES",
+          "OAUTH_CALLBACK_MAX_BYTES",
+          "OAUTH_CALLBACK_MAX_PARAMS",
+          "OAUTH_CALLBACK_PARAM_MAX",
+          "OAUTH_MAX_ISSUERS",
+          "OAUTH_MAX_SCOPES",
+          "OAUTH_SCOPE_MAX_CHARS",
+          "OAUTH_TOKEN_MAX_CHARS",
+          "OAUTH_GRANT_FILE_MAX_BYTES",
+          "OAUTH_INDEX_MAX_BYTES",
+          "OAUTH_MAX_OPERATIONS",
+          "OAUTH_MAX_PREVIEWS"
+        ],
+        "guard_count": 20,
+        "theorem_count": 30,
+        "line_count": 353
+      },
       "verification/lean/MachinaVerification/Context.lean": {
         "theorems": [
           "clampChunkTarget_ge_256",
@@ -5249,6 +5349,60 @@
         "theorem_count": 24,
         "line_count": 481
       },
+      "verification/lean/MachinaVerification/MemoryStore.lean": {
+        "theorems": [
+          "validCategoryModel_mem",
+          "validCategory_rejects_other",
+          "clampPermilleModel_le",
+          "clampPermilleModel_in_range",
+          "ageDaysModel_future_zero",
+          "shouldForgetModel_iff",
+          "shouldForgetModel_threshold_zero",
+          "importanceDecayFactor_bounds",
+          "proposal_constants",
+          "validateProposalModel_props",
+          "validateProposalModel_bad_kind",
+          "validateProposalModel_oversize",
+          "pendingCapAllowsModel_props",
+          "pendingCapAllowsModel_full",
+          "teachPayloadValidModel_props",
+          "takeNamesModel_length_le",
+          "takeNamesModel_mem",
+          "briefMaxCharsModel_le",
+          "briefMaxCharsModel_too_small",
+          "authorityTierModel_cases",
+          "authorityTierModel_ordinary"
+        ],
+        "defs": [
+          "validCategories",
+          "validCategoryModel",
+          "clampPermilleModel",
+          "ageDaysModel",
+          "shouldForgetModel",
+          "importanceDecayFactorModel",
+          "proposalKinds",
+          "proposalOrigins",
+          "MAX_TITLE",
+          "MAX_RATIONALE",
+          "MAX_DIFF",
+          "MAX_PAYLOAD_BYTES",
+          "MAX_PENDING",
+          "MAX_HISTORY",
+          "validateProposalModel",
+          "pendingCapAllowsModel",
+          "MAX_NOTES_CHARS",
+          "MAX_EPISODES",
+          "teachOriginValidModel",
+          "teachKindValidModel",
+          "teachPayloadValidModel",
+          "takeNamesModel",
+          "briefMaxCharsModel",
+          "authorityTierModel"
+        ],
+        "guard_count": 23,
+        "theorem_count": 21,
+        "line_count": 239
+      },
       "verification/lean/MachinaVerification/OpenSpec.lean": {
         "theorems": [
           "nodupStrings_sound",
@@ -5361,6 +5515,46 @@
         "guard_count": 25,
         "theorem_count": 32,
         "line_count": 590
+      },
+      "verification/lean/MachinaVerification/PlatformRules.lean": {
+        "theorems": [
+          "effectRank_le_two",
+          "deny_strictest",
+          "allow_least",
+          "chooseLastModel_nil",
+          "chooseLastModel_ignores_false",
+          "worstEffectModel_nil",
+          "allowsModel_iff",
+          "pluginIdOkCodes_props",
+          "pluginIdRejectsUpper",
+          "entrypointSafeModel_props",
+          "manifestValidModel_props",
+          "plugin_host_constants",
+          "manifestSizeOkModel_props"
+        ],
+        "defs": [
+          "effectRank",
+          "chooseLastModel",
+          "worstEffectModel",
+          "allowsModel",
+          "lowerOrDigit",
+          "idStartOk",
+          "idRestCharOk",
+          "idRestOk",
+          "pluginIdOkCodes",
+          "entryPartSafeModel",
+          "entrypointSafeModel",
+          "pluginCapabilities",
+          "capabilityValidModel",
+          "PLUGIN_API_VERSION",
+          "manifestValidModel",
+          "MAX_PLUGINS",
+          "MAX_MANIFEST_BYTES",
+          "manifestSizeOkModel"
+        ],
+        "guard_count": 15,
+        "theorem_count": 13,
+        "line_count": 178
       },
       "verification/lean/MachinaVerification/Policy.lean": {
         "theorems": [
@@ -5576,6 +5770,45 @@
         "guard_count": 18,
         "theorem_count": 25,
         "line_count": 321
+      },
+      "verification/lean/MachinaVerification/Providers.lean": {
+        "theorems": [
+          "canonicalProviderModel_alias",
+          "canonicalProviderModel_id",
+          "provider_alias_table",
+          "normalizeReasoningEffort_none",
+          "normalizeReasoningEffort_unset",
+          "normalizeReasoningEffort_valid",
+          "normalizeReasoningEffort_invalid",
+          "kiro_no_supported_adv_effort",
+          "effort_vocab_values",
+          "sumCostsModel_empty",
+          "sumCostsModel_skips_zero",
+          "sumCostsModel_none_missing_rate",
+          "sumCostsModel_known",
+          "estimateCostUnitsModel_zero_total",
+          "estimateCostUnitsModel_unknown_used_category",
+          "estimateCostUnitsModel_zero_category_skips_missing_rate",
+          "estimateCostUnitsModel_computes_sum",
+          "overrideProvenance_defaults",
+          "overrideProvenance_preserves",
+          "entryRatesPresent_none_both"
+        ],
+        "defs": [
+          "canonicalProviderModel",
+          "PROVIDER_ALIASES_length",
+          "reasoningUnsetEfforts",
+          "supportedEffortsModel",
+          "normalizeReasoningEffortModel",
+          "PRICE_TABLE_VERSION",
+          "sumCostsModel",
+          "estimateCostUnitsModel",
+          "overrideProvenanceModel",
+          "entryRatesPresentModel"
+        ],
+        "guard_count": 13,
+        "theorem_count": 20,
+        "line_count": 184
       },
       "verification/lean/MachinaVerification/Rag.lean": {
         "theorems": [
@@ -5988,6 +6221,132 @@
         "theorem_count": 80,
         "line_count": 820
       },
+      "verification/lean/MachinaVerification/RuntimeSupport.lean": {
+        "theorems": [
+          "gateway_error_codes",
+          "localOnlyAllowedModel_iff",
+          "localOnlyAllowedModel_rejects",
+          "localOnlyAllowedModel_accepts_local",
+          "legacyEventNameModel_needs_approval",
+          "legacyEventNameModel_approval_resolved",
+          "legacyEventNameModel_other",
+          "legacyEventNameModel_idempotent",
+          "allCodes_mem",
+          "skillNameCodesOk_props",
+          "skillNameCodesOk_rejects_short",
+          "skillNameCodesOk_rejects_hyphen_start",
+          "triggersOkModel_props",
+          "triggersOkModel_rejects_too_many",
+          "skill_metadata_constants",
+          "skillContentSizeOkModel_props",
+          "skillContentSizeOkModel_rejects",
+          "slugifyCode_ok",
+          "normalizeStageSourceModel_some",
+          "normalizeStageSourceModel_bogus",
+          "constraintsModel_length_le",
+          "constraintsModel_mem",
+          "clampRevisionModel_negative",
+          "clampRevisionModel_nonneg",
+          "diagnosticCapModel_length_le",
+          "omittedCapModel_length_le",
+          "plan_constants",
+          "observability_constants",
+          "boundedRetentionModel_length_le",
+          "boundedRetentionModel_le_input",
+          "boundedRetentionModel_short",
+          "boundWithMarkerModel_length_le",
+          "boundWithMarkerModel_short",
+          "enumNormalizeModel_some_mem",
+          "enumNormalizeModel_rejects_outside",
+          "intInRangeModel_props",
+          "intInRangeModel_rejects_low",
+          "intInRangeModel_rejects_high",
+          "policyRuleBoundsModel_props",
+          "policyRuleBoundsModel_rejects_bad_effect",
+          "config_limits",
+          "bytesCapOkModel_props",
+          "bytesCapOkModel_rejects"
+        ],
+        "defs": [
+          "RPC_PARSE_ERROR",
+          "RPC_INVALID_REQUEST",
+          "RPC_METHOD_NOT_FOUND",
+          "RPC_INVALID_PARAMS",
+          "RPC_INTERNAL_ERROR",
+          "RPC_DATABASE_UNAVAILABLE",
+          "RPC_NOT_FOUND",
+          "RPC_TURN_IN_PROGRESS",
+          "RPC_OPERATION_FAILED",
+          "RPC_UNAUTHORIZED",
+          "localOnlyAllowedModel",
+          "legacyEventNameModel",
+          "lowerAlphaCode",
+          "upperAlphaCode",
+          "digitCode",
+          "alnumCode",
+          "skillRestCode",
+          "allCodes",
+          "skillNameCodesOk",
+          "triggerLenOkModel",
+          "triggersOkModel",
+          "SKILL_SCHEMA_VERSION",
+          "SKILL_SIDECAR_SCHEMA_VERSION",
+          "SKILL_MAX_CONTENT_SIZE",
+          "SKILL_MAX_LIST_ITEMS",
+          "SKILL_MAX_SECTIONS",
+          "SKILL_MAX_REQUIRES_PER_SECTION",
+          "SKILL_MAX_DEPENDENCY_DEPTH",
+          "SKILL_MAX_IDENTIFIER_LENGTH",
+          "SKILL_MAX_STRING_LENGTH",
+          "SKILL_MAX_EXTENSION_FIELDS",
+          "SKILL_MAX_EXTENSION_VALUE_BYTES",
+          "SKILL_MAX_ENRICHMENT_SKILLS",
+          "SKILL_MAX_DIAGNOSTICS",
+          "SKILL_MAX_DIAGNOSTIC_MESSAGE",
+          "metadataStages",
+          "metadataStageValidModel",
+          "skillContentSizeOkModel",
+          "slugCharOk",
+          "slugifyCode",
+          "stageSourcesModel",
+          "normalizeStageSourceModel",
+          "constraintsModel",
+          "clampRevisionModel",
+          "diagnosticCapModel",
+          "omittedCapModel",
+          "MAX_PLAN_DIAGNOSTICS",
+          "MAX_OMITTED",
+          "MAX_WHOLE_BODY_UNITS",
+          "MAX_CONSTRAINTS",
+          "MAX_CONSTRAINT_CHARS",
+          "OBS_MAX_SPANS_PER_TURN",
+          "OBS_MAX_LEDGER_ENTRIES_PER_TURN",
+          "OBS_MAX_RESERVATIONS",
+          "OBS_MAX_TURNS_RETAINED",
+          "OBS_ARGS_PREVIEW_CHARS",
+          "OBS_DIAGNOSTICS_MAX_CHARS",
+          "OBS_MAX_FIELD_CHARS",
+          "OBS_MAX_CONTAINER_ITEMS",
+          "OBS_MAX_CONTAINER_DEPTH",
+          "OBS_MAX_LOG_BYTES",
+          "OBS_AUDIT_SPILL_MAX_BYTES",
+          "boundedRetentionModel",
+          "boundWithMarkerModel",
+          "enumNormalizeModel",
+          "intInRangeModel",
+          "policyEffectValidModel",
+          "policyRuleBoundsModel",
+          "CONFIG_MAX_TOKENS",
+          "CONFIG_WORKSPACE_UI_STATE_MAX_BYTES",
+          "CONFIG_UI_PREFERENCES_MAX_BYTES",
+          "CONFIG_PRICING_TABLE_MAX_BYTES",
+          "CONFIG_POLICY_RULES_MAX",
+          "bytesCapOkModel"
+        ],
+        "guard_count": 25,
+        "theorem_count": 43,
+        "line_count": 498
+      },
       "verification/lean/MachinaVerification/Security.lean": {
         "theorems": [
           "providerRestOk_mem",
@@ -6195,6 +6554,82 @@
         "guard_count": 32,
         "theorem_count": 43,
         "line_count": 516
+      },
+      "verification/lean/MachinaVerification/Workspace.lean": {
+        "theorems": [
+          "scanLineEndings_no_terminators",
+          "detectLineEndingModel_no_terminators",
+          "detectLineEndingModel_empty",
+          "detectLineEndingModel_crlf",
+          "detectLineEndingModel_cr",
+          "detectLineEndingModel_lf",
+          "detectLineEndingModel_mixed",
+          "detectLineEndingModel_mixed2",
+          "languageForExtModel_py",
+          "languageForExtModel_tsx",
+          "languageForExtModel_unknown",
+          "lspLanguageForModel_cases",
+          "lspLanguageForModel_unknown",
+          "allCodes_mem",
+          "revisionTokenOkModel_props",
+          "revisionTokenOkModel_rejects_short",
+          "revisionTokenOkModel_rejects_nonhex",
+          "workspace_constants",
+          "workspace_review_constants",
+          "isSubsequenceModel_empty_needle",
+          "isSubsequenceModel_refl",
+          "isSubsequenceModel_nil_nonempty",
+          "isSubsequenceModel_append_left",
+          "takeRankedModel_length_le_limit",
+          "takeRankedModel_length_le_input",
+          "takeRankedModel_tier_le_four",
+          "takeRankedModel_eq_filter",
+          "normalizedSeverityModel_mem",
+          "normalizedSeverityModel_valid",
+          "normalizedSeverityModel_invalid_default",
+          "severityRankModel_order",
+          "severityRankModel_valid_le_four",
+          "compactFindingsModel_length_le_limit",
+          "compactFindingsModel_preserves_total",
+          "countTrueModel_le_length"
+        ],
+        "defs": [
+          "scanLineEndings",
+          "detectLineEndingModel",
+          "languageForExtModel",
+          "lspLanguageForModel",
+          "lowerHexDigitModel",
+          "decimalDigitModel",
+          "allCodes",
+          "revisionTokenOkModel",
+          "MAX_WORKSPACE_LIST_LIMIT",
+          "MAX_WORKSPACE_READ_BYTES",
+          "MAX_WORKSPACE_SAVE_BYTES",
+          "MAX_WORKSPACE_PATH_CHARS",
+          "MAX_WORKSPACE_QUERY_CHARS",
+          "MAX_WORKSPACE_CHANGES",
+          "MAX_WORKSPACE_QUICK_OPEN_LIMIT",
+          "MAX_REVIEW_FINDINGS",
+          "MAX_MODEL_FINDINGS",
+          "REVIEW_ROUNDS",
+          "REVIEW_TOOL_ROUNDS",
+          "REVIEW_MAX_TOOL_CALLS",
+          "REVIEW_TOOL_LINES",
+          "REVIEW_TOOL_CHARS",
+          "REVIEW_SEARCH_FILES",
+          "REVIEW_SEARCH_MATCHES",
+          "REVIEW_GUIDANCE_CHARS",
+          "isSubsequenceModel",
+          "takeRankedModel",
+          "severityOrderModel",
+          "normalizedSeverityModel",
+          "severityRankModel",
+          "compactFindingsModel",
+          "countTrueModel"
+        ],
+        "guard_count": 20,
+        "theorem_count": 35,
+        "line_count": 406
       }
     }
   }

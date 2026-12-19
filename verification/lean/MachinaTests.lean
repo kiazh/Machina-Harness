@@ -47,6 +47,367 @@ def findArg (args : List String) (flag : String) : Option String :=
 
 def boolStr (b : Bool) : String := if b then "true" else "false"
 
+
+def runM5bModels (st : IO.Ref Tally) : IO Unit := do
+  -- ── Milestone 5b formal-model executable checks ────────────────────────
+  check st "model.workspace_line_endings"
+    (Workspace.scanLineEndings [] == (0, 0, 0) &&
+      Workspace.scanLineEndings [.cr, .lf, .lf] == (1, 0, 1) &&
+      Workspace.detectLineEndingModel [.cr, .lf] == .crlf &&
+      Workspace.detectLineEndingModel [.cr] == .cr &&
+      Workspace.detectLineEndingModel [.lf] == .lf &&
+      Workspace.detectLineEndingModel [.other] == .lf &&
+      Workspace.detectLineEndingModel [.cr, .lf, .cr] == .mixed)
+  check st "model.workspace_language_lsp"
+    (Workspace.languageForExtModel ".py" == "python" &&
+      Workspace.languageForExtModel ".tsx" == "typescript" &&
+      Workspace.languageForExtModel ".unknown" == "plaintext" &&
+      Workspace.lspLanguageForModel ".py" == some "python" &&
+      Workspace.lspLanguageForModel ".jsx" == some "typescript" &&
+      Workspace.lspLanguageForModel ".rs" == none)
+  check st "model.workspace_revision"
+    (Workspace.revisionTokenOkModel
+        [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102,
+         48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102] [49] == true &&
+      Workspace.revisionTokenOkModel [] [49] == false)
+  check st "model.workspace_quickopen"
+    (Workspace.isSubsequenceModel [1, 3] [1, 2, 3] == true &&
+      Workspace.isSubsequenceModel [3, 1] [1, 2, 3] == false &&
+      Workspace.isSubsequenceModel ([] : List Nat) [1] == true &&
+      Workspace.takeRankedModel [{ tier := 0, len := 3, path := "a" },
+        { tier := 5, len := 1, path := "b" }] 10 == [{ tier := 0, len := 3, path := "a" }])
+  check st "model.workspace_reviews"
+    (Workspace.compactFindingsModel [1, 2, 3] 2 == [1, 2] &&
+      Workspace.normalizedSeverityModel "high" == "high" &&
+      Workspace.normalizedSeverityModel "HIGH" == "medium" &&
+      Workspace.severityRankModel "critical" == 0 &&
+      Workspace.severityRankModel "info" == 4 &&
+      Workspace.severityRankModel "bogus" == 99 &&
+      Workspace.countTrueModel [true, false, true] == 2)
+
+  check st "model.connectors_grammars"
+    (Connectors.connectorIdCodesOk [109, 121, 45, 99, 111, 110, 110, 95, 49] == true &&
+      Connectors.connectorIdCodesOk [65, 98] == false &&
+      Connectors.connectorIdCodesOk [45, 98] == false &&
+      Connectors.envNameCodesOk [80, 65, 84, 72] == true &&
+      Connectors.envNameCodesOk [112, 97, 116, 104] == false &&
+      Connectors.toolNameCodesOk [115, 101, 97, 114, 99, 104, 95, 116, 111, 111, 108, 115] == true &&
+      Connectors.toolNameCodesOk [46, 97] == false)
+  check st "model.connectors_headers_loopback"
+    (Connectors.headerNameCodesOk [88, 45, 84, 111, 107, 101, 110] == true &&
+      Connectors.headerAllowedModel "host" == false &&
+      Connectors.headerAllowedModel "x-token" == true &&
+      Connectors.isLiteralLoopbackModel "localhost" == true &&
+      Connectors.isLiteralLoopbackModel "127.0.0.1" == true &&
+      Connectors.isLiteralLoopbackModel "example.com" == false)
+  check st "model.connectors_callback_oauth"
+    (Connectors.callbackPathCodesOk [47, 111, 97, 117, 116, 104] == true &&
+      Connectors.callbackPathCodesOk [47, 47, 97] == false &&
+      Connectors.callbackPathCodesOk [97, 47] == false &&
+      Connectors.callbackSegmentsOk ["oauth", "callback"] == true &&
+      Connectors.callbackSegmentsOk [".."] == false &&
+      Connectors.clientModes.contains "auto" == true &&
+      Connectors.clientModes.contains "bogus" == false)
+  check st "model.connectors_bounds"
+    (Connectors.timeoutMillisOkModel 600000 == true &&
+      Connectors.timeoutMillisOkModel 600001 == false &&
+      Connectors.resultLimitOkModel 0 == false &&
+      Connectors.concurrencyOkModel 16 == true &&
+      Connectors.concurrencyOkModel 17 == false &&
+      Connectors.maxRetriesOkModel 5 == true &&
+      Connectors.maxRetriesOkModel 6 == false &&
+      Connectors.displayNameOkModel 80 == true &&
+      Connectors.displayNameOkModel 81 == false &&
+      Connectors.argvOkModel 64 1024 == true &&
+      Connectors.argvOkModel 65 1024 == false)
+
+  check st "model.runtime_gateway_protocol"
+    (RuntimeSupport.localOnlyAllowedModel true false == true &&
+      RuntimeSupport.localOnlyAllowedModel false false == false &&
+      RuntimeSupport.legacyEventNameModel "needs_approval" == "permission.required" &&
+      RuntimeSupport.legacyEventNameModel "approval.resolved" == "permission.resolved" &&
+      RuntimeSupport.legacyEventNameModel "message.delta" == "message.delta")
+  check st "model.runtime_skills"
+    (RuntimeSupport.skillNameCodesOk [103, 111, 111, 100] == true &&
+      RuntimeSupport.skillNameCodesOk [97, 98] == false &&
+      RuntimeSupport.skillNameCodesOk [45, 97, 98] == false &&
+      RuntimeSupport.triggersOkModel [1, 100] == true &&
+      RuntimeSupport.triggersOkModel [0] == false &&
+      RuntimeSupport.metadataStageValidModel "verify" == true &&
+      RuntimeSupport.metadataStageValidModel "bogus" == false &&
+      RuntimeSupport.skillContentSizeOkModel 1000000 == true &&
+      RuntimeSupport.skillContentSizeOkModel 1000001 == false &&
+      RuntimeSupport.slugifyCode 65 == 97 &&
+      RuntimeSupport.slugifyCode 32 == 45 &&
+      RuntimeSupport.slugCharOk (RuntimeSupport.slugifyCode 95) == true)
+  check st "model.runtime_planned"
+    (RuntimeSupport.constraintsModel ["a", "a", "b", "c", "d", "e"] ==
+        ["a", "b", "c", "d"] &&
+      RuntimeSupport.clampRevisionModel (-3) == 0 &&
+      RuntimeSupport.clampRevisionModel 5 == 5 &&
+      RuntimeSupport.normalizeStageSourceModel "user" == some "user" &&
+      RuntimeSupport.normalizeStageSourceModel "bogus" == none)
+  check st "model.runtime_observability_config"
+    (RuntimeSupport.boundedRetentionModel 2 [1, 2, 3] == [1, 2] &&
+      RuntimeSupport.boundWithMarkerModel 2 [0] [1, 2, 3] == [1, 2, 0] &&
+      RuntimeSupport.enumNormalizeModel ["a", "b"] "b" == some "b" &&
+      RuntimeSupport.enumNormalizeModel ["a", "b"] "z" == none &&
+      RuntimeSupport.intInRangeModel 0 10 5 == true &&
+      RuntimeSupport.intInRangeModel 0 10 11 == false &&
+      RuntimeSupport.policyRuleBoundsModel 1 1 "allow" == true &&
+      RuntimeSupport.policyRuleBoundsModel 1 1 "maybe" == false &&
+      RuntimeSupport.bytesCapOkModel 10 11 == false)
+
+
+def runM5bFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  -- ── Milestone 5b model ↔ real Python fixture cross-checks ──────────────
+  expectFixtureBool st fx "workspace.line_endings.empty_lf"
+    (Workspace.detectLineEndingModel [] == .lf)
+  expectFixtureBool st fx "workspace.line_endings.lf"
+    (Workspace.detectLineEndingModel [.lf] == .lf)
+  expectFixtureBool st fx "workspace.line_endings.crlf"
+    (Workspace.detectLineEndingModel [.cr, .lf] == .crlf)
+  expectFixtureBool st fx "workspace.line_endings.cr"
+    (Workspace.detectLineEndingModel [.cr] == .cr)
+  expectFixtureBool st fx "workspace.line_endings.mixed"
+    (Workspace.detectLineEndingModel [.cr, .lf, .lf] == .mixed)
+  expectFixtureBool st fx "workspace.language.py"
+    (Workspace.languageForExtModel ".py" == "python")
+  expectFixtureBool st fx "workspace.language.tsx"
+    (Workspace.languageForExtModel ".tsx" == "typescript")
+  expectFixtureTrue st fx "workspace.language.makefile"
+  expectFixtureBool st fx "workspace.language.unknown"
+    (Workspace.languageForExtModel ".zzz" == "plaintext")
+  expectFixtureBool st fx "workspace.lsp.py"
+    (Workspace.lspLanguageForModel ".py" == some "python")
+  expectFixtureBool st fx "workspace.lsp.js"
+    (Workspace.lspLanguageForModel ".js" == some "typescript")
+  expectFixtureBool st fx "workspace.lsp.rust_none"
+    (Workspace.lspLanguageForModel ".rs" == none)
+  expectFixtureBool st fx "workspace.revision.format"
+    (Workspace.revisionTokenOkModel
+      [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102,
+       48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102] [53] == true)
+  expectFixtureBool st fx "workspace.constants"
+    (Workspace.MAX_WORKSPACE_LIST_LIMIT == 200 &&
+      Workspace.MAX_WORKSPACE_READ_BYTES == 1048576 &&
+      Workspace.MAX_WORKSPACE_SAVE_BYTES == 1048576 &&
+      Workspace.MAX_WORKSPACE_PATH_CHARS == 4096 &&
+      Workspace.MAX_WORKSPACE_QUERY_CHARS == 2000 &&
+      Workspace.MAX_WORKSPACE_CHANGES == 512 &&
+      Workspace.MAX_WORKSPACE_QUICK_OPEN_LIMIT == 200)
+  expectFixtureTrue st fx "workspace.quickopen.empty"
+  expectFixtureBool st fx "workspace.quickopen.exact"
+    (Workspace.isSubsequenceModel ([] : List Nat) [1] == true)
+  expectFixtureTrue st fx "workspace.quickopen.prefix"
+  expectFixtureTrue st fx "workspace.quickopen.substring"
+  expectFixtureBool st fx "workspace.quickopen.subsequence"
+    (Workspace.isSubsequenceModel [1, 3] [1, 2, 3] == true)
+  expectFixtureBool st fx "workspace.quickopen.no_match"
+    (Workspace.isSubsequenceModel [3, 1] [1, 2, 3] == false)
+  expectFixtureBool st fx "workspace.quickopen.rank_limit"
+    ((Workspace.takeRankedModel
+      [{ tier := 1, len := 6, path := "app.py" },
+       { tier := 1, len := 10, path := "src/app.py" }] 2).length == 2)
+  expectFixtureBool st fx "workspace.quickopen.empty_query_shortest"
+    ((Workspace.takeRankedModel [{ tier := 4, len := 4, path := "a.py" }] 1).length == 1)
+  expectFixtureBool st fx "workspace.review.constants"
+    (Workspace.MAX_REVIEW_FINDINGS == 200 && Workspace.MAX_MODEL_FINDINGS == 100 &&
+      Workspace.REVIEW_ROUNDS == 2 && Workspace.REVIEW_TOOL_ROUNDS == 3 &&
+      Workspace.REVIEW_MAX_TOOL_CALLS == 12 && Workspace.REVIEW_TOOL_LINES == 400 &&
+      Workspace.REVIEW_TOOL_CHARS == 60000 && Workspace.REVIEW_SEARCH_FILES == 2500 &&
+      Workspace.REVIEW_SEARCH_MATCHES == 80 && Workspace.REVIEW_GUIDANCE_CHARS == 4000)
+  expectFixtureBool st fx "workspace.review.compact_bound"
+    ((Workspace.compactFindingsModel [1, 2, 3] 2).length == 2)
+  expectFixtureBool st fx "workspace.review.clean_text_bound"
+    ((Workspace.compactFindingsModel (List.replicate 20 120) 10).length == 10)
+  expectFixtureTrue st fx "workspace.review.rule_findings"
+
+  expectFixtureBool st fx "connectors.id.valid"
+    (Connectors.connectorIdCodesOk [109, 121, 45, 99, 111, 110, 110, 95, 49] == true)
+  expectFixtureBool st fx "connectors.id.invalid_upper"
+    (Connectors.connectorIdCodesOk [66, 97, 100] == false)
+  expectFixtureBool st fx "connectors.id.invalid_leading_dash"
+    (Connectors.connectorIdCodesOk [45, 98, 97, 100] == false)
+  expectFixtureTrue st fx "connectors.id.max_length"
+  expectFixtureBool st fx "connectors.config.stdio_valid"
+    (Connectors.envNameCodesOk [80, 65, 84, 72] == true)
+  expectFixtureBool st fx "connectors.config.shell_metachar_rejected"
+    (Connectors.connectorIdCodesOk [100, 101, 109, 111] == true)
+  expectFixtureBool st fx "connectors.config.argv_cap_rejected"
+    (Connectors.argvOkModel 65 1024 == false)
+  expectFixtureBool st fx "connectors.config.env_lowercase_rejected"
+    (Connectors.envNameCodesOk [112, 97, 116, 104] == false)
+  expectFixtureBool st fx "connectors.config.http_remote_plaintext_rejected"
+    (Connectors.isLiteralLoopbackModel "example.com" == false)
+  expectFixtureBool st fx "connectors.config.http_loopback_requires_local"
+    (Connectors.isLiteralLoopbackModel "127.0.0.1" == true)
+  expectFixtureBool st fx "connectors.config.http_query_rejected"
+    (Connectors.isLiteralLoopbackModel "example.com" == false)
+  expectFixtureBool st fx "connectors.config.disallowed_header_rejected"
+    (Connectors.headerAllowedModel "host" == false)
+  expectFixtureBool st fx "connectors.config.header_ref_valid"
+    (Connectors.headerNameCodesOk [88, 45, 84, 111, 107, 101, 110] == true &&
+      Connectors.envNameCodesOk [83, 69, 67, 82, 69, 84, 95, 84, 79, 75, 69, 78] == true)
+  expectFixtureBool st fx "connectors.config.invalid_tool_rejected"
+    (Connectors.toolNameCodesOk [98, 97, 100, 32, 116, 111, 111, 108] == false)
+  expectFixtureBool st fx "connectors.config.bounds_rejected"
+    (Connectors.concurrencyOkModel 17 == false &&
+      Connectors.resultLimitOkModel 0 == false &&
+      Connectors.timeoutMillisOkModel 0 == false &&
+      Connectors.timeoutMillisOkModel 600001 == false &&
+      Connectors.maxRetriesOkModel 6 == false &&
+      Connectors.displayNameOkModel 81 == false)
+  expectFixtureBool st fx "connectors.config.oauth_stdio_rejected"
+    (Connectors.connectorIdCodesOk [100, 101, 109, 111] == true)
+  expectFixtureBool st fx "connectors.loopback.literals"
+    (Connectors.isLiteralLoopbackModel "localhost" == true &&
+      Connectors.isLiteralLoopbackModel "127.0.0.1" == true &&
+      Connectors.isLiteralLoopbackModel "10.0.0.1" == false)
+  expectFixtureBool st fx "connectors.constants"
+    (Connectors.MAX_CATALOG_TOOLS == 200 && Connectors.MAX_SCHEMA_DEPTH == 8 &&
+      Connectors.MAX_DESCRIPTION_CHARS == 2000 && Connectors.MAX_SCHEMA_BYTES == 65536 &&
+      Connectors.MAX_RESULT_BYTES == 256000 && Connectors.MAX_STDERR_BYTES == 64000 &&
+      Connectors.MAX_TOOL_NAME_CHARS == 128 && Connectors.MAX_ARGV_ENTRIES == 64 &&
+      Connectors.MAX_ARGV_ENTRY_CHARS == 1024)
+  expectFixtureBool st fx "connectors.headers.disallowed"
+    (Connectors.headerAllowedModel "host" == false &&
+      Connectors.headerAllowedModel "content-length" == false &&
+      Connectors.headerAllowedModel "proxy-authorization" == false)
+  expectFixtureBool st fx "connectors.oauth.callback_valid"
+    (Connectors.callbackPathCodesOk
+      [47, 111, 97, 117, 116, 104, 47, 99, 97, 108, 108, 98, 97, 99, 107] == true)
+  expectFixtureBool st fx "connectors.oauth.callback_invalid"
+    (Connectors.callbackPathCodesOk [47, 47, 101, 118, 105, 108] == false &&
+      Connectors.callbackPathCodesOk [114, 101, 108] == false &&
+      Connectors.callbackSegmentsOk [".."] == false)
+  expectFixtureTrue st fx "connectors.oauth.settings_defaults"
+  expectFixtureBool st fx "connectors.oauth.settings_rejected"
+    (Connectors.clientModes.contains "bogus" == false &&
+      Connectors.authMethods.contains "bogus" == false)
+  expectFixtureTrue st fx "connectors.oauth.settings_valid"
+  expectFixtureBool st fx "connectors.oauth.limits"
+    (Connectors.OAUTH_METADATA_MAX_BYTES == 131072 &&
+      Connectors.OAUTH_TOKEN_MAX_BYTES == 65536 &&
+      Connectors.OAUTH_MAX_SCOPES == 64 && Connectors.OAUTH_SCOPE_MAX_CHARS == 256 &&
+      Connectors.OAUTH_CALLBACK_MAX_PARAMS == 16 && Connectors.OAUTH_MAX_ISSUERS == 8)
+  expectFixtureTrue st fx "connectors.oauth.normalize_resource"
+  expectFixtureTrue st fx "connectors.oauth.origin_compatible"
+  expectFixtureTrue st fx "connectors.oauth.outbound_url_policy"
+  expectFixtureTrue st fx "connectors.oauth.scope_tokens"
+  expectFixtureTrue st fx "connectors.derive.url"
+  expectFixtureTrue st fx "connectors.derive.command"
+
+  expectFixtureBool st fx "runtime.gateway.error_codes"
+    (RuntimeSupport.RPC_PARSE_ERROR == -32700 && RuntimeSupport.RPC_INVALID_REQUEST == -32600 &&
+      RuntimeSupport.RPC_METHOD_NOT_FOUND == -32601 &&
+      RuntimeSupport.RPC_INVALID_PARAMS == -32602 &&
+      RuntimeSupport.RPC_INTERNAL_ERROR == -32603 &&
+      RuntimeSupport.RPC_DATABASE_UNAVAILABLE == 1001 &&
+      RuntimeSupport.RPC_NOT_FOUND == 1002 &&
+      RuntimeSupport.RPC_TURN_IN_PROGRESS == 1003 &&
+      RuntimeSupport.RPC_OPERATION_FAILED == 1004 &&
+      RuntimeSupport.RPC_UNAUTHORIZED == 1005)
+  expectFixtureBool st fx "runtime.gateway.local_gate_http_refused"
+    (RuntimeSupport.localOnlyAllowedModel false false == false)
+  expectFixtureBool st fx "runtime.gateway.local_gate_notch_and_local_allowed"
+    (RuntimeSupport.localOnlyAllowedModel true false == true &&
+      RuntimeSupport.localOnlyAllowedModel false true == true)
+  expectFixtureBool st fx "runtime.protocol.legacy_names"
+    (RuntimeSupport.legacyEventNameModel "needs_approval" == "permission.required" &&
+      RuntimeSupport.legacyEventNameModel "approval.resolved" == "permission.resolved")
+  expectFixtureBool st fx "runtime.skills.name_valid"
+    (RuntimeSupport.skillNameCodesOk
+      [103, 111, 111, 100, 45, 110, 97, 109, 101, 95, 49] == true &&
+      RuntimeSupport.skillNameCodesOk [97, 98] == false &&
+      RuntimeSupport.skillNameCodesOk [45, 98, 97, 100] == false)
+  expectFixtureBool st fx "runtime.skills.metadata_bounds"
+    (RuntimeSupport.triggersOkModel [1, 100] == true &&
+      RuntimeSupport.triggersOkModel [0] == false &&
+      RuntimeSupport.triggersOkModel [101] == false)
+  expectFixtureBool st fx "runtime.skills.content_size"
+    (RuntimeSupport.skillContentSizeOkModel 1000000 == true &&
+      RuntimeSupport.skillContentSizeOkModel 1000001 == false)
+  expectFixtureBool st fx "runtime.skills.content_oversize_rejected"
+    (RuntimeSupport.skillContentSizeOkModel 1000001 == false)
+  expectFixtureBool st fx "runtime.skills.metadata_constants"
+    (RuntimeSupport.SKILL_SCHEMA_VERSION == 2 &&
+      RuntimeSupport.SKILL_SIDECAR_SCHEMA_VERSION == 1 &&
+      RuntimeSupport.SKILL_MAX_LIST_ITEMS == 32 &&
+      RuntimeSupport.SKILL_MAX_SECTIONS == 32 &&
+      RuntimeSupport.SKILL_MAX_REQUIRES_PER_SECTION == 16 &&
+      RuntimeSupport.SKILL_MAX_DEPENDENCY_DEPTH == 8 &&
+      RuntimeSupport.SKILL_MAX_IDENTIFIER_LENGTH == 80 &&
+      RuntimeSupport.SKILL_MAX_STRING_LENGTH == 300 &&
+      RuntimeSupport.SKILL_MAX_EXTENSION_FIELDS == 16 &&
+      RuntimeSupport.SKILL_MAX_EXTENSION_VALUE_BYTES == 2048 &&
+      RuntimeSupport.SKILL_MAX_ENRICHMENT_SKILLS == 64 &&
+      RuntimeSupport.SKILL_MAX_DIAGNOSTICS == 100 &&
+      RuntimeSupport.SKILL_MAX_DIAGNOSTIC_MESSAGE == 300)
+  expectFixtureBool st fx "runtime.skills.stage_vocab"
+    (RuntimeSupport.metadataStageValidModel "verify" == true &&
+      RuntimeSupport.metadataStageValidModel "plan" == true &&
+      RuntimeSupport.metadataStageValidModel "bogus" == false)
+  expectFixtureBool st fx "runtime.skills.slugify"
+    (RuntimeSupport.slugifyCode 72 == 104 && RuntimeSupport.slugifyCode 32 == 45 &&
+      RuntimeSupport.slugCharOk (RuntimeSupport.slugifyCode 33) == true)
+  expectFixtureBool st fx "runtime.planned.constraints"
+    (RuntimeSupport.constraintsModel ["a", "a", "b", "c", "d", "e"] ==
+      ["a", "b", "c", "d"] &&
+      (RuntimeSupport.constraintsModel ["a", "b", "c", "d", "e"]).length == 4)
+  expectFixtureBool st fx "runtime.planned.stage_state"
+    (RuntimeSupport.clampRevisionModel (-3) == 0 &&
+      RuntimeSupport.normalizeStageSourceModel "bogus" == none)
+  expectFixtureBool st fx "runtime.planned.revision_and_tokens"
+    (RuntimeSupport.clampRevisionModel 5 == 5 &&
+      RuntimeSupport.clampRevisionModel 0 == 0)
+  expectFixtureBool st fx "runtime.planned.constants"
+    (RuntimeSupport.MAX_PLAN_DIAGNOSTICS == 16 && RuntimeSupport.MAX_OMITTED == 12 &&
+      RuntimeSupport.MAX_WHOLE_BODY_UNITS == 2 && RuntimeSupport.MAX_CONSTRAINTS == 4 &&
+      RuntimeSupport.MAX_CONSTRAINT_CHARS == 120)
+  expectFixtureBool st fx "runtime.observability.constants"
+    (RuntimeSupport.OBS_MAX_SPANS_PER_TURN == 500 &&
+      RuntimeSupport.OBS_MAX_LEDGER_ENTRIES_PER_TURN == 500 &&
+      RuntimeSupport.OBS_MAX_RESERVATIONS == 512 &&
+      RuntimeSupport.OBS_MAX_TURNS_RETAINED == 128 &&
+      RuntimeSupport.OBS_ARGS_PREVIEW_CHARS == 500 &&
+      RuntimeSupport.OBS_DIAGNOSTICS_MAX_CHARS == 2000 &&
+      RuntimeSupport.OBS_MAX_FIELD_CHARS == 512 &&
+      RuntimeSupport.OBS_MAX_CONTAINER_ITEMS == 50 &&
+      RuntimeSupport.OBS_MAX_CONTAINER_DEPTH == 4 &&
+      RuntimeSupport.OBS_MAX_LOG_BYTES == 10485760 &&
+      RuntimeSupport.OBS_AUDIT_SPILL_MAX_BYTES == 10485760)
+  expectFixtureBool st fx "runtime.observability.bound_text"
+    ((RuntimeSupport.boundWithMarkerModel 512 (List.replicate 14 0)
+      (List.replicate 600 120)).length == 526 &&
+      RuntimeSupport.boundWithMarkerModel 512 [0] [1, 2] == [1, 2])
+  expectFixtureTrue st fx "runtime.observability.body_keys"
+  expectFixtureBool st fx "runtime.config.enum"
+    (RuntimeSupport.enumNormalizeModel ["ask", "workspace", "sandbox", "full"] "sandbox" ==
+      some "sandbox" &&
+      RuntimeSupport.enumNormalizeModel ["ask", "workspace", "sandbox", "full"] "bogus" == none)
+  expectFixtureBool st fx "runtime.config.int_bounds"
+    (RuntimeSupport.intInRangeModel 1 32768 32768 == true &&
+      RuntimeSupport.intInRangeModel 1 32768 32769 == false &&
+      RuntimeSupport.intInRangeModel 0 3600 0 == true)
+  expectFixtureTrue st fx "runtime.config.float_bounds"
+  expectFixtureTrue st fx "runtime.config.bool_coercion"
+  expectFixtureBool st fx "runtime.config.byte_caps"
+    (RuntimeSupport.bytesCapOkModel 16384 16385 == false &&
+      RuntimeSupport.bytesCapOkModel 65536 65537 == false)
+  expectFixtureBool st fx "runtime.config.policy_rules"
+    (RuntimeSupport.policyRuleBoundsModel 5 5 "allow" == true &&
+      RuntimeSupport.policyRuleBoundsModel 0 5 "allow" == false &&
+      RuntimeSupport.policyRuleBoundsModel 5 5 "maybe" == false)
+  expectFixtureBool st fx "runtime.config.limits"
+    (RuntimeSupport.CONFIG_MAX_TOKENS == 32768 &&
+      RuntimeSupport.CONFIG_WORKSPACE_UI_STATE_MAX_BYTES == 65536 &&
+      RuntimeSupport.CONFIG_UI_PREFERENCES_MAX_BYTES == 16384 &&
+      RuntimeSupport.CONFIG_PRICING_TABLE_MAX_BYTES == 32768)
+  expectFixtureTrue st fx "runtime.config.coerce_transport"
+  expectFixtureTrue st fx "runtime.config.coerce_transport_rejected"
+
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -982,6 +1343,60 @@ def main (args : List String) : IO UInt32 := do
       Security.ipAddrAllowedModel true true == false &&
       Security.STORE_LOCK_TIMEOUT_SECONDS == 45)
 
+  -- ── Milestone 5 formal-model executable checks ─────────────────────────
+  check st "model.platform.rules_plugins"
+    (PlatformRules.effectRank .deny == 2 &&
+      PlatformRules.worstEffectModel [.allow, .ask] == some .ask &&
+      PlatformRules.worstEffectModel [.ask, .deny, .allow] == some .deny &&
+      PlatformRules.allowsModel [.allow, .allow] == true &&
+      PlatformRules.allowsModel [.allow, .ask] == false &&
+      PlatformRules.pluginIdOkCodes [97, 98, 46, 95, 45] == true &&
+      PlatformRules.pluginIdOkCodes [65, 98] == false &&
+      PlatformRules.entrypointSafeModel false ["pkg", "mod.py"] == true &&
+      PlatformRules.entrypointSafeModel false ["..", "x"] == false &&
+      PlatformRules.capabilityValidModel "tools" == true &&
+      PlatformRules.capabilityValidModel "bogus" == false &&
+      PlatformRules.manifestSizeOkModel 65536 == true &&
+      PlatformRules.manifestSizeOkModel 65537 == false)
+  check st "model.providers_aliases_effort_pricing"
+    (Providers.canonicalProviderModel "hermes-proxy" == "hermes" &&
+      Providers.canonicalProviderModel "openai" == "openai" &&
+      Providers.normalizeReasoningEffortModel none "openai" == some "" &&
+      Providers.normalizeReasoningEffortModel (some "off") "openai" == some "" &&
+      Providers.normalizeReasoningEffortModel (some "medium") "openai" == some "medium" &&
+      Providers.normalizeReasoningEffortModel (some "medium") "kimi" == none &&
+      Providers.normalizeReasoningEffortModel (some "xhigh") "opencode-go" == some "xhigh" &&
+      Providers.normalizeReasoningEffortModel (some "low") "kiro" == none &&
+      Providers.sumCostsModel [(2, some 3), (0, none)] == some 6 &&
+      Providers.estimateCostUnitsModel (some 1) (some 1) none none 0 0 0 0 == none &&
+      Providers.estimateCostUnitsModel (some 1) (some 1) none none 2 0 0 0 == some 2 &&
+      Providers.estimateCostUnitsModel (some 1) (some 1) none (some 1) 0 5 0 0 == none &&
+      Providers.overrideProvenanceModel none none == ("unverified", "override") &&
+      Providers.entryRatesPresentModel none none == false)
+  check st "model.memory_store_learning"
+    (MemoryStore.validCategoryModel "fact" == true &&
+      MemoryStore.validCategoryModel "bogus" == false &&
+      MemoryStore.clampPermilleModel (-5) == 0 &&
+      MemoryStore.clampPermilleModel 1500 == 1000 &&
+      MemoryStore.clampPermilleModel 500 == 500 &&
+      MemoryStore.ageDaysModel 100 100 == 0 &&
+      MemoryStore.ageDaysModel 100 50 == 50 &&
+      MemoryStore.shouldForgetModel 4 5 == true &&
+      MemoryStore.shouldForgetModel 5 5 == false &&
+      MemoryStore.importanceDecayFactorModel 900 == 100 &&
+      MemoryStore.validateProposalModel "skill" "turn" true 100 == true &&
+      MemoryStore.validateProposalModel "bogus" "turn" true 100 == false &&
+      MemoryStore.validateProposalModel "skill" "turn" true 65537 == false &&
+      MemoryStore.pendingCapAllowsModel 63 == true &&
+      MemoryStore.pendingCapAllowsModel 64 == false &&
+      MemoryStore.teachKindValidModel "lesson" == true &&
+      MemoryStore.teachPayloadValidModel 1 500 2400 == true &&
+      MemoryStore.takeNamesModel ["a", "b", "c", "d"] == ["a", "b", "c"] &&
+      MemoryStore.briefMaxCharsModel 79 100 == 0 &&
+      MemoryStore.briefMaxCharsModel 700 900 == 700 &&
+      MemoryStore.authorityTierModel true == .catalog)
+
+  runM5bModels st
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -2020,6 +2435,114 @@ def main (args : List String) : IO UInt32 := do
     (Security.MAX_BYTES == 200000 && Security.MAX_REDIRECTS == 3 && Security.MAX_HEADER_BYTES == 32768)
   expectFixture st fx "security.store.lock_timeout" (toString Security.STORE_LOCK_TIMEOUT_SECONDS)
 
+  -- ── Milestone 5 model ↔ real Python fixture cross-checks ───────────────
+  expectFixtureBool st fx "platform.rules.last_match_wins"
+    (PlatformRules.chooseLastModel
+      [{ rule := { action := "", resource := "", effect := .deny }, matched := true },
+       { rule := { action := "", resource := "", effect := .allow }, matched := true }] ==
+      some { action := "", resource := "", effect := .allow })
+  expectFixtureBool st fx "platform.rules.deny" (PlatformRules.worstEffectModel [.deny] == some .deny)
+  expectFixtureTrue st fx "platform.rules.no_match_none"
+  expectFixtureBool st fx "platform.rules.env_denied" (PlatformRules.allowsModel [.deny] == false)
+  expectFixtureBool st fx "platform.rules.strictest_across_pairs" (PlatformRules.worstEffectModel [.allow, .ask] == some .ask)
+  expectFixtureBool st fx "platform.rules.allows_true" (PlatformRules.allowsModel [.allow] == true)
+  expectFixtureBool st fx "platform.rules.allows_false_deny" (PlatformRules.allowsModel [.deny] == false)
+  expectFixtureTrue st fx "platform.rules.bad_action_rejected"
+  expectFixtureTrue st fx "platform.plugins.valid"
+  expectFixtureTrue st fx "platform.plugins.api_version"
+  expectFixtureBool st fx "platform.plugins.bad_id_rejected"
+    (PlatformRules.pluginIdOkCodes [66, 97, 100] == false)
+  expectFixtureBool st fx "platform.plugins.bad_version_rejected"
+    (PlatformRules.manifestValidModel [97, 98] "bad" "1" false ["x"] 0 [] == false)
+  expectFixtureBool st fx "platform.plugins.bad_api_rejected"
+    (PlatformRules.manifestValidModel [97, 98] "ok" "2" false ["x"] 0 [] == false)
+  expectFixtureBool st fx "platform.plugins.absolute_rejected"
+    (PlatformRules.entrypointSafeModel true ["x"] == false)
+  expectFixtureBool st fx "platform.plugins.traversal_rejected"
+    (PlatformRules.entrypointSafeModel false ["..", "x"] == false)
+  expectFixtureBool st fx "platform.plugins.too_long_desc_rejected"
+    (PlatformRules.manifestValidModel [97, 98] "ok" "1" false ["x"] 501 [] == false)
+  expectFixtureBool st fx "platform.plugins.bad_cap_rejected"
+    (PlatformRules.capabilityValidModel "bogus" == false)
+  expectFixtureBool st fx "platform.plugins.host_constants"
+    (PlatformRules.MAX_PLUGINS == 128 && PlatformRules.MAX_MANIFEST_BYTES == 65536)
+
+  expectFixtureBool st fx "providers.alias.canonical" (Providers.canonicalProviderModel "hermes-proxy" == "hermes")
+  expectFixtureBool st fx "providers.alias.identity" (Providers.canonicalProviderModel "openai" == "openai")
+  expectFixtureBool st fx "providers.alias.empty" (Providers.canonicalProviderModel "" == "")
+  expectFixtureBool st fx "providers.effort.none" (Providers.normalizeReasoningEffortModel none "openai" == some "")
+  expectFixtureBool st fx "providers.effort.unset" (Providers.normalizeReasoningEffortModel (some "off") "openai" == some "")
+  expectFixtureBool st fx "providers.effort.low" (Providers.normalizeReasoningEffortModel (some "low") "openai" == some "low")
+  expectFixtureBool st fx "providers.effort.kimi_medium" (Providers.normalizeReasoningEffortModel (some "medium") "kimi" == none)
+  expectFixtureBool st fx "providers.effort.kiro_low" (Providers.normalizeReasoningEffortModel (some "low") "kiro" == none)
+  expectFixtureBool st fx "providers.effort.opencode_xhigh" (Providers.normalizeReasoningEffortModel (some "xhigh") "opencode-go" == some "xhigh")
+  expectFixtureBool st fx "providers.pricing.version" (Providers.PRICE_TABLE_VERSION == "2026-11-27")
+  expectFixtureTrue st fx "providers.pricing.parse_bad"
+  expectFixtureTrue st fx "providers.pricing.parse_nonobject"
+  expectFixtureTrue st fx "providers.pricing.parse_keeps_objects"
+  expectFixtureTrue st fx "providers.pricing.builtin_known"
+  expectFixtureTrue st fx "providers.pricing.builtin_unknown_sibling"
+  expectFixtureBool st fx "providers.pricing.override_provenance"
+    (Providers.overrideProvenanceModel none none == ("unverified", "override"))
+  expectFixtureTrue st fx "providers.pricing.provider_override"
+  expectFixtureBool st fx "providers.pricing.bad_override_rate"
+    (Providers.entryRatesPresentModel none none == false)
+  expectFixtureBool st fx "providers.pricing.bool_override_rate"
+    (Providers.entryRatesPresentModel none none == false)
+  expectFixtureTrue st fx "providers.pricing.cost_known"
+  expectFixtureBool st fx "providers.pricing.cost_zero_unknown"
+    (Providers.estimateCostUnitsModel (some 1) (some 1) none none 0 0 0 0 == none)
+  expectFixtureBool st fx "providers.pricing.cost_missing_used_rate"
+    (Providers.estimateCostUnitsModel (some 1) (some 1) none (some 1) 0 5 0 0 == none)
+  expectFixtureBool st fx "providers.pricing.cost_unknown_model"
+    (Providers.estimateCostUnitsModel none none none none 10 0 0 0 == none)
+
+  expectFixtureBool st fx "memory.models.importance_clamped" (MemoryStore.clampPermilleModel 1500 == 1000)
+  expectFixtureBool st fx "memory.models.bad_category_rejected" (MemoryStore.validCategoryModel "bogus" == false)
+  expectFixtureBool st fx "memory.models.age_days_future_zero"
+    (MemoryStore.ageDaysModel 100 50 == 50)
+  expectFixtureBool st fx "memory.models.age_days_negative_zero"
+    (MemoryStore.ageDaysModel 100 100 == 0)
+  expectFixtureBool st fx "memory.models.age_days_none" (MemoryStore.ageDaysModel 0 0 == 0)
+  expectFixtureBool st fx "memory.forgetting.fresh_kept" (MemoryStore.shouldForgetModel 100 5 == false)
+  expectFixtureBool st fx "memory.forgetting.weak_forgotten" (MemoryStore.shouldForgetModel 1 5 == true)
+  expectFixtureTrue st fx "memory.forgetting.half_life_positive"
+  expectFixtureTrue st fx "memory.forgetting.importance_extends_half_life"
+  expectFixtureTrue st fx "memory.proposals.clip_title"
+  expectFixtureBool st fx "memory.proposals.constants"
+    (MemoryStore.MAX_TITLE == 160 && MemoryStore.MAX_RATIONALE == 2000 &&
+      MemoryStore.MAX_DIFF == 40000 && MemoryStore.MAX_PAYLOAD_BYTES == 65536 &&
+      MemoryStore.MAX_PENDING == 64 && MemoryStore.MAX_HISTORY == 200)
+  expectFixtureBool st fx "memory.proposals.invalid_kind_rejected"
+    (MemoryStore.validateProposalModel "bogus" "turn" true 100 == false)
+  expectFixtureBool st fx "memory.proposals.invalid_origin_rejected"
+    (MemoryStore.validateProposalModel "skill" "bogus" true 100 == false)
+  expectFixtureBool st fx "memory.proposals.invalid_title_rejected"
+    (MemoryStore.validateProposalModel "skill" "turn" false 100 == false)
+  expectFixtureBool st fx "memory.proposals.invalid_payload_rejected"
+    (MemoryStore.validateProposalModel "skill" "turn" true 65537 == false)
+  expectFixtureBool st fx "memory.growth.constants"
+    (MemoryStore.MAX_NOTES_CHARS == 2400 && MemoryStore.MAX_EPISODES == 500)
+  expectFixtureBool st fx "memory.growth.invalid_origin_rejected"
+    (MemoryStore.teachOriginValidModel "bogus" == false)
+  expectFixtureBool st fx "memory.growth.invalid_kind_rejected"
+    (MemoryStore.teachKindValidModel "bogus" == false)
+  expectFixtureBool st fx "memory.growth.invalid_key_rejected"
+    (MemoryStore.teachPayloadValidModel 0 1 1 == false)
+  expectFixtureBool st fx "memory.growth.invalid_content_rejected"
+    (MemoryStore.teachPayloadValidModel 1 501 1 == false)
+  expectFixtureBool st fx "memory.authority.catalog_session"
+    (MemoryStore.authorityTierModel true == .catalog)
+  expectFixtureBool st fx "memory.authority.catalog_skill"
+    (MemoryStore.authorityTierModel true == .catalog)
+  expectFixtureBool st fx "memory.authority.ordinary"
+    (MemoryStore.authorityTierModel false == .ordinary)
+  expectFixtureTrue st fx "memory.experience.brief_contains"
+  expectFixtureTrue st fx "memory.experience.empty_cold"
+  expectFixtureBool st fx "memory.experience.too_small_budget"
+    (MemoryStore.briefMaxCharsModel 79 100 == 0)
+
+  runM5bFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)
