@@ -209,14 +209,20 @@ export PATH="$HOME/.elan/bin:$PATH"
 
 ## CI integration
 
-The repository does not vendor a CI workflow in this branch; a CI job can run the
-self-contained gate directly from the checkout:
+`.github/workflows/ci.yml` includes a dedicated `verification` job on `ubuntu-latest`.
+It installs the locked Python and UI dependencies, installs the pinned elan bootstrap
+(then Lean 4.37.1 from `lean-toolchain`), and runs `verification/run_verification.sh`:
+Lean build, `MachinaTests` plus the Python fixture bridge, the isolated-HOME Python
+conformance subset, and the targeted TypeScript UI tests. Swift native notch checks are
+skipped on non-macOS hosts by the script and remain covered by the `native-notch` job on
+macOS. Run the same commands locally with:
 
 ```bash
 verification/run_verification.sh --lean-only   # Lean build + MachinaTests + fixture bridge
-verification/run_verification.sh                # full gate (+ isolated-HOME pytest/UI/Swift)
+verification/run_verification.sh                # full gate (+ isolated-HOME pytest/UI/Swift on macOS)
 ```
 
 `run_verification.sh` uses an isolated temporary HOME and does not require secrets,
-a database, or network access; the golden fixture file and Lean toolchain are checked
-in. A CI runner can cache `~/.elan` and `verification/lean/.lake` between runs.
+a database, or network access for the checked-in gate; the golden fixture file and Lean
+project manifest are checked in. A CI runner can cache `~/.elan` and
+`verification/lean/.lake` between runs.

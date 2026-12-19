@@ -213,6 +213,52 @@ jobs:
           name: distributions
           path: dist/*
 
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: uv.lock
+
+      - name: Install locked dependencies (uv.lock is authoritative)
+        run: |
+          python -m pip install --upgrade pip "uv==0.11.7"
+          uv export --locked --extra dev --extra connectors --group build --no-emit-project -o /tmp/requirements.txt
+          pip install --require-hashes -r /tmp/requirements.txt
+          pip install --no-deps --no-build-isolation -e .
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies (lockfile, no lifecycle scripts)
+        working-directory: ui
+        run: npm ci --ignore-scripts
+
+      - name: Install pinned Lean toolchain bootstrap
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/a39a93da45933cf1244b1cda1a300b5804366a15/elan-init.sh -o /tmp/elan-init.sh
+          echo "4e745b036b1b79a11c88efd607032cf10bf81ed51eada7a8428078975cb26727  /tmp/elan-init.sh" | sha256sum -c -
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Run Lean verification gate
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          bash verification/run_verification.sh
+
   ui:
     # Owns the full UI check, including tests against a restarted real gateway.
     runs-on: ubuntu-latest

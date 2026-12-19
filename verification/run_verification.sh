@@ -9,6 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE="${1:-all}"
+cd "$ROOT"
 
 if ! command -v lake >/dev/null 2>&1; then
   if [[ -x "$HOME/.elan/bin/lake" ]]; then
@@ -125,7 +126,9 @@ else
 fi
 
 echo "==> Swift notch native checks"
-if "$ROOT/notch/test-native.sh" >"$TMP/swift.log" 2>&1; then
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "skipping Swift native notch checks on non-macOS host (native-notch CI job covers Swift)"
+elif "$ROOT/notch/test-native.sh" >"$TMP/swift.log" 2>&1; then
   echo "swift native checks passed"
 else
   cat "$TMP/swift.log"
