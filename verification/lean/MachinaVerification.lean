@@ -32,3 +32,4 @@ import MachinaVerification.Desktop
 import MachinaVerification.BuiltinTools
 import MachinaVerification.CoreSupport
 import MachinaVerification.QuestionBroker
+import MachinaVerification.PluginLifecycle

@@ -105,6 +105,10 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_session_service.py" \
   "$ROOT/tests/test_opencli.py" \
   "$ROOT/tests/test_edit_file.py" \
+  "$ROOT/tests/test_plugin_runtime.py" \
+  "$ROOT/tests/test_platform_client.py" \
+  "$ROOT/tests/test_contract_operations.py" \
+  "$ROOT/tests/test_background_tasks.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

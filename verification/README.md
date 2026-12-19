@@ -10,12 +10,12 @@ matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 ## What is here
 
 - `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (50
-  subsystem rows; 23 `PROVEN_MODEL+CONFORMANCE`, 22
+  subsystem rows; 25 `PROVEN_MODEL+CONFORMANCE`, 20
   `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 0 `NOT_MODELED`) plus
   live-scanned inventories of Python packages, gateway RPC methods (237 across 36
   namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (34 modules, 1158
-  theorems, 752 `#guard`s at last regeneration).
+  UI features/tests, Swift sources/checks, and Lean theorems (35 modules, 1221
+  theorems, 803 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -54,9 +54,10 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Protocol.lean` | platform contract core-operation table and known/unknown operation resolution; question text/option-count bounds, option dedupe/cap, pending-for-owner and can-answer ownership/session/turn predicates, allow-other answer rules; configured-secret placeholder classification, reasoning-effort vocabulary normalization and boolean string coercion |
 | `MachinaVerification/Turn.lean` | stop-rail precedence (deadline > token budget > task-run > exploration); repair deadline clamp/exceeded/nudge predicates; verification-nudge evidence conditions; steering text/queue/drain/retention bounds; repair token pressure bands/exceeded/stale-char bounds; bounded env int; additive turn counters; final-answer admission single-use/loop-guard, phase precedence, exploration listing cap/reset/stop, stream recovery cap, pause collection origin |
 | `MachinaVerification/Context.lean` | chunk target/hard-max clamps and whole-line ordered partition/nonempty chunk model; deterministic fallback token estimates (ASCII/weighted positivity, quarter weights 1..4); archive query length/dedupe/cap and subset; merge hit model; bounded selection length/subset; summary length cap |
-| `MachinaVerification/Jobs.lean` | cron part validation/expansion preconditions and DOM/DOW OR-vs-AND truth table/search bound; script extension and path-part safety, byte/timeout bounds; shell-job foreground timeout default, output cap floor, admission <16, announce predicate, update-tail 128 cap; gateway job-kind/script-path/interval/prompt/ownership guards; background join timeout |
+| `MachinaVerification/Jobs.lean` | cron part/multi-part validation, expansion value bounds and DOM/DOW OR-vs-AND truth table/search bound; weekday modulo, Gregorian leap-year/month-length/days-in-year bounds and weekday advance; script extension/path-part/dependency-path safety, allowlist entry/dependency bounds, approval conjunction; shell-job foreground timeout default, output cap floor, admission <16, announce predicate, update-tail 128 cap; gateway job-kind/script-path/interval/prompt/ownership guards; background join timeout |
 | `MachinaVerification/Security.lean` | provider-name grammar/reserved rejection; loopback host classification and base-URL authorization/plaintext opt-in; env-key grammar and file/line byte limits; Host authority IPv6/default-port elision; URL control-character rejection; IP public policy; store-fence constants |
 | `MachinaVerification/PlatformRules.lean` | effect rank ordering (allow < ask < deny) and worst-effect aggregation; last-match rule selection model; plugin id grammar/length properties and uppercase rejection; entrypoint path safety; capability vocabulary; manifest validation contradictions and host limits |
+| `MachinaVerification/PluginLifecycle.lean` | wildcard glob matching (`*`/`?`/literals) with ASCII case-lowering; semantic-version grammar 2–4 numeric segments plus optional sign suffix bounds/rejections; SDK tool-name grammar and duplicate rejection; SDK request-handling decision precedence; registry unique registration/unregister filtering, hook vocabulary, timeout floor/default, three-failure circuit-breaker transition; loader decision precedence; constants |
 | `MachinaVerification/Providers.lean` | provider alias canonicalization (`hermes-proxy→hermes`) and identity; per-provider reasoning-effort vocabularies, unset/valid/invalid normalization and kiro rejection; pricing selective cost summation (zero categories skipped, used missing rate unknown, zero total unknown), override provenance defaults/preservation, entry-rate presence; constants |
 | `MachinaVerification/MemoryStore.lean` | memory category vocabulary membership/rejection; importance/base-strength clamp bounds; age-days nonnegative/future zero; forgetting threshold iff/zero-threshold and importance decay-factor bounds; proposal kind/origin/title/payload bounds and pending-cap; teach key/content/notes bounds; bounded tool-name selection; brief budget cap; authority tier cases |
 | `MachinaVerification/Workspace.lean` | CR/LF/CRLF scan ordering and line-ending detection (default LF, CRLF, CR, mixed, no-terminator); language/LSP extension mappings and profile cases; revision token 32-lower-hex+digits format; quickopen subsequence/reflexive/append-left and bounded ranked take; review severity normalization/rank, compact findings caps, reviewed-count bound, constants |
@@ -97,9 +98,11 @@ model computations.
   platform/scope/bounds/harness-helper decisions, desktop/browser/form/private-browser/
   opencli/Apple validation and design ranking, builtin file/terminal/compute/sandbox/
   crawl validators, core progress/models/session/deliverables/prompt/tool-view/
-  triage/complexity/serialization helpers, and question-broker lifecycle helpers).
-  The checked-in golden file pins 916 deterministic key/value lines, and `MachinaTests`
-  executes 1112 model/conformance checks (cross-checking selected fixtures against Lean
+  triage/complexity/serialization helpers, question-broker lifecycle helpers, plugin
+  glob/version/SDK/registry/request-handling helpers, and cron field/calendar/leap-day/
+  weekday, script dependency/allowlist/approval, and shell notify-retention helpers).
+  The checked-in golden file pins 927 deterministic key/value lines, and `MachinaTests`
+  executes 1127 model/conformance checks (cross-checking selected fixtures against Lean
   model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
@@ -108,8 +111,9 @@ model computations.
   repair-gate/intent, steering, turn-state, provider-failure/loopback and shell-jobs
   suites, plus targeted connector/workspace/skill/config/interop/harness/a2a/acp/
   questions/session/opencli/web-form/terminal/compute/sandbox/file-edit tests where
-  pure (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites
-  which remain the authoritative behavioral tests for unmodeled subsystems).
+  pure, plus plugin-runtime/platform-client/contract-operations/background-task suites
+  (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites which
+  remain the authoritative behavioral tests for unmodeled subsystems).
 - TypeScript UI targeted node tests and Swift `notch/test-native.sh`.
 
 ## What remains unmodeled (and why)
@@ -126,8 +130,9 @@ orchestration, resident daemon/heartbeat/RSI/life pipelines, SHA-256 collision
 resistance/UUID determinism/idempotency hashing, regex prompt/intent/format detectors,
 floating-point routing/RRF/cost arithmetic, recursive chunk-splitting/overlap/markdown
 fence parsing, format-specific reducer detectors, async question futures/timeouts,
-config file/env precedence and installer/host behavior, cron datetime arithmetic,
-subprocess/process-group/cancellation scheduling, DNS/TLS/SSRF/network clients,
+config file/env precedence and installer/host behavior, cron timezone-aware datetime/
+UTC conversion library, subprocess/process-group/cancellation scheduling, DNS/TLS/SSRF/
+network clients,
 DB/migrations/crypto/keychain backends, skill injection/rule regex engines, LSP and
 git/gh execution, snapshot/diff persistence, connector network/OAuth browser/stdio
 transports, plugin subprocess JSON-RPC transport, MCP stdio/ACP/A2A HTTP transports,
@@ -143,16 +148,17 @@ here is a literal proof of the full program.
 At last regeneration there are **0 `NOT_MODELED` rows**. Status is deliberately
 conservative:
 
-- `PROVEN_MODEL+CONFORMANCE` (23 rows) have universal Lean theorems over their pure
+- `PROVEN_MODEL+CONFORMANCE` (25 rows) have universal Lean theorems over their pure
   deterministic kernels plus real-Python conformance fixtures/tests. External effects
   (DB/transactions, OS/TCC, network/TLS, subprocess/streaming, UI/Swift) remain
   explicitly unmodeled per row.
-- `MODEL_CHECKED+CONFORMANCE` (22 rows) have executable Lean models/invariants and
+- `MODEL_CHECKED+CONFORMANCE` (20 rows) have executable Lean models/invariants and
   conformance fixtures/tests, but still omit at least one deterministic kernel detail
   (for example regex/language classification tables, floating-point RRF/cost/ranking
-  arithmetic, exact tokenizer/Unicode parsing, or handler-level serialization) in
-  addition to external runtime behavior. Their row-level `unmodeled` notes list the
-  exact gaps; no full-subsystem proof is claimed.
+  arithmetic, exact tokenizer/Unicode parsing, markdown/diff parsers, or handler-level
+  serialization) in addition to external runtime behavior. Their row-level `unmodeled`
+  notes list the exact remaining deterministic gaps and runtime boundaries; no
+  full-subsystem proof is claimed.
 - `CONFORMANCE` (5 rows) are external-runtime/UI/Swift/protocol surfaces validated by
   repository tests and inventory scans only: `oidc-auth`, `rest-api`, `cli`,
   `ui-typescript`, `notch-swift`.
@@ -163,7 +169,12 @@ Recent upgrades in milestone 6 moved all five previously `NOT_MODELED` rows
 `MODEL_CHECKED+CONFORMANCE`. `questions-ask-user` was promoted from
 `MODEL_CHECKED+CONFORMANCE` to `PROVEN_MODEL+CONFORMANCE` after modeling the pure
 question-broker bind/unbind/cancel/ask/answer state machine while leaving async
-waiting and transport runtime unmodeled.
+waiting and transport runtime unmodeled. Milestone 7 additionally promoted `plugins`
+(wildcard glob/version grammar/SDK tool+request handling/registry breaker/loader
+decisions) and `jobs-cron-scripts` (multi-part cron expansion bounds, Gregorian
+calendar/leap-year/weekday arithmetic, script dependency/allowlist/approval policy,
+shell notify retention); the remaining 20 `MODEL_CHECKED+CONFORMANCE` rows each
+record their exact deterministic gap plus runtime boundaries in `unmodeled`.
 
 ## Toolchain setup (already performed in this environment)
 

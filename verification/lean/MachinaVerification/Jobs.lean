@@ -271,4 +271,223 @@ theorem jobOwnershipAllowedModel_scoped (found owned : Bool)
 #guard jobOwnershipAllowedModel false false false == true
 #guard jobOwnershipAllowedModel true true false == false
 
+-- ─── Cron field expansion bounds / weekday / calendar arithmetic ────────────
+
+theorem expandCronPartModel_mem_bounds (start endV step minV maxV : Nat) (vals : List Nat)
+    (h : expandCronPartModel start endV step minV maxV = some vals) :
+    ∀ v ∈ vals, minV ≤ v ∧ v ≤ maxV := by
+  have hb := expandCronPartModel_some_valid start endV step minV maxV vals h
+  rcases hb with ⟨hmin, hmax, hle, hstep⟩
+  unfold expandCronPartModel at h
+  by_cases hbad : (start < minV || endV > maxV || start > endV || step = 0) = true
+  · rw [ite_eq_left hbad] at h; simp at h
+  · rw [ite_eq_right hbad] at h
+    simp only [Option.some.injEq] at h
+    intro v hv
+    rw [← h] at hv
+    rcases List.mem_map.mp hv with ⟨k, hk, rfl⟩
+    have hklt : k < (endV - start) / step + 1 := List.mem_range.mp hk
+    have hkq : k ≤ (endV - start) / step := by omega
+    have hmul : k * step ≤ ((endV - start) / step) * step :=
+      Nat.mul_le_mul_right step hkq
+    have hdiv : ((endV - start) / step) * step ≤ endV - start :=
+      Nat.div_mul_le_self (endV - start) step
+    constructor <;> omega
+
+def expandCronPartsModel (minV maxV : Nat) :
+    List (Nat × Nat × Nat) → Option (List Nat)
+  | [] => some []
+  | (s, e, st) :: rest =>
+      match expandCronPartModel s e st minV maxV,
+        expandCronPartsModel minV maxV rest with
+      | some vals, some restVals => some (vals ++ restVals)
+      | _, _ => none
+
+theorem expandCronPartsModel_some_bounds (minV maxV : Nat)
+    (parts : List (Nat × Nat × Nat)) (vals : List Nat)
+    (h : expandCronPartsModel minV maxV parts = some vals) :
+    ∀ v ∈ vals, minV ≤ v ∧ v ≤ maxV := by
+  induction parts generalizing vals with
+  | nil =>
+      intro v hv
+      simp [expandCronPartsModel] at h
+      subst vals
+      simp at hv
+  | cons p rest ih =>
+      rcases p with ⟨s, e, st⟩
+      unfold expandCronPartsModel at h
+      cases h1 : expandCronPartModel s e st minV maxV with
+      | none =>
+          rw [h1] at h; simp at h
+      | some enumVals =>
+          cases h2 : expandCronPartsModel minV maxV rest with
+          | none =>
+              rw [h1, h2] at h; simp at h
+          | some restVals =>
+              rw [h1, h2] at h
+              simp only [Option.some.injEq] at h
+              intro v hv
+              rw [← h] at hv
+              rcases List.mem_append.mp hv with hm | hm
+              · exact expandCronPartModel_mem_bounds s e st minV maxV enumVals h1 v hm
+              · exact ih restVals h2 v hm
+
+def normalizeCronWeekdayModel (value : Nat) : Nat := value % 7
+
+theorem normalizeCronWeekdayModel_le_six (value : Nat) :
+    normalizeCronWeekdayModel value ≤ 6 := by
+  unfold normalizeCronWeekdayModel
+  have h := Nat.mod_lt value (show 0 < 7 by decide)
+  omega
+
+theorem normalizeCronWeekdayModel_seven : normalizeCronWeekdayModel 7 = 0 := by decide
+
+def isLeapYearModel (year : Nat) : Bool :=
+  (year % 4 == 0) && ((year % 100 != 0) || (year % 400 == 0))
+
+def daysInMonthModel (year month : Nat) : Nat :=
+  match month with
+  | 1 => 31
+  | 2 => if isLeapYearModel year then 29 else 28
+  | 3 => 31
+  | 4 => 30
+  | 5 => 31
+  | 6 => 30
+  | 7 => 31
+  | 8 => 31
+  | 9 => 30
+  | 10 => 31
+  | 11 => 30
+  | 12 => 31
+  | _ => 0
+
+theorem daysInMonthModel_bounds (year month : Nat) (h1 : 1 ≤ month) (h2 : month ≤ 12) :
+    28 ≤ daysInMonthModel year month ∧ daysInMonthModel year month ≤ 31 := by
+  have hm : month = 1 ∨ month = 2 ∨ month = 3 ∨ month = 4 ∨ month = 5 ∨ month = 6 ∨
+      month = 7 ∨ month = 8 ∨ month = 9 ∨ month = 10 ∨ month = 11 ∨ month = 12 := by omega
+  rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [daysInMonthModel]
+  split <;> decide
+
+theorem isLeapYearModel_values :
+    isLeapYearModel 2000 = true ∧ isLeapYearModel 1900 = false ∧
+      isLeapYearModel 2024 = true ∧ isLeapYearModel 2026 = false := by decide
+
+theorem daysInMonthModel_values :
+    daysInMonthModel 2024 2 = 29 ∧ daysInMonthModel 2026 2 = 28 ∧
+      daysInMonthModel 2024 4 = 30 ∧ daysInMonthModel 2024 12 = 31 ∧
+      daysInMonthModel 2024 0 = 0 := by decide
+
+def calendarDaysInYearModel (year : Nat) : Nat :=
+  if isLeapYearModel year then 366 else 365
+
+theorem calendarDaysInYearModel_bounds (year : Nat) :
+    365 ≤ calendarDaysInYearModel year ∧ calendarDaysInYearModel year ≤ 366 := by
+  unfold calendarDaysInYearModel
+  split <;> omega
+
+def advancingWeekdayModel (weekday : Nat) (days : Nat) : Nat :=
+  (weekday + days) % 7
+
+theorem advancingWeekdayModel_le_six (weekday days : Nat) :
+    advancingWeekdayModel weekday days ≤ 6 := by
+  unfold advancingWeekdayModel
+  have h := Nat.mod_lt (weekday + days) (show 0 < 7 by decide)
+  omega
+
+theorem advancingWeekdayModel_seven_days (weekday : Nat) :
+    advancingWeekdayModel weekday 7 = weekday % 7 := by
+  unfold advancingWeekdayModel
+  rw [Nat.add_mod]
+  simp
+
+-- ─── Script allowlist / dependency path / approval checks ───────────────────
+
+def dependencyPathSafeModel (isAbsolute : Bool) (parts : List String) : Bool :=
+  !isAbsolute && parts.all (fun part => part != ".." && !part.startsWith ".")
+
+theorem dependencyPathSafeModel_props (isAbsolute : Bool) (parts : List String)
+    (h : dependencyPathSafeModel isAbsolute parts = true) :
+    isAbsolute = false ∧ ∀ part ∈ parts, part ≠ ".." ∧ part.startsWith "." = false := by
+  unfold dependencyPathSafeModel at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
+  refine ⟨h.1, ?_⟩
+  intro part hp
+  have hpart := h.2 part hp
+  exact ⟨bne_iff_ne.mp hpart.1, hpart.2⟩
+
+theorem dependencyPathSafeModel_rejects_absolute (parts : List String) :
+    dependencyPathSafeModel true parts = false := by
+  unfold dependencyPathSafeModel; simp
+
+theorem dependencyPathSafeModel_rejects_dotdot (isAbsolute : Bool) (rest : List String) :
+    dependencyPathSafeModel isAbsolute (".." :: rest) = false := by
+  unfold dependencyPathSafeModel
+  simp
+
+def scriptDependencyListOkModel (depsCount maxLen : Nat) (allStringsNonEmpty : Bool) : Bool :=
+  decide (depsCount ≤ 32) && decide (maxLen ≤ 500) && allStringsNonEmpty
+
+theorem scriptDependencyListOkModel_props (depsCount maxLen : Nat)
+    (allStringsNonEmpty : Bool)
+    (h : scriptDependencyListOkModel depsCount maxLen allStringsNonEmpty = true) :
+    depsCount ≤ 32 ∧ maxLen ≤ 500 ∧ allStringsNonEmpty = true := by
+  unfold scriptDependencyListOkModel at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+def scriptAllowlistOkModel (versionOk scriptsDict : Bool) (entriesCount : Nat)
+    (nameListed : Bool) (depsOk : Bool) : Bool :=
+  versionOk && scriptsDict && decide (entriesCount ≤ 256) && nameListed && depsOk
+
+theorem scriptAllowlistOkModel_props (versionOk scriptsDict : Bool) (entriesCount : Nat)
+    (nameListed depsOk : Bool)
+    (h : scriptAllowlistOkModel versionOk scriptsDict entriesCount nameListed depsOk = true) :
+    versionOk = true ∧ scriptsDict = true ∧ entriesCount ≤ 256 ∧
+      nameListed = true ∧ depsOk = true := by
+  unfold scriptAllowlistOkModel at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+def jobScriptApprovalModel (depsEqual policyEqual pathMatch contentMatch contentLenOk : Bool) :
+    Bool :=
+  depsEqual && policyEqual && pathMatch && contentMatch && contentLenOk
+
+theorem jobScriptApprovalModel_iff (a b c d e : Bool) :
+    jobScriptApprovalModel a b c d e = true ↔
+      a = true ∧ b = true ∧ c = true ∧ d = true ∧ e = true := by
+  unfold jobScriptApprovalModel
+  simp only [Bool.and_eq_true, and_assoc]
+
+def JOB_RETENTION_CAP : Nat := 128
+def JOB_SCRIPT_REVIEW_LIMIT : Nat := 200000
+
+theorem job_retention_constants :
+    JOB_RETENTION_CAP = 128 ∧ JOB_SCRIPT_REVIEW_LIMIT = 200000 := by decide
+
+-- ─── Additional executable checks ───────────────────────────────────────────
+
+#guard expandCronPartModel 0 59 15 0 59 == some [0, 15, 30, 45]
+#guard expandCronPartsModel 0 59 [(0, 59, 15), (5, 10, 2)] ==
+  some ([0, 15, 30, 45] ++ [5, 7, 9])
+#guard expandCronPartsModel 0 59 [(0, 60, 1)] == none
+#guard normalizeCronWeekdayModel 7 == 0
+#guard normalizeCronWeekdayModel 13 == 6
+#guard isLeapYearModel 2000 == true
+#guard isLeapYearModel 1900 == false
+#guard daysInMonthModel 2024 2 == 29
+#guard daysInMonthModel 2026 2 == 28
+#guard daysInMonthModel 2024 4 == 30
+#guard calendarDaysInYearModel 2024 == 366
+#guard advancingWeekdayModel 3 7 == 3
+#guard dependencyPathSafeModel false ["deps", "util.py"] == true
+#guard dependencyPathSafeModel false ["..", "x"] == false
+#guard dependencyPathSafeModel true ["x"] == false
+#guard scriptDependencyListOkModel 32 500 true == true
+#guard scriptDependencyListOkModel 33 500 true == false
+#guard scriptAllowlistOkModel true true 256 true true == true
+#guard scriptAllowlistOkModel true true 257 true true == false
+#guard jobScriptApprovalModel true true true true true == true
+#guard jobScriptApprovalModel true true true true false == false
+
 end MachinaVerification.Jobs

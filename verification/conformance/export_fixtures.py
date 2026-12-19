@@ -3952,6 +3952,264 @@ def main() -> int:
          broker.can_answer("o", "s", "missing") is False and
          broker.answer("s", "missing", "x") is False)
 
+    # ── Milestone 7: plugin kernels (glob/version/sdk/registry/loader) ───
+    from machina.platform import rules as plugin_rules
+    from machina.platform import plugins as plugin_models
+    from machina.plugin_sdk import Plugin as SDKPlugin, PluginError
+    from machina.plugins import registry as plugin_registry_mod
+    from machina.plugins.registry import PluginRegistry, HOOKS
+
+    emit("platform.rules.glob",
+         plugin_rules._pattern("git *").match("git status") is not None and
+         plugin_rules._pattern("git *").match("g") is None and
+         plugin_rules._pattern("g?t").match("got") is not None and
+         plugin_rules._pattern("a.b").match("axb") is None and
+         plugin_rules._pattern("GIT *").match("git status") is not None and
+         plugin_rules._pattern("[a]").match("[a]") is not None and
+         plugin_rules._pattern("a*").match("a") is not None)
+    def manifest_version_ok(version: str) -> bool:
+        try:
+            plugin_models.PluginManifest(
+                id="demo", version=version, entrypoint="mod.py",
+                capabilities=frozenset())
+            return True
+        except plugin_models.PluginManifestError:
+            return False
+    emit("platform.plugins.version",
+         manifest_version_ok("1.2") and manifest_version_ok("1.2.3") and
+         manifest_version_ok("1.2.3.4") and manifest_version_ok("1.2.3-beta.1") and
+         manifest_version_ok("1.2+build.5") and
+         not manifest_version_ok("1") and
+         not manifest_version_ok("1.2.3.4.5") and
+         not manifest_version_ok("v1.2.3") and
+         not manifest_version_ok("1.2.3-") and
+         not manifest_version_ok("1.2.3- bad") and
+         not manifest_version_ok("1..2") and
+         plugin_models.PluginManifest(
+             id="demo", version="1.2", entrypoint="pkg\\mod.py",
+             capabilities=frozenset(), api_version="1").api_version == "1")
+    sdk_valid = SDKPlugin()
+    sdk_valid.tool("good_tool")(lambda: "ok")
+    sdk_valid.tool("a" * 64)(lambda: "ok")
+    sdk_duplicate = False
+    try:
+        sdk_valid.tool("good_tool")(lambda: "ok")
+    except PluginError:
+        sdk_duplicate = True
+    sdk_bad = {}
+    for label, name in (("upper", "Bad"), ("dash", "bad-name"), ("too_long", "a" * 65),
+                        ("empty", "")):
+        p = SDKPlugin()
+        try:
+            p.tool(name)(lambda: "ok")
+            sdk_bad[label] = False
+        except PluginError:
+            sdk_bad[label] = True
+    emit("platform.plugins.sdk_tool_names",
+         sdk_duplicate and all(sdk_bad.values()) and
+         sdk_valid._tools.keys() == {"good_tool", "a" * 64})
+    sdk = SDKPlugin()
+    sdk.tool("echo")(lambda text="": text)
+    sdk.tool("bad_type")(lambda **kw: (_ for _ in ()).throw(TypeError("bad")))
+    sdk.tool("boom")(lambda: (_ for _ in ()).throw(ValueError("boom")))
+    sdk.tool("mapping")(lambda: {"content": "map", "isError": True})
+    sent = []
+    sdk._send = lambda payload: sent.append(dict(payload))
+    init_ok = sdk.handle({"method": "initialize", "id": 1})
+    shutdown_ok = sdk.handle({"method": "shutdown", "id": 2}) is False
+    unknown_ignored = sdk.handle({"method": "nope"})
+    unknown_error = sdk.handle({"method": "nope", "id": 3})
+    unknown_tool_error = sdk.handle({"method": "tools/call", "id": 4,
+                                     "params": {"name": "missing"}})
+    invalid_args = sdk.handle({"method": "tools/call", "id": 5,
+                               "params": {"name": "echo", "arguments": [1]}})
+    type_error = sdk.handle({"method": "tools/call", "id": 6,
+                             "params": {"name": "bad_type", "arguments": {"x": 1}}})
+    boom_error = sdk.handle({"method": "tools/call", "id": 7,
+                             "params": {"name": "boom", "arguments": {}}})
+    tool_ok = sdk.handle({"method": "tools/call", "id": 8,
+                          "params": {"name": "echo", "arguments": {"text": "hi"}}})
+    mapping_ok = sdk.handle({"method": "tools/call", "id": 9,
+                             "params": {"name": "mapping", "arguments": {}}})
+    emit("platform.plugins.sdk_handle",
+         init_ok and shutdown_ok and unknown_ignored and unknown_error and
+         unknown_tool_error and invalid_args and type_error and boom_error and
+         tool_ok and mapping_ok and
+         sent[0]["result"]["tools"][0]["name"] == "echo" and
+         sent[1]["error"]["message"].startswith("unknown method") and
+         sent[2]["error"]["message"].startswith("unknown tool") and
+         sent[3]["error"]["message"].startswith("arguments must be an object") and
+         sent[4]["error"]["message"].startswith("invalid arguments") and
+         sent[5]["error"]["message"].startswith("ValueError") and
+         sent[6]["id"] == 8 and sent[6]["result"] == {"content": "hi"} and
+         sent[7]["id"] == 9 and sent[7]["result"] == {"content": "map", "isError": True})
+    reg = PluginRegistry(timeout_seconds=2.5)
+    p_alpha = _types.SimpleNamespace(name="alpha")
+    p_beta = _types.SimpleNamespace(name="beta")
+    reg.register(p_beta)
+    reg.register(p_alpha)
+    reg_dup = False
+    try:
+        reg.register(p_alpha)
+    except ValueError:
+        reg_dup = True
+    reg_blank = False
+    try:
+        reg.register(_types.SimpleNamespace(name="  "))
+    except ValueError:
+        reg_blank = True
+    sorted_before = reg.list() == ["alpha", "beta"]
+    reg.unregister("alpha")
+    reg_unreg = reg.list() == ["beta"] and "alpha" not in reg._plugins
+    breaker = PluginRegistry()
+    breaker._record_outcome("p", failed=True, now=10.0)
+    b1 = breaker._failures.get("p") == 1 and "p" not in breaker._cooldown_until
+    breaker._record_outcome("p", failed=True, now=11.0)
+    b2 = breaker._failures.get("p") == 2 and "p" not in breaker._cooldown_until
+    breaker._record_outcome("p", failed=False, now=12.0)
+    b3 = "p" not in breaker._failures and "p" not in breaker._cooldown_until
+    for now in (20.0, 21.0, 22.0):
+        breaker._record_outcome("p", failed=True, now=now)
+    b4 = ("p" not in breaker._failures and
+          breaker._cooldown_until.get("p") == 52.0)
+    invalid_hook = False
+    try:
+        asyncio.run(breaker.dispatch("bogus"))
+    except ValueError:
+        invalid_hook = True
+    emit("platform.plugins.registry",
+         reg_dup and reg_blank and sorted_before and reg_unreg and
+         b1 and b2 and b3 and b4 and invalid_hook and
+         PluginRegistry(timeout_seconds=0.001).timeout_seconds == 0.01 and
+         PluginRegistry(timeout_seconds=-5).timeout_seconds == 0.01 and
+         reg.timeout_seconds == 2.5 and
+         HOOKS == frozenset({"pre_agent_run", "post_agent_run", "on_tool_call",
+                             "on_tool_result", "on_memory_extract"}) and
+         plugin_registry_mod._PLUGIN_FAILURE_LIMIT == 3 and
+         plugin_registry_mod._PLUGIN_COOLDOWN_SECONDS == 30.0)
+    emit("platform.plugins.constants",
+         plugin_models.PLUGIN_API_VERSION == "1" and
+         plugin_host_mod.MAX_PLUGINS == 128 and
+         plugin_host_mod.MAX_MANIFEST_BYTES == 65536 and
+         plugin_host_mod.MANIFEST_NAMES == ("plugin.json", "manifest.json") and
+         plugin_registry_mod._PLUGIN_FAILURE_LIMIT == 3 and
+         plugin_registry_mod._PLUGIN_COOLDOWN_SECONDS == 30.0)
+
+    # ── Milestone 7: jobs calendar / script allowlist / shell notify ────
+    from machina.core import cron as jobs_cron, job_scripts as jobs_script
+    from machina.core import shell_jobs as jobs_shell
+
+    def _cron_field_raises(text, low, high):
+        try:
+            jobs_cron._field(text, low, high)
+            return False
+        except ValueError:
+            return True
+
+    emit("jobs.cron.expansion",
+         jobs_cron._field("*/15", 0, 59) == {0, 15, 30, 45} and
+         jobs_cron._field("5-10/2", 0, 59) == {5, 7, 9} and
+         jobs_cron._field("1,3,5", 0, 59) == {1, 3, 5} and
+         jobs_cron._field("7", 0, 7) == {7} and
+         _cron_field_raises("*/0", 0, 59) and
+         _cron_field_raises("60", 0, 59) and
+         _cron_field_raises("5-2", 0, 59) and
+         jobs_cron.next_cron_time("0 0 29 2 *", datetime(2024, 2, 28, tzinfo=UTC)) ==
+           datetime(2024, 2, 29, tzinfo=UTC) and
+         jobs_cron.next_cron_time("0 0 29 2 *", datetime(2096, 3, 1, tzinfo=UTC)) ==
+           datetime(2104, 2, 29, tzinfo=UTC) and
+         jobs_cron.next_cron_time("0 0 * * 7", datetime(2026, 1, 4, 0, 1, tzinfo=UTC)) ==
+           datetime(2026, 1, 11, tzinfo=UTC) and
+         _raises(lambda: jobs_cron.next_cron_time(
+             "0 0 * * *", datetime(2026, 1, 1))) and
+         _raises(lambda: jobs_cron.next_cron_time(
+             "0 0 * *", datetime(2026, 1, 1, tzinfo=UTC))))
+    policy_scripts_dir = Path(tempfile.mkdtemp(prefix="machina-m7-scripts-"))
+    old_scripts = os.environ.get("MACHINA_SCRIPTS_DIR")
+    try:
+        (policy_scripts_dir / "deps").mkdir()
+        (policy_scripts_dir / "deps" / "util.py").write_text("value = 1\n", encoding="utf-8")
+        (policy_scripts_dir / "ok.py").write_text("print('ok')\n", encoding="utf-8")
+        (policy_scripts_dir / "bad.py").write_text("print('bad')\n", encoding="utf-8")
+        (policy_scripts_dir / ".script-policy.json").write_text(
+            json.dumps({"version": 1, "scripts": {
+                "ok.py": ["deps/util.py", "deps/util.py"],
+                "bad.py": ["../escape.py"],
+            }}), encoding="utf-8")
+        os.environ["MACHINA_SCRIPTS_DIR"] = str(policy_scripts_dir)
+        review_a = jobs_script.review_script("ok.py")
+        review_b = jobs_script.review_script("ok.py")
+        expected_dep = ("deps/util.py",
+                        __import__("hashlib").sha256(b"value = 1\n").hexdigest())
+        emit("jobs.script.dependencies",
+             review_a.dependencies == (expected_dep,) and
+             len(review_a.policy_digest) == 64 and
+             review_a.policy_digest == review_b.policy_digest and
+             review_a.approval_content ==
+               review_a.content.decode("latin-1") + "\x00policy:" +
+               review_a.policy_digest + "\x00deps:" + json.dumps(review_a.dependencies) and
+             _raises(lambda: jobs_script.review_script("bad.py")))
+
+        def _policy_rejected(policy_payload, script_name="ok.py"):
+            (policy_scripts_dir / ".script-policy.json").write_text(
+                json.dumps(policy_payload), encoding="utf-8")
+            try:
+                jobs_script.review_script(script_name)
+                return False
+            except ValueError:
+                return True
+            finally:
+                (policy_scripts_dir / ".script-policy.json").write_text(
+                    json.dumps({"version": 1, "scripts": {
+                        "ok.py": ["deps/util.py"], "bad.py": ["../escape.py"]}}),
+                    encoding="utf-8")
+
+        emit("jobs.script.allowlist",
+             _policy_rejected({"version": 2, "scripts": {"ok.py": []}}) and
+             _policy_rejected({"version": 1, "scripts": {}}) and
+             _policy_rejected({"version": 1, "scripts": {
+                 n: [] for n in ["ok.py"] + [f"x{i}.py" for i in range(256)]}}) and
+             _policy_rejected({"version": 1, "scripts": {
+                 "ok.py": [f"deps/d{i}.py" for i in range(33)]}}) and
+             _policy_rejected({"version": 1, "scripts": {"ok.py": ["/etc/passwd"]}}) and
+             _policy_rejected({"version": 1, "scripts": {"ok.py": [".hidden"]}}) and
+             _policy_rejected({"version": 1, "scripts": {"ok.py": ["x" * 501]}}))
+        (policy_scripts_dir / "ok.py").chmod(0o644)
+        emit("jobs.script.mode_bound",
+             jobs_script.resolve_script_path("ok.py").name == "ok.py")
+    finally:
+        if old_scripts is None:
+            os.environ.pop("MACHINA_SCRIPTS_DIR", None)
+        else:
+            os.environ["MACHINA_SCRIPTS_DIR"] = old_scripts
+        shutil.rmtree(policy_scripts_dir, ignore_errors=True)
+
+    sj = jobs_shell.ShellJobs()
+    session_u = uuid.uuid4()
+    fake_job = _types.SimpleNamespace(
+        id="j1", session_id=session_u, status="exited", foreground=False,
+        announced=None, process=_types.SimpleNamespace(poll=lambda: 0))
+    sj.notify(fake_job)
+    first_updates = list(sj.updates.get(session_u, []))
+    sj.notify(fake_job)
+    second_updates = list(sj.updates.get(session_u, []))
+    foreground_job = _types.SimpleNamespace(
+        id="j2", session_id=session_u, status="exited", foreground=True,
+        announced=None, process=_types.SimpleNamespace(poll=lambda: 0))
+    sj.notify(foreground_job)
+    for i in range(200):
+        sj.notify(_types.SimpleNamespace(
+            id=f"k{i}", session_id=session_u, status="exited", foreground=False,
+            announced=None, process=_types.SimpleNamespace(poll=lambda: 0)))
+    trimmed_updates = sj.updates.get(session_u, [])
+    emit("jobs.shell.notify_retention",
+         first_updates == [{"id": "j1", "status": "exited", "returncode": 0}] and
+         fake_job.announced == (session_u, "exited") and
+         second_updates == first_updates and
+         len(trimmed_updates) == 128 and
+         trimmed_updates[-1]["id"] == "k199" and
+         all(item["id"] != "j2" for item in trimmed_updates))
+
     print("\n".join(LINES))
     return 0
 

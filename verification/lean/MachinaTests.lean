@@ -821,6 +821,149 @@ def runM6ExtraFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO U
       QuestionBroker.answerAcceptedModel { session := "s", done := true } "s" false false true ==
         false)
 
+def runM7PluginModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.plugin_lifecycle_glob_version"
+    (PluginLifecycle.globMatch [103, 105, 116, 32, 42]
+        [103, 105, 116, 32, 115, 116, 97, 116, 117, 115] == true &&
+      PluginLifecycle.globMatch [103, 105, 116, 42] [103, 105, 116] == true &&
+      PluginLifecycle.globMatch [103, 63, 116] [103, 111, 116] == true &&
+      PluginLifecycle.globMatch [103, 46, 116] [103, 120, 116] == false &&
+      PluginLifecycle.globMatchIgnoreCaseModel [71, 73, 84, 32, 42]
+        [103, 105, 116, 32, 115] == true &&
+      PluginLifecycle.globMatch [42] (List.replicate 20 7) == true &&
+      PluginLifecycle.versionValidationModel [[49], [50]] [] == true &&
+      PluginLifecycle.versionValidationModel [[49]] [] == false &&
+      PluginLifecycle.versionValidationModel [[49], [50], [51], [52], [53]] [] == false &&
+      PluginLifecycle.versionValidationModel [[49], []] [] == false)
+  check st "model.plugin_lifecycle_sdk_registry"
+    (PluginLifecycle.sdkToolNameCodesOk [97, 98, 95, 49] == true &&
+      PluginLifecycle.sdkToolNameCodesOk [65, 98] == false &&
+      PluginLifecycle.sdkToolNameCodesOk [97, 45, 98] == false &&
+      PluginLifecycle.sdkRegisterToolModel ["a"] "b" true == some ["a", "b"] &&
+      PluginLifecycle.sdkRegisterToolModel ["a"] "a" true == none &&
+      PluginLifecycle.pluginHandleDecisionModel true false false false false false false
+        false == .initializeResult &&
+      PluginLifecycle.pluginHandleDecisionModel false true false false false false false
+        false == .stop &&
+      PluginLifecycle.pluginHandleDecisionModel false false false true false false false
+        false == .unknownMethodError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true false false false
+        false == .unknownToolError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true true false false
+        false == .invalidArgsError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true true true true
+        true == .toolResult &&
+      PluginLifecycle.registryRegisterModel ["a"] "a" true == none &&
+      PluginLifecycle.registryUnregisterModel ["a", "b"] "a" == ["b"] &&
+      PluginLifecycle.pluginHookValidModel "pre_agent_run" == true &&
+      PluginLifecycle.pluginHookValidModel "bogus" == false &&
+      PluginLifecycle.breakerStepModel 0 true == (1, false) &&
+      PluginLifecycle.breakerStepModel 2 true == (0, true) &&
+      PluginLifecycle.breakerStepModel 2 false == (0, false) &&
+      PluginLifecycle.pluginTimeoutMillisModel false 100 == 5000 &&
+      PluginLifecycle.pluginTimeoutMillisModel true 1 == 10 &&
+      PluginLifecycle.loaderActionModel false false true == .skipNoEntry &&
+      PluginLifecycle.loaderActionModel false true false == .rejectNameMismatch &&
+      PluginLifecycle.loaderActionModel false true true == .register)
+
+def runM7PluginFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "platform.rules.glob"
+    (PluginLifecycle.globMatchIgnoreCaseModel [103, 105, 116, 32, 42]
+        [103, 105, 116, 32, 115, 116, 97, 116, 117, 115] == true &&
+      PluginLifecycle.globMatch [103, 46, 116] [103, 120, 116] == false &&
+      PluginLifecycle.globMatch [103, 63, 116] [103, 111, 116] == true)
+  expectFixtureBool st fx "platform.plugins.version"
+    (PluginLifecycle.versionValidationModel [[49], [50]] [] == true &&
+      PluginLifecycle.versionValidationModel [[49], [50], [51]] [] == true &&
+      PluginLifecycle.versionValidationModel [[49]] [] == false &&
+      PluginLifecycle.versionValidationModel [[49], [50], [51], [52], [53]] [] == false)
+  expectFixtureBool st fx "platform.plugins.sdk_tool_names"
+    (PluginLifecycle.sdkToolNameCodesOk [103, 111, 111, 100, 95, 116, 111, 111, 108] == true &&
+      PluginLifecycle.sdkToolNameCodesOk [66, 97, 100] == false &&
+      PluginLifecycle.sdkToolNameCodesOk [98, 97, 100, 45, 110, 97, 109, 101] == false &&
+      PluginLifecycle.sdkRegisterToolModel ["a"] "a" true == none)
+  expectFixtureBool st fx "platform.plugins.sdk_handle"
+    (PluginLifecycle.pluginHandleDecisionModel true false false false false false false
+        false == .initializeResult &&
+      PluginLifecycle.pluginHandleDecisionModel false true false false false false false
+        false == .stop &&
+      PluginLifecycle.pluginHandleDecisionModel false false false true false false false
+        false == .unknownMethodError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true false false false
+        false == .unknownToolError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true true false false
+        false == .invalidArgsError &&
+      PluginLifecycle.pluginHandleDecisionModel false false true true true true true
+        true == .toolResult)
+  expectFixtureBool st fx "platform.plugins.registry"
+    (PluginLifecycle.registryRegisterModel ["a"] "a" true == none &&
+      PluginLifecycle.registryRegisterModel ["a"] "b" true == some ["a", "b"] &&
+      PluginLifecycle.registryUnregisterModel ["a", "b"] "a" == ["b"] &&
+      PluginLifecycle.breakerStepModel 0 true == (1, false) &&
+      PluginLifecycle.breakerStepModel 2 true == (0, true) &&
+      PluginLifecycle.pluginTimeoutMillisModel false 0 == 5000 &&
+      PluginLifecycle.pluginTimeoutMillisModel true 1 == 10)
+  expectFixtureBool st fx "platform.plugins.constants"
+    (PluginLifecycle.PLUGIN_FAILURE_LIMIT == 3 &&
+      PluginLifecycle.PLUGIN_COOLDOWN_SECONDS == 30 &&
+      PluginLifecycle.pluginHookValidModel "on_tool_call" == true)
+
+def runM7JobsModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.jobs_calendar_cron"
+    (Jobs.expandCronPartsModel 0 59 [(0, 59, 15), (5, 10, 2)] ==
+        some ([0, 15, 30, 45] ++ [5, 7, 9]) &&
+      Jobs.expandCronPartsModel 0 59 [(0, 60, 1)] == none &&
+      Jobs.normalizeCronWeekdayModel 7 == 0 &&
+      Jobs.normalizeCronWeekdayModel 13 == 6 &&
+      Jobs.isLeapYearModel 2000 == true &&
+      Jobs.isLeapYearModel 1900 == false &&
+      Jobs.daysInMonthModel 2024 2 == 29 &&
+      Jobs.daysInMonthModel 2026 2 == 28 &&
+      Jobs.daysInMonthModel 2024 4 == 30 &&
+      Jobs.daysInMonthModel 2024 0 == 0 &&
+      Jobs.calendarDaysInYearModel 2024 == 366 &&
+      Jobs.calendarDaysInYearModel 2026 == 365 &&
+      Jobs.advancingWeekdayModel 3 7 == 3)
+  check st "model.jobs_scripts_allowlist"
+    (Jobs.dependencyPathSafeModel false ["deps", "util.py"] == true &&
+      Jobs.dependencyPathSafeModel false ["..", "x"] == false &&
+      Jobs.dependencyPathSafeModel true ["x"] == false &&
+      Jobs.scriptDependencyListOkModel 32 500 true == true &&
+      Jobs.scriptDependencyListOkModel 33 500 true == false &&
+      Jobs.scriptAllowlistOkModel true true 256 true true == true &&
+      Jobs.scriptAllowlistOkModel true true 257 true true == false &&
+      Jobs.jobScriptApprovalModel true true true true true == true &&
+      Jobs.jobScriptApprovalModel true true true true false == false &&
+      Jobs.JOB_RETENTION_CAP == 128 &&
+      (Jobs.trimUpdates128 (List.replicate 200 1)).length == 128)
+
+def runM7JobsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "jobs.cron.expansion"
+    (Jobs.expandCronPartsModel 0 59 [(0, 59, 15), (5, 10, 2)] ==
+        some ([0, 15, 30, 45] ++ [5, 7, 9]) &&
+      Jobs.normalizeCronWeekdayModel 7 == 0 &&
+      Jobs.isLeapYearModel 2000 == true &&
+      Jobs.isLeapYearModel 1900 == false &&
+      Jobs.daysInMonthModel 2024 2 == 29 &&
+      Jobs.daysInMonthModel 2026 2 == 28 &&
+      Jobs.advancingWeekdayModel 3 7 == 3)
+  expectFixtureBool st fx "jobs.script.dependencies"
+    (Jobs.dependencyPathSafeModel false ["deps", "util.py"] == true &&
+      Jobs.dependencyPathSafeModel false ["..", "escape.py"] == false &&
+      Jobs.jobScriptApprovalModel true true true true true == true)
+  expectFixtureBool st fx "jobs.script.allowlist"
+    (Jobs.scriptDependencyListOkModel 32 500 true == true &&
+      Jobs.scriptDependencyListOkModel 33 500 true == false &&
+      Jobs.scriptAllowlistOkModel true true 256 true true == true &&
+      Jobs.scriptAllowlistOkModel true true 257 true true == false &&
+      Jobs.scriptAllowlistOkModel false true 1 true true == false)
+  expectFixtureBool st fx "jobs.script.mode_bound"
+    (Jobs.dependencyPathSafeModel false ["ok.py"] == true)
+  expectFixtureBool st fx "jobs.shell.notify_retention"
+    ((Jobs.trimUpdates128 (List.replicate 200 1)).length == 128 &&
+      Jobs.trimUpdates128 (List.replicate 5 1) == List.replicate 5 1 &&
+      Jobs.shouldAnnounceModel false true false == true)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -2960,6 +3103,10 @@ def main (args : List String) : IO UInt32 := do
   runM5bFixtures st fx
   runM6Fixtures st fx
   runM6ExtraFixtures st fx
+  runM7PluginModels st
+  runM7PluginFixtures st fx
+  runM7JobsModels st
+  runM7JobsFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

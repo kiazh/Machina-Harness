@@ -231,7 +231,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Context.lean"],
         "evidence": "Context.lean: clampChunkTarget/HardMax bounds, chunkLinesModel_flatten (whole-line ordered partition), chunkLinesModel_chunks_nonempty, ascii/weighted fallback token positivity, char quarter weights 1..4, archiveQueriesModel length/subset, selectBudgetModel length/subset, compactSummaryCapModel_le; mergeArchiveModel model. Fixtures context.* cross-checked.",
-        "unmodeled": "Transcript/archive PostgreSQL storage, tiktoken encoding/model loading, markdown heading/fence regex parsing and exact chunking close boundaries, full prompt rendering/assembly ordering, continuity durable state writes, RAG/evidence DB retrieval. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: Markdown ATX heading/fence regex parsing and exact chunk close boundaries, PromptAssembler section budget/truncation/cache ordering, continuity transcript replay and message ordering. Runtime/IO boundaries: PostgreSQL transcript/archive/pgvector storage, tiktoken encoding/model loading, durable continuity state writes, network/RAG/evidence DB retrieval. Repo tests + fixtures cover these.",
     },
     {
         "id": "context-budget-projection-gate",
@@ -350,7 +350,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Routing.lean"],
         "evidence": "Routing.lean: baseConfidenceModel_le_98/playbook_mono/families_mono/unresolved_le, clarify branch precedence, triggerScoreModel_le_18/saturates/mono, scoreAgentModel total bounds/tiebreak, mergeConstraintsModel excludes released/subset/includes prior/stated, operationScope_* rules, contextFitCents_le_100/positive_of_ratio_within, eligibleRoutesModel subset/conditions, preferFreeHermesRoutesModel subset/freeFilter properties, autoWorkerCountModel explicit bounds/exact modes, versionKeyModel_length, tierBudget values/monotonicity, roleCandidate tool-required. Fixtures routing.* cross-checked.",
-        "unmodeled": "Regex prompt classifiers and self-knowledge/ambiguity patterns, float provider cost/role score formula (_score_route/_rank_routes exact numeric ranking), live model inventory/provider catalog files, transport execution, parallel-intent heuristics and actual parallel scheduling. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex prompt/task/parallel-intent classifiers, exact float `_score_route`/`_rank_routes` ranking, provider cost/role score arithmetic, model-profile row extraction/transport mapping. Runtime/IO boundaries: live model inventory/provider catalog files, HTTP transport, actual parallel scheduling. Repo tests + fixtures cover these.",
     },
     {
         "id": "playbooks",
@@ -368,7 +368,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Routing.lean"],
         "evidence": "Routing.lean: playbookNameForModel_mem/debug/review/explore/implement/explain, subclassModel_mem and precedence (research>perf>web>explore>complex>refactor>feature>design), mergeConstraintsModel sticky/release properties, operationScope_constraint/implement/explain/ambiguous. Fixtures routing.playbook.*, routing.subclass.*, routing.scope.*, routing.constraints.*, routing.classify.* cross-checked.",
-        "unmodeled": "Regex trigger catalogs and classification precedence in intent.py/playbooks.py (_subclass/task_playbook_name full override table), task-state inheritance and package.json manifest reading, playbook prose/UI-stack guidance, lexical classifier false-positive boundaries. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex trigger catalogs and classification precedence in intent.py/playbooks.py (`_subclass`/`task_playbook_name` full override table), task-state inheritance, package.json manifest reading. Runtime/IO boundaries: playbook prose/UI-stack guidance rendering, audit/log transport. Repo tests + fixtures cover these.",
     },
     {
         "id": "tool-projection-catalog",
@@ -430,7 +430,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Turn.lean"],
         "evidence": "Turn.lean: selectStop deadline/token/task/exploration precedence and none, repairDeadlineSecondsModel bounds/clamps, deadline-exceeded/nudge predicates, steering text/queue/durable/drain bounds, pressureBandModel high iff + staleCharsModel bounds, boundedEnvInt clamp, TurnCounters additive counters, finalAnswerModel grant/once/loop-guard, phaseModel precedence, exploration reset/stop conditions, recovery cap 2, collectPausesModel origin. Fixtures turn.* cross-checked.",
-        "unmodeled": "Durable turn claims/leases, provider streaming, asyncio cancellation/timeout scheduling, tool execution and DB writes, ContextVar steering storage/remote guidance, regex repair-intent/verification command detection, live wall-clock env reads. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex repair-intent/verification-command/success/direct-check detectors, TaskRunPolicy repeat/action-fingerprint and prompt-nudge state transitions, steering remote/ContextVar drain details. Runtime/IO boundaries: durable turn claims/leases, provider streaming, asyncio cancellation/timeout scheduling, tool execution/DB writes, live wall-clock env reads. Repo tests + fixtures cover these.",
     },
     {
         "id": "delegation-team",
@@ -608,7 +608,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/RuntimeSupport.lean"],
         "evidence": "RuntimeSupport.lean: JSON-RPC/application error-code constants, local-only transport admission model (`local_only || notch_local`) with allow/refuse equivalence, protocol legacy-event canonicalization/idempotence; plus Auth/RPC guard model covers the HTTP bridge gate. Fixtures runtime.gateway.* and runtime.protocol.* cross-checked.",
-        "unmodeled": "Per-handler DB/provider/filesystem behavior, handler dispatch/serialization, streaming/events, local transport token issuance, 237-method behavior inventory. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+        "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 237-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
     },
     {
         "id": "rest-api",
@@ -694,7 +694,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/McpAcpA2A.lean"],
         "evidence": "McpAcpA2A.lean: mode-rank ceiling admission/reflection/ask-full; bounded-text short/budget-marker length; chat-arg validation precedence/ok-iff; UUID shape length/head/position predicates; ACP mode fallback and exact/prefix tool-kind precedence; A2A task-state active>pending>stale-working precedence, history tail length/input bound, timeout clamp bounds, request-id acceptance, MCP/A2A constants. Fixtures mcp.*, acp.*, a2a.* cross-checked.",
-        "unmodeled": "Stdio/HTTP transport and framing, subprocess spawning/cancellation/thread joins, database sessions/claims/approval queries, regex session/reply/request parsing, redaction engine, ACP SDK object construction, A2A gateway/HTTP dispatch/streaming. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex session/reply/pending/approval line parsing, ACP SDK session/update payload construction, A2A message/artifact hashing and history payload formatting beyond modeled task-state/tail rules. Runtime/IO boundaries: stdio/HTTP transport/framing, subprocess spawn/cancel/thread join, DB sessions/claims/approval queries, redaction engine, A2A gateway/HTTP dispatch/streaming. Repo tests + fixtures cover these.",
     },
     {
         "id": "mcp-client-connectors",
@@ -722,7 +722,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Connectors.lean"],
         "evidence": "Connectors.lean: connector id/env/tool/header-name grammar properties and rejection theorems; disallowed header set and host rejection; literal loopback case classification; callback path leading-slash/no-double-slash/char/length/segment traversal checks; OAuth client-mode/auth-method vocabularies and limits; config timeout/result-limit/concurrency/retry/display-name/argv bounds. Fixtures connectors.* cross-checked (derive/normalize/origin/URL policy conformance-only).",
-        "unmodeled": "Network/stdio transports, MCP SDK calls, OAuth discovery/browser/PKCE/callback servers/token exchange/refresh, DNS/SSRF resolution beyond literal-IP policy, credential encryption/keychain, config generations/persistence, remote schema validation. Repo tests + fixture MCP servers cover them.",
+        "unmodeled": "Remaining deterministic gaps: remote JSON-Schema argument validation/schema-budget screening and tool classification/approval binding, connector config generation/store serialization, OAuth URL/origin normalization helpers beyond modeled literal-policy guards. Runtime/IO boundaries: network/stdio MCP SDK transports, OAuth discovery/browser/callback/token exchange/refresh, DNS/SSRF resolution beyond literal IP policy, credential encryption/keychain. Repo tests + fixture MCP servers cover these.",
     },
     {
         "id": "interop-harnesses",
@@ -751,12 +751,12 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Interop.lean"],
         "evidence": "Interop.lean: platform scope table/removal support, effective-scope clamping/rejection, literal prompt mechanism vocabulary/unknown rejection, bounded-text limit theorem, presence/absence truth tables, retry-model guard conjuncts, parse-line/line caps, team member cap 1..8 and timeout cap, middle-truncation length bound, safe depth/dict/list caps, interop/harness/communications constants. Fixtures interop.* cross-checked.",
-        "unmodeled": "External CLI execution/auth/config files, subprocess supervision/cancellation, regex listing/ANSI/credit/model-suggestion parsing, secret redaction regex engine, live HTTP model discovery, SQLite communications persistence, meta-harness vector/route scoring and availability probes, meta-harness tool orchestration. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex listing/ANSI/credit/model-suggestion parsing, harness-inventory feature parsers, meta-harness tokenizer/vector embedding/keyword/cosine/route scoring arithmetic, question/transient-hint predicates beyond modeled bounds/constants. Runtime/IO boundaries: external CLI execution/auth/config files, subprocess supervision/cancellation, live HTTP model discovery, SQLite communications persistence, meta-harness orchestration. Repo tests + fixtures cover these.",
     },
     {
         "id": "plugins",
         "area": "Plugins: out-of-process JSON-RPC host, manifests/capabilities, plugin_call (manifest validation pure; host/transport unmodeled)",
-        "status": "MODEL_CHECKED+CONFORMANCE",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/plugins/*.py",
             "machina/plugin_sdk.py",
@@ -764,9 +764,9 @@ ROWS = [
             "machina/gateway/features/platform_feature.py",
         ],
         "tests": ["tests/test_plugin_runtime.py", "tests/test_platform_client.py", "tests/test_contract_operations.py", "tests/test_platform_contract.py"],
-        "lean": ["verification/lean/MachinaVerification/PlatformRules.lean"],
-        "evidence": "PlatformRules.lean: effect ranks (allow<ask<deny), chooseLastModel nil/ignore-false, worstEffectModel nil/allow aggregation, allowsModel_iff, pluginIdOkCodes_props/upper rejection, entrypointSafeModel_props, manifestValidModel_props, plugin capability vocabulary, manifest size/limit constants; policy-rule selection/aggregation model. Fixtures platform.rules.*, platform.plugins.* cross-checked.",
-        "unmodeled": "Wildcard regex compilation, mappings/JSON parsing, filesystem discovery/symlink handling, plugin subprocess JSON-RPC transport, capability enforcement at runtime, DB/config persistence. Repo tests + fixtures cover these.",
+        "lean": ["verification/lean/MachinaVerification/PlatformRules.lean", "verification/lean/MachinaVerification/PluginLifecycle.lean"],
+        "evidence": "PlatformRules.lean: effect ranks (allow<ask<deny), chooseLastModel nil/ignore-false, worstEffectModel nil/allow aggregation, allowsModel_iff, pluginIdOkCodes_props/upper rejection, entrypointSafeModel_props, manifestValidModel_props, plugin capability vocabulary, manifest size/limit constants; policy-rule selection/aggregation model. PluginLifecycle.lean: wildcard glob matching star/question/literal/ASCII case lowering, version grammar 2-4 numeric segments plus optional sign suffix bounds/rejections, SDK tool-name grammar and duplicate-registration rejection, plugin SDK request-handling decision precedence (initialize/shutdown/unknown method/unknown tool/invalid args/type error/handler error/result), registry unique registration/unregister filtering, hook vocabulary, timeout floor/default, three-failure breaker transition/reset, loader skip-loaded/no-entry/name-mismatch/register decision order. Fixtures platform.rules.*, platform.plugins.* cross-checked.",
+        "unmodeled": "Runtime/IO boundaries: filesystem manifest discovery/symlink/duplicate scan and JSON payload decoding, importlib entry-point loading/name-mismatch catch, plugin subprocess JSON-RPC stdio transport, async hook execution/thread-pool/timeout worker leak, live logging/registry side effects. Python regex engine execution and Unicode case folding beyond the modeled ASCII-lowered glob semantics are conformance-tested.",
     },
     {
         "id": "providers-models",
@@ -786,7 +786,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Providers.lean", "verification/lean/MachinaVerification/Context.lean"],
         "evidence": "Providers.lean: canonicalProviderModel alias/id, reasoningEffort unset/valid/invalid/kiro rejection/vocab values, sumCosts/estimateCostUnits zero-total/missing-used-rate/zero-category-skip/sum computation, override provenance defaults/preserve, entryRatesPresent_none_both; Context.lean context window provider-name/lookup fixtures. Fixtures providers.* and context.windows.* cross-checked.",
-        "unmodeled": "Network streaming/OAuth/keychain auth files, provider-specific payloads, JSON override parsing, live catalog/context-window fetches, floating-point cost division/rounding and billing, secret-store/network resolution. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: provider catalog model-slug/effort validation and context-window/profile extraction, pricing-table JSON override parsing and entry validation details, exact float cost division/rounding/billing, provider payload normalization beyond modeled effort/alias/cost units. Runtime/IO boundaries: network streaming, OAuth/keychain auth files, live catalog/context-window fetches, secret-store/network resolution. Repo tests + fixtures cover these.",
     },
     {
         "id": "memory-store-learning",
@@ -820,7 +820,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/MemoryStore.lean", "verification/lean/MachinaVerification/Memory.lean"],
         "evidence": "MemoryStore.lean: validCategoryModel_mem/rejects_other, clampPermilleModel bounds/in-range, ageDaysModel future-zero, shouldForgetModel iff/threshold-zero, importanceDecayFactor bounds, proposal constants/validateProposalModel props/bad-kind/oversize, pendingCapAllows props/full, teach payload/kind/origin validation, takeNamesModel length/mem, briefMaxCharsModel bounds, authority tier cases; plus Memory.lean digest/redaction kernels. Fixtures memory.* and digest/redaction fixtures cross-checked.",
-        "unmodeled": "PostgreSQL/pgvector transactions, embedding/retrieval/MMR floating scores, LLM extraction/consolidation, entity graph, RSI/growth review/apply workflow, sharing bus, full redaction regex catalog, learned policy training. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: embedding/retrieval/MMR floating scores and ranking, full redaction regex catalog, consolidation/extraction/entity-graph/RSI/growth workflow state transitions, sharing bus logic, learned-policy training. Runtime/IO boundaries: PostgreSQL/pgvector transactions, embedding model loading, LLM calls, network. Repo tests + fixtures cover these.",
     },
     {
         "id": "memory-digest",
@@ -867,7 +867,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Rag.lean"],
         "evidence": "Rag.lean: fuseKeys_mem_iff/fuseKeys_empty (RRF result-id union/first-occurrence ordering), denseContributions_mem/positive, rrf_denom_lt/rank cross-product and weight monotonicity, reranker selection matrix (none/cohere/local/http/auto local-first) and configuredTimeoutModel_positive, identityRerankModel length/membership bounds, normalizeLanguageModel aliases and estimateTokensModel monotonicity. Fixtures rag.rrf.*, rag.chunker.*, rag.rerank.* cross-checked.",
-        "unmodeled": "PostgreSQL full-text/pgvector queries, turbovec 4-bit cache, dense/keyword embedding backends and model loading, float RRF summation/precision and ranking sort, recursive character splitting/overlap/separator heuristics and markdown/code fence parsing, reranker ONNX/HTTP/Cohere network clients, document loaders/network/DB. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: recursive character splitting/overlap/separator heuristics and markdown/code-fence parsing, exact float RRF summation/precision and ranking sort, document-loader parsing. Runtime/IO boundaries: PostgreSQL full-text/pgvector queries, turbovec 4-bit cache, dense/keyword embedding backends/model loading, reranker ONNX/HTTP/Cohere clients, network/DB. Repo tests + fixtures cover these.",
     },
     {
         "id": "artifacts-reducers",
@@ -917,7 +917,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Workspace.lean"],
         "evidence": "Workspace.lean: scanLineEndings CR/LF/CRLF ordering and detectLineEndingModel no-terminator/LF/CRLF/CR/mixed theorems; language extension mappings and LSP-profile case theorem; revision token 32-lower-hex + size-digit validation; quickopen subsequence model (empty/reflexive/append-left) and bounded ranked-take length/tier theorems; review severity normalization/membership/rank, compact findings length/total, countTrue reviewed-count bound, constants. Fixtures workspace.* cross-checked.",
-        "unmodeled": "Language-server protocol/processes, file watching, snapshots/diffs and review rule-regex engine, model reviewer calls, git/gh execution, UI workspace state, JSON persistence. Repo + UI tests and fixtures cover behavior.",
+        "unmodeled": "Remaining deterministic gaps: snapshot/diff parser and review rule-regex engine/model finding normalization/anchor/sorting, quickopen full comparator/scan ordering, LSP/code-intelligence validation. Runtime/IO boundaries: language-server processes, file watching, JSON persistence, git/gh execution, UI workspace state. Repo + UI tests and fixtures cover behavior.",
     },
     {
         "id": "desktop-native-apple",
@@ -948,12 +948,12 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Desktop.lean"],
         "evidence": "Desktop.lean: native-input timeout-warning predicate; snapshot/text caps; browser backend selection precedence/refusals; loopback verify-URL guard; check-action vocabulary; public-URL pre-DNS decision and blocked-request scheme model; form origin/submit/field/marker/byte bounds; private-browser/opencli session/site grammars; target/opencli-args/timeout/URL guards; settle clamp, rank top/minimum bound, Apple recipient validation, constants. Fixtures desktop.* cross-checked (plus pre-existing Resident desktop action/sequence fixtures).",
-        "unmodeled": "OS accessibility/TCC permissions, agent-desktop subprocess execution/JSON envelopes, AppleScript/JXA execution, Playwright/Chrome process control, DNS resolution and HTTP/SSRF networking, HTML/DOM extraction, form submission network, waiting/ref, screenshot/voice surfaces. Policy model covers desktop review and irreversible-send confirmation; repo + notch tests cover execution.",
+        "unmodeled": "Remaining deterministic gaps: HTML form parser (`Forms` state machine), HTML/text extraction and DOM snapshot shaping, computer snapshot/apps tree formatting, JXA argument construction. Runtime/IO boundaries: OS accessibility/TCC permissions, agent-desktop subprocess execution/JSON envelopes, AppleScript/JXA execution, Playwright/Chrome process control, DNS/HTTP/SSRF networking, waiting/ref/screenshot/voice surfaces. Policy model covers desktop review and irreversible-send confirmation; repo + notch tests cover execution.",
     },
     {
         "id": "jobs-cron-scripts",
         "area": "Jobs: interval/cron/heartbeat validation, cron field/date matching, administrator allowlisted script eligibility, shell jobs limits, background join bounds",
-        "status": "MODEL_CHECKED+CONFORMANCE",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/core/cron.py",
             "machina/core/job_scripts.py",
@@ -971,8 +971,8 @@ ROWS = [
             "tests/test_session_cancel_route.py",
         ],
         "lean": ["verification/lean/MachinaVerification/Jobs.lean"],
-        "evidence": "Jobs.lean: expandCronPartModel validation/bad rejection, cronDateMatches DOM/DOW AND-vs-OR truth table, search bound 2929, script extension/path-part safety, timeout/output/entry/deps constants, foreground timeout default/positive, outputCap minimum, admit cap <16, announce predicate, trimUpdates128 length/preserve, gateway job kind/script-path/interval/prompt/ownership guards. Fixtures jobs.* cross-checked.",
-        "unmodeled": "DB job_store persistence, scheduler timing, datetime calendar arithmetic/timezone library, subprocess/process-group/tree kill and Windows job objects, real filesystem symlink/hardlink/TOCTOU checks, hashing/dependency review, asyncio cancellation/join, gateway transport. Repo tests + fixtures cover these.",
+        "evidence": "Jobs.lean: expandCronPartModel validation/bad rejection and value bounds, multi-part expansion conjunction/append bounds, cronDateMatches DOM/DOW AND-vs-OR truth table, search bound 2929, weekday modulo normalization, Gregorian leap-year/month-length/days-in-year bounds and weekday advance, script extension/path-part safety, dependency-path safety (absolute/dotdot/hidden), allowlist entry/dependency count/length bounds, script approval check conjunction, timeout/output/entry/deps constants, foreground timeout default/positive, outputCap minimum, admit cap <16, announce predicate, trimUpdates128 length/preserve, gateway job kind/script-path/interval/prompt/ownership guards. Fixtures jobs.* cross-checked.",
+        "unmodeled": "Remaining deterministic gaps: environment/.env parsing semantics beyond helper predicates (python-dotenv quoted/export/multiline/interpolation parsing), URL normalization edge cases and provider config validation beyond modeled grammar/authority/IP predicates. Runtime/IO boundaries: real URL/DNS/socket/TLS/SSRF resolution, PostgreSQL schema/migrations/locks, keyring/KMS/Vault/AWS/file-crypto backends, filesystem mode/symlink/flock/TOCTOU behavior, subprocess OAuth login flows. Repo tests + fixtures cover these.",
     },
     {
         "id": "security-db",
@@ -1029,7 +1029,7 @@ ROWS = [
             "verification/lean/MachinaVerification/PlatformRules.lean",
         ],
         "evidence": "RuntimeSupport.lean: enum normalization membership/rejection, integer range bounds low/high, policy-rule action/resource/effect/count bounds, config byte caps and limits, boolean/float coercion fixtures; PlatformRules.lean policy-rule selection/effect aggregation. Fixtures runtime.config.* and platform.rules.* cross-checked.",
-        "unmodeled": "Environment/YAML precedence and file IO, credential backend resolution, install/setup wizard, network/OS package probing, process supervision, update checksums/rollback, remote host tunnels, CLI wiring. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: config YAML/.env/env precedence and file loading, full enum/int/float bound tables and provider-specific coercion beyond modeled predicates, setup-wizard option derivation. Runtime/IO boundaries: credential backend resolution, installer/network/OS package probing, process supervision, update checksum/rollback, remote host tunnels, CLI wiring. Repo tests + fixtures cover these.",
     },
     {
         "id": "observability",
@@ -1050,7 +1050,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/RuntimeSupport.lean"],
         "evidence": "RuntimeSupport.lean: trace span/ledger/reservation/turn retention constants, field/container/log/audit-spill bounds, bounded-retention length/subset/short theorems, field truncation-with-marker budget arithmetic (`length ≤ limit + marker`), protocol legacy names. Fixtures runtime.observability.* cross-checked.",
-        "unmodeled": "Metrics/DB/log/audit persistence, trace ContextVar/span lifecycle, JSON sanitization recursion, diagnostics capture/flood suppression, semantic-cache similarity/optimization policy, OTLP transport, benchmark harnesses. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: instrumentation recursive container/dict/list sanitization and body-key digest details, trace span/reservation lifecycle/eviction details, audit spill rotation logic, diagnostics flood timestamp suppression, semantic-cache similarity/optimization policy thresholds, OTLP event projection, benchmark ledger. Runtime/IO boundaries: metrics/DB/log/audit persistence, ContextVars, filesystem/log sinks, OTLP network transport. Repo tests + fixtures cover these.",
     },
     {
         "id": "skills-research-misc",
@@ -1079,7 +1079,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/RuntimeSupport.lean"],
         "evidence": "RuntimeSupport.lean: skill-name grammar properties/rejections, trigger count/length bounds, metadata schema/section/dependency/extension/diagnostic constants, closed stage vocabulary membership, slug character lowering/replacement + allowed-char theorem, stage source normalization, constraint dedupe/cap, revision clamp, diagnostic/omitted caps; protocol legacy-event aliases. Fixtures runtime.skills.* and runtime.planned.* cross-checked.",
-        "unmodeled": "Skill indexing/metadata JSON parsing/ranking, injection regex scanning, staged repo digest installation/atomic activation, marketplace network, research/repomap heuristics, bundled asset inventories, soulspec utilities. Repo tests + fixtures cover them.",
+        "unmodeled": "Remaining deterministic gaps: skill metadata JSON parsing/diagnostics, injection regex scanning, trigger/index/ranking heuristics, staged repo digest install/atomic activation, research/repomap heuristics, soulspec/protocol utilities. Runtime/IO boundaries: marketplace network, filesystem operations, bundled asset inventories, DB/config. Repo tests + fixtures cover these.",
     },
     {
         "id": "builtin-tools-files-terminal-web",
@@ -1121,7 +1121,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/BuiltinTools.lean"],
         "evidence": "BuiltinTools.lean: private-part/private-file policy with env-prefix exception and append closure; read/edit/scan/page byte bounds; symlink/regular/hard-link write checks; command allowlist, blocked-arg policy, localhost URL allowance and external-network decision; compute language parsing/executable selection/shell payload, timeout bound, broker snapshot exact-match; sandbox class/isolation/runtime mapping; crawl bounded-int predicate and constants. Fixtures builtin.* cross-checked; Desktop.lean covers browser/opencli/form/design kernels.",
-        "unmodeled": "Filesystem syscalls, fd-anchored reads/writes, symlink/hard-link TOCTOU, glob/search scanning, shell parsing/subprocess/process-group execution, process sandboxing and container/WASM runtime behavior, DNS/SSRF/network/browser automation, HTML/text extraction, crawl robots handling, edit/search matching heuristics. Authorization is decided by the modeled policy kernel; repo tests cover execution.",
+        "unmodeled": "Remaining deterministic gaps: edit/search matching heuristics and repr handling, HTML/text extraction/crawl link filtering and robots rules, shell/network command regex classifiers beyond modeled predicates, path resolution/glob scanning/result formatting. Runtime/IO boundaries: filesystem syscalls/fd-anchored reads/writes/symlink-hardlink TOCTOU, subprocess/process-group execution, container/WASM runtime, DNS/SSRF/network/browser automation, form submission network. Authorization is decided by the modeled policy kernel; repo tests cover execution.",
     },
     {
         "id": "platform-contract-config",
@@ -1141,7 +1141,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/Protocol.lean"],
         "evidence": "Protocol.lean: coreOperationPairs_length and resolveOperationModel known/identity/unknown-passthrough, coreOperationPairs_targets_nonempty, isConfiguredSecretModel empty/placeholder/non-placeholder, normalizeReasoningEffort unset/valid/invalid, parseBoolString true/false/unknown. Fixtures protocol.contract.*, protocol.config.secret_*, protocol.config.effort.*, protocol.config.bool_* cross-checked.",
-        "unmodeled": "Config file precedence/YAML/env/.env loading and persistence, full enum/int/float bound tables and provider-specific coercion, secret resolution/redaction, installer/update/host/remote-tunnel behavior, protocol event schema validation/SSE transport, legacy config warnings. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: protocol event schema validation/field-type checks and full config enum/int/float validation tables/provider-specific coercion beyond modeled operations/questions/effort/boolean/policy predicates. Runtime/IO boundaries: YAML/dotenv/env file precedence and persistence, secret resolution/redaction engine, installer/update/host/remote-tunnel behavior, SSE transport. Repo tests + fixtures cover these.",
     },
     {
         "id": "questions-ask-user",
@@ -1211,7 +1211,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/CoreSupport.lean"],
         "evidence": "CoreSupport.lean: stagnation round/trailing-K decision; cache-hit/source coherence correction; context-token fallback accounting; session-create validation precedence/initial-state presence; deliverable cap/basename/satisfied-unmet equivalence/scratch vocabulary; retention gate/preserved types; prompt preview limits, exempt append cap, page-refusal bound, upstream-truncation table; stagnation tool/result-key vocabularies; triage resolution; complexity cap/level partition; normalized-query token filter bound; embedding-token parsing bound. Fixtures core.* cross-checked.",
-        "unmodeled": "Database/model/provider IO, streaming, actual tokenization/regex task classifiers, filesystem/artifact storage, prompt rendering/assembly, session persistence, controller tracing hooks, memory embeddings/scorer/rl/economy, plan publication, resident setup/worker updates, package glue, and auxiliary helpers not individually modeled here (covered by repo tests or other modeled rows where applicable).",
+        "unmodeled": "Remaining deterministic gaps: tiktoken counting/chunk-cache behavior, regex intent/complexity/preselect classifiers, prompt assembly/rendering/truncation order, float/msgpack serialization formatting, controller wiring trace state, memory scorer/embedding/rl/economy helpers, plan publication, resident setup/worker updates, package glue. Runtime/IO boundaries: DB/model/provider IO, streaming, filesystem/artifact storage, ContextVar trace hooks, process/env effects. Repo tests + fixtures cover these.",
     },
     {
         "id": "ui-typescript",
