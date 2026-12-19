@@ -23,15 +23,15 @@
     "rest_route_modules": 12,
     "cli_commands": 49,
     "cli_groups": 18,
-    "lean_modules": 18,
-    "lean_theorems": 656,
-    "lean_guards": 383,
+    "lean_modules": 22,
+    "lean_theorems": 771,
+    "lean_guards": 501,
     "matrix_rows": 50,
     "status_counts": {
       "PROVEN_MODEL+CONFORMANCE": 22,
-      "NOT_MODELED": 18,
-      "MODEL_CHECKED+CONFORMANCE": 5,
-      "CONFORMANCE": 5
+      "MODEL_CHECKED+CONFORMANCE": 9,
+      "CONFORMANCE": 5,
+      "NOT_MODELED": 14
     }
   },
   "rows": [
@@ -294,7 +294,7 @@
     {
       "id": "context-pipeline",
       "area": "Context preparation: continuity, prompt assembly, archives, chunking, evidence anchors",
-      "status": "NOT_MODELED",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/context_prep.py",
         "machina/core/continuity.py",
@@ -313,9 +313,11 @@
         "tests/test_chunking.py",
         "tests/test_golden_turns.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Transcript storage/DB boundaries, prompt assembly ordering, tokenizer integration, archive pruning. Covered by repository tests only; receipt/checkpoint sub-kernels are modeled separately.",
+      "lean": [
+        "verification/lean/MachinaVerification/Context.lean"
+      ],
+      "evidence": "Context.lean: clampChunkTarget/HardMax bounds, chunkLinesModel_flatten (whole-line ordered partition), chunkLinesModel_chunks_nonempty, ascii/weighted fallback token positivity, char quarter weights 1..4, archiveQueriesModel length/subset, selectBudgetModel length/subset, compactSummaryCapModel_le; mergeArchiveModel model. Fixtures context.* cross-checked.",
+      "unmodeled": "Transcript/archive PostgreSQL storage, tiktoken encoding/model loading, markdown heading/fence regex parsing and exact chunking close boundaries, full prompt rendering/assembly ordering, continuity durable state writes, RAG/evidence DB retrieval. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/core/assembler.py",
         "machina/core/chunking.py",
@@ -630,8 +632,8 @@
     },
     {
       "id": "turn-engine-lifecycle",
-      "area": "Turn engine/lifecycle: claim ownership, react loop/phases, steering, tool batches, scheduler, post-turn hooks, repair/evidence rails",
-      "status": "NOT_MODELED",
+      "area": "Turn engine/lifecycle: stop rails, repair/verification nudges, steering queue, budget bands/counters, task/exploration policy and phase order",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/turn_engine.py",
         "machina/core/turn_lifecycle.py",
@@ -649,17 +651,20 @@
         "machina/core/repair_gate.py"
       ],
       "tests": [
+        "tests/test_repair_gate.py",
+        "tests/test_repair_intent.py",
+        "tests/test_steering.py",
+        "tests/test_task_run.py",
+        "tests/test_turn_state.py",
+        "tests/test_provider_failure_detail.py",
         "tests/test_agent_loop_parity.py",
-        "tests/test_context_recall_tools.py",
-        "tests/test_execution_context.py",
-        "tests/test_golden_turns.py",
-        "tests/test_task_descriptor.py",
-        "tests/test_workflow_live_approvals.py",
         "tests/test_empty_final_recovery.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Durable turn claims/leases, provider streaming, model/tool orchestration, retries and repair loops, DB state. Not modeled formally; repo tests cover behaviors.",
+      "lean": [
+        "verification/lean/MachinaVerification/Turn.lean"
+      ],
+      "evidence": "Turn.lean: selectStop deadline/token/task/exploration precedence and none, repairDeadlineSecondsModel bounds/clamps, deadline-exceeded/nudge predicates, steering text/queue/durable/drain bounds, pressureBandModel high iff + staleCharsModel bounds, boundedEnvInt clamp, TurnCounters additive counters, finalAnswerModel grant/once/loop-guard, phaseModel precedence, exploration reset/stop conditions, recovery cap 2, collectPausesModel origin. Fixtures turn.* cross-checked.",
+      "unmodeled": "Durable turn claims/leases, provider streaming, asyncio cancellation/timeout scheduling, tool execution and DB writes, ContextVar steering storage/remote guidance, regex repair-intent/verification command detection, live wall-clock env reads. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/core/agent.py",
         "machina/core/react_loop.py",
@@ -678,12 +683,13 @@
       ],
       "tests_expanded": [
         "tests/test_agent_loop_parity.py",
-        "tests/test_context_recall_tools.py",
         "tests/test_empty_final_recovery.py",
-        "tests/test_execution_context.py",
-        "tests/test_golden_turns.py",
-        "tests/test_task_descriptor.py",
-        "tests/test_workflow_live_approvals.py"
+        "tests/test_provider_failure_detail.py",
+        "tests/test_repair_gate.py",
+        "tests/test_repair_intent.py",
+        "tests/test_steering.py",
+        "tests/test_task_run.py",
+        "tests/test_turn_state.py"
       ]
     },
     {
@@ -1839,8 +1845,8 @@
     },
     {
       "id": "jobs-cron-scripts",
-      "area": "Jobs: interval/cron/heartbeat prompts, administrator-allowlisted script jobs, background tasks, shell jobs, approval-paused resume",
-      "status": "NOT_MODELED",
+      "area": "Jobs: interval/cron/heartbeat validation, cron field/date matching, administrator allowlisted script eligibility, shell jobs limits, background join bounds",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/cron.py",
         "machina/core/job_scripts.py",
@@ -1857,9 +1863,11 @@
         "tests/test_plan.py",
         "tests/test_session_cancel_route.py"
       ],
-      "lean": [],
-      "evidence": "\u2014",
-      "unmodeled": "Scheduler timing, cron UTC parsing, script allowlist/root revalidation/dependency hashes, process groups/tree kill, durable resume.",
+      "lean": [
+        "verification/lean/MachinaVerification/Jobs.lean"
+      ],
+      "evidence": "Jobs.lean: expandCronPartModel validation/bad rejection, cronDateMatches DOM/DOW AND-vs-OR truth table, search bound 2929, script extension/path-part safety, timeout/output/entry/deps constants, foreground timeout default/positive, outputCap minimum, admit cap <16, announce predicate, trimUpdates128 length/preserve, gateway job kind/script-path/interval/prompt/ownership guards. Fixtures jobs.* cross-checked.",
+      "unmodeled": "DB job_store persistence, scheduler timing, datetime calendar arithmetic/timezone library, subprocess/process-group/tree kill and Windows job objects, real filesystem symlink/hardlink/TOCTOU checks, hashing/dependency review, asyncio cancellation/join, gateway transport. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/api/routes/jobs.py",
         "machina/core/background_tasks.py",
@@ -1879,8 +1887,8 @@
     },
     {
       "id": "security-db",
-      "area": "Security & persistence: secrets backends, env files, credential stores, OAuth keys, DB lifecycle/schema/migrations, store fencing",
-      "status": "NOT_MODELED",
+      "area": "Security validation: provider names/URLs, env-key grammar/limits, Host authority/control chars/IP public policy, store fence constants (DB/crypto/fs unmodeled)",
+      "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/security/*.py",
         "machina/db",
@@ -1889,17 +1897,19 @@
       ],
       "tests": [
         "tests/test_secret_cache.py",
+        "tests/test_provider_loopback.py",
+        "tests/test_refactor_tools_fetch.py",
         "tests/test_db_env_validation.py",
         "tests/test_db_lifecycle.py",
         "tests/test_db_lifecycle_credentials.py",
         "tests/test_db_provision.py",
-        "tests/test_db_schema_audit_fixes.py",
-        "tests/test_config_home.py",
-        "tests/test_storage_autopilot.py"
+        "tests/test_db_schema_audit_fixes.py"
       ],
-      "lean": [],
-      "evidence": "Redaction fail-closed boundary and grant/approval fail-closed rules are modeled; storage/auth backends are not.",
-      "unmodeled": "PostgreSQL/network/OS filesystem/crypto/keychain/Vault/AWS semantics, migrations SQL, file lock/fencing. Repo tests only.",
+      "lean": [
+        "verification/lean/MachinaVerification/Security.lean"
+      ],
+      "evidence": "Security.lean: providerNameOkCodes grammar/first-lower/rest bounds, reserved-name rejection, validateName model, loopback host set, baseUrlAllowed conditions/plaintext opt-in, envKeyCodesOk bounds/uppercase-first, env byte/line limits, hostAuthority IPv6/default-port elision, URL control-code rejection, IPv4/IP model policy, fetch/store fence constants; plus redaction fail-closed model in Memory.lean. Fixtures security.* cross-checked.",
+      "unmodeled": "Real URL/DNS/socket/TLS/SSRF resolution, PostgreSQL schema/migrations/locks, keyring/KMS/Vault/AWS/file-crypto backends, filesystem mode/symlink/flock/TOCTOU behavior, subprocess OAuth login flows, environment/.env parsing semantics beyond helper predicates. Repo tests + fixtures cover these.",
       "sources_expanded": [
         "machina/core/config.py",
         "machina/db/__init__.py",
@@ -1934,14 +1944,14 @@
         "machina/security/store_fence.py"
       ],
       "tests_expanded": [
-        "tests/test_config_home.py",
         "tests/test_db_env_validation.py",
         "tests/test_db_lifecycle.py",
         "tests/test_db_lifecycle_credentials.py",
         "tests/test_db_provision.py",
         "tests/test_db_schema_audit_fixes.py",
-        "tests/test_secret_cache.py",
-        "tests/test_storage_autopilot.py"
+        "tests/test_provider_loopback.py",
+        "tests/test_refactor_tools_fetch.py",
+        "tests/test_secret_cache.py"
       ]
     },
     {
@@ -5025,6 +5035,56 @@
         "theorem_count": 0,
         "line_count": 53
       },
+      "verification/lean/MachinaVerification/Context.lean": {
+        "theorems": [
+          "clampChunkTarget_ge_256",
+          "clampChunkHardMax_ge_target",
+          "clampChunkHardMax_ge_256",
+          "chunkStep_flatten",
+          "chunkFold_flatten",
+          "chunkLinesModel_flatten",
+          "chunkStep_done_nonempty",
+          "chunkLinesModel_chunks_nonempty",
+          "asciiFallbackTokensModel_empty",
+          "asciiFallbackTokensModel_positive",
+          "weightedTokenCountModel_empty",
+          "foldl_add_shift",
+          "weightedTokenCountModel_positive",
+          "charQuarterWeightModel_positive",
+          "charQuarterWeightModel_le_four",
+          "archiveQueriesModel_length_le",
+          "addArchiveQueryModel_subset",
+          "foldAddArchiveQuery_subset",
+          "archiveQueriesModel_subset",
+          "selectBudgetStep_length_le",
+          "selectBudgetModel_length_le",
+          "selectBudgetStep_selected_subset",
+          "selectBudgetModel_subset",
+          "compactSummaryCapModel_le",
+          "compactSummaryCapModel_short"
+        ],
+        "defs": [
+          "clampChunkTarget",
+          "clampChunkHardMax",
+          "nextFenceState",
+          "chunkShouldClose",
+          "chunkStep",
+          "chunkLinesModel",
+          "asciiFallbackTokensModel",
+          "weightedTokenCountModel",
+          "charQuarterWeightModel",
+          "addArchiveQueryModel",
+          "archiveQueriesModel",
+          "mergeOneHit",
+          "mergeArchiveModel",
+          "selectBudgetStep",
+          "selectBudgetModel",
+          "compactSummaryCapModel"
+        ],
+        "guard_count": 18,
+        "theorem_count": 25,
+        "line_count": 467
+      },
       "verification/lean/MachinaVerification/Delegation.lean": {
         "theorems": [
           "definition_tool_cap_empty",
@@ -5076,6 +5136,62 @@
         "guard_count": 16,
         "theorem_count": 29,
         "line_count": 368
+      },
+      "verification/lean/MachinaVerification/Jobs.lean": {
+        "theorems": [
+          "expandCronPartModel_some_valid",
+          "expandCronPartModel_none_of_bad",
+          "cronDateMatches_both_restricted",
+          "cronDateMatches_star_and",
+          "cronDateMatches_both_star",
+          "cron_search_bound_value",
+          "job_script_constants",
+          "scriptExtension_rejects_exe",
+          "pathPartSafeModel_props",
+          "scriptPathPartsSafeModel_props",
+          "shell_job_constants",
+          "effectiveForegroundTimeoutModel_positive",
+          "outputCapModel_ge_max",
+          "canAdmitJobModel_false_at_cap",
+          "shouldAnnounceModel_props",
+          "trimUpdates128_length_le",
+          "trimUpdates128_preserves_short",
+          "jobKindValid_rejects_other",
+          "scriptPathAllowedModel_props",
+          "intervalSecondsValidModel_props",
+          "intervalSeconds_default_valid",
+          "promptRequiredModel_non_interval",
+          "jobOwnershipAllowedModel_scoped"
+        ],
+        "defs": [
+          "expandCronPartModel",
+          "cronDateMatchesModel",
+          "CRON_MAX_SEARCH_DAYS",
+          "SCRIPT_TIMEOUT_SECONDS",
+          "MAX_SCRIPT_OUTPUT_BYTES",
+          "SCRIPT_ENTRY_MAX_BYTES",
+          "SCRIPT_DEPS_MAX_BYTES",
+          "SCRIPT_POLICY_MAX_BYTES",
+          "scriptExtensionAllowedModel",
+          "pathPartSafeModel",
+          "scriptPathPartsSafeModel",
+          "MAX_TAIL",
+          "DEFAULT_FOREGROUND_TIMEOUT",
+          "TURN_JOIN_TIMEOUT_SECONDS",
+          "effectiveForegroundTimeoutModel",
+          "outputCapModel",
+          "canAdmitJobModel",
+          "shouldAnnounceModel",
+          "trimUpdates128",
+          "jobKindValidModel",
+          "scriptPathAllowedModel",
+          "intervalSecondsValidModel",
+          "promptRequiredModel",
+          "jobOwnershipAllowedModel"
+        ],
+        "guard_count": 31,
+        "theorem_count": 23,
+        "line_count": 274
       },
       "verification/lean/MachinaVerification/Memory.lean": {
         "theorems": [
@@ -5872,6 +5988,67 @@
         "theorem_count": 80,
         "line_count": 820
       },
+      "verification/lean/MachinaVerification/Security.lean": {
+        "theorems": [
+          "providerRestOk_mem",
+          "providerNameOkCodes_props",
+          "validateNameModel_reserved",
+          "validateNameModel_ok",
+          "isLoopbackHostModel_values",
+          "baseUrlAllowedModel_props",
+          "envKeyCodesOk_bounds",
+          "envKeyCodesOk_first_upper",
+          "envKeyCodesOk_rejects_lower",
+          "env_file_limits",
+          "envFileSizeOkModel_props",
+          "envValueLineOkModel_props",
+          "fetch_constants",
+          "hostAuthority_ipv6_no_port",
+          "hostAuthority_default_https_elided",
+          "hostAuthority_default_http_elided",
+          "hostAuthority_nondefault_port",
+          "urlControlCodesValidModel_props",
+          "urlControlCodesValidModel_rejects_control",
+          "ipAddrAllowedModel_iff",
+          "ipAddrAllowedModel_rejects_multicast",
+          "ipAddrAllowedModel_rejects_private",
+          "ipAddrAllowedModel_accepts_global",
+          "store_fence_constants"
+        ],
+        "defs": [
+          "isLowerAscii",
+          "isUpperAscii",
+          "isDigitAscii",
+          "providerRestOk",
+          "providerNameOkCodes",
+          "reservedProviderNames",
+          "validateNameModel",
+          "isLoopbackHostModel",
+          "baseUrlAllowedModel",
+          "envKeyRestOk",
+          "envKeyCodesOk",
+          "ENV_MAX_BYTES",
+          "LINE_MAX_BYTES",
+          "envFileSizeOkModel",
+          "envValueLineOkModel",
+          "MAX_BYTES",
+          "MAX_REDIRECTS",
+          "CONNECT_TIMEOUT",
+          "MAX_HEADER_BYTES",
+          "MAX_HEADER_COUNT",
+          "MAX_LINE_BYTES",
+          "hostHasColon",
+          "hostAuthorityModel",
+          "urlControlCodesValidModel",
+          "ipAddrAllowedModel",
+          "STORE_LOCK_TIMEOUT_SECONDS",
+          "MODE_FILE_0600",
+          "MODE_DIR_0700"
+        ],
+        "guard_count": 37,
+        "theorem_count": 24,
+        "line_count": 311
+      },
       "verification/lean/MachinaVerification/Tooling.lean": {
         "theorems": [
           "core_tool_names_length",
@@ -5938,6 +6115,86 @@
         "guard_count": 19,
         "theorem_count": 31,
         "line_count": 624
+      },
+      "verification/lean/MachinaVerification/Turn.lean": {
+        "theorems": [
+          "selectStop_deadline_precedence",
+          "selectStop_token_precedence",
+          "selectStop_task_precedence",
+          "selectStop_exploration_maps_task_kind",
+          "selectStop_none",
+          "repairDeadlineSecondsModel_bounded",
+          "repairDeadlineSecondsModel_default",
+          "repairDeadlineSecondsModel_low",
+          "repairDeadlineSecondsModel_high",
+          "repairDeadlineExceededModel_props",
+          "repairDeadlineExceededModel_disabled",
+          "repairDeadlineExceededModel_non_repair",
+          "shouldNudgeRepairModel_props",
+          "shouldNudgeVerificationModel_needs_no_evidence",
+          "shouldNudgeVerificationModel_repair",
+          "steeringTextValidModel_bounds",
+          "steeringAddModel_bound",
+          "steeringAddModel_full_rejected",
+          "steeringPendingModel_nondurable",
+          "steeringPendingModel_durable_iff",
+          "steeringDrain_matching_empties",
+          "steeringDrain_mismatch_unchanged",
+          "steeringRetainedModel_requires_durable",
+          "steeringRetainedModel_other_owner",
+          "boundedEnvIntModel_le",
+          "pressureBandModel_high_iff",
+          "staleCharsModel_bounded",
+          "repairTokenBudgetExceededModel_props",
+          "staleCharsModel_none_for_non_repair",
+          "recordUsageModel_add",
+          "advanceIterationModel_add",
+          "record_then_advance",
+          "finalAnswerModel_granted",
+          "finalAnswerModel_once",
+          "finalAnswerModel_loop_guard",
+          "phaseModel_precedence",
+          "taskRunStopReasonModel_always_none",
+          "explorationReset_clears",
+          "explorationStopReason_needs_answer_step",
+          "explorationStopReason_inactive",
+          "recoveryAllowedModel_bounds",
+          "recoveryAllowedModel_cap",
+          "collectPausesModel_mem"
+        ],
+        "defs": [
+          "selectStopModel",
+          "repairDeadlineSecondsModel",
+          "repairDeadlineExceededModel",
+          "shouldNudgeRepairModel",
+          "shouldNudgeVerificationModel",
+          "steeringTextValidModel",
+          "steeringAddModel",
+          "steeringPendingModel",
+          "steeringDrainModel",
+          "steeringRetainedModel",
+          "boundedEnvIntModel",
+          "pressureBandModel",
+          "staleCharsModel",
+          "recordUsageModel",
+          "recordTokensModel",
+          "advanceIterationModel",
+          "finalAnswerModel",
+          "natGtBool",
+          "natGeBool",
+          "forceEditModel",
+          "phaseModel",
+          "explorationNudgeModel",
+          "explorationAfterListingModel",
+          "explorationResetModel",
+          "explorationStopReasonModel",
+          "MAX_STREAM_RECOVERIES",
+          "recoveryAllowedModel",
+          "collectPausesModel"
+        ],
+        "guard_count": 32,
+        "theorem_count": 43,
+        "line_count": 516
       }
     }
   }

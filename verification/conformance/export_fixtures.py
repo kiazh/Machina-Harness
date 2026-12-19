@@ -2267,6 +2267,446 @@ def main() -> int:
         emit("protocol.config.int_zero_rejected", True)
     emit("protocol.config.int_max_ok", _validate_value("max_tokens", 32768) == 32768)
 
+    # ── Milestone 4: turn lifecycle / steering / budgets ─────────────────
+    from machina.core import turn_rails, repair_gate, steering, token_budget
+    from machina.core import task_run, react_phases, turn_flow, turn_state
+
+    class _Budget:
+        def __init__(self, deadline, token):
+            self._deadline = deadline
+            self._token = token
+        def deadline_exceeded(self):
+            return self._deadline
+        def token_budget_exceeded(self, total_tokens):
+            return self._token
+
+    class _StopReason:
+        def __init__(self, reason):
+            self._reason = reason
+        def stop_reason(self, *, turns=None, tool_calls=None):
+            return self._reason
+
+    def stop_case(deadline, token, task_reason, exploration_reason):
+        stop = turn_rails.select_stop(
+            budget=_Budget(deadline, token),
+            task_run=_StopReason(task_reason),
+            exploration=SimpleNamespace(stop_reason=lambda: exploration_reason),
+            total_tokens=0,
+            iteration=1,
+            tool_calls=0,
+        )
+        return "none" if stop is None else stop.kind
+
+    emit("turn.stop.deadline", stop_case(True, True, "task", "explore"))
+    emit("turn.stop.token", stop_case(False, True, "task", "explore"))
+    emit("turn.stop.task_run", stop_case(False, False, "task", "explore"))
+    emit("turn.stop.exploration_kind", stop_case(False, False, None, "explore"))
+    emit("turn.stop.none", stop_case(False, False, None, None))
+
+    old_deadline_env = os.environ.get("MACHINA_REPAIR_DEADLINE_SECONDS")
+    try:
+        os.environ.pop("MACHINA_REPAIR_DEADLINE_SECONDS", None)
+        emit("turn.deadline.default", int(repair_gate.repair_deadline_seconds()))
+        os.environ["MACHINA_REPAIR_DEADLINE_SECONDS"] = "bad"
+        emit("turn.deadline.bad_default", int(repair_gate.repair_deadline_seconds()))
+        os.environ["MACHINA_REPAIR_DEADLINE_SECONDS"] = "-5"
+        emit("turn.deadline.clamp_low", int(repair_gate.repair_deadline_seconds()))
+        os.environ["MACHINA_REPAIR_DEADLINE_SECONDS"] = "999999"
+        emit("turn.deadline.clamp_high", int(repair_gate.repair_deadline_seconds()))
+        os.environ["MACHINA_REPAIR_DEADLINE_SECONDS"] = "10"
+        emit(
+            "turn.deadline.exceeded_repair",
+            repair_gate.repair_deadline_exceeded(100.0, "fix the bug in parser", now=110.0),
+        )
+        emit(
+            "turn.deadline.not_exceeded",
+            repair_gate.repair_deadline_exceeded(100.0, "fix the bug in parser", now=109.0)
+            is False,
+        )
+        emit(
+            "turn.deadline.non_repair_ignored",
+            repair_gate.repair_deadline_exceeded(100.0, "write a poem", now=1000.0) is False,
+        )
+    finally:
+        if old_deadline_env is None:
+            os.environ.pop("MACHINA_REPAIR_DEADLINE_SECONDS", None)
+        else:
+            os.environ["MACHINA_REPAIR_DEADLINE_SECONDS"] = old_deadline_env
+
+    old_clean = repair_gate.workspace_is_clean
+    try:
+        repair_gate.workspace_is_clean = lambda workspace=None: True
+        emit(
+            "turn.nudge.repair_clean",
+            repair_gate.should_nudge_repair("fix the bug in parser", nudges=0),
+        )
+        emit(
+            "turn.nudge.repair_once",
+            repair_gate.should_nudge_repair("fix the bug in parser", nudges=1) is False,
+        )
+        repair_gate.workspace_is_clean = lambda workspace=None: False
+        emit(
+            "turn.nudge.repair_dirty",
+            repair_gate.should_nudge_repair("fix the bug in parser", nudges=0) is False,
+        )
+    finally:
+        repair_gate.workspace_is_clean = old_clean
+    verification_ok = [{"tool": "browser_verify", "outcome": "ok", "result_preview": '{"ok": true}'}]
+    verification_failed = [{"tool": "browser_verify", "outcome": "failed", "result_preview": '{"ok": true}'}]
+    emit("turn.verify.evidence_browser_ok", repair_gate.has_verification_evidence(verification_ok))
+    emit("turn.verify.evidence_browser_failed", repair_gate.has_verification_evidence(verification_failed) is False)
+    emit(
+        "turn.verify.nudge_repair_without_evidence",
+        repair_gate.should_nudge_verification("fix the bug in parser", [], nudges=0),
+    )
+    emit(
+        "turn.verify.nudge_blocked_by_evidence",
+        repair_gate.should_nudge_verification("fix the bug in parser", verification_ok, nudges=0)
+        is False,
+    )
+    emit(
+        "turn.verify.nudge_once",
+        repair_gate.should_nudge_verification("fix the bug in parser", [], nudges=1) is False,
+    )
+
+    emit("turn.steer.clean_text", steering.clean_text("  hello  ") == "hello")
+    steer_invalid = []
+    for text in ("", "   ", "x" * 20001):
+        try:
+            steering.clean_text(text)
+            steer_invalid.append("ok")
+        except ValueError:
+            steer_invalid.append("ValueError")
+    emit("turn.steer.clean_text_invalid", ",".join(steer_invalid))
+    inbox = steering.SteeringInbox(uuid.uuid4())
+    for index in range(32):
+        inbox.add(f"message {index}")
+    try:
+        inbox.add("overflow")
+        steer_overflow = False
+    except ValueError:
+        steer_overflow = True
+    emit("turn.steer.queue_cap_32", steer_overflow)
+    emit("turn.steer.pending_inmemory", inbox.pending())
+    inbox.durable = True
+    inbox.owner_token = "owner"
+    inbox.items = [steering.SteeringItem("id1", "other", "other-owner")]
+    emit("turn.steer.durable_pending_other_owner", inbox.pending() is False)
+    snapshot = inbox.snapshot()
+    emit("turn.steer.snapshot_retained", snapshot == [{"id": "id1", "text": "other", "retained": True}])
+    emit("turn.steer.drain_wrong_session", inbox.drain(uuid.uuid4()) == [] and len(inbox.items) == 1)
+    drained = inbox.drain(inbox.session_id)
+    emit("turn.steer.drain_matching", len(drained) == 1 and len(inbox.items) == 0)
+
+    def pressure_case(total, budget=100):
+        return (
+            token_budget.repair_token_pressure(total, "fix the bug", budget=budget),
+            token_budget.repair_token_budget_exceeded(total, "fix the bug", budget=budget),
+            token_budget.stale_tool_result_chars(total, "fix the bug", budget=budget),
+        )
+
+    for label, total in (("low", 50), ("soft", 75), ("high", 90), ("exceeded", 100)):
+        p, exceeded, stale = pressure_case(total)
+        emit(f"turn.budget.{label}.pressure", round(p * 100))
+        emit(f"turn.budget.{label}.exceeded", exceeded)
+        emit(f"turn.budget.{label}.stale", "none" if stale is None else stale)
+    emit(
+        "turn.budget.non_repair_zero",
+        token_budget.repair_token_pressure(1000, "hello", budget=100) == 0.0,
+    )
+    emit(
+        "turn.budget.disabled_band",
+        token_budget.stale_tool_result_chars(1000, "fix the bug", budget=0) is None,
+    )
+    emit("turn.budget.bounded_clamp_low", token_budget.bounded_env_int("NO_SUCH_ENV_XYZ", 50, 100))
+    old_bounded = os.environ.get("NO_SUCH_ENV_XYZ")
+    try:
+        os.environ["NO_SUCH_ENV_XYZ"] = "999"
+        emit("turn.budget.bounded_clamp_high", token_budget.bounded_env_int("NO_SUCH_ENV_XYZ", 50, 100))
+        os.environ["NO_SUCH_ENV_XYZ"] = "-3"
+        emit("turn.budget.bounded_clamp_low_env", token_budget.bounded_env_int("NO_SUCH_ENV_XYZ", 50, 100))
+    finally:
+        if old_bounded is None:
+            os.environ.pop("NO_SUCH_ENV_XYZ", None)
+        else:
+            os.environ["NO_SUCH_ENV_XYZ"] = old_bounded
+
+    policy = task_run.TaskRunPolicy("fix the bug", max_turns=2, max_tool_calls=10)
+    first_final = policy.begin_final_answer(turns=2, tool_calls=0)
+    second_final = policy.begin_final_answer(turns=3, tool_calls=0)
+    emit("turn.policy.final_once", first_final is True and second_final is False)
+    policy_loop = task_run.TaskRunPolicy("fix the bug", max_turns=2)
+    policy_loop.repeated_failure = True
+    emit(
+        "turn.policy.final_blocked_by_loop",
+        policy_loop.begin_final_answer(turns=5, tool_calls=0) is False,
+    )
+    emit("turn.policy.stop_reason_none", policy.stop_reason() is None)
+    policy_phase = task_run.TaskRunPolicy("fix the bug")
+    policy_phase.reproduced = True
+    phase_reproduce = policy_phase.phase
+    policy_phase.edited = True
+    phase_edit = policy_phase.phase
+    policy_phase.verified = True
+    phase_verify = policy_phase.phase
+    emit("turn.policy.phase_order", phase_reproduce == "reproduce" and phase_edit == "edit" and phase_verify == "verify")
+    policy_force = task_run.TaskRunPolicy("fix the bug", force_edit_turns=2)
+    policy_force.active = True
+    policy_force.lean_tools = True
+    policy_force.turns_without_source_edit = 2
+    emit("turn.policy.force_edit", policy_force.force_edit)
+    emit("turn.policy.force_edit_tools", policy_force.allowed_tool_names() == frozenset({"write_file"}))
+    exploration = task_run.ExplorationPolicy("")
+    exploration.active = True
+    exploration.max_listing_calls = 2
+    exploration.listing_calls = 2
+    nudge_first = exploration.take_nudge()
+    exploration.observe([{"tool": "list_files", "args": {}}])
+    exploration.note_answer_step()
+    emit(
+        "turn.exploration.listing_cap",
+        nudge_first is not None and exploration.exhausted and exploration.stop_reason() is not None,
+    )
+    exploration._reset_listing_burst()
+    emit(
+        "turn.exploration.reset",
+        exploration.listing_calls == 0 and exploration.exhausted is False and exploration.answer_steps == 0,
+    )
+    counters = turn_state.TurnState(
+        uuid.uuid4(), [], [], task_run.TaskRunPolicy("fix the bug"),
+        turn_state.TurnBudget("fix the bug", 0.0, 0.0, 0),
+    )
+    counters.record_usage({"total_tokens": 7})
+    counters.record_tokens(5)
+    counters.advance_iteration()
+    emit("turn.state.counters", counters.total_tokens == 12 and counters.iteration == 1)
+    emit("turn.react.max_recoveries", react_phases.MAX_STREAM_RECOVERIES)
+    pauses = turn_flow.collect_pauses([
+        {"needs_approvals": [{"request_id": "r1"}], "needs_approval": {"request_id": "x"}},
+        {"needs_approval": {"request_id": "r2"}},
+        {"needs_approval": {"request_id": ""}},
+        {"needs_approvals": [None, {"request_id": "r3"}]},
+    ])
+    emit("turn.flow.pauses", [pause["request_id"] for pause in pauses] == ["r1", "r2", "r3"])
+
+    # ── Milestone 4: context chunking / assembler / archive ─────────────
+    from machina.core import chunking, prompt_archive
+    from machina.core import assembler as assembler_mod
+    from machina.core import context_windows as cw
+
+    emit("context.chunk.target_default", chunking.TARGET_CHARS)
+    emit("context.chunk.hard_default", chunking.HARD_MAX_CHARS)
+    emit("context.chunk.heading_path", chunking.heading_path_text(("Guide", "Install")) == "Guide > Install")
+    chunk_source = "# Guide\n\nIntro line.\n\n## Install\n\n```python\nprint(1)\n```\n\nRun it.\n" + ("line " + "x" * 200 + "\n") * 10
+    chunks = chunking.chunk_text(chunk_source, target_chars=300, hard_max_chars=600)
+    emit("context.chunk.exact_offsets", all(chunk_source[c.char_start:c.char_end] == c.content for c in chunks))
+    emit("context.chunk.contiguous", all(chunks[i].char_end == chunks[i + 1].char_start for i in range(len(chunks) - 1)))
+    emit("context.chunk.cover", chunks[0].char_start == 0 and chunks[-1].char_end == len(chunk_source))
+    emit("context.chunk.heading_paths", any(c.heading_path == ("Guide", "Install") for c in chunks))
+    emit("context.chunk.fence_whole", any("print(1)" in c.content and "```" in c.content for c in chunks))
+
+    emit("context.tokens.empty", assembler_mod._fallback_token_count("") == 0)
+    emit("context.tokens.ascii_1", assembler_mod._fallback_token_count("a") == 1)
+    emit("context.tokens.ascii_8", assembler_mod._fallback_token_count("abcdefgh") == 2)
+    emit("context.tokens.cjk_weight", assembler_mod._char_quarter_tokens("日") == 4)
+    prefix = assembler_mod._fallback_prefix("abcdefghij", 2)
+    emit("context.tokens.prefix_bound", assembler_mod._fallback_token_count(prefix) <= 2 and prefix.startswith("abcdefgh"))
+
+    queries = prompt_archive.archive_queries('Check "deployment pipeline" in src/app.py and how it works', limit=4)
+    emit("context.archive.query_limit", len(queries) <= 4)
+    emit("context.archive.query_contains_quoted", any("deployment pipeline" in q for q in queries))
+
+    class _Hit:
+        def __init__(self, ident, text):
+            self.id = ident
+            self.payload = {"content": text}
+        def __repr__(self):
+            return self.id
+        def __str__(self):
+            return self.id
+
+    hit_a = _Hit("a", "alpha evidence")
+    hit_b = _Hit("b", "beta evidence")
+    hit_c = _Hit("c", "gamma evidence")
+    merged = prompt_archive.merge_archive_hits(
+        [[(hit_a, 0.5), (hit_b, 1.0)], [(hit_a, 0.4), (hit_c, 2.0)]],
+        excluded_ids={"c"},
+        max_items=4,
+        max_chars=6000,
+    )
+    emit("context.archive.merge_order", [chunk.id for chunk, _ in merged] == ["a", "b"])
+    merge_all = prompt_archive.merge_archive_hits(
+        [[(hit_a, 0.5), (hit_b, 1.0)], [(hit_a, 0.4), (hit_c, 2.0)]], max_items=2, max_chars=6000
+    )
+    emit("context.archive.merge_agreement_first", [chunk.id for chunk, _ in merge_all] == ["a", "c"])
+    emit("context.archive.merge_agreement_bonus", math.isclose(merge_all[0][1], 0.95, abs_tol=1e-12))
+    emit("context.archive.merge_single_item_over_budget",
+         len(prompt_archive.merge_archive_hits([[(hit_a, 1.0)]], max_items=2, max_chars=1)) == 1)
+    emit(
+        "context.archive.merge_excluded_digest",
+        prompt_archive.merge_archive_hits(
+            [[(hit_a, 1.0)]], excluded_digests={prompt_archive.text_digest("alpha   evidence")}
+        )
+        == [],
+    )
+    emit("context.windows.provider_name", cw._provider_name("OpenRouter") == "openrouter")
+    emit("context.windows.provider_none", cw._provider_name(None) == "")
+    emit("context.windows.unknown_default", cw.context_window_for("unknown-model-xyz") == cw.DEFAULT_CONTEXT_WINDOW)
+    emit("context.windows.gpt4o", cw.context_window_for("gpt-4o") == 128000)
+    emit("context.windows.longest_key", cw.context_window_for("mistral-small-latest") == 262144)
+    emit("context.windows.legacy_ignored", cw.turn_token_budget("unknown-model-xyz", 5) == cw.DEFAULT_CONTEXT_WINDOW)
+
+    # ── Milestone 4: jobs / cron / scripts / shell jobs ─────────────────
+    from datetime import UTC as _UTC, datetime as _DateTime
+    from machina.core import cron as cron_mod
+    from machina.core import job_scripts, shell_jobs, background_tasks
+    from machina.core.turn_rails import STOP_TASK_RUN
+
+    emit("jobs.cron.field_step", sorted(cron_mod._field("*/15", 0, 59)) == [0, 15, 30, 45])
+    emit("jobs.cron.field_range_step", sorted(cron_mod._field("10-20/5", 0, 59)) == [10, 15, 20])
+    for label, field_text, lo, hi in (
+        ("out_high", "60", 0, 59),
+        ("out_low", "-1", 0, 59),
+        ("reversed", "10-5", 0, 59),
+        ("zero_step", "*/0", 0, 59),
+    ):
+        try:
+            cron_mod._field(field_text, lo, hi)
+            rejected = False
+        except ValueError:
+            rejected = True
+        emit(f"jobs.cron.field.{label}_rejected", rejected)
+    cron_after = _DateTime(2026, 1, 1, 0, 0, tzinfo=_UTC)
+    emit("jobs.cron.next.minute", cron_mod.next_cron_time("* * * * *", cron_after).isoformat())
+    emit("jobs.cron.next.step", cron_mod.next_cron_time("*/15 9-10 * * *", _DateTime(2026, 1, 1, 9, 7, tzinfo=_UTC)).isoformat())
+    emit("jobs.cron.next.dom_dow_or", cron_mod.next_cron_time("0 0 13 * 5", cron_after).day == 2)
+    try:
+        cron_mod.next_cron_time("* * * * *", _DateTime(2026, 1, 1, 0, 0))
+        naive_rejected = False
+    except ValueError:
+        naive_rejected = True
+    emit("jobs.cron.naive_rejected", naive_rejected)
+    emit("jobs.cron.max_search_days", 8 * 366 + 1)
+
+    scripts_dir = Path(tempfile.mkdtemp(prefix="machina-admin-scripts-"))
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    (scripts_dir / "ok.py").write_text("print('ok')\n", encoding="utf-8")
+    (scripts_dir / ".script-policy.json").write_text(
+        '{"version": 1, "scripts": {"ok.py": []}}', encoding="utf-8"
+    )
+    old_scripts = os.environ.get("MACHINA_SCRIPTS_DIR")
+    try:
+        os.environ["MACHINA_SCRIPTS_DIR"] = str(scripts_dir)
+        emit("jobs.script.resolve_ok", job_scripts.resolve_script_path("ok.py").name == "ok.py")
+        for label, bad in (
+            ("absolute", str(scripts_dir / "ok.py")),
+            ("escape", "../escape.py"),
+            ("extension", "bad.txt"),
+            ("missing", "missing.py"),
+        ):
+            try:
+                job_scripts.resolve_script_path(bad)
+                rejected = False
+            except ValueError:
+                rejected = True
+            emit(f"jobs.script.resolve_{label}_rejected", rejected)
+        review = job_scripts.review_script("ok.py")
+        emit("jobs.script.review_ok", review.content == b"print('ok')\n" and review.dependencies == ())
+        emit("jobs.script.constants", job_scripts.SCRIPT_TIMEOUT_SECONDS == 30.0 and job_scripts.MAX_SCRIPT_OUTPUT_BYTES == 65536)
+    finally:
+        if old_scripts is None:
+            os.environ.pop("MACHINA_SCRIPTS_DIR", None)
+        else:
+            os.environ["MACHINA_SCRIPTS_DIR"] = old_scripts
+        shutil.rmtree(scripts_dir, ignore_errors=True)
+
+    emit("jobs.shell.max_tail", shell_jobs.MAX_TAIL)
+    emit("jobs.shell.default_foreground_timeout", shell_jobs.DEFAULT_FOREGROUND_TIMEOUT)
+    emit("jobs.background.turn_join_timeout", int(background_tasks.TURN_JOIN_TIMEOUT_SECONDS))
+    cancelled = background_tasks.CompletedOnCancellation("result-value")
+    emit("jobs.background.cancelled_result", cancelled.result == "result-value")
+
+    from machina.gateway.features import jobs as jobs_feature
+    from machina.gateway.errors import RpcError, INVALID_PARAMS
+
+    class _FakeGateway:
+        def require_db(self):
+            return None
+        async def get_session(self, params):
+            return SimpleNamespace(id=uuid.uuid4(), agent_id="harness")
+
+    async def jobs_validation():
+        out = {}
+        gw = _FakeGateway()
+        for label, params in (
+            ("kind", {"kind": "bogus"}),
+            ("no_agent_bool", {"kind": "interval", "noAgent": "yes"}),
+            ("script_without_no_agent", {"kind": "interval", "scriptPath": "x.py"}),
+        ):
+            try:
+                await jobs_feature.jobs_create(gw, params)
+                out[label] = False
+            except RpcError as error:
+                out[label] = error.code == INVALID_PARAMS
+        return out
+
+    for key, value in asyncio.run(jobs_validation()).items():
+        emit(f"jobs.gateway.{key}_rejected", value)
+
+    # ── Milestone 4: security validation helpers ────────────────────────
+    from machina.security import providers as providers_sec, env_file, fetch as fetch_sec, store_fence
+
+    emit("security.provider.valid", providers_sec.validate_name(" My-Provider ") == "my-provider")
+    for label, name in (("reserved", "openai"), ("upper_bad", "1bad"), ("symbol", "bad_name"), ("long", "a" * 33), ("empty", "")):
+        try:
+            providers_sec.validate_name(name)
+            rejected = False
+        except providers_sec.ProviderStoreError:
+            rejected = True
+        emit(f"security.provider.{label}_rejected", rejected)
+    emit("security.provider.loopback_loopback", providers_sec.is_loopback_base_url("http://127.0.0.1:11434/v1"))
+    emit("security.provider.loopback_ipv6", providers_sec.is_loopback_base_url("http://[::1]:8080"))
+    emit("security.provider.loopback_wildcard", providers_sec.is_loopback_base_url("http://0.0.0.0:8000") is False)
+    emit("security.provider.base_https", providers_sec._validate_base_url("https://example.com/v1/") == "https://example.com/v1")
+    try:
+        providers_sec._validate_base_url("http://example.com/v1")
+        plain_rejected = False
+    except providers_sec.ProviderStoreError:
+        plain_rejected = True
+    emit("security.provider.base_plaintext_rejected", plain_rejected)
+    emit("security.provider.base_http_loopback", providers_sec._validate_base_url("http://localhost:11434") == "http://localhost:11434")
+    for label, url in (("query", "https://example.com/?a=1"), ("fragment", "https://example.com/#x"), ("creds", "https://u:p@example.com")):
+        try:
+            providers_sec._validate_base_url(url)
+            rejected = False
+        except providers_sec.ProviderStoreError:
+            rejected = True
+        emit(f"security.provider.base_{label}_rejected", rejected)
+    emit("security.provider.env_key", providers_sec.api_key_env("my-prov") == "MACHINA_PROVIDER_MY_PROV_API_KEY")
+    emit("security.env.key_normalize", env_file._validate_key(" openrouter_api_key ") == "OPENROUTER_API_KEY")
+    emit("security.env.key_ci_token", env_file._normalize_key_token("export foo_bar") == "FOO_BAR")
+    try:
+        env_file._validate_key("bad-key")
+        key_rejected = False
+    except ValueError:
+        key_rejected = True
+    emit("security.env.key_invalid_rejected", key_rejected)
+    emit("security.env.constants", env_file._ENV_MAX_BYTES == 262144 and env_file._LINE_MAX_BYTES == 4096)
+    emit("security.fetch.host_ipv6", fetch_sec._host_authority("::1", "https", None) == "[::1]")
+    emit("security.fetch.host_default_https", fetch_sec._host_authority("example.com", "https", 443) == "example.com")
+    emit("security.fetch.host_nondefault", fetch_sec._host_authority("example.com", "https", 8443) == "example.com:8443")
+    fetch_sec._check_ip_public("8.8.8.8")
+    emit("security.fetch.ip_public_ok", True)
+    for label, ip in (("loopback", "127.0.0.1"), ("private", "10.0.0.1"), ("cgnat", "100.64.0.1"), ("multicast", "224.0.0.1"), ("unspecified", "0.0.0.0"), ("invalid", "not-an-ip")):
+        try:
+            fetch_sec._check_ip_public(ip)
+            rejected = False
+        except fetch_sec.FetchError:
+            rejected = True
+        emit(f"security.fetch.ip_{label}_rejected", rejected)
+    emit("security.fetch.constants", fetch_sec.MAX_BYTES == 200000 and fetch_sec.MAX_REDIRECTS == 3 and fetch_sec.MAX_HEADER_BYTES == 32768)
+    emit("security.store.lock_timeout", int(store_fence.STORE_LOCK_TIMEOUT_SECONDS))
+
     print("\n".join(LINES))
     return 0
 

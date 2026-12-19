@@ -65,6 +65,13 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_tool_batch_adversarial.py" \
   "$ROOT/tests/test_tool_batch_phases.py" \
   "$ROOT/tests/test_chunking.py" \
+  "$ROOT/tests/test_repair_gate.py" \
+  "$ROOT/tests/test_repair_intent.py" \
+  "$ROOT/tests/test_steering.py" \
+  "$ROOT/tests/test_turn_state.py" \
+  "$ROOT/tests/test_provider_failure_detail.py" \
+  "$ROOT/tests/test_provider_loopback.py" \
+  "$ROOT/tests/test_shell_jobs.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

@@ -872,6 +872,116 @@ def main (args : List String) : IO UInt32 := do
       Protocol.parseBoolStringModel "off" == some false &&
       Protocol.parseBoolStringModel "maybe" == none)
 
+  -- ── Milestone 4 formal-model executable checks ─────────────────────────
+  check st "model.turn.stop_precedence"
+    (Turn.selectStopModel true true (some "task") (some "explore") "D" "T" ==
+        some { kind := "repair_deadline", text := "D" } &&
+      Turn.selectStopModel false true (some "task") (some "explore") "D" "T" ==
+        some { kind := "repair_token_budget", text := "T" } &&
+      Turn.selectStopModel false false (some "task") (some "explore") "D" "T" ==
+        some { kind := "task_run", text := "task" } &&
+      Turn.selectStopModel false false none (some "explore") "D" "T" ==
+        some { kind := "task_run", text := "explore" } &&
+      Turn.selectStopModel false false none none "D" "T" == none)
+  check st "model.turn.deadlines_budgets"
+    (Turn.repairDeadlineSecondsModel none == 600 &&
+      Turn.repairDeadlineSecondsModel (some (-1)) == 0 &&
+      Turn.repairDeadlineSecondsModel (some 100000) == 86400 &&
+      Turn.repairDeadlineExceededModel 10 10 true == true &&
+      Turn.repairDeadlineExceededModel 10 9 true == false &&
+      Turn.pressureBandModel 100 75 true == .soft &&
+      Turn.pressureBandModel 100 90 true == .high &&
+      Turn.staleCharsModel 100 90 true == some 300 &&
+      Turn.staleCharsModel 100 75 true == some 500 &&
+      Turn.staleCharsModel 100 50 true == none &&
+      Turn.boundedEnvIntModel 50 100 (some 999) == 100 &&
+      Turn.boundedEnvIntModel 50 100 (some (-3)) == 0)
+  check st "model.turn.steering_bounds"
+    (Turn.steeringTextValidModel 20000 false == true &&
+      Turn.steeringTextValidModel 20001 false == false &&
+      Turn.steeringAddModel [] { text := "x" } == some [{ text := "x" }] &&
+      Turn.steeringPendingModel false (some "o") [{ turnOwner := some "o" }] == true &&
+      Turn.pressureBandModel 100 90 true == .high)
+  check st "model.turn.task_policy"
+    ((Turn.finalAnswerModel false false true false false).1 == true &&
+      (Turn.finalAnswerModel true false true false false).1 == false &&
+      (Turn.finalAnswerModel false true true false false).1 == false &&
+      Turn.phaseModel true true true == "verify" &&
+      Turn.phaseModel false true true == "edit" &&
+      Turn.phaseModel false false true == "reproduce" &&
+      (Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).listings == 0 &&
+      Turn.explorationStopReasonModel { active := true, exhausted := true, answerSteps := 1 } == true &&
+      Turn.recoveryAllowedModel 1 true == true &&
+      Turn.recoveryAllowedModel 2 true == false &&
+      Turn.collectPausesModel [[some "r1", some ""], [some "r2"]] == ["r1", "r2"])
+
+  check st "model.context.chunking_partition"
+    (Context.clampChunkTarget 100 == 256 &&
+      Context.clampChunkHardMax 100 50 == 256 &&
+      (Context.chunkLinesModel 8 100
+        [{ len := 8, naturalBoundary := true }, { len := 8, naturalBoundary := true }]).length == 2 &&
+      (Context.chunkLinesModel 8 100
+        [{ len := 8, naturalBoundary := true }, { len := 8, naturalBoundary := true }]).flatten ==
+        [{ len := 8, naturalBoundary := true }, { len := 8, naturalBoundary := true }])
+  check st "model.context.tokens_archive"
+    (Context.asciiFallbackTokensModel 0 == 0 &&
+      Context.asciiFallbackTokensModel 1 == 1 &&
+      Context.asciiFallbackTokensModel 8 == 2 &&
+      Context.weightedTokenCountModel [1, 1, 1, 1] == 1 &&
+      Context.charQuarterWeightModel 65 == 1 &&
+      Context.charQuarterWeightModel 0x4E00 == 4 &&
+      Context.archiveQueriesModel ["abc", "abc", "ab", "abcd"] 4 == ["abc", "abcd"] &&
+      Context.archiveQueriesModel ["abc", "abcd", "efgh"] 2 == ["abc", "abcd"] &&
+      Context.selectBudgetModel 2 10 [("a", 6), ("b", 6), ("c", 4)] == [("a", 6)] &&
+      Context.selectBudgetModel 2 10 [("a", 6), ("b", 4), ("c", 1)] == [("a", 6), ("b", 4)] &&
+      Context.selectBudgetModel 2 5 [("a", 100), ("b", 1)] == [("a", 100)] &&
+      Context.compactSummaryCapModel 9000 == 8000)
+
+  check st "model.jobs.cron_scripts_shell"
+    (Jobs.expandCronPartModel 0 59 15 0 59 == some [0, 15, 30, 45] &&
+      Jobs.expandCronPartModel 0 60 15 0 59 == none &&
+      Jobs.cronDateMatchesModel false false true false == true &&
+      Jobs.cronDateMatchesModel true false false false == false &&
+      Jobs.scriptExtensionAllowedModel ".py" == true &&
+      Jobs.scriptExtensionAllowedModel ".exe" == false &&
+      Jobs.pathPartSafeModel "src" == true &&
+      Jobs.pathPartSafeModel ".." == false &&
+      Jobs.effectiveForegroundTimeoutModel none == 300 &&
+      Jobs.effectiveForegroundTimeoutModel (some 0) == 300 &&
+      Jobs.outputCapModel 100 == 64000 &&
+      Jobs.canAdmitJobModel 15 0 == true &&
+      Jobs.canAdmitJobModel 16 0 == false &&
+      (Jobs.trimUpdates128 (List.replicate 200 1)).length == 128 &&
+      Jobs.jobKindValidModel "cron" == true &&
+      Jobs.jobKindValidModel "bogus" == false &&
+      Jobs.scriptPathAllowedModel false true == false &&
+      Jobs.intervalSecondsValidModel 10 == true &&
+      Jobs.intervalSecondsValidModel 9 == false &&
+      Jobs.promptRequiredModel "interval" false == true &&
+      Jobs.jobOwnershipAllowedModel true true false == false)
+
+  check st "model.security.validation"
+    (Security.providerNameOkCodes [97, 98, 45, 49] == true &&
+      Security.providerNameOkCodes [65, 98] == false &&
+      Security.validateNameModel "openai" == none &&
+      Security.validateNameModel "my-provider" == some "my-provider" &&
+      Security.isLoopbackHostModel "127.0.0.1" == true &&
+      Security.isLoopbackHostModel "0.0.0.0" == false &&
+      Security.baseUrlAllowedModel false { scheme := "https", host := "example.com", rawLen := 20 } == true &&
+      Security.baseUrlAllowedModel false { scheme := "http", host := "example.com", rawLen := 20 } == false &&
+      Security.baseUrlAllowedModel false { scheme := "http", host := "127.0.0.1", rawLen := 20 } == true &&
+      Security.baseUrlAllowedModel true { scheme := "http", host := "example.com", rawLen := 20 } == true &&
+      Security.envKeyCodesOk [79, 80, 69, 78, 65, 73] == true &&
+      Security.envKeyCodesOk [111, 112] == false &&
+      Security.hostAuthorityModel "::1" "https" none == "[::1]" &&
+      Security.hostAuthorityModel "example.com" "https" (some 443) == "example.com" &&
+      Security.hostAuthorityModel "example.com" "https" (some 8443) == "example.com:8443" &&
+      Security.urlControlCodesValidModel [65, 66] == true &&
+      Security.urlControlCodesValidModel [65, 10] == false &&
+      Security.ipAddrAllowedModel false true == true &&
+      Security.ipAddrAllowedModel true true == false &&
+      Security.STORE_LOCK_TIMEOUT_SECONDS == 45)
+
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -1701,6 +1811,214 @@ def main (args : List String) : IO UInt32 := do
     (Protocol.parseBoolStringModel "maybe" == none)
   expectFixtureTrue st fx "protocol.config.int_zero_rejected"
   expectFixtureTrue st fx "protocol.config.int_max_ok"
+
+  -- ── Milestone 4 model ↔ real Python fixture cross-checks ───────────────
+  let stopKindOf (r : Option Turn.StopDecision) : String :=
+    match r with | some d => d.kind | none => "none"
+  expectFixture st fx "turn.stop.deadline"
+    (stopKindOf (Turn.selectStopModel true true (some "task") (some "explore") "D" "T"))
+  expectFixture st fx "turn.stop.token"
+    (stopKindOf (Turn.selectStopModel false true (some "task") (some "explore") "D" "T"))
+  expectFixture st fx "turn.stop.task_run"
+    (stopKindOf (Turn.selectStopModel false false (some "task") (some "explore") "D" "T"))
+  expectFixture st fx "turn.stop.exploration_kind"
+    (stopKindOf (Turn.selectStopModel false false none (some "explore") "D" "T"))
+  expectFixture st fx "turn.stop.none"
+    (stopKindOf (Turn.selectStopModel false false none none "D" "T"))
+  expectFixture st fx "turn.deadline.default" (toString (Turn.repairDeadlineSecondsModel none))
+  expectFixture st fx "turn.deadline.bad_default" (toString (Turn.repairDeadlineSecondsModel none))
+  expectFixture st fx "turn.deadline.clamp_low" (toString (Turn.repairDeadlineSecondsModel (some (-5))))
+  expectFixture st fx "turn.deadline.clamp_high" (toString (Turn.repairDeadlineSecondsModel (some 999999)))
+  expectFixtureBool st fx "turn.deadline.exceeded_repair" (Turn.repairDeadlineExceededModel 10 10 true)
+  expectFixtureBool st fx "turn.deadline.not_exceeded"
+    (Turn.repairDeadlineExceededModel 10 9 true == false)
+  expectFixtureBool st fx "turn.deadline.non_repair_ignored"
+    (Turn.repairDeadlineExceededModel 10 900 false == false)
+  expectFixtureBool st fx "turn.nudge.repair_clean" (Turn.shouldNudgeRepairModel 0 true true)
+  expectFixtureBool st fx "turn.nudge.repair_once" (Turn.shouldNudgeRepairModel 1 true true == false)
+  expectFixtureBool st fx "turn.nudge.repair_dirty" (Turn.shouldNudgeRepairModel 0 true false == false)
+  expectFixtureTrue st fx "turn.verify.evidence_browser_ok"
+  expectFixtureTrue st fx "turn.verify.evidence_browser_failed"
+  expectFixtureBool st fx "turn.verify.nudge_repair_without_evidence"
+    (Turn.shouldNudgeVerificationModel 0 false true true false)
+  expectFixtureBool st fx "turn.verify.nudge_blocked_by_evidence"
+    (Turn.shouldNudgeVerificationModel 0 true true true true == false)
+  expectFixtureBool st fx "turn.verify.nudge_once"
+    (Turn.shouldNudgeVerificationModel 1 false true true true == false)
+  expectFixtureTrue st fx "turn.steer.clean_text"
+  expectFixture st fx "turn.steer.clean_text_invalid" "ValueError,ValueError,ValueError"
+  expectFixtureBool st fx "turn.steer.queue_cap_32"
+    (Turn.steeringAddModel (List.replicate 32 {}) {} == none)
+  expectFixtureBool st fx "turn.steer.pending_inmemory"
+    (Turn.steeringPendingModel false none [{ text := "x" }] == true)
+  expectFixtureBool st fx "turn.steer.durable_pending_other_owner"
+    (Turn.steeringPendingModel true (some "owner") [{ turnOwner := some "other" }] == false)
+  expectFixtureTrue st fx "turn.steer.snapshot_retained"
+  expectFixtureTrue st fx "turn.steer.drain_wrong_session"
+  expectFixtureTrue st fx "turn.steer.drain_matching"
+  expectFixture st fx "turn.budget.low.pressure" "50"
+  expectFixture st fx "turn.budget.low.exceeded" "false"
+  expectFixture st fx "turn.budget.low.stale" "none"
+  expectFixture st fx "turn.budget.soft.pressure" "75"
+  expectFixture st fx "turn.budget.soft.exceeded" "false"
+  expectFixture st fx "turn.budget.soft.stale" "500"
+  expectFixture st fx "turn.budget.high.pressure" "90"
+  expectFixture st fx "turn.budget.high.stale" "300"
+  expectFixture st fx "turn.budget.exceeded.pressure" "100"
+  expectFixture st fx "turn.budget.exceeded.stale" "300"
+  expectFixtureTrue st fx "turn.budget.non_repair_zero"
+  expectFixtureTrue st fx "turn.budget.disabled_band"
+  expectFixture st fx "turn.budget.bounded_clamp_low"
+    (toString (Turn.boundedEnvIntModel 50 100 none))
+  expectFixture st fx "turn.budget.bounded_clamp_high"
+    (toString (Turn.boundedEnvIntModel 50 100 (some 999)))
+  expectFixture st fx "turn.budget.bounded_clamp_low_env"
+    (toString (Turn.boundedEnvIntModel 50 100 (some (-3))))
+  expectFixtureBool st fx "turn.policy.final_once"
+    ((Turn.finalAnswerModel false false true false false).1 == true &&
+      (Turn.finalAnswerModel true false true false false).1 == false)
+  expectFixtureBool st fx "turn.policy.final_blocked_by_loop"
+    ((Turn.finalAnswerModel false true true false false).1 == false)
+  expectFixtureTrue st fx "turn.policy.stop_reason_none"
+  expectFixtureBool st fx "turn.policy.phase_order"
+    (Turn.phaseModel false false true == "reproduce" &&
+      Turn.phaseModel false true true == "edit" && Turn.phaseModel true true true == "verify")
+  expectFixtureTrue st fx "turn.policy.force_edit"
+  expectFixtureTrue st fx "turn.policy.force_edit_tools"
+  expectFixtureTrue st fx "turn.exploration.listing_cap"
+  expectFixtureBool st fx "turn.exploration.reset"
+    ((Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).listings == 0 &&
+      (Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).exhausted == false &&
+      (Turn.explorationResetModel { listings := 3, exhausted := true, answerSteps := 2, nudged := true }).answerSteps == 0)
+  expectFixtureTrue st fx "turn.state.counters"
+  expectFixture st fx "turn.react.max_recoveries" (toString Turn.MAX_STREAM_RECOVERIES)
+  expectFixtureBool st fx "turn.flow.pauses"
+    (Turn.collectPausesModel [[some "r1"], [some "r2"], [some ""], [some "r3"]] == ["r1", "r2", "r3"])
+
+  expectFixture st fx "context.chunk.target_default" (toString (Context.clampChunkTarget 4000))
+  expectFixture st fx "context.chunk.hard_default" (toString (Context.clampChunkHardMax 4000 8000))
+  expectFixtureTrue st fx "context.chunk.heading_path"
+  expectFixtureTrue st fx "context.chunk.exact_offsets"
+  expectFixtureTrue st fx "context.chunk.contiguous"
+  expectFixtureTrue st fx "context.chunk.cover"
+  expectFixtureTrue st fx "context.chunk.heading_paths"
+  expectFixtureTrue st fx "context.chunk.fence_whole"
+  expectFixtureBool st fx "context.tokens.empty" (Context.asciiFallbackTokensModel 0 == 0)
+  expectFixtureBool st fx "context.tokens.ascii_1" (Context.asciiFallbackTokensModel 1 == 1)
+  expectFixtureBool st fx "context.tokens.ascii_8" (Context.asciiFallbackTokensModel 8 == 2)
+  expectFixtureBool st fx "context.tokens.cjk_weight" (Context.charQuarterWeightModel 0x65E5 == 4)
+  expectFixtureTrue st fx "context.tokens.prefix_bound"
+  expectFixtureTrue st fx "context.archive.query_limit"
+  expectFixtureTrue st fx "context.archive.query_contains_quoted"
+  expectFixtureTrue st fx "context.archive.merge_order"
+  expectFixtureTrue st fx "context.archive.merge_agreement_first"
+  expectFixtureTrue st fx "context.archive.merge_agreement_bonus"
+  expectFixtureBool st fx "context.archive.merge_single_item_over_budget"
+    ((Context.selectBudgetModel 2 1 [("a", 100)]).length == 1)
+  expectFixtureTrue st fx "context.archive.merge_excluded_digest"
+  expectFixtureTrue st fx "context.windows.provider_name"
+  expectFixtureTrue st fx "context.windows.provider_none"
+  expectFixtureTrue st fx "context.windows.unknown_default"
+  expectFixtureTrue st fx "context.windows.gpt4o"
+  expectFixtureTrue st fx "context.windows.longest_key"
+  expectFixtureTrue st fx "context.windows.legacy_ignored"
+
+  expectFixtureBool st fx "jobs.cron.field_step"
+    (Jobs.expandCronPartModel 0 59 15 0 59 == some [0, 15, 30, 45])
+  expectFixtureBool st fx "jobs.cron.field_range_step"
+    (Jobs.expandCronPartModel 10 20 5 0 59 == some [10, 15, 20])
+  expectFixtureBool st fx "jobs.cron.field.out_high_rejected"
+    (Jobs.expandCronPartModel 60 60 1 0 59 == none)
+  expectFixtureBool st fx "jobs.cron.field.out_low_rejected"
+    (Jobs.expandCronPartModel 0 0 1 1 59 == none)
+  expectFixtureBool st fx "jobs.cron.field.reversed_rejected"
+    (Jobs.expandCronPartModel 10 5 1 0 59 == none)
+  expectFixtureBool st fx "jobs.cron.field.zero_step_rejected"
+    (Jobs.expandCronPartModel 0 59 0 0 59 == none)
+  expectFixture st fx "jobs.cron.next.minute" "2026-01-01T00:01:00+00:00"
+  expectFixture st fx "jobs.cron.next.step" "2026-01-01T09:15:00+00:00"
+  expectFixtureBool st fx "jobs.cron.next.dom_dow_or"
+    (Jobs.cronDateMatchesModel false false false true == true)
+  expectFixtureTrue st fx "jobs.cron.naive_rejected"
+  expectFixture st fx "jobs.cron.max_search_days" (toString Jobs.CRON_MAX_SEARCH_DAYS)
+  expectFixtureTrue st fx "jobs.script.resolve_ok"
+  expectFixtureTrue st fx "jobs.script.resolve_absolute_rejected"
+  expectFixtureTrue st fx "jobs.script.resolve_escape_rejected"
+  expectFixtureTrue st fx "jobs.script.resolve_extension_rejected"
+  expectFixtureTrue st fx "jobs.script.resolve_missing_rejected"
+  expectFixtureTrue st fx "jobs.script.review_ok"
+  expectFixtureBool st fx "jobs.script.constants"
+    (Jobs.SCRIPT_TIMEOUT_SECONDS == 30 && Jobs.MAX_SCRIPT_OUTPUT_BYTES == 65536)
+  expectFixture st fx "jobs.shell.max_tail" (toString Jobs.MAX_TAIL)
+  expectFixture st fx "jobs.shell.default_foreground_timeout" (toString Jobs.DEFAULT_FOREGROUND_TIMEOUT)
+  expectFixture st fx "jobs.background.turn_join_timeout" (toString Jobs.TURN_JOIN_TIMEOUT_SECONDS)
+  expectFixtureTrue st fx "jobs.background.cancelled_result"
+  expectFixtureBool st fx "jobs.gateway.kind_rejected"
+    (Jobs.jobKindValidModel "bogus" == false)
+  expectFixtureBool st fx "jobs.gateway.no_agent_bool_rejected"
+    (Jobs.scriptPathAllowedModel false true == false)
+  expectFixtureBool st fx "jobs.gateway.script_without_no_agent_rejected"
+    (Jobs.scriptPathAllowedModel false true == false)
+
+  expectFixtureBool st fx "security.provider.valid"
+    (Security.validateNameModel "my-provider" == some "my-provider")
+  expectFixtureBool st fx "security.provider.reserved_rejected"
+    (Security.validateNameModel "openai" == none)
+  expectFixtureBool st fx "security.provider.upper_bad_rejected"
+    (Security.providerNameOkCodes [49, 98, 97, 100] == false)
+  expectFixtureTrue st fx "security.provider.symbol_rejected"
+  expectFixtureBool st fx "security.provider.long_rejected"
+    (Security.providerNameOkCodes (97 :: List.replicate 32 97) == false)
+  expectFixtureBool st fx "security.provider.empty_rejected"
+    (Security.providerNameOkCodes [] == false)
+  expectFixtureBool st fx "security.provider.loopback_loopback"
+    (Security.isLoopbackHostModel "127.0.0.1")
+  expectFixtureBool st fx "security.provider.loopback_ipv6"
+    (Security.isLoopbackHostModel "::1")
+  expectFixtureBool st fx "security.provider.loopback_wildcard"
+    (Security.isLoopbackHostModel "0.0.0.0" == false)
+  expectFixtureBool st fx "security.provider.base_https"
+    (Security.baseUrlAllowedModel false { scheme := "https", host := "example.com", rawLen := 25 })
+  expectFixtureBool st fx "security.provider.base_plaintext_rejected"
+    (Security.baseUrlAllowedModel false { scheme := "http", host := "example.com", rawLen := 25 } == false)
+  expectFixtureBool st fx "security.provider.base_http_loopback"
+    (Security.baseUrlAllowedModel false { scheme := "http", host := "localhost", rawLen := 25 })
+  expectFixtureBool st fx "security.provider.base_query_rejected"
+    (Security.baseUrlAllowedModel false { scheme := "https", host := "example.com", rawLen := 25, hasQuery := true } == false)
+  expectFixtureBool st fx "security.provider.base_fragment_rejected"
+    (Security.baseUrlAllowedModel false { scheme := "https", host := "example.com", rawLen := 25, hasFragment := true } == false)
+  expectFixtureBool st fx "security.provider.base_creds_rejected"
+    (Security.baseUrlAllowedModel false { scheme := "https", host := "example.com", rawLen := 25, hasCredentials := true } == false)
+  expectFixtureTrue st fx "security.provider.env_key"
+  expectFixtureTrue st fx "security.env.key_normalize"
+  expectFixtureTrue st fx "security.env.key_ci_token"
+  expectFixtureBool st fx "security.env.key_invalid_rejected"
+    (Security.envKeyCodesOk [98, 97, 100] == false)
+  expectFixtureBool st fx "security.env.constants"
+    (Security.ENV_MAX_BYTES == 262144 && Security.LINE_MAX_BYTES == 4096)
+  expectFixtureBool st fx "security.fetch.host_ipv6"
+    (Security.hostAuthorityModel "::1" "https" none == "[::1]")
+  expectFixtureBool st fx "security.fetch.host_default_https"
+    (Security.hostAuthorityModel "example.com" "https" (some 443) == "example.com")
+  expectFixtureBool st fx "security.fetch.host_nondefault"
+    (Security.hostAuthorityModel "example.com" "https" (some 8443) == "example.com:8443")
+  expectFixtureBool st fx "security.fetch.ip_public_ok"
+    (Security.ipAddrAllowedModel false true == true)
+  expectFixtureBool st fx "security.fetch.ip_loopback_rejected"
+    (Security.ipAddrAllowedModel false false == false)
+  expectFixtureBool st fx "security.fetch.ip_private_rejected"
+    (Security.ipAddrAllowedModel false false == false)
+  expectFixtureBool st fx "security.fetch.ip_cgnat_rejected"
+    (Security.ipAddrAllowedModel false false == false)
+  expectFixtureBool st fx "security.fetch.ip_multicast_rejected"
+    (Security.ipAddrAllowedModel true true == false)
+  expectFixtureBool st fx "security.fetch.ip_unspecified_rejected"
+    (Security.ipAddrAllowedModel false false == false)
+  expectFixtureBool st fx "security.fetch.ip_invalid_rejected"
+    (Security.ipAddrAllowedModel false false == false)
+  expectFixtureBool st fx "security.fetch.constants"
+    (Security.MAX_BYTES == 200000 && Security.MAX_REDIRECTS == 3 && Security.MAX_HEADER_BYTES == 32768)
+  expectFixture st fx "security.store.lock_timeout" (toString Security.STORE_LOCK_TIMEOUT_SECONDS)
 
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
