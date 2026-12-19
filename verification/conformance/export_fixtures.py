@@ -15,6 +15,7 @@ Lean test executable against the formal models.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import shutil
 import sys
@@ -1557,6 +1558,714 @@ def main() -> int:
         "self_model.tool_entries.count",
         len(self_model.tool_entries(limit=100)) == counts["tools"],
     )
+
+    # ── Milestone 3: broker/tool-batch authority ─────────────────────────
+    from machina.core import agent_factory, tool_authority
+
+    def publish_authority_result(
+        inherited, ambient, allowed, *, tool="read_file", coord=False, worker=None
+    ):
+        token = agent_factory.parent_authority_var.set(ambient)
+        run = None
+        try:
+            kwargs = {
+                "_authority": inherited,
+                "allowed_tools": allowed,
+                "resident_coordinator": coord,
+            }
+            if worker is not None:
+                kwargs["resident_worker_tools"] = worker
+            agent = SimpleNamespace(**kwargs)
+            run = SimpleNamespace(tool_name=tool, merged={}, authority_token=None)
+            tool_authority.publish_authority(agent, run)
+            return run.merged
+        except Exception as exc:  # noqa: BLE001 - fixture records exception class
+            return type(exc).__name__
+        finally:
+            if run is not None and run.authority_token is not None:
+                agent_factory.parent_authority_var.reset(run.authority_token)
+            agent_factory.parent_authority_var.reset(token)
+
+    basic_authority = publish_authority_result(
+        {"tools": ["read_file", "write_file", "terminal"], "max_mode": "workspace"},
+        {"tools": ["read_file", "write_file", "terminal"], "max_mode": "ask"},
+        ["read_file", "write_file", "other"],
+    )
+    emit("broker.publish.basic_tools", basic_authority.get("tools") == ["read_file", "write_file"])
+    emit("broker.publish.basic_max_mode", basic_authority.get("max_mode") == "ask")
+    emit(
+        "broker.publish.mode_escape_denied",
+        publish_authority_result({"max_mode": "ask"}, {"max_mode": "full"}, None)
+        == "ApprovalDenied",
+    )
+    coord_delegate = publish_authority_result(
+        {"tools": ["terminal", "read_file"], "max_mode": "full"},
+        {},
+        ["read_file"],
+        tool="delegate",
+        coord=True,
+        worker=["terminal"],
+    )
+    emit("broker.publish.coordinator_delegate_worker_cap", coord_delegate.get("tools") == ["terminal"])
+    coord_direct = publish_authority_result(
+        {"tools": ["terminal", "read_file"], "max_mode": "full"},
+        {},
+        ["read_file"],
+        tool="read_file",
+        coord=True,
+        worker=["terminal"],
+    )
+    emit("broker.publish.coordinator_direct_allowed", coord_direct.get("tools") == ["read_file"])
+    unrestricted_terminal = publish_authority_result(
+        {"tools": ["terminal"], "max_mode": "workspace"}, {}, None
+    )
+    emit(
+        "broker.publish.terminal_job_added",
+        unrestricted_terminal.get("tools") == ["terminal", "terminal_job"],
+    )
+    sandbox_pin = publish_authority_result(
+        {"tools": ["terminal"], "terminal_backend": "sandbox"},
+        {"terminal_backend": "host"},
+        ["terminal"],
+    )
+    emit("broker.publish.sandbox_pinned", sandbox_pin.get("terminal_backend") == "sandbox")
+
+    from machina.core import tool_batch as tool_batch_mod
+    from machina.core import tool_batch_guards as tool_batch_guards_mod
+
+    emit("broker.constants.max_parallel", tool_batch_mod._MAX_PARALLEL_TOOLS)
+    emit("broker.constants.timeout_default", int(tool_batch_mod._TOOL_TIMEOUT_DEFAULT))
+    emit("broker.constants.terminal_cap", int(tool_batch_mod._TERMINAL_CAP))
+    emit("broker.constants.preflight_timeout", int(tool_batch_mod._PREFLIGHT_TIMEOUT_SECONDS))
+    emit("broker.constants.cancel_join_timeout", int(tool_batch_mod._CANCEL_JOIN_TIMEOUT_SECONDS))
+
+    def timeout_result(name, args, initial=30):
+        run = SimpleNamespace(tool_name=name, tool_args=args, timeout=initial)
+        tool_batch_mod._set_tool_timeout(run, dict(args))
+        return int(run.timeout)
+
+    emit("broker.timeout.terminal_background", timeout_result("terminal", {"background": True}))
+    emit("broker.timeout.terminal_clamp_high", timeout_result("terminal", {"timeout": 999}))
+    emit("broker.timeout.terminal_clamp_low", timeout_result("terminal", {"timeout": 0}))
+    emit("broker.timeout.compute_clamp_high", timeout_result("compute", {"timeout": 999}))
+    emit("broker.timeout.compute_default", timeout_result("compute", {}))
+    emit("broker.timeout.mcp_call", timeout_result("mcp_call", {"timeout": 59}))
+    emit("broker.timeout.mcp_disconnect", timeout_result("mcp_disconnect", {}))
+    emit("broker.timeout.other_unchanged", timeout_result("read_file", {}))
+
+    old_tb_audit = tool_batch_mod.audit_log
+    tool_batch_mod.audit_log = lambda *args, **kwargs: None
+    try:
+        session_uuid = uuid.uuid4()
+        ex_restricted = tool_batch_mod.ToolBatchExecutor(
+            SimpleNamespace(agent_id="a", allowed_tools=["read_file"])
+        )
+        ex_open = tool_batch_mod.ToolBatchExecutor(
+            SimpleNamespace(agent_id="a", allowed_tools=None)
+        )
+        deny_agent = ex_restricted._denial_result("write_file", session_uuid, ["write_file"])
+        deny_surface = ex_restricted._denial_result("read_file", session_uuid, ["terminal"])
+        allow_restricted = ex_restricted._denial_result("read_file", session_uuid, None)
+        deny_surface_open = ex_open._denial_result("read_file", session_uuid, ["terminal"])
+        allow_open = ex_open._denial_result("write_file", session_uuid, None)
+    finally:
+        tool_batch_mod.audit_log = old_tb_audit
+    emit(
+        "broker.deny.agent_precedence",
+        bool(deny_agent) and "not allowed for agent" in deny_agent,
+    )
+    emit(
+        "broker.deny.surface_message",
+        bool(deny_surface) and "not in the current tool surface" in deny_surface,
+    )
+    emit("broker.deny.allowed_none", allow_restricted is None)
+    emit("broker.deny.surface_open", bool(deny_surface_open))
+    emit("broker.deny.allow_open", allow_open is None)
+
+    ensure_missing = {}
+    changed_missing = tool_batch_guards_mod.ensure_typed_result(ensure_missing)
+    emit("broker.ensure.missing_changed", changed_missing is True)
+    emit(
+        "broker.ensure.missing_text",
+        ensure_missing.get("result") == "Error: tool 'tool' returned no textual result",
+    )
+    emit(
+        "broker.ensure.missing_flags",
+        ensure_missing.get("_failed") is True
+        and ensure_missing.get("_completion_failed") is True,
+    )
+    ensure_existing = {"name": "read_file", "result": "ok"}
+    changed_existing = tool_batch_guards_mod.ensure_typed_result(ensure_existing)
+    emit("broker.ensure.existing_unchanged", changed_existing is False and ensure_existing["result"] == "ok")
+    ensure_none = {"name": "read_file", "result": None}
+    changed_none = tool_batch_guards_mod.ensure_typed_result(ensure_none)
+    emit(
+        "broker.ensure.none_normalized",
+        changed_none is True
+        and ensure_none["result"]
+        == "Error: tool 'read_file' returned no textual result",
+    )
+    failure_timeout = {"name": "read_file"}
+    tool_batch_guards_mod.normalize_completion_failure(
+        failure_timeout, asyncio.TimeoutError(), log_exception=False
+    )
+    emit(
+        "broker.failure.timeout_text",
+        failure_timeout.get("result") == "Error: tool 'read_file' timed out",
+    )
+    emit(
+        "broker.failure.flags",
+        failure_timeout.get("_failed") is True
+        and failure_timeout.get("_completion_failed") is True,
+    )
+    failure_generic = {"name": "read_file"}
+    tool_batch_guards_mod.normalize_completion_failure(
+        failure_generic, ValueError("bad"), log_exception=False
+    )
+    emit("broker.failure.generic_text", failure_generic.get("result") == "Error: bad")
+
+    class _Completed:
+        returncode = 2
+        is_error = False
+        delegation_status = "running"
+        outcome_unknown = True
+
+        def __str__(self):
+            return "Error: boom"
+
+    saved_run = SimpleNamespace(start=time.monotonic(), item={})
+    tool_batch_guards_mod.save_tool_result(saved_run, _Completed())
+    emit("broker.saved.result", saved_run.item.get("result") == "Error: boom")
+    emit("broker.saved.failed_prefix", saved_run.item.get("_failed") is True)
+    emit("broker.saved.returncode", saved_run.item.get("returncode") == 2)
+    emit("broker.saved.outcome_unknown", saved_run.item.get("_outcome_unknown") is True)
+    emit("broker.saved.delegation_status", saved_run.item.get("_delegation_status") == "running")
+    saved_success = SimpleNamespace(start=time.monotonic(), item={})
+    completed_ok = SimpleNamespace(returncode=None, is_error=False, delegation_status="")
+    completed_ok.__str__ = lambda self: "ok"
+    tool_batch_guards_mod.save_tool_result(saved_success, completed_ok)
+    emit("broker.saved.success_not_failed", saved_success.item.get("_failed") is False)
+
+    # ── Milestone 3: routing/playbooks/task descriptor ──────────────────
+    from machina.core import capability_router, agent_routing, playbooks
+    from machina.core import intent, task_descriptor
+    from machina.core.routing import router as model_router
+
+    def confidence_desc(tc, families, unresolved):
+        return SimpleNamespace(task_class=tc, task_families=families, unresolved_fields=unresolved)
+
+    emit(
+        "routing.confidence.debug_full",
+        round(capability_router._base_confidence("debug", "bug-fix", confidence_desc("debug", ["coding"], [])) * 100),
+    )
+    emit(
+        "routing.confidence.debug_unresolved",
+        round(
+            capability_router._base_confidence(
+                "debug", "bug-fix", confidence_desc("debug", ["coding"], ["task_family"])
+            )
+            * 100
+        ),
+    )
+    emit(
+        "routing.confidence.default_playbook",
+        round(capability_router._base_confidence("other", "feature", confidence_desc("other", [], [])) * 100),
+    )
+    emit(
+        "routing.confidence.empty_chat",
+        round(capability_router._base_confidence("conversational", "", confidence_desc("conversational", [], ["task_family"])) * 100),
+    )
+    emit("routing.dedupe.order", ",".join(capability_router._dedupe(["a", "", "b", "a"])))
+    emit("routing.add.existing", ",".join(capability_router._add(("a",), "b", "a")))
+    emit("routing.profile.review_tools", ",".join(capability_router.ROUTE_TABLE["review"].tools))
+    emit("routing.profile.review_agent", capability_router.ROUTE_TABLE["review"].agent)
+    emit("routing.profile.design_skills", ",".join(capability_router.ROUTE_TABLE["design"].skills))
+    emit("routing.profile.explore_readonly", "write_file" not in capability_router.ROUTE_TABLE["explore"].tools)
+
+    for qname, prompt in (
+        ("empty", ""),
+        ("explain", "What can you do?"),
+        ("read", "read the file README.md"),
+        ("bug", "fix the bug in parser"),
+        ("ambiguous", "fix it"),
+    ):
+        route = capability_router.route_prompt(prompt)
+        emit(f"routing.route.{qname}.class", route.task_class)
+        emit(f"routing.route.{qname}.playbook", route.playbook)
+        emit(f"routing.route.{qname}.scope", route.scope)
+        emit(f"routing.route.{qname}.ambiguous", route.ambiguous)
+        emit(f"routing.route.{qname}.tools", ",".join(route.tools))
+
+    score_cases = (
+        ("a11y_basic", "accessibility", frozenset({"implementing"}), "a11y-architect", ()),
+        ("a11y_capped", "accessibility a11y wcag screen reader", frozenset({"implementing"}), "a11y-architect", ()),
+        ("core_empty", "", frozenset(), "harness", ()),
+        ("multiword_declared", "inclusive design", frozenset(), "a11y-architect", ("reviewing",)),
+    )
+    for label, task_text, families, agent_name, declared in score_cases:
+        total, hits, triggers, core = agent_routing.score_agent(task_text, families, agent_name, declared)
+        emit(f"routing.agent.{label}.total", total)
+        emit(f"routing.agent.{label}.hits", hits)
+        emit(f"routing.agent.{label}.trigger", triggers)
+        emit(f"routing.agent.{label}.core", core)
+
+    for label, tokens, window in (
+        ("zero_tokens", 0, 100),
+        ("zero_window", 10, 0),
+        ("exact_quarter", 25, 100),
+        ("above_quarter", 26, 100),
+        ("exact_six", 60, 100),
+        ("above_six", 61, 100),
+        ("exact_nine", 90, 100),
+        ("above_nine", 91, 100),
+    ):
+        value = model_router._context_fit(SimpleNamespace(context_window=window), SimpleNamespace(context_tokens=tokens))
+        emit(f"routing.context.{label}", round(value * 100))
+
+    route_objs = [
+        SimpleNamespace(
+            available=True,
+            transport="native",
+            profile=SimpleNamespace(context_window=1000, provider="hermes", free=True, model="free1"),
+        ),
+        SimpleNamespace(
+            available=True,
+            transport="native",
+            profile=SimpleNamespace(context_window=1000, provider="hermes", free=False, model="paid1"),
+        ),
+        SimpleNamespace(
+            available=True,
+            transport="native",
+            profile=SimpleNamespace(context_window=1000, provider="openrouter", free=True, model="or1"),
+        ),
+        SimpleNamespace(
+            available=True,
+            transport="proxy",
+            profile=SimpleNamespace(context_window=1000, provider="ollama", free=True, model="loc"),
+        ),
+        SimpleNamespace(
+            available=False,
+            transport="native",
+            profile=SimpleNamespace(context_window=1000, provider="openrouter", free=False, model="off"),
+        ),
+    ]
+    route_inv = SimpleNamespace(routes=route_objs)
+    emit(
+        "routing.eligible.native_count",
+        len(
+            model_router._eligible_routes(
+                route_inv, SimpleNamespace(context_tokens=100, privacy="any"), allowed_transports=["native"]
+            )
+        ),
+    )
+    emit(
+        "routing.eligible.local_only_count",
+        len(
+            model_router._eligible_routes(
+                route_inv,
+                SimpleNamespace(context_tokens=100, privacy="local-only"),
+                allowed_transports=["native", "proxy"],
+            )
+        ),
+    )
+    hermes_models = [
+        r.profile.model
+        for r in model_router.prefer_free_hermes_routes(route_objs, "hermes", "x:free")
+    ]
+    emit("routing.free.hermes_models", ",".join(hermes_models))
+    emit("routing.free.hermes_excludes_paid", hermes_models == ["free1", "or1", "loc", "off"])
+    openrouter_models = [
+        r.profile.model
+        for r in model_router.prefer_free_hermes_routes(route_objs, "openrouter", "or1-free")
+    ]
+    emit("routing.free.openrouter_models", ",".join(openrouter_models))
+    emit("routing.free.openrouter_free_only", openrouter_models == ["or1"])
+    emit(
+        "routing.free.paid_session_unfiltered",
+        len(model_router.prefer_free_hermes_routes(route_objs, "openrouter", "paid")) == 5,
+    )
+    worker_cases = (
+        ("single", "single_model", True, "subagents", None, 1),
+        ("not_parallel", "multi_model", False, "subagents", None, 1),
+        ("subagents", "multi_model", True, "subagents", None, 8),
+        ("single_complexity", "multi_model", True, "single", None, 4),
+        ("default", "multi_model", True, "moderate", None, 2),
+        ("explicit_5", "multi_model", True, "subagents", 5, 5),
+        ("explicit_clamped", "multi_model", True, "subagents", 100, 64),
+    )
+    for label, mode, par, comp, req, expected in worker_cases:
+        value = model_router._auto_worker_count(
+            SimpleNamespace(parallel=par, complexity=comp), mode, req
+        )
+        emit(f"routing.workers.{label}", value)
+        emit(f"routing.workers.{label}.matches", value == expected)
+
+    emit("routing.version.gpt", list(model_router._version_key("gpt-4o-mini")) == [-4, 0, 0, 0])
+    emit("routing.version.sequence", list(model_router._version_key("m-4-2")) == [-4, -2, 0, 0])
+    emit("routing.version.none", list(model_router._version_key("x")) == [0, 0, 0, 0])
+    for tier in ("low", "balanced", "high"):
+        inp, out, weight = model_router._TIER_BUDGET[tier]
+        emit(f"routing.tier.{tier}.input", inp)
+        emit(f"routing.tier.{tier}.output", out)
+        emit(f"routing.tier.{tier}.weight", round(weight * 100))
+
+    for tc in ("debug", "review-readonly", "learn-directory", "explain"):
+        emit(f"routing.playbook.name.{tc}", playbooks.playbook_name_for(tc, "research sources"))
+    emit("routing.playbook.implement_research", playbooks.playbook_name_for("implement", "research literature sources"))
+    for label, text, expected in (
+        ("research", "research literature sources", "research"),
+        ("perf", "optimize performance latency", "perf"),
+        ("explore", "explore architecture", "explore"),
+        ("refactor", "refactor rename", "refactor"),
+        ("design", "design ui", "design"),
+        ("default", "ripple", "feature"),
+    ):
+        emit(f"routing.subclass.{label}", playbooks._subclass(text) == expected)
+    emit("routing.scope.implement_readonly", task_descriptor._operation_scope("implement", ("read-only",)))
+    emit("routing.scope.implement_mutating", task_descriptor._operation_scope("implement", ()))
+    emit("routing.scope.explain_readonly", task_descriptor._operation_scope("explain", ()))
+    emit("routing.scope.ambiguous_unknown", task_descriptor._operation_scope("ambiguous", ()))
+    merged_prior, _, _ = task_descriptor._merge_constraints(None, "read-only")
+    emit("routing.constraints.merge_readonly", ",".join(merged_prior))
+    merged_released, released_set, _ = task_descriptor._merge_constraints(
+        {"constraints": ["read-only", "no-edit"]}, "you can edit now"
+    )
+    emit("routing.constraints.merge_released", ",".join(merged_released))
+    emit("routing.constraints.released_set", ",".join(sorted(released_set)))
+    emit("routing.constraints.detect_readonly", ",".join(intent.detect_constraints("read-only please")))
+    emit("routing.classify.debug", intent.classify_task("fix the bug in parser"))
+    emit("routing.classify.explain", intent.classify_task("what can you do?"))
+
+    # ── Milestone 3: line packing, reducers, text search, artifacts ─────
+    from machina.core.line_pack import (
+        LinePointer as ArtifactLinePointer,
+        pack_lines,
+        parse_pointer,
+        pointer_line,
+        truncate_lines_safe,
+    )
+    from machina.core import reducers as reducers_mod
+    from machina.core import text_search as text_search_mod
+    from machina.core import artifacts as artifacts_mod
+
+    pack_source = ["alpha", "x" * 50, "tail"]
+    packed_fixture = pack_lines(
+        pack_source,
+        46,
+        pointer_for=lambda line: ArtifactLinePointer("artifact", "a", 0, len(line)) if len(line) == 50 else None,
+    )
+    emit("artifacts.line_pack.text_len", len(packed_fixture.text))
+    emit("artifacts.line_pack.kept", packed_fixture.kept)
+    emit("artifacts.line_pack.omitted", packed_fixture.omitted)
+    emit("artifacts.line_pack.pointers", len(packed_fixture.pointers))
+    emit("artifacts.line_pack.budget_bound", len(packed_fixture.text) <= 46)
+    emit(
+        "artifacts.line_pack.whole_lines",
+        all(
+            line in pack_source or line.startswith("[machina pointer:")
+            for line in packed_fixture.text.splitlines()
+        ),
+    )
+    pointer_fixture = ArtifactLinePointer("artifact", "abc", 12, 34)
+    emit("artifacts.line_pack.pointer_line", pointer_line(pointer_fixture))
+    parsed_pointer = parse_pointer(pointer_line(pointer_fixture))
+    emit(
+        "artifacts.line_pack.pointer_roundtrip",
+        parsed_pointer == pointer_fixture,
+    )
+    trunc_source = "\n".join(f"line {index}" for index in range(5))
+    trunc_9 = truncate_lines_safe(trunc_source, 9, disclosure="note")
+    trunc_40 = truncate_lines_safe(trunc_source, 40, disclosure="note")
+    emit("artifacts.line_pack.truncate_9_len", len(trunc_9))
+    emit("artifacts.line_pack.truncate_40_len", len(trunc_40))
+    emit("artifacts.line_pack.truncate_disclosure_intact", trunc_40.endswith("\nnote"))
+    emit("artifacts.line_pack.truncate_disclosure_skipped", not trunc_9.endswith("note"))
+
+    emit("artifacts.text_search.query", text_search_mod.build_or_tsquery("The Alpha alpha beta!"))
+    emit("artifacts.text_search.stopwords_only", text_search_mod.build_or_tsquery("a an the"))
+    emit(
+        "artifacts.text_search.max_terms",
+        text_search_mod.build_or_tsquery(" ".join(f"w{i}" for i in range(20))).count(" | "),
+    )
+    emit(
+        "artifacts.text_search.normalize",
+        text_search_mod.normalize_for_hash("  A   B\n C "),
+    )
+
+    pack_reducer_text, pack_reducer_dropped = reducers_mod._pack(
+        [(2, "c"), (0, "a"), (0, "b")], 10, artifact_id="art", source_text="a\nb\nc"
+    )
+    emit("artifacts.reducers.pack_order", pack_reducer_text == "a\nb\nc")
+    emit("artifacts.reducers.pack_dropped", pack_reducer_dropped)
+    reducer_tests = reducers_mod._reduce_tests(
+        "10 passed, 1 failed\nFAILED test_x.py::test_x\nE   assert 1 == 2\n", 100
+    )
+    emit(
+        "artifacts.reducers.tests_priorities",
+        reducer_tests is not None
+        and reducer_tests[0] == (0, "[test run]")
+        and any(priority == 1 and "FAILED" in line for priority, line in reducer_tests)
+        and any(priority == 2 and line.startswith("E ") for priority, line in reducer_tests),
+    )
+    emit("artifacts.reducers.truncate_identity", reducers_mod._truncate_line("abc") == "abc")
+
+    emit("artifacts.clean.token_trimmed", artifacts_mod._clean_token(" abc ", limit=3) == "abc")
+    emit("artifacts.clean.token_empty", artifacts_mod._clean_token("", limit=3) is None)
+    emit("artifacts.clean.token_long", artifacts_mod._clean_token("abcd", limit=3) is None)
+    emit("artifacts.clean.flag_true", artifacts_mod._clean_flag(True) is True)
+    emit("artifacts.clean.flag_nonnative", artifacts_mod._clean_flag("yes") is None)
+    emit("artifacts.clean.count_zero", artifacts_mod._clean_count(0) == 0)
+    emit("artifacts.clean.count_negative", artifacts_mod._clean_count(-1) is None)
+    emit("artifacts.clean.count_bool_rejected", artifacts_mod._clean_count(True) is None)
+    emit(
+        "artifacts.disclosure.upstream",
+        "already truncated" in artifacts_mod.artifact_disclosure("a1", 10, upstream_truncated=True),
+    )
+    emit(
+        "artifacts.disclosure.incomplete",
+        "itself incomplete" in artifacts_mod.artifact_disclosure("a1", 10, complete=False),
+    )
+    emit(
+        "artifacts.disclosure.unverified",
+        "unverified" in artifacts_mod.artifact_disclosure("a1", 10, complete=None),
+    )
+    emit(
+        "artifacts.disclosure.exact",
+        "exact original" in artifacts_mod.artifact_disclosure("a1", 10),
+    )
+    cursor_valid = artifacts_mod._decode_cursor(artifacts_mod._encode_cursor({"v": 1, "offset": 5}))
+    emit("artifacts.cursor.valid", cursor_valid == {"v": 1, "offset": 5})
+    cursor_results = []
+    for bad_cursor in ("", "!!!", artifacts_mod._encode_cursor({"v": 2, "offset": 1})):
+        try:
+            artifacts_mod._decode_cursor(bad_cursor)
+            cursor_results.append("ok")
+        except artifacts_mod.ArtifactError as exc:
+            cursor_results.append(exc.code)
+    emit("artifacts.cursor.invalid_codes", ",".join(cursor_results))
+    emit("artifacts.constants.max_read", artifacts_mod._MAX_READ_CHARS)
+    emit("artifacts.constants.max_token", artifacts_mod._MAX_TOKEN_CHARS)
+    emit("artifacts.constants.snippet", artifacts_mod._SNIPPET_CHARS)
+    emit("artifacts.constants.max_rank_candidates", artifacts_mod._MAX_RANK_CANDIDATES)
+    emit("artifacts.constants.search_scan_limit", artifacts_mod._SEARCH_SCAN_LIMIT)
+    emit("artifacts.constants.max_search_scan", artifacts_mod._MAX_SEARCH_SCAN)
+    emit("artifacts.constants.cursor_version", artifacts_mod._CURSOR_VERSION)
+
+    # ── Milestone 3: RAG fusion / reranker / chunker ────────────────────
+    from machina.rag.search import rrf_fuse
+    from machina.rag.chunker import RecursiveCharacterTextSplitter, normalize_language
+    from machina.rag import reranker as reranker_mod
+
+    rag_chunks = {key: SimpleNamespace(id=key) for key in "abc"}
+    fused = rrf_fuse(
+        [(rag_chunks["a"], 0.9), (rag_chunks["b"], 0.8)],
+        [(rag_chunks["b"], 0.7), (rag_chunks["c"], 0.6)],
+    )
+    emit("rag.rrf.order", ",".join(result.chunk.id for result in fused))
+    emit("rag.rrf.count", len(fused))
+    emit("rag.rrf.score_a", math.isclose(fused[0].rrf_score, 1.0 / 61.0, rel_tol=0, abs_tol=1e-12))
+    emit("rag.rrf.score_b", math.isclose(fused[1].rrf_score, 1.0 / 61.0 + 1.0 / 62.0, rel_tol=0, abs_tol=1e-12))
+    emit("rag.rrf.score_c", math.isclose(fused[2].rrf_score, 1.0 / 62.0, rel_tol=0, abs_tol=1e-12))
+    emit("rag.rrf.both_scores", fused[1].dense_score == 0.8 and fused[1].sparse_score == 0.7)
+    fused_weighted = rrf_fuse(
+        [(rag_chunks["a"], 0.9), (rag_chunks["b"], 0.8)],
+        [(rag_chunks["b"], 0.7), (rag_chunks["c"], 0.6)],
+        dense_weight=2.0,
+        keyword_weight=1.0,
+    )
+    emit(
+        "rag.rrf.weighted",
+        math.isclose(fused_weighted[0].rrf_score, 2.0 / 61.0, rel_tol=0, abs_tol=1e-12)
+        and math.isclose(fused_weighted[1].rrf_score, 2.0 / 62.0 + 1.0 / 61.0, rel_tol=0, abs_tol=1e-12),
+    )
+    fused_dup = rrf_fuse([(rag_chunks["a"], 1.0), (rag_chunks["a"], 2.0)], [])
+    emit(
+        "rag.rrf.duplicate_accumulates",
+        len(fused_dup) == 1
+        and math.isclose(fused_dup[0].rrf_score, 1.0 / 61.0 + 1.0 / 62.0, rel_tol=0, abs_tol=1e-12)
+        and fused_dup[0].dense_score == 2.0,
+    )
+    emit("rag.rrf.empty", rrf_fuse([], []) == [])
+
+    emit("rag.chunker.lang_py", normalize_language("py"))
+    emit("rag.chunker.lang_js_dot_upper", normalize_language(".JS"))
+    emit("rag.chunker.lang_ts", normalize_language("TS"))
+    emit("rag.chunker.lang_unknown", normalize_language("unknown"))
+    splitter = RecursiveCharacterTextSplitter(chunk_size=20, chunk_overlap=5)
+    chunk_fixture = splitter.split_text(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau"
+    )
+    emit("rag.chunker.chunk_count", len(chunk_fixture))
+    emit(
+        "rag.chunker.indices_contiguous",
+        [chunk.index for chunk in chunk_fixture] == list(range(len(chunk_fixture))),
+    )
+    emit(
+        "rag.chunker.all_bounded",
+        all(len(chunk.text) <= 80 for chunk in chunk_fixture),
+    )
+    emit("rag.chunker.tokens_floor", splitter._estimate_tokens("abcdefgh") == 2)
+
+    old_rerank_config = reranker_mod._config_value
+    old_rerank_available = reranker_mod.reranker_available
+    try:
+        def reranker_choice(config_map, available):
+            reranker_mod._config_value = lambda key, default="": config_map.get(key, default)
+            reranker_mod.reranker_available = lambda: available
+            settings = reranker_mod.resolve_reranker_selection()
+            return settings.kind, bool(settings.reason)
+
+        emit("rag.rerank.none_selected", reranker_choice({"reranker_backend": "none"}, False) == ("none", True))
+        emit("rag.rerank.cohere_no_key", reranker_choice({"reranker_backend": "cohere"}, False) == ("none", True))
+        emit(
+            "rag.rerank.cohere_with_key",
+            reranker_choice({"reranker_backend": "cohere", "cohere_api_key": "k"}, False) == ("cohere", False),
+        )
+        emit("rag.rerank.local_unavailable", reranker_choice({"reranker_backend": "local"}, False) == ("none", True))
+        emit("rag.rerank.local_available", reranker_choice({"reranker_backend": "local"}, True) == ("local", False))
+        emit("rag.rerank.http_no_url", reranker_choice({"reranker_backend": "http"}, False) == ("none", True))
+        emit(
+            "rag.rerank.http_with_url",
+            reranker_choice({"reranker_backend": "http", "reranker_http_url": "http://localhost"}, False)
+            == ("http", False),
+        )
+        emit("rag.rerank.auto_local_first", reranker_choice({"reranker_backend": "auto"}, True) == ("local", False))
+        emit(
+            "rag.rerank.auto_cohere_fallback",
+            reranker_choice({"reranker_backend": "auto", "cohere_api_key": "k"}, False) == ("cohere", False),
+        )
+        emit("rag.rerank.auto_none", reranker_choice({"reranker_backend": "auto"}, False) == ("none", True))
+        emit("rag.rerank.unknown_backend", reranker_choice({"reranker_backend": "bogus"}, False) == ("none", True))
+
+        def timeout_value(raw):
+            reranker_mod._config_value = (
+                lambda key, default="": raw if key == "reranker_timeout" else default
+            )
+            return reranker_mod._configured_timeout()
+
+        emit("rag.rerank.timeout_zero_default", timeout_value("0") == 10.0)
+        emit("rag.rerank.timeout_value", timeout_value("15") == 15.0)
+        emit("rag.rerank.timeout_bad_default", timeout_value("bad") == 10.0)
+    finally:
+        reranker_mod._config_value = old_rerank_config
+        reranker_mod.reranker_available = old_rerank_available
+
+    identity_out = asyncio.run(
+        reranker_mod.IdentityReranker().rerank("q", ["a", "b", "c"], top_k=2)
+    )
+    emit(
+        "rag.rerank.identity",
+        [(item.index, item.score, item.text) for item in identity_out]
+        == [(0, None, "a"), (1, None, "b")],
+    )
+
+    # ── Milestone 3: platform contract / questions / config helpers ─────
+    from machina.platform import contract as platform_contract
+
+    emit("protocol.contract.resolve_session_prompt", platform_contract.resolve_operation("session.prompt"))
+    emit("protocol.contract.resolve_approval_reply", platform_contract.resolve_operation("approval.reply"))
+    emit("protocol.contract.passthrough_native", platform_contract.resolve_operation("prompt.submit"))
+    emit("protocol.contract.passthrough_unknown", platform_contract.resolve_operation("bogus.method"))
+    emit("protocol.contract.core_count", len(platform_contract.CORE_OPERATIONS))
+    try:
+        platform_contract.canonical_operation("   ")
+        emit("protocol.contract.empty_rejected", False)
+    except platform_contract.ContractError:
+        emit("protocol.contract.empty_rejected", True)
+
+    from machina.core.questions import (
+        QuestionBroker,
+        PendingQuestion,
+        MAX_OPTIONS,
+        MAX_QUESTION_CHARS,
+    )
+    from machina.core.config import DEFAULTS as CONFIG_DEFAULTS
+    from machina.core.config import _validate_value, is_configured_secret
+
+    emit("protocol.questions.max_question_chars", MAX_QUESTION_CHARS)
+    emit("protocol.questions.max_options", MAX_OPTIONS)
+
+    async def question_fixture():
+        out = {}
+        broker = QuestionBroker()
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        pending = PendingQuestion(
+            "r1",
+            "worker",
+            "owner",
+            future,
+            {"allowOther": False, "options": [{"label": "Work"}, {"label": "Personal"}]},
+        )
+        broker._pending["r1"] = pending
+        out["can_owner"] = broker.can_answer("owner", "worker", "r1")
+        out["can_wrong_owner"] = broker.can_answer("other", "worker", "r1")
+        out["can_wrong_session"] = broker.can_answer("owner", "other", "r1")
+        out["answer_other"] = broker.answer("worker", "r1", "Other")
+        out["answer_label"] = broker.answer("worker", "r1", "Work")
+        out["can_after"] = broker.can_answer("owner", "worker", "r1")
+        broker2 = QuestionBroker()
+        broker2.bind("s", lambda payload: None)
+        out["empty_error"] = (
+            await broker2.ask("s", "  ", ["A", "B"])
+            == "Error: ask_user requires a non-empty question."
+        )
+        out["long_error"] = (
+            await broker2.ask("s", "x" * 2001, ["A", "B"])
+            == f"Error: question is too long (max {MAX_QUESTION_CHARS} characters)."
+        )
+        out["one_option_error"] = (
+            await broker2.ask("s", "Q", ["A"])
+            == "Error: ask_user needs at least two distinct options."
+        )
+        out["duplicate_option_error"] = (
+            await broker2.ask("s", "Q", ["A", "A"])
+            == "Error: ask_user needs at least two distinct options."
+        )
+        task = asyncio.create_task(broker2.ask("s", "Q", ["A", "B", "C", "D", "E", "F", "G", "H"]))
+        await asyncio.sleep(0)
+        pending_list = list(broker2._pending.values())
+        out["truncated_options"] = len(pending_list[0].payload["options"]) if pending_list else -1
+        broker2.cancel_session("s")
+        cancelled_result = await task
+        out["cancel_contains"] = "cancelled" in cancelled_result
+        return out
+
+    question_results = asyncio.run(question_fixture())
+    for key, value in question_results.items():
+        emit(f"protocol.questions.{key}", value)
+
+    emit("protocol.config.secret_placeholder", is_configured_secret("sk-..."))
+    emit("protocol.config.secret_real", is_configured_secret(" sk-real "))
+    emit("protocol.config.secret_space", is_configured_secret(" "))
+    emit("protocol.config.secret_none", is_configured_secret(None))
+    for effort in ("low", "NONE", "off", "xhigh"):
+        emit(f"protocol.config.effort.{effort.lower()}", _validate_value("reasoning_effort", effort))
+    try:
+        _validate_value("reasoning_effort", "bogus")
+        emit("protocol.config.effort.bogus_rejected", False)
+    except ValueError:
+        emit("protocol.config.effort.bogus_rejected", True)
+    bool_key = next(key for key, value in CONFIG_DEFAULTS.items() if isinstance(value, bool))
+    emit(
+        "protocol.config.bool_yes",
+        _validate_value(bool_key, "yes") is True,
+    )
+    emit(
+        "protocol.config.bool_off",
+        _validate_value(bool_key, "off") is False,
+    )
+    try:
+        _validate_value(bool_key, "maybe")
+        emit("protocol.config.bool_maybe_rejected", False)
+    except ValueError:
+        emit("protocol.config.bool_maybe_rejected", True)
+    try:
+        _validate_value("max_tokens", 0)
+        emit("protocol.config.int_zero_rejected", False)
+    except ValueError:
+        emit("protocol.config.int_zero_rejected", True)
+    emit("protocol.config.int_max_ok", _validate_value("max_tokens", 32768) == 32768)
 
     print("\n".join(LINES))
     return 0

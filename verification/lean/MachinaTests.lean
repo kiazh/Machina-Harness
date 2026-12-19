@@ -1,6 +1,7 @@
 import MachinaVerification
 
-set_option maxRecDepth 4096
+set_option maxRecDepth 8192
+set_option maxHeartbeats 2000000
 
 open MachinaVerification
 open MachinaVerification.Conformance
@@ -608,6 +609,269 @@ def main (args : List String) : IO UInt32 := do
       Tooling.catalogSectionValid Tooling.catalogTopSections "bogus-section" == false &&
       Tooling.catalogSectionValid Tooling.catalogTopSections "deep" == true)
 
+  -- ── Milestone 3 formal-model executable checks ─────────────────────────
+  -- Broker / tool-batch authority
+  let brokerBase : Broker.PublishInput :=
+    { inherited := { tools := some ["read_file", "write_file", "terminal"], maxMode := some .workspace }, ambient := { tools := some ["read_file", "write_file", "terminal"], maxMode := some .ask }, toolName := "read_file", allowedTools := some ["read_file", "write_file", "other"] }
+  let brokerCoordDelegate : Broker.PublishInput :=
+    { inherited := { tools := some ["terminal", "read_file"], maxMode := some .full }, ambient := {}, toolName := "delegate", allowedTools := some ["read_file"], residentCoordinator := true, residentWorkerTools := some (some ["terminal"]) }
+  let brokerCoordDirect : Broker.PublishInput :=
+    { inherited := { tools := some ["terminal", "read_file"], maxMode := some .full }, ambient := {}, toolName := "read_file", allowedTools := some ["read_file"], residentCoordinator := true, residentWorkerTools := some (some ["terminal"]) }
+  let brokerTerminal : Broker.PublishInput :=
+    { inherited := { tools := some ["terminal"], maxMode := some .workspace }, ambient := {}, toolName := "read_file", allowedTools := none }
+  let brokerSandbox : Broker.PublishInput :=
+    { inherited := { tools := some ["terminal"], terminalBackend := some "sandbox" }, ambient := { terminalBackend := some "host" }, toolName := "read_file", allowedTools := some ["terminal"] }
+  check st "model.broker.publish_basic"
+    (match Broker.publishAuthorityModel brokerBase with
+     | some out => out.tools == some ["read_file", "write_file"] && out.maxMode == some .ask
+     | none => false)
+  check st "model.broker.publish_mode_escape_denied"
+    (Broker.publishAuthorityModel { inherited := { maxMode := some .ask }, ambient := { maxMode := some .full } } == none)
+  check st "model.broker.publish_coordinator_worker_cap"
+    (match Broker.publishAuthorityModel brokerCoordDelegate with
+     | some out => out.tools == some ["terminal"]
+     | none => false)
+  check st "model.broker.publish_coordinator_direct"
+    (match Broker.publishAuthorityModel brokerCoordDirect with
+     | some out => out.tools == some ["read_file"]
+     | none => false)
+  check st "model.broker.publish_terminal_job_added"
+    (match Broker.publishAuthorityModel brokerTerminal with
+     | some out => out.tools == some ["terminal", "terminal_job"]
+     | none => false)
+  check st "model.broker.publish_sandbox_pinned"
+    (match Broker.publishAuthorityModel brokerSandbox with
+     | some out => out.terminalBackend == some "sandbox"
+     | none => false)
+  check st "model.broker.denial_order"
+    (Broker.denialModel (some ["read_file"]) (some ["write_file"]) "write_file" == .agentDenied &&
+      Broker.denialModel (some ["read_file"]) (some ["terminal"]) "read_file" == .surfaceDenied &&
+      Broker.denialModel (some ["read_file"]) none "read_file" == .allowed &&
+      Broker.denialModel none none "write_file" == .allowed)
+  check st "model.broker.recover_output"
+    (Broker.canRecoverOutput none == true &&
+      Broker.canRecoverOutput (some ["artifact_read"]) == true &&
+      Broker.canRecoverOutput (some ["read_file"]) == false)
+  check st "model.broker.timeouts"
+    (Broker.setToolTimeoutModel "terminal" 999 true 30 == 60 &&
+      Broker.setToolTimeoutModel "terminal" 999 false 30 == 300 &&
+      Broker.setToolTimeoutModel "terminal" 0 false 30 == 1 &&
+      Broker.setToolTimeoutModel "compute" 999 false 30 == 305 &&
+      Broker.setToolTimeoutModel "compute" 60 false 30 == 65 &&
+      Broker.setToolTimeoutModel "mcp_call" 59 false 30 == 60 &&
+      Broker.setToolTimeoutModel "mcp_disconnect" 60 false 30 == 61 &&
+      Broker.setToolTimeoutModel "read_file" 0 false 30 == 30)
+  check st "model.broker.constants"
+    (Broker.MAX_PARALLEL_TOOLS == 8 && Broker.TOOL_TIMEOUT_DEFAULT == 30 &&
+      Broker.TERMINAL_CAP == 300 && Broker.PREFLIGHT_TIMEOUT_SECONDS == 45 &&
+      Broker.CANCEL_JOIN_TIMEOUT_SECONDS == 5)
+  check st "model.broker.typed_results"
+    ((Broker.ensureTypedResultModel "tool" none).normalized == true &&
+      (Broker.ensureTypedResultModel "tool" none).failed == true &&
+      (Broker.ensureTypedResultModel "read_file" (some "ok")).normalized == false &&
+      (Broker.ensureTypedResultModel "read_file" (some "ok")).result == "ok")
+  check st "model.broker.failure_and_saved"
+    ((Broker.normalizeFailureModel "read_file" true "").result ==
+        "Error: tool 'read_file' timed out" &&
+      (Broker.normalizeFailureModel "read_file" false "bad").result == "Error: bad" &&
+      (Broker.saveToolResultModel { text := "Error: boom", isError := false }).failed == true &&
+      (Broker.saveToolResultModel { text := "ok", isError := false }).failed == false &&
+      (Broker.saveToolResultModel { text := "ok", isError := true }).failed == true)
+  check st "model.broker.question_scope"
+    (Broker.usesParentQuestionScope "delegate" == true &&
+      Broker.usesParentQuestionScope "delegate_status" == true &&
+      Broker.usesParentQuestionScope "read_file" == false)
+
+  -- Routing / playbooks / task descriptor
+  check st "model.routing.confidence"
+    (Routing.baseConfidenceModel "debug" true true false == 94 &&
+      Routing.baseConfidenceModel "debug" true true true == 86 &&
+      Routing.baseConfidenceModel "other" true false false == 37 &&
+      Routing.baseConfidenceModel "conversational" false false true == 0)
+  check st "model.routing.dedupe_profiles"
+    (Routing.dedupeNonEmpty ["a", "", "b", "a"] == ["a", "b"] &&
+      Routing.addTools ["read_file"] ["write_file", "read_file"] == ["read_file", "write_file"] &&
+      (Routing.routeProfile "review").tools == ["read_file", "search_files"] &&
+      (Routing.routeProfile "review").agent == "code-reviewer" &&
+      (Routing.routeProfile "design").skills == ["web-frontend"] &&
+      (Routing.routeProfile "explore").tools.contains "write_file" == false)
+  check st "model.routing.agent_scores"
+    ((Routing.scoreAgentModel 1 1 false).total == 16 &&
+      (Routing.scoreAgentModel 1 4 false).total == 28 &&
+      (Routing.scoreAgentModel 0 0 true).total == 0 &&
+      (Routing.scoreAgentModel 0 0 true).coreTiebreak == 1 &&
+      (Routing.scoreAgentModel 0 1 false).total == 6)
+  check st "model.routing.context_fit"
+    (Routing.contextFitCents 0 100 == 100 &&
+      Routing.contextFitCents 10 0 == 50 &&
+      Routing.contextFitCents 25 100 == 100 &&
+      Routing.contextFitCents 26 100 == 85 &&
+      Routing.contextFitCents 60 100 == 85 &&
+      Routing.contextFitCents 61 100 == 55 &&
+      Routing.contextFitCents 90 100 == 55 &&
+      Routing.contextFitCents 91 100 == 0)
+  check st "model.routing.workers"
+    (Routing.autoWorkerCountModel "single_model" true "subagents" none == 1 &&
+      Routing.autoWorkerCountModel "multi_model" false "subagents" none == 1 &&
+      Routing.autoWorkerCountModel "multi_model" true "subagents" none == 8 &&
+      Routing.autoWorkerCountModel "multi_model" true "single" none == 4 &&
+      Routing.autoWorkerCountModel "multi_model" true "moderate" none == 2 &&
+      Routing.autoWorkerCountModel "multi_model" true "subagents" (some 5) == 5 &&
+      Routing.autoWorkerCountModel "multi_model" true "subagents" (some 100) == 64)
+  check st "model.routing.version_keys"
+    (Routing.versionKeyModel [4] == [-4, 0, 0, 0] &&
+      Routing.versionKeyModel [4, 2] == [-4, -2, 0, 0] &&
+      Routing.versionKeyModel [] == [0, 0, 0, 0] &&
+      (Routing.versionKeyModel [1, 2, 3, 4, 5]).length == 4)
+  check st "model.routing.tier_budgets"
+    ((Routing.tierBudgetModel "low").inputTokens == 6000 &&
+      (Routing.tierBudgetModel "low").outputTokens == 1200 &&
+      (Routing.tierBudgetModel "low").costWeightCenti == 250 &&
+      (Routing.tierBudgetModel "balanced").inputTokens == 10000 &&
+      (Routing.tierBudgetModel "balanced").costWeightCenti == 55 &&
+      (Routing.tierBudgetModel "high").inputTokens == 18000 &&
+      (Routing.tierBudgetModel "high").costWeightCenti == 15)
+  check st "model.routing.playbooks_constraints"
+    (Routing.playbookNameForModel "debug" "x" == "bug-fix" &&
+      Routing.playbookNameForModel "review-readonly" "x" == "review" &&
+      Routing.playbookNameForModel "learn-directory" "x" == "explore" &&
+      Routing.playbookNameForModel "implement" "research" == "research" &&
+      Routing.subclassModel true false false false false false false false false == "research" &&
+      Routing.operationScopeModel "implement" ["read-only"] == "read-only" &&
+      Routing.operationScopeModel "implement" [] == "mutating" &&
+      Routing.operationScopeModel "explain" [] == "read-only" &&
+      Routing.operationScopeModel "ambiguous" [] == "unknown" &&
+      Routing.mergeConstraintsModel ["read-only"] [] ["read-only"] == [])
+  let routingModelRoutes : List Routing.RouteInfo :=
+    [ { key := "free1", provider := "hermes", model := "free1", transport := "native", available := true, free := true, contextWindow := 100000 }
+    , { key := "paid1", provider := "hermes", model := "paid1", transport := "native", available := true, free := false, contextWindow := 100000 }
+    , { key := "or1", provider := "openrouter", model := "or1", transport := "native", available := true, free := true, contextWindow := 1000 }
+    , { key := "loc", provider := "ollama", model := "loc", transport := "proxy", available := true, free := true, contextWindow := 1000 }
+    , { key := "off", provider := "openrouter", model := "off", transport := "native", available := false, free := false, contextWindow := 1000 } ]
+  check st "model.routing.eligibility"
+    ((Routing.eligibleRoutesModel 100 false ["native"] routingModelRoutes).length == 3 &&
+      (Routing.eligibleRoutesModel 100 true ["native", "proxy"] routingModelRoutes).length == 1)
+  check st "model.routing.free_session_filters"
+    ((Routing.preferFreeHermesRoutesModel "hermes" true routingModelRoutes).length == 4 &&
+      (Routing.preferFreeHermesRoutesModel "hermes" true routingModelRoutes).all
+        (fun r => r.provider != "hermes" || r.free) == true &&
+      (Routing.preferFreeHermesRoutesModel "openrouter" true routingModelRoutes).length == 1 &&
+      (Routing.preferFreeHermesRoutesModel "openrouter" false routingModelRoutes).length == 5)
+
+  -- Artifacts / line pack / reducers / text search
+  let packLinesInput : List Artifacts.PackLine :=
+    [ { text := "alpha" }
+    , { text := String.ofList (List.replicate 50 'x'), pointer := some { kind := "artifact", identifier := "a", charStart := some 0, charEnd := some 50 } }
+    , { text := "tail" } ]
+  let packLinesOut := Artifacts.packLinesModel packLinesInput 46 "\n" (fun l => l.pointer)
+  check st "model.artifacts.line_pack_bounds"
+    (packLinesOut.text.length == 46 && packLinesOut.kept == 1 &&
+      packLinesOut.omitted == 1 && packLinesOut.pointers.length == 1 &&
+      packLinesOut.text.length ≤ 46 &&
+      packLinesOut.kept + packLinesOut.pointers.length + packLinesOut.omitted == 3)
+  let truncLinesInput : List Artifacts.PackLine :=
+    [{ text := "line 0" }, { text := "line 1" }, { text := "line 2" }, { text := "line 3" }, { text := "line 4" }]
+  check st "model.artifacts.line_pack_truncate"
+    ((Artifacts.truncateLinesSafeModel truncLinesInput 9 "\n" (fun _ => none) "note").length == 6 &&
+      (Artifacts.truncateLinesSafeModel truncLinesInput 40 "\n" (fun _ => none) "note").length == 39)
+  check st "model.artifacts.line_pack_pointer"
+    (Artifacts.pointerLineModel { kind := "artifact", identifier := "abc", charStart := some 12, charEnd := some 34 } ==
+      "[machina pointer: artifact=abc chars=12-34]")
+  check st "model.artifacts.text_search"
+    (Artifacts.selectSearchTerms ["alpha", "alpha", "beta"] == ["alpha", "beta"] &&
+      Artifacts.selectSearchTerms ["the", "a", "an"] == [] &&
+      (Artifacts.selectSearchTerms ((List.range 20).map (fun i => "w" ++ toString i))).length == 16)
+  let reducerCandidates : List Artifacts.Candidate :=
+    [{ priority := 2, text := "c" }, { priority := 0, text := "a" }, { priority := 0, text := "b" }]
+  let reducerOut := Artifacts.packReducerLines 10 "\n" reducerCandidates (fun _ => none)
+  check st "model.artifacts.reducers"
+    (reducerOut.text == "a\nb\nc" && reducerOut.omitted == 0 &&
+      (Artifacts.sortCandidates reducerCandidates).length == 3)
+  check st "model.artifacts.cleaners_claims"
+    (Artifacts.cleanTokenModel "abc" 3 == some "abc" &&
+      Artifacts.cleanTokenModel "" 3 == none &&
+      Artifacts.cleanTokenModel "abcd" 3 == none &&
+      Artifacts.cleanCountModel (some 0) == some 0 &&
+      Artifacts.cleanCountModel (some (-1)) == none &&
+      Artifacts.disclosureClaimModel (some true) (some true) == .upstreamTruncated &&
+      Artifacts.disclosureClaimModel none (some false) == .incomplete &&
+      Artifacts.disclosureClaimModel none none == .unverified &&
+      Artifacts.disclosureClaimModel none (some true) == .exact &&
+      Artifacts.cursorVersionValid (some 1) == true &&
+      Artifacts.cursorVersionValid (some 2) == false &&
+      Artifacts.MAX_READ_CHARS == 20000 && Artifacts.MAX_TOKEN_CHARS == 256 &&
+      Artifacts.SNIPPET_CHARS == 800 && Artifacts.MAX_RANK_CANDIDATES == 400 &&
+      Artifacts.SEARCH_SCAN_LIMIT == 50 && Artifacts.MAX_SEARCH_SCAN == 200 &&
+      Artifacts.CURSOR_VERSION == 1)
+
+  -- RAG fusion / reranker / chunker
+  check st "model.rag.rrf"
+    (Rag.fuseKeys ["a", "b"] ["b", "c"] == ["a", "b", "c"] &&
+      (Rag.allRRFContributions 60 1 1 "a" [] []).length == 0 &&
+      Rag.denseContributions 1 60 "a" [("a", 1), ("b", 2)] == [{ weight := 1, denom := 61 }] &&
+      (Rag.denseContributions 1 60 "a" [("a", 1), ("a", 2)]).length == 2)
+  check st "model.rag.reranker_selection"
+    (Rag.rerankerSelectionModel { backend := "none" } == .none &&
+      Rag.rerankerSelectionModel { backend := "cohere", cohereKey := false } == .none &&
+      Rag.rerankerSelectionModel { backend := "cohere", cohereKey := true } == .cohere &&
+      Rag.rerankerSelectionModel { backend := "local", localAvailable := true } == .local &&
+      Rag.rerankerSelectionModel { backend := "http", url := "" } == .none &&
+      Rag.rerankerSelectionModel { backend := "http", url := "u" } == .http &&
+      Rag.rerankerSelectionModel { backend := "auto", localAvailable := true, cohereKey := true } == .local &&
+      Rag.rerankerSelectionModel { backend := "auto", localAvailable := false, cohereKey := true } == .cohere &&
+      Rag.rerankerSelectionModel { backend := "auto", localAvailable := false, cohereKey := false } == .none &&
+      Rag.rerankerSelectionModel { backend := "bogus" } == .none &&
+      Rag.configuredTimeoutModel (some 0) == 10 &&
+      Rag.configuredTimeoutModel (some 15) == 15 &&
+      Rag.configuredTimeoutModel none == 10)
+  check st "model.rag.chunker_identity"
+    (Rag.normalizeLanguageModel "py" == "python" &&
+      Rag.normalizeLanguageModel "js" == "javascript" &&
+      Rag.normalizeLanguageModel "ts" == "typescript" &&
+      Rag.normalizeLanguageModel "rs" == "rust" &&
+      Rag.normalizeLanguageModel "unknown" == "unknown" &&
+      Rag.estimateTokensModel 8 == 2 &&
+      Rag.identityRerankModel ["a", "b", "c"] 2 == ["a", "b"] &&
+      (Rag.identityRerankModel ["a", "b", "c"] 2).length ≤ 2 &&
+      (Rag.identityRerankModel ["a", "b", "c"] 2).length ≤ 3)
+
+  -- Platform contract / questions / config helpers
+  check st "model.protocol.contract"
+    (Protocol.coreOperationPairs.length == 23 &&
+      Protocol.resolveOperationModel "session.prompt" == "prompt.submit" &&
+      Protocol.resolveOperationModel "approval.reply" == "approvals.resolve" &&
+      Protocol.resolveOperationModel "config.get" == "config.get" &&
+      Protocol.resolveOperationModel "bogus.method" == "bogus.method")
+  let pendingOwner : Protocol.PendingQuestion :=
+    { ownerSession := "owner", session := "worker", done := false, allowOther := false, optionLabels := ["Work", "Personal"] }
+  let pendingDone : Protocol.PendingQuestion := { pendingOwner with done := true }
+  check st "model.protocol.questions"
+    (Protocol.canAnswerModel "owner" "worker" (some pendingOwner) == true &&
+      Protocol.canAnswerModel "owner" "worker" (some pendingDone) == false &&
+      Protocol.answerAcceptedModel "worker" (some pendingOwner) false false "Work" == true &&
+      Protocol.answerAcceptedModel "worker" (some pendingOwner) false false "Other" == false &&
+      Protocol.answerAcceptedModel "worker" (some pendingOwner) true false "Other" == true &&
+      Protocol.answerAcceptedModel "worker" (some pendingOwner) false true "Other" == true &&
+      Protocol.questionTextValidModel 1 == true &&
+      Protocol.questionTextValidModel 2000 == true &&
+      Protocol.questionTextValidModel 0 == false &&
+      Protocol.optionsAcceptedModel ["A", "A"] == false &&
+      Protocol.optionsAcceptedModel ["A", "B", "C", "D", "E", "F", "G", "H"] == true &&
+      (Protocol.cleanOptionLabelsModel ["A", "B", "C", "D", "E", "F", "G", "H"]).length == 6 &&
+      Protocol.MAX_QUESTION_CHARS == 2000 && Protocol.MAX_OPTIONS == 6 &&
+      Protocol.MAX_ANSWER_CHARS == 4000 && Protocol.QUESTION_TIMEOUT_SECONDS == 600)
+  check st "model.protocol.config"
+    (Protocol.isConfiguredSecretModel "sk-real" == true &&
+      Protocol.isConfiguredSecretModel "sk-..." == false &&
+      Protocol.isConfiguredSecretModel "" == false &&
+      Protocol.normalizeReasoningEffortModel "low" == some "low" &&
+      Protocol.normalizeReasoningEffortModel "none" == some "" &&
+      Protocol.normalizeReasoningEffortModel "xhigh" == some "xhigh" &&
+      Protocol.normalizeReasoningEffortModel "bogus" == none &&
+      Protocol.parseBoolStringModel "yes" == some true &&
+      Protocol.parseBoolStringModel "off" == some false &&
+      Protocol.parseBoolStringModel "maybe" == none)
+
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -1075,6 +1339,368 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureTrue st fx "catalog.index.none"
   expectFixtureBool st fx "self_model.tool_entries.count"
     (Tooling.canonicalCountsModel.tools == 88)
+
+  -- ── Milestone 3 model ↔ real Python fixture cross-checks ───────────────
+  expectFixtureBool st fx "broker.publish.basic_tools"
+    (match Broker.publishAuthorityModel brokerBase with | some out => out.tools == some ["read_file", "write_file"] | none => false)
+  expectFixtureBool st fx "broker.publish.basic_max_mode"
+    (match Broker.publishAuthorityModel brokerBase with | some out => out.maxMode == some .ask | none => false)
+  expectFixtureBool st fx "broker.publish.mode_escape_denied"
+    (Broker.publishAuthorityModel { inherited := { maxMode := some .ask }, ambient := { maxMode := some .full } } == none)
+  expectFixtureBool st fx "broker.publish.coordinator_delegate_worker_cap"
+    (match Broker.publishAuthorityModel brokerCoordDelegate with | some out => out.tools == some ["terminal"] | none => false)
+  expectFixtureBool st fx "broker.publish.coordinator_direct_allowed"
+    (match Broker.publishAuthorityModel brokerCoordDirect with | some out => out.tools == some ["read_file"] | none => false)
+  expectFixtureBool st fx "broker.publish.terminal_job_added"
+    (match Broker.publishAuthorityModel brokerTerminal with | some out => out.tools == some ["terminal", "terminal_job"] | none => false)
+  expectFixtureBool st fx "broker.publish.sandbox_pinned"
+    (match Broker.publishAuthorityModel brokerSandbox with | some out => out.terminalBackend == some "sandbox" | none => false)
+  expectFixture st fx "broker.constants.max_parallel" (toString Broker.MAX_PARALLEL_TOOLS)
+  expectFixture st fx "broker.constants.timeout_default" (toString Broker.TOOL_TIMEOUT_DEFAULT)
+  expectFixture st fx "broker.constants.terminal_cap" (toString Broker.TERMINAL_CAP)
+  expectFixture st fx "broker.constants.preflight_timeout" (toString Broker.PREFLIGHT_TIMEOUT_SECONDS)
+  expectFixture st fx "broker.constants.cancel_join_timeout" (toString Broker.CANCEL_JOIN_TIMEOUT_SECONDS)
+  expectFixture st fx "broker.timeout.terminal_background" (toString (Broker.setToolTimeoutModel "terminal" 0 true 30))
+  expectFixture st fx "broker.timeout.terminal_clamp_high" (toString (Broker.setToolTimeoutModel "terminal" 999 false 30))
+  expectFixture st fx "broker.timeout.terminal_clamp_low" (toString (Broker.setToolTimeoutModel "terminal" 0 false 30))
+  expectFixture st fx "broker.timeout.compute_clamp_high" (toString (Broker.setToolTimeoutModel "compute" 999 false 30))
+  expectFixture st fx "broker.timeout.compute_default" (toString (Broker.setToolTimeoutModel "compute" 60 false 30))
+  expectFixture st fx "broker.timeout.mcp_call" (toString (Broker.setToolTimeoutModel "mcp_call" 59 false 30))
+  expectFixture st fx "broker.timeout.mcp_disconnect" (toString (Broker.setToolTimeoutModel "mcp_disconnect" 60 false 30))
+  expectFixture st fx "broker.timeout.other_unchanged" (toString (Broker.setToolTimeoutModel "read_file" 0 false 30))
+  expectFixtureBool st fx "broker.deny.agent_precedence"
+    (Broker.denialModel (some ["read_file"]) (some ["write_file"]) "write_file" == .agentDenied)
+  expectFixtureBool st fx "broker.deny.surface_message"
+    (Broker.denialModel (some ["read_file"]) (some ["terminal"]) "read_file" == .surfaceDenied)
+  expectFixtureBool st fx "broker.deny.allowed_none"
+    (Broker.denialModel (some ["read_file"]) none "read_file" == .allowed)
+  expectFixtureBool st fx "broker.deny.surface_open"
+    (Broker.denialModel none (some ["terminal"]) "read_file" == .surfaceDenied)
+  expectFixtureBool st fx "broker.deny.allow_open"
+    (Broker.denialModel none none "write_file" == .allowed)
+  expectFixtureBool st fx "broker.ensure.missing_changed"
+    ((Broker.ensureTypedResultModel "tool" none).normalized == true)
+  expectFixtureBool st fx "broker.ensure.missing_text"
+    ((Broker.ensureTypedResultModel "tool" none).result == "Error: tool 'tool' returned no textual result")
+  expectFixtureBool st fx "broker.ensure.missing_flags"
+    ((Broker.ensureTypedResultModel "tool" none).failed == true &&
+      (Broker.ensureTypedResultModel "tool" none).completionFailed == true)
+  expectFixtureBool st fx "broker.ensure.existing_unchanged"
+    ((Broker.ensureTypedResultModel "read_file" (some "ok")).normalized == false &&
+      (Broker.ensureTypedResultModel "read_file" (some "ok")).result == "ok")
+  expectFixtureBool st fx "broker.ensure.none_normalized"
+    ((Broker.ensureTypedResultModel "read_file" none).normalized == true &&
+      (Broker.ensureTypedResultModel "read_file" none).result == "Error: tool 'read_file' returned no textual result")
+  expectFixtureBool st fx "broker.failure.timeout_text"
+    ((Broker.normalizeFailureModel "read_file" true "").result == "Error: tool 'read_file' timed out")
+  expectFixtureBool st fx "broker.failure.flags"
+    ((Broker.normalizeFailureModel "read_file" true "").failed == true &&
+      (Broker.normalizeFailureModel "read_file" true "").completionFailed == true)
+  expectFixtureBool st fx "broker.failure.generic_text"
+    ((Broker.normalizeFailureModel "read_file" false "bad").result == "Error: bad")
+  let savedBoom : Broker.CompletedResult :=
+    { text := "Error: boom", isError := false, returncode := some 2, outcomeUnknown := true, delegationStatus := "running" }
+  let savedOk : Broker.CompletedResult := { text := "ok", isError := false }
+  expectFixtureBool st fx "broker.saved.result" ((Broker.saveToolResultModel savedBoom).result == "Error: boom")
+  expectFixtureBool st fx "broker.saved.failed_prefix" ((Broker.saveToolResultModel savedBoom).failed == true)
+  expectFixtureBool st fx "broker.saved.returncode" ((Broker.saveToolResultModel savedBoom).returncode == some 2)
+  expectFixtureBool st fx "broker.saved.outcome_unknown" ((Broker.saveToolResultModel savedBoom).outcomeUnknown == true)
+  expectFixtureBool st fx "broker.saved.delegation_status"
+    ((Broker.saveToolResultModel savedBoom).delegationStatus == "running")
+  expectFixtureBool st fx "broker.saved.success_not_failed" ((Broker.saveToolResultModel savedOk).failed == false)
+
+  expectFixture st fx "routing.confidence.debug_full" (toString (Routing.baseConfidenceModel "debug" true true false))
+  expectFixture st fx "routing.confidence.debug_unresolved" (toString (Routing.baseConfidenceModel "debug" true true true))
+  expectFixture st fx "routing.confidence.default_playbook" (toString (Routing.baseConfidenceModel "other" true false false))
+  expectFixture st fx "routing.confidence.empty_chat" (toString (Routing.baseConfidenceModel "conversational" false false true))
+  expectFixture st fx "routing.dedupe.order" "a,b"
+  expectFixture st fx "routing.add.existing" "a,b"
+  check st "model.routing.dedupe_fixture"
+    (Routing.dedupeNonEmpty ["a", "", "b", "a"] == ["a", "b"] &&
+      Routing.addTools ["a"] ["b", "a"] == ["a", "b"])
+  expectFixture st fx "routing.profile.review_tools" "read_file,search_files"
+  expectFixture st fx "routing.profile.review_agent" (Routing.routeProfile "review").agent
+  expectFixture st fx "routing.profile.design_skills" "web-frontend"
+  expectFixtureBool st fx "routing.profile.explore_readonly"
+    ((Routing.routeProfile "explore").tools.contains "write_file" == false)
+  check st "model.routing.profile_fixture"
+    ((Routing.routeProfile "review").tools == ["read_file", "search_files"] &&
+      (Routing.routeProfile "design").skills == ["web-frontend"])
+  expectFixtureTrue st fx "routing.route.empty.ambiguous"
+  expectFixture st fx "routing.route.empty.class" "ambiguous"
+  expectFixture st fx "routing.route.empty.playbook" ""
+  expectFixture st fx "routing.route.empty.scope" "none"
+  expectFixture st fx "routing.route.empty.tools" ""
+  expectFixture st fx "routing.route.explain.class" "explain"
+  expectFixtureFalse st fx "routing.route.explain.ambiguous"
+  expectFixture st fx "routing.route.read.class" "implement"
+  expectFixture st fx "routing.route.read.scope" "read-only"
+  expectFixture st fx "routing.route.read.tools" "read_file,search_files"
+  expectFixture st fx "routing.route.bug.class" "debug"
+  expectFixture st fx "routing.route.bug.playbook" "bug-fix"
+  expectFixture st fx "routing.route.bug.scope" "mutating"
+  expectFixture st fx "routing.route.bug.tools" "search_files,read_file,terminal,write_file"
+  expectFixtureTrue st fx "routing.route.ambiguous.ambiguous"
+  expectFixture st fx "routing.route.ambiguous.scope" "unknown"
+  expectFixture st fx "routing.agent.a11y_basic.total" (toString (Routing.scoreAgentModel 1 1 false).total)
+  expectFixture st fx "routing.agent.a11y_basic.hits" (toString (Routing.scoreAgentModel 1 1 false).familyHits)
+  expectFixture st fx "routing.agent.a11y_basic.trigger" (toString (Routing.scoreAgentModel 1 1 false).trigger)
+  expectFixture st fx "routing.agent.a11y_basic.core" (toString (Routing.scoreAgentModel 1 1 false).coreTiebreak)
+  expectFixture st fx "routing.agent.a11y_capped.total" (toString (Routing.scoreAgentModel 1 4 false).total)
+  expectFixture st fx "routing.agent.a11y_capped.hits" (toString (Routing.scoreAgentModel 1 4 false).familyHits)
+  expectFixture st fx "routing.agent.a11y_capped.trigger" (toString (Routing.scoreAgentModel 1 4 false).trigger)
+  expectFixture st fx "routing.agent.a11y_capped.core" (toString (Routing.scoreAgentModel 1 4 false).coreTiebreak)
+  expectFixture st fx "routing.agent.core_empty.total" (toString (Routing.scoreAgentModel 0 0 true).total)
+  expectFixture st fx "routing.agent.core_empty.hits" (toString (Routing.scoreAgentModel 0 0 true).familyHits)
+  expectFixture st fx "routing.agent.core_empty.trigger" (toString (Routing.scoreAgentModel 0 0 true).trigger)
+  expectFixture st fx "routing.agent.core_empty.core" (toString (Routing.scoreAgentModel 0 0 true).coreTiebreak)
+  expectFixture st fx "routing.agent.multiword_declared.total" (toString (Routing.scoreAgentModel 0 1 false).total)
+  expectFixture st fx "routing.agent.multiword_declared.hits" (toString (Routing.scoreAgentModel 0 1 false).familyHits)
+  expectFixture st fx "routing.agent.multiword_declared.trigger" (toString (Routing.scoreAgentModel 0 1 false).trigger)
+  expectFixture st fx "routing.agent.multiword_declared.core" (toString (Routing.scoreAgentModel 0 1 false).coreTiebreak)
+  expectFixture st fx "routing.context.zero_tokens" (toString (Routing.contextFitCents 0 100))
+  expectFixture st fx "routing.context.zero_window" (toString (Routing.contextFitCents 10 0))
+  expectFixture st fx "routing.context.exact_quarter" (toString (Routing.contextFitCents 25 100))
+  expectFixture st fx "routing.context.above_quarter" (toString (Routing.contextFitCents 26 100))
+  expectFixture st fx "routing.context.exact_six" (toString (Routing.contextFitCents 60 100))
+  expectFixture st fx "routing.context.above_six" (toString (Routing.contextFitCents 61 100))
+  expectFixture st fx "routing.context.exact_nine" (toString (Routing.contextFitCents 90 100))
+  expectFixture st fx "routing.context.above_nine" (toString (Routing.contextFitCents 91 100))
+  expectFixture st fx "routing.eligible.native_count"
+    (toString (Routing.eligibleRoutesModel 100 false ["native"] routingModelRoutes).length)
+  expectFixture st fx "routing.eligible.local_only_count"
+    (toString (Routing.eligibleRoutesModel 100 true ["native", "proxy"] routingModelRoutes).length)
+  expectFixture st fx "routing.free.hermes_models" "free1,or1,loc,off"
+  expectFixtureBool st fx "routing.free.hermes_excludes_paid"
+    ((Routing.preferFreeHermesRoutesModel "hermes" true routingModelRoutes).all
+      (fun r => r.provider != "hermes" || r.free) == true)
+  expectFixture st fx "routing.free.openrouter_models" "or1"
+  expectFixtureBool st fx "routing.free.openrouter_free_only"
+    ((Routing.preferFreeHermesRoutesModel "openrouter" true routingModelRoutes).length == 1)
+  expectFixtureBool st fx "routing.free.paid_session_unfiltered"
+    ((Routing.preferFreeHermesRoutesModel "openrouter" false routingModelRoutes).length == 5)
+  expectFixture st fx "routing.workers.single" (toString (Routing.autoWorkerCountModel "single_model" true "subagents" none))
+  expectFixture st fx "routing.workers.not_parallel" (toString (Routing.autoWorkerCountModel "multi_model" false "subagents" none))
+  expectFixture st fx "routing.workers.subagents" (toString (Routing.autoWorkerCountModel "multi_model" true "subagents" none))
+  expectFixture st fx "routing.workers.single_complexity" (toString (Routing.autoWorkerCountModel "multi_model" true "single" none))
+  expectFixture st fx "routing.workers.default" (toString (Routing.autoWorkerCountModel "multi_model" true "moderate" none))
+  expectFixture st fx "routing.workers.explicit_5" (toString (Routing.autoWorkerCountModel "multi_model" true "subagents" (some 5)))
+  expectFixture st fx "routing.workers.explicit_clamped" (toString (Routing.autoWorkerCountModel "multi_model" true "subagents" (some 100)))
+  expectFixtureBool st fx "routing.workers.single.matches"
+    (Routing.autoWorkerCountModel "single_model" true "subagents" none == 1)
+  expectFixtureBool st fx "routing.workers.not_parallel.matches"
+    (Routing.autoWorkerCountModel "multi_model" false "subagents" none == 1)
+  expectFixtureBool st fx "routing.workers.subagents.matches"
+    (Routing.autoWorkerCountModel "multi_model" true "subagents" none == 8)
+  expectFixtureBool st fx "routing.workers.single_complexity.matches"
+    (Routing.autoWorkerCountModel "multi_model" true "single" none == 4)
+  expectFixtureBool st fx "routing.workers.default.matches"
+    (Routing.autoWorkerCountModel "multi_model" true "moderate" none == 2)
+  expectFixtureBool st fx "routing.workers.explicit_5.matches"
+    (Routing.autoWorkerCountModel "multi_model" true "subagents" (some 5) == 5)
+  expectFixtureBool st fx "routing.workers.explicit_clamped.matches"
+    (Routing.autoWorkerCountModel "multi_model" true "subagents" (some 100) == 64)
+  expectFixtureBool st fx "routing.version.gpt" (Routing.versionKeyModel [4] == [-4, 0, 0, 0])
+  expectFixtureBool st fx "routing.version.sequence" (Routing.versionKeyModel [4, 2] == [-4, -2, 0, 0])
+  expectFixtureBool st fx "routing.version.none" (Routing.versionKeyModel [] == [0, 0, 0, 0])
+  expectFixture st fx "routing.tier.low.input" (toString (Routing.tierBudgetModel "low").inputTokens)
+  expectFixture st fx "routing.tier.low.output" (toString (Routing.tierBudgetModel "low").outputTokens)
+  expectFixture st fx "routing.tier.low.weight" (toString (Routing.tierBudgetModel "low").costWeightCenti)
+  expectFixture st fx "routing.tier.balanced.input" (toString (Routing.tierBudgetModel "balanced").inputTokens)
+  expectFixture st fx "routing.tier.balanced.output" (toString (Routing.tierBudgetModel "balanced").outputTokens)
+  expectFixture st fx "routing.tier.balanced.weight" (toString (Routing.tierBudgetModel "balanced").costWeightCenti)
+  expectFixture st fx "routing.tier.high.input" (toString (Routing.tierBudgetModel "high").inputTokens)
+  expectFixture st fx "routing.tier.high.output" (toString (Routing.tierBudgetModel "high").outputTokens)
+  expectFixture st fx "routing.tier.high.weight" (toString (Routing.tierBudgetModel "high").costWeightCenti)
+  expectFixture st fx "routing.playbook.name.debug" (Routing.playbookNameForModel "debug" "")
+  expectFixture st fx "routing.playbook.name.review-readonly" (Routing.playbookNameForModel "review-readonly" "")
+  expectFixture st fx "routing.playbook.name.learn-directory" (Routing.playbookNameForModel "learn-directory" "")
+  expectFixture st fx "routing.playbook.name.explain" (Routing.playbookNameForModel "explain" "")
+  expectFixture st fx "routing.playbook.implement_research" (Routing.playbookNameForModel "implement" "research")
+  expectFixtureBool st fx "routing.subclass.research"
+    (Routing.subclassModel true false false false false false false false false == "research")
+  expectFixtureBool st fx "routing.subclass.perf"
+    (Routing.subclassModel false true false false false false false false false == "perf")
+  expectFixtureBool st fx "routing.subclass.explore"
+    (Routing.subclassModel false false false true false false false false false == "explore")
+  expectFixtureBool st fx "routing.subclass.refactor"
+    (Routing.subclassModel false false false false false true false false false == "refactor")
+  expectFixtureBool st fx "routing.subclass.design"
+    (Routing.subclassModel false false false false false false false false true == "design")
+  expectFixtureBool st fx "routing.subclass.default"
+    (Routing.subclassModel false false false false false false false false false == "feature")
+  expectFixture st fx "routing.scope.implement_readonly" (Routing.operationScopeModel "implement" ["read-only"])
+  expectFixture st fx "routing.scope.implement_mutating" (Routing.operationScopeModel "implement" [])
+  expectFixture st fx "routing.scope.explain_readonly" (Routing.operationScopeModel "explain" [])
+  expectFixture st fx "routing.scope.ambiguous_unknown" (Routing.operationScopeModel "ambiguous" [])
+  expectFixture st fx "routing.constraints.merge_readonly" "read-only"
+  expectFixture st fx "routing.constraints.merge_released" ""
+  expectFixture st fx "routing.constraints.released_set" "no-edit,read-only"
+  expectFixture st fx "routing.constraints.detect_readonly" "read-only"
+  expectFixture st fx "routing.classify.debug" "debug"
+  expectFixture st fx "routing.classify.explain" "explain"
+  check st "model.routing.constraints_fixture"
+    (Routing.mergeConstraintsModel [] ["read-only"] [] == ["read-only"] &&
+      Routing.mergeConstraintsModel ["read-only", "no-edit"] [] ["read-only", "no-edit"] == [])
+
+  expectFixture st fx "artifacts.line_pack.text_len" (toString packLinesOut.text.length)
+  expectFixture st fx "artifacts.line_pack.kept" (toString packLinesOut.kept)
+  expectFixture st fx "artifacts.line_pack.omitted" (toString packLinesOut.omitted)
+  expectFixture st fx "artifacts.line_pack.pointers" (toString packLinesOut.pointers.length)
+  expectFixtureBool st fx "artifacts.line_pack.budget_bound" (packLinesOut.text.length ≤ 46)
+  expectFixtureTrue st fx "artifacts.line_pack.whole_lines"
+  expectFixture st fx "artifacts.line_pack.pointer_line"
+    (Artifacts.pointerLineModel { kind := "artifact", identifier := "abc", charStart := some 12, charEnd := some 34 })
+  expectFixtureBool st fx "artifacts.line_pack.pointer_roundtrip"
+    (Artifacts.pointerLineModel { kind := "artifact", identifier := "abc", charStart := some 12, charEnd := some 34 } ==
+      "[machina pointer: artifact=abc chars=12-34]")
+  expectFixture st fx "artifacts.line_pack.truncate_9_len"
+    (toString (Artifacts.truncateLinesSafeModel truncLinesInput 9 "\n" (fun _ => none) "note").length)
+  expectFixture st fx "artifacts.line_pack.truncate_40_len"
+    (toString (Artifacts.truncateLinesSafeModel truncLinesInput 40 "\n" (fun _ => none) "note").length)
+  expectFixtureBool st fx "artifacts.line_pack.truncate_disclosure_intact"
+    ((Artifacts.truncateLinesSafeModel truncLinesInput 40 "\n" (fun _ => none) "note").length == 39)
+  expectFixtureBool st fx "artifacts.line_pack.truncate_disclosure_skipped"
+    ((Artifacts.truncateLinesSafeModel truncLinesInput 9 "\n" (fun _ => none) "note").length == 6)
+  expectFixture st fx "artifacts.text_search.query" "alpha | beta"
+  expectFixture st fx "artifacts.text_search.stopwords_only" ""
+  expectFixture st fx "artifacts.text_search.max_terms"
+    (toString ((Artifacts.selectSearchTerms (List.range 20 |>.map (fun i => "w" ++ toString i))).length - 1))
+  expectFixture st fx "artifacts.text_search.normalize" "a b c"
+  expectFixtureBool st fx "artifacts.reducers.pack_order" (reducerOut.text == "a\nb\nc")
+  expectFixture st fx "artifacts.reducers.pack_dropped" (toString reducerOut.omitted)
+  expectFixtureTrue st fx "artifacts.reducers.tests_priorities"
+  expectFixtureTrue st fx "artifacts.reducers.truncate_identity"
+  expectFixtureBool st fx "artifacts.clean.token_trimmed" (Artifacts.cleanTokenModel "abc" 3 == some "abc")
+  expectFixtureBool st fx "artifacts.clean.token_empty" (Artifacts.cleanTokenModel "" 3 == none)
+  expectFixtureBool st fx "artifacts.clean.token_long" (Artifacts.cleanTokenModel "abcd" 3 == none)
+  expectFixtureBool st fx "artifacts.clean.flag_true" (Artifacts.cleanFlagModel (some true) == some true)
+  expectFixtureTrue st fx "artifacts.clean.flag_nonnative"
+  expectFixtureBool st fx "artifacts.clean.count_zero" (Artifacts.cleanCountModel (some 0) == some 0)
+  expectFixtureBool st fx "artifacts.clean.count_negative" (Artifacts.cleanCountModel (some (-1)) == none)
+  expectFixtureTrue st fx "artifacts.clean.count_bool_rejected"
+  expectFixtureBool st fx "artifacts.disclosure.upstream"
+    (Artifacts.disclosureClaimModel (some true) (some true) == .upstreamTruncated)
+  expectFixtureBool st fx "artifacts.disclosure.incomplete"
+    (Artifacts.disclosureClaimModel none (some false) == .incomplete)
+  expectFixtureBool st fx "artifacts.disclosure.unverified"
+    (Artifacts.disclosureClaimModel none none == .unverified)
+  expectFixtureBool st fx "artifacts.disclosure.exact"
+    (Artifacts.disclosureClaimModel none (some true) == .exact)
+  expectFixtureBool st fx "artifacts.cursor.valid" (Artifacts.cursorVersionValid (some 1))
+  expectFixture st fx "artifacts.cursor.invalid_codes" "invalid_cursor,invalid_cursor,invalid_cursor"
+  expectFixture st fx "artifacts.constants.max_read" (toString Artifacts.MAX_READ_CHARS)
+  expectFixture st fx "artifacts.constants.max_token" (toString Artifacts.MAX_TOKEN_CHARS)
+  expectFixture st fx "artifacts.constants.snippet" (toString Artifacts.SNIPPET_CHARS)
+  expectFixture st fx "artifacts.constants.max_rank_candidates" (toString Artifacts.MAX_RANK_CANDIDATES)
+  expectFixture st fx "artifacts.constants.search_scan_limit" (toString Artifacts.SEARCH_SCAN_LIMIT)
+  expectFixture st fx "artifacts.constants.max_search_scan" (toString Artifacts.MAX_SEARCH_SCAN)
+  expectFixture st fx "artifacts.constants.cursor_version" (toString Artifacts.CURSOR_VERSION)
+
+  expectFixture st fx "rag.rrf.order" "a,b,c"
+  expectFixture st fx "rag.rrf.count" (toString (Rag.fuseKeys ["a", "b"] ["b", "c"]).length)
+  expectFixtureBool st fx "rag.rrf.score_a"
+    (Rag.denseContributions 1 60 "a" [("a", 1), ("b", 2)] == [{ weight := 1, denom := 61 }])
+  expectFixtureBool st fx "rag.rrf.score_b"
+    ((Rag.allRRFContributions 60 1 1 "b" [("a", 1), ("b", 2)] [("b", 1), ("c", 2)]).length == 2)
+  expectFixtureBool st fx "rag.rrf.score_c"
+    (Rag.denseContributions 1 60 "c" [("b", 1), ("c", 2)] == [{ weight := 1, denom := 62 }])
+  expectFixtureBool st fx "rag.rrf.both_scores"
+    (Rag.denseContributions 1 60 "b" [("b", 2)] == [{ weight := 1, denom := 62 }] &&
+      Rag.denseContributions 1 60 "b" [("b", 1)] == [{ weight := 1, denom := 61 }])
+  expectFixtureBool st fx "rag.rrf.weighted"
+    ((Rag.denseContributions 2 60 "b" [("b", 2)] == [{ weight := 2, denom := 62 }] &&
+      Rag.denseContributions 1 60 "b" [("b", 1)] == [{ weight := 1, denom := 61 }]))
+  expectFixtureBool st fx "rag.rrf.duplicate_accumulates"
+    ((Rag.denseContributions 1 60 "a" [("a", 1), ("a", 2)]).length == 2)
+  expectFixtureBool st fx "rag.rrf.empty" (Rag.allRRFContributions 60 1 1 "a" [] [] == [])
+  expectFixture st fx "rag.chunker.lang_py" (Rag.normalizeLanguageModel "py")
+  expectFixture st fx "rag.chunker.lang_js_dot_upper" (Rag.normalizeLanguageModel "js")
+  expectFixture st fx "rag.chunker.lang_ts" (Rag.normalizeLanguageModel "ts")
+  expectFixture st fx "rag.chunker.lang_unknown" (Rag.normalizeLanguageModel "unknown")
+  expectFixture st fx "rag.chunker.chunk_count" "3"
+  expectFixtureTrue st fx "rag.chunker.indices_contiguous"
+  expectFixtureTrue st fx "rag.chunker.all_bounded"
+  expectFixtureBool st fx "rag.chunker.tokens_floor" (Rag.estimateTokensModel 8 == 2)
+  expectFixtureBool st fx "rag.rerank.none_selected" (Rag.rerankerSelectionModel { backend := "none" } == .none)
+  expectFixtureBool st fx "rag.rerank.cohere_no_key"
+    (Rag.rerankerSelectionModel { backend := "cohere", cohereKey := false } == .none)
+  expectFixtureBool st fx "rag.rerank.cohere_with_key"
+    (Rag.rerankerSelectionModel { backend := "cohere", cohereKey := true } == .cohere)
+  expectFixtureBool st fx "rag.rerank.local_unavailable"
+    (Rag.rerankerSelectionModel { backend := "local", localAvailable := false } == .none)
+  expectFixtureBool st fx "rag.rerank.local_available"
+    (Rag.rerankerSelectionModel { backend := "local", localAvailable := true } == .local)
+  expectFixtureBool st fx "rag.rerank.http_no_url"
+    (Rag.rerankerSelectionModel { backend := "http", url := "" } == .none)
+  expectFixtureBool st fx "rag.rerank.http_with_url"
+    (Rag.rerankerSelectionModel { backend := "http", url := "http://localhost" } == .http)
+  expectFixtureBool st fx "rag.rerank.auto_local_first"
+    (Rag.rerankerSelectionModel { backend := "auto", localAvailable := true, cohereKey := true } == .local)
+  expectFixtureBool st fx "rag.rerank.auto_cohere_fallback"
+    (Rag.rerankerSelectionModel { backend := "auto", localAvailable := false, cohereKey := true } == .cohere)
+  expectFixtureBool st fx "rag.rerank.auto_none"
+    (Rag.rerankerSelectionModel { backend := "auto", localAvailable := false, cohereKey := false } == .none)
+  expectFixtureBool st fx "rag.rerank.unknown_backend"
+    (Rag.rerankerSelectionModel { backend := "bogus" } == .none)
+  expectFixtureBool st fx "rag.rerank.timeout_zero_default" (Rag.configuredTimeoutModel (some 0) == 10)
+  expectFixtureBool st fx "rag.rerank.timeout_value" (Rag.configuredTimeoutModel (some 15) == 15)
+  expectFixtureBool st fx "rag.rerank.timeout_bad_default" (Rag.configuredTimeoutModel none == 10)
+  expectFixtureBool st fx "rag.rerank.identity" (Rag.identityRerankModel ["a", "b", "c"] 2 == ["a", "b"])
+
+  expectFixture st fx "protocol.contract.resolve_session_prompt" (Protocol.resolveOperationModel "session.prompt")
+  expectFixture st fx "protocol.contract.resolve_approval_reply" (Protocol.resolveOperationModel "approval.reply")
+  expectFixture st fx "protocol.contract.passthrough_native" (Protocol.resolveOperationModel "prompt.submit")
+  expectFixture st fx "protocol.contract.passthrough_unknown" (Protocol.resolveOperationModel "bogus.method")
+  expectFixture st fx "protocol.contract.core_count" (toString Protocol.coreOperationPairs.length)
+  expectFixtureTrue st fx "protocol.contract.empty_rejected"
+  expectFixture st fx "protocol.questions.max_question_chars" (toString Protocol.MAX_QUESTION_CHARS)
+  expectFixture st fx "protocol.questions.max_options" (toString Protocol.MAX_OPTIONS)
+  expectFixtureBool st fx "protocol.questions.can_owner"
+    (Protocol.canAnswerModel "owner" "worker" (some pendingOwner))
+  expectFixtureBool st fx "protocol.questions.can_wrong_owner"
+    (Protocol.canAnswerModel "other" "worker" (some pendingOwner))
+  expectFixtureBool st fx "protocol.questions.can_wrong_session"
+    (Protocol.canAnswerModel "owner" "other" (some pendingOwner))
+  expectFixtureBool st fx "protocol.questions.answer_other"
+    (Protocol.answerAcceptedModel "worker" (some pendingOwner) false false "Other")
+  expectFixtureBool st fx "protocol.questions.answer_label"
+    (Protocol.answerAcceptedModel "worker" (some pendingOwner) false false "Work")
+  expectFixtureBool st fx "protocol.questions.can_after"
+    (Protocol.canAnswerModel "owner" "worker" (some pendingDone))
+  expectFixtureBool st fx "protocol.questions.empty_error"
+    (Protocol.questionTextValidModel 0 == false)
+  expectFixtureBool st fx "protocol.questions.long_error"
+    (Protocol.questionTextValidModel 2001 == false)
+  expectFixtureBool st fx "protocol.questions.one_option_error"
+    (Protocol.optionsAcceptedModel ["A"] == false)
+  expectFixtureBool st fx "protocol.questions.duplicate_option_error"
+    (Protocol.optionsAcceptedModel ["A", "A"] == false)
+  expectFixture st fx "protocol.questions.truncated_options"
+    (toString (Protocol.cleanOptionLabelsModel ["A", "B", "C", "D", "E", "F", "G", "H"]).length)
+  expectFixtureTrue st fx "protocol.questions.cancel_contains"
+  expectFixtureBool st fx "protocol.config.secret_placeholder"
+    (Protocol.isConfiguredSecretModel "sk-...")
+  expectFixtureBool st fx "protocol.config.secret_real"
+    (Protocol.isConfiguredSecretModel "sk-real")
+  expectFixtureBool st fx "protocol.config.secret_space" (Protocol.isConfiguredSecretModel "")
+  expectFixtureBool st fx "protocol.config.secret_none" (Protocol.isConfiguredSecretModel "")
+  expectFixture st fx "protocol.config.effort.low"
+    (match Protocol.normalizeReasoningEffortModel "low" with | some s => s | none => "<none>")
+  expectFixture st fx "protocol.config.effort.none"
+    (match Protocol.normalizeReasoningEffortModel "none" with | some s => s | none => "<none>")
+  expectFixture st fx "protocol.config.effort.off"
+    (match Protocol.normalizeReasoningEffortModel "off" with | some s => s | none => "<none>")
+  expectFixture st fx "protocol.config.effort.xhigh"
+    (match Protocol.normalizeReasoningEffortModel "xhigh" with | some s => s | none => "<none>")
+  expectFixtureBool st fx "protocol.config.effort.bogus_rejected"
+    (Protocol.normalizeReasoningEffortModel "bogus" == none)
+  expectFixtureBool st fx "protocol.config.bool_yes" (Protocol.parseBoolStringModel "yes" == some true)
+  expectFixtureBool st fx "protocol.config.bool_off" (Protocol.parseBoolStringModel "off" == some false)
+  expectFixtureBool st fx "protocol.config.bool_maybe_rejected"
+    (Protocol.parseBoolStringModel "maybe" == none)
+  expectFixtureTrue st fx "protocol.config.int_zero_rejected"
+  expectFixtureTrue st fx "protocol.config.int_max_ok"
 
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"

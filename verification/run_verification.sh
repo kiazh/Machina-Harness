@@ -55,6 +55,16 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_request_projection_threading.py" \
   "$ROOT/tests/test_context_window_catalog.py" \
   "$ROOT/tests/test_resident_delegation_authority.py" \
+  "$ROOT/tests/test_line_pack.py" \
+  "$ROOT/tests/test_platform_contract.py" \
+  "$ROOT/tests/test_questions.py" \
+  "$ROOT/tests/test_model_routing.py" \
+  "$ROOT/tests/test_agent_routing.py" \
+  "$ROOT/tests/test_playbooks.py" \
+  "$ROOT/tests/test_task_descriptor.py" \
+  "$ROOT/tests/test_tool_batch_adversarial.py" \
+  "$ROOT/tests/test_tool_batch_phases.py" \
+  "$ROOT/tests/test_chunking.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

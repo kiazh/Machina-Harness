@@ -9,13 +9,13 @@ matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (49
-  subsystem rows; 20 `PROVEN_MODEL+CONFORMANCE`, 1
-  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 23 `NOT_MODELED`) plus
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (50
+  subsystem rows; 22 `PROVEN_MODEL+CONFORMANCE`, 5
+  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 18 `NOT_MODELED`) plus
   live-scanned inventories of Python packages, gateway RPC methods (237 across 36
   namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (13 modules, 433
-  theorems, 266 `#guard`s at last regeneration).
+  UI features/tests, Swift sources/checks, and Lean theorems (18 modules, 656
+  theorems, 383 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -47,6 +47,11 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Resident.lean` | resident grant allow/revocation/expiry/max-action bounds and consumption; scope cleaning/worker contract/default wildcards; autonomy mapping and downgrade/full-grant minting; coordinator authority reconciliation, family grant revocation, full-grant idempotence and auto-safe dispatch admission; goal terminal clearing and heartbeat claim requirements; batch input bounds/dedupe/claim bounds; handoff dispatch/exhaustion/takeback; desktop key/sequence validation bounds/read-last/click/scroll/wait, one-shot claim/cancel/finish fencing; contact email/bundle/label bounds |
 | `MachinaVerification/Projection.lean` | evidence dedupe accounting/membership/blank preservation and budgeted selection accounting/protected retention/fallback/nonempty; request-projection validation (unique ids, unit rules, provider-required refs), floor refusal/retention/pinned/latest-group guarantees, budget bound and omission accounting, working-set instruction protection, gate failure/refusal semantics, context-window fallback/positivity and legacy-budget independence |
 | `MachinaVerification/Tooling.lean` | core tool names/count; loaded/deferred marking acceptance availability/allow-list/visibility and deferred visibility invariance; visible subset of available/allowed; active tool-definition subset/nonempty fail-open; schema compaction preserving non-description fields, dropping description, and description/name bounds; role surface hiding rules (delegated delegation tools, nonresident reply worker, nondelegated peer message); canonical catalog counts and section validation |
+| `MachinaVerification/Broker.lean` | tool-authority overlay composition (ambient mode-escalation denial, coordinator `delegate` worker cap vs direct tool limit, terminal observation `terminal_job` addition without launch capability, sandbox pinning, output tool subset of limit/parent); batch denial ordering (agent allow-list before step surface), output-recovery flag, terminal/compute/MCP timeout clamps, delegate-concurrency clamp, parent-question scope predicate; typed-result normalization, completion-failure shaping and saved-result classification |
+| `MachinaVerification/Routing.lean` | ordered dedupe/add tools and route profile table (read-only profiles exclude `write_file`); base-confidence formula bounds/monotonicity; clarification branch precedence; agent trigger/family score formula and cap; sticky constraint merge with release; operation-scope rules; playbook mapping and subclass priority; context-fit buckets; eligible-route conditions; free-session route filtering subset/properties; auto worker-count exact/bounded rules; version-key padding; tier budgets; playbook/candidate predicates |
+| `MachinaVerification/Artifacts.lean` | whole-line-or-pointer packing with separator budget bound, omission/pointer accounting, emitted-origin and pointer-subset invariants; disclosure never cut and still bounded; search stopword filtering/dedupe/16-term cap; stable candidate priority sort length/membership and bounded reducer packing/omitted pointer; token/flag/count cleaning; disclosure-claim precedence; cursor-version, rank-limit, page/cursor validation bounds and artifact constants |
+| `MachinaVerification/Rag.lean` | weighted RRF result-id union/first-occurrence ordering (`fuseKeys`), contribution membership/positivity, rank-denominator and weight monotonicity; reranker selection matrix (none/cohere/local/http/auto local-first), unknown-backend fallback and positive timeout default; identity rerank top-k bounds; language alias normalization and token-estimate monotonicity |
+| `MachinaVerification/Protocol.lean` | platform contract core-operation table and known/unknown operation resolution; question text/option-count bounds, option dedupe/cap, pending-for-owner and can-answer ownership/session/turn predicates, allow-other answer rules; configured-secret placeholder classification, reasoning-effort vocabulary normalization and boolean string coercion |
 
 `MachinaTests` also executes concrete model checks (`#guard` examples live in each
 module) and cross-checks selected fixtures from the real Python export against Lean
@@ -61,14 +66,20 @@ model computations.
   authority composition, resident grants/scope/email/modes/batch validation/handoffs/
   desktop action & sequence specs, evidence & request projection/working set/context
   windows, tool projection/surface/schema compaction, capability catalog/self-model
-  counts). The checked-in golden file pins 285 deterministic key/value lines, and
-  `MachinaTests` executes 421 model/conformance checks (cross-checking selected
-  fixtures against Lean model computations).
+  counts, broker authority overlay/denial/timeouts/typed-result guards, routing
+  confidence/scores/context-fit/eligibility/free-session/worker-count/version/tier and
+  playbook/scope/constraint helpers, line packing/reducers/text search/artifact cleaner
+  and disclosure/cursor helpers, RRF/reranker selection/chunker language and token
+  helpers, and platform contract/question/config-validation helpers). The checked-in
+  golden file pins 544 deterministic key/value lines, and `MachinaTests` executes 709
+  model/conformance checks (cross-checking selected fixtures against Lean model
+  computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
-  context-window, and resident-delegation suites (plus the existing 337-file Python,
-  111-file UI, and 8-check Swift suites which remain the authoritative behavioral tests
-  for unmodeled subsystems).
+  context-window, resident-delegation, line-pack, platform-contract, questions,
+  model-routing, agent-routing, playbooks, task-descriptor, tool-batch and chunking
+  suites (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites
+  which remain the authoritative behavioral tests for unmodeled subsystems).
 - TypeScript UI targeted node tests and Swift `notch/test-native.sh`.
 
 ## What remains unmodeled (and why)
@@ -82,9 +93,12 @@ secret scanners, near-duplicate lexical similarity, injected tokenizer counting,
 artifact view replacement and full multi-pass fit loops, live tool registry execution
 (`tool_search`/`tool_invoke`/`tool_load` side effects), child-session/team-mesh
 orchestration, resident daemon/heartbeat/RSI/life pipelines, SHA-256 collision
-resistance/UUID determinism/idempotency hashing, and all external harness/MCP/plugin
-runtimes. The coverage matrix records an explicit unmodeled reason for every such row;
-nothing here is a literal proof of the full program.
+resistance/UUID determinism/idempotency hashing, regex prompt/intent/format detectors,
+floating-point routing/RRF/cost arithmetic, recursive chunk-splitting/overlap and
+format-specific reducer detectors, async question futures/timeouts, config file/env
+precedence and installer/host behavior, and all external harness/MCP/plugin runtimes.
+The coverage matrix records an explicit unmodeled reason for every such row; nothing
+here is a literal proof of the full program.
 
 ## Toolchain setup (already performed in this environment)
 
