@@ -26,3 +26,9 @@ import MachinaVerification.MemoryStore
 import MachinaVerification.Workspace
 import MachinaVerification.Connectors
 import MachinaVerification.RuntimeSupport
+import MachinaVerification.McpAcpA2A
+import MachinaVerification.Interop
+import MachinaVerification.Desktop
+import MachinaVerification.BuiltinTools
+import MachinaVerification.CoreSupport
+import MachinaVerification.QuestionBroker

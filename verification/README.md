@@ -10,12 +10,12 @@ matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 ## What is here
 
 - `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (50
-  subsystem rows; 22 `PROVEN_MODEL+CONFORMANCE`, 18
-  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 5 `NOT_MODELED`) plus
+  subsystem rows; 23 `PROVEN_MODEL+CONFORMANCE`, 22
+  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 0 `NOT_MODELED`) plus
   live-scanned inventories of Python packages, gateway RPC methods (237 across 36
   namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (28 modules, 933
-  theorems, 617 `#guard`s at last regeneration).
+  UI features/tests, Swift sources/checks, and Lean theorems (34 modules, 1158
+  theorems, 752 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -62,6 +62,12 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Workspace.lean` | CR/LF/CRLF scan ordering and line-ending detection (default LF, CRLF, CR, mixed, no-terminator); language/LSP extension mappings and profile cases; revision token 32-lower-hex+digits format; quickopen subsequence/reflexive/append-left and bounded ranked take; review severity normalization/rank, compact findings caps, reviewed-count bound, constants |
 | `MachinaVerification/Connectors.lean` | connector-id/env-name/tool-name/header-name grammars and rejection/bound theorems; disallowed header set/host rejection; literal-loopback classification; OAuth callback path slash/length/character/traversal guards and segment predicates; OAuth mode/auth vocabularies and limits; config timeout/result/concurrency/retry/name/argv bounds |
 | `MachinaVerification/RuntimeSupport.lean` | JSON-RPC/application error codes; local-only transport admission guard; protocol legacy event canonicalization/idempotence; skill-name grammar and content/trigger/metadata bounds, schema/stage vocabulary, slug character lowering/replacement; constraint dedupe/cap, revision clamp, plan caps; observability retention/truncation-with-marker bounds; config enum/range/policy-rule/byte-cap predicates |
+| `MachinaVerification/McpAcpA2A.lean` | MCP mode ceiling/rank admission; bounded-text marker budget; chat-arg validation precedence; UUID shape length/head; ACP mode fallback and exact/prefix tool-kind classification; A2A task-state precedence, history tail bound, timeout clamp, request-id acceptance; MCP/A2A constants |
+| `MachinaVerification/Interop.lean` | platform scopes/removal support; effective-scope clamp/reject; literal prompt mechanism vocabulary; bounded diagnostics length theorem; presence/absence truth tables; retry-model guard; parse-line/line caps; team member/timeout caps; middle-truncation length bound; safe depth/dict/list caps; constants |
+| `MachinaVerification/Desktop.lean` | native-input timeout-warning predicate; browser backend selection precedence; loopback verify/public-URL pre-DNS/blocked-request guards; form origin/submit/field/marker/byte bounds; private-browser/opencli session/site grammars; target/args/timeout/URL guards; settle clamp; rank caps; email validation; constants |
+| `MachinaVerification/BuiltinTools.lean` | private-part/private-file policy with env-prefix exception and append closure; read/edit/page byte bounds; symlink/regular/hard-link checks; command allowlist/blocked args; localhost URL and external-network decision; compute languages/argv/shell payload/timeout/snapshot match; sandbox class/isolation/runtime mapping; crawl bounded ints/constants |
+| `MachinaVerification/CoreSupport.lean` | stagnation round/trailing-K decision; cache-hit/source coherence; context-token fallback accounting; session-create validation precedence/initial state; deliverable cap/basename/satisfied-unmet/scratch; retention gate/preserved types; prompt preview/exempt append/page-refusal/upstream truncation; triage resolution; complexity caps/levels; preselect token filter; embedding-token parse bound |
+| `MachinaVerification/QuestionBroker.lean` | broker bind/unbind lookup replacement/removal; session pending cancellation membership; ask admission precedence/accepted-iff; answer acceptance conditions/rejections/done/cancel-blank bypass; second-answer rejection; question/answer/label/description caps; skip-text substitution; constants |
 
 `MachinaTests` also executes concrete model checks (`#guard` examples live in each
 module) and cross-checks selected fixtures from the real Python export against Lean
@@ -86,18 +92,24 @@ model computations.
   policy-rule/plugin-manifest validation, provider alias/effort/pricing lookups, memory
   category/clamp/proposal/teach/authority validation, workspace line endings/language/
   quick-open ranking/review bounds, connector config/OAuth validation and derive/URL
-  normalization helpers, and runtime gateway/skill/planned-step/observability/config
-  validation helpers). The checked-in golden file pins 834 deterministic key/value
-  lines, and `MachinaTests` executes 1021 model/conformance checks (cross-checking
-  selected fixtures against Lean model computations).
+  normalization helpers, runtime gateway/skill/planned-step/observability/config
+  validation helpers, MCP/ACP/A2A validation and broker/model helpers, interop
+  platform/scope/bounds/harness-helper decisions, desktop/browser/form/private-browser/
+  opencli/Apple validation and design ranking, builtin file/terminal/compute/sandbox/
+  crawl validators, core progress/models/session/deliverables/prompt/tool-view/
+  triage/complexity/serialization helpers, and question-broker lifecycle helpers).
+  The checked-in golden file pins 916 deterministic key/value lines, and `MachinaTests`
+  executes 1112 model/conformance checks (cross-checking selected fixtures against Lean
+  model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
   context-window, resident-delegation, line-pack, platform-contract, questions,
   model-routing, agent-routing, playbooks, task-descriptor, tool-batch, chunking,
   repair-gate/intent, steering, turn-state, provider-failure/loopback and shell-jobs
-  suites, plus targeted connector/workspace/skill/config tests where pure
-  (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites which
-  remain the authoritative behavioral tests for unmodeled subsystems).
+  suites, plus targeted connector/workspace/skill/config/interop/harness/a2a/acp/
+  questions/session/opencli/web-form/terminal/compute/sandbox/file-edit tests where
+  pure (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites
+  which remain the authoritative behavioral tests for unmodeled subsystems).
 - TypeScript UI targeted node tests and Swift `notch/test-native.sh`.
 
 ## What remains unmodeled (and why)
@@ -118,9 +130,40 @@ config file/env precedence and installer/host behavior, cron datetime arithmetic
 subprocess/process-group/cancellation scheduling, DNS/TLS/SSRF/network clients,
 DB/migrations/crypto/keychain backends, skill injection/rule regex engines, LSP and
 git/gh execution, snapshot/diff persistence, connector network/OAuth browser/stdio
-transports, plugin subprocess JSON-RPC transport, and all external harness runtimes.
+transports, plugin subprocess JSON-RPC transport, MCP stdio/ACP/A2A HTTP transports,
+external harness CLI execution/auth files, OS accessibility/TCC and AppleScript/JXA,
+Playwright/Chrome/DOM/HTTP/DNS/forms, filesystem fd/TOCTOU/shell/container execution,
+async question futures/timeouts/event emission, and all external harness/MCP/plugin
+runtimes.
 The coverage matrix records an explicit unmodeled reason for every such row; nothing
 here is a literal proof of the full program.
+
+## Remaining coverage status and limits
+
+At last regeneration there are **0 `NOT_MODELED` rows**. Status is deliberately
+conservative:
+
+- `PROVEN_MODEL+CONFORMANCE` (23 rows) have universal Lean theorems over their pure
+  deterministic kernels plus real-Python conformance fixtures/tests. External effects
+  (DB/transactions, OS/TCC, network/TLS, subprocess/streaming, UI/Swift) remain
+  explicitly unmodeled per row.
+- `MODEL_CHECKED+CONFORMANCE` (22 rows) have executable Lean models/invariants and
+  conformance fixtures/tests, but still omit at least one deterministic kernel detail
+  (for example regex/language classification tables, floating-point RRF/cost/ranking
+  arithmetic, exact tokenizer/Unicode parsing, or handler-level serialization) in
+  addition to external runtime behavior. Their row-level `unmodeled` notes list the
+  exact gaps; no full-subsystem proof is claimed.
+- `CONFORMANCE` (5 rows) are external-runtime/UI/Swift/protocol surfaces validated by
+  repository tests and inventory scans only: `oidc-auth`, `rest-api`, `cli`,
+  `ui-typescript`, `notch-swift`.
+
+Recent upgrades in milestone 6 moved all five previously `NOT_MODELED` rows
+(`mcp-server-acp-a2a`, `interop-harnesses`, `desktop-native-apple`,
+`builtin-tools-files-terminal-web`, `core-runtime-support`) to
+`MODEL_CHECKED+CONFORMANCE`. `questions-ask-user` was promoted from
+`MODEL_CHECKED+CONFORMANCE` to `PROVEN_MODEL+CONFORMANCE` after modeling the pure
+question-broker bind/unbind/cancel/ask/answer state machine while leaving async
+waiting and transport runtime unmodeled.
 
 ## Toolchain setup (already performed in this environment)
 

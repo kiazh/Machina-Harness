@@ -85,6 +85,26 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_changes_reviews.py" \
   "$ROOT/tests/test_workspace_git_review.py" \
   "$ROOT/tests/test_config_home.py" \
+  "$ROOT/tests/test_interop_fast.py" \
+  "$ROOT/tests/test_harness_jobs.py" \
+  "$ROOT/tests/test_harness_communications.py" \
+  "$ROOT/tests/test_harness_config.py" \
+  "$ROOT/tests/test_harness_inventory.py" \
+  "$ROOT/tests/test_harness_team.py" \
+  "$ROOT/tests/test_core_helper_extractions.py" \
+  "$ROOT/tests/test_deliverable_discipline.py" \
+  "$ROOT/tests/test_web_form.py" \
+  "$ROOT/tests/test_web_tool_limits.py" \
+  "$ROOT/tests/test_terminal_network_guard.py" \
+  "$ROOT/tests/test_compute_tool.py" \
+  "$ROOT/tests/test_sandbox_backends.py" \
+  "$ROOT/tests/test_mcp_session_parse.py" \
+  "$ROOT/tests/test_a2a.py" \
+  "$ROOT/tests/test_acp_bridge.py" \
+  "$ROOT/tests/test_questions.py" \
+  "$ROOT/tests/test_session_service.py" \
+  "$ROOT/tests/test_opencli.py" \
+  "$ROOT/tests/test_edit_file.py" \
   "$ROOT/tests/test_cli_command_set.py" \
   "$ROOT/tests/test_approval_service_parity.py"
 

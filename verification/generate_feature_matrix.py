@@ -677,7 +677,7 @@ ROWS = [
     {
         "id": "mcp-server-acp-a2a",
         "area": "MCP server (stdio shim), ACP editor bridge, A2A JSON-RPC endpoint",
-        "status": "NOT_MODELED",
+        "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/mcp_server/__main__.py",
             "machina/mcp_server/__init__.py",
@@ -692,9 +692,9 @@ ROWS = [
             "tests/test_a2a_idempotency.py",
             "tests/test_a2a_pending.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "Stdio framing, protocol schemas, subprocess group killing, ACP permission translation, A2A HTTP JSON-RPC. Repository tests are the evidence.",
+        "lean": ["verification/lean/MachinaVerification/McpAcpA2A.lean"],
+        "evidence": "McpAcpA2A.lean: mode-rank ceiling admission/reflection/ask-full; bounded-text short/budget-marker length; chat-arg validation precedence/ok-iff; UUID shape length/head/position predicates; ACP mode fallback and exact/prefix tool-kind precedence; A2A task-state active>pending>stale-working precedence, history tail length/input bound, timeout clamp bounds, request-id acceptance, MCP/A2A constants. Fixtures mcp.*, acp.*, a2a.* cross-checked.",
+        "unmodeled": "Stdio/HTTP transport and framing, subprocess spawning/cancellation/thread joins, database sessions/claims/approval queries, regex session/reply/request parsing, redaction engine, ACP SDK object construction, A2A gateway/HTTP dispatch/streaming. Repo tests + fixtures cover these.",
     },
     {
         "id": "mcp-client-connectors",
@@ -727,7 +727,7 @@ ROWS = [
     {
         "id": "interop-harnesses",
         "area": "External harness interop: OpenCode/Codex/Hermes detection, registration, bounded delegation, meta-harness hints",
-        "status": "NOT_MODELED",
+        "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/interop.py",
             "machina/core/harness_inventory.py",
@@ -749,9 +749,9 @@ ROWS = [
             "tests/test_harness_config.py",
             "tests/test_refactor_tools_interop.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "External CLI execution/auth files, subprocess supervision, harness detection heuristics, background jobs. Approval/authority boundary relies on the modeled policy/approval kernel at the tool layer.",
+        "lean": ["verification/lean/MachinaVerification/Interop.lean"],
+        "evidence": "Interop.lean: platform scope table/removal support, effective-scope clamping/rejection, literal prompt mechanism vocabulary/unknown rejection, bounded-text limit theorem, presence/absence truth tables, retry-model guard conjuncts, parse-line/line caps, team member cap 1..8 and timeout cap, middle-truncation length bound, safe depth/dict/list caps, interop/harness/communications constants. Fixtures interop.* cross-checked.",
+        "unmodeled": "External CLI execution/auth/config files, subprocess supervision/cancellation, regex listing/ANSI/credit/model-suggestion parsing, secret redaction regex engine, live HTTP model discovery, SQLite communications persistence, meta-harness vector/route scoring and availability probes, meta-harness tool orchestration. Repo tests + fixtures cover these.",
     },
     {
         "id": "plugins",
@@ -922,7 +922,7 @@ ROWS = [
     {
         "id": "desktop-native-apple",
         "area": "Desktop/native tools: computer-use, accessibility, Apple Mail/Calendar, browser automation, screen/voice surfaces",
-        "status": "NOT_MODELED",
+        "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/desktop",
             "machina/tools/computer.py",
@@ -946,9 +946,9 @@ ROWS = [
             "tests/test_web_verify_snapshot.py",
             "tests/test_opencli.py",
         ],
-        "lean": [],
-        "evidence": "Policy model covers desktop review requirement and irreversible-send confirmation at the permission layer; native execution is unmodeled.",
-        "unmodeled": "OS accessibility/TCC permissions, UI automation, headless browser processes, AppleScript/shortcuts, screenshot/speech/voice. Repository + notch tests only.",
+        "lean": ["verification/lean/MachinaVerification/Desktop.lean"],
+        "evidence": "Desktop.lean: native-input timeout-warning predicate; snapshot/text caps; browser backend selection precedence/refusals; loopback verify-URL guard; check-action vocabulary; public-URL pre-DNS decision and blocked-request scheme model; form origin/submit/field/marker/byte bounds; private-browser/opencli session/site grammars; target/opencli-args/timeout/URL guards; settle clamp, rank top/minimum bound, Apple recipient validation, constants. Fixtures desktop.* cross-checked (plus pre-existing Resident desktop action/sequence fixtures).",
+        "unmodeled": "OS accessibility/TCC permissions, agent-desktop subprocess execution/JSON envelopes, AppleScript/JXA execution, Playwright/Chrome process control, DNS resolution and HTTP/SSRF networking, HTML/DOM extraction, form submission network, waiting/ref, screenshot/voice surfaces. Policy model covers desktop review and irreversible-send confirmation; repo + notch tests cover execution.",
     },
     {
         "id": "jobs-cron-scripts",
@@ -1084,7 +1084,7 @@ ROWS = [
     {
         "id": "builtin-tools-files-terminal-web",
         "area": "Built-in tool implementations: files/repo, terminal/compute/sandbox, web/browser/opencli/form, file edits and repo staging",
-        "status": "NOT_MODELED",
+        "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/tools/file.py",
             "machina/tools/terminal.py",
@@ -1119,9 +1119,9 @@ ROWS = [
             "tests/test_web_verify_snapshot.py",
             "tests/test_agency_browser_fallback.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "Filesystem read-before-write/edit matching, shell parsing/execution, process sandboxing, network/DNS/SSRF/browser automation, form/desktop automation. Authorization for these tools is decided by the modeled policy kernel; tool execution itself is validated by repository tests only.",
+        "lean": ["verification/lean/MachinaVerification/BuiltinTools.lean"],
+        "evidence": "BuiltinTools.lean: private-part/private-file policy with env-prefix exception and append closure; read/edit/scan/page byte bounds; symlink/regular/hard-link write checks; command allowlist, blocked-arg policy, localhost URL allowance and external-network decision; compute language parsing/executable selection/shell payload, timeout bound, broker snapshot exact-match; sandbox class/isolation/runtime mapping; crawl bounded-int predicate and constants. Fixtures builtin.* cross-checked; Desktop.lean covers browser/opencli/form/design kernels.",
+        "unmodeled": "Filesystem syscalls, fd-anchored reads/writes, symlink/hard-link TOCTOU, glob/search scanning, shell parsing/subprocess/process-group execution, process sandboxing and container/WASM runtime behavior, DNS/SSRF/network/browser automation, HTML/text extraction, crawl robots handling, edit/search matching heuristics. Authorization is decided by the modeled policy kernel; repo tests cover execution.",
     },
     {
         "id": "platform-contract-config",
@@ -1146,7 +1146,7 @@ ROWS = [
     {
         "id": "questions-ask-user",
         "area": "Structured questions: ask_user option cleanup/question bounds, durable question broker, resident question answering authorization",
-        "status": "MODEL_CHECKED+CONFORMANCE",
+        "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": ["machina/core/questions.py", "machina/tools/questions.py"],
         "tests": [
             "tests/test_questions.py",
@@ -1154,15 +1154,16 @@ ROWS = [
         ],
         "lean": [
             "verification/lean/MachinaVerification/Protocol.lean",
+            "verification/lean/MachinaVerification/QuestionBroker.lean",
             "verification/lean/MachinaVerification/Auth.lean",
         ],
-        "evidence": "Protocol.lean: questionTextValid_bounds, cleanOptionLabelsModel_length_le, optionsAcceptedModel_bounds, pendingForOwnerModel_props, canAnswerModel_props, answerAcceptedModel_props/rejects_other_label; plus Auth notch-only question ownership predicate. Fixtures protocol.questions.* cross-checked.",
-        "unmodeled": "Async future waiting/timeout/cancellation mechanics, durable question persistence (if any), gateway event emission/transport, resident DB ownership queries/turn interruption-resume, tool wrapper integration. Repo tests + fixtures cover these.",
+        "evidence": "Protocol.lean: questionTextValid_bounds, cleanOptionLabelsModel_length_le, optionsAcceptedModel_bounds, pendingForOwnerModel_props, canAnswerModel_props, answerAcceptedModel_props/rejects_other_label; Auth.lean notch-only question ownership predicate; QuestionBroker.lean: bind/unbind lookup replacement/removal, session pending cancellation membership, unbind no-pending theorem, askAdmissionModel accepted-iff/precedence, answerAcceptedModel conditions/rejections/done/cancel-blank bypass, markAnswered rejects second answer, question/answer/label/description caps, skip-text substitution, constants. Fixtures protocol.questions.* + questions.broker.* cross-checked.",
+        "unmodeled": "Async future waiting/timeout/cancellation mechanics, ContextVar wait hooks, gateway event emission/transport, resident DB ownership queries/turn interruption-resume, listener exceptions, tool wrapper integration. Unicode whitespace/casefold normalization and ellipsis formatting details are conformance-tested rather than separately modeled. Repo tests + fixtures cover these runtime/conformance pieces.",
     },
     {
         "id": "core-runtime-support",
         "area": "Core runtime support modules: session/storage/model-step/prompt/serialization/tool-view helpers, orchestration helpers, controller triage/wiring, package glue and auxiliary runtime modules",
-        "status": "NOT_MODELED",
+        "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/core",
             "machina/controller",
@@ -1208,9 +1209,9 @@ ROWS = [
             "tests/test_task_run.py",
             "tests/test_plan_publish.py",
         ],
-        "lean": [],
-        "evidence": "—",
-        "unmodeled": "Support/glue modules not individually segregated into a proven kernel: serialization, model response/step parsing, prompt/session/storage helpers, orchestration helpers, controller heuristics, package entry glue, memory scorer/embedding/rl/economy helpers, plan publication, resident setup/worker updates. Repository tests only; plan/approval/memory-build pieces they call are covered by the modeled rows where applicable.",
+        "lean": ["verification/lean/MachinaVerification/CoreSupport.lean"],
+        "evidence": "CoreSupport.lean: stagnation round/trailing-K decision; cache-hit/source coherence correction; context-token fallback accounting; session-create validation precedence/initial-state presence; deliverable cap/basename/satisfied-unmet equivalence/scratch vocabulary; retention gate/preserved types; prompt preview limits, exempt append cap, page-refusal bound, upstream-truncation table; stagnation tool/result-key vocabularies; triage resolution; complexity cap/level partition; normalized-query token filter bound; embedding-token parsing bound. Fixtures core.* cross-checked.",
+        "unmodeled": "Database/model/provider IO, streaming, actual tokenization/regex task classifiers, filesystem/artifact storage, prompt rendering/assembly, session persistence, controller tracing hooks, memory embeddings/scorer/rl/economy, plan publication, resident setup/worker updates, package glue, and auxiliary helpers not individually modeled here (covered by repo tests or other modeled rows where applicable).",
     },
     {
         "id": "ui-typescript",

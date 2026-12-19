@@ -15,6 +15,7 @@ Lean test executable against the formal models.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
 import shutil
@@ -3274,6 +3275,682 @@ def main() -> int:
     except gw_errors.RpcError as exc:
         coerce_transport_rejected = exc.code == gw_errors.INVALID_PARAMS
     emit("runtime.config.coerce_transport_rejected", coerce_transport_rejected)
+
+    # ── Milestone 6: MCP server / ACP bridge / A2A bridge ───────────────
+    from machina.mcp_server import (
+        _bounded as mcp_bounded,
+        _chat_command,
+        _extract_reply,
+        _parse_pending_approvals,
+        _parse_session_id,
+        _strip_pause_lines,
+        _validate_chat_args,
+        MAX_PROMPT_CHARS,
+        MAX_REPLY_CHARS,
+        MAX_ERROR_CHARS,
+        MAX_STATUS_CHARS,
+        MAX_OUTPUT_CHARS,
+        MAX_STDERR_CHARS,
+        VALID_MODES,
+        _MODE_RANK,
+    )
+    from machina import acp_bridge
+    from machina.api.routes import a2a
+
+    emit("mcp.args.valid", _validate_chat_args("hello", None, None) == "")
+    emit("mcp.args.empty", _validate_chat_args("  ", None, None).startswith("prompt must be"))
+    emit("mcp.args.too_long",
+         _validate_chat_args("x" * (MAX_PROMPT_CHARS + 1), None, None).startswith("prompt exceeds"))
+    emit("mcp.args.session_invalid",
+         _validate_chat_args("hi", "not-a-uuid", None).startswith("session_id is not a valid"))
+    emit("mcp.args.mode_invalid",
+         _validate_chat_args("hi", None, "bogus").startswith("mode must be one of"))
+    emit("mcp.args.mode_upper_ok", _validate_chat_args("hi", None, " FULL ") == "")
+    emit("mcp.command.shape",
+         _chat_command("-i", "sess", " workspace ") ==
+           [__import__("sys").executable, "-m", "machina", "chat", "-q", "--session",
+            "sess", "--mode", "workspace", "--", "-i"])
+    uid = "12345678-1234-1234-1234-123456789abc"
+    emit("mcp.parse_session.stderr",
+         _parse_session_id("reply", f"Session ID: {uid}\n") == uid)
+    emit("mcp.parse_session.header",
+         _parse_session_id(f"Resuming session: {uid}\nreply", "") == uid)
+    emit("mcp.parse_session.none", _parse_session_id("no session here", "") is None)
+    emit("mcp.extract_reply",
+         _extract_reply(f"New session: {uid}\nModel: m (p)\nhello\n") == "hello")
+    emit("mcp.pause_lines",
+         _strip_pause_lines("keep\nWaiting for approval.\nrequest abc (x)\n✗ nope\n") == "keep")
+    pending = _parse_pending_approvals("request abc (detail here)\nrequest z_1\n")
+    emit("mcp.pending_parse",
+         pending == [{"request_id": "abc", "detail": "detail here"}, {"request_id": "z_1"}])
+    emit("mcp.bounded",
+         mcp_bounded("hello", 10) == "hello" and
+         mcp_bounded("hello world", 5) == "\n[truncated]" and
+         len(mcp_bounded("hello world", 5)) == 12 and
+         mcp_bounded("x" * 50, 0) == "\n[truncated]")
+    emit("mcp.constants",
+         MAX_PROMPT_CHARS == 8000 and MAX_REPLY_CHARS == 16000 and
+         MAX_ERROR_CHARS == 2000 and MAX_STATUS_CHARS == 4000 and
+         MAX_OUTPUT_CHARS == 64000 and MAX_STDERR_CHARS == 8000 and
+         VALID_MODES == ("ask", "workspace", "sandbox", "full") and
+         _MODE_RANK == {"ask": 0, "workspace": 1, "sandbox": 2, "full": 3})
+
+    mode_state = acp_bridge._mode_state("sandbox")
+    bad_mode_state = acp_bridge._mode_state("bogus")
+    emit("acp.mode_state",
+         mode_state.current_mode_id == "sandbox" and
+         [m.id for m in mode_state.available_modes] == ["ask", "workspace", "sandbox", "full"] and
+         bad_mode_state.current_mode_id == "ask")
+    emit("acp.tool_kind",
+         acp_bridge._tool_kind({"operation": "file.read"}) == "read" and
+         acp_bridge._tool_kind({"operation": "terminal.exec"}) == "execute" and
+         acp_bridge._tool_kind({"operation": "search.query"}) == "search" and
+         acp_bridge._tool_kind({"operation": "mystery"}) == "other")
+    emit("acp.target_title",
+         acp_bridge._target_title({"operation": "run", "targets": ["a"]}) == "run: a" and
+         acp_bridge._target_title({}) == "action" and
+         len(acp_bridge._target_title({"operation": "x" * 300, "targets": ["y" * 300]})) == 240)
+    block_text = _types.SimpleNamespace(text="hello", uri=None)
+    block_uri = _types.SimpleNamespace(text=None, uri="file:///a.txt")
+    emit("acp.prompt_text",
+         acp_bridge._prompt_text([block_text, block_uri]) == "hello\n[resource: file:///a.txt]" and
+         acp_bridge._prompt_text([block_text]) == "hello" and
+         acp_bridge._prompt_text([]) == "")
+
+    card = a2a.agent_card("https://example.com/")
+    emit("a2a.agent_card",
+         card["protocolVersion"] == "1.0" and card["url"] == "https://example.com/a2a" and
+         card["preferredTransport"] == "JSONRPC" and
+         card["capabilities"] == {"streaming": False, "pushNotifications": False,
+                                  "stateTransitionHistory": True} and
+         card["defaultInputModes"] == ["text/plain"] and
+         card["defaultOutputModes"] == ["text/plain"] and
+         [s["id"] for s in card["skills"]] == ["code", "shell", "research", "mcp"])
+    emit("a2a.text_parts",
+         a2a._text_from_parts([{"kind": "text", "text": " hi "},
+                               {"kind": "image", "text": "x"},
+                               {"kind": "text", "text": " "},
+                               {"kind": "text", "text": "there"}]) == "hi\nthere" and
+         a2a._text_from_parts("not-list") == "" and
+         a2a._text_from_parts([]) == "")
+    task_uuid = uuid.UUID(uid)
+    history = [{"role": "assistant" if i % 2 else "user", "content": f"m{i}"} for i in range(25)]
+    payload = a2a._task_payload(task_uuid, "completed", {"updatedAt": "2026-01-01T00:00:00+00:00"}, history)
+    emit("a2a.task_payload",
+         payload["id"] == uid and payload["contextId"] == uid and
+         payload["status"] == {"state": "completed", "timestamp": "2026-01-01T00:00:00+00:00"} and
+         len(payload["history"]) == 20 and payload["history"][0]["content"] == "m5" and
+         payload["artifacts"][0]["name"] == "answer" and
+         payload["artifacts"][0]["parts"] == [{"kind": "text", "text": "m23"}] and
+         len(payload["artifacts"][0]["artifactId"]) == 16)
+    empty_payload = a2a._task_payload(task_uuid, "working", {}, [])
+    emit("a2a.task_payload_empty",
+         "history" not in empty_payload and "artifacts" not in empty_payload)
+    emit("a2a.request_id",
+         a2a._request_id({"id": "s"}) == "s" and a2a._request_id({"id": 7}) == 7 and
+         a2a._request_id({"id": 1.5}) is None and a2a._request_id({}) is None)
+    emit("a2a.error_shape",
+         a2a._error(7, -32602, "bad") ==
+           {"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "bad"}})
+    emit("a2a.constants",
+         a2a._MAX_A2A_BODY_BYTES == 1_000_000 and a2a._MAX_MESSAGE_ID_CHARS == 128 and
+         a2a._A2A_TIMEOUT_SECONDS == 300.0 and a2a._A2A_POLL_SECONDS == 1.0)
+
+    # ── Milestone 6: external harness interop ───────────────────────────
+    from machina import interop
+    from machina.core import harness_inventory, harness_jobs, harness_team, harness_communications
+
+    emit("interop.platforms",
+         set(interop.PLATFORMS) == {"opencode", "codex", "hermes"} and
+         interop.resolve_platform(" Codex ").key == "codex" and
+         _raises(lambda: interop.resolve_platform("unknown")) and
+         interop.PLATFORMS["opencode"].supports_scopes == ("project", "global") and
+         interop.PLATFORMS["codex"].supports_scopes == ("global",) and
+         interop.PLATFORMS["hermes"].supports_scopes == ("global",))
+    emit("interop.argv",
+         interop.remove_argv(interop.PLATFORMS["opencode"], "opencode") is None and
+         interop.remove_argv(interop.PLATFORMS["codex"], "codex") ==
+           ["codex", "mcp", "remove", "machina"] and
+         interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "project") ==
+           ["opencode", "mcp", "add", "machina", "--", *interop.server_command()] and
+         interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "global") ==
+           ["opencode", "mcp", "add", "--global", "machina", "--", *interop.server_command()])
+    emit("interop.effective_scope",
+         interop._effective_scope(interop.PLATFORMS["opencode"], "project") == ("project", []) and
+         interop._effective_scope(interop.PLATFORMS["codex"], "global") == ("global", []) and
+         interop._effective_scope(interop.PLATFORMS["codex"], "project")[0] == "global" and
+         bool(interop._effective_scope(interop.PLATFORMS["codex"], "project")[1]) and
+         _raises(lambda: interop._effective_scope(interop.PLATFORMS["codex"], "bogus")))
+    lit_opencode = interop._literal_prompt_invocation("opencode", ["opencode", "run"], "/bin/oc", "-i")
+    lit_codex = interop._literal_prompt_invocation("codex", ["codex", "exec"], "/bin/cx", "-i")
+    lit_hermes = interop._literal_prompt_invocation("hermes", ["hermes", "chat"], "/bin/hm", "-i")
+    emit("interop.literal_prompt",
+         lit_opencode is not None and lit_opencode[1] is None and
+         lit_opencode[0][-2:] == ["--", "-i"] and
+         lit_codex is not None and lit_codex == (["/bin/cx", "exec", "-"], "-i") and
+         lit_hermes is not None and lit_hermes[1] == "-i" and
+         "--query-file" in lit_hermes[0] and lit_hermes[0][-1] == "stream-json" and
+         interop._literal_prompt_invocation("bogus", ["x", "y"], "/bin/x", "p") is None)
+    emit("interop.bounded",
+         interop._bounded("hello world", 5) == "\n[tru" and
+         interop._bounded("x" * 20, 0) == "" and
+         interop._bounded("x" * 20, 20) == "x" * 20 and
+         len(interop._bounded("x" * 20, 5)) == 5 and
+         interop._strip_ansi("\x1b[31mred\x1b[0m") == "red")
+    emit("interop.parse_listing",
+         interop._clean_row("machina connected") == ("machina", "connected") and
+         interop._clean_row("name x") is None and
+         interop._clean_row("────") is None and
+         interop._parse_text_listing("machina   connected\nother disabled\n") ==
+           [("machina", "connected"), ("other", "disabled")] and
+         interop._parse_codex_listing(
+           json.dumps([{"name": "machina", "enabled": False, "disabled_reason": "x"}]),
+           json_mode=True) == [("machina", "disabled (x)")] and
+         interop._parse_codex_listing(json.dumps({"servers": [{"name": "machina"}]}),
+                                      json_mode=True) == [("machina", "enabled")] and
+         _raises(lambda: interop._parse_codex_listing("{}", json_mode=True)))
+    emit("interop.with_model",
+         interop._with_model(["codex", "exec", "--", "hi"], "codex", "m1") ==
+           ["codex", "exec", "-m", "m1", "--", "hi"] and
+         interop._with_model(["hermes", "chat", "--query-file", "-"], "hermes", "m1") ==
+           ["hermes", "chat", "-m", "m1", "--query-file", "-"] and
+         interop._command_with_model(["codex", "-m", "old", "exec"], "new") ==
+           ["codex", "-m", "new", "exec"] and
+         interop._command_with_model(["codex", "exec"], "new") ==
+           ["codex", "-m", "new", "exec"])
+    emit("interop.retry_command",
+         interop._suggested_retry_command(
+           "hermes", ["hermes", "chat"], "switch to 'deepseek/deepseek-chat'", "") ==
+           ["hermes", "-m", "deepseek/deepseek-chat", "chat"] and
+         interop._suggested_retry_command(
+           "codex", ["codex", "exec"], "switch to 'deepseek/x'", "") is None and
+         interop._suggested_retry_command(
+           "hermes", ["hermes", "chat"], "switch to 'other/model'", "") is None and
+         interop._suggested_retry_command(
+           "hermes", ["hermes", "-m", "x", "chat"], "switch to 'deepseek/x'", "") is None and
+         interop._is_credit_failure("Please add credits") and
+         not interop._is_credit_failure("all good"))
+    emit("interop.constants",
+         interop.VERSION_TIMEOUT_SECONDS == 10.0 and
+         interop.LIST_TIMEOUT_SECONDS == 20.0 and
+         interop.ACTION_TIMEOUT_SECONDS == 30.0 and
+         interop.RUNNING_TIMEOUT_SECONDS == 5.0 and
+         interop.MAX_OUTPUT_CHARS == 32_000 and interop.MAX_STDERR_CHARS == 8_000 and
+         interop.MAX_VERSION_CHARS == 200 and interop.MAX_DETAIL_CHARS == 500 and
+         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes"} and
+         interop._MODEL_FAMILY == "deepseek" and
+         len(interop._CREDIT_FAILURE_HINTS) == 8)
+    emit("interop.team_cap",
+         harness_team.DEFAULT_MAX_MEMBERS == 4 and harness_team.MAX_MEMBERS == 8 and
+         harness_team.DEFAULT_MEMBER_TIMEOUT == 300.0 and
+         harness_team.MAX_MEMBER_TIMEOUT == 1800.0 and
+         len(harness_team.plan_team("explain this", max_members=100).members) <= 8)
+    emit("interop.inventory_parse",
+         harness_inventory._parse_lines("# c\n a \n\n b") == ("a", "b") and
+         harness_inventory._parse_lines("x" * 400)[0] == "x" * 300 and
+         len(harness_inventory._parse_lines("\n".join("x" for _ in range(300)))) == 200 and
+         harness_inventory._parse_models("provider/model extra\nnoslash\n") ==
+           ("provider/model",) and
+         harness_inventory._parse_auth("Provider\nopenai\nopenai\n") == ("openai",) and
+         harness_inventory._parse_mcp("name x\nmachina alpha\nmachina\n") == ("machina",))
+    agents = harness_inventory._parse_agents(
+        json.dumps([{"id": "a", "name": "N", "description": "d", "mode": "m"}]))
+    emit("interop.inventory_agents",
+         agents == ({"id": "a", "name": "N", "description": "d", "mode": "m"},) and
+         harness_inventory._parse_agents("[]") == () and
+         harness_inventory._parse_agents("not json") == ())
+    visible = harness_jobs._visible_output(
+        "line one\nsession_id: x\nTemporarily unavailable\nline two")
+    emit("interop.jobs_helpers",
+         harness_jobs.MAX_JOBS == 64 and
+         harness_jobs.MAX_RUNNING_PER_SESSION == 8 and
+         harness_jobs.MAX_STDOUT_CHARS == 16000 and
+         harness_jobs.MAX_STDERR_CHARS == 8000 and
+         visible == "line one\nline two\n" and
+         harness_jobs._looks_like_question("Can you clarify?") and
+         not harness_jobs._looks_like_question("done") and
+         harness_jobs._is_transient_failure_line("temporarily unavailable"))
+    bounded_comm = harness_communications._bounded("x" * 1000, 100)
+    emit("interop.comm_helpers",
+         harness_communications.MAX_EVENTS == 1000 and
+         harness_communications.MAX_BYTES == 4 * 1024 * 1024 and
+         harness_communications.PAYLOAD_MAX_CHARS == 12000 and
+         len(bounded_comm[0]) <= 100 and bounded_comm[1] is True and
+         harness_communications._bounded("short", 100) == ("short", False) and
+         harness_communications._safe_value({"api_key": "secret", "ok": "v"}) ==
+           {"api_key": "[REDACTED]", "ok": "v"} and
+         harness_communications._safe_value("x", depth=9) == "[nested content omitted]" and
+         len(harness_communications._safe_value({str(i): i for i in range(100)})) == 60 and
+         len(harness_communications._safe_value(list(range(100)))) == 31 and
+         harness_communications.canonical_session("bad") is None and
+         harness_communications.canonical_session(uid) == uid)
+
+    # ── Milestone 6: desktop / native / browser / form / Apple kernels ──
+    from machina.tools import computer, browser, web_browse, web_form, private_browser
+    from machina.tools import opencli, design_extract, apple
+
+    emit("desktop.computer_constants",
+         computer._MAX_OUTPUT == 256_000 and computer._MAX_ERROR_OUTPUT == 16_000 and
+         computer._MAX_SNAPSHOT_LINES == 240 and computer._MAX_SNAPSHOT_CHARS == 24_000 and
+         computer._DEFAULT_TIMEOUT == 30 and
+         computer._NATIVE_INPUT_COMMANDS == {"click", "type", "press", "launch"})
+    emit("desktop.browser_backend",
+         computer._browser_backend("private", "browser") == "private" and
+         computer._browser_backend("opencli", "browser") == "opencli" and
+         computer._browser_backend("auto", "github") == "opencli" and
+         _raises(lambda: computer._browser_backend("private", "github")) and
+         _raises(lambda: computer._browser_backend("bogus", "browser")))
+    browser_args = computer._browser_args({"url": " https://example.com "}, session_id="s1")
+    emit("desktop.browser_args",
+         browser_args == {"site": "browser", "command": "open",
+                          "args": ["https://example.com"], "session": "maki-s1", "timeout": 90} and
+         computer._browser_args({"site": "github", "command": "whoami"}, session_id="s1") ==
+           {"site": "github", "command": "whoami", "args": [], "session": "", "timeout": 90} and
+         _raises(lambda: computer._browser_args({"site": "github"})))
+    computer_spec = computer.action_spec({"action": "list_apps", "app": "Finder"})
+    emit("desktop.computer_spec",
+         computer_spec["operation"] == "tool.computer" and
+         computer_spec["targets"] == ["Finder"] and
+         computer_spec["capabilities"] == ["desktop"] and
+         "network" in computer_spec and
+         computer.action_spec({"app": "x" * 400})["targets"] == ["x" * 240])
+    emit("desktop.browser_verify",
+         browser._validate_url("http://localhost:8000/x") == "http://localhost:8000/x" and
+         browser._validate_url("https://127.0.0.1/x") == "https://127.0.0.1/x" and
+         _raises(lambda: browser._validate_url("")) and
+         _raises(lambda: browser._validate_url("ftp://localhost/x")) and
+         _raises(lambda: browser._validate_url("https://example.com/x")) and
+         _raises(lambda: browser._validate_url("http://u:p@localhost/x")) and
+         browser._CHECK_ACTIONS == frozenset({
+             "click", "fill", "press", "wait", "wait_for_selector", "reload", "set_viewport",
+             "assert_selector", "expect_selector", "assert_text", "expect_text",
+             "assert_attribute", "expect_attribute", "assert_local_storage",
+             "expect_local_storage", "assert_url", "expect_url", "screenshot"}) and
+         browser._ARTIFACT_MAX_BYTES == 50_000_000 and browser._ARTIFACT_MAX_FILES == 500)
+    emit("desktop.web_browse",
+         web_browse.validate_public_url("https://93.184.216.34/x") ==
+           ("https://93.184.216.34/x", ("93.184.216.34",)) and
+         _raises(lambda: web_browse.validate_public_url("")) and
+         _raises(lambda: web_browse.validate_public_url("http://localhost/x")) and
+         _raises(lambda: web_browse.validate_public_url("http://10.0.0.1/x")) and
+         _raises(lambda: web_browse.validate_public_url("ftp://93.184.216.34/x")) and
+         _raises(lambda: web_browse.validate_public_url("https://u:p@93.184.216.34/x")) and
+         web_browse._blocked_request("data:text/html,x") is False and
+         web_browse._blocked_request("ftp://example.com/x") is True and
+         web_browse._blocked_request("http://localhost/x") is True and
+         web_browse._blocked_request("https://93.184.216.34/x") is False and
+         web_browse._MAX_WAIT_MS == 8000 and web_browse._MAX_CHARS == 20000 and
+         web_browse._DEFAULT_WAIT_MS == 2500 and web_browse._DEFAULT_CHARS == 12000 and
+         web_browse._GOTO_TIMEOUT_MS == 60000)
+    emit("desktop.web_form",
+         web_form._public_origin("https://example.com/form") == ("example.com", 443) and
+         web_form._public_origin("https://example.com:8443/x") == ("example.com", 8443) and
+         _raises(lambda: web_form._public_origin("http://example.com/form")) and
+         _raises(lambda: web_form._public_origin("https://u:p@example.com/form")) and
+         _raises(lambda: web_form._public_origin("https://example.com/form#x")) and
+         _raises(lambda: web_form._public_origin("https://example.com/\\x")) and
+         web_form._matches_confirmation("<p>Confirm now</p>", "Confirm now") and
+         not web_form._matches_confirmation("<p>other</p>", "Confirm now") and
+         web_form._MAX_BODY == 192_000 and web_form._MAX_FIELDS == 32 and
+         web_form._MAX_FIELD == 2000 and
+         web_form._INPUT_TYPES == {"text", "email", "url", "tel", "textarea"} and
+         "csrf_token" in web_form._CSRF_FIELDS)
+    emit("desktop.private_browser",
+         private_browser._session("maki") == "maki" and
+         private_browser._session("") == "maki" and
+         private_browser._session("a" * 64) == "a" * 64 and
+         _raises(lambda: private_browser._session("a" * 65)) and
+         _raises(lambda: private_browser._session("bad name")) and
+         private_browser._target("@e12") == '[data-machina-ref="e12"]' and
+         private_browser._target("#id") == "#id" and
+         _raises(lambda: private_browser._target("")) and
+         _raises(lambda: private_browser._target("a" * 501)) and
+         _raises(lambda: private_browser._target("a\x00b")) and
+         private_browser._MAX_TEXT == 12000 and private_browser._MAX_STATE == 24000 and
+         private_browser._MAX_ELEMENTS == 300 and private_browser._MAX_PAGES == 8 and
+         private_browser._IDLE_SECONDS == 900 and private_browser._MAX_TARGET_CHARS == 500)
+    emit("desktop.opencli",
+         opencli._validate_session("abc") == "abc" and
+         _raises(lambda: opencli._validate_session("")) and
+         _raises(lambda: opencli._validate_session("bad name")) and
+         opencli._validate_args(None) == () and opencli._validate_args(["a", "b"]) == ("a", "b") and
+         _raises(lambda: opencli._validate_args(["x"] * 9)) and
+         _raises(lambda: opencli._validate_args(["x" * 4001])) and
+         _raises(lambda: opencli._validate_args(["-flag"])) and
+         _raises(lambda: opencli._validate_args([1])) and
+         _raises(lambda: opencli._validate_args(["bad\x01"])) and
+         opencli._validate_args(["ok\nnext\t"]) == ("ok\nnext\t",))
+    emit("desktop.opencli_plan",
+         _raises(lambda: opencli.plan_opencli(site="Bad Site", command="x")) and
+         _raises(lambda: opencli.plan_opencli(site="browser", command="x", timeout=0)) and
+         _raises(lambda: opencli.plan_opencli(site="browser", command="bogus", session="s")) and
+         _raises(lambda: opencli.plan_opencli(site="github", command="whoami", session="s")) and
+         _raises(lambda: opencli.plan_opencli(site="unknown", command="x")) and
+         opencli.plan_opencli(site="github", command="whoami").argv == ("github", "whoami") and
+         opencli.plan_opencli(site="github", command="whoami").risk == "read" and
+         opencli.plan_opencli(site="twitter", command="post", args=["hello"]).risk == "send" and
+         opencli._DEFAULT_TIMEOUT == 90 and opencli._MAX_TIMEOUT == 180 and
+         opencli._MAX_ARGS == 8 and opencli._MAX_ARG_CHARS == 4000 and
+         opencli._MAX_STDOUT_BYTES == 192000 and opencli._MAX_STDERR_BYTES == 64000 and
+         opencli._MAX_URL_CHARS == 2048 and opencli._DNS_TIMEOUT_SECONDS == 2.0 and
+         opencli._WAIT_KINDS == frozenset({"selector", "text", "time", "xhr"}) and
+         opencli._GET_FIELDS == frozenset({"text", "value", "attributes", "html", "title", "url"}))
+    emit("desktop.design_extract",
+         design_extract._rank(["a", "b", "a", "", " a "], top=1) ==
+           [{"value": "a", "count": 3}] and
+         design_extract._rank(["a", "b"], minimum=2) == [] and
+         design_extract._GOTO_TIMEOUT_MS == 20_000 and
+         design_extract._DEFAULT_SETTLE_MS == 600 and
+         design_extract._MAX_SETTLE_MS == 5000 and
+         design_extract._MAX_ELEMENTS == 4000 and design_extract._MAX_PAGES == 3)
+    apple_error = False
+    try:
+        asyncio.run(apple.apple_mail_draft("no-at-sign", "s", "b"))
+    except Exception as exc:
+        apple_error = type(exc).__name__ == "ToolError"
+    emit("desktop.apple_mail_validation", apple_error)
+
+    # ── Milestone 6: builtin file/terminal/compute/sandbox/crawl ────────
+    import io
+    from machina.tools import file as file_tool, terminal as terminal_tool
+    from machina.tools import compute as compute_tool, sandbox as sandbox_tool
+    from machina.tools import web_crawl
+
+    emit("builtin.file_private",
+         file_tool._private_parts_blocked((".git", "config")) is True and
+         file_tool._private_parts_blocked((".GIT",)) is True and
+         file_tool._private_parts_blocked((".env.example",)) is False and
+         file_tool._private_parts_blocked((".env.local",)) is True and
+         file_tool._private_parts_blocked((".env.production",)) is True and
+         file_tool._private_parts_blocked(("src", "main.py")) is False and
+         file_tool._READ_LINE_CHUNK == 65536 and
+         file_tool._READ_MAX_PAGE_BYTES == 5242880 and
+         file_tool._EDIT_MAX_BYTES == 2097152 and
+         file_tool._READ_TOTAL_SCAN_LINES == 1000 and
+         file_tool._READ_TOTAL_SCAN_BYTES == 1048576 and
+         file_tool._READ_OFFSET_SCAN_BYTES == 1048576)
+    page = file_tool._read_page(io.StringIO("a\nb\nc\n"), offset=1, limit=2, max_bytes=100, path="x")
+    emit("builtin.file_read_page",
+         page == ("a\nb\n", 2, 3, True, False) and
+         _raises(lambda: file_tool._read_page(
+           io.StringIO("a\nb\n"), offset=1, limit=2, max_bytes=1, path="x")))
+    emit("builtin.terminal",
+         terminal_tool._is_local_network_url("http://localhost:8080/x") and
+         terminal_tool._is_local_network_url("http://127.0.0.1/") and
+         terminal_tool._is_local_network_url("http://foo.localhost/") and
+         not terminal_tool._is_local_network_url("https://example.com/x") and
+         terminal_tool._command_uses_external_network("curl https://example.com") and
+         not terminal_tool._command_uses_external_network("curl http://localhost:1/x") and
+         terminal_tool._command_uses_external_network("curl -s") and
+         not terminal_tool._command_uses_external_network("ls -la") and
+         not terminal_tool._command_uses_external_network("") and
+         terminal_tool.ALLOWED_COMMANDS == frozenset({
+             "git", "ls", "cat", "grep", "find", "pytest", "echo", "pwd",
+             "mkdir", "touch", "head", "tail", "wc", "diff"}) and
+         terminal_tool._BLOCKED_ARGS == frozenset({
+             "-exec", "-execdir", "-delete", "-c", "-C", "--config", "-o"}) and
+         terminal_tool.MAX_OUTPUT_CHARS == 64000 and
+         terminal_tool._validate_blocked_args(["git", "status"]) is None and
+         _raises(lambda: terminal_tool._validate_blocked_args(["find", ".", "-exec"])) and
+         _raises(lambda: terminal_tool._validate_blocked_args(["pytest", "--config=x"])))
+    emit("builtin.compute",
+         compute_tool.build_compute_argv("python", "print(1)", container=True) ==
+           (["python3", "-c", "print(1)"], "") and
+         compute_tool.build_compute_argv("python", "x", container=False)[1] == "" and
+         compute_tool.build_compute_argv("node", "x", container=True) == (["node", "-e", "x"], "") and
+         compute_tool.build_compute_argv("shell", "echo hi", container=True) ==
+           (["/bin/sh", "-c", "echo hi"], "echo hi") and
+         _raises(lambda: compute_tool.build_compute_argv("ruby", "x", container=False)) and
+         compute_tool._MAX_TIMEOUT == 300 and compute_tool._MAX_CAPTURE == 2_000_000 and
+         compute_tool._VIEW_CHARS == 900)
+    emit("builtin.sandbox",
+         sandbox_tool.validate_backend(" Docker ") == "docker" and
+         sandbox_tool.validate_backend("") == "disabled" and
+         _raises(lambda: sandbox_tool.validate_backend("bogus")) and
+         sandbox_tool.is_container_backend("gvisor") and
+         not sandbox_tool.is_container_backend("local") and
+         sandbox_tool.is_wasm_backend("wasm") and
+         sandbox_tool.is_isolated_backend("wasm") and
+         not sandbox_tool.is_isolated_backend("local") and
+         sandbox_tool.container_backend("wasm") is False and
+         sandbox_tool.runtime_args("docker") == [] and
+         sandbox_tool.runtime_args("gvisor") == ["--runtime", "runsc"] and
+         sandbox_tool.runtime_args("kata") == ["--runtime", "kata-runtime"] and
+         sandbox_tool.runtime_args("firecracker") == ["--runtime", "kata-runtime"] and
+         "local" in sandbox_tool.isolation_required_error("local"))
+    emit("builtin.crawl",
+         web_crawl._bounded_int("5", name="x", low=1, high=10) == 5 and
+         _raises(lambda: web_crawl._bounded_int(True, name="x", low=1, high=10)) and
+         _raises(lambda: web_crawl._bounded_int("0", name="x", low=1, high=10)) and
+         _raises(lambda: web_crawl._bounded_int("bad", name="x", low=1, high=10)) and
+         web_crawl._CRAWL_TEXT_LIMIT == 60000 and web_crawl._CRAWL_MAX_PAGES == 10 and
+         web_crawl._CRAWL_MAX_DEPTH == 3 and web_crawl._CRAWL_FETCH_TIMEOUT == 30.0 and
+         web_crawl._CRAWL_TOTAL_SECONDS == 110.0)
+
+    # ── Milestone 6: core runtime support helpers ───────────────────────
+    from machina.core import progress, models as core_models, model_response
+    from machina.core import session_service, deliverables, retention, prompt
+    from machina.core import tool_views, serialization
+    from machina.controller import triage, complexity, preselect, wiring
+
+    hist0 = []
+    hist1 = progress.record(hist0, "read_file", " a.txt ", 1)
+    emit("core.progress.record",
+         hist0 == [] and hist1 == [{"tool": "read_file", "target": "a.txt", "new_bytes": 1}])
+    round_a = {"tool": "t", "target": "a", "new_bytes": 0}
+    round_b = {"tool": "t", "target": "a", "new_bytes": 0}
+    round_new = {"tool": "t", "target": "b", "new_bytes": 0}
+    round_bytes = {"tool": "t", "target": "a", "new_bytes": 5}
+    round_empty = {"tool": "t", "target": "", "new_bytes": 0}
+    stale3 = [round_empty, round_empty, round_empty]
+    emit("core.progress.stagnation",
+         progress.round_is_stagnant([round_a, round_b], 1) is True and
+         progress.round_is_stagnant([round_a, round_bytes], 1) is False and
+         progress.stagnant_trailing_count(stale3) == 3 and
+         progress.is_stagnant(stale3) is True and
+         progress.is_stagnant([round_a, round_bytes, round_a, round_a]) is False and
+         progress.is_stagnant([round_a, round_b]) is False and
+         progress.is_stagnant([round_a, round_b, round_a, round_a]) is True and
+         progress.stop_reason(stale3).startswith("stagnant for 3 consecutive rounds") and
+         progress.stop_reason([]) == "continuing: no rounds recorded yet" and
+         progress.stop_reason([round_a, round_bytes]) ==
+           "continuing: recent rounds added new coverage or artifact bytes")
+    r_exact = core_models.LLMResponse(content="", model="m", cache_hit=True)
+    r_semantic = core_models.LLMResponse(content="", model="m", cache_hit=False,
+                                         cache_source="semantic")
+    r_none = core_models.LLMResponse(content="", model="m", cache_hit=False)
+    emit("core.models.cache_coherence",
+         r_exact.cache_hit is True and r_exact.cache_source == "exact" and
+         r_semantic.cache_hit is True and r_semantic.cache_source == "semantic" and
+         r_none.cache_hit is False and r_none.cache_source == "none")
+
+    class _UsageState:
+        session_id = "s1"
+        def __init__(self):
+            self.usage = None
+        def record_usage(self, usage):
+            self.usage = usage
+    class _UsageMetrics:
+        def __init__(self):
+            self.calls = []
+        def record_tokens(self, sid, p, c):
+            self.calls.append((sid, p, c))
+    class _UsageGate:
+        request_tokens = 25
+        effective_budget = 100
+    ustate, umetrics, ugate = _UsageState(), _UsageMetrics(), _UsageGate()
+    uresp = core_models.LLMResponse(content="", model="m",
+                                    usage={"prompt_tokens": 10, "completion_tokens": 5,
+                                           "total_tokens": 15, "credits_used": 0.25})
+    uevent = model_response.record_stream_usage(ustate, uresp, ugate, umetrics)
+    emit("core.model_response.usage",
+         ustate.usage == uresp.usage and umetrics.calls == [("s1", 10, 5)] and
+         uevent.type == "token_usage" and uevent.tokens_used == 15 and
+         uevent.completion_tokens == 5 and uevent.context_tokens == 15 and
+         uevent.context_usage_percentage == 15.0 and uevent.credits_used == 0.25)
+    ustate2, umetrics2 = _UsageState(), _UsageMetrics()
+    uresp2 = core_models.LLMResponse(content="", model="m", usage={})
+    uevent2 = model_response.record_stream_usage(ustate2, uresp2, ugate, umetrics2)
+    emit("core.model_response.fallback",
+         uevent2.context_tokens == 25 and uevent2.context_usage_percentage == 25.0 and
+         uevent2.credits_used is None)
+    emit("core.session_service",
+         session_service._initial_state(session_service.SessionCreateSpec()) is None and
+         session_service._initial_state(session_service.SessionCreateSpec(emotion="joy")) ==
+           {"emotion": "joy"} and
+         session_service._initial_state(session_service.SessionCreateSpec(
+           desktop_workspace_root="/tmp/ws")) == {"desktop_workspace_root": "/tmp/ws"})
+    for label, spec, expected_code in (
+        ("emotion", session_service.SessionCreateSpec(emotion="bogus"),
+         session_service.UNKNOWN_EMOTION),
+        ("provider", session_service.SessionCreateSpec(provider="bogus"),
+         session_service.UNKNOWN_PROVIDER),
+        ("model", session_service.SessionCreateSpec(model="  "),
+         session_service.INVALID_MODEL),
+        ("precedence", session_service.SessionCreateSpec(emotion="bogus", provider="bogus"),
+         session_service.UNKNOWN_EMOTION),
+    ):
+        try:
+            session_service._validate(spec)
+            got = "ok"
+        except session_service.SessionCreateError as exc:
+            got = exc.code
+        emit(f"core.session_service.{label}_rejected", got == expected_code)
+    try:
+        session_service._validate(session_service.SessionCreateSpec())
+        session_valid = True
+    except Exception:
+        session_valid = False
+    emit("core.session_service.valid", session_valid)
+    emit("core.deliverables",
+         deliverables.extract_deliverables("fix config.py") == () and
+         [s.path for s in deliverables.extract_deliverables(
+           "write the report to output/report.md")] == ["output/report.md"] and
+         [s.path for s in deliverables.extract_deliverables("save as 'foo.txt'")] == ["foo.txt"] and
+         deliverables._clean_token("'foo.txt',")[0] == "foo.txt" and
+         deliverables._clean_token("'foo.txt',")[1] is True and
+         deliverables._clean_token("\"x.md\"")[1] is True and
+         len(deliverables.extract_deliverables(
+           "create " + " ".join(f"out/f{i}.txt" for i in range(12)))) == 8 and
+         deliverables.MAX_DELIVERABLES == 8)
+    report_ok = deliverables.DeliverableReport(
+        results=(deliverables.SpecResult(
+            spec=deliverables.DeliverableSpec("a.txt", True), status="satisfied",
+            resolved_path="/x/a.txt"),), final_answer_seen=True)
+    report_bad = deliverables.DeliverableReport(
+        results=(deliverables.SpecResult(
+            spec=deliverables.DeliverableSpec("a.txt", True), status="missing",
+            resolved_path="/x/a.txt"),), final_answer_seen=True)
+    emit("core.deliverables_report",
+         report_ok.satisfied and report_ok.unmet == () and
+         not report_bad.satisfied and len(report_bad.unmet) == 1)
+    emit("core.retention",
+         retention._CONTEXT_BATCH == 1000 and retention._CONTEXT_MAX_BATCHES == 20 and
+         retention._PRESERVED_CONTEXT_TYPES == ("compression_summary", "document"))
+    emit("core.prompt_limits",
+         prompt.tool_message_limit("skill_read") == 9000 and
+         prompt.tool_message_limit("artifact_read") == 9000 and
+         prompt.tool_message_limit("browser_verify") == 9000 and
+         prompt.tool_message_limit("computer") == 9000 and
+         prompt.tool_message_limit("terminal") == 1000 and
+         prompt.tool_message_limit(None) == 1000)
+    emit("core.tool_views",
+         tool_views._upstream_truncated("terminal", "x\n[output truncated]") is True and
+         tool_views._upstream_truncated("terminal", "clean") is False and
+         tool_views._upstream_truncated("web_search", "\n[output truncated]") is False and
+         tool_views.append_limit("artifact_read") == 9000 and
+         tool_views.append_limit("terminal") == 1000 and
+         len(tool_views._page_refusal("artifact_read", 20, 999)) == 20 and
+         tool_views._page_refusal("artifact_read", 20, 999).startswith("[artifact_read: 999-") and
+         tool_views.acknowledged_chunk_ids([{"id": 1}, {"id": None}, object()]) == {"1"} and
+         tool_views.acknowledged_chunk_ids(object()) == set() and
+         tool_views.REDUCER_EXEMPT_TOOLS == frozenset({
+             "skill_read", "skill_resource", "harness_status", "search_documents",
+             "artifact_read", "artifact_search", "artifact_describe"}))
+    emit("core.target_bytes",
+         wiring.target_bytes("web_extract", {"url": "https://x"}, None) == ("https://x", 0) and
+         wiring.target_bytes("search_files", {"pattern": "p", "path": "d"}, None) == ("p|d", 0) and
+         wiring.target_bytes("session_recall_window",
+                             {"session_id": "s", "chunk_id": "c"}) == ("s:c", 0) and
+         wiring.target_bytes("write_file", {}) == ("write_file", 1) and
+         wiring.target_bytes("harness_status", {}, r"abc") ==
+           ("result:" + __import__("hashlib").sha256(b"abc").hexdigest()[:16], 0) and
+         wiring.stagnation_evidence([{"tool": "b"}, {"tool": "a"}, {"tool": "b"}]) ==
+           {"a": 1, "b": 2} and
+         wiring.stagnation_state_fields("stagnant", "text", [{"tool": "a"}]) ==
+           {"stagnation_stop": {"reason": "stagnant", "stop_text": "text",
+                                "tool_calls": 1, "evidence": {"a": 1}}})
+    emit("core.triage",
+         triage.resolve_task("continue", {"active_class": "debug"}) == "debug" and
+         triage.resolve_task("continue") == "implement" and
+         triage.resolve_task("continue", {}, None) == "ambiguous" and
+         triage.resolve_task("continue", {"active_class": "bogus"}) == "implement" and
+         triage.resolve_task("debug this bug") == "debug")
+    emit("core.complexity",
+         complexity.score_complexity("hello")["level"] == "direct" and
+         complexity.score_complexity("hello")["score"] == 0 and
+         complexity.score_complexity("fix config.py", repo_stats={"files": 500, "loc": 50000})
+           ["level"] == "subagents" and
+         complexity.score_complexity("x", error_count=100)["score"] <= 4 and
+         complexity.FILE_CAP == 3 and complexity.ERROR_CAP == 4 and
+         complexity.SCORE_SUBAGENTS_MIN == 5 and complexity.REPO_FILES_LARGE == 500 and
+         complexity.REPO_LOC_LARGE == 50000)
+    emit("core.preselect",
+         preselect.normalize_query("  A   B ") == "a b" and
+         preselect.normalize_query("a\t\nb") == "a b")
+    emit("core.serialization",
+         serialization.embedding_to_str([1.0, 2.0]) == "[1.0,2.0]" and
+         serialization.str_to_embedding("[1.0, 2.0]") == [1.0, 2.0] and
+         serialization.str_to_embedding("[]") == [] and
+         serialization.str_to_embedding("1.0, ,2.0") == [1.0, 2.0] and
+         _raises(lambda: serialization.str_to_embedding("[1.0,bad]")) and
+         serialization.payload_to_msgpack({"a": 1}) != b"" and
+         __import__("msgpack").unpackb(serialization.payload_to_msgpack({"a": 1})) == {"a": 1})
+    # ── Milestone 6: question broker lifecycle ──────────────────────────
+    from machina.core.questions import (
+        QuestionBroker, QuestionOption, QUESTION_TIMEOUT_SECONDS,
+        MAX_QUESTION_CHARS, MAX_OPTIONS, MAX_ANSWER_CHARS,
+    )
+
+    broker = QuestionBroker()
+    broker.bind("s1", None)
+    broker_bound = "s1" in broker._listeners
+    broker.unbind("s1")
+    broker_unbound = "s1" not in broker._listeners
+
+    async def _ask_no_client():
+        return await QuestionBroker().ask(
+            "missing", "question?", [QuestionOption("a", "A"), QuestionOption("b", "B")])
+
+    async def _ask_roundtrip():
+        b = QuestionBroker()
+        def listener(payload):
+            b.answer("s", payload["requestId"], "  Yes   please ")
+        b.bind("s", listener)
+        answer = await b.ask(
+            "s", "  Proceed?  ", [QuestionOption("a", "Proceed"), QuestionOption("b", "Cancel")])
+        return answer, len(b._pending), b.pending_for("owner"), b.can_answer("owner", "s", "x")
+
+    async def _ask_empty():
+        b = QuestionBroker()
+        b.bind("s", lambda payload: None)
+        return await b.ask("s", "   ", [QuestionOption("a", "A"), QuestionOption("b", "B")])
+
+    no_client_answer = asyncio.run(_ask_no_client())
+    roundtrip_answer, pending_left, pending_for_owner, can_answer_missing = asyncio.run(_ask_roundtrip())
+    empty_answer = asyncio.run(_ask_empty())
+    emit("questions.broker.lifecycle",
+         broker_bound and broker_unbound and pending_left == 0 and
+         pending_for_owner == [] and can_answer_missing is False and
+         roundtrip_answer == "Yes please" and
+         no_client_answer.startswith("No interactive client is connected") and
+         empty_answer == "Error: ask_user requires a non-empty question.")
+    emit("questions.broker.constants",
+         QUESTION_TIMEOUT_SECONDS == 600.0 and MAX_QUESTION_CHARS == 2000 and
+         MAX_OPTIONS == 6 and MAX_ANSWER_CHARS == 4000)
+    emit("questions.broker.answer_rules",
+         broker.can_answer("o", "s", "missing") is False and
+         broker.answer("s", "missing", "x") is False)
 
     print("\n".join(LINES))
     return 0

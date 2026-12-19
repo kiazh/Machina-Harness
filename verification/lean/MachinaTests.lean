@@ -408,6 +408,419 @@ def runM5bFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit 
   expectFixtureTrue st fx "runtime.config.coerce_transport_rejected"
 
 
+def runM6Models (st : IO.Ref Tally) : IO Unit := do
+  check st "model.mcp_modes_bounded_args"
+    (McpAcpA2A.modeAllowedModel "ask" "full" == true &&
+      McpAcpA2A.modeAllowedModel "full" "ask" == false &&
+      McpAcpA2A.modeAllowedModel "bogus" "full" == false &&
+      McpAcpA2A.mcpBoundedModel 5 (List.replicate 3 0) (List.replicate 3 1) == [1, 1, 1] &&
+      (McpAcpA2A.mcpBoundedModel 5 (List.replicate 3 0) (List.replicate 11 1)).length == 5 &&
+      McpAcpA2A.validateChatArgsModel false false false false == .ok &&
+      McpAcpA2A.validateChatArgsModel true false false false == .emptyPrompt &&
+      McpAcpA2A.validateChatArgsModel false true false false == .promptTooLong &&
+      McpAcpA2A.validateChatArgsModel false false true false == .badSessionId &&
+      McpAcpA2A.validateChatArgsModel false false false true == .badMode)
+  check st "model.mcp_uuid_acp_a2a"
+    (McpAcpA2A.uuidShapeModel
+      [49, 50, 51, 52, 53, 54, 55, 56, 45,
+       49, 50, 51, 52, 45, 49, 50, 51, 52, 45, 49, 50, 51, 52, 45,
+       49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99] == true &&
+      McpAcpA2A.uuidShapeModel [49] == false &&
+      McpAcpA2A.acpModeDefaultModel "sandbox" == "sandbox" &&
+      McpAcpA2A.acpModeDefaultModel "bogus" == "ask" &&
+      McpAcpA2A.acpToolKindModel (McpAcpA2A.acpExactKindModel "file.read") none == .read &&
+      McpAcpA2A.acpToolKindModel none (some .fetch) == .fetch &&
+      McpAcpA2A.acpToolKindModel none none == .other &&
+      McpAcpA2A.resolveTaskStateModel true false "completed" == "working" &&
+      McpAcpA2A.resolveTaskStateModel false true "completed" == "input-required" &&
+      McpAcpA2A.resolveTaskStateModel false false "working" == "completed" &&
+      McpAcpA2A.resolveTaskStateModel false false "failed" == "failed" &&
+      (McpAcpA2A.historyTailModel (List.range 25)).length == 20 &&
+      McpAcpA2A.a2aTimeoutClampModel 0 == 1 &&
+      McpAcpA2A.a2aTimeoutClampModel 500 == 300 &&
+      McpAcpA2A.requestIdAcceptedModel false true == true)
+  check st "model.interop_kernels"
+    (Interop.effectiveScopeModel (Interop.platformScopesModel "opencode") "project" ==
+        some "project" &&
+      Interop.effectiveScopeModel (Interop.platformScopesModel "codex") "project" ==
+        some "global" &&
+      Interop.effectiveScopeModel (Interop.platformScopesModel "codex") "bogus" == none &&
+      Interop.promptMechanismModel "opencode" == some .dashDash &&
+      Interop.promptMechanismModel "codex" == some .stdinDash &&
+      Interop.promptMechanismModel "hermes" == some .queryFileStdin &&
+      Interop.promptMechanismModel "bogus" == none &&
+      Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1) == [1, 1, 1, 0, 0] &&
+      Interop.verifyPresenceModel true false true true == true &&
+      Interop.verifyAbsenceModel true false true false == true &&
+      Interop.verifyAbsenceModel true true true false == false &&
+      Interop.retryModelAllowedModel true true false true true == true &&
+      Interop.teamMemberCapModel 0 == 1 &&
+      Interop.teamMemberCapModel 100 == 8 &&
+      Interop.commSafeDepthModel 8 == true &&
+      Interop.commSafeDepthModel 9 == false)
+  check st "model.desktop_kernels"
+    (Desktop.browserBackendModel "auto" false "private" == some "opencli" &&
+      Desktop.browserBackendModel "private" false "private" == none &&
+      Desktop.browserBackendModel "auto" true "private" == some "private" &&
+      Desktop.browserBackendModel "bogus" true "" == none &&
+      Desktop.browserVerifyUrlOkModel true true true false == true &&
+      Desktop.browserVerifyUrlOkModel true true false false == false &&
+      Desktop.publicUrlDecisionModel false true false true false false true == .resolveDns &&
+      Desktop.publicUrlDecisionModel false true false true false true false == .blocked &&
+      Desktop.blockedRequestDecisionModel false true true == false &&
+      Desktop.publicOriginOkModel true true true true true true false false false true == true &&
+      Desktop.submitSpecOkModel true true true true true true true true true true == true &&
+      Desktop.sessionCodesOk [109, 97, 107, 105] == true &&
+      Desktop.sessionCodesOk [45, 109] == false &&
+      Desktop.siteCodesOk [103, 105, 116, 104, 117, 98] == true &&
+      Desktop.siteCodesOk [71] == false &&
+      Desktop.opencliArgsOkModel true true true true true true == true &&
+      Desktop.opencliTimeoutOkModel 90 == true &&
+      Desktop.opencliTimeoutOkModel 181 == false &&
+      Desktop.settleClampModel 6000 == 5000 &&
+      Desktop.settleClampModel 300 == 300 &&
+      Desktop.emailValidModel true true == true &&
+      Desktop.emailValidModel false true == false)
+  check st "model.builtin_kernels"
+    (BuiltinTools.privatePartsBlockedModel [(".git", false), ("config", false)] == true &&
+      BuiltinTools.privatePartsBlockedModel [(".env.example", true)] == false &&
+      BuiltinTools.privatePartsBlockedModel [("src", false)] == false &&
+      BuiltinTools.writableTargetOkModel true 1 == true &&
+      BuiltinTools.writableTargetOkModel true 2 == false &&
+      BuiltinTools.blockedArgModel "-exec" false == true &&
+      BuiltinTools.blockedArgModel "-m" false == false &&
+      BuiltinTools.externalNetworkModel true false true == false &&
+      BuiltinTools.parseComputeLanguageModel "shell" == some .shell &&
+      BuiltinTools.parseComputeLanguageModel "ruby" == none &&
+      BuiltinTools.computeExecutableModel .python true false == ("python3", false) &&
+      BuiltinTools.sandboxClassModel "gvisor" == some .container &&
+      BuiltinTools.sandboxIsIsolatedModel "wasm" == true &&
+      BuiltinTools.sandboxRuntimeModel "kata" == some "kata-runtime" &&
+      BuiltinTools.boundedIntOkModel 5 1 10 == true &&
+      BuiltinTools.boundedIntOkModel 11 1 10 == false)
+  check st "model.core_progress_cache_tokens"
+    (CoreSupport.roundStagnantModel ["a"] "a" 0 == true &&
+      CoreSupport.roundStagnantModel ["a"] "b" 0 == false &&
+      CoreSupport.roundStagnantModel ["a"] "a" 5 == false &&
+      CoreSupport.trailingStagnantModel [true, true, true] == true &&
+      CoreSupport.trailingStagnantModel [true, true, false] == false &&
+      CoreSupport.trailingStagnantModel [true, true] == false &&
+      CoreSupport.cacheCoherenceModel true "none" == (true, "exact") &&
+      CoreSupport.cacheCoherenceModel false "semantic" == (true, "semantic") &&
+      CoreSupport.effectiveContextTokensModel 0 10 2 99 == 12 &&
+      CoreSupport.effectiveContextTokensModel 0 0 2 99 == 99)
+  check st "model.core_session_deliverables_tools"
+    (CoreSupport.validateSessionCreateModel false true true == .unknownProvider &&
+      CoreSupport.validateSessionCreateModel false false false == .ok &&
+      CoreSupport.initialStateFieldsModel false false == [] &&
+      CoreSupport.deliverableCapModel [1, 2, 3, 4, 5, 6, 7, 8, 9] == [1, 2, 3, 4, 5, 6, 7, 8] &&
+      CoreSupport.satisfiedModel ["satisfied", "satisfied"] == true &&
+      CoreSupport.satisfiedModel ["satisfied", "missing"] == false &&
+      CoreSupport.retentionEnabledModel 3 == true &&
+      CoreSupport.toolMessageLimitModel "skill_read" == 9000 &&
+      CoreSupport.toolMessageLimitModel "terminal" == 1000 &&
+      CoreSupport.appendLimitModel 9000 4000 true == 9000 &&
+      CoreSupport.upstreamTruncatedModel "terminal" true == true &&
+      CoreSupport.upstreamTruncatedModel "web_search" true == false)
+  check st "model.core_triage_complexity_serialization"
+    (CoreSupport.resolveTaskModel "debug" none none == "debug" &&
+      CoreSupport.resolveTaskModel "ambiguous" none (some "implement") == "implement" &&
+      CoreSupport.resolveTaskModel "ambiguous" (some "bogus") none == "ambiguous" &&
+      CoreSupport.levelModel 0 == "direct" &&
+      CoreSupport.levelModel 4 == "single" &&
+      CoreSupport.levelModel 5 == "subagents" &&
+      CoreSupport.fileCapModel 10 == 3 &&
+      CoreSupport.errorCapModel 100 == 4 &&
+      CoreSupport.normalizeQueryTokensModel ["a", "", "b"] == ["a", "b"] &&
+      CoreSupport.parseEmbeddingTokensModel [some 1, none, some 2] == [1, 2])
+
+def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "mcp.args.valid"
+    (McpAcpA2A.validateChatArgsModel false false false false == .ok)
+  expectFixtureBool st fx "mcp.args.empty"
+    (McpAcpA2A.validateChatArgsModel true false false false == .emptyPrompt)
+  expectFixtureBool st fx "mcp.args.too_long"
+    (McpAcpA2A.validateChatArgsModel false true false false == .promptTooLong)
+  expectFixtureBool st fx "mcp.args.session_invalid"
+    (McpAcpA2A.validateChatArgsModel false false true false == .badSessionId)
+  expectFixtureBool st fx "mcp.args.mode_invalid"
+    (McpAcpA2A.validateChatArgsModel false false false true == .badMode)
+  expectFixtureBool st fx "mcp.args.mode_upper_ok"
+    (McpAcpA2A.validateChatArgsModel false false false false == .ok)
+  expectFixtureTrue st fx "mcp.command.shape"
+  expectFixtureBool st fx "mcp.parse_session.stderr"
+    (McpAcpA2A.uuidShapeModel
+      [49, 50, 51, 52, 53, 54, 55, 56, 45,
+       49, 50, 51, 52, 45, 49, 50, 51, 52, 45, 49, 50, 51, 52, 45,
+       49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99] == true)
+  expectFixtureBool st fx "mcp.parse_session.header"
+    (McpAcpA2A.uuidShapeModel
+      [49, 50, 51, 52, 53, 54, 55, 56, 45,
+       49, 50, 51, 52, 45, 49, 50, 51, 52, 45, 49, 50, 51, 52, 45,
+       49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99] == true)
+  expectFixtureTrue st fx "mcp.parse_session.none"
+  expectFixtureTrue st fx "mcp.extract_reply"
+  expectFixtureTrue st fx "mcp.pause_lines"
+  expectFixtureTrue st fx "mcp.pending_parse"
+  expectFixtureBool st fx "mcp.bounded"
+    ((McpAcpA2A.mcpBoundedModel 5 (List.replicate 12 0)
+      (List.replicate 11 1)).length == 12 &&
+      McpAcpA2A.mcpBoundedModel 10 [0, 0, 0] [1, 2, 3] == [1, 2, 3])
+  expectFixtureBool st fx "mcp.constants"
+    (McpAcpA2A.MCP_MAX_PROMPT_CHARS == 8000 &&
+      McpAcpA2A.MCP_MAX_REPLY_CHARS == 16000 &&
+      McpAcpA2A.MCP_MAX_ERROR_CHARS == 2000 &&
+      McpAcpA2A.MCP_MAX_STATUS_CHARS == 4000 &&
+      McpAcpA2A.MCP_MAX_OUTPUT_CHARS == 64000 &&
+      McpAcpA2A.MCP_MAX_STDERR_CHARS == 8000)
+  expectFixtureBool st fx "acp.mode_state"
+    (McpAcpA2A.acpModeDefaultModel "sandbox" == "sandbox" &&
+      McpAcpA2A.acpModeDefaultModel "bogus" == "ask")
+  expectFixtureBool st fx "acp.tool_kind"
+    (McpAcpA2A.acpExactKindModel "file.read" == some .read &&
+      McpAcpA2A.acpExactKindModel "terminal.exec" == some .execute &&
+      McpAcpA2A.acpExactKindModel "mystery" == none)
+  expectFixtureTrue st fx "acp.target_title"
+  expectFixtureTrue st fx "acp.prompt_text"
+  expectFixtureBool st fx "a2a.agent_card" (McpAcpA2A.A2A_AGENT_SKILLS == 4)
+  expectFixtureTrue st fx "a2a.text_parts"
+  expectFixtureBool st fx "a2a.task_payload"
+    ((McpAcpA2A.historyTailModel (List.range 25)).length == 20)
+  expectFixtureBool st fx "a2a.task_payload_empty"
+    (McpAcpA2A.historyTailModel ([] : List Nat) == [])
+  expectFixtureBool st fx "a2a.request_id"
+    (McpAcpA2A.requestIdAcceptedModel true false == true &&
+      McpAcpA2A.requestIdAcceptedModel false true == true &&
+      McpAcpA2A.requestIdAcceptedModel false false == false)
+  expectFixtureTrue st fx "a2a.error_shape"
+  expectFixtureBool st fx "a2a.constants"
+    (McpAcpA2A.A2A_MAX_BODY_BYTES == 1000000 &&
+      McpAcpA2A.A2A_MAX_MESSAGE_ID_CHARS == 128 &&
+      McpAcpA2A.A2A_TIMEOUT_SECONDS == 300 &&
+      McpAcpA2A.A2A_POLL_SECONDS == 1)
+
+  expectFixtureBool st fx "interop.platforms"
+    (Interop.platformScopesModel "opencode" == ["project", "global"] &&
+      Interop.platformScopesModel "codex" == ["global"] &&
+      Interop.platformScopesModel "hermes" == ["global"])
+  expectFixtureTrue st fx "interop.argv"
+  expectFixtureBool st fx "interop.effective_scope"
+    (Interop.effectiveScopeModel (Interop.platformScopesModel "opencode") "project" ==
+        some "project" &&
+      Interop.effectiveScopeModel (Interop.platformScopesModel "codex") "project" ==
+        some "global" &&
+      Interop.effectiveScopeModel (Interop.platformScopesModel "codex") "bogus" == none)
+  expectFixtureBool st fx "interop.literal_prompt"
+    (Interop.promptMechanismModel "opencode" == some .dashDash &&
+      Interop.promptMechanismModel "codex" == some .stdinDash &&
+      Interop.promptMechanismModel "hermes" == some .queryFileStdin)
+  expectFixtureBool st fx "interop.bounded"
+    ((Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1)).length == 5)
+  expectFixtureTrue st fx "interop.parse_listing"
+  expectFixtureTrue st fx "interop.with_model"
+  expectFixtureBool st fx "interop.retry_command"
+    (Interop.retryModelAllowedModel true true false true true == true)
+  expectFixtureBool st fx "interop.constants"
+    (Interop.INTEROP_VERSION_TIMEOUT == 10 && Interop.INTEROP_LIST_TIMEOUT == 20 &&
+      Interop.INTEROP_ACTION_TIMEOUT == 30 && Interop.INTEROP_RUNNING_TIMEOUT == 5 &&
+      Interop.INTEROP_MAX_OUTPUT_CHARS == 32000 &&
+      Interop.INTEROP_MAX_STDERR_CHARS == 8000 &&
+      Interop.INTEROP_MAX_VERSION_CHARS == 200 &&
+      Interop.INTEROP_MAX_DETAIL_CHARS == 500)
+  expectFixtureBool st fx "interop.team_cap"
+    (Interop.teamMemberCapModel 100 == 8)
+  expectFixtureBool st fx "interop.inventory_parse"
+    ((Interop.parseLinesCapModel (List.range 300)).length == 200)
+  expectFixtureTrue st fx "interop.inventory_agents"
+  expectFixtureTrue st fx "interop.jobs_helpers"
+  expectFixtureBool st fx "interop.comm_helpers"
+    ((Interop.commBoundedModel 100 [0, 0, 0] (List.replicate 1000 1)).length == 100 &&
+      Interop.commSafeDepthModel 8 == true &&
+      Interop.commSafeDepthModel 9 == false)
+
+  expectFixtureBool st fx "desktop.computer_constants"
+    (Desktop.COMPUTER_MAX_OUTPUT == 256000 &&
+      Desktop.COMPUTER_MAX_ERROR_OUTPUT == 16000 &&
+      Desktop.COMPUTER_MAX_SNAPSHOT_LINES == 240 &&
+      Desktop.COMPUTER_MAX_SNAPSHOT_CHARS == 24000 &&
+      Desktop.COMPUTER_DEFAULT_TIMEOUT == 30)
+  expectFixtureBool st fx "desktop.browser_backend"
+    (Desktop.browserBackendModel "auto" false "private" == some "opencli" &&
+      Desktop.browserBackendModel "private" false "private" == none &&
+      Desktop.browserBackendModel "auto" true "private" == some "private" &&
+      Desktop.browserBackendModel "bogus" true "" == none)
+  expectFixtureTrue st fx "desktop.browser_args"
+  expectFixtureTrue st fx "desktop.computer_spec"
+  expectFixtureBool st fx "desktop.browser_verify"
+    (Desktop.browserVerifyUrlOkModel true true true false == true &&
+      Desktop.browserVerifyUrlOkModel true true false false == false &&
+      Desktop.browserVerifyUrlOkModel true true true true == false)
+  expectFixtureBool st fx "desktop.web_browse"
+    (Desktop.publicUrlDecisionModel false true false true false false true == .resolveDns &&
+      Desktop.publicUrlDecisionModel false true false true false true false == .blocked &&
+      Desktop.blockedRequestDecisionModel false true true == false &&
+      Desktop.blockedRequestDecisionModel false false true == true)
+  expectFixtureBool st fx "desktop.web_form"
+    (Desktop.publicOriginOkModel true true true true true true false false false true == true &&
+      Desktop.submitSpecOkModel true true true true true true true true true true == true)
+  expectFixtureBool st fx "desktop.private_browser"
+    (Desktop.sessionCodesOk [109, 97, 107, 105] == true &&
+      Desktop.sessionCodesOk [45, 109] == false &&
+      Desktop.privateTargetOkModel true true true == true)
+  expectFixtureBool st fx "desktop.opencli"
+    (Desktop.siteCodesOk [103, 105, 116, 104, 117, 98] == true &&
+      Desktop.siteCodesOk [71] == false &&
+      Desktop.opencliArgsOkModel true true true true true true == true &&
+      Desktop.opencliTimeoutOkModel 90 == true &&
+      Desktop.opencliTimeoutOkModel 181 == false)
+  expectFixtureTrue st fx "desktop.opencli_plan"
+  expectFixtureBool st fx "desktop.design_extract"
+    (Desktop.rankCapModel [("a", 3), ("b", 1)] 1 2 == [("a", 3)] &&
+      Desktop.settleClampModel 6000 == 5000)
+  expectFixtureBool st fx "desktop.apple_mail_validation"
+    (Desktop.emailValidModel false true == false)
+
+  expectFixtureBool st fx "builtin.file_private"
+    (BuiltinTools.privatePartsBlockedModel [(".git", false), ("config", false)] == true &&
+      BuiltinTools.privatePartsBlockedModel [(".env.example", true)] == false &&
+      BuiltinTools.privatePartsBlockedModel [(".env.local", false)] == true)
+  expectFixtureBool st fx "builtin.file_read_page"
+    (BuiltinTools.pageBytesOkModel 5242880 5242880 == true &&
+      BuiltinTools.pageBytesOkModel 5242881 5242880 == false)
+  expectFixtureBool st fx "builtin.terminal"
+    (BuiltinTools.blockedArgModel "-exec" false == true &&
+      BuiltinTools.blockedArgModel "-m" false == false &&
+      BuiltinTools.externalNetworkModel true false true == false &&
+      BuiltinTools.externalNetworkModel false false true == true)
+  expectFixtureBool st fx "builtin.compute"
+    (BuiltinTools.parseComputeLanguageModel "shell" == some .shell &&
+      BuiltinTools.parseComputeLanguageModel "ruby" == none &&
+      BuiltinTools.computeExecutableModel .python true false == ("python3", false))
+  expectFixtureBool st fx "builtin.sandbox"
+    (BuiltinTools.sandboxClassModel "gvisor" == some .container &&
+      BuiltinTools.sandboxIsIsolatedModel "wasm" == true &&
+      BuiltinTools.sandboxRuntimeModel "kata" == some "kata-runtime")
+  expectFixtureBool st fx "builtin.crawl"
+    (BuiltinTools.boundedIntOkModel 5 1 10 == true &&
+      BuiltinTools.boundedIntOkModel 11 1 10 == false)
+
+  expectFixtureTrue st fx "core.progress.record"
+  expectFixtureBool st fx "core.progress.stagnation"
+    (CoreSupport.trailingStagnantModel [true, true, true] == true &&
+      CoreSupport.trailingStagnantModel [true, true, false] == false &&
+      CoreSupport.roundStagnantModel ["a"] "a" 0 == true &&
+      CoreSupport.roundStagnantModel ["a"] "a" 5 == false)
+  expectFixtureBool st fx "core.models.cache_coherence"
+    (CoreSupport.cacheCoherenceModel true "none" == (true, "exact") &&
+      CoreSupport.cacheCoherenceModel false "semantic" == (true, "semantic") &&
+      CoreSupport.cacheCoherenceModel false "none" == (false, "none"))
+  expectFixtureBool st fx "core.model_response.usage"
+    (CoreSupport.effectiveContextTokensModel 0 10 5 25 == 15)
+  expectFixtureBool st fx "core.model_response.fallback"
+    (CoreSupport.effectiveContextTokensModel 0 0 5 25 == 25)
+  expectFixtureBool st fx "core.session_service"
+    (CoreSupport.initialStateFieldsModel false false == [] &&
+      CoreSupport.initialStateFieldsModel true false == ["emotion"])
+  expectFixtureBool st fx "core.session_service.emotion_rejected"
+    (CoreSupport.validateSessionCreateModel true false false == .unknownEmotion)
+  expectFixtureBool st fx "core.session_service.provider_rejected"
+    (CoreSupport.validateSessionCreateModel false true false == .unknownProvider)
+  expectFixtureBool st fx "core.session_service.model_rejected"
+    (CoreSupport.validateSessionCreateModel false false true == .invalidModel)
+  expectFixtureBool st fx "core.session_service.precedence_rejected"
+    (CoreSupport.validateSessionCreateModel true true true == .unknownEmotion)
+  expectFixtureBool st fx "core.session_service.valid"
+    (CoreSupport.validateSessionCreateModel false false false == .ok)
+  expectFixtureBool st fx "core.deliverables"
+    ((CoreSupport.deliverableCapModel (List.range 12)).length == 8 &&
+      CoreSupport.basenameMatchesModel "a.txt" "a.txt" == true)
+  expectFixtureBool st fx "core.deliverables_report"
+    (CoreSupport.satisfiedModel ["satisfied"] == true &&
+      CoreSupport.satisfiedModel ["missing"] == false)
+  expectFixtureBool st fx "core.retention"
+    (CoreSupport.retentionEnabledModel 3 == true &&
+      CoreSupport.retentionEnabledModel 0 == false)
+  expectFixtureBool st fx "core.prompt_limits"
+    (CoreSupport.toolMessageLimitModel "skill_read" == 9000 &&
+      CoreSupport.toolMessageLimitModel "artifact_read" == 9000 &&
+      CoreSupport.toolMessageLimitModel "terminal" == 1000)
+  expectFixtureBool st fx "core.tool_views"
+    (CoreSupport.appendLimitModel 9000 4000 true == 9000 &&
+      CoreSupport.upstreamTruncatedModel "terminal" true == true &&
+      CoreSupport.upstreamTruncatedModel "web_search" true == false &&
+      CoreSupport.pageRefusalModel 20 (List.replicate 30 49) == List.replicate 20 49)
+  expectFixtureTrue st fx "core.target_bytes"
+  expectFixtureBool st fx "core.triage"
+    (CoreSupport.resolveTaskModel "ambiguous" (some "debug") (some "implement") == "debug" &&
+      CoreSupport.resolveTaskModel "ambiguous" none (some "implement") == "implement" &&
+      CoreSupport.resolveTaskModel "ambiguous" none none == "ambiguous" &&
+      CoreSupport.resolveTaskModel "debug" none none == "debug")
+  expectFixtureBool st fx "core.complexity"
+    (CoreSupport.levelModel 0 == "direct" &&
+      CoreSupport.levelModel 5 == "subagents" &&
+      CoreSupport.fileCapModel 10 == 3 &&
+      CoreSupport.errorCapModel 100 == 4)
+  expectFixtureBool st fx "core.preselect"
+    (CoreSupport.normalizeQueryTokensModel ["a", "", "b"] == ["a", "b"])
+  expectFixtureBool st fx "core.serialization"
+    (CoreSupport.parseEmbeddingTokensModel [some 1, none, some 2] == [1, 2])
+
+def runM6Extras (st : IO.Ref Tally) : IO Unit := do
+  check st "model.question_broker_lifecycle"
+    ((QuestionBroker.lookupBinding "s"
+        (QuestionBroker.bindModel {} "s" "o").bindings) ==
+          some { session := "s", owner := "o" } &&
+      QuestionBroker.lookupBinding "s"
+        (QuestionBroker.unbindModel (QuestionBroker.bindModel {} "s" "o") "s").bindings == none &&
+      QuestionBroker.hasBindingModel "s"
+        (QuestionBroker.bindModel {} "s" "o").bindings == true &&
+      (QuestionBroker.cancelSessionPendings "s"
+        [{ requestId := "r", session := "s", owner := "s" },
+         { requestId := "r2", session := "t", owner := "t" }]).length == 1 &&
+      QuestionBroker.askAdmissionModel true false false false true == .accepted &&
+      QuestionBroker.askAdmissionModel false true true true false == .noClient &&
+      QuestionBroker.askAdmissionModel true true false false true == .alreadyWaiting &&
+      QuestionBroker.askAdmissionModel true false true false true == .emptyQuestion &&
+      QuestionBroker.askAdmissionModel true false false true true == .tooLong &&
+      QuestionBroker.askAdmissionModel true false false false false == .tooFewOptions &&
+      QuestionBroker.answerAcceptedModel { session := "s" } "s" false false true == true &&
+      QuestionBroker.answerAcceptedModel { session := "s", done := true } "s" true false false ==
+        false &&
+      QuestionBroker.answerAcceptedModel { session := "s", allowOther := false } "s" false false
+        false == false &&
+      QuestionBroker.cleanQuestionLenModel 1 10 == some 10 &&
+      QuestionBroker.cleanQuestionLenModel 0 10 == none &&
+      QuestionBroker.cleanQuestionLenModel 1 2001 == none &&
+      QuestionBroker.answerLengthClampModel 5000 == 4000 &&
+      QuestionBroker.skipAnswerTextModel false false "ok" == "ok" &&
+      QuestionBroker.skipAnswerTextModel true false "x" ==
+        "The user skipped this question. Stop if the decision is required to proceed.")
+
+def runM6ExtraFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "questions.broker.lifecycle"
+    (QuestionBroker.lookupBinding "s"
+        (QuestionBroker.bindModel {} "s" "o").bindings ==
+          some { session := "s", owner := "o" } &&
+      QuestionBroker.lookupBinding "s"
+        (QuestionBroker.unbindModel (QuestionBroker.bindModel {} "s" "o") "s").bindings == none &&
+      QuestionBroker.askAdmissionModel true false false false true == .accepted &&
+      QuestionBroker.answerAcceptedModel { session := "s" } "s" false false true == true &&
+      QuestionBroker.answerAcceptedModel { session := "s", done := true } "s" true false false ==
+        false)
+  expectFixtureBool st fx "questions.broker.constants"
+    (QuestionBroker.QUESTION_TIMEOUT_SECONDS == 600 &&
+      QuestionBroker.QUESTION_MAX_CHARS == 2000 &&
+      QuestionBroker.QUESTION_MAX_OPTIONS == 6 &&
+      QuestionBroker.QUESTION_MAX_ANSWER_CHARS == 4000)
+  expectFixtureBool st fx "questions.broker.answer_rules"
+    (QuestionBroker.answerAcceptedModel { session := "s", allowOther := false } "s" false false
+        false == false &&
+      QuestionBroker.answerAcceptedModel { session := "s", allowOther := false } "t" true false
+        false == false &&
+      QuestionBroker.lookupBinding "s" [] == none &&
+      QuestionBroker.answerAcceptedModel { session := "s", done := true } "s" false false true ==
+        false)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -1397,6 +1810,8 @@ def main (args : List String) : IO UInt32 := do
       MemoryStore.authorityTierModel true == .catalog)
 
   runM5bModels st
+  runM6Models st
+  runM6Extras st
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -2543,6 +2958,8 @@ def main (args : List String) : IO UInt32 := do
     (MemoryStore.briefMaxCharsModel 79 100 == 0)
 
   runM5bFixtures st fx
+  runM6Fixtures st fx
+  runM6ExtraFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)
