@@ -28,12 +28,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from machina.api import turn_control
 from machina.api.auth import AuthContext, require_scope
 from machina.api.routes.approvals import apply_approval_decision
 from machina.api.routes.models import PromptRequest
 from machina.api.routes.shared import _redact_value
 from machina.api.routes.streaming import _stream_session
+from machina.core import turn_events
 from machina.core.context import context_manager
+from machina.core.hosted_workspace import normalize_hosted_workspace
+from machina.core.sandbox_mode import SandboxReadiness, current_sandbox_readiness
 from machina.core.session import session_manager
 from machina.core.turn_events import MAX_READ_LIMIT, latest_seq
 from machina.core.turn_events import read as read_events
@@ -76,15 +80,197 @@ class MobileResumeApprovalRequest(BaseModel):
     toolArgs: dict[str, Any] = Field(default_factory=dict)
 
 
+class MobileCreateSessionRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    executionMode: str | None = Field(default=None, max_length=20)
+    workspace: str | None = Field(default=None, max_length=500)
+
+
+class MobileUpdateSessionRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class MobileModeRequest(BaseModel):
+    mode: str = Field(..., min_length=1, max_length=20)
+
+
+class MobileCancelRequest(BaseModel):
+    turnId: str | None = Field(default=None, max_length=64)
+
+
+class MobileSteerRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20_000)
+
+
 # ─── helpers ───────────────────────────────────────────────────────────────
 
 
-def _mobile_session(session: Any, resident_id: str | None) -> dict[str, Any]:
+def _empty_activity() -> dict[str, Any]:
+    return {
+        "running": False,
+        "activeTurnId": None,
+        "pendingApprovals": 0,
+        "lastEventSeq": 0,
+        "queuedSteering": 0,
+    }
+
+
+def _mobile_session(
+    session: Any,
+    resident_id: str | None,
+    activity: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     data = _redact_value(session_to_dict(session))
     data["kind"] = "resident" if resident_id and str(session.id) == resident_id else "harness"
     data["agent"] = session.agent_id
     data["executionMode"] = session.execution_mode
+    data.update(activity or _empty_activity())
     return data
+
+
+async def _activity_map(sessions: list[Any]) -> dict[str, dict[str, Any]]:
+    """Bounded per-session status for multi-session clients (one query each)."""
+    ids = [session.id for session in sessions]
+    active = turn_control.active_snapshot()
+    result: dict[str, dict[str, Any]] = {}
+    for session in sessions:
+        entry = _empty_activity()
+        snap = active.get(str(session.id))
+        if snap:
+            entry["activeTurnId"] = snap.get("turnId")
+        result[str(session.id)] = entry
+    if not ids:
+        return result
+    from machina.db.connection import db as _db
+
+    if not _db.connected:
+        for entry in result.values():
+            entry["running"] = bool(entry["activeTurnId"])
+        return result
+    try:
+        claim_rows = await _db.fetch(
+            """SELECT id, claim_owner FROM sessions
+               WHERE id = ANY($1::uuid[]) AND claim_kind = 'turn'
+                 AND claim_owner IS NOT NULL
+                 AND (claim_expires_at IS NULL OR claim_expires_at > now())""",
+            ids,
+        )
+        for row in claim_rows:
+            entry = result.get(str(row["id"]))
+            if entry is None:
+                continue
+            entry["running"] = True
+            parts = str(row["claim_owner"] or "").split(":")
+            if len(parts) >= 3 and parts[0] == "turn" and parts[1]:
+                entry["activeTurnId"] = entry["activeTurnId"] or parts[1]
+    except Exception as error:
+        logger.warning("mobile activity could not read turn claims (%s)", type(error).__name__)
+    for key, sql in (
+        (
+            "pendingApprovals",
+            """SELECT session_id, count(*) AS n FROM permission_approvals
+             WHERE session_id = ANY($1::uuid[]) AND status = 'pending' GROUP BY session_id""",
+        ),
+        (
+            "lastEventSeq",
+            """SELECT session_id, COALESCE(MAX(seq), 0) AS n FROM turn_events
+             WHERE session_id = ANY($1::uuid[]) GROUP BY session_id""",
+        ),
+        (
+            "queuedSteering",
+            """SELECT session_id, count(*) AS n FROM session_steering
+             WHERE session_id = ANY($1::uuid[]) GROUP BY session_id""",
+        ),
+    ):
+        try:
+            rows = await _db.fetch(sql, ids)
+        except Exception as error:
+            logger.debug("mobile activity query %s unavailable (%s)", key, type(error).__name__)
+            continue
+        for row in rows:
+            entry = result.get(str(row["session_id"]))
+            if entry is not None:
+                entry[key] = int(row["n"] or 0)
+    return result
+
+
+def _validated_mode(raw: str) -> str:
+    value = str(raw or "").strip().lower()
+    if value not in {"ask", "workspace", "sandbox", "full"}:
+        raise HTTPException(400, "mode must be ask|workspace|sandbox|full")
+    return value
+
+
+def _check_mode_request(auth: AuthContext, mode: str, *, current: str | None = None) -> None:
+    """Device tokens may only use ask or explicitly-scoped sandbox sessions."""
+    if not auth.is_device:
+        return
+    if current == "full":
+        raise HTTPException(403, "a paired device cannot change a full-mode session")
+    if mode == "full":
+        raise HTTPException(403, "a paired device cannot enable full-mode host authority")
+    if mode == "workspace":
+        raise HTTPException(403, "paired devices can use ask or sandbox sessions")
+    if mode == "sandbox" and "sandbox" not in auth.scopes:
+        raise HTTPException(403, "driving a sandbox session requires the sandbox scope")
+
+
+def _sandbox_unavailable(readiness: SandboxReadiness) -> HTTPException:
+    return HTTPException(
+        409,
+        {
+            "type": "sandbox.unavailable",
+            "message": readiness.reason or "sandbox isolation is unavailable",
+            "reason": readiness.reason,
+            "backend": readiness.backend,
+            "state": readiness.state,
+            "isolation": readiness.isolation,
+        },
+    )
+
+
+async def _require_sandbox_ready() -> SandboxReadiness:
+    readiness = await current_sandbox_readiness()
+    if not readiness.ready:
+        raise _sandbox_unavailable(readiness)
+    return readiness
+
+
+async def _apply_session_mode(session: Any, mode: str) -> Any:
+    """Activate a session-local mode under the shared mutation claim."""
+    from machina.core.session_mode import activate_durable_mode, set_session_mode
+    from machina.core.turns import mutation_scope
+    from machina.db.connection import db as _db
+
+    async with mutation_scope(session.id) as token:
+        if token is None:
+            raise HTTPException(409, "stop the running reply before changing this session")
+        if _db.connected:
+            try:
+                await activate_durable_mode(str(session.id), session.agent_id, mode)
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from None
+        else:
+            set_session_mode(str(session.id), mode)
+            if mode == "full":
+                from machina.permissions import store as _store
+
+                await _store.save_grant(
+                    {
+                        "session_id": str(session.id),
+                        "agent_id": session.agent_id,
+                        "mode": "full",
+                        "capability": "session",
+                        "scope_path": None,
+                        "scope_type": "file",
+                        "grant_kind": "session",
+                        "digest": "full-mode-session",
+                    }
+                )
+        updated = await session_manager.get_fresh(session.id)
+    if updated is None:
+        raise HTTPException(404, "session not found")
+    return updated
 
 
 def _frame_payload(chunk: Any) -> dict[str, Any] | None:
@@ -332,8 +518,12 @@ async def mobile_sessions(
     if resident is not None:
         ordered.append(resident)
     ordered.extend(session for session in sessions if session.id != getattr(resident, "id", None))
+    activity = await _activity_map(ordered)
     return {
-        "sessions": [_mobile_session(session, resident_id) for session in ordered],
+        "sessions": [
+            _mobile_session(session, resident_id, activity.get(str(session.id)))
+            for session in ordered
+        ],
         "residentSessionId": resident_id,
     }
 
@@ -358,8 +548,9 @@ async def mobile_history(
             resident_id = str(profile["session_id"])
     except Exception:
         pass
+    activity = await _activity_map([session])
     return {
-        "session": _mobile_session(session, resident_id),
+        "session": _mobile_session(session, resident_id, activity.get(str(session.id))),
         "history": history,
         # Cursor and transcript are read from one repeatable-read snapshot
         # (F3): no event between them can be skipped. Clients replay
@@ -396,16 +587,26 @@ async def mobile_turn(
     # F2: a paired device can never inherit a full-mode session's
     # no-approval host authority. Reject full-mode sessions outright for a
     # generic device turn; operators are unaffected.
-    if auth.is_device and str(getattr(session, "execution_mode", "ask") or "ask").lower() == "full":
+    effective_mode = str(getattr(session, "execution_mode", "ask") or "ask").lower()
+    if auth.is_device and effective_mode == "full":
         raise HTTPException(
             403,
             "a paired device cannot drive a full-mode session; "
             "the session must not grant no-approval host authority",
         )
+    authority = _device_authority(auth)
+    if effective_mode == "sandbox":
+        # Fail closed for every caller: a sandbox session may only run while
+        # an isolated backend is actually available. Never downgrade to host.
+        if auth.is_device:
+            if "sandbox" not in auth.scopes:
+                raise HTTPException(403, "driving a sandbox session requires the sandbox scope")
+            authority = {"max_mode": "sandbox", "terminal_backend": "sandbox"}
+        await _require_sandbox_ready()
     turn_id, cursor = await _start_detached(
         sid,
         PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
-        authority=_device_authority(auth),
+        authority=authority,
     )
     return {"sessionId": str(sid), "turnId": turn_id, "cursor": cursor}
 
@@ -666,3 +867,382 @@ async def mobile_resident_prompt(
         authority=_device_authority(auth),
     )
     return {"sessionId": str(session.id), "turnId": turn_id, "cursor": cursor}
+
+
+# ─── hosting meta / multi-session controls ─────────────────────────────────
+
+_ALL_MODES = ("ask", "workspace", "sandbox", "full")
+
+
+@router.get("/api/v1/mobile/meta")
+async def mobile_meta(auth: AuthContext = Depends(require_scope("chat"))) -> dict[str, Any]:
+    """Capabilities and safe settings for the hosted web/mobile client.
+
+    Read-only. Never returns secrets, provider keys, MCP environment maps, or
+    host-control authority. A paired device sees only the modes its scopes
+    actually allow; sandbox readiness is reported honestly so the client can
+    disable the option instead of pretending.
+    """
+    from machina import __version__
+    from machina.core.config import config
+    from machina.core.execution_context import configured_workspace
+
+    readiness = await current_sandbox_readiness()
+    configured_default = str(config.get("execution_mode") or "ask").lower()
+    if auth.is_device:
+        allowed = ["ask"] + (["sandbox"] if "sandbox" in auth.scopes else [])
+        default = configured_default if configured_default in allowed else "ask"
+    else:
+        allowed = list(_ALL_MODES)
+        default = configured_default if configured_default in _ALL_MODES else "ask"
+    device: dict[str, Any] | None = None
+    if auth.device_id:
+        from machina.api.device_tokens import DeviceStoreUnavailable, get_device
+
+        try:
+            device = await get_device(auth.device_id)
+        except DeviceStoreUnavailable as error:
+            logger.warning("mobile meta could not load device (%s)", type(error).__name__)
+    mcp: list[dict[str, Any]] = []
+    try:
+        from machina.core.runtime import runtime_services
+
+        listed = await runtime_services.get_connector_service().list()
+        for item in listed[:50]:
+            mcp.append(
+                {
+                    "id": item.get("id"),
+                    "displayName": item.get("display_name") or item.get("id"),
+                    "kind": item.get("kind"),
+                    "enabled": bool(item.get("enabled")),
+                    "transport": item.get("transport"),
+                    "state": item.get("state") or "disconnected",
+                    "serverName": item.get("server_name") or "",
+                    "error": item.get("error") or "",
+                }
+            )
+        mcp = _redact_value(mcp)
+    except Exception as error:
+        logger.warning("mobile meta could not list MCP connectors (%s)", type(error).__name__)
+    try:
+        root = str(configured_workspace())
+    except Exception:
+        root = ""
+    return {
+        "version": __version__,
+        "principal": None if auth.is_device else auth.principal,
+        "authMethod": auth.method,
+        "operator": not auth.is_device,
+        "scopes": sorted(auth.scopes),
+        "device": device,
+        "modes": {"allowed": allowed, "default": default},
+        "sandbox": readiness.as_dict(),
+        "workspace": {"root": root},
+        "model": {
+            "provider": str(config.get("provider") or ""),
+            "model": str(config.get("model") or ""),
+        },
+        "mcp": mcp,
+    }
+
+
+@router.post("/api/v1/mobile/sessions", status_code=201)
+async def mobile_create_session(
+    req: MobileCreateSessionRequest,
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Create a session with an explicit, server-validated execution mode."""
+    from machina.core.session_service import (
+        SessionCreateError,
+        SessionCreateSpec,
+        session_service,
+    )
+
+    mode = _validated_mode(req.executionMode or "ask")
+    _check_mode_request(auth, mode)
+    readiness: SandboxReadiness | None = None
+    if mode == "sandbox":
+        readiness = await _require_sandbox_ready()
+    try:
+        workspace_pin = normalize_hosted_workspace(req.workspace, allow_absolute=not auth.is_device)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    title = req.title.strip()[:200] if isinstance(req.title, str) and req.title.strip() else None
+    try:
+        session = await session_service.create(
+            SessionCreateSpec(title=title, desktop_workspace_root=workspace_pin)
+        )
+    except SessionCreateError as error:
+        raise HTTPException(400, error.message) from None
+    try:
+        session = await _apply_session_mode(session, mode)
+    except HTTPException:
+        # Do not leave a half-created session in an unintended inherited mode.
+        try:
+            await session_service.delete(session.id)
+        except Exception:
+            pass
+        raise
+    except Exception:
+        try:
+            await session_service.delete(session.id)
+        except Exception:
+            pass
+        raise HTTPException(500, "could not activate the requested execution mode") from None
+    resident_id = await _resident_session_id()
+    activity = await _activity_map([session])
+    return {
+        "session": _mobile_session(session, resident_id, activity.get(str(session.id))),
+        "sandbox": readiness.as_dict() if readiness is not None else None,
+    }
+
+
+@router.patch("/api/v1/mobile/sessions/{session_id}")
+async def mobile_update_session(
+    session_id: str,
+    req: MobileUpdateSessionRequest,
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Rename a session (rejected while a turn owns it)."""
+    from machina.core.session_service import (
+        SessionBusyError,
+        SessionUpdateError,
+        SessionUpdateSpec,
+        session_service,
+    )
+
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(400, "title must not be blank")
+    try:
+        updated = await session_service.update(sid, SessionUpdateSpec(title=title))
+    except SessionBusyError:
+        raise HTTPException(409, "stop the running reply before renaming this session") from None
+    except SessionUpdateError as error:
+        raise HTTPException(400, error.message) from None
+    if updated is None:
+        raise HTTPException(404, "session not found")
+    activity = await _activity_map([updated])
+    return {
+        "session": _mobile_session(
+            updated, await _resident_session_id(), activity.get(str(updated.id))
+        )
+    }
+
+
+@router.post("/api/v1/mobile/sessions/{session_id}/mode")
+async def mobile_set_mode(
+    session_id: str,
+    req: MobileModeRequest,
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Switch one session's execution mode with server-side sandbox checks."""
+    sid = _uuid_or_400(session_id)
+    session = await _session_or_404(sid)
+    mode = _validated_mode(req.mode)
+    current = str(getattr(session, "execution_mode", "ask") or "ask").lower()
+    resident_id = await _resident_session_id()
+    if resident_id is not None and str(sid) == resident_id:
+        raise HTTPException(403, "Maki's execution mode is managed on the host")
+    _check_mode_request(auth, mode, current=current)
+    readiness: SandboxReadiness | None = None
+    if mode == "sandbox":
+        readiness = await _require_sandbox_ready()
+    updated = await _apply_session_mode(session, mode)
+    activity = await _activity_map([updated])
+    return {
+        "session": _mobile_session(updated, resident_id, activity.get(str(updated.id))),
+        "mode": mode,
+        "sandbox": readiness.as_dict() if readiness is not None else None,
+    }
+
+
+@router.post("/api/v1/mobile/sessions/{session_id}/cancel")
+async def mobile_cancel_turn(
+    session_id: str,
+    req: MobileCancelRequest | None = None,
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Stop the active turn for one session (bounded cleanup + cancelled terminal)."""
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    turn_id = req.turnId if req is not None else None
+    result = await turn_control.request_cancel(sid, turn_id=turn_id)
+    return {"sessionId": str(sid), **result}
+
+
+@router.post("/api/v1/mobile/sessions/{session_id}/steer")
+async def mobile_steer_turn(
+    session_id: str,
+    req: MobileSteerRequest,
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Queue steering for the active turn; the engine applies it at a safe boundary."""
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    resident_id = await _resident_session_id()
+    if resident_id is not None and str(sid) == resident_id and "resident:write" not in auth.scopes:
+        raise HTTPException(403, "steering Maki requires the resident:write scope")
+    from machina.core.steering import clean_text
+
+    try:
+        text = clean_text(req.text)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    control = turn_control.get_active(sid)
+    if control is None:
+        raise HTTPException(409, "no active turn to steer")
+    from machina.db.connection import db as _db
+
+    identifier: str | None = None
+    if _db.connected:
+        from machina.core.steering_store import enqueue
+
+        async with control.inbox.mutation:
+            saved = await enqueue(sid, control.owner_token, text)
+            if saved is None:
+                raise HTTPException(409, "the active turn is no longer accepting steering")
+            identifier, items = saved
+            control.inbox.durable = True
+            control.inbox.owner_token = control.owner_token
+            control.inbox.items = items
+            control.inbox.notify()
+    else:
+        try:
+            identifier = control.inbox.add(text).id
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+    items = control.inbox.snapshot()
+    event = {
+        "type": "steering.queued",
+        "sessionId": str(sid),
+        "turnId": control.turn_id,
+        "id": identifier,
+        "items": items,
+    }
+    try:
+        await turn_events.append(sid, control.turn_id, "steering.queued", event)
+    except Exception as error:
+        logger.warning("steering.queued replay append failed (%s)", type(error).__name__)
+    return {"queued": True, "id": identifier, "items": items}
+
+
+@router.get("/api/v1/mobile/sessions/{session_id}/steering")
+async def mobile_steering(
+    session_id: str,
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Queued steering messages for a session (active turn or retained rows)."""
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    control = turn_control.get_active(sid)
+    from machina.db.connection import db as _db
+
+    if _db.connected:
+        from machina.core.steering_store import queued
+
+        try:
+            items = await queued(sid)
+        except Exception as error:
+            logger.warning("steering read failed (%s)", type(error).__name__)
+            items = []
+        if control is not None and control.inbox is not None:
+            control.inbox.durable = True
+            control.inbox.items = items
+        return {
+            "items": [
+                item.view(retained=control is None or item.turn_owner != control.owner_token)
+                for item in items
+            ]
+        }
+    if control is None:
+        return {"items": []}
+    return {"items": control.inbox.snapshot()}
+
+
+@router.delete("/api/v1/mobile/sessions/{session_id}/steering/{item_id}")
+async def mobile_steering_remove(
+    session_id: str,
+    item_id: str,
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Withdraw one queued steering message before the engine delivers it."""
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    if not item_id or len(item_id) > 64:
+        raise HTTPException(400, "invalid steering item id")
+    control = turn_control.get_active(sid)
+    from contextlib import nullcontext
+
+    from machina.db.connection import db as _db
+
+    if _db.connected:
+        from machina.core.steering_store import change, queued
+
+        async with control.inbox.mutation if control is not None else nullcontext():
+            removed = await change(sid, item_id, None)
+            try:
+                items = await queued(sid)
+            except Exception:
+                items = []
+            if control is not None and control.inbox is not None:
+                control.inbox.durable = True
+                control.inbox.items = items
+                control.inbox.notify()
+        return {
+            "removed": bool(removed),
+            "items": [
+                item.view(retained=control is None or item.turn_owner != control.owner_token)
+                for item in items
+            ],
+        }
+    if control is None:
+        return {"removed": False, "items": []}
+    removed = control.inbox.remove(item_id)
+    return {"removed": bool(removed), "items": control.inbox.snapshot()}
+
+
+@router.get("/api/v1/mobile/sessions/{session_id}/context")
+async def mobile_context(
+    session_id: str,
+    limit: int = Query(100, ge=1, le=200),
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Redacted session context view (chunks, token totals, budget, goal)."""
+    from machina.gateway.serializers import context_chunk_to_dict
+    from machina.memory.redaction import redact_secrets
+    from machina.services import session_context_view
+
+    sid = _uuid_or_400(session_id)
+    session = await _session_or_404(sid)
+    view = await session_context_view(session, limit=limit)
+    activity = await _activity_map([session])
+    return {
+        "session": _mobile_session(session, await _resident_session_id(), activity.get(str(sid))),
+        "chunks": [
+            _redact_value(context_chunk_to_dict(chunk, include_id=True)) for chunk in view.chunks
+        ],
+        "totalTokens": view.total_tokens,
+        "budget": view.budget,
+        "goal": redact_secrets(view.goal or "").text,
+    }
+
+
+@router.get("/api/v1/mobile/sessions/{session_id}/artifacts")
+async def mobile_artifacts(
+    session_id: str,
+    limit: int = Query(50, ge=1, le=100),
+    _auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Session-scoped artifact metadata (never artifact content)."""
+    from machina.core.artifacts import ArtifactError, artifact_store
+
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    try:
+        rows = await artifact_store.list(session_id=sid, limit=limit)
+    except ArtifactError as error:
+        raise HTTPException(503, str(error)) from None
+    return {"artifacts": _redact_value(rows)}

@@ -108,8 +108,10 @@ theorem device_token_length_bounds (cs : List Char)
   exact ⟨of_decide_eq_true hlen1, of_decide_eq_true hlen2⟩
 
 -- Mobile scope vocabulary. String names match device_tokens.MOBILE_SCOPES.
+-- ``sandbox`` is opt-in: it permits driving sessions pinned to isolated
+-- sandbox mode; it is never assignable through denied host/full scopes.
 def mobileScopes : List String :=
-  ["chat", "approve", "resident:read", "resident:write", "events"]
+  ["chat", "approve", "resident:read", "resident:write", "events", "sandbox"]
 
 def deniedScopes : List String :=
   [ "resident.grant", "resident.grant.kill", "resident.kill", "resident.setup"
@@ -121,7 +123,8 @@ def isDeniedScopeName (s : String) : Bool := deniedScopes.contains s
 
 /-- `normalize_scopes` for an explicit scope list: empty, denied, and unknown
 scopes are rejected; accepted scopes are deduplicated. (Omitted scopes default
-to all mobile scopes in the Python API, modeled by `mobileScopes`.) -/
+to the Python API's legacy five-scope `DEFAULT_SCOPES`; explicit lists may
+select any scope in `mobileScopes`, including the opt-in `sandbox` scope.) -/
 def normalizeScopes (raw : List String) : Option (List String) :=
   if raw.isEmpty then none
   else if raw.any isDeniedScopeName then none

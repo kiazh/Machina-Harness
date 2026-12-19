@@ -1104,7 +1104,7 @@ def main (args : List String) : IO UInt32 := do
   check st "model.auth.device_token_short_rejected" (Auth.isDeviceTokenChars shortTokChars == false)
   check st "model.auth.device_token_upper_hex_rejected" (Auth.isDeviceTokenChars badHexChars == false)
   check st "model.auth.device_mobile_scopes_exact"
-    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events"])
+    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events", "sandbox"])
   check st "model.auth.normalize_denied_none" (Auth.normalizeScopes ["host"] == none)
   check st "model.auth.normalize_unknown_none" (Auth.normalizeScopes ["chat", "superuser"] == none)
   check st "model.auth.normalize_empty_none" (Auth.normalizeScopes [] == none)

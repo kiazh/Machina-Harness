@@ -49,6 +49,7 @@ COMMANDS = (
     "setup",
     "version",
     "serve",
+    "web",
     "stop",
     "config",
     "config-set",

@@ -3,7 +3,14 @@
 // tools/contracts/export_contracts.py; this file describes the mobile facade.
 
 /** Scopes a paired device may hold. Anything else is refused at pairing. */
-export type MobileScope = "chat" | "approve" | "resident:read" | "resident:write" | "events";
+export type MobileScope =
+	| "chat"
+	| "approve"
+	| "resident:read"
+	| "resident:write"
+	| "events"
+	/** Opt-in: drive sessions whose execution mode is isolated `sandbox`. */
+	| "sandbox";
 
 export interface MobileSession {
 	id: string;

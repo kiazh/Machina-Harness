@@ -67,6 +67,9 @@ _SPECS: dict[str, LazySpec] = {
     "setup": LazySpec("machina.cli.maintenance", "setup", "Run first-launch setup."),
     "version": LazySpec("machina.cli.maintenance", "version", "Show the version."),
     "serve": LazySpec("machina.cli.maintenance", "serve", "Serve the HTTP API."),
+    "web": LazySpec(
+        "machina.cli.web", "web", "Serve the web app and API with one-command pairing."
+    ),
     "stop": LazySpec("machina.cli.maintenance", "stop_all", "Stop Machina clients and services."),
     "config": LazySpec("machina.cli.maintenance", "config_show", "Show configuration."),
     "config-set": LazySpec("machina.cli.maintenance", "config_set", "Set a configuration value."),

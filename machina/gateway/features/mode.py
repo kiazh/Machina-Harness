@@ -194,13 +194,13 @@ async def mode_set(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     if scope not in ("session", "global"):
         raise RpcError(INVALID_PARAMS, "scope must be session|global")
     if mode == "sandbox":
-        from machina.core.runtime import runtime_services
+        from machina.core.sandbox_mode import current_sandbox_readiness
 
-        report = runtime_services.status()
-        if report.get("sandbox") == "unavailable":
+        readiness = await current_sandbox_readiness()
+        if not readiness.ready:
             raise RpcError(
                 INVALID_PARAMS,
-                "sandbox isolation unavailable (no Docker); staying in ask mode. "
+                f"sandbox isolation unavailable ({readiness.reason}); staying in ask mode. "
                 "Approve host ask mode instead — never a silent downgrade.",
             )
     if scope == "global":

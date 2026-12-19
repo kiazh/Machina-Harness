@@ -39,8 +39,17 @@ MOBILE_SCOPES: tuple[str, ...] = (
     "resident:read",
     "resident:write",
     "events",
+    # Opt-in: drive sessions whose execution mode is isolated ``sandbox``.
+    # Never granted implicitly by the API default pairing request or implied
+    # by ``chat``; the hosted web command requests it explicitly for its
+    # short-lived pairing codes, and every sandbox turn still requires a
+    # ready isolated backend server-side.
+    "sandbox",
 )
-DEFAULT_SCOPES: tuple[str, ...] = MOBILE_SCOPES
+#: Backwards-compatible default for ``POST /api/v1/devices/pairing-codes``
+#: when the operator omits scopes. ``machina web`` mints codes with the
+#: explicit web set (including ``sandbox``).
+DEFAULT_SCOPES: tuple[str, ...] = ("chat", "approve", "resident:read", "resident:write", "events")
 
 #: Mutating authority that must stay on the local/operator surface. Kept
 #: explicit for testability and documentation; these are never assignable.
@@ -252,6 +261,26 @@ async def list_devices() -> list[dict[str, Any]]:
     except Exception as error:
         raise DeviceStoreUnavailable(f"device store read failed: {type(error).__name__}") from error
     return [_view(row) for row in rows]
+
+
+async def get_device(device_id: str | uuid.UUID) -> dict[str, Any] | None:
+    """Public view of one device for the authenticated device itself."""
+    if not db.connected:
+        return None
+    try:
+        identifier = device_id if isinstance(device_id, uuid.UUID) else uuid.UUID(str(device_id))
+    except ValueError:
+        return None
+    try:
+        row = await db.fetchrow(
+            """SELECT id, principal, label, scopes, created_at, last_used_at,
+                      revoked_at, expires_at
+               FROM client_devices WHERE id = $1""",
+            identifier,
+        )
+    except Exception as error:
+        raise DeviceStoreUnavailable(f"device store read failed: {type(error).__name__}") from error
+    return _view(row) if row is not None else None
 
 
 async def device_active(device_id: str) -> bool:
