@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 360" width="480" height="360">
+  <defs>
+    <path id="fox" fill-rule="evenodd" d="M11 24C22 34 46 30 60 43 52 30 43 27 39 16 54 20 69 8 82 29 86 35 86 42 93 46 100 51 102 62 108 66L116 72Q118 74 115 79L113 87Q110 95 102 96C91 97 85 95 75 100L55 112 52 103 36 106 41 93 18 94Q31 84 38 74C23 66 16 46 11 24ZM24 41Q30 53 42 61Q49 53 60 56Q47 46 24 41Z"/>
+    <pattern id="ink" width="2" height="2" patternUnits="userSpaceOnUse">
+      <path fill="#3039a7" d="M0 0h1.3v1.3H0z"/>
+    </pattern>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="6" r="1.15" fill="#575cc0" opacity=".32"/>
+    </pattern>
+  </defs>
+  <path fill="url(#dots)" d="M36 36h408v288H36z"/>
+  <g fill="none" stroke="#464bb4" stroke-width="1">
+    <path d="M35 55V35h20m370 0h20v20m0 250v20h-20m-370 0H35v-20"/>
+    <path opacity=".4" d="M240 48v264M48 180h384" stroke-dasharray="3 5"/>
+    <circle cx="240" cy="180" r="127" opacity=".46"/>
+    <circle cx="240" cy="180" r="138" stroke-dasharray="1 6" opacity=".68"/>
+  </g>
+  <g transform="translate(105 44) scale(2.12)">
+    <use href="#fox" fill="#dee1f5"/>
+    <use href="#fox" fill="url(#ink)" stroke="#343db0" stroke-width=".55"/>
+    <path fill="#e8edff" d="M67 64Q85 58 96 72Q78 86 67 64Z"/>
+    <path fill="#d1ed80" d="M80 62q10 1 16 10-6 5-12 4-7-4-4-14z"/>
+    <path fill="#11174b" d="M84 62q-2 9 4 8l3-3z"/>
+  </g>
+  <g fill="none" stroke="#464bb4" stroke-width="1">
+    <path d="M68 120h42l20 17h21m156 93h23l26 20h53"/>
+    <circle cx="68" cy="120" r="3"/><circle cx="409" cy="250" r="3"/>
+  </g>
+</svg>
