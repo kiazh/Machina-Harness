@@ -228,9 +228,9 @@ FEATURE_BRIEFS: dict[str, str] = {
     "controls": (
         "TUI /help lists commands and /help <command> shows usage, aliases and options; "
         "/settings manages non-secret settings (--save persists), /artifacts inspects "
-        "retained tool output, /status reports health, /init writes AGENTS.md, /review "
-        "reviews changes. Slash commands are UI actions, not model tools; /changes shows the "
-        "diff."
+        "retained tool output, /status reports health, /reload refreshes config/skills/MCP, "
+        "/restart reconnects in place, /init writes AGENTS.md, /review reviews changes. "
+        "Slash commands are UI actions, not model tools; /changes shows the diff."
     ),
     "self_change": (
         "When asked, the agent may change this installation within its offered tools and "
