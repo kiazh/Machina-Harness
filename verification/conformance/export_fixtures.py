@@ -3401,12 +3401,13 @@ def main() -> int:
     from machina.core import harness_inventory, harness_jobs, harness_team, harness_communications
 
     emit("interop.platforms",
-         set(interop.PLATFORMS) == {"opencode", "codex", "hermes"} and
+         set(interop.PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
          interop.resolve_platform(" Codex ").key == "codex" and
          _raises(lambda: interop.resolve_platform("unknown")) and
          interop.PLATFORMS["opencode"].supports_scopes == ("project", "global") and
          interop.PLATFORMS["codex"].supports_scopes == ("global",) and
-         interop.PLATFORMS["hermes"].supports_scopes == ("global",))
+         interop.PLATFORMS["hermes"].supports_scopes == ("global",) and
+         interop.PLATFORMS["claude"].supports_scopes == ("project", "global"))
     emit("interop.argv",
          interop.remove_argv(interop.PLATFORMS["opencode"], "opencode") is None and
          interop.remove_argv(interop.PLATFORMS["codex"], "codex") ==
@@ -3414,7 +3415,15 @@ def main() -> int:
          interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "project") ==
            ["opencode", "mcp", "add", "machina", "--", *interop.server_command()] and
          interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "global") ==
-           ["opencode", "mcp", "add", "--global", "machina", "--", *interop.server_command()])
+           ["opencode", "mcp", "add", "--global", "machina", "--", *interop.server_command()] and
+         interop.remove_argv(interop.PLATFORMS["claude"], "claude") ==
+           ["claude", "mcp", "remove", "machina"] and
+         interop.add_argv(interop.PLATFORMS["claude"], "claude", "project") ==
+           ["claude", "mcp", "add", "--scope", "project", "machina", "--",
+            *interop.server_command()] and
+         interop.add_argv(interop.PLATFORMS["claude"], "claude", "global") ==
+           ["claude", "mcp", "add", "--scope", "user", "machina", "--",
+            *interop.server_command()])
     emit("interop.effective_scope",
          interop._effective_scope(interop.PLATFORMS["opencode"], "project") == ("project", []) and
          interop._effective_scope(interop.PLATFORMS["codex"], "global") == ("global", []) and
@@ -3424,12 +3433,18 @@ def main() -> int:
     lit_opencode = interop._literal_prompt_invocation("opencode", ["opencode", "run"], "/bin/oc", "-i")
     lit_codex = interop._literal_prompt_invocation("codex", ["codex", "exec"], "/bin/cx", "-i")
     lit_hermes = interop._literal_prompt_invocation("hermes", ["hermes", "chat"], "/bin/hm", "-i")
+    lit_claude = interop._literal_prompt_invocation("claude", interop.RUN_PLATFORMS["claude"], "/bin/cl", "-i")
     emit("interop.literal_prompt",
          lit_opencode is not None and lit_opencode[1] is None and
          lit_opencode[0][-2:] == ["--", "-i"] and
          lit_codex is not None and lit_codex == (["/bin/cx", "exec", "-"], "-i") and
          lit_hermes is not None and lit_hermes[1] == "-i" and
          "--query-file" in lit_hermes[0] and lit_hermes[0][-1] == "stream-json" and
+         lit_claude is not None and lit_claude[1] is None and
+         lit_claude[0][:2] == ["/bin/cl", "-p"] and
+         "--permission-mode" in lit_claude[0] and
+         lit_claude[0][lit_claude[0].index("--permission-mode") + 1] == "dontAsk" and
+         lit_claude[0][-2:] == ["--", "-i"] and
          interop._literal_prompt_invocation("bogus", ["x", "y"], "/bin/x", "p") is None)
     emit("interop.bounded",
          interop._bounded("hello world", 5) == "\n[tru" and
@@ -3477,9 +3492,29 @@ def main() -> int:
          interop.RUNNING_TIMEOUT_SECONDS == 5.0 and
          interop.MAX_OUTPUT_CHARS == 32_000 and interop.MAX_STDERR_CHARS == 8_000 and
          interop.MAX_VERSION_CHARS == 200 and interop.MAX_DETAIL_CHARS == 500 and
-         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes"} and
+         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
+         interop.PLATFORMS["claude"].auth_args == ("auth", "status") and
          interop._MODEL_FAMILY == "deepseek" and
          len(interop._CREDIT_FAILURE_HINTS) == 8)
+    claude_auth_in = interop._parse_claude_auth(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+    claude_auth_out = interop._parse_claude_auth(json.dumps({"loggedIn": False, "authMethod": "none"}))
+    claude_payload = interop._claude_result_payload(json.dumps({
+        "type": "result", "subtype": "success", "is_error": False,
+        "result": "done", "session_id": "sess-claude"}))
+    emit("interop.claude",
+         claude_auth_in[0] is True and claude_auth_in[1] == "claude.ai" and
+         claude_auth_out[0] is False and claude_auth_out[1] == "none" and
+         claude_payload is not None and claude_payload.get("session_id") == "sess-claude" and
+         interop._parse_claude_listing(
+           "machina: /bin/python -m machina.mcp_server - ✔ Connected\n"
+           "other: x - ! Needs authentication\n"
+           "broken: y - ✘ Failed to connect\n") ==
+           [("machina", "connected"), ("other", "needs_authentication"),
+            ("broken", "failed")] and
+         interop._claude_is_auth_failure("Please log in with /login") and
+         interop._parse_claude_auth("not logged in")[0] is False and
+         interop._with_model(["claude", "-p", "--", "hi"], "claude", "sonnet") ==
+           ["claude", "-p", "--model", "sonnet", "--", "hi"])
     emit("interop.team_cap",
          harness_team.DEFAULT_MAX_MEMBERS == 4 and harness_team.MAX_MEMBERS == 8 and
          harness_team.DEFAULT_MEMBER_TIMEOUT == 300.0 and
@@ -4209,6 +4244,521 @@ def main() -> int:
          len(trimmed_updates) == 128 and
          trimmed_updates[-1]["id"] == "k199" and
          all(item["id"] != "j2" for item in trimmed_updates))
+
+    # ── Standards compatibility: AGENTS.md, Agent Plugins/APM, stateless MCP ──
+    from machina.connectors import stateless as mcp_stateless
+    from machina.core import project_instructions as agents_md
+    from machina.platform import agent_plugin_hooks as plugin_hooks
+    from machina.platform import agent_plugins as plugin_mod
+    from machina.platform import apm as apm_mod
+
+    agents_root = Path(tempfile.mkdtemp(prefix="machina-conformance-agents-", dir=SCRATCH))
+    empty_home = agents_root / "empty-home"
+    empty_home.mkdir()
+
+    ws_root = agents_root / "ws-root"
+    ws_root.mkdir()
+    (ws_root / "AGENTS.md").write_text("Root rules\n", encoding="utf-8")
+    loaded_root = agents_md.load_project_instructions(workspace=ws_root, home=empty_home)
+    emit("agents.root_only",
+         [item.relative_path for item in loaded_root] == ["AGENTS.md"] and
+         loaded_root[0].source == "workspace" and
+         loaded_root[0].text == "Root rules" and
+         agents_md.build_project_instruction_section(workspace=ws_root, home=empty_home)
+           .startswith("\n\n## Project Instructions\n"))
+
+    ws_override = agents_root / "ws-override"
+    (ws_override / "sub").mkdir(parents=True)
+    (ws_override / "AGENTS.md").write_text("Root rules\n", encoding="utf-8")
+    (ws_override / "AGENTS.override.md").write_text("Root override\n", encoding="utf-8")
+    (ws_override / "sub" / "AGENTS.md").write_text("Sub rules\n", encoding="utf-8")
+    loaded_override = agents_md.load_project_instructions(
+        workspace=ws_override, home=empty_home, target_path="sub/mod.py")
+    emit("agents.override_shadows",
+         [item.relative_path for item in loaded_override] ==
+           ["AGENTS.override.md", "sub/AGENTS.md"] and
+         [item.text for item in loaded_override] == ["Root override", "Sub rules"] and
+         loaded_override[0].override is True and
+         loaded_override[1].override is False and
+         agents_md.nearest_instruction_file(ws_override, "sub/mod.py", home=empty_home)
+           .relative_path == "sub/AGENTS.md")
+
+    ws_chain = agents_root / "ws-chain"
+    (ws_chain / "sub" / "deep").mkdir(parents=True)
+    (ws_chain / "AGENTS.md").write_text("Root\n", encoding="utf-8")
+    (ws_chain / "sub" / "AGENTS.md").write_text("Sub\n", encoding="utf-8")
+    (ws_chain / "sub" / "deep" / "AGENTS.md").write_text("Deep agents\n", encoding="utf-8")
+    (ws_chain / "sub" / "deep" / "AGENTS.override.md").write_text("Deep override\n", encoding="utf-8")
+    loaded_chain = agents_md.load_project_instructions(
+        workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py")
+    emit("agents.nested_chain_order",
+         [item.relative_path for item in loaded_chain] ==
+           ["AGENTS.md", "sub/AGENTS.md", "sub/deep/AGENTS.override.md"] and
+         [item.text for item in loaded_chain] == ["Root", "Sub", "Deep override"] and
+         agents_md.nearest_instruction_file(ws_chain, "sub/deep/file.py", home=empty_home)
+           .relative_path == "sub/deep/AGENTS.override.md" and
+         agents_md.nearest_instruction_file(ws_chain, "sub/mod.py", home=empty_home)
+           .relative_path == "sub/AGENTS.md")
+    include_loaded = agents_md.load_project_instructions(
+        workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+        include=["**/AGENTS.md"])
+    emit("agents.include_exclude",
+         [item.relative_path for item in include_loaded] ==
+           ["AGENTS.md", "sub/AGENTS.md", "sub/deep/AGENTS.md"] and
+         [item.relative_path for item in agents_md.load_project_instructions(
+            workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+            include=["**/AGENTS.md"], exclude=["sub/*"])] == ["AGENTS.md"] and
+         [item.relative_path for item in agents_md.load_project_instructions(
+            workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+            exclude=["**/AGENTS.md"])] == ["sub/deep/AGENTS.override.md"])
+
+    agents_global_home = agents_root / "global-home"
+    agents_global_home.mkdir()
+    (agents_global_home / "AGENTS.md").write_text("Global rules\n", encoding="utf-8")
+    (agents_global_home / "AGENTS.override.md").write_text("Global override\n", encoding="utf-8")
+    ws_global = agents_root / "ws-global"
+    (ws_global / "sub").mkdir(parents=True)
+    (ws_global / "AGENTS.md").write_text("Root\n", encoding="utf-8")
+    (ws_global / "sub" / "AGENTS.md").write_text("Sub\n", encoding="utf-8")
+    loaded_global = agents_md.load_project_instructions(
+        workspace=ws_global, home=agents_global_home, target_path="sub/file.py")
+    emit("agents.global_scope",
+         [item.source for item in loaded_global] == ["global", "workspace", "nested"] and
+         [item.text for item in loaded_global] ==
+           ["Global override", "Root", "Sub"] and
+         [item.relative_path for item in loaded_global] ==
+           ["AGENTS.override.md", "AGENTS.md", "sub/AGENTS.md"])
+
+    budget_path = agents_root / "budget.md"
+    budget_path.write_text("a" * 100, encoding="utf-8")
+    budget_read = agents_md._read_instruction(
+        budget_path, "workspace", 1000, max_bytes=20)
+    remaining_read = agents_md._read_instruction(
+        budget_path, "workspace", 5, max_bytes=20)
+    emit("agents.budget_truncation",
+         budget_read is not None and
+         budget_read.text.startswith("a" * 20) and
+         "truncated to the project-instruction budget" in budget_read.text and
+         remaining_read is not None and
+         remaining_read.text.startswith("a" * 5) and
+         not remaining_read.text.startswith("a" * 6) and
+         agents_md._read_instruction(budget_path, "workspace", 0, max_bytes=20) is None and
+         agents_md.MAX_PROJECT_INSTRUCTION_BYTES == 16000 and
+         agents_md.MAX_PROJECT_INSTRUCTIONS_TOTAL_BYTES == 24000 and
+         agents_md.MAX_PROJECT_INSTRUCTION_FILES == 32)
+
+    ws_binary = agents_root / "ws-binary"
+    ws_binary.mkdir()
+    (ws_binary / "AGENTS.md").write_bytes(b"abc\x00def")
+    ws_invalid = agents_root / "ws-invalid"
+    ws_invalid.mkdir()
+    (ws_invalid / "AGENTS.md").write_bytes(b"bad \xff utf8")
+    invalid_loaded = agents_md.load_project_instructions(workspace=ws_invalid, home=empty_home)
+    emit("agents.binary_and_invalid_utf8",
+         agents_md.load_project_instructions(workspace=ws_binary, home=empty_home) == [] and
+         len(invalid_loaded) == 1 and
+         "\ufffd" in invalid_loaded[0].text and
+         "invalid UTF-8 bytes" in invalid_loaded[0].text)
+
+    old_agents_env = os.environ.get("MACHINA_AGENTS_MD")
+    os.environ["MACHINA_AGENTS_MD"] = "0"
+    try:
+        disabled_loaded = agents_md.load_project_instructions(workspace=ws_root, home=empty_home)
+    finally:
+        if old_agents_env is None:
+            os.environ.pop("MACHINA_AGENTS_MD", None)
+        else:
+            os.environ["MACHINA_AGENTS_MD"] = old_agents_env
+    ws_empty = agents_root / "ws-empty"
+    ws_empty.mkdir()
+    emit("agents.disabled_and_missing",
+         disabled_loaded == [] and
+         agents_md.load_project_instructions(workspace=ws_empty, home=empty_home) == [] and
+         agents_md.build_project_instruction_section(workspace=ws_empty, home=empty_home) == "")
+
+    plugin_root = agents_root / "plugins"
+    plugin_root.mkdir()
+    old_plugin_dir = os.environ.get("MACHINA_AGENT_PLUGINS_DIR")
+    os.environ["MACHINA_AGENT_PLUGINS_DIR"] = str(plugin_root / "managed")
+    try:
+        schema_10 = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        schema_11 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+
+        def _write_plugin(name: str, schema_uri: str, *, skill: bool = False,
+                          mcp: bool = False, hooks: bool = False) -> Path:
+            root = plugin_root / name
+            (root / "hooks").mkdir(parents=True, exist_ok=True)
+            (root / "plugin.json").write_text(json.dumps({
+                "$schema": schema_uri, "name": name, "version": "1.0.0",
+                "description": f"{name} fixture"}), encoding="utf-8")
+            if skill:
+                skill_dir = root / "skills" / "demo-skill"
+                skill_dir.mkdir(parents=True, exist_ok=True)
+                (skill_dir / "SKILL.md").write_text(
+                    "---\nname: demo-skill\ndescription: Demo skill\n---\n\nDo the thing.\n",
+                    encoding="utf-8")
+            if mcp:
+                (root / "mcp.json").write_text(json.dumps({
+                    "$schema": schema_uri.replace("plugin.schema.json", "mcp.schema.json"),
+                    "mcpServers": {"demo": {
+                        "type": "stdio", "command": "python3", "args": ["-m", "demo"]}}}
+                ), encoding="utf-8")
+            if hooks:
+                script = root / "hooks" / "noop.py"
+                script.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+                                  encoding="utf-8")
+                script.chmod(0o755)
+                (root / "hooks.json").write_text(json.dumps({
+                    "$schema": schema_uri.replace("plugin.schema.json", "hooks.schema.json"),
+                    "hooks": {"SessionStart": [{"command": "./hooks/noop.py"}]}}
+                ), encoding="utf-8")
+            return root
+
+        plug_10 = _write_plugin("plugin-ten", schema_10, skill=True, mcp=True, hooks=True)
+        plug_11 = _write_plugin("plugin-eleven", schema_11, skill=True, mcp=True, hooks=True)
+        v10_report = plugin_mod.validate_agent_plugin(plug_10)
+        v11_report = plugin_mod.validate_agent_plugin(plug_11)
+        bad_schema_dir = _write_plugin("plugin-bad", "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json")
+        bad_schema = plugin_mod.validate_agent_plugin(bad_schema_dir)
+        emit("agent_plugin.schema_versions",
+             v10_report.ok and v10_report.schema_version == "1.0.0" and
+             v11_report.ok and v11_report.schema_version == "1.1.0" and
+             not bad_schema.ok and
+             any(err["code"] == "unsupported_schema_version" for err in bad_schema.errors))
+        emit("agent_plugin.components_by_version",
+             len(v10_report.skills) == 1 and len(v10_report.mcp_servers) == 1 and
+             len(v10_report.hooks) == 0 and
+             any(w["code"] == "unsupported_component" for w in v10_report.warnings) and
+             len(v11_report.skills) == 1 and
+             v11_report.skills[0]["name"] == "demo-skill" and
+             len(v11_report.mcp_servers) == 1 and len(v11_report.hooks) == 1 and
+             v11_report.hooks[0]["event"] == "SessionStart")
+
+        default_install = plugin_mod.install_agent_plugin(plug_11)
+        default_packages = plugin_mod.installed_agent_plugin_packages(hooks_only=True)
+        default_hooks_active = plugin_hooks.has_active_hooks()
+        approved_install = plugin_mod.install_agent_plugin(
+            plug_11, allow_mcp=["demo"], allow_hooks=True)
+        approved_packages = plugin_mod.installed_agent_plugin_packages(hooks_only=True)
+        approved_hooks_active = plugin_hooks.has_active_hooks()
+        index_path = plugin_mod.agent_plugins_home() / "index.json"
+        index_mode = index_path.stat().st_mode & 0o777
+        emit("agent_plugin.capability_allowlist",
+             default_install["ok"] and
+             default_install["allowlist"] ==
+               {"skills": True, "mcp": [], "hooks": False} and
+             default_install["plugin"]["hooks"] is True and
+             default_packages == [] and
+             not default_hooks_active and
+             approved_install["ok"] and
+             approved_install["allowlist"] ==
+               {"skills": True, "mcp": ["demo"], "hooks": True} and
+             [pkg.manifest["name"] for pkg in approved_packages] == ["plugin-eleven"] and
+             approved_hooks_active and
+             index_mode == 0o600)
+
+        emit("agent_plugin.name_and_path_rules",
+             plugin_mod.validate_plugin_name("portable-plugin") and
+             not plugin_mod.validate_plugin_name("-bad") and
+             not plugin_mod.validate_plugin_name("Bad") and
+             not plugin_mod.validate_plugin_name("a--b") and
+             not plugin_mod.validate_plugin_name("a..b") and
+             not plugin_mod.validate_plugin_name("a" * 65) and
+             plugin_mod._safe_relative_path("skills/demo") and
+             not plugin_mod._safe_relative_path("../x") and
+             not plugin_mod._safe_relative_path("/abs") and
+             not plugin_mod._safe_relative_path("a\\b") and
+             not plugin_mod._safe_relative_path(""))
+
+        escape_root = _write_plugin("plugin-escape", schema_11)
+        outside = agents_root / "outside.txt"
+        outside.write_text("outside", encoding="utf-8")
+        (escape_root / "escape.txt").symlink_to(outside)
+        escaped_install = plugin_mod.install_agent_plugin(escape_root)
+        emit("agent_plugin.symlink_escape",
+             not escaped_install["ok"] and
+             any("symlink escapes plugin root" in err.get("message", "")
+                 for err in escaped_install.get("errors", [])))
+
+        block_policy = {
+            "enforcement": "block",
+            "dependencies": {"deny": ["bad/*"]},
+            "executables": {"deny_all": True},
+            "mcp": {"deny": ["demo"], "allow": ["demo", "other"]},
+        }
+        warn_policy = {"enforcement": "warn", "dependencies": {"deny": ["bad/*"]}}
+        off_policy = {"enforcement": "off", "dependencies": {"deny": ["bad/*"]}}
+        input_allow = {"skills": True, "mcp": ["demo"], "hooks": True}
+        narrowed = apm_mod.apply_allowlist_policy(
+            block_policy, input_allow, package_identity="good/pkg",
+            mcp_transports={"demo": "stdio"})
+        off_result = apm_mod.apply_allowlist_policy(
+            off_policy, input_allow, package_identity="bad/pkg")
+        warn_result = apm_mod.apply_allowlist_policy(
+            warn_policy, input_allow, package_identity="bad/pkg")
+        emit("apm.policy",
+             apm_mod.evaluate_apm_policy(block_policy, dependencies=["bad/repo"])["ok"] is False and
+             apm_mod.evaluate_apm_policy(warn_policy, dependencies=["bad/repo"])["ok"] is True and
+             apm_mod.evaluate_apm_policy(off_policy, dependencies=["bad/repo"])["ok"] is True and
+             bool(apm_mod.evaluate_apm_policy(warn_policy, dependencies=["bad/repo"])["violations"]) and
+             not apm_mod.validate_apm_policy({"enforcement": "bogus"})["valid"] and
+             apm_mod.validate_apm_policy({"enforcement": "block"})["valid"])
+        emit("apm.allowlist_narrowing",
+             narrowed["ok"] is True and
+             narrowed["allowlist"] == {"skills": True, "mcp": [], "hooks": False} and
+             off_result["ok"] is True and
+             off_result["allowlist"] == input_allow and
+             warn_result["ok"] is True and
+             warn_result["allowlist"] == input_allow and
+             apm_mod.apply_allowlist_policy(
+                 {"enforcement": "block", "executables": {"deny_all": True}},
+                 input_allow, package_identity="good/pkg")["allowlist"] ==
+               {"skills": True, "mcp": [], "hooks": False})
+
+        lock_ok = apm_mod.validate_apm_lockfile(
+            {"lockfile_version": "4", "dependencies": []})
+        lock_bad = apm_mod.validate_apm_lockfile(
+            {"lockfile_version": "5", "dependencies": []})
+        lock_unsafe = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["../escape.txt"]})
+        verify_dir = agents_root / "apm-verify"
+        verify_dir.mkdir()
+        (verify_dir / "a.txt").write_text("hello", encoding="utf-8")
+        good_hash = "sha256:" + __import__("hashlib").sha256(b"hello").hexdigest()
+        lock_verify_ok = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["a.txt"],
+            "local_deployed_file_hashes": {"a.txt": good_hash}},
+            verify_files=verify_dir)
+        lock_verify_bad = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["a.txt"],
+            "local_deployed_file_hashes": {"a.txt": "sha256:" + "0" * 64}},
+            verify_files=verify_dir)
+        emit("apm.lockfile",
+             lock_ok["valid"] and not lock_bad["valid"] and
+             not lock_unsafe["valid"] and
+             lock_verify_ok["valid"] and not lock_verify_bad["valid"] and
+             any(err["code"] == "content_integrity"
+                 for err in lock_verify_bad["errors"]))
+
+        bundle_source = _write_plugin("apm-fixture", schema_11, skill=True)
+        bundle_dest = plugin_root / "bundle-dest"
+        exported = apm_mod.export_apm_bundle(bundle_source, bundle_dest)
+        bundle_project = apm_mod.validate_apm_project(bundle_dest)
+        bundle_lock = apm_mod.validate_apm_lockfile(
+            bundle_dest / "apm.lock.yaml", verify_files=bundle_dest)
+        plain_project = plugin_root / "plain-apm"
+        plain_project.mkdir(parents=True, exist_ok=True)
+        (plain_project / "apm.yml").write_text(
+            "name: plain-apm\nversion: 1.0.0\ndescription: plain fixture\n",
+            encoding="utf-8")
+        plain_import = apm_mod.import_apm(plain_project)
+        receipt_path = Path(plain_import["record_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        bundle_import = apm_mod.import_apm(bundle_dest)
+        emit("apm.bundle_and_project",
+             exported["ok"] and
+             (bundle_dest / "plugin.json").is_file() and
+             (bundle_dest / "apm.yml").is_file() and
+             (bundle_dest / "apm.lock.yaml").is_file() and
+             bundle_project["valid"] and bundle_lock["valid"] and
+             bundle_project["lockfile"]["lockfile_version"] == "4" and
+             "apm.yml" in bundle_project["lockfile"]["local_deployed_files"] and
+             plain_import["ok"] and plain_import["action"] == "validated" and
+             plain_import["imported"] is False and
+             receipt["executed"] is False and receipt["fetched"] is False and
+             bundle_import["ok"] and bundle_import["allowlist"]["hooks"] is False)
+    finally:
+        if old_plugin_dir is None:
+            os.environ.pop("MACHINA_AGENT_PLUGINS_DIR", None)
+        else:
+            os.environ["MACHINA_AGENT_PLUGINS_DIR"] = old_plugin_dir
+
+    ms = mcp_stateless
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": ms.MCP_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientInfo": {"name": "fixture", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    emit("mcp.stateless.constants",
+         ms.MCP_PROTOCOL_VERSION == "2026-07-28" and
+         ms.TASKS_EXTENSION_ID == "io.modelcontextprotocol/tasks" and
+         ms.ERROR_HEADER_MISMATCH == -32020 and
+         ms.ERROR_MISSING_CLIENT_CAPABILITY == -32021 and
+         ms.ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 and
+         ms.MODERN_PROTOCOL_VERSIONS == ("2026-07-28",) and
+         ms.HANDSHAKE_PROTOCOL_VERSIONS ==
+           ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05") and
+         ms.MAX_MRTR_ROUNDS == 10 and ms.MAX_TASK_POLLS == 120 and
+         ms.DEFAULT_TASK_POLL_INTERVAL_MS == 250 and
+         ms.MIN_TASK_POLL_INTERVAL_MS == 10 and
+         ms.MAX_TASK_POLL_INTERVAL_MS == 30000 and
+         ms.TASK_TERMINAL_STATES == frozenset({"completed", "failed", "cancelled"}))
+    emit("mcp.stateless.negotiation",
+         ms.negotiate_protocol_version(["2026-07-28", "2025-11-25"]) == "2026-07-28" and
+         ms.negotiate_protocol_version(["2025-11-25"]) == "2025-11-25" and
+         ms.negotiate_protocol_version(["1999-01-01"]) is None and
+         ms.is_modern_protocol_version("2026-07-28") and
+         ms.is_legacy_protocol_version("2025-11-25") and
+         not ms.is_modern_protocol_version("2025-11-25") and
+         ms.is_known_protocol_version("2024-11-05"))
+    emit("mcp.stateless.discover_probe",
+         ms.discover_probe_action(success=True, supported_versions=["2026-07-28"]) == "modern" and
+         ms.discover_probe_action(success=True, supported_versions=["2025-11-25"]) ==
+           "legacy_fallback" and
+         ms.discover_probe_action(success=True, supported_versions=[]) == "legacy_fallback" and
+         ms.discover_probe_action(success=True) == "legacy_fallback" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2026-07-28"]) == "retry_supported" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2025-11-25"]) == "legacy_fallback" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2099-01-01"]) == "modern_incompatible" and
+         ms.discover_probe_action(success=False, error_code=-32601) == "legacy_fallback")
+    emit("mcp.stateless.result_types",
+         ms.classify_result_type(None) == "unknown" and
+         ms.classify_result_type({}) == "complete" and
+         ms.classify_result_type({"resultType": "complete"}) == "complete" and
+         ms.classify_result_type({"resultType": "input_required"}) == "input_required" and
+         ms.classify_result_type({"resultType": "task"}) == "task" and
+         ms.classify_result_type({"resultType": "weird"}) == "unknown")
+    cases = {
+        "us-west1": "us-west1",
+        "Hello, 世界": "=?base64?SGVsbG8sIOS4lueVjA==?=",
+        " padded ": "=?base64?IHBhZGRlZCA=?=",
+        "line1\nline2": "=?base64?bGluZTEKbGluZTI=?=",
+        "=?base64?literal?=": "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=",
+    }
+    x_schema = {
+        "type": "object",
+        "properties": {
+            "region": {"type": "string", "x-mcp-header": "Region"},
+            "query": {"type": "string"},
+            "nested": {"type": "object", "properties": {
+                "count": {"type": "integer", "x-mcp-header": "Count"}}},
+        },
+        "required": ["region", "query"],
+    }
+    emit("mcp.stateless.headers",
+         ms.required_http_headers("tools/call", {"name": "search"}) == {
+             "MCP-Protocol-Version": "2026-07-28",
+             "Mcp-Method": "tools/call",
+             "Mcp-Name": "search"} and
+         ms.required_http_headers("tools/list", {}) == {
+             "MCP-Protocol-Version": "2026-07-28",
+             "Mcp-Method": "tools/list"} and
+         ms.required_http_headers("resources/read", {"uri": "file:///a b"})["Mcp-Name"] ==
+           "file:///a b" and
+         all(ms.encode_header_value(k) == v and ms.decode_header_value(v) == k
+             for k, v in cases.items()) and
+         ms.decode_header_value("=?base64?not base64?=") is None and
+         ms.encode_header_value(True) == "true" and ms.encode_header_value(42) == "42" and
+         ms._static_x_mcp_headers_ok(x_schema) and
+         ms.x_mcp_header_values(x_schema, {"region": "us-west1", "query": "q",
+                                          "nested": {"count": 3}}) ==
+           {"Mcp-Param-Region": "us-west1", "Mcp-Param-Count": "3"} and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "items": {"type": "array", "items": {
+                 "type": "string", "x-mcp-header": "Item"}}}}) and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "a": {"type": "string", "x-mcp-header": "X"},
+             "b": {"type": "string", "x-mcp-header": "x"}}}) and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "n": {"type": "number", "x-mcp-header": "N"}}}))
+    good_headers = {
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "echo",
+        "Mcp-Param-Region": "us-west1",
+    }
+    params = {"name": "echo", "arguments": {"region": "us-west1", "query": "hi"},
+              "_meta": meta}
+    bad_cases = [
+        {**good_headers, "Mcp-Method": "tools/list"},
+        {k: v for k, v in good_headers.items() if k != "Mcp-Name"},
+        {**good_headers, "Mcp-Name": "other"},
+        {**good_headers, "Mcp-Param-Region": "eu-west1"},
+        {k: v for k, v in good_headers.items() if k != "Mcp-Param-Region"},
+        {k: v for k, v in good_headers.items() if k != "MCP-Protocol-Version"},
+    ]
+    emit("mcp.stateless.header_validation",
+         ms.validate_http_request_headers(
+             good_headers, method="tools/call", params=params,
+             protocol_version="2026-07-28", schema_for_tool=x_schema)["ok"] and
+         all(
+             ms.validate_http_request_headers(
+                 headers, method="tools/call", params=params,
+                 protocol_version="2026-07-28", schema_for_tool=x_schema)["code"]
+             == -32020
+             for headers in bad_cases) and
+         ms.validate_http_request_headers(
+             good_headers, method="tools/call",
+             params={**params, "_meta": {**meta,
+               "io.modelcontextprotocol/protocolVersion": "2025-11-25"}},
+             protocol_version="2026-07-28")["code"] == -32020 and
+         ms.validate_http_request_headers(
+             {**good_headers, "MCP-Protocol-Version": "2099-01-01"},
+             method="tools/call", params=params,
+             protocol_version="2099-01-01")["code"] == -32022 and
+         ms.validate_http_request_headers(
+             {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call",
+              "Mcp-Name": ms.encode_header_value("名前")},
+             method="tools/call",
+             params={"name": "名前", "arguments": {}, "_meta": meta},
+             protocol_version="2026-07-28")["ok"])
+    original_params = {"name": "tool", "arguments": {"x": 1}}
+    mrtr_result = {
+        "resultType": "input_required",
+        "inputRequests": {"a": {"method": "roots/list"},
+                          "b": {"method": "roots/list"}},
+        "requestState": "opaque-state",
+    }
+    retried = ms.mrtr_retry_params(
+        original_params, mrtr_result,
+        {"a": {"roots": []}, "b": {"roots": []}, "extra": {"ignored": True}})
+    emit("mcp.stateless.mrtr",
+         retried == {"name": "tool", "arguments": {"x": 1},
+                     "inputResponses": {"a": {"roots": []}, "b": {"roots": []}},
+                     "requestState": "opaque-state"} and
+         original_params == {"name": "tool", "arguments": {"x": 1}} and
+         ms.mrtr_retry_params(original_params, mrtr_result, {"a": {"roots": []}}) is None and
+         ms.mrtr_retry_params(original_params, {"resultType": "complete"}, {}) is None and
+         ms.mrtr_retry_params(original_params, {"resultType": "input_required"}, {}) is None and
+         ms.mrtr_retry_params(
+             original_params,
+             {"resultType": "input_required", "requestState": "s"}, None) ==
+           {"name": "tool", "arguments": {"x": 1}, "requestState": "s"})
+    snapshot = ms.task_wire_status({
+        "taskId": "task_1", "status": "working", "createdAt": "t0",
+        "lastUpdatedAt": "t0", "ttlMs": 1000, "pollIntervalMs": 5,
+    })
+    emit("mcp.stateless.tasks",
+         ms.task_status_valid("working") and not ms.task_status_valid("bogus") and
+         ms.task_is_terminal("completed") and not ms.task_is_terminal("working") and
+         ms.task_transition_allowed("working", "completed") and
+         ms.task_transition_allowed("completed", "completed") and
+         not ms.task_transition_allowed("completed", "working") and
+         not ms.task_transition_allowed("cancelled", "completed") and
+         not ms.task_transition_allowed("failed", "working") and
+         ms.task_poll_decision("working", 0) == "continue" and
+         ms.task_poll_decision("working", 120) == "exhausted" and
+         ms.task_poll_decision("completed", 0) == "terminal" and
+         ms.task_poll_decision("cancelled", 0) == "terminal" and
+         ms.task_poll_decision("input_required", 0) == "cancel_required" and
+         ms.task_poll_decision("bogus", 0) == "exhausted" and
+         ms.task_poll_interval_ms(None) == 250 and
+         ms.task_poll_interval_ms(1) == 10 and
+         ms.task_poll_interval_ms(99999999) == 30000 and
+         snapshot is not None and snapshot["pollIntervalMs"] == 10 and
+         ms.task_wire_status({"taskId": "task_1", "status": "bogus"}) is None and
+         ms.task_status_snapshot({"taskId": "task_1", "status": "working"}) and
+         not ms.task_status_snapshot({"task_id": "task_1", "status": "working"}) and
+         ms.tasks_capability_declared(
+             {"extensions": {ms.TASKS_EXTENSION_ID: {}}}) and
+         not ms.tasks_capability_declared({"extensions": {}}) and
+         not ms.tasks_capability_declared({}))
 
     print("\n".join(LINES))
     return 0

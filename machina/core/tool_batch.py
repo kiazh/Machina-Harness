@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 from rich.console import Console
 
+from machina.core.agent_plugin_runtime import deny_by_plugin_hook, post_tool_hook_result
 from machina.core.agent_support import tool_outcome as _tool_outcome
 from machina.core.background_tasks import await_joined, joined_teardown
 from machina.core.config import config
@@ -792,7 +793,7 @@ class ToolBatchExecutor:
         ``approval_timeout`` (0 = wait for the human) may end that wait.
         """
         request = await self._bounded_request(run)
-        if not await self._guard_tool(run, request):
+        if await deny_by_plugin_hook(run, request) or not await self._guard_tool(run, request):
             return False
         await self._execute_tool(run)
         return True
@@ -957,4 +958,4 @@ class ToolBatchExecutor:
                 label="tool_batch.cancelled_execution",
             )
             raise
-        run.result = result
+        run.result = await post_tool_hook_result(run, result)

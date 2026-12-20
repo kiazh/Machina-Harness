@@ -448,7 +448,13 @@ def runM6Models (st : IO.Ref Tally) : IO Unit := do
       Interop.promptMechanismModel "opencode" == some .dashDash &&
       Interop.promptMechanismModel "codex" == some .stdinDash &&
       Interop.promptMechanismModel "hermes" == some .queryFileStdin &&
+      Interop.promptMechanismModel "claude" == some .dashDash &&
       Interop.promptMechanismModel "bogus" == none &&
+      Interop.platformScopesModel "claude" == ["project", "global"] &&
+      Interop.removeSupportedModel "claude" == true &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeOutcomeModel true false true true == .authRequired &&
       Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1) == [1, 1, 1, 0, 0] &&
       Interop.verifyPresenceModel true false true true == true &&
       Interop.verifyAbsenceModel true false true false == true &&
@@ -602,7 +608,8 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
   expectFixtureBool st fx "interop.platforms"
     (Interop.platformScopesModel "opencode" == ["project", "global"] &&
       Interop.platformScopesModel "codex" == ["global"] &&
-      Interop.platformScopesModel "hermes" == ["global"])
+      Interop.platformScopesModel "hermes" == ["global"] &&
+      Interop.platformScopesModel "claude" == ["project", "global"])
   expectFixtureTrue st fx "interop.argv"
   expectFixtureBool st fx "interop.effective_scope"
     (Interop.effectiveScopeModel (Interop.platformScopesModel "opencode") "project" ==
@@ -613,7 +620,8 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
   expectFixtureBool st fx "interop.literal_prompt"
     (Interop.promptMechanismModel "opencode" == some .dashDash &&
       Interop.promptMechanismModel "codex" == some .stdinDash &&
-      Interop.promptMechanismModel "hermes" == some .queryFileStdin)
+      Interop.promptMechanismModel "hermes" == some .queryFileStdin &&
+      Interop.promptMechanismModel "claude" == some .dashDash)
   expectFixtureBool st fx "interop.bounded"
     ((Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1)).length == 5)
   expectFixtureTrue st fx "interop.parse_listing"
@@ -637,6 +645,13 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
     ((Interop.commBoundedModel 100 [0, 0, 0] (List.replicate 1000 1)).length == 100 &&
       Interop.commSafeDepthModel 8 == true &&
       Interop.commSafeDepthModel 9 == false)
+  expectFixtureBool st fx "interop.claude"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeAuthRequiredModel (some false) true == some true &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired)
 
   expectFixtureBool st fx "desktop.computer_constants"
     (Desktop.COMPUTER_MAX_OUTPUT == 256000 &&
@@ -997,6 +1012,280 @@ def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
       Recovery.decideRestartModel { pending := true } == .denyPending &&
       Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
       Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
+
+def runStandardsModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.agents_choice_and_budget"
+    (StandardsCompat.instructionChoiceModel true true == some "AGENTS.override.md" &&
+      StandardsCompat.instructionChoiceModel false true == some "AGENTS.md" &&
+      StandardsCompat.instructionChoiceModel false false == none &&
+      StandardsCompat.instructionAllowanceModel 100 16000 == 100 &&
+      StandardsCompat.instructionAllowanceModel 5 20 == 5 &&
+      StandardsCompat.instructionAllowanceModel 0 20 == 0 &&
+      (StandardsCompat.instructionTruncateModel 20 (List.replicate 100 97)).length == 20 &&
+      StandardsCompat.instructionTruncateModel 200 [1, 2, 3] == [1, 2, 3] &&
+      (StandardsCompat.instructionFileCapModel 2 [1, 2, 3]).length == 2)
+  check st "model.agent_plugin_schema_and_allowlist"
+    (StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" &&
+      StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json" &&
+      !StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json" &&
+      !StandardsCompat.pluginComponentAllowedModel "1.0.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.0.0" "skills" &&
+      !StandardsCompat.pluginComponentAllowedModel "1.1.0" "bogus" &&
+      StandardsCompat.capabilityEffectiveModel true "skills" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "mcp" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "hooks" {} &&
+      StandardsCompat.capabilityEffectiveModel true "mcp"
+        { skills := true, mcp := true, hooks := false } &&
+      StandardsCompat.capabilityEffectiveModel true "hooks"
+        { skills := true, mcp := false, hooks := true })
+  check st "model.agent_plugin_name_and_paths"
+    (StandardsCompat.pluginNameValidModel [97, 98, 45, 49] &&
+      !StandardsCompat.pluginNameValidModel [] &&
+      !StandardsCompat.pluginNameValidModel [65, 98] &&
+      !StandardsCompat.pluginNameValidModel (List.replicate 65 97) &&
+      StandardsCompat.relativePathSafeModel ["skills", "demo"] &&
+      !StandardsCompat.relativePathSafeModel [] &&
+      !StandardsCompat.relativePathSafeModel ["..", "x"] &&
+      !StandardsCompat.relativePathSafeModel ["a", "."])
+  check st "model.apm_policy_and_narrowing"
+    (StandardsCompat.apmLockfileVersionValidModel "4" &&
+      !StandardsCompat.apmLockfileVersionValidModel "5" &&
+      !StandardsCompat.apmLockfileVersionValidModel "" &&
+      StandardsCompat.apmEnforcementValidModel "block" &&
+      !StandardsCompat.apmEnforcementValidModel "bogus" &&
+      StandardsCompat.apmPolicyAllowsModel "warn" true &&
+      !StandardsCompat.apmPolicyAllowsModel "block" true &&
+      StandardsCompat.apmPolicyAllowsModel "block" false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true).mcp == false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true).hooks == false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } false true).mcp == true &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := false, hooks := false } false false).skills == true)
+  check st "model.mcp_stateless_negotiation_and_probe"
+    (StandardsCompat.MCP_MODERN_VERSION == "2026-07-28" &&
+      StandardsCompat.MCP_TASKS_EXTENSION == "io.modelcontextprotocol/tasks" &&
+      StandardsCompat.MCP_ERROR_HEADER_MISMATCH == -32020 &&
+      StandardsCompat.MCP_ERROR_MISSING_CLIENT_CAPABILITY == -32021 &&
+      StandardsCompat.MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 &&
+      StandardsCompat.MCP_MAX_MRTR_ROUNDS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLLS == 120 &&
+      StandardsCompat.MCP_DEFAULT_TASK_POLL_INTERVAL_MS == 250 &&
+      StandardsCompat.MCP_MIN_TASK_POLL_INTERVAL_MS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLL_INTERVAL_MS == 30000 &&
+      StandardsCompat.negotiateVersionModel ["2026-07-28", "2025-11-25"] ==
+        some "2026-07-28" &&
+      StandardsCompat.negotiateVersionModel ["2025-11-25"] == some "2025-11-25" &&
+      StandardsCompat.negotiateVersionModel ["1999-01-01"] == none &&
+      StandardsCompat.discoverActionModel true ["2026-07-28"] 0 [] == .modern &&
+      StandardsCompat.discoverActionModel true ["2025-11-25"] 0 [] == .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2026-07-28"] ==
+        .retrySupported &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2025-11-25"] ==
+        .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2099-01-01"] ==
+        .modernIncompatible &&
+      StandardsCompat.discoverActionModel false [] (-32601) [] == .legacyFallback)
+  check st "model.mcp_stateless_mrtr_headers_and_tasks"
+    (StandardsCompat.resultKindModel none == .complete &&
+      StandardsCompat.resultKindModel (some "input_required") == .inputRequired &&
+      StandardsCompat.resultKindModel (some "task") == .task &&
+      StandardsCompat.resultKindModel (some "weird") == .unknown &&
+      StandardsCompat.mrtrRetryAllowedModel "input_required" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "complete" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" true false false &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" false true true &&
+      StandardsCompat.headerValueSafeModel [104, 105] &&
+      !StandardsCompat.headerValueSafeModel [32, 104] &&
+      !StandardsCompat.headerValueSafeModel [] &&
+      StandardsCompat.headerEncodingNeedsBase64Model true false == false &&
+      StandardsCompat.headerEncodingNeedsBase64Model false false &&
+      StandardsCompat.headerEncodingNeedsBase64Model true true &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        (some "tools/list") "tools/list" == .ok &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28")
+        (some "2025-11-25") (some "tools/list") "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2025-11-25" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported &&
+      StandardsCompat.taskTransitionAllowedModel .working .completed &&
+      !StandardsCompat.taskTransitionAllowedModel .completed .working &&
+      StandardsCompat.taskIsTerminalStringModel "failed" &&
+      !StandardsCompat.taskIsTerminalStringModel "working" &&
+      StandardsCompat.taskPollIntervalMsModel 1 == 10 &&
+      StandardsCompat.taskPollIntervalMsModel 99999999 == 30000 &&
+      StandardsCompat.taskPollIntervalMsModel 250 == 250 &&
+      StandardsCompat.taskPollDecisionModel "working" 0 120 == "continue" &&
+      StandardsCompat.taskPollDecisionModel "working" 120 120 == "exhausted" &&
+      StandardsCompat.taskPollDecisionModel "completed" 0 120 == "terminal" &&
+      StandardsCompat.taskPollDecisionModel "input_required" 0 120 == "cancel_required")
+  check st "model.claude_interop"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeScopeFlagModel "bogus" == none &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeAuthRequiredModel (some true) true == some true &&
+      Interop.claudeAuthRequiredModel none false == none &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired &&
+      Interop.claudeOutcomeModel false false false false == .failed &&
+      Interop.claudeOutcomeModel false true false false == .rawPassThrough)
+
+def runStandardsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "agents.root_only"
+    (StandardsCompat.instructionChoiceModel false true == some "AGENTS.md")
+  expectFixtureBool st fx "agents.override_shadows"
+    (StandardsCompat.instructionChoiceModel true true == some "AGENTS.override.md" &&
+      StandardsCompat.instructionChoiceModel true false == some "AGENTS.override.md")
+  expectFixtureTrue st fx "agents.nested_chain_order"
+  expectFixtureTrue st fx "agents.include_exclude"
+  expectFixtureTrue st fx "agents.global_scope"
+  expectFixtureBool st fx "agents.budget_truncation"
+    (StandardsCompat.instructionAllowanceModel 1000 20 == 20 &&
+      StandardsCompat.instructionAllowanceModel 5 20 == 5 &&
+      StandardsCompat.instructionAllowanceModel 0 20 == 0 &&
+      (StandardsCompat.instructionTruncateModel 20 (List.replicate 100 97)).length == 20 &&
+      StandardsCompat.instructionTruncateModel 200 [1, 2, 3] == [1, 2, 3])
+  expectFixtureTrue st fx "agents.binary_and_invalid_utf8"
+  expectFixtureBool st fx "agents.disabled_and_missing"
+    (StandardsCompat.instructionChoiceModel false false == none)
+  expectFixtureBool st fx "agent_plugin.schema_versions"
+    (StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" &&
+      StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json" &&
+      !StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json")
+  expectFixtureBool st fx "agent_plugin.components_by_version"
+    (!StandardsCompat.pluginComponentAllowedModel "1.0.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.0.0" "skills" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "mcp")
+  expectFixtureBool st fx "agent_plugin.capability_allowlist"
+    (StandardsCompat.capabilityEffectiveModel true "skills" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "mcp" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "hooks" {} &&
+      StandardsCompat.capabilityEffectiveModel true "mcp"
+        { skills := true, mcp := true, hooks := false } &&
+      StandardsCompat.capabilityEffectiveModel true "hooks"
+        { skills := true, mcp := false, hooks := true })
+  expectFixtureBool st fx "agent_plugin.name_and_path_rules"
+    (StandardsCompat.pluginNameValidModel [97, 98, 45, 49] &&
+      !StandardsCompat.pluginNameValidModel [] &&
+      !StandardsCompat.pluginNameValidModel [65, 98] &&
+      !StandardsCompat.pluginNameValidModel (List.replicate 65 97) &&
+      StandardsCompat.relativePathSafeModel ["skills", "demo"] &&
+      !StandardsCompat.relativePathSafeModel ["..", "x"] &&
+      !StandardsCompat.relativePathSafeModel [] &&
+      !StandardsCompat.relativePathSafeModel ["a", "."])
+  expectFixtureTrue st fx "agent_plugin.symlink_escape"
+  expectFixtureBool st fx "apm.policy"
+    (StandardsCompat.apmEnforcementValidModel "off" &&
+      StandardsCompat.apmEnforcementValidModel "warn" &&
+      StandardsCompat.apmEnforcementValidModel "block" &&
+      !StandardsCompat.apmEnforcementValidModel "bogus" &&
+      StandardsCompat.apmPolicyAllowsModel "warn" true &&
+      !StandardsCompat.apmPolicyAllowsModel "block" true &&
+      StandardsCompat.apmPolicyAllowsModel "off" true)
+  expectFixtureBool st fx "apm.allowlist_narrowing"
+    ((StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true) ==
+        { skills := true, mcp := false, hooks := false } &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } false true) ==
+        { skills := true, mcp := true, hooks := true } &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := false, hooks := false } false false) ==
+        { skills := true, mcp := false, hooks := false })
+  expectFixtureBool st fx "apm.lockfile"
+    (StandardsCompat.apmLockfileVersionValidModel "4" &&
+      !StandardsCompat.apmLockfileVersionValidModel "5" &&
+      !StandardsCompat.apmLockfileVersionValidModel "")
+  expectFixtureTrue st fx "apm.bundle_and_project"
+  expectFixtureBool st fx "mcp.stateless.constants"
+    (StandardsCompat.MCP_MODERN_VERSION == "2026-07-28" &&
+      StandardsCompat.MCP_TASKS_EXTENSION == "io.modelcontextprotocol/tasks" &&
+      StandardsCompat.MCP_ERROR_HEADER_MISMATCH == -32020 &&
+      StandardsCompat.MCP_ERROR_MISSING_CLIENT_CAPABILITY == -32021 &&
+      StandardsCompat.MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 &&
+      StandardsCompat.MCP_MAX_MRTR_ROUNDS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLLS == 120 &&
+      StandardsCompat.MCP_DEFAULT_TASK_POLL_INTERVAL_MS == 250 &&
+      StandardsCompat.MCP_MIN_TASK_POLL_INTERVAL_MS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLL_INTERVAL_MS == 30000)
+  expectFixtureBool st fx "mcp.stateless.negotiation"
+    (StandardsCompat.negotiateVersionModel ["2026-07-28", "2025-11-25"] ==
+        some "2026-07-28" &&
+      StandardsCompat.negotiateVersionModel ["2025-11-25"] == some "2025-11-25" &&
+      StandardsCompat.negotiateVersionModel ["2099-01-01"] == none)
+  expectFixtureBool st fx "mcp.stateless.discover_probe"
+    (StandardsCompat.discoverActionModel true ["2026-07-28"] 0 [] == .modern &&
+      StandardsCompat.discoverActionModel true ["2025-11-25"] 0 [] == .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2026-07-28"] ==
+        .retrySupported &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2025-11-25"] ==
+        .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2099-01-01"] ==
+        .modernIncompatible &&
+      StandardsCompat.discoverActionModel false [] (-32601) [] == .legacyFallback)
+  expectFixtureBool st fx "mcp.stateless.result_types"
+    (StandardsCompat.resultKindModel none == .complete &&
+      StandardsCompat.resultKindModel (some "complete") == .complete &&
+      StandardsCompat.resultKindModel (some "input_required") == .inputRequired &&
+      StandardsCompat.resultKindModel (some "task") == .task &&
+      StandardsCompat.resultKindModel (some "weird") == .unknown)
+  expectFixtureBool st fx "mcp.stateless.headers"
+    (StandardsCompat.headerValueSafeModel [104, 105] &&
+      !StandardsCompat.headerValueSafeModel [32, 104] &&
+      !StandardsCompat.headerValueSafeModel [] &&
+      StandardsCompat.headerEncodingNeedsBase64Model true false == false &&
+      StandardsCompat.headerEncodingNeedsBase64Model false false &&
+      StandardsCompat.headerEncodingNeedsBase64Model true true)
+  expectFixtureBool st fx "mcp.stateless.header_validation"
+    (StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        (some "tools/list") "tools/list" == .ok &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28")
+        (some "2025-11-25") (some "tools/list") "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        none "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported &&
+      StandardsCompat.headerValidationModel "2025-11-25" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported)
+  expectFixtureBool st fx "mcp.stateless.mrtr"
+    (StandardsCompat.mrtrRetryAllowedModel "input_required" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "complete" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" true false false &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" false true true &&
+      StandardsCompat.mrtrRetryAllowedModel "input_required" false false true)
+  expectFixtureBool st fx "mcp.stateless.tasks"
+    (StandardsCompat.taskTransitionAllowedModel .working .completed &&
+      StandardsCompat.taskTransitionAllowedModel .completed .completed &&
+      !StandardsCompat.taskTransitionAllowedModel .completed .working &&
+      !StandardsCompat.taskTransitionAllowedModel .cancelled .completed &&
+      StandardsCompat.taskIsTerminalStringModel "completed" &&
+      !StandardsCompat.taskIsTerminalStringModel "working" &&
+      StandardsCompat.taskPollIntervalMsModel 1 == 10 &&
+      StandardsCompat.taskPollIntervalMsModel 99999999 == 30000 &&
+      StandardsCompat.taskPollIntervalMsModel 250 == 250 &&
+      StandardsCompat.taskPollDecisionModel "working" 0 120 == "continue" &&
+      StandardsCompat.taskPollDecisionModel "working" 120 120 == "exhausted" &&
+      StandardsCompat.taskPollDecisionModel "completed" 0 120 == "terminal" &&
+      StandardsCompat.taskPollDecisionModel "input_required" 0 120 ==
+        "cancel_required")
+  expectFixtureBool st fx "interop.claude"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired)
 
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
@@ -3142,6 +3431,8 @@ def main (args : List String) : IO UInt32 := do
   runM7JobsModels st
   runM7JobsFixtures st fx
   runRecoveryModels st
+  runStandardsModels st
+  runStandardsFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

@@ -517,10 +517,18 @@ Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only 
 | MCP servers | Explicit connect/configure flow | Tool schemas and effects join the registry |
 | Skills | Catalog, on-demand body, optional resources | `skill_*` tools |
 | Agents | Bundled and user definitions | Child sessions and delegation policy |
-| External harnesses | Interop registration and `interop.run` | Separate runtime and authority |
-| Plugins | Opt-in modules | In-process with host privileges |
+| External harnesses | Interop registration and `interop.run` (OpenCode, Codex, Hermes, Claude Code) | Separate runtime and authority |
+| Plugins | Out-of-process JSON-RPC modules | Host privileges, manifest capabilities |
+| Agent Plugins 1.0/1.1 + APM | `machina plugin validate/import/installed/remove/export/apm-import/apm-export` | Managed copy under `~/.machina/agent-plugins`; default skills-only allowlist; MCP servers/hooks require explicit approval |
+| Project instructions | `AGENTS.md` / `AGENTS.override.md` loader | Model guidance only; never a permission grant |
 
-Use `machina skills`, `machina providers`, `machina mcp`, and `machina harnesses` to inspect extension state.
+Use `machina skills`, `machina providers`, `machina mcp`, `machina harnesses`, and `machina plugin --help` to inspect extension state.
+
+### Standards compatibility
+
+- **AGENTS.md hierarchy.** Context preparation loads the global `AGENTS.override.md`/`AGENTS.md` and one file per directory from the workspace root down to the selected target directory (override shadows `AGENTS.md`; nearest-only lookup available). Only resolved paths inside the workspace are read; binary/NUL files are skipped; invalid UTF-8 is marked; secret-like text is redacted; per-file bytes, total bytes, and file-count caps plus include/exclude globs are enforced (`project_instructions_enabled`, `project_instructions_max_bytes`, `project_instructions_total_bytes`, `project_instructions_max_files`, `project_instructions_include`, `project_instructions_exclude`). Loaded text uses an explicit untrusted-guidance preamble and grants no authority. The default prompt is byte-identical when no file exists.
+- **Agent Plugins 1.0/1.1 + APM.** Validation is read-only and never executes or fetches package code. Managed import copies regular files only (bounded count/size; symlink escapes rejected), stores an explicit capability allowlist, and leaves MCP server launch and portable hooks disabled until reviewed (`allow_mcp`, `allow_hooks`). 1.1 hooks run as fresh bounded subprocesses with a scrubbed environment plus `PLUGIN_ROOT`/`PLUGIN_DATA`, strict input/output schemas, timeout/output caps, and failure isolation; a hook can deny or add bounded untrusted context but cannot grant permissions (`agent_plugin_hooks_enabled`). APM manifest/lockfile v1-4/policy validation and allowlist narrowing are supported (deny wins; enforcement off/warn/block); APM export writes an Agent Plugin plus `apm.yml` and lockfile v4 local deployed files/hashes; plain APM project import records an inert no-fetch/no-execute receipt.
+- **Stateless MCP 2026-07-28 + Claude Code interop.** See [MCP.md](MCP.md#stateless-mcp-2026-07-28) for the server/client compatibility matrix, `server/discover` negotiation, routing headers, MRTR fail-closed connector behavior, tasks extension polling, and `mcp_protocol_mode`/`mcp_tasks_enabled`. Claude Code is an interop platform with project/user registration (`claude mcp add --scope`), CLI-only auth status (`claude auth status`; auth files are never read), and bounded print-mode delegation (`claude -p --output-format json --permission-mode dontAsk --max-turns 20 -- <prompt>`).
 
 ## 15. Testing and CI
 

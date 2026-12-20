@@ -1,6 +1,6 @@
 """``machina harnesses`` — detect external agent harnesses and set up Machina.
 
-Surfaces the ``machina.interop`` module: which of OpenCode / Codex / Hermes
+Surfaces the ``machina.interop`` module: which of OpenCode / Codex / Hermes / Claude Code
 are installed, running, and registered to reach Machina's MCP server
 (``python -m machina.mcp_server``), plus idempotent enable/disable, the
 best-effort ``setup`` sweep used by the installer and ``machina setup``, and
@@ -30,7 +30,7 @@ from machina import interop
 from machina.cli.output import console
 
 app = typer.Typer(
-    help="Detect external agent harnesses (OpenCode, Codex, Hermes), register "
+    help="Detect external agent harnesses (OpenCode, Codex, Hermes, Claude Code), register "
     "or remove Machina's MCP server for them, and delegate a task with `run`.",
     no_args_is_help=True,
 )
@@ -39,7 +39,7 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 
-_PLATFORM_HELP = "Platform: opencode | codex | hermes"
+_PLATFORM_HELP = "Platform: opencode | codex | hermes | claude"
 
 
 def _version_cell(version: str | None) -> str:
@@ -69,6 +69,7 @@ def run_status() -> int:
     table.add_column("Running", no_wrap=True)
     table.add_column("Registered", no_wrap=True)
     table.add_column("Enabled", no_wrap=True)
+    table.add_column("Auth", no_wrap=True)
 
     def _flag(value: bool, ok_style: str = "green") -> str:
         return f"[{ok_style}]yes[/{ok_style}]" if value else "[dim]no[/dim]"
@@ -77,6 +78,13 @@ def run_status() -> int:
     for key, result in results.items():
         enabled = result.enabled_cell
         enabled_style = {"yes": "green", "manual": "yellow"}.get(enabled, "dim")
+        auth_cell = "—"
+        if getattr(result, "authenticated", None) is True:
+            auth_cell = "[green]yes[/green]"
+        elif getattr(result, "authenticated", None) is False:
+            auth_cell = "[yellow]required[/yellow]"
+        elif getattr(result, "auth_required", None) is True:
+            auth_cell = "[yellow]required[/yellow]"
         table.add_row(
             escape(result.label),
             _flag(result.installed),
@@ -84,6 +92,7 @@ def run_status() -> int:
             _flag(result.running),
             escape(_registered_cell(result)),
             f"[{enabled_style}]{enabled}[/{enabled_style}]",
+            auth_cell,
         )
         hints.append(_hint_for(key, result))
 

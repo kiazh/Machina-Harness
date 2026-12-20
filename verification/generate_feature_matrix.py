@@ -183,6 +183,59 @@ ROWS = [
         "unmodeled": "Asyncio semaphore scheduling/cancellation/join quarantine, registry tcp execution, broker human approval pause/resume/DB mutations, audit/metrics/tracing side effects, parent-question ContextVar channel and cleanup exception reporting, streaming UI progress. Repo tests + fixtures cover these; no full-program proof.",
     },
     {
+        "id": "agents-md-project-instructions",
+        "area": "AGENTS.md project instructions: override/AGENTS hierarchy, target chain, globs, byte/file bounds, binary/invalid-UTF8 handling, untrusted framing",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": ["machina/core/project_instructions.py"],
+        "tests": [
+            "tests/test_agents_md_standard.py",
+            "tests/test_project_instructions.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/StandardsCompat.lean"],
+        "evidence": "StandardsCompat.lean: instructionChoiceModel override-shadows/agents-fallback/none-iff theorems, instructionAllowanceModel bounds/zero, instructionTruncateModel length bound and short identity, instructionFileCapModel cap. Fixtures agents.* cross-checked: override shadowing, nested chain order, include/exclude globs, global scope order, truncation budgeting, binary/invalid UTF-8 handling, disabled/missing behavior.",
+        "unmodeled": "Filesystem resolution/symlink containment, UTF-8 decoder details, secret-redaction engine, fnmatch glob semantics, config/env lookups, and prompt assembly. Repo tests + fixtures cover these; existing prompt bytes are unchanged when no instruction file exists.",
+    },
+    {
+        "id": "agent-plugins-apm-hooks",
+        "area": "Agent Plugins 1.0/1.1 + APM: manifest/schema validation, managed import/export, default skills-only capability allowlist, portable hooks dispatch, APM manifests/lockfiles/policies/bundles",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/platform/agent_plugins.py",
+            "machina/platform/apm.py",
+            "machina/platform/agent_plugin_hooks.py",
+            "machina/core/agent_plugin_runtime.py",
+            "machina/cli/plugin.py",
+        ],
+        "tests": [
+            "tests/test_agent_plugins_apm.py",
+            "tests/test_agent_plugin_hooks.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/StandardsCompat.lean"],
+        "evidence": "StandardsCompat.lean: supported schema URI theorem/values, 1.1-only hooks component iff/unknown-rejection, default skills-only capability allowlist theorem and MCP/hooks-require-allowlist theorems, plugin-name length/nonempty/char properties + rejection guards, relative-path no-traversal/nonempty/dot properties, APM lockfile version theorem, warn/block policy theorems, allowlist narrowing preserves skills and only narrows MCP/hooks. Fixtures agent_plugin.* and apm.* cross-checked (schema versions, component gating, capability allowlist/index mode, name/path rules, symlink escape rejection, policy, narrowing, lockfile, bundle/project import).",
+        "unmodeled": "Filesystem copy/symlink handling, JSON/YAML parsers, glob/policy pattern matching, redaction engine, managed index persistence, and hook subprocess execution/timeout/output validation (runtime is tested with real subprocess fixtures and a scrubbed-environment check).",
+    },
+    {
+        "id": "mcp-stateless-protocol",
+        "area": "Stateless MCP 2026-07-28: discover negotiation, per-request metadata/routing headers, MRTR, flat tasks extension, server + connector legacy/modern compatibility",
+        "status": "PROVEN_MODEL+CONFORMANCE",
+        "sources": [
+            "machina/connectors/stateless.py",
+            "machina/mcp_server/stateless.py",
+            "machina/connectors/mcp_client.py",
+            "machina/mcp_server/__init__.py",
+        ],
+        "tests": [
+            "tests/test_mcp_stateless_protocol.py",
+            "tests/test_mcp_stateless_stdio.py",
+            "tests/mcp_stateless_fixture_server.py",
+            "tests/mcp_stateless_fixture_client.py",
+            "tests/test_mcp_catalog_bounds.py",
+        ],
+        "lean": ["verification/lean/MachinaVerification/StandardsCompat.lean"],
+        "evidence": "StandardsCompat.lean: version-negotiation membership/preference theorems, discover-probe action model, result-kind classification, MRTR retry decision theorems (requires input_required; uncovered/no-state refuse), header value safety/encoding predicates, routing header validation construct/values/outcomes, Tasks terminal immutability/validity/poll interval bound+clamp/poll decision values, protocol constants. Fixtures mcp.stateless.* cross-checked; repo tests cover HTTP/stdio stateless+legacy, header/version errors, MRTR echo, tasks poll/update/cancel, connector task polling, MRTR fail-closed refusal, legacy fallback + pinned version rejection.",
+        "unmodeled": "SDK transport/framing/async lifecycles, HTTP status/header emission details, base64 byte codec, JSON-Schema x-mcp-header walking, task registry/process timing, timeout/cancellation scheduling, and in-memory session boundaries; covered by repo tests.",
+    },
+    {
         "id": "receipts-compaction",
         "area": "Context compaction: deterministic receipts, tool-call/result pairing, dedupe, working ledger folding, budgeted selection, recent-window split",
         "status": "PROVEN_MODEL+CONFORMANCE",
@@ -703,7 +756,7 @@ ROWS = [
     },
     {
         "id": "mcp-server-acp-a2a",
-        "area": "MCP server (stdio shim), ACP editor bridge, A2A JSON-RPC endpoint",
+        "area": "MCP server (stdio/optional Streamable HTTP shim; legacy initialize + stateless 2026-07-28), ACP editor bridge, A2A JSON-RPC endpoint",
         "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/mcp_server/__main__.py",
@@ -721,11 +774,11 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/McpAcpA2A.lean"],
         "evidence": "McpAcpA2A.lean: mode-rank ceiling admission/reflection/ask-full; bounded-text short/budget-marker length; chat-arg validation precedence/ok-iff; UUID shape length/head/position predicates; ACP mode fallback and exact/prefix tool-kind precedence; A2A task-state active>pending>stale-working precedence, history tail length/input bound, timeout clamp bounds, request-id acceptance, MCP/A2A constants. Fixtures mcp.*, acp.*, a2a.* cross-checked.",
-        "unmodeled": "Remaining deterministic gaps: regex session/reply/pending/approval line parsing, ACP SDK session/update payload construction, A2A message/artifact hashing and history payload formatting beyond modeled task-state/tail rules. Runtime/IO boundaries: stdio/HTTP transport/framing, subprocess spawn/cancel/thread join, DB sessions/claims/approval queries, redaction engine, A2A gateway/HTTP dispatch/streaming. Repo tests + fixtures cover these.",
+        "unmodeled": "Remaining deterministic gaps: regex session/reply/pending/approval line parsing, ACP SDK session/update payload construction, A2A message/artifact hashing and history payload formatting beyond modeled task-state/tail rules. Runtime/IO boundaries: stdio/HTTP transport/framing, subprocess spawn/cancel/thread join, DB sessions/claims/approval queries, redaction engine, A2A gateway/HTTP dispatch/streaming. Stateless MCP server rules are modeled/conformance-checked in the mcp-stateless-protocol row. Repo tests + fixtures cover these.",
     },
     {
         "id": "mcp-client-connectors",
-        "area": "MCP client and connectors: stdio/Streamable HTTP, catalog-first tools, OAuth PKCE, encrypted config, connectors",
+        "area": "MCP client and connectors: stdio/Streamable HTTP, legacy/2026-07-28 negotiation, catalog-first tools, OAuth PKCE, encrypted config, connectors",
         "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/connectors/*.py",
@@ -753,7 +806,7 @@ ROWS = [
     },
     {
         "id": "interop-harnesses",
-        "area": "External harness interop: OpenCode/Codex/Hermes detection, registration, bounded delegation, meta-harness hints",
+        "area": "External harness interop: OpenCode/Codex/Hermes/Claude Code detection, registration, CLI auth status, bounded delegation, meta-harness hints",
         "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/interop.py",
@@ -775,10 +828,11 @@ ROWS = [
             "tests/test_harness_communications.py",
             "tests/test_harness_config.py",
             "tests/test_refactor_tools_interop.py",
+            "tests/test_claude_code_interop.py",
         ],
         "lean": ["verification/lean/MachinaVerification/Interop.lean"],
-        "evidence": "Interop.lean: platform scope table/removal support, effective-scope clamping/rejection, literal prompt mechanism vocabulary/unknown rejection, bounded-text limit theorem, presence/absence truth tables, retry-model guard conjuncts, parse-line/line caps, team member cap 1..8 and timeout cap, middle-truncation length bound, safe depth/dict/list caps, interop/harness/communications constants. Fixtures interop.* cross-checked.",
-        "unmodeled": "Remaining deterministic gaps: regex listing/ANSI/credit/model-suggestion parsing, harness-inventory feature parsers, meta-harness tokenizer/vector embedding/keyword/cosine/route scoring arithmetic, question/transient-hint predicates beyond modeled bounds/constants. Runtime/IO boundaries: external CLI execution/auth/config files, subprocess supervision/cancellation, live HTTP model discovery, SQLite communications persistence, meta-harness orchestration. Repo tests + fixtures cover these.",
+        "evidence": "Interop.lean: platform scope table/removal support (incl. Claude Code), effective-scope clamping/rejection, literal prompt mechanism vocabulary/unknown rejection (Claude Code prompt after --), Claude scope flag mapping, auth-required truth table, print-mode outcome classification theorems, bounded-text limit theorem, presence/absence truth tables, retry-model guard conjuncts, parse-line/line caps, team member cap 1..8 and timeout cap, middle-truncation length bound, safe depth/dict/list caps, interop/harness/communications constants. Fixtures interop.* incl. interop.claude cross-checked.",
+        "unmodeled": "Remaining deterministic gaps: regex listing/ANSI/credit/model-suggestion parsing, Claude auth-status/listing/JSON-result parsing beyond modeled predicates, harness-inventory feature parsers, meta-harness tokenizer/vector embedding/keyword/cosine/route scoring arithmetic, question/transient-hint predicates beyond modeled bounds/constants. Runtime/IO boundaries: external CLI execution/auth status probes/config files (auth files never read), subprocess supervision/cancellation, live HTTP model discovery, SQLite communications persistence, meta-harness orchestration. Repo tests + fixtures cover these.",
     },
     {
         "id": "plugins",

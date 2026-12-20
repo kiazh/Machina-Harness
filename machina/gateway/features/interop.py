@@ -219,7 +219,7 @@ def _run_timeout(params: dict[str, Any]) -> float:
 def _row(result: DetectResult) -> dict[str, Any]:
     """One explicit JSON-safe status row (no binary paths, no secrets)."""
     scope = result.state_scope or (", ".join(result.scopes) if result.scopes else None)
-    return {
+    row = {
         "platform": result.platform,
         "label": result.label,
         "installed": bool(result.installed),
@@ -230,6 +230,16 @@ def _row(result: DetectResult) -> dict[str, Any]:
         "scope": scope,
         "notes": list(result.notes),
     }
+    authenticated = getattr(result, "authenticated", None)
+    if authenticated is not None:
+        row["authenticated"] = bool(authenticated)
+    auth_method = getattr(result, "auth_method", None)
+    if auth_method:
+        row["authMethod"] = str(auth_method)
+    auth_required = getattr(result, "auth_required", None)
+    if auth_required is not None:
+        row["authRequired"] = bool(auth_required)
+    return row
 
 
 async def interop_status(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -319,19 +329,27 @@ async def interop_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     harnesses = []
     for result in results.values():
         hint = runs.get(result.platform)
-        harnesses.append(
-            {
-                "key": result.platform,
-                "label": result.label,
-                "installed": bool(result.installed),
-                "version": result.version,
-                "running": bool(result.running),
-                "registered": bool(result.registered),
-                "scope": _run_scope(result),
-                "runSupported": hint is not None,
-                "runHint": hint,
-            }
-        )
+        row = {
+            "key": result.platform,
+            "label": result.label,
+            "installed": bool(result.installed),
+            "version": result.version,
+            "running": bool(result.running),
+            "registered": bool(result.registered),
+            "scope": _run_scope(result),
+            "runSupported": hint is not None,
+            "runHint": hint,
+        }
+        authenticated = getattr(result, "authenticated", None)
+        if authenticated is not None:
+            row["authenticated"] = bool(authenticated)
+        auth_method = getattr(result, "auth_method", None)
+        if auth_method:
+            row["authMethod"] = str(auth_method)
+        auth_required = getattr(result, "auth_required", None)
+        if auth_required is not None:
+            row["authRequired"] = bool(auth_required)
+        harnesses.append(row)
     state_file = await asyncio.to_thread(state_path)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     audit_log(

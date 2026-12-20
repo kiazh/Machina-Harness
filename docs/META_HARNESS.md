@@ -1,7 +1,7 @@
 # Meta-harness routing
 
 Machina now has a deterministic per-prompt router for the external agent
-harnesses it already knows how to run: OpenCode, Codex, and Hermes. The
+harnesses it already knows how to run: OpenCode, Codex, Hermes, and Claude Code. The
 router is local-only. It does not call a provider, spawn a harness, or scan
 the workspace.
 
@@ -59,10 +59,11 @@ second taxonomy. The matcher uses all of the following card facts:
 - `strengths`: human-readable best-feature summaries
 - `keywords`: deterministic lexical anchors
 
-The current cards are curated starter cards for the three supported headless
-CLIs. The scalable path is to add adapters and cards together, then add an
-optional cached `--help` probe for new adapters. A new adapter must still have
-a literal prompt invocation and a bounded run path before it can be routed.
+The current cards are curated starter cards for the four supported headless
+CLIs (OpenCode, Codex, Hermes, and Claude Code). The scalable path is to add
+adapters and cards together, then add an optional cached `--help` probe for new
+adapters. A new adapter must still have a literal prompt invocation and a
+bounded run path before it can be routed.
 
 ## Local embedding and scoring
 
@@ -125,6 +126,15 @@ JSON with the command, exit code, stdout, stderr, and route metadata.
 
 `harness_delegate` is forbidden for delegated child agents. Children cannot
 recursively fan out into external harnesses.
+
+Claude Code runs headless print mode: `claude -p --output-format json
+--permission-mode dontAsk --max-turns 20 -- <prompt>` (the option terminator
+keeps a leading-dash prompt literal, and `dontAsk` denies actions that would
+need an interactive permission host). Structured JSON results expose the
+answer and session id; auth-required or `is_error` payloads become bounded
+failure diagnostics. Detection and inventory read auth state only from
+`claude auth status` and never open Claude credential/auth files. Registration
+maps project/global scopes to `claude mcp add --scope project|user`.
 
 ## Configuration
 
@@ -223,7 +233,7 @@ count.
 
 ## Current limits
 
-- Only OpenCode, Codex, and Hermes have run adapters today.
+- OpenCode, Codex, Hermes, and Claude Code have run adapters today.
 - Feature cards are curated, not scraped from live CLI help.
 - External execution is approval-gated and not auto-started.
 - The route hint consumes a small number of prompt tokens only when a

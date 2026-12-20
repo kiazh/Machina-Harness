@@ -79,10 +79,11 @@ Calls have a total deadline including concurrency wait. Waiting without dispatch
 
 ## Machina as an MCP server
 
-Machina also acts as an MCP server: `python -m machina.mcp_server` serves the interop and subagent shim over stdio to hosts such as OpenCode, Codex and Claude Desktop. Register it with a Python that has Machina installed (a checkout virtualenv is easiest):
+Machina also acts as an MCP server: `python -m machina.mcp_server` serves the interop and subagent shim over stdio (or optional Streamable HTTP with `--transport streamable-http --host 127.0.0.1 --port <port>`) to hosts such as OpenCode, Codex, Claude Code, and Claude Desktop. It speaks both the legacy 2025 `initialize` handshake and stateless MCP `2026-07-28` (`server/discover`). Register it with a Python that has Machina installed (a checkout virtualenv is easiest):
 
 ```bash
 opencode mcp add machina -- /path/to/machina/.venv/bin/python -m machina.mcp_server
+claude mcp add --scope project machina -- /path/to/machina/.venv/bin/python -m machina.mcp_server
 ```
 
 Project-scope registration writes the host's own config file (`opencode.json` for OpenCode), which this repository gitignores because the interpreter path is host-specific; other hosts use their equivalent stdio configuration. The shim exposes:
@@ -100,7 +101,7 @@ Chat is text-only; a turn that pauses for approval (CLI exit 3) returns `{"statu
 
 This is the scalable interop direction: the external harness keeps its own planner/UI/session model, and calls Machina when it wants a durable specialist child with Machina permissions, context, and accounting.
 
-1. Register the shim once: `machina harnesses enable opencode` (or `codex`).
+1. Register the shim once: `machina harnesses enable opencode` (or `codex`, `hermes`, or `claude`).
 2. From the external orchestrator, call `machina_agents` to discover roles.
 3. Call `machina_delegate` for one child, or `machina_delegate_many` with up to 20 `{agent, task}` entries for a batch.
 4. `max_concurrency` defaults to `max_delegate_concurrency` (8), so 20 tasks run in orderly waves rather than 20 simultaneous provider calls. The external orchestrator can choose a lower value or up to 20.
@@ -109,6 +110,36 @@ This is the scalable interop direction: the external harness keeps its own plann
 The reverse direction (Machina as planner over OpenCode child sessions) is not exposed through MCP because OpenCode's subagent surface is its internal Task/session API and ACP/HTTP server, not an MCP server. `machina harnesses run opencode "<prompt>"` remains the one-shot bridge; a true reverse control plane would need an OpenCode server/ACP adapter rather than pretending the MCP registration is symmetric.
 
 The `j9` gate journey proves the OpenCode → shim → Machina-session roundtrip end to end and SKIPs unless `opencode` is installed and the project has a registered `machina` server; the round trip, database token check, and unit + stdio-handshake coverage live in the interop test suite.
+
+## Stateless MCP 2026-07-28
+
+Machina supports the stateless MCP `2026-07-28` revision additively alongside the existing 2025 handshake path. Behavior is unchanged for servers, configurations, and prompts that do not use the new protocol or extension.
+
+### Compatibility matrix
+
+| Component | Legacy 2025 handshake | Stateless `2026-07-28` | Notes |
+| --- | --- | --- | --- |
+| Machina MCP server (stdio) | Supported (`initialize` / `notifications/initialized`) | Supported (`server/discover`, per-request `_meta`, routing headers) | Same tool surface; no `Mcp-Session-Id` on stateless requests |
+| Machina MCP server (`--transport streamable-http`) | Supported | Supported | Stateless requests are validated before dispatch; header/version mismatches return JSON-RPC errors with HTTP 400 |
+| Machina connector / client (`stdio`, `streamable_http`) | Supported (auto fallback or `legacy`) | Supported (`auto` or pinned `2026-07-28`) | `auto` probes `server/discover`, then falls back to legacy `initialize` for legacy servers; pinned `2026-07-28` rejects legacy-only servers |
+| Tasks extension (`io.modelcontextprotocol/tasks`) | n/a | Server advertises/executes; connector advertises/polls | Flat task wire shapes; `tasks/get`/`tasks/update`/`tasks/cancel`; connector polling bounded by timeout/call timeout |
+| MRTR (`InputRequiredResult`) | n/a | Server returns `resultType:"input_required"` + `requestState`/`inputRequests`; raw fixture clients retry echoing `requestState` and `inputResponses` | Connector has no interactive callbacks: it fails closed without automatic retry and reports an MRTR-required error |
+
+### Configuration
+
+- `mcp_protocol_mode`: `auto` (default), `legacy`, or `2026-07-28`. The same value can be set with `MACHINA_MCP_PROTOCOL_MODE`. `auto` negotiates per connection; `legacy` skips `server/discover`; `2026-07-28` requires a stateless-capable server.
+- `mcp_tasks_enabled` (default `true`): when a `tools/call` returns a `2026-07-28` task handle (`resultType:"task"`), and the connection negotiated `2026-07-28` and declared the tasks extension, the connector polls `tasks/get` to a terminal state under its call deadline. Cancellation is best effort; terminal task states are immutable.
+- `mcp_protocol_mode` is protocol negotiation only; existing `~/.machina/mcp.json` configuration, OAuth, trust labels, approval digests, and retry rules are unchanged.
+
+### Wire behavior
+
+- Stateless requests carry `_meta["io.modelcontextprotocol/protocolVersion"]`, `clientInfo`, and `clientCapabilities`; no `initialize` handshake or session header is required or minted.
+- HTTP POST requests carry `MCP-Protocol-Version`, `Mcp-Method`, and (for `tools/call`, `prompts/get`, `resources/read`) `Mcp-Name`. Values use RFC 9110 field-value characters or the `=?base64?...?=` sentinel encoding; `x-mcp-header`-annotated tool arguments mirror to `Mcp-Param-*` headers. Missing/mismatched headers return `-32020`, unsupported protocol versions return `-32022`, and missing client capabilities return `-32021`.
+- `server/discover` advertises `supportedVersions`, capabilities (including the tasks extension), TTL, and cache scope. The client prefers mutual modern versions over legacy handshake versions.
+- MRTR retry parameters are built by copying the original params, attaching only outstanding `inputRequests` answers as `inputResponses`, and echoing `requestState` exactly; incomplete answers or missing state are refused.
+- Task statuses are `working`, `input_required`, `completed`, `failed`, and `cancelled`; `completed`/`failed`/`cancelled` are terminal and cannot transition. Poll intervals are clamped to `10..30000` ms; polling stops at a terminal state, cancels an unattended `input_required` task, or exhausts its bounded poll/time budget.
+
+The pure rules live in `machina/connectors/stateless.py` and the server extension in `machina/mcp_server/stateless.py`; conformance coverage is in `tests/test_mcp_stateless_protocol.py` and `tests/test_mcp_stateless_stdio.py` with reference fixtures `tests/mcp_stateless_fixture_server.py` and `tests/mcp_stateless_fixture_client.py`.
 
 ## Scope and remaining work
 

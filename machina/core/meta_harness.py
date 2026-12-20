@@ -43,7 +43,7 @@ _MIN_EXTERNAL_SCORE = 0.42
 _MIN_EXTERNAL_MARGIN = 0.025
 _MAX_CLAUSES = 4
 _MAX_PROMPT_CHARS = 20_000
-_EXTERNAL_KEYS = ("opencode", "codex", "hermes")
+_EXTERNAL_KEYS = ("opencode", "codex", "hermes", "claude")
 
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9_+#.\-]*", re.IGNORECASE)
 _CLAUSE_RE = re.compile(
@@ -641,6 +641,62 @@ _BASE_EXTERNAL_CARDS: tuple[HarnessCard, ...] = (
             "paper",
             "papers",
             "survey",
+        ),
+        installed=False,
+        run_supported=True,
+    ),
+    HarnessCard(
+        name="claude",
+        label="Claude Code",
+        kind="external",
+        description=(
+            "Anthropic's Claude Code print-mode coding harness for agentic "
+            "implementation, deep debugging, code review, and long-running tasks."
+        ),
+        task_families=("coding", "review", "task"),
+        task_classes=("implement", "debug", "review-readonly", "learn-directory"),
+        capabilities=(
+            "testing",
+            "security",
+            "api",
+            "documentation",
+            "ui",
+        ),
+        strengths=(
+            "agentic coding",
+            "test-driven fixes",
+            "code review",
+            "long-running tasks",
+            "repository explanations",
+        ),
+        keywords=(
+            "claude",
+            "claude code",
+            "anthropic",
+            "sonnet",
+            "opus",
+            "haiku",
+            "code",
+            "implement",
+            "refactor",
+            "fix",
+            "bug",
+            "debug",
+            "test",
+            "pytest",
+            "review",
+            "security",
+            "audit",
+            "vulnerability",
+            "docs",
+            "documentation",
+            "explain",
+            "architecture",
+            "migration",
+            "typescript",
+            "python",
+            "api",
+            "ui",
         ),
         installed=False,
         run_supported=True,

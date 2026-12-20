@@ -82,17 +82,20 @@ SURFACE_ROWS: tuple[tuple[str, str, str], ...] = (
         "MCP server",
         "`python -m machina.mcp_server` over stdio",
         "machina_status, machina_chat, machina_session_create, machina_agents, "
-        "machina_delegate, machina_delegate_many; approval pause returns paused_for_approval",
+        "machina_delegate, machina_delegate_many; stateless 2026-07-28 + tasks; "
+        "approval pause returns paused_for_approval",
     ),
     (
         "MCP client",
         "outbound stdio and Streamable HTTP with OAuth PKCE",
-        "catalog-first; ~/.machina/mcp.json 0600; exact approvals; no automatic retry",
+        "catalog-first; ~/.machina/mcp.json 0600; exact approvals; no automatic retry; "
+        "tasks polled; MRTR fails closed",
     ),
     (
         "external harness interop",
-        "OpenCode, Codex, Hermes detection and registration",
-        "separate runtime and authority; harness_delegate/harness_team/harness_job are approval-gated",
+        "OpenCode, Codex, Hermes, Claude Code detection and registration",
+        "separate runtime and authority; harness_delegate/harness_team/harness_job are approval-gated; "
+        "Claude auth via CLI",
     ),
     (
         "ACP editor bridge",
@@ -167,7 +170,9 @@ FEATURE_BRIEFS: dict[str, str] = {
         "Turns select evidence, not replay; /context shows retained context, /compact and "
         "`machina compress` summarize older context, context_search/context_read restore "
         "folded history, `machina context` lists chunks. Compaction: compression_enabled, "
-        "auto_compaction_enabled, compression_threshold."
+        "auto_compaction_enabled, compression_threshold. Project instructions load a bounded "
+        "AGENTS.override.md/AGENTS.md chain (global -> workspace root -> target directory); "
+        "project_instructions_* keys bound size/count/globs and opt out."
     ),
     "web": (
         "web_search finds links; web_research/crawl save public pages to session RAG (crawl "
@@ -255,20 +260,25 @@ FEATURE_BRIEFS: dict[str, str] = {
         "TUI /mcp: configured providers show cached tools, unauthorized providers offer "
         "Authorize, Remove server cleans up. mcp_connect/mcp_disconnect add/remove; "
         "@provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval "
-        "unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission."
+        "unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission. "
+        "mcp_protocol_mode auto/legacy/2026-07-28 negotiates server/discover; MRTR input_required "
+        "fails closed; mcp_tasks_enabled polls the tasks extension to a terminal state."
     ),
     "plugins": (
         "Plugins run out of process with manifest capabilities; /plugins lists installed "
         "manifests, plugin_list reads them, and plugin_call runs one tool under exec/net "
         "approval. The host passes no provider keys or OAuth tokens and accepts only "
-        "initialize, tools/call, and shutdown."
+        "initialize, tools/call, and shutdown. `machina plugin validate|import|installed|remove|export` "
+        "handles Agent Plugins 1.0/1.1 (skills/mcp/hooks) and `apm-import|apm-export` APM "
+        "bundles/policies inertly; MCP servers and hooks need explicit allowlist approval."
     ),
     "harnesses": (
-        "OpenCode/Codex/Hermes installed/running/registered; `machina "
+        "OpenCode/Codex/Hermes/Claude Code installed/running/registered; `machina "
         "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
         "server (state ~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. "
         '/harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina '
-        "harnesses run` delegates with approval. Never touches their auth files."
+        "harnesses run` delegates with approval; Claude Code print mode uses -p with --permission-mode "
+        "dontAsk and --max-turns, auth status is checked via CLI. Never touches their auth files."
     ),
     "host": (
         "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser "
@@ -642,6 +652,12 @@ CONFIG_KEY_GROUPS: dict[str, tuple[str, ...]] = {
         "retrieval_token_budget",
         "prompt_cache_enabled",
         "output_policy",
+        "project_instructions_enabled",
+        "project_instructions_max_bytes",
+        "project_instructions_total_bytes",
+        "project_instructions_max_files",
+        "project_instructions_include",
+        "project_instructions_exclude",
     ),
     "RAG": (
         "rag_enabled",
@@ -689,6 +705,9 @@ CONFIG_KEY_GROUPS: dict[str, tuple[str, ...]] = {
         "firecrawl_autostart",
         "firecrawl_stop_on_exit",
         "firecrawl_home",
+        "mcp_protocol_mode",
+        "mcp_tasks_enabled",
+        "agent_plugin_hooks_enabled",
     ),
     "appearance": ("theme", "transparent_background"),
 }
@@ -830,16 +849,26 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "external services.",
             "MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat "
             "(one text-only headless turn), machina_session_create, machina_agents, "
-            "machina_delegate, and machina_delegate_many (up to 20 in bounded waves). An "
-            "approval pause returns paused_for_approval with request ids.",
+            "machina_delegate, and machina_delegate_many (up to 20 in bounded waves). It "
+            "serves both the legacy initialize handshake and stateless 2026-07-28 "
+            "(server/discover, per-request metadata + routing headers, MRTR, and the "
+            "io.modelcontextprotocol/tasks extension) over stdio or optional --transport "
+            "streamable-http. An approval pause returns paused_for_approval with request ids.",
             "MCP client: stdio and Streamable HTTP servers, catalog-first tool paging, "
             "namespaced calls, OAuth Authorization Code + S256 PKCE, encrypted credentials, "
-            "and ~/.machina/mcp.json (0600). Stdio is host execution and is refused in "
-            "sandbox mode; HTTP disables redirects and inherited proxies.",
-            "Interop: OpenCode, Codex, and Hermes are detected installed/running/registered; "
-            "Machina can register its MCP server with them or delegate one bounded external "
-            "task. External execution has separate runtime and authority, is approval-gated, "
-            "and never edits the other harness's auth files.",
+            "and ~/.machina/mcp.json (0600). mcp_protocol_mode auto probes server/discover "
+            "before legacy initialize; legacy servers stay compatible. The client advertises "
+            "the tasks extension, polls tasks/get to a terminal state, and refuses MRTR "
+            "input_required without retry. Stdio is host execution and is refused in sandbox "
+            "mode; HTTP disables redirects and inherited proxies.",
+            "Interop: OpenCode, Codex, Hermes, and Claude Code are detected "
+            "installed/running/registered; Machina can register its MCP server with them or "
+            "delegate one bounded external task. Claude Code registers project/user scopes "
+            "via claude mcp add --scope and delegates via print mode (claude -p with "
+            "--output-format json, --permission-mode dontAsk, bounded --max-turns and -- "
+            "prompt terminator); auth state comes from claude auth status, never auth files. "
+            "External execution has separate runtime and authority, is approval-gated, and "
+            "never edits the other harness's auth files.",
             "ACP: `machina acp` translates editor requests and permissions into the shared "
             "session and turn lifecycle. It does not create a second tool or permission path.",
             "Remote host: tmux owns persistence, ttyd owns a loopback browser bridge, and SSH "
@@ -891,7 +920,8 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "harness_delegate, harness_team, harness_job, harness_features, harness_status, "
             "harness_catalog, harness_playbook. MCP: mcp_list, mcp_describe, mcp_call, "
             "mcp_connect, mcp_disconnect, mcp_receipt_status. Plugins: plugin_list, "
-            "plugin_call.",
+            "plugin_call. Claude Code is a supported harness key alongside opencode, codex, "
+            "and hermes.",
             "Every built-in tool with its declared effects and one-line purpose is listed "
             'below; harness_catalog(section="tools") returns the same registry detail as '
             "JSON.",
@@ -1155,8 +1185,8 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         ),
         notes=(
             "External-harness delegation is different from Machina subagents: "
-            "harness_delegate runs one bounded task in OpenCode/Codex/Hermes under separate "
-            "runtime and authority; harness_team fans out; harness_job reads bounded "
+            "harness_delegate runs one bounded task in OpenCode/Codex/Hermes/Claude Code "
+            "under separate runtime and authority; harness_team fans out; harness_job reads bounded "
             "background results. Harness delegation is forbidden for delegated child agents.",
         ),
     ),
@@ -1168,11 +1198,10 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "own runtime and authority. Configuration and OAuth never grant execution consent."
         ),
         bullets=(
-            "MCP client supports stdio and Streamable HTTP, typed schema validation, "
-            "namespaced names, catalog-first paging, optional OAuth PKCE, trust labels, and "
-            "trusted_read allowlists. Configuration is local JSON at ~/.machina/mcp.json "
-            "(0600) with atomic replacement and generations. Disabled or unauthorized servers "
-            "stay disconnected; startup reconnects do not open a browser.",
+            "MCP client: stdio/Streamable HTTP, schema validation, namespaced tools, catalog "
+            "paging, OAuth PKCE, trust labels, trusted_read allowlists. Config "
+            "~/.machina/mcp.json (0600), atomic with generations; disabled/unauthorized "
+            "servers stay disconnected; reconnects never open a browser.",
             "MCP calls bind the complete non-secret configuration/revision, resolved "
             "executable identity, schema, remote name, and canonical arguments to the broker "
             "digest. Altered configuration/schema/arguments, missing connections, disabled "
@@ -1187,22 +1216,51 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "capabilities and a scrubbed environment containing no provider keys or OAuth "
             "tokens. The host accepts initialize, tools/call, and shutdown. plugin_call is "
             "approval-gated for exec/net and its output is untrusted third-party data.",
-            "Interop detects OpenCode, Codex, and Hermes from PATH, state, and known config; "
-            "`machina harnesses status|enable|disable|setup|run` manages registration and "
-            "one-shot execution. State lives in ~/.machina/interop.json; /interop is an alias. "
-            "harness_features caches models/agents/MCP/auth/plugins with staleness, and "
+            "Interop detects OpenCode, Codex, Hermes, and Claude Code from PATH, state, and "
+            "known config; `machina harnesses status|enable|disable|setup|run` manages "
+            "registration and one-shot execution. State lives in ~/.machina/interop.json; "
+            "/interop is an alias. Claude Code maps project/global to --scope project/user, "
+            "delegates in print mode (claude -p with --output-format json, --permission-mode "
+            "dontAsk, bounded --max-turns, and a -- prompt terminator), and reports auth via "
+            "claude auth status (never reading auth files). harness_features caches "
+            "models/agents/MCP/auth/plugins with staleness, and "
             "harness_delegate/harness_team/harness_job are the execution surface.",
             "Machina never edits another harness's auth files or config for Machina settings; "
-            "edit OpenCode/Codex/Hermes configs only when the user explicitly asks to change "
-            "that harness. Codex imports are one-way. Reverse control of OpenCode subagents is "
-            "not exposed through MCP; the one-shot harness run remains the supported bridge.",
+            "edit OpenCode/Codex/Hermes/Claude Code configs only when the user explicitly asks "
+            "to change that harness. Codex imports are one-way. Reverse control of OpenCode "
+            "subagents is not exposed through MCP; the one-shot harness run remains the "
+            "supported bridge.",
+            "Standards compatibility: AGENTS.override.md/AGENTS.md load one file per "
+            "directory global -> workspace root -> target directory, bounded by per-file/"
+            "total bytes, file count, include/exclude globs, binary skip, redaction, and "
+            "opt-out, rendered as untrusted guidance that grants no permission. Agent Plugins "
+            "1.0/1.1 validate skills/mcp and 1.1-only hooks; managed import copies regular "
+            "files only, rejects symlink escapes, defaults to skills-only capability allowlist, "
+            "and requires explicit MCP/hook approval; hooks run only after allow_hooks plus "
+            "agent_plugin_hooks_enabled, in a fresh bounded subprocess with scrubbed env and "
+            "PLUGIN_ROOT/PLUGIN_DATA. APM manifests, lockfiles v1-4, and policies validate "
+            "and narrow allowlists (deny wins); APM export writes an Agent Plugin plus apm.yml "
+            "and lockfile v4 local_deployed_files/hashes; plain APM project import records an "
+            "inert no-fetch/no-execute receipt. Stateless MCP 2026-07-28 supports "
+            "server/discover, per-request _meta, MCP-Protocol-Version/Mcp-Method/Mcp-Name "
+            "(with base64 Mcp-Param-* values), MRTR requestState/inputResponses, and flat "
+            "tasks/get|update|cancel with immutable terminal states and bounded polling. The "
+            "connector negotiates auto/legacy/2026-07-28, polls tasks, and fails closed on "
+            "MRTR input_required; legacy 2025 initialize over stdio/HTTP remains supported.",
         ),
         notes=(
             "MCP unsupported areas include HTTP credential-profile authentication, legacy "
             "SSE, remote resources/prompts, catalog subscriptions, server-initiated model/"
             "filesystem callbacks, automatic executable installation, shared-process "
             "connections, and complete transport-level DNS-rebinding defenses. Unsupported "
-            "schema constraints fail closed.",
+            "schema constraints fail closed. Legacy 2025 initialize clients remain supported; "
+            "MRTR callbacks are not implemented by the connector and fail closed. Agent "
+            "Plugins hooks run only after explicit allow_hooks plus agent_plugin_hooks_enabled, "
+            "with scrubbed environment, PLUGIN_ROOT/PLUGIN_DATA, bounded output/timeouts, and "
+            "failure isolation; they can deny but never grant permissions. Project instructions "
+            "load AGENTS.override.md/AGENTS.md one file per directory from global to workspace "
+            "root to target, bounded by project_instructions_max_bytes/total_bytes/max_files "
+            "and include/exclude globs, with untrusted-guidance framing and no permission grant.",
         ),
     ),
     SelfModelSection(

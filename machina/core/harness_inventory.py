@@ -47,6 +47,8 @@ class HarnessProfile:
     notes: tuple[str, ...] = ()
     detected_at: str = ""
     source: str = "probe"
+    authenticated: bool | None = None
+    auth_method: str | None = None
 
     @property
     def features(self) -> dict[str, Any]:
@@ -78,6 +80,8 @@ class HarnessProfile:
             "notes": list(self.notes),
             "detected_at": self.detected_at,
             "source": self.source,
+            "authenticated": self.authenticated,
+            "auth_method": self.auth_method,
         }
 
     @classmethod
@@ -103,6 +107,16 @@ class HarnessProfile:
             notes=tuple(str(item) for item in payload.get("notes") or ()),
             detected_at=str(payload.get("detected_at") or ""),
             source=str(payload.get("source") or "cache"),
+            authenticated=(
+                payload.get("authenticated")
+                if isinstance(payload.get("authenticated"), bool)
+                else None
+            ),
+            auth_method=(
+                str(payload.get("auth_method"))
+                if isinstance(payload.get("auth_method"), str)
+                else None
+            ),
         )
 
 
@@ -139,6 +153,8 @@ def _probe(binary: str, args: tuple[str, ...], *, timeout: float = 10.0) -> inte
         key = "codex"
     elif "hermes" in name:
         key = "hermes"
+    elif "claude" in name:
+        key = "claude"
     else:
         key = "opencode"
     spec = interop.PLATFORMS.get(key)
@@ -279,6 +295,60 @@ def _hermes_features(binary: str, profile: HarnessProfile) -> None:
         pass
 
 
+def _claude_features(binary: str, profile: HarnessProfile) -> None:
+    notes: list[str] = []
+    try:
+        result = _probe(binary, ("mcp", "list"), timeout=10.0)
+        profile.mcp_servers = _parse_mcp(result.output)
+        lowered = _clean(result.output).lower()
+        if "needs authentication" in lowered or "requires authentication" in lowered:
+            notes.append("Claude MCP server needs authentication")
+        elif "failed to connect" in lowered:
+            notes.append("Claude MCP server failed to connect")
+    except Exception as error:
+        record_failure("harness_inventory.claude.mcp", error)
+        notes.append("claude MCP probe unavailable")
+    try:
+        result = _probe(binary, ("plugin", "list"), timeout=8.0)
+        profile.plugins = _parse_lines(result.output)
+    except Exception:
+        pass
+    try:
+        result = _probe(binary, ("auth", "status"), timeout=8.0)
+        text = _clean(result.output or result.stderr)
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            logged_in = payload.get("loggedIn")
+            if not isinstance(logged_in, bool):
+                logged_in = payload.get("logged_in")
+            profile.authenticated = logged_in if isinstance(logged_in, bool) else None
+            method = payload.get("authMethod") or payload.get("auth_method")
+            if isinstance(method, str) and method.strip():
+                profile.auth_method = method.strip().lower()[:40]
+            if (
+                profile.auth_method
+                and profile.auth_method not in ("none",)
+                and profile.authenticated
+            ):
+                profile.auth_providers = (profile.auth_method,)
+            if profile.authenticated is False:
+                notes.append("Claude authentication required (not logged in)")
+        else:
+            lowered = text.lower()
+            if "not logged in" in lowered or "logged out" in lowered:
+                profile.authenticated = False
+                notes.append("Claude authentication required (not logged in)")
+            elif "logged in" in lowered:
+                profile.authenticated = True
+    except Exception as error:
+        record_failure("harness_inventory.claude.auth", error)
+        notes.append("claude auth probe unavailable")
+    profile.notes = (*profile.notes, *notes)
+
+
 def _discover_one(key: str, detected: Any) -> HarnessProfile:
     spec = interop.PLATFORMS[key]
     profile = HarnessProfile(
@@ -301,6 +371,8 @@ def _discover_one(key: str, detected: Any) -> HarnessProfile:
         _codex_features(profile.binary, profile)
     elif key == "hermes":
         _hermes_features(profile.binary, profile)
+    elif key == "claude":
+        _claude_features(profile.binary, profile)
     profile.notes = tuple(dict.fromkeys((*profile.notes, *detected.notes)))
     return profile
 

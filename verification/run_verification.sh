@@ -112,7 +112,14 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_contract_operations.py" \
   "$ROOT/tests/test_background_tasks.py" \
   "$ROOT/tests/test_cli_command_set.py" \
-  "$ROOT/tests/test_approval_service_parity.py"
+  "$ROOT/tests/test_approval_service_parity.py" \
+  "$ROOT/tests/test_agents_md_standard.py" \
+  "$ROOT/tests/test_project_instructions.py" \
+  "$ROOT/tests/test_agent_plugins_apm.py" \
+  "$ROOT/tests/test_agent_plugin_hooks.py" \
+  "$ROOT/tests/test_mcp_stateless_protocol.py" \
+  "$ROOT/tests/test_mcp_stateless_stdio.py" \
+  "$ROOT/tests/test_claude_code_interop.py"
 
 echo "==> TypeScript UI targeted tests"
 if (cd "$ROOT/ui" && node --test --test-reporter=spec \

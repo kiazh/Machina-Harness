@@ -1067,8 +1067,23 @@ class _CommunicationsMCPServer(MCPServer):
         return result
 
 
+async def _run_stateless_tool(name: str, arguments: dict[str, Any]) -> str:
+    """Invoke one shim tool for a 2026-07-28 Tasks extension request."""
+    handlers = {
+        "machina_chat": machina_chat,
+        "machina_delegate": machina_delegate,
+        "machina_delegate_many": machina_delegate_many,
+    }
+    handler = handlers.get(name)
+    if handler is None:
+        raise ValueError(f"unknown task tool: {name}")
+    return await handler(**arguments)
+
+
 def build_server() -> MCPServer:
     """Assemble the stdio server: status, chat, sessions, and subagents."""
+    from machina.mcp_server.stateless import TasksExtension
+
     server = _CommunicationsMCPServer(
         name="machina",
         title="Machina",
@@ -1084,12 +1099,13 @@ def build_server() -> MCPServer:
             "returns status paused_for_approval instead of hanging. Use "
             "machina_session_create only when an empty session is needed before chatting. "
             "For orchestration, call machina_agents to discover roles, then machina_delegate "
-            "for one child or machina_delegate_many for up to 20 children in bounded waves "
+            "for one child or machina_delegate_many for up to 20 child agents in bounded waves "
             "(max_concurrency defaults to max_delegate_concurrency). Delegated children "
             "inherit the server execution-mode ceiling and cannot approve their own actions; "
             "a waiting_approval result must be resolved by a human in Machina."
         ),
         version=__version__,
+        extensions=[TasksExtension(runner=_run_stateless_tool)],
     )
     server.add_tool(machina_status, annotations=ToolAnnotations(read_only_hint=True))
     server.add_tool(machina_agents, annotations=ToolAnnotations(read_only_hint=True))
@@ -1100,6 +1116,57 @@ def build_server() -> MCPServer:
     return server
 
 
-def main() -> None:
-    """Entry point: serve the MCP tools over stdio."""
+def main(argv: list[str] | None = None) -> None:
+    """Entry point: serve MCP tools over stdio (default) or Streamable HTTP.
+
+    Optional flags: ``--transport stdio|streamable-http``, ``--host``,
+    ``--port``. The default stdio invocation is unchanged. Streamable HTTP
+    serves the SDK's dual-era endpoint (stateless 2026-07-28 requests and
+    legacy handshake compatibility) at ``/mcp``.
+    """
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    transport = "stdio"
+    host = "127.0.0.1"
+    port = 8765
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        if flag == "--transport" and index + 1 < len(args):
+            transport = args[index + 1].strip().lower()
+            index += 2
+            continue
+        if flag.startswith("--transport="):
+            transport = flag.split("=", 1)[1].strip().lower()
+            index += 1
+            continue
+        if flag == "--host" and index + 1 < len(args):
+            host = args[index + 1]
+            index += 2
+            continue
+        if flag.startswith("--host="):
+            host = flag.split("=", 1)[1]
+            index += 1
+            continue
+        if flag == "--port" and index + 1 < len(args):
+            try:
+                port = int(args[index + 1])
+            except ValueError:
+                raise SystemExit("--port must be an integer") from None
+            index += 2
+            continue
+        if flag.startswith("--port="):
+            try:
+                port = int(flag.split("=", 1)[1])
+            except ValueError:
+                raise SystemExit("--port must be an integer") from None
+            index += 1
+            continue
+        index += 1
+    if transport == "streamable-http":
+        build_server().run(transport="streamable-http", host=host, port=port)
+        return
+    if transport != "stdio":
+        raise SystemExit("--transport must be stdio or streamable-http")
     build_server().run(transport="stdio")
