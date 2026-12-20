@@ -140,178 +140,34 @@ MECHANISMS: dict[str, str] = {
 #: compatibility brief. It is intentionally shorter than SECTIONS: these are
 #: orientation facts, while SECTIONS carries the answer-bearing detail.
 FEATURE_BRIEFS: dict[str, str] = {
-    "persona": (
-        "SoulSpec unifies identity, /persona tone (persona_description), lessons and RSI "
-        "guidance; agent id is role/tooling scope, not persona. persona_memory_enabled adds "
-        "fact interpretations and emotion-weighted recall via persona_default_emotion."
-    ),
-    "growth": (
-        "Per-agent preferences, style and verified lessons persist across sessions/models "
-        "(learn_personality; /growth). Empty notes mean none saved, not a missing feature."
-    ),
-    "rsi": (
-        "RSI automatically adapts retrieval, skill ranks, tool order and approach from weak "
-        "outcomes; /rsi reviews proposals and versions (/growth shows evidence); persona trials "
-        "need three human-rated episodes to stabilize or roll back. No model weights, code or "
-        "permission rewriting; more turns are not proof."
-    ),
-    "memory": (
-        "remember/recall retrieve durable facts; session_recall searches conversations (not "
-        "docs); search_documents searches indexed RAG documents. memory_approval_enabled "
-        "routes new facts to pending queues (/memory pending|approve|reject; `machina "
-        "memory-pending|memory-approve|memory-reject`); /profile manages profiles."
-    ),
-    "sessions": (
-        "Sessions persist conversation, model and goal; /sessions and /resume reopen one, "
-        "/new starts one, /search finds titles, /recall searches past text; /rename, /goal, "
-        "/fork, /delete, /export manage the rest; CLI: `machina sessions`."
-    ),
-    "context": (
-        "Turns select evidence, not replay; /context shows retained context, /compact and "
-        "`machina compress` summarize older context, context_search/context_read restore "
-        "folded history, `machina context` lists chunks. Compaction: compression_enabled, "
-        "auto_compaction_enabled, compression_threshold. Project instructions load a bounded "
-        "AGENTS.override.md/AGENTS.md chain (global -> workspace root -> target directory); "
-        "project_instructions_* keys bound size/count/globs and opt out."
-    ),
-    "web": (
-        "web_search finds links; web_research/crawl save public pages to session RAG (crawl "
-        "honors robots.txt); web_browse reads one JavaScript-rendered public page in a fresh "
-        "read-only browser. computer is a desktop/browser tool: native AX snapshots and ref "
-        "actions, logged-in Chrome via the OpenCLI backend. TUI: firecrawl_autostart, "
-        "firecrawl_stop_on_exit, firecrawl_home."
-    ),
-    "skills": (
-        "First-party and bundled skills activate by request, trigger or task evidence with "
-        "bounded context; skill tools read more when offered. /skills "
-        "list|learn|proposals|approve|reject|revert|delete|curator and `machina "
-        "learn|hub|curator` manage them. Skills grant no permissions."
-    ),
-    "agents": (
-        "75 built-in agents (4 core + 71 specialists); delegated subagents inherit parent "
-        "authority and tools; /agents /agent /delegate. max_delegate_concurrency bounds active "
-        "workers (default 8, max 64); orchestration_mode single-model or multi-model; "
-        "worker_transport native/proxy/mcp. delegate_status checks a child; roles grant no "
-        "new permissions."
-    ),
-    "jobs": (
-        "Jobs run interval prompts, heartbeats, UTC-cron and scripts; /jobs "
-        "list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs "
-        "pause, never self-grant."
-    ),
-    "plan": (
-        "OpenSpec plans belong to the chat that created them. /plan starts a guided planning "
-        "interview or shows this chat's plan; reply in plain language to revise it. /plan "
-        "list|show|approve|start|done|archive review and execute it. Dependencies block "
-        "starts; completion needs evidence; archive applies deltas and moves the change."
-    ),
-    "usage": (
-        "`machina usage` and /usage show recorded tokens/requests; budgets: "
-        "usage_session_token_limit, usage_session_request_limit, usage_agent_token_limit, "
-        "usage_agent_request_limit (0 = unlimited)."
-    ),
-    "models": (
-        "Models/providers: /models /provider /effort; `machina providers` /keys "
-        "(~/.machina, 0600); add via /provider add or `machina providers add`, not OpenCode. "
-        "Router ranks planner/supervisor/worker/utility by credentials, capability, cost, "
-        "quota; route_explain/model_inventory inspect without a call; /route explains; /mode "
-        "switches Single Model or Multi Auto (default, keeps session model; single copies one "
-        "route, multi picks per role). Cost tier low|balanced|high; worker_count 0..64."
-    ),
-    "auth": (
-        "/login signs in accounts; `machina auth chatgpt|copilot|grok|opencode-go|cc|status|logout`; "
-        "claude-code uses the installed Claude CLI (no token); Codex imports are one-way."
-    ),
-    "theme": (
-        "/theme previews and saves one of 72 UI skins (theme); Esc restores the previous skin."
-    ),
-    "modes": (
-        "Permissions ask|workspace|sandbox|full: /permission and `machina mode` set them; "
-        "full is a session grant revoked via /grants. /approvals lists and resolves pending "
-        "consent; /mode selects Single Model or Multi Auto."
-    ),
-    "controls": (
-        "TUI /help lists commands and /help <command> shows usage, aliases and options; "
-        "/settings manages non-secret settings (--save persists), /artifacts inspects "
-        "retained tool output, /status reports health, /reload refreshes config/skills/MCP, "
-        "/restart reconnects in place, /init writes AGENTS.md, /review reviews changes. "
-        "Slash commands are UI actions, not model tools; /changes shows the diff."
-    ),
-    "self_change": (
-        "When asked, the agent may change this installation within its offered tools and "
-        "permissions: config_get/config_set (or `machina config-set`) for non-secret "
-        "settings, the slash-command surface (/settings, /theme, /provider, /models, "
-        "/permission, /keys, /mcp, /skills, /memory, /harnesses), or permission-gated edits. "
-        "Own config is ~/.machina. RSI never rewrites weights, code or permissions; user "
-        "choices are asked, not guessed."
-    ),
-    "install": (
-        "repo_stage builds a digest-bound skills review plan; repo_activate installs reviewed "
-        "skills. Never runs tests/installers/hooks/package managers. Skill metadata generates "
-        "once at install. MCP drafts need /mcp review; install/update stay pinned and "
-        "backup-restorable."
-    ),
-    "execution": (
-        "Offered tools define access; approval-gated actions follow /permission and "
-        "/approvals. Delegation inherits the parent's authority and returns through the "
-        "parent, without sibling peer chat; share_memory shares signed memories."
-    ),
-    "mcp": (
-        "TUI /mcp: configured providers show cached tools, unauthorized providers offer "
-        "Authorize, Remove server cleans up. mcp_connect/mcp_disconnect add/remove; "
-        "@provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval "
-        "unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission. "
-        "mcp_protocol_mode auto/legacy/2026-07-28 negotiates server/discover; MRTR input_required "
-        "fails closed; mcp_tasks_enabled polls the tasks extension to a terminal state."
-    ),
-    "plugins": (
-        "Plugins run out of process with manifest capabilities; /plugins lists installed "
-        "manifests, plugin_list reads them, and plugin_call runs one tool under exec/net "
-        "approval. The host passes no provider keys or OAuth tokens and accepts only "
-        "initialize, tools/call, and shutdown. `machina plugin validate|import|installed|remove|export` "
-        "handles Agent Plugins 1.0/1.1 (skills/mcp/hooks) and `apm-import|apm-export` APM "
-        "bundles/policies inertly; MCP servers and hooks need explicit allowlist approval."
-    ),
-    "harnesses": (
-        "OpenCode/Codex/Hermes/Claude Code installed/running/registered; `machina "
-        "harnesses status|enable|disable|setup|run` manages them and registers Machina's MCP "
-        "server (state ~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. "
-        '/harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina '
-        "harnesses run` delegates with approval; Claude Code print mode uses -p with --permission-mode "
-        "dontAsk and --max-turns, auth status is checked via CLI. Never touches their auth files."
-    ),
-    "host": (
-        "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser "
-        "bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI "
-        "overlays need human consent."
-    ),
-    "images": (
-        "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline "
-        "to the provider as [image 1] markers and kept in recent context. Understanding needs "
-        "a vision-capable model; markers alone do not prove an image was supplied."
-    ),
-    "music": (
-        "A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; "
-        "nowplaying_enabled). Detection is local and best-effort (system media APIs, "
-        "Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed."
-    ),
-    "workspace": (
-        "Terminal has an editor and optional language servers (/workspace, /editor, "
-        "/explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, "
-        "definition, references, symbols or hover for one authorized file: source analysis, "
-        "not runtime or test success. Unsaved content is shared only when attached "
-        "(/attach); a visible pane grants no edit, command or file permission."
-    ),
-    "receipts": (
-        "Each settled turn captures a durable Work Receipt v0.1 (zero extra model calls) binding task/session/turn, "
-        "repo base commit, file and diff hashes, permission approvals/claims and grants, tool actions, checks on the "
-        "final diff, artifacts, usage/cost, context omissions/compaction, and limits_disclosed. Manage with "
-        "`machina receipt export|verify|status|attach-pr|wrap`; Changes has a 4 Evidence tab with V verify and E export; "
-        "gateway receipt.get/export/verify; MCP receipt_status/receipt_verify/receipt_emit. Local ed25519 receipts are "
-        "labeled unsigned-local/untrusted-identity. Verify is deterministic and never mutates the workspace; --reexecute "
-        "reruns declared checks in a clean temp copy. Policy gates required checks, allowed provenance, unsandboxed "
-        "actions, models/routes, skill/plugin hashes, approvals, and base-branch policy. Receipts attest process, not correctness."
-    ),
+    "persona": "SoulSpec unifies identity, /persona tone, lessons, RSI guidance; agent id is role/tooling scope, not persona. persona_memory_enabled adds interpretation and emotion recall.",
+    "growth": "Per-agent preferences, style, and verified lessons persist across sessions/models (learn_personality; /growth). Empty notes mean none saved.",
+    "rsi": "RSI automatically adapts retrieval, skill ranks, tool order, and approach from weak outcomes; /rsi reviews proposals and versions. Persona trials need three human-rated episodes to stabilize or roll back. No weights, code, or permissions are rewritten.",
+    "memory": "remember/recall retrieve durable facts; session_recall searches conversations; search_documents searches RAG docs. memory_approval_enabled queues facts (/memory pending|approve|reject; `machina memory-pending|memory-approve|memory-reject`); /profile manages profiles.",
+    "sessions": "Sessions persist conversation, model, and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename /goal /fork /delete /export manage; CLI `machina sessions`.",
+    "context": "Turns select evidence, not replay; /context shows retained context; /compact and `machina compress` summarize older context; context_search/context_read restore folded history; `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold. Project AGENTS.md loads under project_instructions_* bounds.",
+    "web": "web_search finds links; web_research/crawl save pages to session RAG (robots.txt honored); web_browse reads one JS-rendered page read-only; computer offers AX snapshots/ref actions and Chrome via OpenCLI; firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
+    "skills": "First-party and bundled skills activate by request, trigger, or task evidence with bounded context; /skills list|learn|proposals|approve|reject|revert|delete|curator and `machina learn|hub|curator` manage them. Skills grant no permissions.",
+    "agents": "75 built-in agents (4 core + 71 specialists); subagents inherit parent authority and tools; /agents /agent /delegate. max_delegate_concurrency bounds workers (default 8, max 64); orchestration_mode single-model or multi-model; worker_transport native/proxy/mcp; delegate_status checks a child.",
+    "jobs": "Jobs run interval prompts, heartbeats, UTC-cron, and scripts; /jobs list|add|script|heartbeat|cron|on|off|delete manages them. Consent-needing jobs pause, never self-grant.",
+    "plan": "OpenSpec plans belong to their chat; /plan starts a guided interview or shows the plan; reply to revise. /plan list|show|approve|start|done|archive review/execute; dependencies block starts; completion needs evidence; archive applies deltas.",
+    "usage": "`machina usage` and /usage show recorded tokens/requests; budgets: usage_session_token_limit, usage_session_request_limit, usage_agent_token_limit, usage_agent_request_limit (0 = unlimited).",
+    "models": "Models/providers: /models /provider /effort; `machina providers` /keys (~/.machina, 0600); add via /provider add or `machina providers add`, not OpenCode. Router ranks roles by credentials, capability, cost, quota; route_explain/model_inventory inspect without a call; /route explains; /mode switches Single/Multi Auto; cost tier low|balanced|high; worker_count 0..64.",
+    "auth": "/login signs in accounts; `machina auth chatgpt|copilot|grok|opencode-go|cc|status|logout`; claude-code uses the installed Claude CLI (no token); Codex imports are one-way.",
+    "theme": "/theme previews and saves one of 72 UI skins (theme); Esc restores the previous skin.",
+    "modes": "Permissions ask|workspace|sandbox|full: /permission and `machina mode` set them; full is a session grant revoked via /grants. /approvals lists/resolves pending consent; /mode selects Single Model or Multi Auto.",
+    "controls": "TUI /help lists commands; /help <command> shows usage/options; /settings manages non-secret settings (--save persists); /artifacts inspects retained output; /status reports health; /reload refreshes config/skills/MCP; /restart reconnects in place; /init writes AGENTS.md; /review reviews changes; /changes shows diff; /fleet opens Activity's Fleet panel. Slash commands are UI actions, not model tools.",
+    "self_change": "When asked, the agent may change this installation within offered tools and permissions: config_get/config_set (or `machina config-set`) for non-secret settings, slash commands (/settings, /theme, /provider, /models, /permission, /keys, /mcp, /skills, /memory, /harnesses), or permission-gated edits. Own config is ~/.machina. RSI never rewrites weights/code/permissions; user choices are asked, not guessed.",
+    "install": "repo_stage builds a digest-bound skills review plan; repo_activate installs reviewed skills. Never runs tests/installers/hooks/package managers. MCP drafts need /mcp review; install/update stay pinned and backup-restorable.",
+    "execution": "Offered tools define access; approval-gated actions follow /permission and /approvals. Delegation inherits the parent's authority and returns through the parent, without sibling peer chat; share_memory shares signed memories.",
+    "mcp": "TUI /mcp manages servers (cached tools, Authorize, Remove). mcp_connect/mcp_disconnect add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission. mcp_protocol_mode negotiates stateless 2026-07-28/legacy; tasks polled; MRTR fails closed.",
+    "plugins": "Plugins run out of process with manifest capabilities; /plugins lists manifests, plugin_list reads them, plugin_call runs one tool under exec/net approval. Host passes no keys/OAuth tokens. `machina plugin validate|import|installed|remove|export` handles Agent Plugins 1.0/1.1 (skills/mcp/hooks) and `apm-import|apm-export` APM inertly; MCP/hooks need explicit allowlist.",
+    "harnesses": 'OpenCode/Codex/Hermes/Claude Code installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina\'s MCP server (~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. /harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Claude Code print mode uses CLI auth; never touches auth files.',
+    "host": "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI overlays need human consent.",
+    "images": "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline as [image 1] markers and kept in recent context. Vision needs a vision-capable model; markers alone do not prove an image was supplied.",
+    "music": "A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; nowplaying_enabled). Detection is local and best-effort (system media APIs, Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed.",
+    "workspace": "Terminal has an editor and optional language servers (/workspace, /editor, /explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, definition, references, symbols or hover for one authorized file: source analysis, not runtime or test success. Unsaved content is shared only when attached (/attach); a visible pane grants no edit, command or file permission.",
+    "receipts": "Settled turns capture Work Receipt v0.1 (no extra calls): commit, diff hashes, approvals/claims, actions, final-diff checks, artifacts, usage/cost, omissions, limits. `machina receipt export|verify|status|attach-pr|wrap`; Evidence tab; MCP receipt tools. Local sigs unsigned-local; verify deterministic; --reexecute reruns cleanly; policy gates checks/provenance/approvals. Attests process, not correctness.",
 }
 
 #: End-to-end recipes for requests users actually make.

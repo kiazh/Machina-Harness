@@ -817,13 +817,28 @@ def test_voice_settings_and_speak_text_validation_and_redaction():
 
 
 @pytest.mark.asyncio
-async def test_voice_synthesize_uses_fake_runner_or_text_fallback():
+async def test_voice_synthesize_uses_fake_runner_or_text_fallback(monkeypatch):
     calls = []
 
     def runner(argv):
         calls.append(argv)
         return {"returncode": 0}
 
+    # macOS synthesis is exercised via a fake runner; make capability detection
+    # deterministic on non-macOS hosts (Windows CI has no /usr/bin/say binary).
+    def fake_caps(platform=None):
+        plat = "darwin" if platform in (None, "darwin") else str(platform).lower()
+        is_mac = plat == "darwin"
+        return voice.capability_matrix(
+            platform=plat,
+            say_present=is_mac,
+            on_device_stt=is_mac,
+            notch_tts=is_mac,
+            browser_speech=False,
+            sapi_present=False,
+        )
+
+    monkeypatch.setattr(voice, "detect_capabilities", fake_caps)
     settings = {**voice.DEFAULT_VOICE_SETTINGS, "outputEnabled": True, "rate": 1.0}
     spoken = await voice.synthesize(
         "hello \x73k-abcdefghijklmnopqrstuvwx", runner=runner, settings=settings, platform="darwin"

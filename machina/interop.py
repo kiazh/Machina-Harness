@@ -930,7 +930,7 @@ class AuthProbe:
     timed_out: bool = False
 
 
-def _parse_claude_auth(text: str) -> tuple[bool | None, str | None, str]:
+def _parse_claude_cli_status(text: str) -> tuple[bool | None, str | None, str]:
     """Parse JSON from ``claude auth status`` (or a short textual fallback)."""
     cleaned = _strip_ansi(text or "").strip()
     if not cleaned:
@@ -981,7 +981,7 @@ def _probe_auth(spec: PlatformSpec, binary: str) -> AuthProbe:
     if result.timed_out:
         return AuthProbe(checked=True, detail="auth probe timed out", timed_out=True, failed=True)
     output = _redact_output((result.output or "") + (result.stderr or ""))
-    authenticated, method, detail = _parse_claude_auth(output)
+    authenticated, method, detail = _parse_claude_cli_status(output)
     # `claude auth status` exits 0 when logged in and 1 when not logged in;
     # parse output regardless because the JSON is still descriptive.
     if authenticated is None and result.returncode == 1:

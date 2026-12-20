@@ -132,11 +132,15 @@ def test_vault_key_rotation_reencrypts_and_prunes_old_keys(tmp_path):
     item_id = item["record"]["id"]
     before_item = (handle.items_dir / f"{item_id}.vault").read_bytes()
     before_index = handle.index_path.read_bytes()
-    before_key = json.loads(handle.keys.path.read_text())
+    before_key = handle.keys.load()
+    assert before_key is not None
     result = handle.rotate_key()
     assert result["rotated"] and result["reencrypted"] == 1 and result["prunedKeys"] == 1
     assert result["keyId"] != result["previousKeyId"]
-    after_key = json.loads(handle.keys.path.read_text())
+    # Use the keyring loader so this works with POSIX JSON and Windows DPAPI
+    # wrapped key files alike.
+    after_key = handle.keys.load()
+    assert after_key is not None
     assert list(after_key["keys"]) == [result["keyId"]]
     assert result["previousKeyId"] not in after_key["keys"]
     assert (handle.items_dir / f"{item_id}.vault").read_bytes() != before_item

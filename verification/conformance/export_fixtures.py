@@ -987,6 +987,12 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             return type(exc).__name__
 
+    # Action/sequence spec validation is pure and host-independent; the
+    # product guard (macOS-only delivery) is tested separately. Pin the
+    # platform decision here so Linux CI exports the same golden fixtures.
+    original_is_macos = resident_desktop.platform_support.is_macos
+    resident_desktop.platform_support.is_macos = lambda: True
+
     emit(
         "desktop.action.valid",
         resident_desktop.action_spec({"bundle": "com.example.App", "label": "Save"})[
@@ -1116,6 +1122,7 @@ def main() -> int:
         seq_result({"bundle": "com.example.App", "steps": [{"action": "open", "extra": 1}]})
         == "ToolError",
     )
+    resident_desktop.platform_support.is_macos = original_is_macos
 
     # ── Evidence/request projection and context windows ─────────────────
     from machina.core import context_windows
@@ -3496,8 +3503,8 @@ def main() -> int:
          interop.PLATFORMS["claude"].auth_args == ("auth", "status") and
          interop._MODEL_FAMILY == "deepseek" and
          len(interop._CREDIT_FAILURE_HINTS) == 8)
-    claude_auth_in = interop._parse_claude_auth(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
-    claude_auth_out = interop._parse_claude_auth(json.dumps({"loggedIn": False, "authMethod": "none"}))
+    claude_auth_in = interop._parse_claude_cli_status(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+    claude_auth_out = interop._parse_claude_cli_status(json.dumps({"loggedIn": False, "authMethod": "none"}))
     claude_payload = interop._claude_result_payload(json.dumps({
         "type": "result", "subtype": "success", "is_error": False,
         "result": "done", "session_id": "sess-claude"}))
@@ -3512,7 +3519,7 @@ def main() -> int:
            [("machina", "connected"), ("other", "needs_authentication"),
             ("broken", "failed")] and
          interop._claude_is_auth_failure("Please log in with /login") and
-         interop._parse_claude_auth("not logged in")[0] is False and
+         interop._parse_claude_cli_status("not logged in")[0] is False and
          interop._with_model(["claude", "-p", "--", "hi"], "claude", "sonnet") ==
            ["claude", "-p", "--model", "sonnet", "--", "hi"])
     emit("interop.team_cap",

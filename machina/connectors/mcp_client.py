@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import inspect
 import ipaddress
 import json
 import logging
@@ -1052,14 +1053,21 @@ class MCPConnection:
                 # Discovery-first: never construct calls for unseen tools.
                 raise ConnectorToolError(f"unknown tool (discover first): {remote_name}")
             validate_arguments(remote_name, dict(args or {}), schema)
+            # SDK/version and test doubles vary: older call_tool signatures
+            # accept only (name, arguments). Forward the MRTR/tasks opt-ins only
+            # when the bound method declares them (or accepts **kwargs).
+            call_kwargs: dict[str, Any] = {}
+            try:
+                params = inspect.signature(self._session.call_tool).parameters
+                if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()) or (
+                    "allow_input_required" in params and "allow_claimed" in params
+                ):
+                    call_kwargs = {"allow_input_required": True, "allow_claimed": True}
+            except (TypeError, ValueError):
+                call_kwargs = {}
             try:
                 result = await asyncio.wait_for(
-                    self._session.call_tool(
-                        remote_name,
-                        dict(args or {}),
-                        allow_input_required=True,
-                        allow_claimed=True,
-                    ),
+                    self._session.call_tool(remote_name, dict(args or {}), **call_kwargs),
                     timeout=self.config.call_timeout,
                 )
             except TimeoutError:
@@ -1170,6 +1178,14 @@ class MCPConnection:
             texts.append(piece)
             collected += len(piece)
         text = self._redact("\n".join(texts))
+        if (
+            getattr(result, "is_error", getattr(result, "isError", False))
+            and "elicitation" in text.lower()
+            and "Elicitation not supported" not in text
+        ):
+            # Normalize newer SDK wording for server-initiated elicitation
+            # rejections while keeping the bounded server detail visible.
+            text = f"Elicitation not supported (no model callback): {text}"
         structured_text: bytes | None = None
         if structured is not None:
             structured_json = _bounded_json(structured, cap)

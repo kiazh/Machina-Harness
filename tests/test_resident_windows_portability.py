@@ -528,6 +528,9 @@ def test_windows_voice_capability_matrix_is_honest_and_never_claims_say(monkeypa
     detected = voice.detect_capabilities(platform="win32")
     assert detected["preferredTts"] == "windows-sapi"
     monkeypatch.setattr(voice.shutil, "which", lambda name: None)
+    # Real Windows also probes the SystemRoot fallback; force that probe
+    # unavailable too so this emulates a host with no PowerShell/SAPI.
+    monkeypatch.setattr(voice, "_windows_powershell", lambda: None)
     no_sapi = voice.detect_capabilities(platform="win32")
     assert no_sapi["preferredTts"] == "text-only"
     assert not any(item["id"] == "macos-say" and item["available"] for item in no_sapi["tts"])
@@ -593,6 +596,7 @@ def test_windows_voice_synthesize_uses_powershell_argv_stdin_and_text_fallback(m
 
     # Missing PowerShell/SAPI reports text-only and never touches macOS say.
     monkeypatch.setattr(voice.shutil, "which", lambda name: None)
+    monkeypatch.setattr(voice, "_windows_powershell", lambda: None)
     monkeypatch.setattr(
         voice,
         "say_argv",
@@ -617,6 +621,7 @@ def test_windows_voice_status_reports_local_tts_or_text_only(monkeypatch):
     assert local["state"]["ttsAvailable"] is True and local["state"]["ttsMode"] == "local_tts"
 
     monkeypatch.setattr(voice.shutil, "which", lambda name: None)
+    monkeypatch.setattr(voice, "_windows_powershell", lambda: None)
     fallback = asyncio.run(voice.status(platform="win32"))
     assert fallback["capabilities"]["preferredTts"] == "text-only"
     assert fallback["state"]["ttsAvailable"] is False
