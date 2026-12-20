@@ -59,6 +59,7 @@ import { TurnSessionStore } from "./turnSessionStore.ts";
 import { StatusController } from "./app/status.ts";
 import { UsageController } from "./app/usage.ts";
 import { ChangesController } from "./app/changes.ts";
+import { ReceiptEvidenceController } from "./app/receiptEvidence.ts";
 import { ApprovalController } from "./app/approvals.ts";
 import { SessionController } from "./app/sessions.ts";
 import { KeyboardRouter, type KeyboardHost } from "./app/keyboard.ts";
@@ -193,6 +194,7 @@ export class App implements FeatureHost {
 	private readonly sessions: SessionController;
 	private readonly status: StatusController;
 	private readonly changes: ChangesController;
+	private readonly receiptEvidence: ReceiptEvidenceController;
 	private usage?: UsageController;
 	private readonly keyboard: KeyboardRouter;
 	private readonly commands: CommandController;
@@ -327,6 +329,7 @@ export class App implements FeatureHost {
 		this.sessions = new SessionController(this.sessionHost());
 		this.status = new StatusController(this.statusHost());
 		this.changes = new ChangesController(this.changesHost());
+		this.receiptEvidence = new ReceiptEvidenceController(this.changesHost());
 		this.nowPlayingBar = new NowPlayingBar(this.coordinator);
 		this.configureShellSurfaces();
 		// App remains the state owner; this adapter exposes only the keyboard seam.
@@ -415,7 +418,11 @@ export class App implements FeatureHost {
 				onFixFinding: (turnId, finding) => { void this.changes.fixFindingInChat(turnId, finding); },
 				onFixFailure: (turnId, code, reason) => { void this.changes.fixFailureInChat(turnId, code, reason); },
 				onClearHandled: (turnId) => this.changes.clearHandledFindings(turnId),
+				onEvidence: (turnId) => { void this.receiptEvidence.ensureReceipt(turnId); },
+				onVerify: (turnId) => { void this.receiptEvidence.verifyReceipt(turnId); },
+				onExportReceipt: (turnId) => { void this.receiptEvidence.exportReceipt(turnId); },
 			},
+			(turnId) => this.receiptEvidence.evidenceState(turnId),
 		);
 	}
 

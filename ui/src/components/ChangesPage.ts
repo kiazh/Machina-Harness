@@ -16,6 +16,9 @@ import type {
 	ChangeDiffFileInfo,
 	ChangeFileInfo,
 	ChangeTurnInfo,
+	ReceiptExportResult,
+	ReceiptGetResult,
+	ReceiptVerifyResult,
 	ReviewFindingInfo,
 	ReviewRunInfo,
 } from "../protocol.ts";
@@ -43,8 +46,21 @@ export interface ChangesSnapshot {
 	sentFindings?: ReadonlyMap<string, { turnId: string; finding: ReviewFindingInfo; cleared?: boolean; queued?: boolean }>;
 }
 
-type InspectorTab = "files" | "diff" | "review";
-const INSPECTOR_TABS: readonly InspectorTab[] = ["files", "diff", "review"];
+export interface ReceiptEvidenceState {
+	loading: boolean;
+	error?: string;
+	data?: ReceiptGetResult;
+	verifying?: boolean;
+	verify?: ReceiptVerifyResult;
+	verifyError?: string;
+	exporting?: boolean;
+	exported?: ReceiptExportResult;
+	exportError?: string;
+}
+
+type InspectorTab = "files" | "diff" | "review" | "evidence";
+const INSPECTOR_TABS: readonly InspectorTab[] = ["files", "diff", "review", "evidence"];
+const EMPTY_EVIDENCE: ReceiptEvidenceState = { loading: false };
 type HitKind = "turn" | "file" | "finding" | "fix" | "failure" | "clear" | "tab";
 
 interface ScreenLine {
@@ -167,6 +183,10 @@ export class ChangesPage implements Component {
 	private readonly onFixFinding?: (turnId: string, finding: ReviewFindingInfo) => void;
 	private readonly onFixFailure?: (turnId: string, code: string, reason: string) => void;
 	private readonly onClearHandled?: (turnId: string) => void;
+	private readonly onEvidence?: (turnId: string) => void;
+	private readonly onVerify?: (turnId: string) => void;
+	private readonly onExportReceipt?: (turnId: string) => void;
+	private readonly evidence: (turnId: string | undefined) => ReceiptEvidenceState;
 	private viewportRows: number | undefined;
 	private selectedTurnId: string | undefined;
 	private selectedFilePath: string | undefined;
@@ -191,7 +211,11 @@ export class ChangesPage implements Component {
 			onFixFinding?: (turnId: string, finding: ReviewFindingInfo) => void;
 			onFixFailure?: (turnId: string, code: string, reason: string) => void;
 			onClearHandled?: (turnId: string) => void;
+			onEvidence?: (turnId: string) => void;
+			onVerify?: (turnId: string) => void;
+			onExportReceipt?: (turnId: string) => void;
 		} = {},
+		evidence?: (turnId: string | undefined) => ReceiptEvidenceState,
 	) {
 		this.tui = tui;
 		this.snapshot = snapshot;
@@ -203,6 +227,10 @@ export class ChangesPage implements Component {
 		this.onFixFinding = options.onFixFinding;
 		this.onFixFailure = options.onFixFailure;
 		this.onClearHandled = options.onClearHandled;
+		this.onEvidence = options.onEvidence;
+		this.onVerify = options.onVerify;
+		this.onExportReceipt = options.onExportReceipt;
+		this.evidence = evidence ?? (() => EMPTY_EVIDENCE);
 	}
 
 	/** The shell charges the command strip against the viewport. */
@@ -253,7 +281,7 @@ export class ChangesPage implements Component {
 		if (!turns.length) return false;
 		const index = Math.max(0, turns.findIndex(turn => turn.id === this.selectedTurnId));
 		if ((data === "f" || matchesKey(data, Key.enter)) && this.fixFailure()) return true;
-		if (data === "1" || data === "2" || data === "3") {
+		if (data === "1" || data === "2" || data === "3" || data === "4") {
 			this.showTab(INSPECTOR_TABS[Number(data) - 1]!);
 			return true;
 		}
@@ -323,6 +351,16 @@ export class ChangesPage implements Component {
 			}
 			this.scroll = 0;
 			this.tui.requestRender();
+			return true;
+		}
+		if (this.tab === "evidence" && (data === "v" || data === "V" || matchesKey(data, Key.enter))) {
+			const turn = turns[index];
+			if (turn) this.onVerify?.(turn.id);
+			return true;
+		}
+		if (this.tab === "evidence" && (data === "e" || data === "E")) {
+			const turn = turns[index];
+			if (turn) this.onExportReceipt?.(turn.id);
 			return true;
 		}
 		if (data === "g") {
@@ -444,6 +482,7 @@ export class ChangesPage implements Component {
 			this.promptExpanded = false;
 			this.wrappedDiff = undefined;
 			if (this.tab === "diff") this.onOpenDiff?.();
+			if (this.tab === "evidence") this.onEvidence?.(turn.id);
 		}
 		this.tui.requestRender();
 	}
@@ -454,6 +493,10 @@ export class ChangesPage implements Component {
 		this.promptExpanded = false;
 		this.scroll = 0;
 		if (tab === "diff") this.onOpenDiff?.();
+		if (tab === "evidence") {
+			const turn = this.snapshot().turns.find(item => item.id === this.selectedTurnId);
+			if (turn) this.onEvidence?.(turn.id);
+		}
 		this.tui.requestRender();
 	}
 
@@ -626,7 +669,9 @@ export class ChangesPage implements Component {
 		while (out.length < bottom) push("");
 		const keys = this.promptExpanded ? "Space Back   PgUp/PgDn Read" : this.tab === "review"
 			? "N/P Finding   PgUp/PgDn Read   R Rules   M Model"
-			: "↑↓ Prompt   [ ] File   Space Full prompt";
+			: this.tab === "evidence"
+				? "V Verify   E Export bundle   PgUp/PgDn Read"
+				: "↑↓ Prompt   [ ] File   Space Full prompt";
 		push(truncateToWidth(`  ${theme.muted(`${keys}   ? Keys`)}`, width, "…", true));
 		return out.slice(0, rows);
 	}
@@ -655,6 +700,7 @@ export class ChangesPage implements Component {
 			{ id: "files", label: `1 Files ${turn.files.length}` },
 			{ id: "diff", label: "2 Diff" },
 			{ id: "review", label: findings ? `3 Review ${findings}` : "3 Review" },
+			{ id: "evidence", label: "4 Evidence" },
 		];
 		const tabHits: NonNullable<ScreenLine["tabs"]> = [];
 		let x = 0;
@@ -679,8 +725,91 @@ export class ChangesPage implements Component {
 			this.fileLines(turn, body, width, Math.max(1, available - body.length));
 		} else if (this.tab === "diff") {
 			this.diffLines(turn, body, width, height);
+		} else if (this.tab === "evidence") {
+			this.evidenceLines(turn, body, width, Math.max(1, available - body.length));
 		} else {
 			this.reviewLines(turn, body, width, available);
+		}
+	}
+
+	private evidenceLines(
+		turn: ChangeTurnInfo,
+		body: ScreenLine[],
+		width: number,
+		_available: number,
+	): void {
+		const state = this.evidence(turn.id) ?? EMPTY_EVIDENCE;
+		const pushWrapped = (text: string, limit = 3, tone: (value: string) => string = theme.text): void => {
+			for (const line of wrapDisplay(text, width).slice(0, limit)) body.push({ text: tone(line), kind: "detail" });
+		};
+		const statusTone = (status: string): ((text: string) => string) => {
+			if (status === "pass") return theme.success;
+			if (status === "fail") return theme.error;
+			if (status === "warn" || status === "review") return theme.warning;
+			return theme.dim;
+		};
+		if (state.loading && !state.data) {
+			body.push({ text: theme.dim("Loading Work Receipt evidence for this prompt…"), kind: "detail" });
+			return;
+		}
+		if (state.error) {
+			body.push({ text: theme.warning(`Could not read receipt evidence: ${oneLine(state.error, Math.max(1, width - 26))}`), kind: "detail" });
+		}
+		const summary = state.data?.summary;
+		if (!state.data || !summary || !state.data.available || !summary.receiptId) {
+			body.push({ text: theme.text("No Work Receipt has been finalized for this prompt yet."), kind: "detail" });
+			body.push({ text: theme.muted("The receipt is assembled when the turn settles. V Verify · E Export bundle"), kind: "detail" });
+			return;
+		}
+		body.push({
+			text: theme.bold(theme.text(`Work Receipt ${summary.receiptId}`)),
+			right: summary.provenanceLevel ? theme.muted(summary.provenanceLevel) : theme.muted(summary.status),
+			kind: "detail",
+		});
+		body.push({ text: theme.muted(`Receipt hash ${summary.receiptHash.slice(0, 24)}… · ${summary.receiptVersion} · ${summary.status}/${summary.outcome || "n/a"}`), kind: "detail" });
+		body.push({
+			text: `${theme.text(`Files ${summary.filesCount}`)} · ${summary.coverageGaps ? theme.warning(`gaps ${summary.coverageGaps}`) : theme.dim("gaps 0")} · ${theme.text(`approvals ${summary.approvals}`)}`,
+			kind: "detail",
+		});
+		const checks = summary.checks;
+		const checksTone = checks.total && checks.passed === checks.total ? theme.success : checks.total ? theme.warning : theme.dim;
+		body.push({
+			text: `${checksTone(`Checks ${checks.passed}/${checks.total}`)} · ${theme.dim(`on final diff ${checks.finalDiff}`)} · ${theme.text(`requests ${summary.usage.requests}`)} · ${summary.usage.costKnown ? theme.text(`cost $${summary.usage.costUsd ?? 0}`) : theme.warning("cost unknown")}`,
+			kind: "detail",
+		});
+		const flags = summary.disclosures.flags;
+		body.push({
+			text: flags.length
+				? theme.warning(`Disclosures: ${flags.join(", ")}`)
+				: theme.success("Disclosures: none (complete)"),
+			kind: "detail",
+		});
+		if (state.verifying) body.push({ text: theme.dim("Verifying receipt rows…"), kind: "detail" });
+		if (state.verifyError) body.push({ text: theme.warning(`Verify failed: ${oneLine(state.verifyError, Math.max(1, width - 15))}`), kind: "detail" });
+		if (state.verify) {
+			const result = state.verify;
+			body.push({
+				text: statusTone(result.status)(`Verification ${String(result.status).toUpperCase()}`) + theme.muted(` · ${result.summary.pass} pass · ${result.summary.fail} fail · ${result.summary.warn} warn`) + (result.effective_provenance ? theme.muted(` · ${result.effective_provenance}`) : ""),
+				kind: "detail",
+			});
+			const interesting = result.rows.filter(row => row.status === "fail" || row.status === "warn").slice(0, 4);
+			const shown = interesting.length ? interesting : result.rows.slice(0, 3);
+			for (const row of shown) {
+				const marker = row.status === "fail" ? "FAIL" : row.status === "warn" ? "WARN" : row.status === "pass" ? "PASS" : "SKIP";
+				const tone = statusTone(row.status === "pass" ? "pass" : row.status === "fail" ? "fail" : row.status === "warn" ? "warn" : "skip");
+				body.push({ text: `${tone(marker)} ${theme.text(row.id)} ${theme.muted(oneLine(row.detail, Math.max(1, width - row.id.length - 10)))}`, kind: "detail" });
+			}
+			if (result.rows.length > shown.length) {
+				body.push({ text: theme.dim(`+${result.rows.length - shown.length} more row(s) · JSON/SARIF via machina receipt verify`), kind: "detail" });
+			}
+		}
+		if (state.exporting) body.push({ text: theme.dim("Exporting signed bundle…"), kind: "detail" });
+		if (state.exportError) body.push({ text: theme.warning(`Export failed: ${oneLine(state.exportError, Math.max(1, width - 15))}`), kind: "detail" });
+		if (state.exported) {
+			pushWrapped(`Exported bundle: ${state.exported.outDir} (${state.exported.files.length} files, ${state.exported.bytes} bytes)`, 2, theme.success);
+		}
+		if (!state.verify && !state.verifying) {
+			body.push({ text: theme.muted("V Verify rows · E Export signed bundle (local key, unsigned-local)"), kind: "detail" });
 		}
 	}
 
