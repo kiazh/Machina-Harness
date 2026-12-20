@@ -75,16 +75,20 @@ receipt/ledger compaction pass replaces narrative summarization and lowers the
 2026-12-18 Maki branch restoration adds 14 resident tools and the resident
 mechanism: the default surface stays at 11 tools and moves 992→997 tokens for
 the routed computer desktop actions, while the full schema grows from 74 to 88
-tools (5,909→6,785) and the capability index/catalog include the new group.
+tools (5,909→6,785) and the capability index/catalog include the new group. The
+2026-12-20 restart-persistence pass adds the approval-gated `restart_runtime`
+tool (89 tools) and documents `/reload`/`/restart`: capability_index_full
+1,017→1,023, capability_catalog_all 4,759→4,778, and tool_schema_full
+6,785→6,840, while the default surface stays at 11 tools and 997 tokens.
 
 | Metric | Tokens | Ceiling | What it is |
 |---|---:|---:|---|
 | `core_system_prompt` | 948 | 977 | `machina.core.agent_prompts.SYSTEM_PROMPT` |
 | `capability_compact` | 138 | 143 | `compact_capability_context` at default flags |
-| `capability_index_full` | 1,017 | 1,048 | `capability_index` with every offered tool |
-| `capability_catalog_all` | 4,759 | 4,902 | `catalog("all")` as compact wire JSON |
+| `capability_index_full` | 1,023 | 1,054 | `capability_index` with every offered tool |
+| `capability_catalog_all` | 4,778 | 4,922 | `catalog("all")` as compact wire JSON |
 | `tool_schema_default` | 997 | 1,027 | default agent's active tool schema surface (11 tools) |
-| `tool_schema_full` | 6,785 | 6,989 | every registered tool, compacted for the wire (88 tools) |
+| `tool_schema_full` | 6,840 | 7,046 | every registered tool, compacted for the wire (89 tools) |
 | `transcript_50_before` | 2,310 | 2,380 | fixed 50-turn synthetic transcript |
 | `transcript_50_after` | 1,203 | 1,240 | same transcript after deterministic receipt/ledger compaction + checkpoint (verbatim task brief included) |
 | `memory_digest_sample` | 148 | 153 | fixed query-conditioned memory digest |
@@ -107,10 +111,10 @@ Derived details (not separate ceilings):
   summary content **947** tokens (ledger + receipts), method `receipts`,
   3 recent turns preserved.
 - Memory digest: **6 of 8** facts selected, 2 omitted, 471 characters.
-- Default agent surface: 11 tool schemas; full registry surface: 88.
+- Default agent surface: 11 tool schemas; full registry surface: 89.
 - Tool search defers extension schemas: default surface **997** tokens vs
-  **6,785** for the full registry (85.3% smaller).
-- Capability catalog: 22,323 characters; full capability index: 4,495.
+  **6,840** for the full registry (85.4% smaller).
+- Capability catalog: 22,493 characters; full capability index: 4,529.
 - Playbooks: every checklist is at most **162** tokens; the harness selects
   one by task class instead of loading a skill workflow.
 
