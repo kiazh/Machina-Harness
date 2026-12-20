@@ -1,0 +1,16 @@
+{
+  "name": "Machina",
+  "short_name": "Machina",
+  "description": "Paired mobile shell for Machina sessions, approvals, and push notifications.",
+  "id": "/pwa/",
+  "start_url": "/pwa/",
+  "scope": "/pwa/",
+  "display": "standalone",
+  "background_color": "#f4f2ec",
+  "theme_color": "#2d4bd0",
+  "icons": [
+    { "src": "/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

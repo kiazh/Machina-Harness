@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from machina.api.auth import require_principal
+from machina.api.auth import AuthContext, require_operator
 from machina.api.device_tokens import (
     DEFAULT_SCOPES,
     DeviceStoreUnavailable,
@@ -133,17 +133,29 @@ def _unavailable(error: Exception) -> HTTPException:
     return HTTPException(503, f"device store unavailable: {type(error).__name__}")
 
 
+async def _device_owner_filter(auth: AuthContext) -> str | None:
+    """Return the OIDC user id for team-mode device isolation, else None."""
+    from machina.control_plane.team_store import team_mode_enabled, team_store
+
+    if not team_mode_enabled() or auth.method != "oidc":
+        return None
+    user = await team_store.find_user(auth.principal)
+    if user is None:
+        return "00000000-0000-0000-0000-000000000000"
+    return str(user["id"])
+
+
 @router.post("/api/v1/devices/pairing-codes")
 async def create_pairing_code(
     req: PairingCodeRequest,
-    principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
     """Mint a short-lived one-time code for a phone/PWA to exchange."""
     try:
         scopes = normalize_scopes(req.scopes if req.scopes is not None else DEFAULT_SCOPES)
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
-    code, record = await pairing_registry.issue(label=req.label, scopes=scopes, operator=principal)
+    code, record = await pairing_registry.issue(label=req.label, scopes=scopes, operator=auth.principal)
     return {
         "code": code,
         "label": record.label,
@@ -159,11 +171,21 @@ async def pair_device(req: PairRequest) -> dict[str, Any]:
     record = await pairing_registry.consume(req.code)
     if record is None:
         raise HTTPException(404, "pairing code is invalid, used, or expired")
+    owner_user_id = None
+    try:
+        from machina.control_plane.team_store import team_mode_enabled, team_store
+
+        if team_mode_enabled():
+            owner = await team_store.ensure_user(record.operator)
+            owner_user_id = owner["id"]
+    except Exception:
+        owner_user_id = None
     try:
         device, token = await create_device(
             label=req.label if req.label is not None else record.label,
             scopes=record.scopes,
             principal=record.operator,
+            owner_user_id=owner_user_id,
         )
     except DeviceStoreUnavailable as error:
         raise _unavailable(error) from None
@@ -176,10 +198,11 @@ async def pair_device(req: PairRequest) -> dict[str, Any]:
 
 
 @router.get("/api/v1/devices")
-async def get_devices(_principal: str = Depends(require_principal)) -> dict[str, Any]:
+async def get_devices(auth: AuthContext = Depends(require_operator)) -> dict[str, Any]:
     """List paired devices (never token hashes or bearer values)."""
+    owner = await _device_owner_filter(auth)
     try:
-        return {"devices": await list_devices()}
+        return {"devices": await list_devices(owner_user_id=owner)}
     except DeviceStoreUnavailable as error:
         raise _unavailable(error) from None
 
@@ -187,11 +210,12 @@ async def get_devices(_principal: str = Depends(require_principal)) -> dict[str,
 @router.delete("/api/v1/devices/{device_id}")
 async def delete_device(
     device_id: str,
-    _principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
     """Revoke a device immediately; subsequent requests receive 401."""
+    owner = await _device_owner_filter(auth)
     try:
-        revoked = await revoke_device(device_id)
+        revoked = await revoke_device(device_id, owner_user_id=owner)
     except DeviceStoreUnavailable as error:
         raise _unavailable(error) from None
     if not revoked:

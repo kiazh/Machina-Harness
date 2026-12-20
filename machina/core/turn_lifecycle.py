@@ -179,6 +179,21 @@ class TurnLifecycle:
             return self._renew_task
         self._install_approval()
         self._started = True
+        try:
+            from machina.control_plane.hooks import emit_lifecycle_hook
+
+            emit_lifecycle_hook(
+                "turn.start",
+                {
+                    "sessionId": str(self.session_id),
+                    "turnId": str(self.turn_id),
+                    "boundary": str(getattr(self, "_boundary", "") or ""),
+                    "mode": str(getattr(getattr(self, "approval", None), "mode", "") or ""),
+                },
+                session_id=str(self.session_id),
+            )
+        except Exception:
+            pass
         if not renew:
             return None
         self._renew_task = self.engine.start_renewal(ownership_lost=ownership_lost)
@@ -238,11 +253,29 @@ class TurnLifecycle:
                 on_closing()
             except Exception as exc:
                 self._record("on_closing", exc)
-        return await self.engine.close(
+        result = await self.engine.close(
             cancelled=cancelled,
             timed_out=timed_out,
             retirement_task=retirement_task,
         )
+        try:
+            from machina.control_plane.hooks import emit_lifecycle_hook
+
+            emit_lifecycle_hook(
+                "turn.end",
+                {
+                    "sessionId": str(self.session_id),
+                    "turnId": str(self.turn_id),
+                    "cancelled": bool(cancelled),
+                    "timedOut": bool(timed_out),
+                    "releaseFailed": bool(getattr(result, "release_failed", False)),
+                    "cleanupPending": bool(getattr(result, "cleanup_pending", False)),
+                },
+                session_id=str(self.session_id),
+            )
+        except Exception:
+            pass
+        return result
 
     # ─── engine proxies (terminal/accounting stay single-sourced) ──────────
 

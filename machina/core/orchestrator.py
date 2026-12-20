@@ -18,6 +18,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 from weakref import WeakKeyDictionary
 
 from machina.core.agent_def import AgentDef, agent_registry
@@ -91,6 +93,11 @@ def _redacted(text: str) -> str:
         return redact_diagnostic(text)
     except Exception:
         return "[redaction unavailable]"
+
+
+def agent_name_hint(record: dict, child_id: uuid.UUID) -> str:
+    del child_id
+    return str(record.get("agent_name") or record.get("label") or "worker")[:64]
 
 
 delegation_depth: ContextVar[int] = ContextVar("delegation_depth", default=0)
@@ -169,6 +176,7 @@ class DelegationResult:
     iterations: int
     status: str  # "complete", "waiting_approval", or "error"
     needs_approval: list[dict] = field(default_factory=list)
+    worktree: dict | None = None
 
 
 def keep_free_hermes_parent_route(
@@ -373,6 +381,7 @@ class Orchestrator:
         provider_override: str | None = None,
         model_override: str | None = None,
         images: list[dict[str, str]] | None = None,
+        isolate_worktrees: bool | None = None,
     ) -> DelegationResult:
         """Run *task* on *agent_name* in a fresh or owned child session.
 
@@ -663,6 +672,8 @@ class Orchestrator:
         run_completed = False
         agent_cleaned = False
         delete_child = False
+        worktree_record: dict | None = None
+        worktree_info: dict | None = None
 
         async def cleanup_agent() -> None:
             if agent is not None:
@@ -727,6 +738,15 @@ class Orchestrator:
                 if not created_child and str(child.execution_mode or "").lower() != "full":
                     await session_manager.set_execution_mode(child.id, "full")
                     child.execution_mode = "full"
+            if created_child and resume_session_id is None:
+                worktree_record = await self._maybe_create_worktree(
+                    child, parent_session_id, task, isolate_worktrees
+                )
+                if worktree_record:
+                    if isinstance(getattr(child, "state", None), dict):
+                        child.state["desktop_workspace_root"] = str(
+                            worktree_record["worktree_path"]
+                        )
             if self._agent_factory is not None:
                 agent = self._agent_factory(definition)
             else:
@@ -857,6 +877,14 @@ class Orchestrator:
                 child_task += f"\n\n## Expected Output\n{expected_output}"
             if expected_artifact_path:
                 child_task += f"\n\n## Expected Artifact\n{expected_artifact_path}"
+            if worktree_record:
+                child_task += (
+                    f"\n\n## Isolated Worktree\nYou are working in a dedicated git worktree at "
+                    f"{worktree_record['worktree_path']} on branch {worktree_record['branch']} "
+                    f"(base {str(worktree_record['base_commit'])[:12]}). Edit only files in this "
+                    "worktree; sibling workers have separate worktrees. Uncommitted changes and "
+                    "new commits are retained on the branch for review and the governed ship flow."
+                )
             attachments = {"images": images} if images else {}
             from machina.permissions.broker import approval_turn, get_current_turn
 
@@ -1055,6 +1083,13 @@ class Orchestrator:
                     payload={"agent": agent_name, "content": f"[{agent_name}] {final_content}"},
                     token_count=get_token_count(final_content),
                 )
+            if worktree_record:
+                worktree_info = await self._finalize_worktree(
+                    worktree_record,
+                    child.id,
+                    parent_session_id,
+                    paused=status == "waiting_approval",
+                )
             delete_child = status != "waiting_approval"
             return DelegationResult(
                 agent=agent_name,
@@ -1065,6 +1100,7 @@ class Orchestrator:
                 iterations=iterations,
                 status=status,
                 needs_approval=pauses,
+                worktree=worktree_info,
             )
         except asyncio.CancelledError:
             if message_id is not None:
@@ -1134,6 +1170,18 @@ class Orchestrator:
             )
         finally:
             try:
+                if worktree_record and worktree_info is None:
+                    try:
+                        worktree_info = await asyncio.wait_for(
+                            asyncio.shield(
+                                self._finalize_worktree(
+                                    worktree_record, child.id, parent_session_id
+                                )
+                            ),
+                            timeout=15.0,
+                        )
+                    except Exception as worktree_error:
+                        record_failure("orchestrator.worktree_cleanup", worktree_error)
                 if resident_question_bound:
                     from machina.core.questions import question_broker
 
@@ -1288,6 +1336,218 @@ class Orchestrator:
                 f"{status}: {response[:400]}",
             )
 
+    # ─── worktree isolation ──────────────────────────────────────────────
+    @staticmethod
+    def _worktree_policy(isolate_worktrees: bool | None) -> str:
+        if isolate_worktrees is True:
+            return "on"
+        if isolate_worktrees is False:
+            return "off"
+        try:
+            value = str(config.get("delegate_worktree_isolation") or "auto").strip().lower()
+        except Exception:
+            value = "auto"
+        return value if value in ("auto", "on", "off") else "auto"
+
+    async def _maybe_create_worktree(
+        self,
+        child: Any,
+        parent_session_id: uuid.UUID | None,
+        task: str,
+        isolate_worktrees: bool | None,
+    ) -> dict | None:
+        """Create an isolated worktree+branch for a fresh delegated child.
+
+        Returns the raw worktree record, or None when disabled / not a git
+        repository in ``auto`` mode.  Once a repository qualifies, creation
+        failure fails the delegation (no silent shared-workspace collision).
+        """
+        from machina.control_plane.worktrees import WorktreeError, worktree_manager
+        from machina.core.execution_context import configured_workspace, workspace_from_state
+
+        policy = self._worktree_policy(isolate_worktrees)
+        if policy == "off":
+            return None
+        if policy == "auto" and not getattr(db, "connected", False):
+            # DB-less unit fakes have no durable parent session workspace;
+            # auto isolation only engages with durable session state.
+            return None
+        workspace = configured_workspace()
+        if parent_session_id is not None:
+            parent = await session_manager.get_fresh(parent_session_id)
+            if parent is not None and isinstance(getattr(parent, "state", None), dict):
+                try:
+                    workspace = workspace_from_state(parent.state)
+                except Exception:
+                    workspace = configured_workspace()
+        try:
+            info = await worktree_manager.detect_repo(workspace)
+        except Exception as error:
+            if policy == "auto":
+                record_failure("orchestrator.worktree_detect", error)
+                return None
+            raise ValueError(f"worktree isolation failed: {error}") from error
+        if info is None:
+            if policy == "on":
+                raise ValueError(
+                    "worktree isolation requires a git repository workspace; "
+                    "set delegate_worktree_isolation=off to delegate outside git"
+                )
+            return None
+        try:
+            record = await worktree_manager.create(
+                repo_root=info.repo_root,
+                label=f"{child.agent_id}-{task[:40]}",
+                session_id=child.id,
+                parent_session_id=parent_session_id,
+                allow_dirty=True,
+            )
+        except WorktreeError as error:
+            record_failure("orchestrator.worktree_create", error)
+            raise ValueError(f"worktree isolation failed: {error}") from error
+        state_fields = {
+            "desktop_workspace_root": str(record["worktree_path"]),
+            "delegation_worktree": {
+                "id": str(record["id"]),
+                "branch": str(record["branch"]),
+                "repoRoot": str(record["repo_root"]),
+                "worktreeRoot": str(record["worktree_root"]),
+                "baseCommit": str(record["base_commit"]),
+                "path": str(record["worktree_path"]),
+            },
+        }
+        try:
+            await session_manager.update_state_fields(child.id, state_fields)
+            if isinstance(getattr(child, "state", None), dict):
+                child.state.update(state_fields)
+        except Exception as error:
+            record_failure("orchestrator.worktree_state", error)
+        await _record_team_event(
+            child.id,
+            child.agent_id,
+            "status",
+            f"worktree isolated on branch {record['branch']} (base {str(record['base_commit'])[:8]})",
+        )
+        return record
+
+    async def _finalize_worktree(
+        self,
+        record: dict | None,
+        child_id: uuid.UUID,
+        parent_session_id: uuid.UUID | None,
+        *,
+        paused: bool = False,
+        force_discard: bool = False,
+    ) -> dict | None:
+        """Inspect snapshots/review rules, then retain or remove the worktree.
+
+        Dirty work and commits ahead of base are retained for review/ship;
+        clean worktrees are removed.  Failure here is reported but never
+        replaces the delegation's result.
+        """
+        if not record:
+            return None
+        from machina.control_plane.worktrees import worktree_manager, worktree_public
+
+        try:
+            live = await worktree_manager.inspect(record)
+            enriched = {**record, **live}
+            snapshot_summary = None
+            review_summary = None
+            path = str(record.get("worktree_path") or "")
+            if not paused and path and not force_discard:
+                try:
+                    from machina.workspace import reviews, snapshots
+
+                    found = snapshots.latest_snapshot(
+                        workspace=Path(path), session_id=str(child_id)
+                    )
+                    if found is not None:
+                        payload, _manifest = found
+                        summary = snapshots.summarize(payload)
+                        snapshot_summary = {
+                            "id": str(summary.get("id") or ""),
+                            "files": list(summary.get("files") or [])[:50],
+                            "stats": summary.get("stats") or {},
+                        }
+                        diff = snapshots.diff_files(payload)
+                        findings = reviews.findings_from_files(list(diff.get("files") or []))
+                        counts: dict[str, int] = {}
+                        for finding in findings:
+                            severity = str(finding.get("severity") or "info")
+                            counts[severity] = counts.get(severity, 0) + 1
+                        review_summary = {
+                            "engine": "rules",
+                            "total": len(findings),
+                            "counts": counts,
+                            "findings": findings[:20],
+                        }
+                except Exception as error:
+                    record_failure("orchestrator.worktree_review", error)
+            if paused and record.get("id"):
+                cleaned = await worktree_manager.get_record(str(record["id"])) or enriched
+                cleaned["status"] = (
+                    "retained"
+                    if (live.get("dirty") or int(live.get("aheadCommits") or 0) > 0)
+                    else str(record.get("status") or "active")
+                )
+            else:
+                cleaned = await worktree_manager.cleanup(
+                    str(record["id"]), force_discard=force_discard
+                )
+            merged = {**enriched, **(cleaned or {})}
+            merged["dirty"] = bool(live.get("dirty"))
+            merged["changed_files"] = list(
+                live.get("changedFiles") or merged.get("changed_files") or []
+            )
+            merged["ahead_commits"] = int(live.get("aheadCommits") or 0)
+            merged["behind_commits"] = int(live.get("behindCommits") or 0)
+            merged["diff_stat"] = str(live.get("diffStat") or merged.get("diff_stat") or "")
+            merged["head_commit"] = str(live.get("headCommit") or merged.get("head_commit") or "")
+            public = worktree_public(merged) or {}
+            if snapshot_summary is not None:
+                public["snapshot"] = snapshot_summary
+            if review_summary is not None:
+                public["review"] = review_summary
+            await _record_team_event(
+                child_id,
+                agent_name_hint(record, child_id),
+                "artifact",
+                f"worktree {public.get('status')}: branch {public.get('branch')} "
+                f"files {len(public.get('changedFiles') or [])} ahead {public.get('aheadCommits')}",
+            )
+            if str(public.get("status")) == "retained":
+                await self._record_worktree_plan_evidence(child_id, public)
+            return public
+        except Exception as error:
+            record_failure("orchestrator.worktree_finalize", error)
+            return worktree_public(record)
+
+    async def _record_worktree_plan_evidence(self, child_id: uuid.UUID, public: dict) -> None:
+        """Attach worktree/branch evidence to an OpenSpec task run by this child."""
+        try:
+            rows = await db.fetch(
+                """SELECT t.id FROM plan_tasks t
+                   JOIN resident_goals g ON g.id = t.goal_id
+                   WHERE g.heartbeat_worker_id = $1
+                     AND t.status IN ('review', 'running')
+                   LIMIT 3""",
+                child_id,
+            )
+            if not rows:
+                return
+            from machina.plan import store as plan_store
+
+            evidence = (
+                f"worktree {public.get('branch')} [{public.get('status')}] "
+                f"files={len(public.get('changedFiles') or [])} "
+                f"ahead={public.get('aheadCommits')} path={public.get('path')}"
+            )
+            for row in rows:
+                await plan_store.append_task_evidence(row["id"], evidence)
+        except Exception as error:
+            record_failure("orchestrator.worktree_plan_evidence", error)
+
     async def _parent_context(self, session_id: uuid.UUID) -> str:
         """Pass a bounded, readable summary of recent parent work to a child."""
         # AH-AUDIT-019: delegation reads current durable parent state.
@@ -1358,6 +1618,7 @@ class Orchestrator:
         _hop_count: int = 0,
         max_concurrency: int | None = None,
         authority: dict | None = None,
+        isolate_worktrees: bool | None = None,
     ) -> list[DelegationResult | Exception]:
         """Run (agent, task) delegations concurrently in bounded waves.
 
@@ -1394,6 +1655,7 @@ class Orchestrator:
                     parent_session_id=parent_session_id,
                     _hop_count=_hop_count + 1,
                     authority=authority,
+                    isolate_worktrees=isolate_worktrees,
                 )
 
         raw = await asyncio.gather(

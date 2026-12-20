@@ -3,10 +3,12 @@ export const PLATFORM_CONTRACT_VERSION = "1.0";
 export const PLATFORM_EVENT_CONTRACT_VERSION = 2;
 
 export const PLATFORM_RESOURCES = [
+  "acp_session",
   "agent",
   "approval",
   "artifact",
   "event",
+  "fleet",
   "grant",
   "job",
   "memory",
@@ -16,14 +18,24 @@ export const PLATFORM_RESOURCES = [
   "plugin",
   "provider",
   "session",
+  "ship",
   "skill",
+  "team",
   "tool",
+  "trigger",
   "turn",
-  "workspace"
+  "workspace",
+  "worktree"
 ] as const;
 export type PlatformResource = (typeof PLATFORM_RESOURCES)[number];
 
 export const PLATFORM_CORE_OPERATIONS = [
+  "acp.approval.resolve",
+  "acp.cancel",
+  "acp.close",
+  "acp.connect",
+  "acp.discover",
+  "acp.prompt",
   "agent.get",
   "agent.list",
   "approval.get",
@@ -33,6 +45,7 @@ export const PLATFORM_CORE_OPERATIONS = [
   "artifact.list",
   "config.get",
   "config.set",
+  "fleet.overview",
   "model.list",
   "permission.evaluate",
   "plugin.list",
@@ -44,13 +57,26 @@ export const PLATFORM_CORE_OPERATIONS = [
   "session.interrupt",
   "session.list",
   "session.prompt",
+  "ship.execute",
+  "ship.plan",
   "skill.list",
+  "team.me",
   "tool.list",
-  "workspace.get"
+  "trigger.approve",
+  "trigger.list",
+  "trigger.reject",
+  "workspace.get",
+  "worktree.list"
 ] as const;
 export type PlatformCoreOperation = (typeof PLATFORM_CORE_OPERATIONS)[number];
 
 export const PLATFORM_CORE_OPERATION_METHODS = {
+  "acp.approval.resolve": "acp.resolvePermission",
+  "acp.cancel": "acp.cancel",
+  "acp.close": "acp.close",
+  "acp.connect": "acp.connect",
+  "acp.discover": "acp.discover",
+  "acp.prompt": "acp.prompt.start",
   "agent.get": "agents.get",
   "agent.list": "agents.list",
   "approval.get": "approvals.get",
@@ -60,6 +86,7 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "artifact.list": "artifacts.list",
   "config.get": "config.get",
   "config.set": "config.set",
+  "fleet.overview": "fleet.overview",
   "model.list": "models.list",
   "permission.evaluate": "permissions.evaluate",
   "plugin.list": "platform.plugins",
@@ -71,9 +98,16 @@ export const PLATFORM_CORE_OPERATION_METHODS = {
   "session.interrupt": "prompt.cancel",
   "session.list": "session.list",
   "session.prompt": "prompt.submit",
+  "ship.execute": "ship.execute",
+  "ship.plan": "ship.plan",
   "skill.list": "skills.list",
+  "team.me": "team.me",
   "tool.list": "tools.list",
-  "workspace.get": "workspace.get"
+  "trigger.approve": "triggers.approve",
+  "trigger.list": "triggers.list",
+  "trigger.reject": "triggers.reject",
+  "workspace.get": "workspace.get",
+  "worktree.list": "worktrees.list"
 } as const;
 
 export const PLATFORM_EVENT_TYPES = [

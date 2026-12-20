@@ -39,6 +39,7 @@ MOBILE_SCOPES: tuple[str, ...] = (
     "resident:read",
     "resident:write",
     "events",
+    "push",
 )
 DEFAULT_SCOPES: tuple[str, ...] = MOBILE_SCOPES
 
@@ -81,6 +82,8 @@ class DeviceAuth:
     device_id: str
     principal: str
     scopes: frozenset[str]
+    owner_user_id: str | None = None
+    team_id: str | None = None
 
 
 def is_device_token(value: str | None) -> bool:
@@ -125,6 +128,14 @@ def _ttl_days() -> int:
         return DEVICE_TTL_DAYS
 
 
+def _row_optional(row: Any, name: str) -> Any:
+    try:
+        value = row[name]
+    except Exception:
+        return None
+    return str(value) if value is not None else None
+
+
 def _view(row: Any) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
@@ -135,6 +146,7 @@ def _view(row: Any) -> dict[str, Any]:
         "lastUsedAt": row["last_used_at"].isoformat() if row["last_used_at"] else None,
         "revokedAt": row["revoked_at"].isoformat() if row["revoked_at"] else None,
         "expiresAt": row["expires_at"].isoformat() if row["expires_at"] else None,
+        "ownerUserId": getattr(row, "get", lambda *_: None)("owner_user_id") if isinstance(row, dict) else _row_optional(row, "owner_user_id"),
     }
 
 
@@ -149,6 +161,8 @@ async def create_device(
     label: str = "",
     scopes: Any = None,
     principal: str | None = None,
+    owner_user_id: str | uuid.UUID | None = None,
+    team_id: str | uuid.UUID | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Create a device row and return ``(public device view, one-time token)``."""
     if not db.connected:
@@ -157,16 +171,19 @@ async def create_device(
     device_id = uuid.uuid4()
     identity = (principal or f"device:{device_id}").strip()[:200]
     clean_label = (label or "").strip()[:120]
+    owner_uuid = uuid.UUID(str(owner_user_id)) if owner_user_id else None
+    team_uuid = uuid.UUID(str(team_id)) if team_id else None
     for _ in range(3):
         token, prefix, token_hash = _new_credential()
         try:
             row = await db.fetchrow(
                 """INSERT INTO client_devices
-                       (id, principal, token_hash, token_prefix, label, scopes, expires_at)
+                       (id, principal, token_hash, token_prefix, label, scopes, expires_at,
+                        owner_user_id, team_id)
                    VALUES ($1, $2, $3, $4, $5, $6,
-                           now() + make_interval(days => $7))
+                           now() + make_interval(days => $7), $8, $9)
                    RETURNING id, principal, label, scopes, created_at,
-                             last_used_at, revoked_at, expires_at""",
+                             last_used_at, revoked_at, expires_at, owner_user_id, team_id""",
                 device_id,
                 identity,
                 token_hash,
@@ -174,6 +191,8 @@ async def create_device(
                 clean_label,
                 list(normalized),
                 _ttl_days(),
+                owner_uuid,
+                team_uuid,
             )
         except Exception as error:
             # token_prefix collision is astronomically unlikely; retry a few
@@ -204,7 +223,8 @@ async def resolve_device_token(token: str) -> DeviceAuth:
         raise DeviceStoreUnavailable("database is not connected")
     try:
         row = await db.fetchrow(
-            """SELECT id, principal, scopes, token_hash, revoked_at, expires_at
+            """SELECT id, principal, scopes, token_hash, revoked_at, expires_at,
+                      owner_user_id, team_id
                FROM client_devices WHERE token_prefix = $1""",
             prefix,
         )
@@ -235,20 +255,32 @@ async def resolve_device_token(token: str) -> DeviceAuth:
         device_id=str(row["id"]),
         principal=str(row["principal"]),
         scopes=scopes,
+        owner_user_id=str(row["owner_user_id"]) if row["owner_user_id"] else None,
+        team_id=str(row["team_id"]) if row["team_id"] else None,
     )
 
 
-async def list_devices() -> list[dict[str, Any]]:
+async def list_devices(owner_user_id: str | uuid.UUID | None = None) -> list[dict[str, Any]]:
     if not db.connected:
         raise DeviceStoreUnavailable("database is not connected")
     try:
-        rows = await db.fetch(
-            """SELECT id, principal, label, scopes, created_at, last_used_at,
-                      revoked_at, expires_at
-               FROM client_devices
-               ORDER BY created_at DESC
-               LIMIT 200"""
-        )
+        if owner_user_id is not None:
+            owner_uuid = uuid.UUID(str(owner_user_id))
+            rows = await db.fetch(
+                """SELECT id, principal, label, scopes, created_at, last_used_at,
+                          revoked_at, expires_at, owner_user_id, team_id
+                   FROM client_devices WHERE owner_user_id = $1
+                   ORDER BY created_at DESC LIMIT 200""",
+                owner_uuid,
+            )
+        else:
+            rows = await db.fetch(
+                """SELECT id, principal, label, scopes, created_at, last_used_at,
+                          revoked_at, expires_at, owner_user_id, team_id
+                   FROM client_devices
+                   ORDER BY created_at DESC
+                   LIMIT 200"""
+            )
     except Exception as error:
         raise DeviceStoreUnavailable(f"device store read failed: {type(error).__name__}") from error
     return [_view(row) for row in rows]
@@ -276,7 +308,9 @@ async def device_active(device_id: str) -> bool:
         return False
 
 
-async def revoke_device(device_id: str | uuid.UUID) -> bool:
+async def revoke_device(
+    device_id: str | uuid.UUID, *, owner_user_id: str | uuid.UUID | None = None
+) -> bool:
     if not db.connected:
         raise DeviceStoreUnavailable("database is not connected")
     try:
@@ -284,11 +318,19 @@ async def revoke_device(device_id: str | uuid.UUID) -> bool:
     except ValueError:
         return False
     try:
-        result = await db.execute(
-            """UPDATE client_devices SET revoked_at = now()
-               WHERE id = $1 AND revoked_at IS NULL""",
-            identifier,
-        )
+        if owner_user_id is not None:
+            result = await db.execute(
+                """UPDATE client_devices SET revoked_at = now()
+                   WHERE id = $1 AND revoked_at IS NULL AND owner_user_id = $2""",
+                identifier,
+                uuid.UUID(str(owner_user_id)),
+            )
+        else:
+            result = await db.execute(
+                """UPDATE client_devices SET revoked_at = now()
+                   WHERE id = $1 AND revoked_at IS NULL""",
+                identifier,
+            )
     except Exception as error:
         raise DeviceStoreUnavailable(
             f"device store write failed: {type(error).__name__}"

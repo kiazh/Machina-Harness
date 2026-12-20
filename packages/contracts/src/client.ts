@@ -8,6 +8,12 @@ export const PLATFORM_CLIENT_CONTRACT_VERSION = "1.0";
 
 /** Canonical operations exposed by this client. */
 export const PLATFORM_CLIENT_OPERATIONS = [
+  "acp.approval.resolve",
+  "acp.cancel",
+  "acp.close",
+  "acp.connect",
+  "acp.discover",
+  "acp.prompt",
   "agent.get",
   "agent.list",
   "approval.get",
@@ -17,6 +23,7 @@ export const PLATFORM_CLIENT_OPERATIONS = [
   "artifact.list",
   "config.get",
   "config.set",
+  "fleet.overview",
   "model.list",
   "permission.evaluate",
   "plugin.list",
@@ -28,9 +35,16 @@ export const PLATFORM_CLIENT_OPERATIONS = [
   "session.interrupt",
   "session.list",
   "session.prompt",
+  "ship.execute",
+  "ship.plan",
   "skill.list",
+  "team.me",
   "tool.list",
-  "workspace.get"
+  "trigger.approve",
+  "trigger.list",
+  "trigger.reject",
+  "workspace.get",
+  "worktree.list"
 ] as const;
 export type PlatformClientOperation = (typeof PLATFORM_CLIENT_OPERATIONS)[number];
 
@@ -42,6 +56,12 @@ export type PlatformJsonRpcOperation = Exclude<
 
 /** Canonical operation name -> generated client method. */
 export const PLATFORM_CLIENT_METHODS = {
+  "acp.approval.resolve": "acpApprovalResolve",
+  "acp.cancel": "acpCancel",
+  "acp.close": "acpClose",
+  "acp.connect": "acpConnect",
+  "acp.discover": "acpDiscover",
+  "acp.prompt": "acpPrompt",
   "agent.get": "agentGet",
   "agent.list": "agentList",
   "approval.get": "approvalGet",
@@ -51,6 +71,7 @@ export const PLATFORM_CLIENT_METHODS = {
   "artifact.list": "artifactList",
   "config.get": "configGet",
   "config.set": "configSet",
+  "fleet.overview": "fleetOverview",
   "model.list": "modelList",
   "permission.evaluate": "permissionEvaluate",
   "plugin.list": "pluginList",
@@ -62,9 +83,16 @@ export const PLATFORM_CLIENT_METHODS = {
   "session.interrupt": "sessionInterrupt",
   "session.list": "sessionList",
   "session.prompt": "sessionPrompt",
+  "ship.execute": "shipExecute",
+  "ship.plan": "shipPlan",
   "skill.list": "skillList",
+  "team.me": "teamMe",
   "tool.list": "toolList",
-  "workspace.get": "workspaceGet"
+  "trigger.approve": "triggerApprove",
+  "trigger.list": "triggerList",
+  "trigger.reject": "triggerReject",
+  "workspace.get": "workspaceGet",
+  "worktree.list": "worktreeList"
 } as const;
 export type PlatformClientMethod = (typeof PLATFORM_CLIENT_METHODS)[PlatformClientOperation];
 
@@ -162,6 +190,18 @@ export interface PlatformClient {
     params?: PlatformParams,
     options?: PlatformRequestOptions,
   ): Promise<T>;
+  /** Calls canonical `acp.approval.resolve` over POST /api/v1/rpc. */
+  acpApprovalResolve<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `acp.cancel` over POST /api/v1/rpc. */
+  acpCancel<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `acp.close` over POST /api/v1/rpc. */
+  acpClose<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `acp.connect` over POST /api/v1/rpc. */
+  acpConnect<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `acp.discover` over POST /api/v1/rpc. */
+  acpDiscover<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `acp.prompt` over POST /api/v1/rpc. */
+  acpPrompt<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `agent.get` over POST /api/v1/rpc. */
   agentGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `agent.list` over POST /api/v1/rpc. */
@@ -180,6 +220,8 @@ export interface PlatformClient {
   configGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `config.set` over POST /api/v1/rpc. */
   configSet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `fleet.overview` over POST /api/v1/rpc. */
+  fleetOverview<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `model.list` over POST /api/v1/rpc. */
   modelList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `permission.evaluate` over POST /api/v1/rpc. */
@@ -202,12 +244,26 @@ export interface PlatformClient {
   sessionList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Streams canonical `session.prompt` as parsed SSE events. */
   sessionPrompt(sessionId: string, promptParams: PlatformParams, options?: PlatformRequestOptions): AsyncIterable<PlatformEvent>;
+  /** Calls canonical `ship.execute` over POST /api/v1/rpc. */
+  shipExecute<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `ship.plan` over POST /api/v1/rpc. */
+  shipPlan<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `skill.list` over POST /api/v1/rpc. */
   skillList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `team.me` over POST /api/v1/rpc. */
+  teamMe<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `tool.list` over POST /api/v1/rpc. */
   toolList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `trigger.approve` over POST /api/v1/rpc. */
+  triggerApprove<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `trigger.list` over POST /api/v1/rpc. */
+  triggerList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `trigger.reject` over POST /api/v1/rpc. */
+  triggerReject<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
   /** Calls canonical `workspace.get` over POST /api/v1/rpc. */
   workspaceGet<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
+  /** Calls canonical `worktree.list` over POST /api/v1/rpc. */
+  worktreeList<T = unknown>(params?: PlatformParams, options?: PlatformRequestOptions): Promise<T>;
 }
 
 function asRecord(value: unknown): value is Record<string, unknown> {
@@ -401,6 +457,30 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
     baseUrl,
     endpoint,
     request,
+    acpApprovalResolve: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.approval.resolve", params, callOptions),
+    acpCancel: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.cancel", params, callOptions),
+    acpClose: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.close", params, callOptions),
+    acpConnect: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.connect", params, callOptions),
+    acpDiscover: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.discover", params, callOptions),
+    acpPrompt: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("acp.prompt", params, callOptions),
     agentGet: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
@@ -437,6 +517,10 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("config.set", params, callOptions),
+    fleetOverview: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("fleet.overview", params, callOptions),
     modelList: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
@@ -500,17 +584,45 @@ export function createPlatformClient(options: PlatformClientOptions = {}): Platf
       }
       yield* readSseEvents(response);
     },
+    shipExecute: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("ship.execute", params, callOptions),
+    shipPlan: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("ship.plan", params, callOptions),
     skillList: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("skill.list", params, callOptions),
+    teamMe: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("team.me", params, callOptions),
     toolList: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("tool.list", params, callOptions),
+    triggerApprove: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("trigger.approve", params, callOptions),
+    triggerList: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("trigger.list", params, callOptions),
+    triggerReject: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("trigger.reject", params, callOptions),
     workspaceGet: <T = unknown>(
       params: PlatformParams = {},
       callOptions: PlatformRequestOptions = {},
     ) => request<T>("workspace.get", params, callOptions),
+    worktreeList: <T = unknown>(
+      params: PlatformParams = {},
+      callOptions: PlatformRequestOptions = {},
+    ) => request<T>("worktree.list", params, callOptions),
   };
 }

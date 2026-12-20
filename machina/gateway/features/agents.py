@@ -97,6 +97,7 @@ def _delegation(r: Any) -> dict[str, Any]:
         "iterations": r.iterations,
         "status": r.status,
         "needsApproval": [approval_summary(p) for p in getattr(r, "needs_approval", [])],
+        **({"worktree": r.worktree} if getattr(r, "worktree", None) else {}),
     }
 
 

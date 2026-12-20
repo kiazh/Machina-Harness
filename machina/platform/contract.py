@@ -33,6 +33,12 @@ RESOURCE_KINDS = frozenset(
         "tool",
         "turn",
         "workspace",
+        "acp_session",
+        "fleet",
+        "ship",
+        "team",
+        "trigger",
+        "worktree",
     }
 )
 
@@ -63,6 +69,20 @@ CORE_OPERATION_METHODS: dict[str, str] = {
     "skill.list": "skills.list",
     "tool.list": "tools.list",
     "workspace.get": "workspace.get",
+    "acp.approval.resolve": "acp.resolvePermission",
+    "acp.cancel": "acp.cancel",
+    "acp.close": "acp.close",
+    "acp.connect": "acp.connect",
+    "acp.discover": "acp.discover",
+    "acp.prompt": "acp.prompt.start",
+    "fleet.overview": "fleet.overview",
+    "ship.execute": "ship.execute",
+    "ship.plan": "ship.plan",
+    "team.me": "team.me",
+    "trigger.approve": "triggers.approve",
+    "trigger.list": "triggers.list",
+    "trigger.reject": "triggers.reject",
+    "worktree.list": "worktrees.list",
 }
 
 #: Core operations every client may rely on. This is exactly the set that

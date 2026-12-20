@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 from rich.console import Console
 
+from machina.control_plane.hooks import emit_tool_hook
 from machina.core.agent_support import tool_outcome as _tool_outcome
 from machina.core.background_tasks import await_joined, joined_teardown
 from machina.core.config import config
@@ -706,6 +707,7 @@ class ToolBatchExecutor:
         tool_name = item["name"]
         tool_args = item["args"]
         audit_log("tool_call_start", session_id=str(session_id), tool_name=tool_name)
+        emit_tool_hook("tool.before", session_id, tool_name, tool_args=tool_args)
         run = _ToolRun(
             item=item,
             session_id=session_id,
@@ -752,6 +754,9 @@ class ToolBatchExecutor:
         item["result"] = str(result)
         mask_turn_contact(item, tool_name)
         item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
+        emit_tool_hook(
+            "tool.after", session_id, tool_name, result=result, elapsed_ms=int(item["elapsed_ms"])
+        )
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:
         """Bind caller scope, publish authority, and run the authorized call.

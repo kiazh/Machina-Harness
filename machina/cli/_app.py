@@ -39,6 +39,7 @@ from machina.cli.common import (
 )
 from machina.cli.completions import completions
 from machina.cli.debug import app as debug_app
+from machina.cli.fleet import app as fleet_app
 from machina.cli.growth import app as growth_app
 from machina.cli.host import host_app
 from machina.cli.interop import app as harnesses_app
@@ -102,6 +103,7 @@ from machina.cli.skills import (
 )
 from machina.cli.snapshots import app as snapshots_app
 from machina.cli.storage import app as storage_app
+from machina.cli.team import app as team_app
 from machina.db.connection import db
 from machina.ui_launcher import launch_ui
 
@@ -131,6 +133,7 @@ __all__ = [
     "delete",
     "doctor",
     "export",
+    "fleet_app",
     "fork",
     "host_app",
     "hub",
@@ -162,6 +165,7 @@ __all__ = [
     "skills_enrich",
     "skills_list",
     "status",
+    "team_app",
     "stop_all",
     "uninstall",
     "usage_command",
@@ -196,6 +200,8 @@ app.add_typer(service_app, name="service")
 app.add_typer(storage_app, name="storage")
 app.add_typer(debug_app, name="debug")
 app.add_typer(maintenance_app, name="maintenance")
+app.add_typer(fleet_app, name="fleet")
+app.add_typer(team_app, name="team")
 
 
 @app.callback()

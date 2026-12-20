@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from machina.api.auth import require_api_key, require_principal
+from machina.api.auth import AuthContext, require_operator, require_principal
 from machina.api.routes.models import PromptRequest, ResolveApprovalRequest, ResumeApprovalRequest
 from machina.api.routes.streaming import _stream_session
 from machina.core.approval_service import (
@@ -111,12 +111,17 @@ async def apply_approval_decision(
     }
 
 
-@router.get("/api/v1/approvals", dependencies=[Depends(require_api_key)])
-async def list_approvals(sessionId: uuid.UUID) -> dict[str, Any]:
+@router.get("/api/v1/approvals")
+async def list_approvals(
+    sessionId: uuid.UUID, auth: AuthContext = Depends(require_operator)
+) -> dict[str, Any]:
     """List pending human approvals for a session (poll-based recovery)."""
+    from machina.api.team_guard import require_session_access
+
     session = await session_manager.get(sessionId)
     if session is None:
         raise HTTPException(404, "session not found")
+    await require_session_access(auth, sessionId, "read")
     return {"approvals": await approval_service.list_pending(sessionId)}
 
 
@@ -125,20 +130,45 @@ async def resolve_approval(
     request_id: str,
     req: ResolveApprovalRequest,
     principal: str = Depends(require_principal),
+    auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
     """Resolve a pending approval. Ownership enforced via stored session binding."""
+    from machina.api.team_guard import require_session_access
+    from machina.permissions import store as approval_store
+
+    record = await approval_store.get_approval(request_id)
+    target = record.get("session_id") if record is not None else req.sessionId
+    if not target:
+        target = req.sessionId
+    if not target:
+        raise HTTPException(
+            400, {"type": "approval.ownership_required", "message": "sessionId is required"}
+        )
+    try:
+        target_uuid = uuid.UUID(str(target))
+    except ValueError:
+        raise HTTPException(404, "approval not found") from None
+    await require_session_access(auth, target_uuid, "approval")
+    if record is None:
+        raise HTTPException(404, "approval not found")
+    effective_principal = auth.principal if isinstance(auth, AuthContext) else principal
     return await apply_approval_decision(
         request_id,
         session_id=req.sessionId,
         verdict=req.verdict,
         grant=req.grant,
-        principal=principal,
+        principal=effective_principal,
     )
 
 
-@router.post("/api/v1/approvals/{request_id}/resume", dependencies=[Depends(require_api_key)])
-async def resume_approval(request_id: str, req: ResumeApprovalRequest) -> StreamingResponse:
+@router.post("/api/v1/approvals/{request_id}/resume")
+async def resume_approval(
+    request_id: str,
+    req: ResumeApprovalRequest,
+    auth: AuthContext = Depends(require_operator),
+) -> StreamingResponse:
     """Validate an approved continuation and stream it, requiring fresh approval on changes."""
+    from machina.api.team_guard import require_session_access
     from machina.connectors.models import ConnectorError
     from machina.core.approval_resume import matches_approval, resumed_request
     from machina.permissions import store
@@ -147,6 +177,7 @@ async def resume_approval(request_id: str, req: ResumeApprovalRequest) -> Stream
     record = await store.get_approval(request_id)
     if record is None:
         raise HTTPException(404, "approval not found")
+    await require_session_access(auth, req.sessionId, "write")
     if (
         record.get("session_id") != str(req.sessionId)
         or (record.get("turn_id") or "") != req.turnId

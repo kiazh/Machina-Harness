@@ -111,6 +111,8 @@ _SPECS: dict[str, LazySpec] = {
     "maintenance": LazySpec(
         "machina.cli.maintenance", "maintenance_app", "Purge archived worker sessions."
     ),
+    "fleet": LazySpec("machina.cli.fleet", "app", "Control fleet: external agents, worktrees, ship, triggers."),
+    "team": LazySpec("machina.cli.team", "app", "Manage durable teams, roles, invitations, and session ACLs."),
 }
 
 

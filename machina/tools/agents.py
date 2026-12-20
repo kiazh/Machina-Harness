@@ -432,7 +432,14 @@ async def delegate(
     child_session = getattr(result, "session_id", None)
     child_line = f"\nChild session: {child_session}" if child_session else ""
     receipt = DelegationToolResult(
-        f"[{agent} {label}]{child_line}\n{result.response}",
+        f"[{agent} {label}]{child_line}\n{result.response}"
+        + (
+            f"\n[worktree {result.worktree.get('branch')}] {result.worktree.get('status')} "
+            f"path={result.worktree.get('path')} files={len(result.worktree.get('changedFiles') or [])} "
+            f"ahead={result.worktree.get('aheadCommits')}"
+            if getattr(result, "worktree", None)
+            else ""
+        ),
         needs_approval=getattr(result, "needs_approval", []),
         tokens_used=getattr(result, "tokens", 0),
         delegation_status=result.status,
