@@ -50,7 +50,7 @@ CORE_AGENTS = 4
 SPECIALIST_AGENTS = 71
 UI_SKINS = 72
 SLASH_COMMANDS = 57
-CLI_COMMANDS = 49
+CLI_COMMANDS = 50
 CLI_GROUPS = 18
 
 # ---------------------------------------------------------------------------
@@ -271,9 +271,11 @@ FEATURE_BRIEFS: dict[str, str] = {
         "harnesses run` delegates with approval. Never touches their auth files."
     ),
     "host": (
-        "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser "
-        "bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI "
-        "overlays need human consent."
+        "Hosting: `machina web` serves the bundled responsive web app and HTTP API on "
+        "loopback with one-command pairing (local browser link + phone code, scoped device "
+        "tokens, opt-in sandbox scope) and sandbox-mode fail-closed checks; /host setup "
+        "installs tmux/ttyd and a loopback terminal mirror, run with `machina host "
+        "start|status|url|attach|stop`. Host installs and TUI overlays need human consent."
     ),
     "images": (
         "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline "
@@ -331,9 +333,12 @@ WORKFLOWS: dict[str, str] = {
         "75 built-ins."
     ),
     "self_host": (
-        "/host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale "
-        "guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs "
-        "and consent are human steps; the agent cannot drive TUI overlays."
+        "`machina web` serves the bundled web app on loopback with pairing codes, "
+        "multi-session streaming, steering/cancel, approvals, and sandbox sessions that "
+        "fail closed without an isolated backend; /host setup installs tmux/ttyd and a "
+        "loopback terminal mirror with SSH/Tailscale guidance, run with `machina host "
+        "start|status|url|attach|stop`. Host-level installs and consent are human steps; "
+        "the agent cannot drive TUI overlays."
     ),
     "inspect_self": (
         "The self-model brief answers identity, architecture, tools, providers, authority, "
@@ -812,7 +817,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "model tools, and are not injected into the provider prompt.",
             "CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, "
             "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and "
-            "maintenance. This checkout registers 49 commands and 17 groups.",
+            "maintenance. This checkout registers 50 commands and 18 groups.",
             "HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST "
             "resources for sessions, memory, jobs, documents, approvals, agents, A2A, an "
             "authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses "

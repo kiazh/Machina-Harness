@@ -303,7 +303,7 @@ The model gets a fitted view. The original evidence remains recoverable.
 
 ### Maki companion
 
-This branch also ships Maki: the native macOS notch companion, resident heartbeat, personal projects, and the narrow paired-device mobile API. Maki uses the same turn engine, PostgreSQL state, and permission broker; the resident tools stay scoped to the resident session. See [RESIDENT.md](docs/RESIDENT.md), [REMOTE_MOBILE.md](docs/REMOTE_MOBILE.md), and [notch/README.md](notch/README.md).
+This branch also ships Maki: the native macOS notch companion, resident heartbeat, personal projects, and the narrow paired-device mobile API. Maki uses the same turn engine, PostgreSQL state, and permission broker; the resident tools stay scoped to the resident session. Run `machina web` for the hosted responsive web app (desktop + phone) with one-command pairing, multi-session streaming, steering/cancel, inline approvals, and server-enforced sandbox sessions. See [WEB_HOSTING.md](docs/WEB_HOSTING.md), [REMOTE_MOBILE.md](docs/REMOTE_MOBILE.md), [RESIDENT.md](docs/RESIDENT.md), and [notch/README.md](notch/README.md).
 
 ### RAG in the same database
 
@@ -392,7 +392,7 @@ python -B -m tools.preview_installer --layout spotlight install
 | **Providers** | Anthropic, OpenAI, OpenRouter, Google, xAI, DeepSeek, Mistral, Groq, Together, OpenCode Go, Kimi, Kiro, Hermes, Ollama, custom and named endpoints |
 | **MCP** | 20+ hosted presets including Google Workspace, Notion, Linear, Atlassian, Supabase, Neon, Sentry, Cloudflare, Stripe, Figma, and Canva; namespaced calls, stdio and HTTP, OAuth, trust and allowlists |
 | **Automation** | Interval jobs, heartbeats, UTC cron, scripts, background shell jobs, approval pauses |
-| **Remote host** | Persistent tmux shell, loopback browser bridge, SSH and Tailscale guidance, explicit consent |
+| **Remote host & web** | `machina web` responsive hosted web app with one-command pairing, multi-session chat, steering/cancel, approvals, and isolated sandbox sessions; persistent tmux shell + loopback terminal mirror via `machina host` |
 | **Usage** | Provider tokens, cache reads and writes, estimated and unknown calls, accepted completions, budgets, cost per completion |
 
 ## Architecture

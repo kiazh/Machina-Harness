@@ -9,6 +9,12 @@ you two ways back into the same shell:
 The gateway and the agent remain local to the host. The stdio gateway token
 model is unchanged; the network boundary is SSH or a private tunnel.
 
+For the hosted browser app (responsive desktop/mobile UI, multi-session chat,
+steering, approvals, and sandbox controls), use `machina web` instead. It
+serves the bundled web client and API on loopback, mints one-time pairing codes
+for this browser and a phone, and needs no `ttyd`. See
+[WEB_HOSTING.md](WEB_HOSTING.md). `machina host` remains the terminal mirror.
+
 ## One-shot setup from Machina (recommended)
 
 Run `/host` in the Machina TUI on the computer that will stay online. The
@@ -344,9 +350,11 @@ leaves the tmux shell running.
 
 ## Later work
 
-- Bundle the browser terminal instead of depending on `ttyd`.
+- The hosted web app (`machina web`) covers browser chat without `ttyd`; the
+  terminal mirror still depends on `ttyd` for full TUI rendering.
 - Add `machina connect` over a WebSocket JSON-RPC transport for a native remote
   TUI.
 - Add systemd user units and a Docker Compose profile for the host shell.
 - Add explicit remote policy for secret-display commands and multi-client
-  attach.
+  attach. The `sandbox` terminal backend already refuses unsupported host
+  execution for sandbox sessions.

@@ -441,15 +441,15 @@ The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/
 | --- | --- | --- |
 | Terminal UI | Stdio JSON-RPC gateway | Provisions a local gateway token. |
 | CLI | Lazy command modules | `machina --help` lists the installed command set. |
-| HTTP | [`machina/api/`](../machina/api) | `/health`, `/ready`, authenticated `/metrics`, `/rpc` subset, and the prompt stream. |
+| HTTP | [`machina/api/`](../machina/api) | `/health`, `/ready`, authenticated `/metrics`, `/rpc` subset, the prompt stream, and the bundled web app at `/`. |
 | MCP | [`machina/tools/`](../machina/tools) and headless CLI | Inbound MCP clients invoke headless chat; outbound MCP tools are broker effects. |
 | ACP | `machina acp` | Editor bridge into the shared engine. |
 | Notch | Loopback HTTP `/rpc` with a 0600 token | Resident-scoped local surface; not a generic remote credential. |
-| Mobile | `/api/v1/mobile/*` | Narrow facade for paired devices. |
+| Mobile / Web | `/api/v1/mobile/*`, `machina web` | Narrow facade for paired devices plus the responsive browser client and one-command loopback hosting. |
 
 Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials` and `interop.run` even with a valid API key. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
 
-Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, and `resident:write`; unknown scopes are rejected. Device turns are capped at `max_mode="ask"` and reject `full` sessions. Mobile approvals use the same digest and one-shot store as desktop approvals.
+Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, `resident:write`, and the opt-in `sandbox` scope; unknown scopes are rejected. Non-sandbox device turns are capped at `max_mode="ask"` and reject `full` sessions; sandbox sessions require the `sandbox` scope and a ready isolated backend, and fail closed (`409 sandbox.unavailable`) otherwise for every caller. Mobile approvals use the same digest and one-shot store as desktop approvals. HTTP/mobile turns register a process-local control handle for steering and cancel through the shared `TurnLifecycle`; `machina web` serves the bundled `web/` client built into `machina/web/static`.
 
 ```mermaid
 sequenceDiagram
@@ -468,7 +468,7 @@ sequenceDiagram
   api->>db: one-shot decision and digest revalidation
 ```
 
-Mobile limits are explicit: no PWA assets, no push notifications, no mobile cancel/steer, process-local pairing codes, in-process detached turns, no restart-resume, and bounded event replay. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) for the full contract and threat model.
+Mobile/web limits are explicit: no push notifications, process-local pairing codes, in-process detached turns, no restart-resume, connector/provider/secrets management stays host-only, and event replay is bounded. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) and [WEB_HOSTING.md](WEB_HOSTING.md) for the full contract, sandbox policy, and threat model.
 
 ## 12. Notch, signing, TCC, and remote deployment
 
@@ -563,7 +563,7 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - Provider retries are limited and adapter behavior can differ; a provider may have received or billed a request.
 - There is no universal comparative benchmark claim or hosted SLA.
 - Redaction cannot identify every unknown, encoded, or transformed secret. Protect `.env`, PostgreSQL, backups, logs, and the workspace.
-- Mobile detached turns are in-process and lost on server restart; pairing codes are process-local; no push, PWA, cancel, or steering path exists.
+- Mobile detached turns are in-process and lost on server restart; pairing codes are process-local; no push notifications; the bundled web/PWA client supports steering and cancel only for live in-process turns. Sandbox isolation depends on a configured, reachable external backend (Docker/OCI runtime or wasmtime).
 - Resident personal activity supports small text artifacts only. A crash between file write and database commit can leave an unlisted file whose reservation still counts. A complete project correction and forgetting interface remains open.
 - RSI is bounded strategy/skill weighting, not model self-modification. It can be wrong and should be inspected.
 - The memory approval gate is opt-in; default behavior writes approved-by-policy memories directly.

@@ -24,7 +24,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
 | Slash commands | 57 | `docs/COMMAND_SURFACE.md` |
-| CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
+| CLI commands / groups | 50 / 18 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
 are pinned by `tests/test_self_model.py`; the Markdown file is pinned byte-for-byte
@@ -62,7 +62,7 @@ The same durable records survive a restart: sessions, context and archives, memo
 Nine surfaces share one engine: terminal UI, CLI, HTTP API, A2A, MCP server, MCP client, external-harness interop, ACP editor bridge, and remote host.
 
 - Terminal UI: a pi-tui workbench speaking JSON-RPC over stdio. It includes chat, editor/tabs/explorer/Quick Open, LSP intelligence, Problems, per-prompt Changes and review, approval cards, and Activity. Slash commands are UI actions, not model tools, and are not injected into the provider prompt.
-- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and maintenance. This checkout registers 49 commands and 17 groups.
+- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and maintenance. This checkout registers 50 commands and 18 groups.
 - HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST resources for sessions, memory, jobs, documents, approvals, agents, A2A, an authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses host.credentials and interop.run. Readiness checks DB/schema, not providers or external services.
 - MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat (one text-only headless turn), machina_session_create, machina_agents, machina_delegate, and machina_delegate_many (up to 20 in bounded waves). An approval pause returns paused_for_approval with request ids.
 - MCP client: stdio and Streamable HTTP servers, catalog-first tool paging, namespaced calls, OAuth Authorization Code + S256 PKCE, encrypted credentials, and ~/.machina/mcp.json (0600). Stdio is host execution and is refused in sandbox mode; HTTP disables redirects and inherited proxies.
@@ -411,7 +411,7 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - change_setting — Read: config_get(key=...) or harness_status. Set a non-secret key: config_set(key, value, persist=true) with approval, or `machina config-set <key> <value> --persist`. Secrets: /keys or `machina auth`. Config lives in ~/.machina/config.yaml (plus providers.json/.env/mcp.json); never edit OpenCode/Codex/Hermes configs for a Machina setting. Never guess a key.
 - add_provider — Use `/provider add` or `machina providers add NAME BASE_URL` (hidden key prompt; `--no-key` for local endpoints; `--key` only when supplied). It writes ~/.machina/providers.json and MACHINA_PROVIDER_<NAME>_API_KEY in ~/.machina/.env. Pick a model with `/models` or `machina config-set model <id> --persist`. Never edit ~/.config/opencode/opencode.json or Codex/Hermes configs unless the user asks to change that harness; when a key or UI prompt is needed, give the exact `/provider add` step.
 - add_subagent — Save a session with /agents save <name>, or write <agents dir>/<name>.yaml with name, description, system_prompt, tools[], optional model/provider, and task_families[]. Repo agent docs are inventory only. Auto-routing covers the 75 built-ins.
-- self_host — /host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs and consent are human steps; the agent cannot drive TUI overlays.
+- self_host — `machina web` serves the bundled web app on loopback with pairing codes, multi-session streaming, steering/cancel, approvals, and sandbox sessions that fail closed without an isolated backend; /host setup installs tmux/ttyd and a loopback terminal mirror with SSH/Tailscale guidance, run with `machina host start|status|url|attach|stop`. Host-level installs and consent are human steps; the agent cannot drive TUI overlays.
 - inspect_self — The self-model brief answers identity, architecture, tools, providers, authority, context/memory/RAG, workflows, delegation, extensions, operations, limits, and self-change rules. harness_catalog(section) returns one precise section; harness_status returns live flags and learning state; /help lists TUI commands.
 - inspect_storage — `machina storage report` shows bytes and retention. `compact --dry-run` then `compact --yes --model <id>` moves float32 RAG vectors to turbovec; `machina storage rebuild` re-embeds canonical text; `prune --yes` runs retention.
 

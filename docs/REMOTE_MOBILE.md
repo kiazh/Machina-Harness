@@ -1,15 +1,19 @@
 # Remote mobile access
 
-Machina can serve a phone or installed PWA through a narrow facade at
-`/api/v1/mobile/*`. The phone can list Maki and Harness sessions, read a
-transcript, start a turn, reconnect to its events, and resolve approvals.
-It cannot call generic `/rpc`, read host credentials, change providers, or
-use Maki's grant/kill/setup authority.
+Machina serves a bundled responsive web app and a narrow mobile facade at
+`/api/v1/mobile/*`. From a desktop browser or installed PWA, the client can
+list/create/switch Maki and Harness sessions, stream turns, queue steering,
+cancel a run, inspect context and artifacts, switch execution modes (including
+isolated sandbox sessions), and resolve approvals. It cannot call generic
+`/rpc`, read host credentials, change providers, or use Maki's
+grant/kill/setup authority.
 
-This page covers the first remote/mobile slice: the pairing and HTTP contract.
-It does not ship a PWA bundle; any HTTPS-capable client can use the endpoints.
-Serve the app from the same origin as the API or add a deliberate CORS layer;
-this slice adds no CORS headers.
+Run `machina web` on the host for the one-command hosted experience: it serves
+the bundled app and API on loopback, prints a single-use link for the local
+browser and a separate one-time code for a phone, and opens the browser. See
+[WEB_HOSTING.md](WEB_HOSTING.md) for the full hosting guide and UI overview.
+The endpoints remain usable by any HTTPS-capable client on the same origin;
+the facade adds no CORS headers.
 
 ## Deployment
 
@@ -98,14 +102,17 @@ A device token carries a subset of:
 
 | Scope | Allows |
 | --- | --- |
-| `chat` | List sessions, read history, start a detached turn on a visible session. Cannot prompt Maki (needs `resident:write`), cannot drive a `full`-mode session, and a device turn runs with `max_mode="ask"`. |
+| `chat` | List/create/switch sessions, read history/context/artifacts, start a detached turn, steer, cancel, rename, and switch ask/sandbox mode. Cannot prompt Maki (needs `resident:write`), cannot drive or change a `full`-mode session, and non-sandbox device turns run with `max_mode="ask"`. |
 | `events` | Read replay/live SSE for a session. |
 | `approve` | List pending approvals and resolve/resume them. |
 | `resident:read` | Read Maki's status. |
-| `resident:write` | Send Maki a prompt. |
+| `resident:write` | Send Maki a prompt or steering. |
+| `sandbox` | Opt in to creating or driving sessions whose execution mode is isolated `sandbox`. Still fails closed when no isolated backend is ready. |
 
 The operator may narrow the set when minting the code. Unknown scopes are
-rejected rather than ignored.
+rejected rather than ignored. `POST /api/v1/devices/pairing-codes` without
+`scopes` keeps the legacy five-scope default; `machina web` explicitly requests
+the web set including `sandbox`.
 
 Deliberately unavailable to devices, even if a request is written by hand:
 
@@ -124,9 +131,19 @@ All paths are under the API origin and require
 
 | Method and path | Scope | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/mobile/sessions` | `chat` | Recent sessions plus Maki. |
-| `GET /api/v1/mobile/sessions/{id}/history` | `chat` | Transcript snapshot and event cursor. |
+| `GET /api/v1/mobile/meta` | `chat` | Version, device/scopes, allowed modes, sandbox readiness, workspace, model route, safe MCP states. |
+| `GET /api/v1/mobile/sessions` | `chat` | Recent sessions plus Maki with per-session activity (`running`, `activeTurnId`, `pendingApprovals`, `lastEventSeq`, `queuedSteering`). |
+| `POST /api/v1/mobile/sessions` | `chat` | Create a session (`title`, `executionMode`, `workspace`); devices may choose `ask` or `sandbox`. |
+| `PATCH /api/v1/mobile/sessions/{id}` | `chat` | Rename a session while no turn holds its claim. |
+| `POST /api/v1/mobile/sessions/{id}/mode` | `chat` | Switch execution mode; sandbox requires readiness (and the `sandbox` scope for devices); Maki's mode is host-managed. |
+| `GET /api/v1/mobile/sessions/{id}/history` | `chat` | Transcript snapshot, event cursor, and session activity. |
 | `POST /api/v1/mobile/sessions/{id}/turns` | `chat` | Start a detached turn; returns `202 {turnId, cursor}`. |
+| `POST /api/v1/mobile/sessions/{id}/cancel` | `chat` | Stop the active turn; bounded cleanup and one persisted `cancelled` terminal. |
+| `POST /api/v1/mobile/sessions/{id}/steer` | `chat` | Queue steering for the active turn (`resident:write` for Maki). |
+| `GET /api/v1/mobile/sessions/{id}/steering` | `chat` | Queued steering snapshot. |
+| `DELETE /api/v1/mobile/sessions/{id}/steering/{itemId}` | `chat` | Withdraw one queued steering item before delivery. |
+| `GET /api/v1/mobile/sessions/{id}/context` | `chat` | Redacted context chunks, token usage, budget, and goal. |
+| `GET /api/v1/mobile/sessions/{id}/artifacts` | `chat` | Session artifact metadata (never content). |
 | `GET /api/v1/mobile/sessions/{id}/events?after=<seq>` | `events` | SSE replay, then live events and heartbeats. |
 | `GET /api/v1/mobile/approvals?sessionId=<id>` | `approve` | Pending approvals (omit `sessionId` for recent sessions). |
 | `POST /api/v1/mobile/approvals/{requestId}/resolve` | `approve` | Approve/deny with exact session binding. |
@@ -156,7 +173,47 @@ for clients that only need catch-up. The default keeps the connection open
 with `: heartbeat` comments every 15 seconds.
 
 A device may hold two concurrent event streams by default
-(`MACHINA_MOBILE_MAX_STREAMS`).
+(`MACHINA_MOBILE_MAX_STREAMS`). The web client keeps the selected session
+stream first and uses remaining slots for live background sessions; other
+sessions replay from their cursor on demand.
+
+### Cancel and steering
+
+Cancel sets the active stream's cancel event; the relay wakes immediately,
+cancels the in-flight step, runs the shared bounded cleanup, persists exactly
+one `done` with `status: "cancelled"`, and releases the claim before the
+cancel response returns (bounded join). A stale `turnId` is refused.
+
+Steering is queued durably against the live turn owner (`session_steering`,
+32-item cap) and applied by the shared `TurnEngine` at its next safe boundary.
+The queue is editable/removable until delivered; `steering.queued` replay rows
+keep reconnecting clients in sync. A session with no active turn returns
+`409` for steering.
+
+### Sessions, modes, and full sandboxes
+
+- `POST /sessions` defaults to `ask`. Devices may create `ask` or `sandbox`
+  (the latter requires the `sandbox` scope); `workspace`/`full` and changing a
+  `full` session are `403` for devices.
+- Enabling `sandbox` (creation or `POST /sessions/{id}/mode`) checks server
+  readiness: the configured `terminal_sandbox` must be an isolated backend
+  (`docker`, `gvisor`, `kata`, `firecracker`, or `wasm`) and actually
+  reachable. Otherwise the request is `409 sandbox.unavailable` with the
+  reason; no session is left in a misleading mode.
+- Turn admission re-checks readiness for every caller: if isolation is no
+  longer ready, the turn is refused (`409`) rather than downgraded to host
+  execution. Device-driven sandbox turns carry authority
+  `{"max_mode": "sandbox", "terminal_backend": "sandbox"}` (other device turns
+  stay capped at `ask`; `full` sessions remain `403`).
+- Session creation/mode switching/renaming run under the shared mutation
+  claim; a busy session returns `409`.
+- `workspace` pins a folder inside the configured host workspace root. The
+  server rejects absolute paths from devices, `..`, symlink escapes, and
+  missing folders (`400`); operators may use an absolute path only if it
+  resolves inside the root.
+- `GET /meta` only exposes safe read-only host facts (no provider secrets,
+  MCP header/env maps, or host-control methods). `GET /context` and
+  `GET /artifacts` are session-scoped and redacted at the response boundary.
 
 ### Approvals keep their exact semantics
 
@@ -238,9 +295,9 @@ What it does **not** protect against:
 
 ## Limitations and deferred work
 
-- **No PWA assets in this slice.** The contract in
-  `packages/contracts/src/mobile.ts` is ready for one, but the web/mobile UI is
-  not part of this change.
+- **Bundled web/PWA client.** `web/` builds the responsive client into
+  `machina/web/static` and `machina web` serves it at `/`. The service worker
+  is network-only (no offline transcript cache).
 - **Detached turns are in-process.** A server restart loses the in-flight turn
   and its live task. The session claim expires through the existing TTL, and
   replay keeps the events that were already persisted. There is no
@@ -277,13 +334,16 @@ What it does **not** protect against:
   header resolves to `max(after, Last-Event-ID)`; a malformed header is `400`.
   `GET /history` returns transcript + cursor from one repeatable-read snapshot.
 - **Device authority is narrower than session authority.** A paired device
-  driving a turn is intersected with session/agent authority and capped at
-  `max_mode="ask"`; full-mode sessions reject device turns with `403`.
-  Approval resume revalidates one digest-bound exact action.
-- **No mobile turn cancel or steering.** A busy session returns `409`; the
-  phone can wait, watch the event stream, or resolve a pending approval. The
-  desktop surface keeps cancel/steer authority.
-- **No device-level self-revocation or token rotation UI.** Revocation is an
-  operator action for now.
+  driving a non-sandbox turn is intersected with session/agent authority and
+  capped at `max_mode="ask"`; full-mode sessions reject device turns with
+  `403`. Sandbox sessions require the `sandbox` scope and a ready isolated
+  backend, and cap device turns at `{"max_mode": "sandbox",
+  "terminal_backend": "sandbox"}`. Approval resume revalidates one
+  digest-bound exact action.
+- **Cancel and steering need a live in-process turn.** A turn started in
+  another process cannot be steered/cancelled through this endpoint set;
+  steering on an idle session returns `409`.
+- **No device-level self-revocation or token rotation UI.** Signing out in the
+  web app clears the browser credential; revocation stays an operator action.
 - **The mobile facade does not expose job, memory, document, provider, or
   host management.** That is deliberate.
