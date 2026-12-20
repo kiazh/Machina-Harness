@@ -302,6 +302,7 @@ async def test_web_shell_serves_static_assets_with_csp_and_rejects_traversal(
         root = await client.get("/")
         assert root.status_code == 200
         assert "Machina" in root.text
+        assert root.headers["content-type"].startswith("text/html")
         assert "default-src 'self'" in root.headers["content-security-policy"]
         assert root.headers["x-content-type-options"] == "nosniff"
         assert root.headers["cache-control"] == "no-store"
