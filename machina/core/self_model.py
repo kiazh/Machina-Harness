@@ -271,11 +271,8 @@ FEATURE_BRIEFS: dict[str, str] = {
         "harnesses run` delegates with approval. Never touches their auth files."
     ),
     "host": (
-        "Hosting: `machina web` serves the bundled responsive web app and HTTP API on "
-        "loopback with one-command pairing (local browser link + phone code, scoped device "
-        "tokens, opt-in sandbox scope) and sandbox-mode fail-closed checks; /host setup "
-        "installs tmux/ttyd and a loopback terminal mirror, run with `machina host "
-        "start|status|url|attach|stop`. Host installs and TUI overlays need human consent."
+        "Hosting: `machina web` serves the web app + API on loopback with pairing codes and "
+        "sandbox checks; /host sets up tmux/ttyd (`machina host start|status|url|attach|stop`)."
     ),
     "images": (
         "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline "
@@ -333,12 +330,9 @@ WORKFLOWS: dict[str, str] = {
         "75 built-ins."
     ),
     "self_host": (
-        "`machina web` serves the bundled web app on loopback with pairing codes, "
-        "multi-session streaming, steering/cancel, approvals, and sandbox sessions that "
-        "fail closed without an isolated backend; /host setup installs tmux/ttyd and a "
-        "loopback terminal mirror with SSH/Tailscale guidance, run with `machina host "
-        "start|status|url|attach|stop`. Host-level installs and consent are human steps; "
-        "the agent cannot drive TUI overlays."
+        "`machina web` serves the bundled web app with pairing, multi-session chat, "
+        "steering/cancel, approvals, and fail-closed sandboxes; /host sets up a tmux/ttyd "
+        "mirror (`machina host start|status|url|attach|stop`). Host installs need consent."
     ),
     "inspect_self": (
         "The self-model brief answers identity, architecture, tools, providers, authority, "

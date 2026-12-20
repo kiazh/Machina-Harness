@@ -198,6 +198,21 @@ def test_web_command_pairs_browser_and_phone_when_server_already_running(
     monkeypatch.setattr(web_cli, "_open_later", lambda *_a, **_k: None)
     monkeypatch.setattr(
         web_cli,
+        "fetch_running_meta",
+        lambda *_a, **_k: {
+            "workspace": {"root": "/srv/actual-workspace"},
+            "modes": {"default": "ask"},
+            "sandbox": {
+                "ready": True,
+                "backend": "gvisor",
+                "state": "ready",
+                "reason": "",
+                "isolation": "container",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        web_cli,
         "current_sandbox_readiness",
         lambda **_k: _async_value(SandboxReadiness(True, "docker", "ready", "", "container")),
     )
@@ -210,6 +225,8 @@ def test_web_command_pairs_browser_and_phone_when_server_already_running(
     assert "http://127.0.0.1:8123/#pair=LOCAL-CODE" in result.output
     assert "PHONE-CODE" in result.output
     assert "tailscale serve --bg 8123" in result.output
+    assert "/srv/actual-workspace" in result.output
+    assert "gvisor/container" in result.output
     assert "operator-secret" not in result.output
     assert [label for label, _key in offered] == ["This browser", "Phone or other browser"]
 
@@ -219,6 +236,7 @@ def test_web_command_reports_missing_operator_key_when_pairing_existing_server(
 ) -> None:
     monkeypatch.setattr(web_cli, "probe_health", lambda *_a, **_k: {"status": "ok"})
     monkeypatch.setattr(web_cli, "_configured_api_key", lambda: "")
+    monkeypatch.setattr(web_cli, "fetch_running_meta", lambda *_a, **_k: None)
     monkeypatch.setattr(
         web_cli,
         "current_sandbox_readiness",

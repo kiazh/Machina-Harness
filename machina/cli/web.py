@@ -118,6 +118,46 @@ def mint_pairing_code_http(
     return code
 
 
+def fetch_running_meta(
+    base_url: str, *, api_key: str, timeout: float = 2.0
+) -> dict[str, Any] | None:
+    """Read the running server's actual workspace/modes/sandbox for an honest banner."""
+    if not api_key:
+        return None
+    try:
+        response = httpx.get(
+            f"{base_url.rstrip('/')}/api/v1/mobile/meta",
+            headers={"X-API-Key": api_key, "Accept": "application/json"},
+            timeout=timeout,
+            trust_env=False,
+        )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _readiness_from_meta(meta: dict[str, Any] | None) -> SandboxReadiness | None:
+    if not meta or not isinstance(meta.get("sandbox"), dict):
+        return None
+    sandbox = meta["sandbox"]
+    try:
+        return SandboxReadiness(
+            ready=bool(sandbox.get("ready")),
+            backend=str(sandbox.get("backend") or "disabled"),
+            state=str(sandbox.get("state") or "unavailable"),
+            reason=str(sandbox.get("reason") or ""),
+            isolation=str(sandbox.get("isolation") or "none"),
+        )
+    except Exception:
+        return None
+
+
 async def _mint_local_codes() -> tuple[str, str]:
     from machina.api.routes.devices import pairing_registry
 
@@ -239,28 +279,41 @@ def web(
     readiness: SandboxReadiness = asyncio.run(current_sandbox_readiness(probe_if_missing=True))
     if existing_health is not None:
         local_code = remote_code = None
+        api_key = _configured_api_key()
         if pair:
             try:
                 local_code = mint_pairing_code_http(
                     base_url,
-                    api_key=_configured_api_key(),
+                    api_key=api_key,
                     label="This browser",
                     scopes=WEB_PAIRING_SCOPES,
                 )
                 remote_code = mint_pairing_code_http(
                     base_url,
-                    api_key=_configured_api_key(),
+                    api_key=api_key,
                     label="Phone or other browser",
                     scopes=WEB_PAIRING_SCOPES,
                 )
             except WebCommandError as error:
                 output.error(str(error))
                 raise typer.Exit(1) from None
+        running_meta = fetch_running_meta(base_url, api_key=api_key)
+        shown_readiness = _readiness_from_meta(running_meta) or readiness
+        shown_mode = selected_mode
+        shown_workspace = directory
+        if running_meta:
+            modes = running_meta.get("modes")
+            if isinstance(modes, dict) and modes.get("default"):
+                shown_mode = str(modes["default"])
+            workspace_info = running_meta.get("workspace")
+            root = workspace_info.get("root") if isinstance(workspace_info, dict) else ""
+            if isinstance(root, str) and root.strip():
+                shown_workspace = Path(root)
         print_hosting_info(
             base_url=base_url,
-            workspace=directory,
-            mode=selected_mode,
-            readiness=readiness,
+            workspace=shown_workspace,
+            mode=shown_mode,
+            readiness=shown_readiness,
             local_code=local_code,
             remote_code=remote_code,
             already_running=True,
