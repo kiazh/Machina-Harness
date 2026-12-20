@@ -2,108 +2,87 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Machina is a self-hosted coding agent that edits code in your terminal, runs project checks, and stores session memory in PostgreSQL.">
-  <meta name="theme-color" content="#18141d">
-  <meta property="og:title" content="Machina | A self-hosted coding agent">
-  <meta property="og:description" content="A self-hosted coding agent that edits code, runs your checks, and remembers past sessions.">
-  <meta property="og:image" content="https://raw.githubusercontent.com/kiazh/Machina-Harness/main/docs/assets/readme/machina-thermal.png">
-  <title>Machina | A self-hosted coding agent</title>
-  <link rel="icon" href="site/mark.svg" type="image/svg+xml">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f6ee">
+  <title>Machina | A self-hosted coding agent for your terminal</title>
+  <meta name="description" content="Edit code beside your agent, review the diff and test output, and keep project decisions across sessions with Machina.">
+  <link rel="icon" href="site/slipstream.svg" type="image/svg+xml">
+  <link rel="preload" href="site/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site/machina.css">
   <script src="site/install.js" defer></script>
 </head>
-<body>
-  <a class="skip-link" href="#main">Skip to content</a>
-  <header class="shell masthead">
-    <a class="brand" href="./" aria-label="Machina home">
-      <img src="site/mark.svg" width="24" height="24" alt="">
-      <span>machina<span class="brand-dot" aria-hidden="true">.</span></span>
-    </a>
-    <nav aria-label="Main navigation">
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a href="#top" class="brand"><img src="site/slipstream.svg" width="42" height="38" alt="">Machina</a>
+    <nav aria-label="Project">
       <a href="#workbench">Workbench</a>
-      <a href="https://github.com/kiazh/Machina-Harness">GitHub <span aria-hidden="true">↗</span></a>
+      <a href="https://www.npmjs.com/package/machina-harness">npm ↗</a>
+      <a href="https://github.com/kiazh/Machina-Harness">GitHub ↗</a>
     </nav>
   </header>
-
   <main id="main" tabindex="-1">
-    <section class="shell hero" aria-labelledby="hero-title">
-      <figure class="stage">
-        <figcaption>~/machina</figcaption>
-        <img src="site/slipstream.svg" width="840" height="420" alt="ASCII illustration of Slipstream, Machina’s mascot" fetchpriority="high">
-      </figure>
-      <h1 id="hero-title">Machina</h1>
-      <p>A self-hosted coding agent that edits code, runs your checks, and remembers past sessions.</p>
-      <div class="hero-actions">
-        <a class="button primary" href="#install">Install Machina <span aria-hidden="true">↓</span></a>
-        <a class="button" href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md">Docs <span aria-hidden="true">↗</span></a>
+    <section class="hero wrap" aria-labelledby="name">
+      <div class="portrait">
+        <div class="sun"></div>
+        <img src="site/slipstream.svg" width="560" height="510" alt="Slipstream, a charcoal fox with a swept-back mane and amber eye">
+      </div>
+      <div class="intro">
+        <p class="eyebrow">Open source &nbsp; / &nbsp; Self-hosted</p>
+        <h1 id="name">machina<span>.</span></h1>
+        <p class="pitch">A coding agent for your terminal that remembers your project and runs your checks.</p>
+        <div class="actions">
+          <a class="primary" href="#install">Install Machina <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md">Documentation <span aria-hidden="true">↗</span></a>
+        </div>
       </div>
     </section>
-
-    <section class="shell workbench" id="workbench" aria-labelledby="workbench-title">
-      <div class="workbench-grid">
+    <section id="workbench" aria-labelledby="editor">
+      <div class="wrap split">
         <div>
-          <p class="label">Terminal workbench</p>
-          <h2 id="workbench-title">Agent and editor in one session.</h2>
-          <p>Start in chat. Open a file beside the conversation to edit it, inspect diagnostics, or jump to a definition.</p>
-          <a class="text-link" href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md#workbench">Explore the workbench <span aria-hidden="true">↗</span></a>
+          <p class="eyebrow">The workbench</p>
+          <h2 id="editor">Code beside your agent.</h2>
+          <p>Open a file next to the conversation. Edit it, jump to a definition, or inspect a diagnostic without leaving the terminal.</p>
+          <details>
+            <summary>What changed?</summary>
+            <p>Review each prompt’s diff alongside test, build, or typecheck output. Send a finding back to the agent with Fix in Chat.</p>
+          </details>
+          <details>
+            <summary>What carries over?</summary>
+            <p>PostgreSQL stores your sessions and decisions. Follow a memory back to its source, correct it, or ask Machina to forget it.</p>
+          </details>
         </div>
-        <figure class="capture">
-          <img src="assets/readme/demo-turn-collapse.jpg" width="2000" height="1072" loading="lazy"
-            alt="Machina’s terminal showing an agent conversation, collapsed tool calls, and a context sidebar">
-          <figcaption>
-            <span>Terminal capture</span>
-            <a href="assets/readme/demo-turn-collapse.jpg">View full size <span aria-hidden="true">↗</span></a>
-          </figcaption>
+        <figure>
+          <a href="assets/readme/demo-turn-collapse.jpg">
+            <img src="assets/readme/demo-turn-collapse.jpg" width="2000" height="1072" alt="Machina chat with collapsed tool calls and the context panel open" loading="lazy">
+            <span>View full-size terminal capture ↗</span>
+          </a>
         </figure>
       </div>
-
-      <div class="workbench-notes">
-        <div>
-          <p class="label">Verify and review</p>
-          <h3>See the diff and the checks.</h3>
-          <p>Machina runs the project’s tests, build, or typecheck during the turn. Review the diff, findings, and retained check output.</p>
-          <a class="text-link" href="https://github.com/kiazh/Machina-Harness#verification-and-review">How verification works <span aria-hidden="true">↗</span></a>
-        </div>
-        <div>
-          <p class="label">Memory and recovery</p>
-          <h3>Pick up where you left off.</h3>
-          <p>PostgreSQL stores sessions, tool output, and memory across restarts. You can trace a remembered decision to its source or correct it later.</p>
-          <a class="text-link" href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md#durable-data-model">What Machina stores <span aria-hidden="true">↗</span></a>
-        </div>
-      </div>
     </section>
-
-    <section class="install" id="install" aria-labelledby="install-title">
-      <div class="shell install-grid">
-        <div>
-          <p class="label">Get started</p>
-          <h2 id="install-title">Install Machina.</h2>
-          <p>Guided setup connects your model provider and sets up PostgreSQL or uses an existing database. Setup checks the installation before opening the workbench.</p>
-          <a class="text-link" href="https://github.com/kiazh/Machina-Harness#install">Other install methods <span aria-hidden="true">↗</span></a>
+    <section class="wrap split" id="install" aria-labelledby="setup">
+      <div>
+        <p class="eyebrow">Get started</p>
+        <h2 id="setup">Install Machina.</h2>
+        <p>Paste both lines into your terminal. Setup guides you through connecting a model and PostgreSQL, then checks the installation.</p>
+        <a href="https://github.com/kiazh/Machina-Harness#install">Other install methods ↗</a>
+      </div>
+      <div class="command">
+        <div class="bar">
+          <span>npm · Node.js 22.19+</span>
+          <button id="copy-install" type="button" aria-controls="install-command" hidden>Copy commands</button>
         </div>
-        <div class="command">
-          <div class="command-header">
-            <span>Install via npm</span>
-            <button id="copy-install" type="button" aria-controls="install-command" hidden>Copy commands</button>
-          </div>
-          <pre><code id="install-command">npm install -g machina-harness
+        <pre><code id="install-command">npm install -g machina-harness
 machina install</code></pre>
-          <p class="copy-status" id="copy-status" role="status"></p>
-        </div>
+        <p id="copy-status" role="status"></p>
       </div>
     </section>
   </main>
-
-  <footer class="shell foot">
-    <a class="brand" href="./" aria-label="Machina home">
-      <img src="site/mark.svg" width="24" height="24" alt="">
-      <span>machina<span class="brand-dot" aria-hidden="true">.</span></span>
-    </a>
-    <nav aria-label="Footer navigation">
+  <footer class="wrap">
+    <a class="brand" href="#top">machina<span>.</span></a>
+    <nav aria-label="Resources">
       <a href="https://github.com/kiazh/Machina-Harness/blob/main/LICENSE">MIT license</a>
-      <a href="https://github.com/kiazh/Machina-Harness/issues">Issues</a>
-      <a href="https://github.com/kiazh/Machina-Harness">Source <span aria-hidden="true">↗</span></a>
+      <a href="https://github.com/kiazh/Machina-Harness/issues">Issues ↗</a>
     </nav>
   </footer>
 </body>
