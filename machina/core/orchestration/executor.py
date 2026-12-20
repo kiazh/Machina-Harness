@@ -134,8 +134,8 @@ def _mcp_platform() -> str | None:
         snapshot = interop.detect_cached()
         detected = snapshot[0] if isinstance(snapshot, tuple) else snapshot
         if not detected:
-            detected = interop.detect(("opencode", "codex", "hermes"))
-        order = ("opencode", "codex", "hermes")
+            detected = interop.detect(("opencode", "codex", "hermes", "claude"))
+        order = ("opencode", "codex", "hermes", "claude")
         for key in order:
             entry = detected.get(key)
             if entry is not None and getattr(entry, "installed", False):

@@ -876,6 +876,27 @@ async def recent_events(*, limit: int = 20) -> list[dict[str, Any]]:
     return result
 
 
+def _receipt_kind_for_action(action: str) -> str:
+    name = str(action or "").lower()
+    if name.startswith("approval."):
+        return "connector" if "connector" in name else "approval"
+    if name.startswith("resident.kill"):
+        return "kill"
+    if name.startswith("grant.") or name.startswith("resident.grant"):
+        return "grant"
+    if name.startswith("resident.life") or name.startswith("life."):
+        return "personal_cycle"
+    if name.startswith("harness.project") or name.startswith("project."):
+        return "handoff"
+    if "desktop" in name:
+        return "desktop"
+    if "connector" in name or "mcp" in name:
+        return "connector"
+    if name.startswith("resident.voice"):
+        return "voice"
+    return "action"
+
+
 async def log_action(
     action: str,
     *,
@@ -886,8 +907,23 @@ async def log_action(
     verdict: str = "",
     detail: dict[str, Any] | None = None,
     connection: asyncpg.Connection | None = None,
-) -> None:
-    await (connection if connection is not None else db).execute(
+    receipt_kind: str | None = None,
+    artifact_hash: str = "",
+    artifact_size: int = 0,
+    budget_snapshot: dict[str, Any] | None = None,
+    limits_disclosed: list[str] | None = None,
+    payload: dict[str, Any] | None = None,
+    provenance_surface: str | None = None,
+    emit_receipt: bool = True,
+) -> dict[str, Any] | None:
+    """Record a resident action audit row and its tamper-evident receipt.
+
+    The receipt is appended in the same transaction/connection as the caller's
+    work (when ``connection`` is supplied) so granting authority, resolving an
+    approval, and recording the receipt commit or roll back together.
+    """
+    active = connection if connection is not None else db
+    await active.execute(
         "INSERT INTO resident_actions "
         "(action, grant_id, session_id, approval_id, target, verdict, detail) "
         "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
@@ -898,6 +934,40 @@ async def log_action(
         target,
         verdict,
         json.dumps(detail or {}),
+    )
+    if not emit_receipt:
+        return None
+    from machina.resident import receipts
+
+    detail_map = dict(detail or {})
+    approval_digest = ""
+    snapshot = budget_snapshot
+    if isinstance(detail_map.get("approval_digest"), str):
+        approval_digest = detail_map["approval_digest"]
+    if snapshot is None and isinstance(detail_map.get("budget_snapshot"), dict):
+        snapshot = detail_map["budget_snapshot"]
+    action_detail = dict(detail_map)
+    if approval_id is not None and not approval_digest:
+        action_detail.setdefault("approvalId", approval_id)
+    surface = provenance_surface or "resident"
+    return await receipts.emit(
+        receipt_kind or _receipt_kind_for_action(action),
+        action,
+        subject=target,
+        session_id=session_id,
+        grant_id=grant_id,
+        approval_id=approval_id,
+        approval_digest=approval_digest,
+        budget_snapshot=snapshot,
+        action_detail=action_detail,
+        artifact_hash=artifact_hash,
+        artifact_size=artifact_size,
+        outcome=verdict,
+        payload=payload,
+        limits_disclosed=limits_disclosed,
+        provenance={"surface": surface},
+        source_ref=f"resident_action:{action}",
+        connection=active,
     )
 
 
@@ -1160,6 +1230,30 @@ async def resolve_approval(
     if str(record.get("session_id") or "") != str(session_id):
         raise ResidentError("approval does not belong to this session")
 
+    # Outbound channel sends require an explicit human approval. The notch /
+    # terminal operator path records the human resolver on the outbox; a
+    # resident-grant path is refused so delegated model authority can never
+    # self-approve an irreversible send.
+    outbox = None
+    if getattr(db, "connected", False):
+        try:
+            from machina.resident.channels import store as channel_store
+
+            outbox = await channel_store.get_outbox_by_approval(request_id)
+        except Exception:
+            outbox = None
+    if outbox is not None:
+        if grant_id:
+            raise ResidentError(
+                "Outbound channel sends require explicit human approval; grants cannot resolve them"
+            )
+        if verdict not in ("approved", "denied"):
+            raise ResidentError("Outbound sends accept approved or denied only")
+        from machina.resident.channels import service as channel_service
+
+        await channel_service.resolve_outbound_approval(request_id, verdict, principal="tui")
+        return {"request_id": request_id, "status": verdict}
+
     if grant_id:
         grant = await get_grant(grant_id)
         if grant is None or not await approval_grant_covers(grant, record):
@@ -1196,6 +1290,7 @@ async def resolve_approval(
                 detail={
                     "operation": current["operation"],
                     "agent_id": current["agent_id"],
+                    "approval_digest": current.get("digest") or "",
                     "authority": "resident_grant",
                     "worker_gate": require_live_worker,
                 },
@@ -1222,6 +1317,7 @@ async def resolve_approval(
         detail={
             "operation": record.get("operation") or "",
             "agent_id": record.get("agent_id") or "",
+            "approval_digest": record.get("digest") or "",
         },
     )
     return resolved
@@ -1269,6 +1365,7 @@ async def resolve_connector_with_grant(
             verdict="approved",
             detail={
                 "operation": current["operation"],
+                "approval_digest": current.get("digest") or "",
                 "authority": "operator_connector_scope",
                 "worker_gate": True,
             },
@@ -1388,6 +1485,7 @@ async def approve_worker_desktop(req: Any) -> str | None:
         detail={
             "operation": req.operation,
             "agent_id": req.agent_id,
+            "approval_digest": req.digest,
             "authority": authority,
         },
     )

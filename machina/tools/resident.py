@@ -293,13 +293,28 @@ async def resident_remember(
         raise _tool_error(
             "Change the operator’s name or contact email through Maki’s profile setup."
         )
-    await store.upsert_core_memory(
+    from machina.resident import vault as resident_vault
+
+    try:
+        resident_vault.ensure_memory_vault_ready()
+    except resident_vault.VaultError as error:
+        raise _tool_error(
+            f"Private vault unavailable ({resident_vault.vault_failure(error)}); nothing was remembered."
+        ) from None
+    row = await store.upsert_core_memory(
         key,
         value,
         category=category,
         source="resident",
         pinned=pinned,
     )
+    try:
+        resident_vault.store_memory_copy(row, provenance_source="resident_remember_tool")
+    except resident_vault.VaultError as error:
+        await store.forget_core_memory(key)
+        raise _tool_error(
+            f"Private vault write failed ({resident_vault.vault_failure(error)}); nothing was remembered."
+        ) from None
     return f"Remembered {key}."
 
 

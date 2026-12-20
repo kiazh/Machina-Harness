@@ -1,0 +1,16 @@
+{
+  "name": "machina-receipts",
+  "version": "0.1.0",
+  "description": "Agent Plugin that connects external harnesses (Claude Code, Codex, OpenCode, Hermes) to Machina Receipts: observes hook events, exposes receipt_status/receipt_verify/receipt_emit over MCP, and guides honest provenance labeling.",
+  "author": "Machina",
+  "license": "MIT",
+  "api_version": "1.0",
+  "compatible_harnesses": ["claude-code", "codex", "opencode", "hermes"],
+  "entrypoint": "hooks/machina_receipt_hook.py",
+  "mcp": "mcp.json",
+  "hooks": "hooks.json",
+  "skills": ["skills/work-receipts/SKILL.md"],
+  "capabilities": ["receipts.observe_hooks", "receipts.verify", "receipts.emit"],
+  "trust": "observed_hook",
+  "notes": "Hook events are observation-only and labeled observed_hook/self_reported. This plugin never claims runtime_bound for external harness runs and never reads provider auth files."
+}

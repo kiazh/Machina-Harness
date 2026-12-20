@@ -8,6 +8,9 @@ struct MakiListeningSurface: View {
     @ObservedObject var voice: VoiceInput
     let suspended: Bool
     let close: () -> Void
+    @AppStorage("maki.voice.privacyIndicator") private var privacyIndicator = true
+    @AppStorage("maki.reduceMotion") private var reduceMotion = false
+    @AppStorage("maki.voice.outputEnabled") private var voiceOutput = false
 
     private var failed: Bool { !voice.error.isEmpty }
     private var listening: Bool { voice.isRecording && !failed }
@@ -55,6 +58,26 @@ struct MakiListeningSurface: View {
             }
             .padding(.top, 5)
 
+            if listening && privacyIndicator {
+                HStack(spacing: 5) {
+                    Circle().fill(MakiPalette.amber).frame(width: 6, height: 6)
+                    Text("Microphone open · on-device recognition · release to send")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(MakiPalette.muted)
+                        .lineLimit(1)
+                }
+                .padding(.top, 4)
+                .accessibilityLabel("Microphone is open for on-device dictation")
+            }
+            if !failed && !listening && !voice.isStarting && !voice.isFinalizing {
+                Text(voiceOutput
+                     ? "Replies are read locally on this Mac after you send."
+                     : "Replies stay in text. Turn on local spoken replies in Settings.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(MakiPalette.tertiary)
+                    .lineLimit(2)
+                    .padding(.top, 4)
+            }
             if failed {
                 HStack(spacing: 8) {
                     Text(voice.error)
@@ -84,6 +107,6 @@ struct MakiListeningSurface: View {
         if voice.isStarting { return "Opening microphone…" }
         if voice.isFinalizing { return "Finishing that thought…" }
         if voice.isRecording { return "Listening · release to send" }
-        return "Ready to listen"
+        return reduceMotion ? "Ready to listen · reduced motion" : "Ready to listen"
     }
 }

@@ -844,9 +844,15 @@ def _artifact_name(name: Any, run_id: uuid.UUID) -> bool:
 def _verified_artifact(root: str | Path, name: Any, revision: Any, run_id: uuid.UUID) -> bool:
     if not _artifact_name(name, run_id) or not isinstance(revision, str):
         return False
+    from machina.resident import platform_support
+
     path = Path(root) / str(name)
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > ARTIFACT_LIMIT:
+        if (
+            platform_support.is_link_like(path)
+            or not path.is_file()
+            or path.stat().st_size > ARTIFACT_LIMIT
+        ):
             return False
         return hashlib.sha256(path.read_bytes()).hexdigest() == revision
     except OSError:

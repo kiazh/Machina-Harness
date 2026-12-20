@@ -59,6 +59,7 @@ import { TurnSessionStore } from "./turnSessionStore.ts";
 import { StatusController } from "./app/status.ts";
 import { UsageController } from "./app/usage.ts";
 import { ChangesController } from "./app/changes.ts";
+import { ReceiptEvidenceController } from "./app/receiptEvidence.ts";
 import { ApprovalController } from "./app/approvals.ts";
 import { SessionController } from "./app/sessions.ts";
 import { KeyboardRouter, type KeyboardHost } from "./app/keyboard.ts";
@@ -67,6 +68,7 @@ import type { ApprovalHost, SessionHost, StatusHost, ChangesHost, ScreenView } f
 import { EventRouter, type EventHost } from "./app/events.ts";
 import { WorkspaceCoordinator, type WorkspaceHost as WorkspaceCoordinatorHost, type WorkspaceSurfaceWiring } from "./app/workspace.ts";
 import { AppBootstrap, type BootstrapHost, type WorkspaceReview } from "./app/bootstrap.ts";
+import { FleetController } from "./app/fleet.ts";
 import { TerminalThemeSync } from "./terminal-theme.ts";
 export { isKiroQuotaError } from "./app/events.ts";
 export { commandCarriesSecret } from "./app/commands.ts";
@@ -193,6 +195,8 @@ export class App implements FeatureHost {
 	private readonly sessions: SessionController;
 	private readonly status: StatusController;
 	private readonly changes: ChangesController;
+	private readonly receiptEvidence: ReceiptEvidenceController;
+	private readonly fleet: FleetController;
 	private usage?: UsageController;
 	private readonly keyboard: KeyboardRouter;
 	private readonly commands: CommandController;
@@ -326,7 +330,13 @@ export class App implements FeatureHost {
 		this.approvals = new ApprovalController(this.approvalHost());
 		this.sessions = new SessionController(this.sessionHost());
 		this.status = new StatusController(this.statusHost());
+		this.fleet = new FleetController({
+			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
+			currentSessionId: () => this.current?.id,
+			onChanged: () => this.status.requestFleetRefresh(),
+		}, (message, fields) => this.log.debug(message, fields));
 		this.changes = new ChangesController(this.changesHost());
+		this.receiptEvidence = new ReceiptEvidenceController(this.changesHost());
 		this.nowPlayingBar = new NowPlayingBar(this.coordinator);
 		this.configureShellSurfaces();
 		// App remains the state owner; this adapter exposes only the keyboard seam.
@@ -402,7 +412,7 @@ export class App implements FeatureHost {
 				if (this.view !== "chat") this.closeScreen();
 			});
 			return true;
-		});
+		}, this.fleet);
 		this.changesPage = new ChangesPage(
 			this.tui,
 			() => this.changes.snapshot(),
@@ -415,7 +425,11 @@ export class App implements FeatureHost {
 				onFixFinding: (turnId, finding) => { void this.changes.fixFindingInChat(turnId, finding); },
 				onFixFailure: (turnId, code, reason) => { void this.changes.fixFailureInChat(turnId, code, reason); },
 				onClearHandled: (turnId) => this.changes.clearHandledFindings(turnId),
+				onEvidence: (turnId) => { void this.receiptEvidence.ensureReceipt(turnId); },
+				onVerify: (turnId) => { void this.receiptEvidence.verifyReceipt(turnId); },
+				onExportReceipt: (turnId) => { void this.receiptEvidence.exportReceipt(turnId); },
 			},
+			(turnId) => this.receiptEvidence.evidenceState(turnId),
 		);
 	}
 
@@ -1294,6 +1308,11 @@ export class App implements FeatureHost {
 	/** Open the full-page live status tab (also `/activity`). */
 	openStatus(): void {
 		this.status.openStatus();
+	}
+
+	/** Open Activity pre-filtered to the control-fleet panel (also `/fleet`). */
+	openFleet(): void {
+		this.status.openFleet();
 	}
 
 	/** Open the full-screen token/skill dashboard (also `/usage`). */

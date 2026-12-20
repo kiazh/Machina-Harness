@@ -1,4 +1,10 @@
-"""Provision the macOS resident app through Machina's existing Setup."""
+"""Provision the macOS resident notch app through Machina's existing Setup.
+
+The native Swift notch is macOS-only. On Windows (and other non-macOS hosts)
+the resident backend, vault, budgets, receipts, channels/transports, CLI/RPC,
+mobile API, and PWA run without it; desktop setup reports unsupported instead
+of invoking macOS tools.
+"""
 
 from __future__ import annotations
 
@@ -267,6 +273,11 @@ def setup_desktop(
     source: Path | None = None,
     destination: Path | None = None,
 ) -> Path:
+    if not supported():
+        raise DesktopSetupError(
+            "The native Machina Notch app is macOS-only (macOS 14+); the resident backend, "
+            "CLI/RPC, mobile API, and /maki/ PWA run on Windows without desktop setup."
+        )
     from machina.core.config import config
     from machina.resident.token import notch_token_path
 

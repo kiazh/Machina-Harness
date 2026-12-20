@@ -485,6 +485,66 @@ async def finish_task(task_uuid: str | uuid.UUID, *, evidence: str = "") -> dict
         }
 
 
+async def append_task_evidence(task_uuid: str | uuid.UUID, evidence: str) -> bool:
+    """Append bounded ship/worktree evidence to an open plan task.
+
+    Keeps the existing evidence text and appends the new line separated by a
+    newline, bounded to the 2,000-character evidence contract. A task that is
+    already closed is left untouched (returns False).
+    """
+    text = " ".join(str(evidence or "").replace("\x00", "").split()).strip()[:900]
+    if not text:
+        return False
+    try:
+        uid = uuid.UUID(str(task_uuid))
+    except (TypeError, ValueError):
+        return False
+    result = await db.execute(
+        """
+        UPDATE plan_tasks
+        SET evidence = CASE
+                WHEN evidence IS NULL OR evidence = '' THEN $2
+                ELSE right(evidence || E'\n' || $2, 2000)
+            END,
+            updated_at = now()
+        WHERE id = $1 AND status NOT IN ('done', 'cancelled')
+        """,
+        uid,
+        text,
+    )
+    return result.endswith("1") if isinstance(result, str) else bool(result)
+
+
+async def attach_pr_url(
+    change_id: str | uuid.UUID, url: str, workspace: str | Path | None = None
+) -> bool:
+    """Record a shipped PR URL on the OpenSpec change row (bounded URL)."""
+    clean = str(url or "").strip()
+    if not clean or len(clean) > 500 or not clean.startswith("https://"):
+        return False
+    try:
+        uid = uuid.UUID(str(change_id))
+    except (TypeError, ValueError):
+        uid = None
+    if uid is not None:
+        result = await db.execute(
+            "UPDATE plan_changes SET pr_url = $2, updated_at = now() WHERE id = $1",
+            uid,
+            clean,
+        )
+        return result.endswith("1") if isinstance(result, str) else bool(result)
+    if workspace is not None:
+        result = await db.execute(
+            """UPDATE plan_changes SET pr_url = $3, updated_at = now()
+               WHERE workspace_root = $1 AND change_id = $2""",
+            workspace_key(workspace),
+            str(change_id),
+            clean,
+        )
+        return result.endswith("1") if isinstance(result, str) else bool(result)
+    return False
+
+
 async def set_issue_url(task_uuid: str | uuid.UUID, url: str) -> None:
     await db.execute(
         "UPDATE plan_tasks SET issue_url=$2, updated_at=now() WHERE id=$1",

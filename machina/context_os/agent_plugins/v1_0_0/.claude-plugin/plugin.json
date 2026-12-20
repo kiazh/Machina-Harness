@@ -1,0 +1,9 @@
+{
+  "name": "machina-context-os",
+  "version": "1.0.0",
+  "description": "Portable, reversible context compression, exact artifact recovery, checkpoints, and provenance memory as a stateless MCP server.",
+  "author": {
+    "name": "Machina"
+  },
+  "license": "MIT"
+}

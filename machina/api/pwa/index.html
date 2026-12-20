@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101418">
+  <meta name="description" content="Maki — a private resident with verifiable boundaries">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Maki · Private Resident</title>
+  <link rel="manifest" href="/maki/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/maki/icon-192.png">
+  <link rel="apple-touch-icon" href="/maki/icon-192.png">
+  <link rel="stylesheet" href="/maki/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">M</span>
+      <div>
+        <h1>Maki</h1>
+        <p class="subtitle">Private resident · verifiable boundaries</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="vaultPill">Local-first</span>
+      <button id="installBtn" class="ghost" type="button" hidden>Install</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="pairSection" class="card" aria-labelledby="pairTitle">
+      <h2 id="pairTitle">Pair this device</h2>
+      <p class="muted">Enter a one-use pairing code created on the computer running Machina. The code expires quickly and grants only the scopes you chose. No password is stored.</p>
+      <form id="pairForm" class="stack">
+        <label for="pairCode">Pairing code</label>
+        <input id="pairCode" name="code" autocomplete="one-time-code" placeholder="ABCD-EFGH-JKLM" required maxlength="40">
+        <label for="pairLabel">Device name</label>
+        <input id="pairLabel" name="label" placeholder="Phone" maxlength="80" value="Phone">
+        <button type="submit" class="primary">Pair device</button>
+      </form>
+      <p id="pairStatus" class="status" role="status"></p>
+    </section>
+
+    <div id="appSection" hidden>
+      <section class="card" aria-labelledby="statusTitle">
+        <div class="row between">
+          <h2 id="statusTitle">Resident status</h2>
+          <div class="row">
+            <button id="refreshBtn" class="ghost" type="button">Refresh</button>
+            <button id="unpairBtn" class="ghost danger" type="button">Unpair</button>
+          </div>
+        </div>
+        <div class="grid" id="statusGrid">
+          <div class="metric"><span class="label">Name</span><strong id="residentName">—</strong></div>
+          <div class="metric"><span class="label">State</span><strong id="residentState">—</strong></div>
+          <div class="metric"><span class="label">Authority</span><strong id="residentMode">—</strong></div>
+          <div class="metric"><span class="label">Turn</span><strong id="residentTurn">—</strong></div>
+          <div class="metric"><span class="label">Pending approvals</span><strong id="residentApprovals">—</strong></div>
+          <div class="metric"><span class="label">Receipts</span><strong id="receiptCount">—</strong></div>
+        </div>
+        <div class="budget" id="budgetBox" aria-live="polite"></div>
+      </section>
+
+      <section class="card" aria-labelledby="promptTitle">
+        <h2 id="promptTitle">Talk to Maki</h2>
+        <form id="promptForm" class="stack">
+          <label for="promptText">Message</label>
+          <textarea id="promptText" rows="3" maxlength="20000" placeholder="Ask Maki to do something, or say hello."></textarea>
+          <div class="row wrap">
+            <button type="submit" class="primary">Send</button>
+            <button id="talkBtn" type="button" class="talk" aria-pressed="false">Hold to talk</button>
+            <span id="privacyIndicator" class="privacy" hidden><span class="dot" aria-hidden="true"></span>Microphone open</span>
+          </div>
+        </form>
+        <p id="voiceState" class="status" role="status">Voice idle</p>
+        <p id="promptStatus" class="status" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="approvalsTitle">
+        <div class="row between">
+          <h2 id="approvalsTitle">Approvals</h2>
+          <button id="refreshApprovalsBtn" class="ghost" type="button">Reload</button>
+        </div>
+        <p class="muted">Irreversible actions are shown with their exact reviewed command. Approving allows that one action only.</p>
+        <ul id="approvalList" class="list"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="outboxTitle">
+        <div class="row between">
+          <h2 id="outboxTitle">Outbound messages</h2>
+          <button id="refreshOutboxBtn" class="ghost" type="button">Reload</button>
+        </div>
+        <p class="muted">Approving an outbound message does not send it. Use <strong>Send approved message</strong> to explicitly confirm one one-time send; unknown outcomes are never retried automatically.</p>
+        <p id="outboxStatus" class="status" role="status"></p>
+        <ul id="outboxList" class="list"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="receiptsTitle">
+        <div class="row between">
+          <h2 id="receiptsTitle">Recent receipts</h2>
+          <button id="refreshReceiptsBtn" class="ghost" type="button">Reload</button>
+        </div>
+        <p class="muted">Redacted by default. Local integrity labels: <code>signed-local</code> or <code>unsigned-local</code>.</p>
+        <ul id="receiptList" class="list"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="settingsTitle">
+        <h2 id="settingsTitle">Voice &amp; privacy</h2>
+        <div class="stack">
+          <label class="check"><input id="pushToTalk" type="checkbox" checked> Push-to-talk (microphone opens only while held)</label>
+          <label class="check"><input id="reduceMotion" type="checkbox"> Reduce motion</label>
+          <label class="check"><input id="privacyPref" type="checkbox" checked> Show privacy indicator while microphone is open</label>
+          <label class="check"><input id="voiceOutput" type="checkbox"> Speak replies locally (browser voice)</label>
+        </div>
+        <div class="row wrap" id="notifyRow">
+          <button id="notifyBtn" type="button" class="ghost">Enable notifications</button>
+          <span id="notifyState" class="status">Notifications off</span>
+        </div>
+      </section>
+    </div>
+
+    <section class="card log-card" aria-labelledby="logTitle">
+      <h2 id="logTitle">Activity</h2>
+      <ul id="logList" class="log" aria-live="polite"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Maki stores audio only while you speak, never on the server. Messages, approvals, and receipts use the narrow paired-device API.</p>
+  </footer>
+  <script src="/maki/app.js" defer></script>
+</body>
+</html>

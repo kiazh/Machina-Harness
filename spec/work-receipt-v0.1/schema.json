@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://machina.dev/schemas/work-receipt-v0.1.schema.json",
+  "title": "Machina Work Receipt v0.1",
+  "description": "Portable, tamper-evident record of what a harness observed during one agent turn. Hashes and redacted bounded summaries by default; raw content is opt-in only. The signed hash is SHA-256 over the canonical JSON body excluding 'signatures' and 'receipt_hash'.",
+  "type": "object",
+  "required": [
+    "receipt_version",
+    "receipt_id",
+    "created_at",
+    "producer",
+    "provenance_level",
+    "provenance",
+    "task",
+    "workspace",
+    "context",
+    "authority",
+    "actions",
+    "checks",
+    "deliverables",
+    "usage",
+    "disclosures",
+    "limits_disclosed",
+    "redaction"
+  ],
+  "properties": {
+    "receipt_version": { "const": "work-receipt-v0.1" },
+    "receipt_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "created_at": { "$ref": "#/$defs/timestamp" },
+    "producer": {
+      "type": "object",
+      "required": ["name", "version", "surface"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version": { "type": "string", "maxLength": 64 },
+        "surface": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "instance_id": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "provenance_level": { "enum": ["runtime_bound", "observed_hook", "reexecuted", "self_reported"] },
+    "provenance": {
+      "type": "object",
+      "required": ["level", "capture", "finalization"],
+      "properties": {
+        "level": { "enum": ["runtime_bound", "observed_hook", "reexecuted", "self_reported"] },
+        "capture": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "finalization": { "enum": ["settle", "reconstructed", "wrapped", "external", "reexecuted"] },
+        "signals": { "type": "array", "maxItems": 64, "items": { "type": "string", "maxLength": 128 } },
+        "harness": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": ["prompt_sha256", "session_id", "turn_id"],
+      "properties": {
+        "prompt_sha256": { "$ref": "#/$defs/sha256" },
+        "excerpt": { "type": "string", "maxLength": 4000 },
+        "raw_content_included": { "type": "boolean" },
+        "raw_text": { "type": ["string", "null"], "maxLength": 200000 },
+        "session_id": { "type": "string", "maxLength": 128 },
+        "turn_id": { "type": "string", "maxLength": 128 },
+        "agent_id": { "type": "string", "maxLength": 128 },
+        "parent_session_id": { "type": ["string", "null"], "maxLength": 128 },
+        "ancestry": { "type": "array", "items": { "type": "string" } },
+        "openspec": { "type": "array", "maxItems": 100, "items": { "type": "object", "required": ["change_id"] } },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finalized_at": { "$ref": "#/$defs/timestamp" },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "outcome": { "type": "string", "maxLength": 64 },
+        "external": { "type": "object" }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "required": ["vcs", "files", "manifest_hash", "diff_hash"],
+      "properties": {
+        "vcs": { "enum": ["git", "none"] },
+        "repo": { "type": "string", "maxLength": 512 },
+        "workspace_hash": { "type": "string", "pattern": "^[0-9a-f]{8,64}$" },
+        "workspace_name": { "type": "string", "maxLength": 512 },
+        "base_commit": { "type": ["string", "null"], "maxLength": 128 },
+        "base_ref": { "type": "string", "maxLength": 256 },
+        "head_at_finalize": { "type": ["string", "null"], "maxLength": 256 },
+        "dirty_before": { "type": "boolean" },
+        "files": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "required": ["path", "change", "before_sha256", "after_sha256"],
+            "properties": {
+              "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\x00]+$" },
+              "change": { "enum": ["added", "modified", "deleted", "renamed", "binary", "ignored"] },
+              "before_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+              "after_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+              "binary": { "type": "boolean" },
+              "size_after": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "additions": { "type": "integer", "minimum": 0, "maximum": 1000000000 },
+              "deletions": { "type": "integer", "minimum": 0, "maximum": 1000000000 },
+              "observed_by": { "enum": ["snapshot", "git"] }
+            }
+          }
+        },
+        "stats": {
+          "type": "object",
+          "properties": {
+            "files": { "type": "integer", "minimum": 0 },
+            "additions": { "type": "integer", "minimum": 0 },
+            "deletions": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "manifest_hash": { "$ref": "#/$defs/sha256" },
+        "diff_hash": { "$ref": "#/$defs/sha256" },
+        "snapshot": {
+          "type": ["object", "null"],
+          "properties": {
+            "snapshot_id": { "type": "string", "maxLength": 128 },
+            "status": { "type": "string", "maxLength": 32 },
+            "manifest_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+            "review": { "type": ["object", "null"] }
+          }
+        },
+        "coverage_gaps": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "type": "object", "required": ["code"], "properties": { "code": { "type": "string", "maxLength": 64 } } }
+        },
+        "final_diff_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "context": {
+      "type": "object",
+      "required": ["projection"],
+      "properties": {
+        "routes": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "type": "object", "properties": { "provider": { "type": "string" }, "requested_model": { "type": "string" }, "resolved_model": { "type": "string" }, "role": { "type": "string" } } }
+        },
+        "projection": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "mode": { "type": "string" },
+            "protected": { "type": "integer", "minimum": 0 },
+            "omitted": { "type": "integer", "minimum": 0 },
+            "omission_disclosed": { "type": "boolean" },
+            "omissions": { "type": "array", "maxItems": 500, "items": { "type": "object", "required": ["unit_id"] } },
+            "retrieval_hashes": { "type": "array", "items": { "type": "string" } },
+            "refusal": { "type": ["string", "null"] }
+          }
+        },
+        "compaction": {
+          "type": ["object", "null"],
+          "properties": {
+            "compacted": { "type": "boolean" },
+            "checkpoint_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+            "ledger_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] }
+          }
+        },
+        "memory_digest_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "artifacts_referenced": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["content_sha256"],
+            "properties": {
+              "artifact_id": { "type": "string" },
+              "kind": { "type": "string" },
+              "content_sha256": { "$ref": "#/$defs/sha256" },
+              "content_bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "components": {
+          "type": "object",
+          "properties": {
+            "skills": { "$ref": "#/$defs/components" },
+            "plugins": { "$ref": "#/$defs/components" },
+            "mcp_servers": { "$ref": "#/$defs/components" },
+            "agents": { "$ref": "#/$defs/components" }
+          }
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "required": ["mode", "approvals", "grants"],
+      "properties": {
+        "mode": { "enum": ["ask", "workspace", "sandbox", "full"] },
+        "policy_snapshot_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "grants": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["grant_id"],
+            "properties": {
+              "grant_id": { "type": "string" },
+              "capability": { "type": "string" },
+              "scope_type": { "type": "string" },
+              "scope_path": { "type": "string" },
+              "revoked": { "type": "boolean" }
+            }
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["approval_id", "digest", "status", "consumed"],
+            "properties": {
+              "approval_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "digest": { "$ref": "#/$defs/sha256" },
+              "digest_version": { "const": "v3" },
+              "status": { "enum": ["pending", "approved", "denied", "expired", "cancelled", "claimed", "completed", "failed"] },
+              "consumed": { "type": "boolean" },
+              "claim_count": { "type": "integer", "minimum": 0 },
+              "principal": { "type": "string" },
+              "requested_at": { "$ref": "#/$defs/timestamp" },
+              "resolved_at": { "$ref": "#/$defs/timestamp" },
+              "expires_at": { "$ref": "#/$defs/timestamp" },
+              "revalidation": { "type": "string" },
+              "proposal": { "type": ["object", "null"] }
+            }
+          }
+        },
+        "sandbox": {
+          "type": "object",
+          "properties": { "backend": { "enum": ["host", "sandbox"] }, "isolated": { "type": "boolean" } }
+        },
+        "capabilities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": ["tool", "operation", "status"],
+        "properties": {
+          "tool": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "operation": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "ts": { "$ref": "#/$defs/timestamp" },
+          "status": { "enum": ["completed", "failed", "denied", "paused", "cancelled", "unknown"] },
+          "argv": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+          "cwd": { "type": "string" },
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "network": { "type": "array", "items": { "type": "string" } },
+          "mode": { "enum": ["ask", "workspace", "sandbox", "full"] },
+          "backend": { "enum": ["host", "sandbox", "none"] },
+          "authority": { "enum": ["approval", "grant", "mode", "policy", "none"] },
+          "approval_id": { "type": ["string", "null"] },
+          "approval_digest": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+          "approval_required": { "type": "boolean" },
+          "grant_id": { "type": ["string", "null"] },
+          "grant_revoked": { "type": "boolean" },
+          "exit_code": { "type": ["integer", "null"] },
+          "duration_ms": { "type": ["integer", "null"] },
+          "output_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+          "output_bytes": { "type": ["integer", "null"] },
+          "output_excerpt": { "type": "string", "maxLength": 2000 },
+          "artifact": { "type": ["object", "null"] },
+          "external_side_effect": { "type": "boolean" },
+          "outcome_unknown": { "type": "boolean" },
+          "truncated_view": { "type": "boolean" }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": ["id", "command", "result"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "command": { "type": "string", "minLength": 1, "maxLength": 4096 },
+          "argv": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+          "cwd": { "type": "string" },
+          "exit_code": { "type": ["integer", "null"] },
+          "duration_ms": { "type": ["integer", "null"] },
+          "result": { "enum": ["pass", "fail", "unknown"] },
+          "started_by": { "enum": ["harness", "model", "verifier", "wrapper"] },
+          "declared": { "type": "boolean" },
+          "on_final_diff": { "type": "boolean" },
+          "completed_at": { "$ref": "#/$defs/timestamp" },
+          "output_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+          "output_excerpt": { "type": "string" },
+          "environment": { "type": "object" },
+          "tamper": { "type": "object", "additionalProperties": { "type": "boolean" } }
+        }
+      }
+    },
+    "deliverables": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "array" },
+        "pr": { "type": ["object", "null"] },
+        "issues": { "type": "array" },
+        "openspec": { "type": "array" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "required": ["requests", "usage_basis", "cost"],
+      "properties": {
+        "requests": { "type": "integer", "minimum": 0 },
+        "usage_basis": { "enum": ["provider", "partial", "local_estimate", "missing", "failed"] },
+        "cost": {
+          "type": "object",
+          "required": ["known"],
+          "properties": {
+            "known": { "type": "boolean" },
+            "usd": { "type": ["number", "null"], "minimum": 0 },
+            "unknown_calls": { "type": "integer", "minimum": 0 },
+            "price_version": { "type": ["string", "null"] }
+          }
+        },
+        "tokens": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 } },
+        "wall_ms": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "disclosures": {
+      "type": "object",
+      "required": ["complete"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "flags": { "type": "array", "items": { "type": "string" } },
+        "omissions": { "type": "integer", "minimum": 0 },
+        "unknown_cost": { "type": "boolean" },
+        "coverage_gaps": { "type": "integer", "minimum": 0 },
+        "partial_usage": { "type": "boolean" }
+      }
+    },
+    "limits_disclosed": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 64,
+      "items": { "type": "string", "minLength": 1, "maxLength": 2000 }
+    },
+    "redaction": {
+      "type": "object",
+      "required": ["mode", "raw_content_included"],
+      "properties": {
+        "mode": { "enum": ["minimized", "raw_opt_in"] },
+        "raw_content_included": { "type": "boolean" },
+        "limits": { "type": "string" }
+      }
+    },
+    "receipt_hash": { "$ref": "#/$defs/sha256" },
+    "signatures": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["alg", "scheme"],
+        "properties": {
+          "alg": { "enum": ["ed25519", "sigstore"] },
+          "scheme": { "type": "string" },
+          "key_id": { "type": "string" },
+          "public_key": { "type": "string" },
+          "signature": { "type": "string" },
+          "signed_hash": { "$ref": "#/$defs/sha256" },
+          "trust_anchor": { "enum": ["local-key", "pinned", "sigstore-oidc"] },
+          "label": { "enum": ["unsigned-local", "ci-sigstore", "trusted-key"] },
+          "identity": { "type": "string" },
+          "bundle": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "timestamp": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$" },
+    "components": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["name", "content_sha256"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "content_sha256": { "$ref": "#/$defs/sha256" },
+          "version": { "type": "string" },
+          "source": { "type": "string" }
+        }
+      }
+    }
+  }
+}

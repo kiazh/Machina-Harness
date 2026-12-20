@@ -1,0 +1,56 @@
+{
+  "allowed_models": [
+    "testprovider/*"
+  ],
+  "allowed_provenance": [
+    "runtime_bound",
+    "observed_hook",
+    "reexecuted"
+  ],
+  "allowed_routes": [
+    "agent",
+    "planner",
+    "worker",
+    "utility"
+  ],
+  "base_branch": "main",
+  "fail_on_gaps": true,
+  "ignore_paths": [
+    ".machina/**",
+    ".git/**"
+  ],
+  "max_bundle_bytes": 8000000,
+  "max_cost_usd": 5.0,
+  "max_unsandboxed_actions": 2,
+  "name": "example-base-policy",
+  "plugin_hashes": {
+    "allowed": [],
+    "revoked": []
+  },
+  "policy_version": "work-receipt-policy-v0.1",
+  "require_approval_for_consequential": true,
+  "require_approval_for_unsandboxed": false,
+  "require_base_commit_ancestor": true,
+  "require_final_diff_checks": true,
+  "require_git": true,
+  "require_known_cost": false,
+  "require_limits_disclosed": true,
+  "require_sandbox": false,
+  "required_checks": [
+    "pytest -q"
+  ],
+  "skill_hashes": {
+    "allowed": [],
+    "revoked": []
+  },
+  "test_edit_policy": "forbid",
+  "test_paths": [
+    "tests/**"
+  ],
+  "trust": {
+    "allow_local_identity": true,
+    "local_public_keys": [],
+    "require_signature": true,
+    "sigstore_identities": []
+  }
+}

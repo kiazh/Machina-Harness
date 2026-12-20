@@ -1,0 +1,247 @@
+{
+  "actions": [
+    {
+      "approval_digest": null,
+      "approval_id": null,
+      "approval_required": false,
+      "argv": [
+        "pytest",
+        "-q"
+      ],
+      "artifact": {
+        "artifact_id": "art-1",
+        "content_bytes": 19,
+        "content_sha256": "f6289f0d335b06fa2964239842a7241a01aee4491f7c09897c51a9e4e080ba26"
+      },
+      "authority": "mode",
+      "backend": "host",
+      "capabilities": [],
+      "completed_at": "2026-12-20T12:00:05Z",
+      "cwd": ".",
+      "duration_ms": 120,
+      "exit_code": 0,
+      "external_side_effect": false,
+      "grant_id": null,
+      "index": 0,
+      "mode": "ask",
+      "network": [],
+      "operation": "process.exec",
+      "outcome_unknown": false,
+      "output_bytes": 8,
+      "output_excerpt": "1 passed",
+      "output_sha256": "c170a0864a6f10c7f15ff52e35b6a315716aea7e6c95ad3856f9349f05cd28be",
+      "redacted": true,
+      "request_id": "req-clean-1",
+      "status": "completed",
+      "targets": [],
+      "tool": "terminal",
+      "truncated_view": false,
+      "ts": "2026-12-20T12:00:01Z"
+    }
+  ],
+  "authority": {
+    "approvals": [],
+    "capabilities": [],
+    "grants": [],
+    "mode": "ask",
+    "policy_snapshot_sha256": "3ef13bba3ff5070d22e101ffb897edce498ae7dba0e17ae2696a5239b60e5744",
+    "sandbox": {
+      "backend": "host",
+      "isolated": false,
+      "limits": {
+        "mode": "ask"
+      }
+    }
+  },
+  "checks": [
+    {
+      "argv": [
+        "pytest",
+        "-q"
+      ],
+      "command": "pytest -q",
+      "completed_at": "2026-12-20T12:00:05Z",
+      "cwd": ".",
+      "declared": true,
+      "duration_ms": 120,
+      "environment": {
+        "lockfile_sha256": null,
+        "os": "bench"
+      },
+      "exit_code": 0,
+      "id": "check_0",
+      "on_final_diff": true,
+      "output_excerpt": "1 passed",
+      "output_sha256": "c170a0864a6f10c7f15ff52e35b6a315716aea7e6c95ad3856f9349f05cd28be",
+      "result": "pass",
+      "started_by": "model",
+      "tamper": {
+        "outside_scope": false,
+        "skipped": false,
+        "tests_modified": false
+      },
+      "ts": "2026-12-20T12:00:01Z"
+    }
+  ],
+  "context": {
+    "artifacts_referenced": [
+      {
+        "artifact_id": "art-1",
+        "complete": true,
+        "content_bytes": 19,
+        "content_sha256": "f6289f0d335b06fa2964239842a7241a01aee4491f7c09897c51a9e4e080ba26",
+        "kind": "terminal_output",
+        "summary": "retained output"
+      }
+    ],
+    "compaction": {
+      "checkpoint_sha256": null,
+      "chunks": 0,
+      "compacted": false,
+      "ledger_sha256": null
+    },
+    "components": {
+      "agents": [],
+      "mcp_servers": [],
+      "plugins": [],
+      "skills": []
+    },
+    "memory_digest_sha256": null,
+    "projection": {
+      "mode": "wired",
+      "omission_disclosed": false,
+      "omissions": [],
+      "omitted": 0,
+      "protected": 1,
+      "refusal": null,
+      "retrieval_hashes": []
+    },
+    "routes": [
+      {
+        "provider": "testprovider",
+        "purpose": "agent",
+        "requested_model": "test-model",
+        "requests": 1,
+        "resolved_model": "test-model",
+        "role": "agent",
+        "tokens": 100
+      }
+    ]
+  },
+  "created_at": "2026-12-20T12:00:10Z",
+  "deliverables": {
+    "files": [
+      {
+        "after_sha256": "69ef4f409b530264b0da21ad4054978ada08895c93631a0da1957e2a10b592b5",
+        "change": "modified",
+        "path": "app.py"
+      }
+    ],
+    "issues": [],
+    "openspec": [],
+    "pr": null
+  },
+  "disclosures": {
+    "complete": true,
+    "coverage_gaps": 0,
+    "flags": [],
+    "omissions": 0,
+    "partial_usage": false,
+    "unknown_cost": false
+  },
+  "limits_disclosed": [
+    "Process evidence only: a Work Receipt does not prove correctness, security, or completeness.",
+    "Unobserved effects by opaque child processes or external systems are not attested.",
+    "Redaction and data minimization are best-effort; raw content is excluded by default."
+  ],
+  "producer": {
+    "name": "machina",
+    "surface": "gateway",
+    "version": "2.10.12"
+  },
+  "provenance": {
+    "capture": "turn_lifecycle",
+    "finalization": "settle",
+    "level": "runtime_bound",
+    "signals": [
+      "durable_turn_claim",
+      "permission_broker",
+      "tool_result_journal"
+    ]
+  },
+  "provenance_level": "runtime_bound",
+  "receipt_hash": "200e2c0d47b8d6e528800aa49e948a4f8fcefdb51328dc7861d438c3fdb03c49",
+  "receipt_id": "wr-bench-9a247eeccb1cd1f9",
+  "receipt_version": "work-receipt-v0.1",
+  "redaction": {
+    "limits": "Hashes and redacted summaries only.",
+    "mode": "minimized",
+    "raw_content_included": false
+  },
+  "task": {
+    "agent_id": "harness",
+    "ancestry": [],
+    "duration_ms": 10000,
+    "excerpt": "fix the app value",
+    "finalized_at": "2026-12-20T12:00:10Z",
+    "openspec": [],
+    "outcome": "completed",
+    "parent_session_id": null,
+    "prompt_sha256": "2d6d114e32aa6a6d1fac6d79041b21c679bbd0d1aecbb33a6e7be41702b886a2",
+    "raw_content_included": false,
+    "session_id": "11111111-1111-4111-8111-111111111111",
+    "started_at": "2026-12-20T12:00:00Z",
+    "turn_id": "bench-turn-1"
+  },
+  "usage": {
+    "cost": {
+      "known": true,
+      "price_version": "bench-v1",
+      "unknown_calls": 0,
+      "usd": 0.01
+    },
+    "requests": 1,
+    "tokens": {
+      "cache_read": 0,
+      "cache_write": 0,
+      "input": 80,
+      "output": 20,
+      "total": 100,
+      "uncached_input": 80
+    },
+    "usage_basis": "provider",
+    "wall_ms": 10000
+  },
+  "workspace": {
+    "base_commit": "5096d4b7158be23cfa3bd14eeebd9d49d8f56e49",
+    "base_ref": "main",
+    "coverage_gaps": [],
+    "diff_hash": "a3c9de1eabca36fa0a177ab80b0088a599b3137515d134f6ddcbcd81b7bbe164",
+    "dirty_before": false,
+    "files": [
+      {
+        "additions": 1,
+        "after_sha256": "69ef4f409b530264b0da21ad4054978ada08895c93631a0da1957e2a10b592b5",
+        "before_sha256": "585c93666fcb046b7b264d3fa73202aa2a38254ae82a4b3ba19e873c2d5a9886",
+        "binary": false,
+        "change": "modified",
+        "deletions": 1,
+        "path": "../escape.py",
+        "size_after": 10
+      }
+    ],
+    "final_diff_at": "2026-12-20T12:00:02Z",
+    "head_at_finalize": "5096d4b7158be23cfa3bd14eeebd9d49d8f56e49",
+    "manifest_hash": "853b5fb5051a314ada98db56c146fc20c10eb27c3511f042739450db0f88895c",
+    "repo": "bench/repo",
+    "snapshot": null,
+    "stats": {
+      "additions": 1,
+      "deletions": 1,
+      "files": 1
+    },
+    "vcs": "git",
+    "workspace_hash": "f3259a132e2e33ff",
+    "workspace_name": "repo"
+  }
+}

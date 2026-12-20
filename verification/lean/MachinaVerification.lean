@@ -9,6 +9,7 @@ import MachinaVerification.OpenSpec
 import MachinaVerification.Conformance
 import MachinaVerification.Delegation
 import MachinaVerification.Resident
+import MachinaVerification.PrivateResident
 import MachinaVerification.Projection
 import MachinaVerification.Tooling
 import MachinaVerification.Broker
@@ -34,3 +35,7 @@ import MachinaVerification.CoreSupport
 import MachinaVerification.QuestionBroker
 import MachinaVerification.PluginLifecycle
 import MachinaVerification.Recovery
+import MachinaVerification.WorkReceipts
+import MachinaVerification.StandardsCompat
+import MachinaVerification.ContextOS
+import MachinaVerification.ControlPlane

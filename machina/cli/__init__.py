@@ -61,6 +61,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "undo": ("machina.cli.parity", "undo"),
     "session_app": ("machina.cli.parity", "session_app"),
     "snapshots_app": ("machina.cli.snapshots", "app"),
+    "receipt_app": ("machina.cli.receipt", "app"),
     "mcp_app": ("machina.cli.mcp", "app"),
     "plugin_app": ("machina.cli.plugin", "app"),
     "service_app": ("machina.cli.service", "app"),

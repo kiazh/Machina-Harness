@@ -190,6 +190,16 @@ async def require_principal(
     return auth.principal
 
 
+async def require_operator(
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> AuthContext:
+    """FastAPI dependency: operator credential context (never a device)."""
+    auth = await authenticate(authorization, x_api_key)
+    _reject_device(auth, "the operator API")
+    return auth
+
+
 async def require_api_key(
     authorization: str | None = Header(default=None),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
@@ -223,6 +233,7 @@ __all__ = [
     "require_api_key",
     "require_auth",
     "require_mobile_auth",
+    "require_operator",
     "require_principal",
     "require_rpc_auth",
     "require_scope",

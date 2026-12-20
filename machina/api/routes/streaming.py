@@ -140,6 +140,7 @@ async def _stream_session(
     resume: tuple[dict, dict] | None = None,
     persist: bool = False,
     authority: dict[str, Any] | None = None,
+    turn_id: str | None = None,
 ) -> StreamingResponse:
     """Stream agent events as Server-Sent Events.
 
@@ -163,7 +164,12 @@ async def _stream_session(
     # the stdio gateway generates, ``uuid4().hex[:12]``) so transports can
     # correlate one turn; the internal owner token ("turn:<id>:<nonce>")
     # never leaves this module.
-    turn_id = uuid.uuid4().hex[:12]
+    if not (
+        isinstance(turn_id, str)
+        and len(turn_id) == 12
+        and all(c in "0123456789abcdef" for c in turn_id)
+    ):
+        turn_id = uuid.uuid4().hex[:12]
     turn_token = await TurnLifecycle.acquire_claim(sid, turn_id=turn_id)
     if not turn_token:
         try:

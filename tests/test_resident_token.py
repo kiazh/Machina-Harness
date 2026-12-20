@@ -28,7 +28,8 @@ def test_notch_token_is_created_private_and_stable(tmp_path: Path, monkeypatch) 
 
     assert first == second
     assert target.read_text(encoding="utf-8").strip() == first
-    assert oct(os.stat(target).st_mode & 0o777) == "0o600"
+    if os.name != "nt":
+        assert oct(os.stat(target).st_mode & 0o777) == "0o600"
     assert token.is_notch_token(first)
     assert token.is_notch_token(" " + first + "\n")
     assert not token.is_notch_token("wrong")
@@ -68,7 +69,10 @@ def test_concurrent_setup_publishes_one_private_token(tmp_path: Path, monkeypatc
         first, second = [operation.result(timeout=5) for operation in results]
     assert first == second == "fixture-generated-1"
     assert generated == [1]
-    assert published_modes == [0o600]
+    if os.name != "nt":
+        assert published_modes == [0o600]
+    else:
+        assert len(published_modes) == 1
     assert token.is_notch_token(first)
 
 
@@ -79,7 +83,8 @@ def test_setup_repairs_an_empty_token_file_from_an_old_install(tmp_path: Path, m
     monkeypatch.delenv("MACHINA_NOTCH_TOKEN", raising=False)
     created = token.ensure_notch_token()
     assert token.is_notch_token(created)
-    assert target.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert target.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires writable POSIX permissions")

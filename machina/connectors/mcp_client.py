@@ -526,19 +526,158 @@ class MCPConnection:
         )
         await self.disconnect()
 
+    @staticmethod
+    def _protocol_mode() -> str:
+        try:
+            from machina.core.config import config
+
+            mode = str(config.get("mcp_protocol_mode") or "auto").strip().lower()
+        except Exception:
+            mode = "auto"
+        return mode if mode in ("auto", "legacy", "2026-07-28") else "auto"
+
+    @staticmethod
+    def _tasks_enabled() -> bool:
+        try:
+            from machina.core.config import config
+
+            return bool(config.get("mcp_tasks_enabled"))
+        except Exception:
+            return True
+
+    async def _negotiate_session(self, session: Any) -> None:
+        """Negotiate 2026-07-28 stateless discover vs legacy initialize."""
+        from mcp import types as sdk_types
+        from mcp.shared.exceptions import MCPError
+
+        from machina.connectors.stateless import (
+            MCP_PROTOCOL_VERSION,
+            discover_probe_action,
+        )
+
+        mode = self._protocol_mode()
+
+        async def _initialize() -> None:
+            result = await session.initialize()
+            self.protocol_version = str(getattr(result, "protocol_version", ""))
+
+        if mode == "legacy":
+            await _initialize()
+            return
+        version = MCP_PROTOCOL_VERSION if mode == "auto" else mode
+        try:
+            raw = await session.send_discover(version)
+        except MCPError as exc:
+            supported: list[str] | None = None
+            try:
+                data = sdk_types.UnsupportedProtocolVersionErrorData.model_validate(exc.error.data)
+                supported = list(data.supported)
+            except Exception:
+                supported = None
+            action = discover_probe_action(
+                success=False,
+                error_code=exc.code,
+                error_supported=supported,
+            )
+            if action == "modern_incompatible":
+                raise ConnectionFailed(
+                    f"server requires an unsupported modern MCP protocol version: {supported}"
+                ) from exc
+            if action == "retry_supported" and supported:
+                from machina.connectors.stateless import MODERN_PROTOCOL_VERSIONS
+
+                mutual = [v for v in MODERN_PROTOCOL_VERSIONS if v in supported]
+                if not mutual:
+                    raise ConnectionFailed(
+                        "server requires an unsupported modern MCP protocol version"
+                    ) from exc
+                try:
+                    raw = await session.send_discover(mutual[-1])
+                except MCPError as retry_exc:
+                    if mode == "2026-07-28":
+                        raise ConnectionFailed(
+                            "server rejected the requested 2026-07-28 protocol version"
+                        ) from retry_exc
+                    await _initialize()
+                    return
+            else:
+                if mode == "2026-07-28":
+                    raise ConnectionFailed(
+                        "server does not support the requested 2026-07-28 protocol version"
+                    ) from exc
+                await _initialize()
+                return
+        if mode == "2026-07-28" and raw is None:
+            raise ConnectionFailed("server rejected the requested 2026-07-28 protocol version")
+        try:
+            result = sdk_types.DiscoverResult.model_validate(raw)
+        except Exception:
+            if mode == "2026-07-28":
+                raise ConnectionFailed("server returned an invalid discover result") from None
+            await _initialize()
+            return
+        action = discover_probe_action(
+            success=True,
+            supported_versions=list(result.supported_versions),
+        )
+        if action != "modern":
+            if mode == "2026-07-28":
+                raise ConnectionFailed(
+                    "server does not advertise a supported 2026-07-28 protocol version"
+                )
+            await _initialize()
+            return
+        try:
+            session.adopt(result)
+        except RuntimeError as exc:
+            raise ConnectionFailed(str(exc)) from exc
+        self.protocol_version = str(getattr(session, "protocol_version", "") or "")
+        info = getattr(session, "server_info", None)
+        self.server_name = self._redact(str(getattr(info, "name", "") or ""))
+        self.server_version = self._redact(str(getattr(info, "version", "") or ""))
+
     async def _new_session(self, read: Any, write: Any) -> Any:
         from mcp import ClientSession
+
+        from machina.connectors.stateless import (
+            TASKS_EXTENSION_ID,
+            tasks_client_claim,
+        )
 
         # No sampling/elicitation/roots callbacks: server-initiated requests
         # fail closed inside the SDK instead of reaching models or users.
         stack = self._stack
         assert stack is not None
-        session = await stack.enter_async_context(ClientSession(read, write))
-        result = await session.initialize()
-        self.protocol_version = str(getattr(result, "protocol_version", ""))
-        info = getattr(result, "server_info", None)
-        self.server_name = self._redact(str(getattr(info, "name", "")))
-        self.server_version = self._redact(str(getattr(info, "version", "")))
+        extensions = None
+        result_claims = None
+        if self._tasks_enabled():
+            extensions = {TASKS_EXTENSION_ID: {}}
+            result_claims = {TASKS_EXTENSION_ID: (tasks_client_claim(),)}
+        session = await stack.enter_async_context(
+            ClientSession(
+                read,
+                write,
+                extensions=extensions,
+                result_claims=result_claims,
+            )
+        )
+        self._server_capabilities = None
+        await self._negotiate_session(session)
+        if self._protocol_mode() != "legacy":
+            info = getattr(session, "server_info", None)
+            if info is None:
+                # Legacy fallback from auto negotiation still carries initialize info.
+                init_result = getattr(session, "initialize_result", None)
+                info = getattr(init_result, "server_info", None)
+            self.server_name = self._redact(str(getattr(info, "name", "") or self.server_name))
+            self.server_version = self._redact(
+                str(getattr(info, "version", "") or self.server_version)
+            )
+        else:
+            init_result = getattr(session, "initialize_result", None)
+            info = getattr(init_result, "server_info", None)
+            self.server_name = self._redact(str(getattr(info, "name", "") or ""))
+            self.server_version = self._redact(str(getattr(info, "version", "") or ""))
         return session
 
     async def _connect_stdio(self, secrets: Mapping[str, str]) -> None:
@@ -915,7 +1054,12 @@ class MCPConnection:
             validate_arguments(remote_name, dict(args or {}), schema)
             try:
                 result = await asyncio.wait_for(
-                    self._session.call_tool(remote_name, dict(args or {})),
+                    self._session.call_tool(
+                        remote_name,
+                        dict(args or {}),
+                        allow_input_required=True,
+                        allow_claimed=True,
+                    ),
                     timeout=self.config.call_timeout,
                 )
             except TimeoutError:
@@ -950,6 +1094,41 @@ class MCPConnection:
                 return CallOutcome(
                     ok=False, outcome_unknown=True, error=f"call failed: {type(exc).__name__}"
                 )
+            if isinstance(result, mcp_types.InputRequiredResult):
+                # MRTR: the server needs interactive input (sampling/elicitation/
+                # roots). This connector deliberately has no callbacks and never
+                # retries a dispatched request automatically.
+                error = (
+                    "server requested interactive input via MRTR "
+                    "(InputRequiredResult); this client has no input callbacks"
+                )
+                span.note(ok=False, outcome_unknown=True, error_class="InputRequired")
+                return CallOutcome(ok=False, outcome_unknown=True, error=error)
+            if not isinstance(result, mcp_types.CallToolResult):
+                # 2026-07-28 Tasks claim (flat resultType: task) parsed by the
+                # registered ResultClaim model: poll tasks/get to completion.
+                from mcp.client.extension import ClaimContext
+
+                from machina.connectors.stateless import resolve_task_result
+
+                try:
+                    result = await resolve_task_result(
+                        result,
+                        ClaimContext(
+                            session=self._session,
+                            tool_name=remote_name,
+                            read_timeout_seconds=self.config.call_timeout,
+                        ),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    span.note(ok=False, outcome_unknown=True, error_class=type(exc).__name__)
+                    return CallOutcome(
+                        ok=False,
+                        outcome_unknown=True,
+                        error=f"MCP task resolution failed: {type(exc).__name__}",
+                    )
             outcome = self._normalize(remote_name, result, mcp_types)
             span.note(
                 ok=outcome.ok,

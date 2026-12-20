@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2d4bd0">
+  <title>Machina</title>
+  <link rel="manifest" href="/pwa/manifest.webmanifest">
+  <link rel="icon" href="/pwa/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/pwa/app.css">
+</head>
+<body>
+  <main id="app">
+    <h1>Machina</h1>
+    <section id="pair" hidden>
+      <h2>Pair this device</h2>
+      <p>Enter the one-time code created on your Machina computer.</p>
+      <form id="pair-form">
+        <label for="pair-code">Pairing code</label>
+        <input id="pair-code" name="code" autocomplete="off" required maxlength="64">
+        <label for="pair-label">Device label</label>
+        <input id="pair-label" name="label" value="Mobile browser" maxlength="120">
+        <button type="submit">Pair</button>
+      </form>
+    </section>
+    <section id="signed-in" hidden>
+      <p id="status" role="status"></p>
+      <button id="enable-push" type="button">Enable notifications</button>
+      <button id="sign-out" type="button">Sign out</button>
+      <h2>Sessions</h2>
+      <ul id="sessions"></ul>
+      <section id="conversation" hidden>
+        <h2 id="conversation-title"></h2>
+        <pre id="transcript"></pre>
+        <form id="prompt-form">
+          <label for="prompt-text">Message</label>
+          <textarea id="prompt-text" maxlength="20000" rows="3" required></textarea>
+          <button type="submit">Send</button>
+        </form>
+      </section>
+      <h2>Approvals</h2>
+      <ul id="approvals"></ul>
+    </section>
+    <p id="error" role="alert"></p>
+  </main>
+  <script src="/pwa/app.js" defer></script>
+</body>
+</html>

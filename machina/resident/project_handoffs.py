@@ -63,6 +63,29 @@ async def create(resident: uuid.UUID, project: uuid.UUID, goal: str, minutes: in
             uuid.UUID(grant["id"]),
             goal,
         )
+        from machina.resident import receipts
+
+        await receipts.emit(
+            "handoff",
+            "handoff.create",
+            subject="harness-project-handoff",
+            session_id=str(resident),
+            grant_id=str(grant["id"]),
+            outcome="active",
+            payload={
+                "projectSessionId": str(project),
+                "goalSha256": __import__("hashlib").sha256(goal.encode("utf-8")).hexdigest(),
+                "goalBytes": len(goal.encode("utf-8")),
+                "minutes": minutes,
+                "maxChecks": MAX_CHECKS,
+                "oldGrantRevoked": old_grant is not None,
+            },
+            limits_disclosed=[
+                "Handoff grant is scoped to the existing project session, allows at most 12 checks spaced five minutes apart, and is revoked by take-back or expiry."
+            ],
+            provenance={"surface": "handoff"},
+            connection=conn,
+        )
         return grant["id"]
 
 
@@ -109,7 +132,7 @@ async def dispatch_due(
     binding = Binding(row["project_session_id"], row["grant_id"], row["checks"])
     token = active_handoff.set(binding)
     try:
-        return await gateway._prompt_submit(
+        submitted = await gateway._prompt_submit(
             {
                 "sessionId": str(resident),
                 "text": (
@@ -123,6 +146,32 @@ async def dispatch_due(
                 ),
             }
         )
+        try:
+            from machina.resident import receipts
+
+            await receipts.emit(
+                "handoff",
+                "handoff.dispatch",
+                subject="harness-project-handoff",
+                session_id=str(resident),
+                grant_id=str(binding.grant),
+                outcome="dispatched",
+                payload={
+                    "projectSessionId": str(binding.project),
+                    "check": binding.check,
+                    "maxChecks": MAX_CHECKS,
+                    "turnId": (submitted or {}).get("turnId")
+                    if isinstance(submitted, dict)
+                    else None,
+                },
+                limits_disclosed=[
+                    "Each handoff check inspects current project work and approvals; Maki's controls remain bounded by the live grant."
+                ],
+                provenance={"surface": "handoff"},
+            )
+        except Exception:
+            pass
+        return submitted
     except RpcError as error:
         if error.code != TURN_IN_PROGRESS:
             raise
@@ -183,6 +232,21 @@ async def take_back(project: uuid.UUID) -> bool:
     )
     if revoked:
         log_event("resident.handoff.control_returned", project_id=project)
+        try:
+            from machina.resident import receipts
+
+            await receipts.emit(
+                "handoff",
+                "handoff.takeback",
+                subject="harness-project-handoff",
+                session_id=str(project),
+                outcome="revoked",
+                payload={"projectSessionId": str(project)},
+                limits_disclosed=["Taking back control revokes the handoff grant immediately."],
+                provenance={"surface": "handoff"},
+            )
+        except Exception:
+            pass
     return bool(revoked)
 
 
@@ -247,4 +311,31 @@ async def finish(resident: uuid.UUID, binding: Binding, status: str, summary: st
             check=binding.check,
             outcome=status,
         )
+        try:
+            from machina.resident import receipts
+
+            await receipts.emit(
+                "handoff",
+                "handoff.checkpoint",
+                subject="harness-project-handoff",
+                session_id=str(resident),
+                grant_id=str(binding.grant),
+                outcome=status,
+                payload={
+                    "projectSessionId": str(binding.project),
+                    "check": binding.check,
+                    "summarySha256": __import__("hashlib")
+                    .sha256(summary.encode("utf-8"))
+                    .hexdigest(),
+                    "summaryChars": len(summary),
+                    "waitingForOperator": status == "waiting",
+                    "completed": status == "completed",
+                },
+                limits_disclosed=[
+                    "Checkpoint summary is bounded and redacted before storage; completion requires no live project workers or pending approvals."
+                ],
+                provenance={"surface": "handoff"},
+            )
+        except Exception:
+            pass
     return bool(saved)

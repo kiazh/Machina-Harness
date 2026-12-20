@@ -1,0 +1,31 @@
+#!/bin/sh
+# Agent Plugins stdio launcher for Machina Context OS.
+# Resolves a Python interpreter that can import machina.context_os. Never reads secrets.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PLUGIN_ROOT=${PLUGIN_ROOT:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}
+export PLUGIN_ROOT
+
+try_python() {
+  candidate=${1:-}
+  shift 2>/dev/null || true
+  [ -n "$candidate" ] || return 1
+  [ -x "$candidate" ] || return 1
+  "$candidate" -c 'import machina.context_os' >/dev/null 2>&1 || return 1
+  exec "$candidate" -m machina.context_os.server "$@"
+}
+
+if [ -n "${MACHINA_CONTEXT_OS_PYTHON:-}" ]; then try_python "$MACHINA_CONTEXT_OS_PYTHON" "$@" || true; fi
+if [ -n "${VIRTUAL_ENV:-}" ]; then try_python "$VIRTUAL_ENV/bin/python" "$@" || true; fi
+# Checkout layout: <repo>/machina/context_os/agent_plugins/v1_1_0 -> <repo>/.venv
+# `|| true` is required under `set -e`: an existing interpreter that cannot
+# import Machina must fall through to the next candidate instead of aborting.
+try_python "$PLUGIN_ROOT/../../../../.venv/bin/python" "$@" || true
+try_python "$PLUGIN_ROOT/../../../.venv/bin/python" "$@" || true
+try_python "$PLUGIN_ROOT/.venv/bin/python" "$@" || true
+try_python "$(command -v python3 2>/dev/null || true)" "$@" || true
+try_python "$(command -v python 2>/dev/null || true)" "$@" || true
+
+echo "machina-context-os: no Python interpreter with Machina installed was found. Install Machina (pip install .) or set MACHINA_CONTEXT_OS_PYTHON to an interpreter that can 'import machina.context_os'." >&2
+exit 127

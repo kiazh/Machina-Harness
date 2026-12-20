@@ -487,6 +487,8 @@ class TurnSnapshot:
     workspace: Path
     root: Path
     created_at: str = field(default_factory=_now)
+    finalized_at: str | None = None
+    turn_id: str = ""
     files: dict[str, FileSnapshot] = field(default_factory=dict)
     status: str = "open"
     #: The prompt that opened this turn. Stored so the Changes screen can show
@@ -506,6 +508,8 @@ class TurnSnapshot:
             "session_id": self.session_id,
             "workspace": str(self.workspace),
             "created_at": self.created_at,
+            **({"finalized_at": self.finalized_at} if self.finalized_at else {}),
+            **({"turn_id": self.turn_id} if self.turn_id else {}),
             "status": self.status,
             "prompt": self.prompt,
             "provider": self.provider,
@@ -783,6 +787,7 @@ class TurnSnapshot:
             shutil.rmtree(self.root, ignore_errors=True)
             return False
         self.status = "complete"
+        self.finalized_at = _now()
         _write_manifest(self)
         return True
 
@@ -797,6 +802,7 @@ def begin_turn(
     prompt: str = "",
     provider: str = "",
     model: str = "",
+    turn_id: str = "",
 ) -> TurnSnapshot | None:
     """Open a snapshot for the current agent turn and bind it to the context."""
     if not _enabled():
@@ -811,6 +817,7 @@ def begin_turn(
         prompt=str(prompt or "").replace("\x00", "")[:4000],
         provider=str(provider or "")[:200],
         model=str(model or "")[:300],
+        turn_id=str(turn_id or "")[:128],
     )
     _current.set(snapshot)
     return snapshot

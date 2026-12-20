@@ -1098,7 +1098,10 @@ async def test_recovery_releases_storage_only_when_the_run_left_no_file(
     if disk_entry == "artifact":
         path.write_text("Durable data written before the database reply.", encoding="utf-8")
     if disk_entry == "symlink":
-        path.symlink_to(folder / "missing")
+        try:
+            path.symlink_to(folder / "missing")
+        except OSError:
+            pytest.skip("symlink creation is unavailable on this Windows host")
 
     next_run = await life._admit(session.id, now + timedelta(hours=5), 100, 10)
     assert bool(next_run) is (disk_entry is None)

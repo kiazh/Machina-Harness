@@ -111,6 +111,21 @@ _SPECS: dict[str, LazySpec] = {
     "maintenance": LazySpec(
         "machina.cli.maintenance", "maintenance_app", "Purge archived worker sessions."
     ),
+    "receipt": LazySpec("machina.cli.receipt", "app", "Export, verify, and attach Work Receipts."),
+    "context-os": LazySpec(
+        "machina.cli.context_os", "app", "Portable Context OS: MCP server, store, and Agent Plugin."
+    ),
+    "resident": LazySpec(
+        "machina.cli.resident",
+        "app",
+        "Maki private resident: receipts, vault, budgets, channels, voice.",
+    ),
+    "fleet": LazySpec(
+        "machina.cli.fleet", "app", "Control fleet: external agents, worktrees, ship, triggers."
+    ),
+    "team": LazySpec(
+        "machina.cli.team", "app", "Manage durable teams, roles, invitations, and session ACLs."
+    ),
 }
 
 

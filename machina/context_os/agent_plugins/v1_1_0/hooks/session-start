@@ -1,0 +1,5 @@
+#!/bin/sh
+# Agent Plugins 1.1 portable SessionStart hook: bounded context guidance.
+# Reads and discards the event JSON from stdin; unknown properties are ignored.
+cat >/dev/null 2>&1 || true
+printf '%s' '{"additional_context":"Machina Context OS MCP tools are available: context_compress/context_decompress, context_checkpoint, context_search/context_read, artifact_search/artifact_read, memory_remember/memory_recall/memory_digest. For long transcripts or oversized tool output, call context_compress with structured entries, keep the returned compression_id and artifact ids, and recover exact evidence with context_decompress or artifact_read. Search/read outputs disclose omissions and return revision-bound cursors that must be restarted after writes. Do not store secrets: values are redacted before persistence."}'

@@ -634,6 +634,22 @@ async def resident_memory_set(gw: Gateway, params: dict[str, Any]) -> dict[str, 
         confidence = float(confidence_raw)
     except (TypeError, ValueError):
         raise RpcError(INVALID_PARAMS, "confidence must be a number") from None
+    key = key.strip()
+    value = value.strip()
+    if not key or not value:
+        raise RpcError(INVALID_PARAMS, "core memory key and value are required")
+    if len(key) > 120 or len(value) > 2_000:
+        raise RpcError(INVALID_PARAMS, "core memory entry is too large")
+    # Fail closed before touching the database when the encrypted vault is
+    # locked, corrupt, or has unsafe permissions.
+    from machina.resident import vault as resident_vault
+
+    try:
+        resident_vault.ensure_memory_vault_ready()
+    except resident_vault.VaultError as error:
+        raise RpcError(
+            INVALID_PARAMS, f"private vault unavailable: {resident_vault.vault_failure(error)}"
+        ) from None
     try:
         row = await resident_store.upsert_core_memory(
             key,
@@ -645,12 +661,26 @@ async def resident_memory_set(gw: Gateway, params: dict[str, Any]) -> dict[str, 
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
+    try:
+        resident_vault.store_memory_copy(row, provenance_source="resident.memory.set")
+    except resident_vault.VaultError as error:
+        raise RpcError(
+            INVALID_PARAMS, f"private vault write failed: {resident_vault.vault_failure(error)}"
+        ) from None
     return {"entry": row}
 
 
 async def resident_memory_add(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     _require_local_transport(gw, "resident.memory.add")
     gw.require_db()
+    from machina.resident import vault as resident_vault
+
+    try:
+        resident_vault.ensure_memory_vault_ready()
+    except resident_vault.VaultError as error:
+        raise RpcError(
+            INVALID_PARAMS, f"private vault unavailable: {resident_vault.vault_failure(error)}"
+        ) from None
     try:
         row = await resident_store.add_core_memory(
             _str(params, "value", max_len=2_000),
@@ -661,6 +691,16 @@ async def resident_memory_add(gw: Gateway, params: dict[str, Any]) -> dict[str, 
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
+    try:
+        resident_vault.store_memory_copy(row, provenance_source="resident.memory.add")
+    except resident_vault.VaultError as error:
+        # Roll back the database row so a memory is never saved without its
+        # encrypted vault copy.
+        if row.get("key"):
+            await resident_store.forget_core_memory(str(row["key"]))
+        raise RpcError(
+            INVALID_PARAMS, f"private vault write failed: {resident_vault.vault_failure(error)}"
+        ) from None
     return {"entry": row}
 
 
@@ -668,7 +708,22 @@ async def resident_memory_forget(gw: Gateway, params: dict[str, Any]) -> dict[st
     _require_local_transport(gw, "resident.memory.forget")
     gw.require_db()
     key = _str(params, "key", max_len=120)
-    return {"removed": await resident_store.forget_core_memory(key)}
+    from machina.resident import vault as resident_vault
+
+    try:
+        resident_vault.ensure_memory_vault_ready()
+    except resident_vault.VaultError as error:
+        raise RpcError(
+            INVALID_PARAMS, f"private vault unavailable: {resident_vault.vault_failure(error)}"
+        ) from None
+    removed = await resident_store.forget_core_memory(key)
+    try:
+        resident_vault.delete_memory_copies(key.strip())
+    except resident_vault.VaultError as error:
+        raise RpcError(
+            INVALID_PARAMS, f"private vault delete failed: {resident_vault.vault_failure(error)}"
+        ) from None
+    return {"removed": removed}
 
 
 async def resident_grant_create(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
@@ -704,6 +759,30 @@ async def resident_grant_create(gw: Gateway, params: dict[str, Any]) -> dict[str
         )
     except resident_store.ResidentError as error:
         raise RpcError(INVALID_PARAMS, str(error)) from None
+    from machina.resident import receipts
+
+    if getattr(resident_store.db, "connected", False):
+        await receipts.emit(
+            "grant",
+            "grant.create",
+            subject=",".join(operations)[:200],
+            grant_id=str(grant.get("id") or ""),
+            outcome="created",
+            payload={
+                "grantId": str(grant.get("id") or ""),
+                "operations": operations,
+                "sessionCount": len(sessions or []),
+                "targetCount": len(targets or []),
+                "includeWorkers": include_workers,
+                "maxActions": max_actions,
+                "hours": hours,
+                "createdBy": "operator",
+            },
+            limits_disclosed=[
+                "Grants are operator-created, narrowly scoped, expiring, revocable, and never created or widened by the resident or channel senders."
+            ],
+            provenance={"surface": "grant"},
+        )
     return {"grant": resident_store.grant_view(grant)}
 
 
@@ -718,7 +797,22 @@ async def resident_grant_revoke(gw: Gateway, params: dict[str, Any]) -> dict[str
     _require_local_transport(gw, "resident.grant.revoke")
     gw.require_db()
     grant_id = _str(params, "grantId", max_len=64)
-    return {"revoked": await resident_store.revoke_grant(grant_id)}
+    revoked = await resident_store.revoke_grant(grant_id)
+    from machina.resident import receipts
+
+    if getattr(resident_store.db, "connected", False):
+        await receipts.emit(
+            "grant",
+            "grant.revoke",
+            grant_id=grant_id,
+            outcome="revoked" if revoked else "noop",
+            payload={"grantId": grant_id, "revoked": revoked, "revokedBy": "operator"},
+            limits_disclosed=[
+                "Revocation is immediate for subsequent authority checks; in-flight effects already executed are not undone."
+            ],
+            provenance={"surface": "grant"},
+        )
+    return {"revoked": revoked}
 
 
 async def resident_approval_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

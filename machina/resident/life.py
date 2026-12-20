@@ -18,7 +18,7 @@ from machina.core.config import config
 from machina.db.connection import db
 from machina.memory.redaction import redact_diagnostic
 from machina.observability.instrumentation import log_event
-from machina.resident import initiative, presence, self_model, store
+from machina.resident import initiative, platform_support, presence, self_model, store
 
 OPERATION = "resident.life.write"
 PROFILE = store.DEFAULT_PROFILE_KEY
@@ -76,20 +76,44 @@ def _valid_artifact_name(name: Any, *, run_id: uuid.UUID | None = None) -> bool:
 
 def _runs_without_artifacts(run_ids: list[uuid.UUID]) -> list[uuid.UUID]:
     """Release only reservations whose canonical filenames are all absent."""
-    if not fsops.dir_fd_supported(os.stat):
-        return []
+    if fsops.dir_fd_supported(os.stat):
+        try:
+            root = os.open(workspace(), fsops.dir_flags())
+        except FileNotFoundError:
+            return run_ids
+        except OSError:
+            return []
+        try:
+            missing = []
+            for run_id in run_ids:
+                for suffix in ARTIFACT_FORMATS:
+                    try:
+                        os.stat(f"{run_id}.{suffix}", dir_fd=root, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        break
+                    else:
+                        break
+                else:
+                    missing.append(run_id)
+            return missing
+        finally:
+            fsops.close_quietly(root)
+    # Windows has no dir_fd: inspect canonical names with lstat, refusing a
+    # link-like workspace and treating any directory entry (including a dangling
+    # symlink/junction) as a possible artifact so storage stays reserved.
+    folder = workspace()
     try:
-        root = os.open(workspace(), fsops.dir_flags())
-    except FileNotFoundError:
-        return run_ids
-    except OSError:
-        return []
-    try:
+        if not folder.exists():
+            return run_ids
+        if platform_support.is_link_like(folder) or not folder.is_dir():
+            return []
         missing = []
         for run_id in run_ids:
             for suffix in ARTIFACT_FORMATS:
                 try:
-                    os.stat(f"{run_id}.{suffix}", dir_fd=root, follow_symlinks=False)
+                    os.lstat(folder / f"{run_id}.{suffix}")
                 except FileNotFoundError:
                     continue
                 except OSError:
@@ -99,8 +123,8 @@ def _runs_without_artifacts(run_ids: list[uuid.UUID]) -> list[uuid.UUID]:
             else:
                 missing.append(run_id)
         return missing
-    finally:
-        fsops.close_quietly(root)
+    except OSError:
+        return []
 
 
 def _clock() -> datetime:
@@ -329,6 +353,18 @@ async def delete_project(project_id: str) -> bool:
     project record and its scheduling slot are removed.
     """
     identifier = uuid.UUID(project_id)
+    from machina.resident import vault as vault_module
+
+    handle = vault_module.Vault()
+    vault_ids: list[str] = []
+    state = handle.state()
+    if state == "ready":
+        # Collect this project's encrypted artifact copies before deleting so
+        # the vault delete is a single all-or-nothing index write.
+        vault_ids = [item["id"] for item in handle.find(kind="artifact", tag=str(identifier))]
+    elif state not in ("uninitialized",):
+        # Key loss/corruption must not silently leave private ciphertext behind.
+        handle.require_ready()
     async with db.acquire() as conn, conn.transaction():
         await conn.fetchval(
             "SELECT TRUE FROM resident_life WHERE profile_key=$1 FOR UPDATE", PROFILE
@@ -338,7 +374,11 @@ async def delete_project(project_id: str) -> bool:
             PROFILE,
             identifier,
         )
-        return deleted is not None
+        if deleted is None:
+            return False
+    if vault_ids:
+        handle.delete_many(vault_ids)
+    return True
 
 
 def _availability(settings: Any) -> tuple[bool, str]:
@@ -552,8 +592,34 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             and spent["cost"] + cost <= settings["daily_cost_micros"]
             and spent["bytes"] + ARTIFACT_LIMIT <= settings["storage_bytes"]
         )
+        reason = "" if enough else "Personal activity budget exhausted"
+        unified: dict[str, Any] | None = None
+        if enough:
+            from machina.resident import budgets
+
+            try:
+                unified = await budgets.reserve(
+                    "personal_cycle",
+                    action_key="resident.life.cycle",
+                    tokens=tokens,
+                    cost_micros=cost,
+                    actions=1,
+                    storage_bytes=ARTIFACT_LIMIT,
+                    profile_key=PROFILE,
+                    connection=conn,
+                    require_unpaused=True,
+                    require_vault=True,
+                    now=now,
+                )
+            except budgets.BudgetUnavailable:
+                enough = False
+                reason = "Personal activity budget unavailable"
+            else:
+                if not unified.get("allowed"):
+                    enough = False
+                    reason = f"Personal activity budget: {unified.get('reason') or 'denied'}"
         next_at = now + timedelta(seconds=settings["interval_seconds"])
-        if not enough:
+        if not enough and reason == "Personal activity budget exhausted":
             next_at = max(
                 next_at, datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC)
             )
@@ -561,17 +627,18 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             "UPDATE resident_life SET next_at=$2, reason=$3 WHERE profile_key=$1",
             PROFILE,
             next_at,
-            "" if enough else "Personal activity budget exhausted",
+            reason,
         )
         if not enough:
             return None
+        reservation_id = uuid.UUID(str((unified or {}).get("reservationId")))
         run_id = uuid.uuid4()
         await conn.execute(
             """
             INSERT INTO resident_life_runs
                 (id,profile_key,status,budget_day,reserved_tokens,reserved_cost_micros,
-                 reserved_bytes,started_at,expires_at,may_have_dispatched)
-            VALUES ($1,$2,'running',$3,$4,$5,$6,$7,$8,FALSE)
+                 reserved_bytes,started_at,expires_at,may_have_dispatched,budget_reservation_id)
+            VALUES ($1,$2,'running',$3,$4,$5,$6,$7,$8,FALSE,$9)
             """,
             run_id,
             PROFILE,
@@ -581,6 +648,40 @@ async def _admit(session_id: uuid.UUID, now: datetime, tokens: int, cost: int) -
             ARTIFACT_LIMIT,
             now,
             now + timedelta(seconds=LEASE_SECONDS),
+            reservation_id,
+        )
+        # Fail-closed receipt: committed in the same transaction as the run
+        # admission, before any provider call happens.
+        from machina.resident import receipts
+
+        await receipts.emit(
+            "personal_cycle",
+            "personal_cycle.start",
+            subject="personal-cycle",
+            session_id=str(session_id),
+            grant_id=str(settings["grant_id"]) if settings.get("grant_id") else None,
+            budget_snapshot=(unified or {}).get("snapshot"),
+            action_detail={
+                "argv": [],
+                "cwd": str(workspace()),
+                "sandbox": "fixed-personal-workspace",
+            },
+            outcome="started",
+            payload={
+                "runId": str(run_id),
+                "budgetDay": day.isoformat(),
+                "reservedTokens": tokens,
+                "reservedCostMicros": cost,
+                "storageAllowanceBytes": ARTIFACT_LIMIT,
+                "vaultBacked": True,
+            },
+            limits_disclosed=[
+                "Personal cycle has no model-facing shell, connector, browser, screen, or microphone tools; its only write path is the fixed personal workspace plus an encrypted vault copy.",
+                "Budget admission is conservative against configured model pricing and output limits; actual provider billing may differ.",
+            ],
+            provenance={"surface": "personal-cycle"},
+            source_ref=f"resident_life_run:{run_id}",
+            connection=conn,
         )
         return run_id
 
@@ -937,7 +1038,12 @@ async def interrupt(session_id: uuid.UUID) -> bool:
     return result.endswith(" 1")
 
 
-async def _write_artifact(run_id: uuid.UUID, session_id: uuid.UUID, activity: Activity) -> str:
+async def _write_artifact(
+    run_id: uuid.UUID,
+    session_id: uuid.UUID,
+    activity: Activity,
+    project_id: uuid.UUID | None = None,
+) -> str:
     from machina.permissions.broker import clear_execution_context, permission_broker
     from machina.permissions.policy import build_request
     from machina.permissions.tools import action_for_tool
@@ -945,14 +1051,14 @@ async def _write_artifact(run_id: uuid.UUID, session_id: uuid.UUID, activity: Ac
 
     root = workspace()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink() or root.resolve() != root:
+    if platform_support.is_link_like(root) or root.resolve() != root:
         raise ValueError("personal workspace must be an ordinary directory")
     name = f"{run_id}.{activity.format}"
     if not _valid_artifact_name(name, run_id=run_id):
         raise ValueError("unknown personal artifact filename")
     text = activity.text
     target = root / name
-    if target.exists() or target.is_symlink():
+    if target.exists() or platform_support.is_link_like(target):
         raise ValueError("personal artifact already exists")
     spec = action_for_tool("write_file", {"path": name, "content": text})
     request = build_request(
@@ -975,7 +1081,64 @@ async def _write_artifact(run_id: uuid.UUID, session_id: uuid.UUID, activity: Ac
         await write_file(name, text)
     finally:
         clear_execution_context()
+    # Private data vault copy: fail closed so a cycle never publishes an
+    # artifact without its encrypted, provenance-tagged vault record.
+    from machina.resident import vault as vault_module
+
+    handle = vault_module.Vault()
+    handle.put(
+        "artifact",
+        f"life:{run_id}:{name}",
+        {
+            "text": text,
+            "artifact": name,
+            "format": activity.format,
+            "projectId": str(project_id or activity.project_id or ""),
+        },
+        provenance={
+            "source": "personal_cycle",
+            "runId": str(run_id),
+            "sessionId": str(session_id),
+            "artifact": name,
+            "projectId": str(project_id or activity.project_id or ""),
+        },
+        redaction={"mode": "encrypted"},
+        tags=["life", "artifact", str(project_id or activity.project_id or "")],
+    )
     return name
+
+
+async def _settle_cycle_budget(
+    conn: Any,
+    run: uuid.UUID,
+    *,
+    actual_storage_bytes: int | None = None,
+    fallback: bool = False,
+) -> bool:
+    """Settle the unified budget reservation tied to a personal cycle run."""
+    reservation = await conn.fetchval(
+        "SELECT budget_reservation_id FROM resident_life_runs WHERE id=$1", run
+    )
+    if not reservation:
+        return False
+    from machina.resident import budgets
+
+    try:
+        return await budgets.settle(
+            str(reservation),
+            actual_storage_bytes=actual_storage_bytes,
+            connection=conn,
+        )
+    except Exception as error:
+        if not fallback:
+            raise
+        log_event(
+            "resident.life.budget_settle_failed",
+            level="warning",
+            run_id=run,
+            error=type(error).__name__,
+        )
+        return False
 
 
 async def _commit(
@@ -1029,6 +1192,31 @@ async def _commit(
                 from machina.observability.diagnostics import record_failure
 
                 record_failure("resident.life.self_model", error)
+            await _settle_cycle_budget(conn, run, actual_storage_bytes=0, fallback=True)
+            from machina.resident import receipts
+
+            grant_id = await conn.fetchval(
+                "SELECT grant_id FROM resident_life WHERE profile_key=$1", PROFILE
+            )
+            await receipts.emit(
+                "personal_cycle",
+                "personal_cycle.rest",
+                subject="rest",
+                session_id=str(session_id),
+                grant_id=str(grant_id) if grant_id else None,
+                outcome="rested",
+                payload={
+                    "runId": str(run),
+                    "drive": activity.drive or "rest",
+                    "nextCheckHours": activity.next_check_hours,
+                },
+                limits_disclosed=[
+                    "A rest cycle performed one bounded model call and wrote no artifact; storage allowance was refunded."
+                ],
+                provenance={"surface": "personal-cycle"},
+                source_ref=f"resident_life_run:{run}",
+                connection=conn,
+            )
             return None
         project = activity.project_id
         if activity.action == "start":
@@ -1058,7 +1246,7 @@ async def _commit(
             if updated is None:
                 return None
             title, interest = updated["title"], updated["interest"]
-        artifact = await _write_artifact(run, session_id, activity)
+        artifact = await _write_artifact(run, session_id, activity, project)
         revision = hashlib.sha256(activity.text.encode()).hexdigest()
         await conn.execute(
             """
@@ -1113,6 +1301,49 @@ async def _commit(
             record_failure("resident.life.self_model", error)
         await _remember(
             conn, session_id, activity, title=title, interest=interest, artifact=artifact
+        )
+        artifact_bytes = len(activity.text.encode("utf-8"))
+        await _settle_cycle_budget(conn, run, actual_storage_bytes=artifact_bytes, fallback=False)
+        from machina.resident import receipts
+
+        grant_id = await conn.fetchval(
+            "SELECT grant_id FROM resident_life WHERE profile_key=$1", PROFILE
+        )
+        await receipts.emit(
+            "personal_cycle",
+            "personal_cycle.artifact",
+            subject=artifact,
+            session_id=str(session_id),
+            grant_id=str(grant_id) if grant_id else None,
+            artifact_hash=revision,
+            artifact_size=artifact_bytes,
+            outcome=activity.action
+            if activity.action in ("start", "continue", "finish", "abandon")
+            else "continue",
+            action_detail={
+                "argv": [],
+                "cwd": str(workspace()),
+                "sandbox": "fixed-personal-workspace",
+            },
+            payload={
+                "runId": str(run),
+                "projectId": str(project),
+                "artifact": artifact,
+                "revision": revision,
+                "bytes": artifact_bytes,
+                "action": activity.action,
+                "drive": activity.drive or "continue",
+                "artifactTitle": title,
+                "interest": interest,
+                "vaultCopy": True,
+            },
+            limits_disclosed=[
+                "Artifact hash is the SHA-256 of the UTF-8 text written to the fixed personal workspace and its encrypted vault copy.",
+                "Personal artifact content may reflect model creativity; it is not externally verified fact unless the operator reviews it.",
+            ],
+            provenance={"surface": "personal-cycle"},
+            source_ref=f"resident_life_run:{run}",
+            connection=conn,
         )
         return artifact
 
@@ -1261,6 +1492,56 @@ async def _finish_cycle(
         if status is None:
             status = await conn.fetchval(
                 "SELECT status FROM resident_life_runs WHERE id=$1", run_id
+            )
+        # Conservative settlement: tokens/cost/actions stay counted, storage
+        # allowance is refunded only when the cycle settled it explicitly.
+        await _settle_cycle_budget(conn, run_id, actual_storage_bytes=None, fallback=True)
+        try:
+            from machina.resident import receipts
+
+            run_row = await conn.fetchrow(
+                "SELECT id, status, project_id, artifact, revision, budget_reservation_id, error "
+                "FROM resident_life_runs WHERE id=$1",
+                run_id,
+            )
+            grant_id = await conn.fetchval(
+                "SELECT grant_id FROM resident_life WHERE profile_key=$1", PROFILE
+            )
+            profile_session = await conn.fetchval(
+                "SELECT session_id::text FROM resident_profile WHERE profile_key=$1", PROFILE
+            )
+            await receipts.emit(
+                "personal_cycle",
+                "personal_cycle.finish",
+                subject="personal-cycle",
+                session_id=str(profile_session) if profile_session else None,
+                grant_id=str(grant_id) if grant_id else None,
+                budget_snapshot=None,
+                outcome=str(status or outcome or "unknown"),
+                payload={
+                    "runId": str(run_id),
+                    "status": str(status or outcome or "unknown"),
+                    "projectId": str(run_row["project_id"])
+                    if run_row and run_row["project_id"]
+                    else None,
+                    "artifact": run_row["artifact"] if run_row else None,
+                    "revision": run_row["revision"] if run_row else None,
+                    "errorPresent": bool(run_row and run_row["error"]),
+                },
+                limits_disclosed=[
+                    "Finish outcome is recorded once; a failed or interrupted cycle is never reported as completed.",
+                    "An unknown outcome leaves budget reservations counted until the next cycle's reconciliation.",
+                ],
+                provenance={"surface": "personal-cycle"},
+                source_ref=f"resident_life_run:{run_id}:finish",
+                connection=conn,
+            )
+        except Exception as error:
+            log_event(
+                "resident.life.finish_receipt_failed",
+                level="warning",
+                run_id=run_id,
+                error=type(error).__name__,
             )
         if status == "failed":
             try:

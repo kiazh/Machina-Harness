@@ -4,6 +4,7 @@ import Foundation
     @MainActor static func main() async throws {
         ScreenRequestCheck.run()
         VoiceShortcutBindingCheck.run()
+        VoicePrivacyCheck.run()
         MakiOperatorFixCheck.run()
         NotchPolishCheck.run()
         DesktopYieldCoverageCheck.run()

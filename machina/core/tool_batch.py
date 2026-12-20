@@ -29,6 +29,8 @@ from typing import Any, Protocol
 
 from rich.console import Console
 
+from machina.control_plane.hooks import emit_tool_hook
+from machina.core.agent_plugin_runtime import deny_by_plugin_hook, post_tool_hook_result
 from machina.core.agent_support import tool_outcome as _tool_outcome
 from machina.core.background_tasks import await_joined, joined_teardown
 from machina.core.config import config
@@ -706,6 +708,7 @@ class ToolBatchExecutor:
         tool_name = item["name"]
         tool_args = item["args"]
         audit_log("tool_call_start", session_id=str(session_id), tool_name=tool_name)
+        emit_tool_hook("tool.before", session_id, tool_name, tool_args=tool_args)
         run = _ToolRun(
             item=item,
             session_id=session_id,
@@ -748,10 +751,15 @@ class ToolBatchExecutor:
         item["_failed"] = bool(getattr(result, "is_error", False)) or str(result).startswith(
             "Error:"
         )
+        if isinstance(_exit_code := getattr(result, "returncode", None), int):
+            item["_exit_code"] = _exit_code
         note_skill_read(tool_name, result, tool_args, failed=item["_failed"])
         item["result"] = str(result)
         mask_turn_contact(item, tool_name)
         item["elapsed_ms"] = (time.monotonic() - run.start) * 1000
+        emit_tool_hook(
+            "tool.after", session_id, tool_name, result=result, elapsed_ms=int(item["elapsed_ms"])
+        )
 
     async def _invoke_tool(self, run: _ToolRun) -> bool:
         """Bind caller scope, publish authority, and run the authorized call.
@@ -792,7 +800,8 @@ class ToolBatchExecutor:
         ``approval_timeout`` (0 = wait for the human) may end that wait.
         """
         request = await self._bounded_request(run)
-        if not await self._guard_tool(run, request):
+        run.item["_request_id"] = getattr(request, "request_id", "") or ""
+        if await deny_by_plugin_hook(run, request) or not await self._guard_tool(run, request):
             return False
         await self._execute_tool(run)
         return True
@@ -957,4 +966,4 @@ class ToolBatchExecutor:
                 label="tool_batch.cancelled_execution",
             )
             raise
-        run.result = result
+        run.result = await post_tool_hook_result(run, result)

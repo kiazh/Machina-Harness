@@ -149,12 +149,12 @@ def test_canonical_counts_match_live_sources() -> None:
 
     commands_doc = (ROOT / "docs" / "COMMAND_SURFACE.md").read_text(encoding="utf-8")
     slash_names = set(re.findall(r"^\| `/([a-z0-9-]+)`", commands_doc, re.M))
-    assert counts["slash_commands"] == len(slash_names) == 59
+    assert counts["slash_commands"] == len(slash_names) == 60
 
     from machina import cli
 
     assert counts["cli_commands"] == len(cli.app.registered_commands) == 49
-    assert counts["cli_groups"] == len(cli.app.registered_groups) == 18
+    assert counts["cli_groups"] == len(cli.app.registered_groups) == 23
 
     # Known drift found by the audit: the old map claimed 53 skins and omitted
     # two supported subscription auth flows.
@@ -188,6 +188,7 @@ def test_no_invented_backticked_names() -> None:
     allowed |= {
         "assembler",
         "config-set",
+        "context-os",
         "context.read",
         "context_prep",
         "context_prompt",
@@ -205,6 +206,7 @@ def test_no_invented_backticked_names() -> None:
         "rag.read",
         "request_gate",
         "request_projection",
+        "resident",
         "skill.read",
         "upgrade",
     }
@@ -223,8 +225,9 @@ def test_deep_brief_has_no_secrets_or_private_paths() -> None:
 
 def test_deep_brief_size_and_depth_budget() -> None:
     text = _brief()
-    assert len(text) <= 34_000
-    assert get_token_count(text) <= 7_600
+    # Context OS (standalone server/CLI/plugin) adds ~300 chars of surface prose.
+    assert len(text) <= 34_600
+    assert get_token_count(text) <= 7_750
     for required in (
         "## Identity and scope",
         "## Architecture and request lifecycle",

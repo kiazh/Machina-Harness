@@ -1047,8 +1047,8 @@ def normalize_request(req: ActionRequest) -> ActionRequest:
 def _inside_workspace(path: str, root: Path | None = None) -> bool:
     """Request-bound containment: the approved workspace root, not the live global."""
     try:
-        base = root if root is not None else workspace_root()
-        return Path(path).resolve().is_relative_to(base)
+        base = Path(root if root is not None else workspace_root()).expanduser().resolve()
+        return Path(path).expanduser().resolve().is_relative_to(base)
     except Exception as _boundary_error:
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("policy.inside_workspace", _boundary_error)

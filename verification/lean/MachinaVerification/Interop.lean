@@ -29,20 +29,24 @@ def platformScopesModel (key : String) : List String :=
   | "opencode" => ["project", "global"]
   | "codex" => ["global"]
   | "hermes" => ["global"]
+  | "claude" => ["project", "global"]
   | _ => []
 
 theorem platformScopesModel_values :
     platformScopesModel "opencode" = ["project", "global"] ∧
       platformScopesModel "codex" = ["global"] ∧
       platformScopesModel "hermes" = ["global"] ∧
+      platformScopesModel "claude" = ["project", "global"] ∧
       platformScopesModel "unknown" = [] := by decide
 
 def removeSupportedModel (key : String) : Bool :=
-  key == "codex" || key == "hermes"
+  key == "codex" || key == "hermes" || key == "claude"
 
 theorem removeSupportedModel_values :
     removeSupportedModel "opencode" = false ∧
-      removeSupportedModel "codex" = true ∧ removeSupportedModel "hermes" = true := by decide
+      removeSupportedModel "codex" = true ∧
+      removeSupportedModel "hermes" = true ∧
+      removeSupportedModel "claude" = true := by decide
 
 def effectiveScopeModel (supported : List String) (requested : String) : Option String :=
   if requested != "project" && requested != "global" then none
@@ -91,18 +95,21 @@ def promptMechanismModel (key : String) : Option PromptMechanism :=
   | "opencode" => some .dashDash
   | "codex" => some .stdinDash
   | "hermes" => some .queryFileStdin
+  | "claude" => some .dashDash
   | _ => none
 
 theorem promptMechanismModel_supported (key : String)
-    (h : key = "opencode" ∨ key = "codex" ∨ key = "hermes") :
+    (h : key = "opencode" ∨ key = "codex" ∨ key = "hermes" ∨ key = "claude") :
     promptMechanismModel key ≠ none := by
-  rcases h with rfl | rfl | rfl <;> decide
+  rcases h with rfl | rfl | rfl | rfl <;> decide
 
 theorem promptMechanismModel_unknown (key : String)
-    (h1 : key ≠ "opencode") (h2 : key ≠ "codex") (h3 : key ≠ "hermes") :
+    (h1 : key ≠ "opencode") (h2 : key ≠ "codex") (h3 : key ≠ "hermes")
+    (h4 : key ≠ "claude") :
     promptMechanismModel key = none := by
   unfold promptMechanismModel
   split
+  · contradiction
   · contradiction
   · contradiction
   · contradiction
@@ -118,6 +125,69 @@ theorem promptUsesStdinModel_values :
     promptUsesStdinModel .dashDash = false ∧
       promptUsesStdinModel .stdinDash = true ∧
       promptUsesStdinModel .queryFileStdin = true := by decide
+
+-- ─── Claude Code interop (`interop.py` claude platform) ──────────────────────
+
+/-- Claude Code `mcp add --scope` flag mapping (global -> user). -/
+def claudeScopeFlagModel (scope : String) : Option String :=
+  match scope with
+  | "project" => some "project"
+  | "global" => some "user"
+  | _ => none
+
+theorem claudeScopeFlagModel_values :
+    claudeScopeFlagModel "project" = some "project" ∧
+      claudeScopeFlagModel "global" = some "user" ∧
+      claudeScopeFlagModel "bogus" = none := by decide
+
+/-- Auth-required status reported from the CLI probe + MCP list health. -/
+def claudeAuthRequiredModel (loggedIn : Option Bool) (mcpNeedsAuth : Bool) : Option Bool :=
+  match loggedIn with
+  | some false => some true
+  | some true => if mcpNeedsAuth then some true else some false
+  | none => if mcpNeedsAuth then some true else none
+
+theorem claudeAuthRequiredModel_values :
+    claudeAuthRequiredModel (some false) false = some true ∧
+      claudeAuthRequiredModel (some false) true = some true ∧
+      claudeAuthRequiredModel (some true) false = some false ∧
+      claudeAuthRequiredModel (some true) true = some true ∧
+      claudeAuthRequiredModel none false = none ∧
+      claudeAuthRequiredModel none true = some true := by decide
+
+theorem claudeAuthRequiredModel_logged_out (mcpNeedsAuth : Bool) :
+    claudeAuthRequiredModel (some false) mcpNeedsAuth = some true := by
+  cases mcpNeedsAuth <;> rfl
+
+inductive ClaudeOutcomeModel where
+  | ok
+  | authRequired
+  | failed
+  | rawPassThrough
+  deriving DecidableEq, Repr
+
+/-- Print-mode JSON outcome classification (ok/auth-required/failed/raw). -/
+def claudeOutcomeModel (parsed returncodeZero payloadIsError authText : Bool) :
+    ClaudeOutcomeModel :=
+  if !parsed then
+    if returncodeZero then .rawPassThrough else .failed
+  else if returncodeZero && !payloadIsError then .ok
+  else if authText then .authRequired
+  else .failed
+
+theorem claudeOutcomeModel_ok_iff (parsed returncodeZero payloadIsError authText : Bool) :
+    claudeOutcomeModel parsed returncodeZero payloadIsError authText = .ok ↔
+      parsed = true ∧ returncodeZero = true ∧ payloadIsError = false := by
+  unfold claudeOutcomeModel
+  cases parsed <;> cases returncodeZero <;> cases payloadIsError <;> cases authText <;> decide
+
+theorem claudeOutcomeModel_auth_required_implies (parsed returncodeZero payloadIsError authText : Bool)
+    (h : claudeOutcomeModel parsed returncodeZero payloadIsError authText = .authRequired) :
+    parsed = true ∧ authText = true ∧
+      (returncodeZero = false ∨ payloadIsError = true) := by
+  unfold claudeOutcomeModel at h
+  cases parsed <;> cases returncodeZero <;> cases payloadIsError <;> cases authText <;>
+    simp_all
 
 -- ─── Bounded diagnostics (`interop.py:_bounded`) ────────────────────────────
 
@@ -343,7 +413,15 @@ theorem interop_constants :
 #guard promptMechanismModel "opencode" == some .dashDash
 #guard promptMechanismModel "codex" == some .stdinDash
 #guard promptMechanismModel "hermes" == some .queryFileStdin
+#guard promptMechanismModel "claude" == some .dashDash
 #guard promptMechanismModel "bogus" == none
+#guard claudeScopeFlagModel "project" == some "project"
+#guard claudeScopeFlagModel "global" == some "user"
+#guard claudeScopeFlagModel "bogus" == none
+#guard claudeAuthRequiredModel (some false) false == some true
+#guard claudeAuthRequiredModel (some true) false == some false
+#guard claudeOutcomeModel true true false false == .ok
+#guard claudeOutcomeModel true false true true == .authRequired
 #guard interopBoundedModel 5 [0, 0] [1, 2, 3, 4, 5, 6, 7] == [1, 2, 3, 0, 0]
 #guard interopBoundedModel 0 [0] [1] == []
 #guard verifyPresenceModel true false true true == true

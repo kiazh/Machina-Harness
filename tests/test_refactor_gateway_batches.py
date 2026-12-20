@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from machina.api.auth import AuthContext
 from machina.api.routes import a2a, mobile
 from machina.resident import batches
 
@@ -125,7 +126,8 @@ async def test_mobile_approvals_uses_one_batched_read(monkeypatch):
     monkeypatch.setattr("machina.resident.store.family_pending_approvals", family)
     monkeypatch.setattr("machina.resident.store.pending_approvals_for_sessions", batched)
 
-    result = await mobile.mobile_approvals(None, _auth=SimpleNamespace())
+    operator = AuthContext(principal="operator", scopes=frozenset(), method="api_key")
+    result = await mobile.mobile_approvals(None, auth=operator)
 
     assert [item["request_id"] for item in result["approvals"]] == ["batched", "family"]
     batched.assert_awaited_once()

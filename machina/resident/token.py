@@ -1,9 +1,10 @@
-"""Local notch token (0600) shared by the gateway API and the native shell.
+"""Local notch token (POSIX 0600; Windows user-profile file) shared by the gateway and notch.
 
-The notch is local, but it reaches the gateway over loopback HTTP. This token
-is a local-only credential: the API accepts it only on ``/rpc`` and only
-enables the ``resident.*`` surface while it matches. It is never accepted for
-host credentials or external-harness execution.
+The native macOS notch is local, but it reaches the gateway over loopback HTTP.
+This token is a local-only credential: the API accepts it only on ``/rpc`` and
+only enables the ``resident.*`` surface while it matches. It is never accepted
+for host credentials or external-harness execution. On Windows the token file
+inherits the user-profile ACL; POSIX uid/mode checks are not applied there.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from machina import fsops
 from machina.core.config import config
+from machina.resident import platform_support
 from machina.security.store_fence import store_lock
 
 TOKEN_ENV = "MACHINA_NOTCH_TOKEN"
@@ -45,14 +47,17 @@ def read_notch_token() -> str | None:
 
 def _read_token_file(path: Path, *, repair_permissions: bool = False) -> str | None:
     try:
-        if os.name == "nt" and path.is_symlink():
+        if platform_support.is_link_like(path):
             return None
-        descriptor = os.open(path, os.O_RDONLY | fsops.nofollow() | fsops.nonblock())
+        flags = os.O_RDONLY | fsops.nonblock() | platform_support.binary_flag()
+        if not platform_support.is_windows():
+            flags |= fsops.nofollow()
+        descriptor = os.open(path, flags)
         with os.fdopen(descriptor, "rb") as payload:
             info = os.fstat(payload.fileno())
             if not stat.S_ISREG(info.st_mode):
                 return None
-            if os.name != "nt":
+            if not platform_support.is_windows():
                 if info.st_uid != os.getuid() or info.st_nlink != 1:
                     return None
                 if info.st_mode & 0o077:
@@ -88,7 +93,7 @@ def ensure_notch_token() -> str:
                 payload.write(token + "\n")
                 payload.flush()
                 os.fsync(payload.fileno())
-            os.replace(temporary, path)
+            platform_support.replace_with_retry(temporary, path)
             fsops.fsync_dir_best_effort(path.parent)
         finally:
             if temporary is not None:

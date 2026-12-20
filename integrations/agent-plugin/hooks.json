@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "Observation-only hook wiring for Claude Code-style hook events. Records event type, tool name, timestamp, and session hash to ~/.machina/receipts/hooks/current.jsonl; never records arguments, tool output, or secrets.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/machina_receipt_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/machina_receipt_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/machina_receipt_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

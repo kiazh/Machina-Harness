@@ -85,6 +85,11 @@ GROUPS = (
     "storage",
     "debug",
     "maintenance",
+    "receipt",
+    "context-os",
+    "resident",
+    "fleet",
+    "team",
 )
 
 

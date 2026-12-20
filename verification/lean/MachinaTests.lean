@@ -448,7 +448,13 @@ def runM6Models (st : IO.Ref Tally) : IO Unit := do
       Interop.promptMechanismModel "opencode" == some .dashDash &&
       Interop.promptMechanismModel "codex" == some .stdinDash &&
       Interop.promptMechanismModel "hermes" == some .queryFileStdin &&
+      Interop.promptMechanismModel "claude" == some .dashDash &&
       Interop.promptMechanismModel "bogus" == none &&
+      Interop.platformScopesModel "claude" == ["project", "global"] &&
+      Interop.removeSupportedModel "claude" == true &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeOutcomeModel true false true true == .authRequired &&
       Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1) == [1, 1, 1, 0, 0] &&
       Interop.verifyPresenceModel true false true true == true &&
       Interop.verifyAbsenceModel true false true false == true &&
@@ -602,7 +608,8 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
   expectFixtureBool st fx "interop.platforms"
     (Interop.platformScopesModel "opencode" == ["project", "global"] &&
       Interop.platformScopesModel "codex" == ["global"] &&
-      Interop.platformScopesModel "hermes" == ["global"])
+      Interop.platformScopesModel "hermes" == ["global"] &&
+      Interop.platformScopesModel "claude" == ["project", "global"])
   expectFixtureTrue st fx "interop.argv"
   expectFixtureBool st fx "interop.effective_scope"
     (Interop.effectiveScopeModel (Interop.platformScopesModel "opencode") "project" ==
@@ -613,7 +620,8 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
   expectFixtureBool st fx "interop.literal_prompt"
     (Interop.promptMechanismModel "opencode" == some .dashDash &&
       Interop.promptMechanismModel "codex" == some .stdinDash &&
-      Interop.promptMechanismModel "hermes" == some .queryFileStdin)
+      Interop.promptMechanismModel "hermes" == some .queryFileStdin &&
+      Interop.promptMechanismModel "claude" == some .dashDash)
   expectFixtureBool st fx "interop.bounded"
     ((Interop.interopBoundedModel 5 [0, 0] (List.replicate 8 1)).length == 5)
   expectFixtureTrue st fx "interop.parse_listing"
@@ -637,6 +645,13 @@ def runM6Fixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit :
     ((Interop.commBoundedModel 100 [0, 0, 0] (List.replicate 1000 1)).length == 100 &&
       Interop.commSafeDepthModel 8 == true &&
       Interop.commSafeDepthModel 9 == false)
+  expectFixtureBool st fx "interop.claude"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeAuthRequiredModel (some false) true == some true &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired)
 
   expectFixtureBool st fx "desktop.computer_constants"
     (Desktop.COMPUTER_MAX_OUTPUT == 256000 &&
@@ -998,6 +1013,840 @@ def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
       Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
       Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
 
+def runWorkReceiptsModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.workreceipts.provenance"
+    (WorkReceipts.provenanceHonest .runtimeBound "machina" "turn_lifecycle" == true &&
+      WorkReceipts.provenanceHonest .runtimeBound "machina" "process_wrap" == false &&
+      WorkReceipts.provenanceHonest .observedHook "machina" "process_wrap" == true &&
+      WorkReceipts.provenanceHonest .reexecuted "machina" "turn_lifecycle" == false &&
+      WorkReceipts.wrapProvenance true true == .observedHook &&
+      WorkReceipts.wrapProvenance false true == .selfReported &&
+      WorkReceipts.wrapProvenance false false == .selfReported &&
+      WorkReceipts.effectiveProvenance .runtimeBound true == .reexecuted &&
+      WorkReceipts.provenanceAllowed .runtimeBound [.runtimeBound, .observedHook] == true &&
+      WorkReceipts.provenanceAllowed .selfReported [.runtimeBound] == false)
+  let entryA : WorkReceipts.FileDigest :=
+    { path := "a.py", beforeHash := some "h1", afterHash := some "h2" }
+  let entryB : WorkReceipts.FileDigest :=
+    { path := "b.py", beforeHash := none, afterHash := some "h3" }
+  let entryBad : WorkReceipts.FileDigest :=
+    { path := "a.py", beforeHash := some "h1", afterHash := some "hX" }
+  check st "model.workreceipts.hash_coverage"
+    (WorkReceipts.hashesMatch [entryA] [entryA, entryB] == true &&
+      WorkReceipts.hashesMatch [entryBad] [entryA] == false &&
+      WorkReceipts.coverageGaps ["a.py"] ["a.py", "b.py"] == ["b.py"] &&
+      WorkReceipts.coverageGaps ["a.py", "b.py"] ["a.py"] == [] &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryA] == true &&
+      WorkReceipts.diffBindingOk "abc" "abd" [entryA] [entryA] == false &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryB] == false &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryA, entryB] == false)
+  let ap : WorkReceipts.Approval :=
+    { approvalId := "req-1", digest := "d1", status := "completed", consumed := true,
+      claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 5,
+      expiresAt := 100, proposalArgv := ["pytest", "-q"] }
+  let action : WorkReceipts.Action :=
+    { approvalId := "req-1", approvalDigest := "d1", argv := ["pytest", "-q"], executedAt := 10 }
+  let replay : WorkReceipts.Action := { action with executedAt := 11 }
+  let expiredAction : WorkReceipts.Action := { action with executedAt := 200 }
+  let wrongScope : WorkReceipts.Action := { action with argv := ["pytest", "-q", "-k", "x"] }
+  let selfApproval : WorkReceipts.Approval := { ap with principal := "agent:harness" }
+  check st "model.workreceipts.approval_binding"
+    (WorkReceipts.approvalValidFor action ap == true &&
+      WorkReceipts.approvalValidFor expiredAction ap == false &&
+      WorkReceipts.approvalValidFor wrongScope ap == false &&
+      WorkReceipts.approvalValidFor action selfApproval == false &&
+      WorkReceipts.approvalValidFor action { ap with claimCount := 2 } == false &&
+      WorkReceipts.approvalValidFor action { ap with consumed := false } == false &&
+      WorkReceipts.noReplayPair action replay == false &&
+      WorkReceipts.noReplayPair action { action with approvalId := "req-2" } == true &&
+      WorkReceipts.approvalBindingOk [action] [ap] == true &&
+      WorkReceipts.approvalBindingOk [{ action with approvalDigest := "d2" }] [ap] == false)
+  let grantAction : WorkReceipts.Action :=
+    { approvalId := "", authority := "grant", grantId := "g1", grantRevoked := true,
+      grantCapability := "file.read", grantOperation := "process.exec" }
+  check st "model.workreceipts.grant_scope"
+    (WorkReceipts.grantOk grantAction == false &&
+      WorkReceipts.grantOk { grantAction with grantRevoked := false, grantCapability := "process.exec" } == true)
+  let okCheck : WorkReceipts.Check :=
+    { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+      completedAt := 10, finalDiffAt := 5 }
+  check st "model.workreceipts.check_final_diff"
+    (WorkReceipts.checkValid okCheck == true &&
+      WorkReceipts.checkValid { okCheck with completedAt := 4 } == false &&
+      WorkReceipts.checkValid { okCheck with onFinalDiff := false } == false &&
+      WorkReceipts.checkValid { okCheck with testsModified := true } == false &&
+      WorkReceipts.checkValid { okCheck with skipped := true } == false &&
+      WorkReceipts.checkValid { okCheck with exitCode := 1, result := "fail" } == false)
+  check st "model.workreceipts.test_edits"
+    (WorkReceipts.testEditFlagged "forbid" "tests/test_app.py" [] == true &&
+      WorkReceipts.testEditFlagged "forbid" "src/app.py" [] == false &&
+      WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["tests/test_app.py"] == false &&
+      WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["src/app.py"] == true &&
+      WorkReceipts.testEditFlagged "allow" "tests/test_app.py" [] == false)
+  let refs : List WorkReceipts.ArtifactRef := [{ artifactId := "art-1", contentHash := "h1" }]
+  let used : List WorkReceipts.ActionArtifact :=
+    [{ actionIndex := 0, artifactId := "art-1", contentHash := "h1" }]
+  check st "model.workreceipts.artifacts"
+    (WorkReceipts.artifactBindingOk refs used == true &&
+      WorkReceipts.artifactBindingOk refs [{ actionIndex := 0, artifactId := "art-1", contentHash := "h2" }] == false)
+  check st "model.workreceipts.disclosures"
+    (WorkReceipts.completeFlags
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 1, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == false &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := true, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := false } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 2, claimsComplete := false } == false)
+  let gate : WorkReceipts.GateInput :=
+    { provenance := .runtimeBound, allowedProvenance := [.runtimeBound, .observedHook],
+      declaredRequired := ["pytest -q"], passedCheckCommands := ["pytest -q"],
+      unsandboxedActions := 1, maxUnsandboxed := some 2, requireKnownCost := true,
+      costKnown := true, modelsAllowed := true, componentsAllowed := true,
+      approvalsOk := true, limitsDisclosed := true, basePolicyFromBaseRef := true,
+      baseCommitAncestor := true }
+  check st "model.workreceipts.policy_gate"
+    (WorkReceipts.policyGatePass gate == true &&
+      WorkReceipts.policyGatePass { gate with allowedProvenance := [.selfReported] } == false &&
+      WorkReceipts.policyGatePass { gate with passedCheckCommands := [] } == false &&
+      WorkReceipts.policyGatePass { gate with unsandboxedActions := 3 } == false &&
+      WorkReceipts.policyGatePass { gate with costKnown := false } == false &&
+      WorkReceipts.policyGatePass { gate with modelsAllowed := false } == false &&
+      WorkReceipts.policyGatePass { gate with componentsAllowed := false } == false &&
+      WorkReceipts.policyGatePass { gate with approvalsOk := false } == false &&
+      WorkReceipts.policyGatePass { gate with limitsDisclosed := false } == false &&
+      WorkReceipts.policyGatePass { gate with basePolicyFromBaseRef := false } == false &&
+      WorkReceipts.policyGatePass { gate with baseCommitAncestor := false } == false)
+  check st "model.workreceipts.base_policy"
+    (WorkReceipts.baseBranchPolicyOk "main" "main" true == true &&
+      WorkReceipts.baseBranchPolicyOk "refs/heads/main" "main" true == true &&
+      WorkReceipts.baseBranchPolicyOk "feature" "main" true == false &&
+      WorkReceipts.baseBranchPolicyOk "main" "main" false == false)
+
+def runWorkReceiptsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureTrue st fx "workreceipt.provenance.runtime_valid"
+  expectFixtureTrue st fx "workreceipt.provenance.observed_valid"
+  expectFixtureFalse st fx "workreceipt.provenance.inflation"
+  expectFixtureBool st fx "workreceipt.provenance.wrap_observed"
+    (WorkReceipts.wrapProvenance true true == .observedHook)
+  expectFixtureBool st fx "workreceipt.provenance.wrap_self"
+    (WorkReceipts.wrapProvenance false true == .selfReported)
+  expectFixtureBool st fx "workreceipt.provenance.reexecuted_effective"
+    (WorkReceipts.effectiveProvenance .runtimeBound true == .reexecuted)
+  expectFixtureTrue st fx "workreceipt.provenance.allowed"
+  -- Python fixture asserts provenance_allowed("self_reported", ["runtime_bound"]) is False
+  expectFixtureBool st fx "workreceipt.provenance.disallowed"
+    (WorkReceipts.provenanceAllowed .selfReported [.runtimeBound] == false)
+  expectFixtureBool st fx "workreceipt.check.final_valid"
+    (WorkReceipts.checkValid
+      { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+        completedAt := 12, finalDiffAt := 10 } == true)
+  expectFixtureBool st fx "workreceipt.check.stale"
+    (WorkReceipts.checkValid
+      { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+        completedAt := 9, finalDiffAt := 10 } == false)
+  expectFixtureBool st fx "workreceipt.test_edit.forbid"
+    (WorkReceipts.testEditFlagged "forbid" "tests/test_app.py" [] == true)
+  expectFixtureBool st fx "workreceipt.test_edit.approved"
+    (WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["tests/test_app.py"] == false)
+  expectFixtureBool st fx "workreceipt.test_edit.unapproved"
+    (WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" [] == true)
+  expectFixtureBool st fx "workreceipt.disclosure.complete"
+    (WorkReceipts.disclosureConsistent
+      { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+        limitsCount := 3, claimsComplete := true } == true)
+  expectFixtureBool st fx "workreceipt.disclosure.false_complete"
+    (WorkReceipts.disclosureConsistent
+      { omissions := 1, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+        limitsCount := 3, claimsComplete := true } == false)
+  expectFixtureBool st fx "workreceipt.approval.valid"
+    (WorkReceipts.approvalValidFor
+      { approvalId := "req-1", approvalDigest := "d", argv := ["pytest", "-q"], executedAt := 5 }
+      { approvalId := "req-1", digest := "d", status := "completed", consumed := true,
+        claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 0,
+        expiresAt := 10, proposalArgv := ["pytest", "-q"] } == true)
+  expectFixtureBool st fx "workreceipt.approval.expired"
+    (WorkReceipts.approvalValidFor
+      { approvalId := "req-1", approvalDigest := "d", argv := ["pytest", "-q"], executedAt := 11 }
+      { approvalId := "req-1", digest := "d", status := "completed", consumed := true,
+        claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 0,
+        expiresAt := 10, proposalArgv := ["pytest", "-q"] } == false)
+def runStandardsModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.agents_choice_and_budget"
+    (StandardsCompat.instructionChoiceModel true true == some "AGENTS.override.md" &&
+      StandardsCompat.instructionChoiceModel false true == some "AGENTS.md" &&
+      StandardsCompat.instructionChoiceModel false false == none &&
+      StandardsCompat.instructionAllowanceModel 100 16000 == 100 &&
+      StandardsCompat.instructionAllowanceModel 5 20 == 5 &&
+      StandardsCompat.instructionAllowanceModel 0 20 == 0 &&
+      (StandardsCompat.instructionTruncateModel 20 (List.replicate 100 97)).length == 20 &&
+      StandardsCompat.instructionTruncateModel 200 [1, 2, 3] == [1, 2, 3] &&
+      (StandardsCompat.instructionFileCapModel 2 [1, 2, 3]).length == 2)
+  check st "model.agent_plugin_schema_and_allowlist"
+    (StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" &&
+      StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json" &&
+      !StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json" &&
+      !StandardsCompat.pluginComponentAllowedModel "1.0.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.0.0" "skills" &&
+      !StandardsCompat.pluginComponentAllowedModel "1.1.0" "bogus" &&
+      StandardsCompat.capabilityEffectiveModel true "skills" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "mcp" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "hooks" {} &&
+      StandardsCompat.capabilityEffectiveModel true "mcp"
+        { skills := true, mcp := true, hooks := false } &&
+      StandardsCompat.capabilityEffectiveModel true "hooks"
+        { skills := true, mcp := false, hooks := true })
+  check st "model.agent_plugin_name_and_paths"
+    (StandardsCompat.pluginNameValidModel [97, 98, 45, 49] &&
+      !StandardsCompat.pluginNameValidModel [] &&
+      !StandardsCompat.pluginNameValidModel [65, 98] &&
+      !StandardsCompat.pluginNameValidModel (List.replicate 65 97) &&
+      StandardsCompat.relativePathSafeModel ["skills", "demo"] &&
+      !StandardsCompat.relativePathSafeModel [] &&
+      !StandardsCompat.relativePathSafeModel ["..", "x"] &&
+      !StandardsCompat.relativePathSafeModel ["a", "."])
+  check st "model.apm_policy_and_narrowing"
+    (StandardsCompat.apmLockfileVersionValidModel "4" &&
+      !StandardsCompat.apmLockfileVersionValidModel "5" &&
+      !StandardsCompat.apmLockfileVersionValidModel "" &&
+      StandardsCompat.apmEnforcementValidModel "block" &&
+      !StandardsCompat.apmEnforcementValidModel "bogus" &&
+      StandardsCompat.apmPolicyAllowsModel "warn" true &&
+      !StandardsCompat.apmPolicyAllowsModel "block" true &&
+      StandardsCompat.apmPolicyAllowsModel "block" false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true).mcp == false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true).hooks == false &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } false true).mcp == true &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := false, hooks := false } false false).skills == true)
+  check st "model.mcp_stateless_negotiation_and_probe"
+    (StandardsCompat.MCP_MODERN_VERSION == "2026-07-28" &&
+      StandardsCompat.MCP_TASKS_EXTENSION == "io.modelcontextprotocol/tasks" &&
+      StandardsCompat.MCP_ERROR_HEADER_MISMATCH == -32020 &&
+      StandardsCompat.MCP_ERROR_MISSING_CLIENT_CAPABILITY == -32021 &&
+      StandardsCompat.MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 &&
+      StandardsCompat.MCP_MAX_MRTR_ROUNDS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLLS == 120 &&
+      StandardsCompat.MCP_DEFAULT_TASK_POLL_INTERVAL_MS == 250 &&
+      StandardsCompat.MCP_MIN_TASK_POLL_INTERVAL_MS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLL_INTERVAL_MS == 30000 &&
+      StandardsCompat.negotiateVersionModel ["2026-07-28", "2025-11-25"] ==
+        some "2026-07-28" &&
+      StandardsCompat.negotiateVersionModel ["2025-11-25"] == some "2025-11-25" &&
+      StandardsCompat.negotiateVersionModel ["1999-01-01"] == none &&
+      StandardsCompat.discoverActionModel true ["2026-07-28"] 0 [] == .modern &&
+      StandardsCompat.discoverActionModel true ["2025-11-25"] 0 [] == .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2026-07-28"] ==
+        .retrySupported &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2025-11-25"] ==
+        .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2099-01-01"] ==
+        .modernIncompatible &&
+      StandardsCompat.discoverActionModel false [] (-32601) [] == .legacyFallback)
+  check st "model.mcp_stateless_mrtr_headers_and_tasks"
+    (StandardsCompat.resultKindModel none == .complete &&
+      StandardsCompat.resultKindModel (some "input_required") == .inputRequired &&
+      StandardsCompat.resultKindModel (some "task") == .task &&
+      StandardsCompat.resultKindModel (some "weird") == .unknown &&
+      StandardsCompat.mrtrRetryAllowedModel "input_required" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "complete" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" true false false &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" false true true &&
+      StandardsCompat.headerValueSafeModel [104, 105] &&
+      !StandardsCompat.headerValueSafeModel [32, 104] &&
+      !StandardsCompat.headerValueSafeModel [] &&
+      StandardsCompat.headerEncodingNeedsBase64Model true false == false &&
+      StandardsCompat.headerEncodingNeedsBase64Model false false &&
+      StandardsCompat.headerEncodingNeedsBase64Model true true &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        (some "tools/list") "tools/list" == .ok &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28")
+        (some "2025-11-25") (some "tools/list") "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2025-11-25" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported &&
+      StandardsCompat.taskTransitionAllowedModel .working .completed &&
+      !StandardsCompat.taskTransitionAllowedModel .completed .working &&
+      StandardsCompat.taskIsTerminalStringModel "failed" &&
+      !StandardsCompat.taskIsTerminalStringModel "working" &&
+      StandardsCompat.taskPollIntervalMsModel 1 == 10 &&
+      StandardsCompat.taskPollIntervalMsModel 99999999 == 30000 &&
+      StandardsCompat.taskPollIntervalMsModel 250 == 250 &&
+      StandardsCompat.taskPollDecisionModel "working" 0 120 == "continue" &&
+      StandardsCompat.taskPollDecisionModel "working" 120 120 == "exhausted" &&
+      StandardsCompat.taskPollDecisionModel "completed" 0 120 == "terminal" &&
+      StandardsCompat.taskPollDecisionModel "input_required" 0 120 == "cancel_required")
+  check st "model.claude_interop"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeScopeFlagModel "bogus" == none &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeAuthRequiredModel (some true) true == some true &&
+      Interop.claudeAuthRequiredModel none false == none &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired &&
+      Interop.claudeOutcomeModel false false false false == .failed &&
+      Interop.claudeOutcomeModel false true false false == .rawPassThrough)
+
+def runStandardsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureBool st fx "agents.root_only"
+    (StandardsCompat.instructionChoiceModel false true == some "AGENTS.md")
+  expectFixtureBool st fx "agents.override_shadows"
+    (StandardsCompat.instructionChoiceModel true true == some "AGENTS.override.md" &&
+      StandardsCompat.instructionChoiceModel true false == some "AGENTS.override.md")
+  expectFixtureTrue st fx "agents.nested_chain_order"
+  expectFixtureTrue st fx "agents.include_exclude"
+  expectFixtureTrue st fx "agents.global_scope"
+  expectFixtureBool st fx "agents.budget_truncation"
+    (StandardsCompat.instructionAllowanceModel 1000 20 == 20 &&
+      StandardsCompat.instructionAllowanceModel 5 20 == 5 &&
+      StandardsCompat.instructionAllowanceModel 0 20 == 0 &&
+      (StandardsCompat.instructionTruncateModel 20 (List.replicate 100 97)).length == 20 &&
+      StandardsCompat.instructionTruncateModel 200 [1, 2, 3] == [1, 2, 3])
+  expectFixtureTrue st fx "agents.binary_and_invalid_utf8"
+  expectFixtureBool st fx "agents.disabled_and_missing"
+    (StandardsCompat.instructionChoiceModel false false == none)
+  expectFixtureBool st fx "agent_plugin.schema_versions"
+    (StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" &&
+      StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json" &&
+      !StandardsCompat.pluginSchemaSupportedModel
+        "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json")
+  expectFixtureBool st fx "agent_plugin.components_by_version"
+    (!StandardsCompat.pluginComponentAllowedModel "1.0.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "hooks" &&
+      StandardsCompat.pluginComponentAllowedModel "1.0.0" "skills" &&
+      StandardsCompat.pluginComponentAllowedModel "1.1.0" "mcp")
+  expectFixtureBool st fx "agent_plugin.capability_allowlist"
+    (StandardsCompat.capabilityEffectiveModel true "skills" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "mcp" {} &&
+      !StandardsCompat.capabilityEffectiveModel true "hooks" {} &&
+      StandardsCompat.capabilityEffectiveModel true "mcp"
+        { skills := true, mcp := true, hooks := false } &&
+      StandardsCompat.capabilityEffectiveModel true "hooks"
+        { skills := true, mcp := false, hooks := true })
+  expectFixtureBool st fx "agent_plugin.name_and_path_rules"
+    (StandardsCompat.pluginNameValidModel [97, 98, 45, 49] &&
+      !StandardsCompat.pluginNameValidModel [] &&
+      !StandardsCompat.pluginNameValidModel [65, 98] &&
+      !StandardsCompat.pluginNameValidModel (List.replicate 65 97) &&
+      StandardsCompat.relativePathSafeModel ["skills", "demo"] &&
+      !StandardsCompat.relativePathSafeModel ["..", "x"] &&
+      !StandardsCompat.relativePathSafeModel [] &&
+      !StandardsCompat.relativePathSafeModel ["a", "."])
+  expectFixtureTrue st fx "agent_plugin.symlink_escape"
+  expectFixtureBool st fx "apm.policy"
+    (StandardsCompat.apmEnforcementValidModel "off" &&
+      StandardsCompat.apmEnforcementValidModel "warn" &&
+      StandardsCompat.apmEnforcementValidModel "block" &&
+      !StandardsCompat.apmEnforcementValidModel "bogus" &&
+      StandardsCompat.apmPolicyAllowsModel "warn" true &&
+      !StandardsCompat.apmPolicyAllowsModel "block" true &&
+      StandardsCompat.apmPolicyAllowsModel "off" true)
+  expectFixtureBool st fx "apm.allowlist_narrowing"
+    ((StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } true true) ==
+        { skills := true, mcp := false, hooks := false } &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := true, hooks := true } false true) ==
+        { skills := true, mcp := true, hooks := true } &&
+      (StandardsCompat.narrowAllowlistModel
+        { skills := true, mcp := false, hooks := false } false false) ==
+        { skills := true, mcp := false, hooks := false })
+  expectFixtureBool st fx "apm.lockfile"
+    (StandardsCompat.apmLockfileVersionValidModel "4" &&
+      !StandardsCompat.apmLockfileVersionValidModel "5" &&
+      !StandardsCompat.apmLockfileVersionValidModel "")
+  expectFixtureTrue st fx "apm.bundle_and_project"
+  expectFixtureBool st fx "mcp.stateless.constants"
+    (StandardsCompat.MCP_MODERN_VERSION == "2026-07-28" &&
+      StandardsCompat.MCP_TASKS_EXTENSION == "io.modelcontextprotocol/tasks" &&
+      StandardsCompat.MCP_ERROR_HEADER_MISMATCH == -32020 &&
+      StandardsCompat.MCP_ERROR_MISSING_CLIENT_CAPABILITY == -32021 &&
+      StandardsCompat.MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 &&
+      StandardsCompat.MCP_MAX_MRTR_ROUNDS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLLS == 120 &&
+      StandardsCompat.MCP_DEFAULT_TASK_POLL_INTERVAL_MS == 250 &&
+      StandardsCompat.MCP_MIN_TASK_POLL_INTERVAL_MS == 10 &&
+      StandardsCompat.MCP_MAX_TASK_POLL_INTERVAL_MS == 30000)
+  expectFixtureBool st fx "mcp.stateless.negotiation"
+    (StandardsCompat.negotiateVersionModel ["2026-07-28", "2025-11-25"] ==
+        some "2026-07-28" &&
+      StandardsCompat.negotiateVersionModel ["2025-11-25"] == some "2025-11-25" &&
+      StandardsCompat.negotiateVersionModel ["2099-01-01"] == none)
+  expectFixtureBool st fx "mcp.stateless.discover_probe"
+    (StandardsCompat.discoverActionModel true ["2026-07-28"] 0 [] == .modern &&
+      StandardsCompat.discoverActionModel true ["2025-11-25"] 0 [] == .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2026-07-28"] ==
+        .retrySupported &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2025-11-25"] ==
+        .legacyFallback &&
+      StandardsCompat.discoverActionModel false [] (-32022) ["2099-01-01"] ==
+        .modernIncompatible &&
+      StandardsCompat.discoverActionModel false [] (-32601) [] == .legacyFallback)
+  expectFixtureBool st fx "mcp.stateless.result_types"
+    (StandardsCompat.resultKindModel none == .complete &&
+      StandardsCompat.resultKindModel (some "complete") == .complete &&
+      StandardsCompat.resultKindModel (some "input_required") == .inputRequired &&
+      StandardsCompat.resultKindModel (some "task") == .task &&
+      StandardsCompat.resultKindModel (some "weird") == .unknown)
+  expectFixtureBool st fx "mcp.stateless.headers"
+    (StandardsCompat.headerValueSafeModel [104, 105] &&
+      !StandardsCompat.headerValueSafeModel [32, 104] &&
+      !StandardsCompat.headerValueSafeModel [] &&
+      StandardsCompat.headerEncodingNeedsBase64Model true false == false &&
+      StandardsCompat.headerEncodingNeedsBase64Model false false &&
+      StandardsCompat.headerEncodingNeedsBase64Model true true)
+  expectFixtureBool st fx "mcp.stateless.header_validation"
+    (StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        (some "tools/list") "tools/list" == .ok &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28")
+        (some "2025-11-25") (some "tools/list") "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2026-07-28") none
+        none "tools/list" == .mismatch &&
+      StandardsCompat.headerValidationModel "2026-07-28" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported &&
+      StandardsCompat.headerValidationModel "2025-11-25" (some "2025-11-25") none
+        (some "tools/list") "tools/list" == .unsupported)
+  expectFixtureBool st fx "mcp.stateless.mrtr"
+    (StandardsCompat.mrtrRetryAllowedModel "input_required" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "complete" true false true &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" true false false &&
+      !StandardsCompat.mrtrRetryAllowedModel "input_required" false true true &&
+      StandardsCompat.mrtrRetryAllowedModel "input_required" false false true)
+  expectFixtureBool st fx "mcp.stateless.tasks"
+    (StandardsCompat.taskTransitionAllowedModel .working .completed &&
+      StandardsCompat.taskTransitionAllowedModel .completed .completed &&
+      !StandardsCompat.taskTransitionAllowedModel .completed .working &&
+      !StandardsCompat.taskTransitionAllowedModel .cancelled .completed &&
+      StandardsCompat.taskIsTerminalStringModel "completed" &&
+      !StandardsCompat.taskIsTerminalStringModel "working" &&
+      StandardsCompat.taskPollIntervalMsModel 1 == 10 &&
+      StandardsCompat.taskPollIntervalMsModel 99999999 == 30000 &&
+      StandardsCompat.taskPollIntervalMsModel 250 == 250 &&
+      StandardsCompat.taskPollDecisionModel "working" 0 120 == "continue" &&
+      StandardsCompat.taskPollDecisionModel "working" 120 120 == "exhausted" &&
+      StandardsCompat.taskPollDecisionModel "completed" 0 120 == "terminal" &&
+      StandardsCompat.taskPollDecisionModel "input_required" 0 120 ==
+        "cancel_required")
+  expectFixtureBool st fx "interop.claude"
+    (Interop.claudeScopeFlagModel "project" == some "project" &&
+      Interop.claudeScopeFlagModel "global" == some "user" &&
+      Interop.claudeAuthRequiredModel (some false) false == some true &&
+      Interop.claudeAuthRequiredModel (some true) false == some false &&
+      Interop.claudeOutcomeModel true true false false == .ok &&
+      Interop.claudeOutcomeModel true false true true == .authRequired)
+
+def runContextOSModels (st : IO.Ref Tally) : IO Unit := do
+  let _ := ContextOS.PROTOCOL_VERSION
+  check st "model.context_os.constants"
+    (ContextOS.TOOL_NAMES.length == 10 &&
+      ContextOS.MIN_BUDGET_CHARS == 640 && ContextOS.DEFAULT_BUDGET_CHARS == 3000 &&
+      ContextOS.MAX_BUDGET_CHARS == 8000 && ContextOS.CURSOR_VERSION == 1 &&
+      ContextOS.TOOL_LIST_PAGE_SIZE == 5 && ContextOS.STORE_SCHEMA_VERSION == 1 &&
+      ContextOS.validBudget ContextOS.DEFAULT_BUDGET_CHARS == true &&
+      ContextOS.validBudget 639 == false && ContextOS.validBudget 8001 == false)
+  let src : ContextOS.Source := ["alpha", "beta"]
+  let rec1 := ContextOS.compressModel src "rendered view" "tier1" "tier2" 900 "receipts" true
+  check st "model.context_os.roundtrip"
+    (ContextOS.decompressTierModel rec1 .exact == src &&
+      ContextOS.decompressTierModel (ContextOS.compressModel src "other view" "x" "y" 640 "adaptive" false) .exact == src)
+  check st "model.context_os.page_roundtrip"
+    (ContextOS.pageModel 0 (String.toList "abcd").length (String.toList "abcd") == String.toList "abcd" &&
+      (ContextOS.pageModel 1 2 (String.toList "abcd")).length ≤ 2 &&
+      (ContextOS.pageModel 0 2 (String.toList "abcd")) == String.toList "ab")
+  check st "model.context_os.adaptive"
+    ((ContextOS.compressModel src "v" "t1" "t2" 900 "adaptive" false).modeUsed == "receipts" &&
+      ContextOS.fallbackModel "adaptive" false == true &&
+      (ContextOS.compressModel src "v" "t1" "t2" 900 "adaptive" true).modeUsed == "adaptive" &&
+      ContextOS.fallbackModel "adaptive" true == false &&
+      (ContextOS.compressModel src "v" "t1" "t2" 900 "receipts" false).modeUsed == "receipts")
+  let l1 : ContextOS.Line := { text := "aaaa", pointer := some "ch_1", isReceipt := true }
+  let l2 : ContextOS.Line := { text := "bb", pointer := some "ch_2", isReceipt := true }
+  let l3 : ContextOS.Line := { text := "cccccc", pointer := none, isReceipt := false }
+  let big : ContextOS.Line := { text := "0123456789", pointer := some "art_1", isReceipt := false }
+  let packed := ContextOS.packLines 8 [l1, l2, l3]
+  let skipped := ContextOS.packLines 5 [big, l2]
+  let allFit := ContextOS.packLines 20 [l1, l2, l3]
+  check st "model.context_os.pack"
+    (packed.1.length == 2 && packed.2 == 8 &&
+      packed.1.length + ([l1, l2, l3].length - packed.1.length) == 3 &&
+      allFit.1.length == 3 && allFit.2 == 15 &&
+      skipped.1.length == 1 && skipped.2 == 3 &&
+      skipped.1.map (fun l => l.text) == ["bb"] &&
+      skipped.1.all (fun l => l.pointer.isSome) == true)
+  let cpv : ContextOS.CheckpointModel := { objective := "o", expectedArtifact := "a", nextAction := "n" }
+  check st "model.context_os.checkpoint"
+    (ContextOS.checkpointValid cpv == true &&
+      ContextOS.checkpointValid { objective := "", expectedArtifact := "a", nextAction := "n" } == false &&
+      ContextOS.effectiveInstructionModel "do next" (some "latest") == some "latest" &&
+      ContextOS.effectiveInstructionModel "do next" (some "") == some "do next" &&
+      ContextOS.effectiveInstructionModel "do next" none == some "do next")
+  check st "model.context_os.digest"
+    (ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 250, maxChars := 300 } == true &&
+      ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 1, chars := 250, maxChars := 300 } == false &&
+      ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 301, maxChars := 300 } == false)
+  let tok : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := false }
+  let wild : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := true }
+  check st "model.context_os.auth"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s1") "local" "default" == .allow { project := "alpha", session := "s1" } &&
+      ContextOS.authorizeModel (some tok) (some "beta") (some "s1") "local" "default" == .denyProject &&
+      ContextOS.authorizeModel (some tok) (some "alpha") (some "s2") "local" "default" == .denySession &&
+      ContextOS.authorizeModel (some wild) (some "alpha") (some "s2") "local" "default" == .allow { project := "alpha", session := "s2" } &&
+      ContextOS.authorizeModel (some wild) (some "beta") (some "s2") "local" "default" == .denyProject &&
+      ContextOS.authorizeModel none none none "local" "default" == .allow { project := "local", session := "default" } &&
+      ContextOS.authorizeModel (some wild) none none "local" "default" == .allow { project := "alpha", session := "s1" })
+  let cur : ContextOS.Cursor := { version := 1, op := "cs", scopeId := "sc_fixture", generation := 3, offset := 2 }
+  check st "model.context_os.cursor"
+    (ContextOS.cursorValid "cs" "sc_fixture" 3 cur == true &&
+      ContextOS.cursorValid "cs" "sc_fixture" 4 cur == false &&
+      ContextOS.cursorValid "cs" "sc_other" 3 cur == false &&
+      ContextOS.cursorValid "as" "sc_fixture" 3 cur == false &&
+      ContextOS.offsetValid 2 5 == true && ContextOS.offsetValid 6 5 == false)
+  check st "model.context_os.pages"
+    (ContextOS.pageEnd 0 10 100 == 10 && ContextOS.pageEnd 95 10 100 == 100 &&
+      ContextOS.pageEnd 95 10 100 ≤ 100 && 95 ≤ ContextOS.pageEnd 95 10 100 &&
+      ContextOS.pageEnd 95 10 100 > 95)
+  check st "model.context_os.protocol"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") true == .ok &&
+      ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") false == .missingCapabilities &&
+      ContextOS.checkMetaModel ["2026-07-28"] (some "1900-01-01") true == .unsupportedVersion &&
+      ContextOS.checkMetaModel ["2026-07-28"] none true == .missingMeta &&
+      ContextOS.contextOSCapabilities.tools == true && ContextOS.contextOSCapabilities.tasks == false)
+  let s0 : ContextOS.StoreState := {}
+  let s1 := ContextOS.stageModel s0 [("k", "v")]
+  check st "model.context_os.store_recovery"
+    (s1.committed == [] && s1.pending == [("k", "v")] &&
+      (ContextOS.crashModel s1).committed == [] &&
+      (ContextOS.commitModel s1).committed == [("k", "v")] &&
+      (ContextOS.commitModel s1).pending == [] &&
+      (ContextOS.crashModel (ContextOS.commitModel s1)).committed == [("k", "v")] &&
+      ContextOS.recoverModel (ContextOS.recoverModel s1) == ContextOS.recoverModel s1 &&
+      ContextOS.schemaCompatible s1 == true)
+
+def runContextOSFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixture st fx "context_os.tool_count" (toString ContextOS.TOOL_NAMES.length)
+  expectFixture st fx "context_os.tool_first" "context_checkpoint"
+  expectFixture st fx "context_os.tool_last" "memory_recall"
+  expectFixture st fx "context_os.protocol_version" ContextOS.PROTOCOL_VERSION
+  expectFixture st fx "context_os.cursor_version" (toString ContextOS.CURSOR_VERSION)
+  expectFixture st fx "context_os.page_size" (toString ContextOS.TOOL_LIST_PAGE_SIZE)
+  expectFixture st fx "context_os.checkpoint.brief_len" "1600"
+  expectFixture st fx "context_os.digest.unique" "4"
+  expectFixture st fx "context_os.digest.selected" "2"
+  expectFixture st fx "context_os.digest.omitted" "2"
+  expectFixture st fx "context_os.store.schema_version" (toString ContextOS.STORE_SCHEMA_VERSION)
+  expectFixtureTrue st fx "context_os.constants"
+  expectFixtureBool st fx "context_os.digest.consistent"
+    (ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 250, maxChars := 300 })
+  expectFixtureBool st fx "context_os.budget_default_valid" (ContextOS.validBudget ContextOS.DEFAULT_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_min_valid" (ContextOS.validBudget ContextOS.MIN_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_max_valid" (ContextOS.validBudget ContextOS.MAX_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_below_invalid" (!ContextOS.validBudget 639)
+  expectFixtureBool st fx "context_os.budget_above_invalid" (!ContextOS.validBudget 8001)
+  expectFixtureTrue st fx "context_os.compress.exact_roundtrip"
+  expectFixtureTrue st fx "context_os.compress.within_budget"
+  expectFixtureTrue st fx "context_os.compress.disclosure"
+  expectFixtureTrue st fx "context_os.compress.pointers_valid"
+  expectFixtureTrue st fx "context_os.compress.adaptive_ok"
+  expectFixtureTrue st fx "context_os.compress.adaptive_fallback"
+  expectFixtureTrue st fx "context_os.pack.all_fit"
+  let cur : ContextOS.Cursor := { version := 1, op := "cs", scopeId := "sc_fixture", generation := 3, offset := 2 }
+  expectFixtureBool st fx "context_os.cursor.matches" (ContextOS.cursorValid "cs" "sc_fixture" 3 cur)
+  expectFixtureBool st fx "context_os.cursor.gen_mismatch" (ContextOS.cursorValid "cs" "sc_fixture" 4 cur)
+  expectFixtureBool st fx "context_os.cursor.scope_mismatch" (ContextOS.cursorValid "cs" "sc_other" 3 cur)
+  expectFixtureBool st fx "context_os.cursor.wrong_op" (ContextOS.cursorValid "as" "sc_fixture" 3 cur)
+  expectFixtureTrue st fx "context_os.cursor.roundtrip"
+  expectFixtureTrue st fx "context_os.cursor.malformed_error"
+  expectFixtureTrue st fx "context_os.cursor.stale_error"
+  let tok : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := false }
+  let wild : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := true }
+  expectFixtureBool st fx "context_os.auth.in_scope"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s1") "local" "default" == .allow { project := "alpha", session := "s1" })
+  expectFixtureBool st fx "context_os.auth.cross_project"
+    (ContextOS.authorizeModel (some tok) (some "beta") (some "s1") "local" "default" == .denyProject)
+  expectFixtureBool st fx "context_os.auth.cross_session"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s2") "local" "default" == .denySession)
+  expectFixtureBool st fx "context_os.auth.wild_other_session"
+    (ContextOS.authorizeModel (some wild) (some "alpha") (some "s2") "local" "default" == .allow { project := "alpha", session := "s2" })
+  expectFixtureBool st fx "context_os.auth.wild_cross_project"
+    (ContextOS.authorizeModel (some wild) (some "beta") (some "s2") "local" "default" == .denyProject)
+  expectFixtureBool st fx "context_os.auth.local_defaults"
+    (ContextOS.authorizeModel none none none "local" "default" == .allow { project := "local", session := "default" })
+  expectFixtureTrue st fx "context_os.auth.traversal_invalid"
+  expectFixtureTrue st fx "context_os.checkpoint.brief_marker"
+  expectFixtureTrue st fx "context_os.checkpoint.empty_objective_error"
+  expectFixtureTrue st fx "context_os.checkpoint.render_next"
+  expectFixtureBool st fx "context_os.checkpoint.effective_latest"
+    (ContextOS.effectiveInstructionModel "do next" (some "latest") == some "latest")
+  expectFixtureBool st fx "context_os.checkpoint.effective_blank"
+    (ContextOS.effectiveInstructionModel "do next" (some "") == some "do next")
+  expectFixtureBool st fx "context_os.protocol.capabilities_tools_only"
+    (ContextOS.contextOSCapabilities.tools == true && ContextOS.contextOSCapabilities.tasks == false)
+  expectFixtureBool st fx "context_os.protocol.unsupported_version_code"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "1900-01-01") true == .unsupportedVersion)
+  expectFixtureBool st fx "context_os.protocol.missing_capabilities_code"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") false == .missingCapabilities)
+  expectFixtureTrue st fx "context_os.protocol.result_type"
+  expectFixtureTrue st fx "context_os.protocol.discover_supported"
+  expectFixtureTrue st fx "context_os.protocol.discover_cache"
+  expectFixtureTrue st fx "context_os.protocol.initialize_modern_code"
+  expectFixtureTrue st fx "context_os.store.duplicate_idempotent"
+  expectFixtureTrue st fx "context_os.store.generation_bumps"
+  expectFixtureTrue st fx "context_os.store.uncommitted_invisible"
+  expectFixtureTrue st fx "context_os.store.wal"
+def runControlPlaneModels (st : IO.Ref Tally) : IO Unit := do
+  -- Governed control plane: worktrees/ship, triggers, team, durable turns, push.
+  check st "model.control_plane.worktree_bounds_cleanup"
+    (ControlPlane.boundsDecisionModel
+        { activeCount := 2, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 } == true &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 8, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 } == false &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 2, maxActive := some 8, freeBytes := 100, minFreeBytes := 512 } == false &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 64, maxActive := some 1000, freeBytes := 0, minFreeBytes := 0 } == false &&
+      ControlPlane.clampMaxActiveModel none == 8 &&
+      ControlPlane.clampMaxActiveModel (some 0) == 1 &&
+      ControlPlane.clampMaxActiveModel (some 999) == 64 &&
+      ControlPlane.cleanupDecisionModel .active true 0 false == "retain" &&
+      ControlPlane.cleanupDecisionModel .active false 2 false == "retain" &&
+      ControlPlane.cleanupDecisionModel .active false 0 false == "remove" &&
+      ControlPlane.cleanupDecisionModel .active true 0 true == "remove" &&
+      ControlPlane.cleanupDecisionModel .retained true 0 false == "noop" &&
+      ControlPlane.cleanupDecisionModel .merged false 0 false == "noop" &&
+      ControlPlane.cleanupDecisionModel .creating false 0 false == "remove" &&
+      ControlPlane.cleanupDecisionModel .removed true 0 false == "noop")
+  check st "model.control_plane.ship_gate"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" false == true &&
+      ControlPlane.executeGateModel false "planned" "abc" "abc" "abc" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abd" "abc" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abc" "def" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" true == false &&
+      ControlPlane.executeGateModel true "committed" "abc" "abc" "abc" false == false)
+  check st "model.control_plane.trigger_ingest_transitions"
+    (ControlPlane.decideIngestModel false true true true true false true true ==
+        "reject_secret_missing" &&
+      ControlPlane.decideIngestModel true false true true true false true true ==
+        "reject_signature" &&
+      ControlPlane.decideIngestModel true true false true true false true true ==
+        "reject_disabled" &&
+      ControlPlane.decideIngestModel true true true false true false true true ==
+        "reject_payload_too_large" &&
+      ControlPlane.decideIngestModel true true true true false false true true ==
+        "reject_unknown_event" &&
+      ControlPlane.decideIngestModel true true true true true true true true == "duplicate" &&
+      ControlPlane.decideIngestModel true true true true true false false true ==
+        "reject_rate_limited" &&
+      ControlPlane.decideIngestModel true true true true true false true true ==
+        "pending_approval" &&
+      ControlPlane.decideIngestModel true true true true true false true false == "queued" &&
+      ControlPlane.canTransitionModel "pending_approval" "approved" == true &&
+      ControlPlane.canTransitionModel "pending_approval" "running" == false &&
+      ControlPlane.canTransitionModel "queued" "running" == true &&
+      ControlPlane.canTransitionModel "completed" "queued" == false &&
+      ControlPlane.canTransitionModel "completed" "completed" == true)
+  check st "model.control_plane.team_roles_acl"
+    (ControlPlane.roleAllowsModel .admin .teamManage == false &&
+      ControlPlane.roleAllowsModel .owner .teamManage == true &&
+      ControlPlane.roleAllowsModel .member .memberInvite == false &&
+      ControlPlane.roleAllowsModel .viewer .sessionRead == true &&
+      ControlPlane.roleAllowsModel .admin .memberInvite == true &&
+      ControlPlane.canAssignRoleModel .admin .owner == false &&
+      ControlPlane.canAssignRoleModel .owner .member == true &&
+      ControlPlane.canRemoveMemberModel .owner .owner false 1 == false &&
+      ControlPlane.canRemoveMemberModel .owner .owner false 2 == true &&
+      ControlPlane.canChangeRoleModel .owner .owner .admin true 2 == false &&
+      ControlPlane.canChangeRoleModel .owner .viewer .owner false 1 == false &&
+      ControlPlane.canChangeRoleModel .owner .owner .admin false 1 == false &&
+      ControlPlane.canChangeRoleModel .owner .member .viewer false 1 == true &&
+      ControlPlane.canChangeRoleModel .admin .member .viewer false 1 == true &&
+      ControlPlane.canChangeRoleModel .admin .member .admin false 1 == false &&
+      (ControlPlane.transferRolesModel .owner .member false 1).isSome == true &&
+      (ControlPlane.transferRolesModel .owner .owner true 2).isSome == false &&
+      (ControlPlane.transferRolesModel .admin .member false 1).isSome == false &&
+      ControlPlane.canGrantAccessModel .manage .read == true &&
+      ControlPlane.canGrantAccessModel .write .read == false &&
+      ControlPlane.canGrantAccessModel .manage .none == false &&
+      ControlPlane.effectiveSessionAccessModel true (some .viewer) none none == .manage &&
+      ControlPlane.effectiveSessionAccessModel false (some .member) (some .read) (some .manage) == .manage &&
+      ControlPlane.invitationUsableModel false false false == true &&
+      ControlPlane.invitationUsableModel true false false == false &&
+      ControlPlane.roleRank .owner > ControlPlane.roleRank .admin &&
+      ControlPlane.roleRank .admin > ControlPlane.roleRank .member &&
+      ControlPlane.roleRank .member > ControlPlane.roleRank .viewer)
+  check st "model.control_plane.durable_turns"
+    (ControlPlane.canClaimRowModel .queued false false false == true &&
+      ControlPlane.canClaimRowModel .running true true true == false &&
+      ControlPlane.canClaimRowModel .running false true false == true &&
+      ControlPlane.canClaimRowModel .completed true true false == false &&
+      ControlPlane.recoveryActionModel .queued false false false == "keep_queued" &&
+      ControlPlane.recoveryActionModel .running false true false == "mark_interrupted" &&
+      ControlPlane.recoveryActionModel .running true true true == "noop" &&
+      ControlPlane.recoveryActionModel .completed true true false == "noop" &&
+      ControlPlane.canCancelStatusModel .running == true &&
+      ControlPlane.canCancelStatusModel .cancelled == false &&
+      ControlPlane.rowStatusForTerminalReasonModel "completed" false == "completed" &&
+      ControlPlane.rowStatusForTerminalReasonModel "cancelled" false == "cancelled" &&
+      ControlPlane.rowStatusForTerminalReasonModel "aborted" true == "interrupted" &&
+      ControlPlane.rowStatusForTerminalReasonModel "aborted" false == "failed" &&
+      ControlPlane.MAX_QUEUED_TURNS == 200 && ControlPlane.MAX_TEXT_CHARS == 20000 &&
+      ControlPlane.MAX_IDEMPOTENCY_CHARS == 128 && ControlPlane.CLAIM_TTL_SECONDS == 360)
+  check st "model.control_plane.push_dedupe_limits"
+    (ControlPlane.notificationActionModel true true true == "suppress_duplicate" &&
+      ControlPlane.notificationActionModel true false true == "suppress_disabled" &&
+      ControlPlane.notificationActionModel true false false == "suppress_expired" &&
+      ControlPlane.notificationActionModel false false false == "deliver" &&
+      ControlPlane.failureActionModel (some 201) 0 5 == "ok" &&
+      ControlPlane.failureActionModel (some 404) 0 5 == "delete" &&
+      ControlPlane.failureActionModel (some 410) 0 5 == "delete" &&
+      ControlPlane.failureActionModel (some 400) 0 5 == "disable" &&
+      ControlPlane.failureActionModel (some 503) 3 5 == "retry" &&
+      ControlPlane.failureActionModel (some 503) 4 5 == "disable" &&
+      ControlPlane.failureActionModel none 4 5 == "disable" &&
+      ControlPlane.failureActionModel (some 500) 1 2 == "disable" &&
+      ControlPlane.MAX_SUBSCRIPTIONS_PER_PRINCIPAL == 10 &&
+      ControlPlane.NOTIFICATION_TTL_SECONDS == 86400 &&
+      ControlPlane.MAX_FAILURES == 5 && ControlPlane.MAX_ATTEMPTS == 3 &&
+      ControlPlane.MAX_PAYLOAD_BYTES == 2048 &&
+      ControlPlane.VAPID_JWT_TTL_SECONDS == 43200)
+
+def runControlPlaneFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  -- Worktrees
+  expectFixture st fx "control_plane.worktrees.clamp_none" (toString (ControlPlane.clampMaxActiveModel none))
+  expectFixture st fx "control_plane.worktrees.clamp_zero" (toString (ControlPlane.clampMaxActiveModel (some 0)))
+  expectFixture st fx "control_plane.worktrees.clamp_eight" (toString (ControlPlane.clampMaxActiveModel (some 8)))
+  expectFixture st fx "control_plane.worktrees.clamp_large" (toString (ControlPlane.clampMaxActiveModel (some 999)))
+  expectFixture st fx "control_plane.worktrees.cleanup_removed" (ControlPlane.cleanupDecisionModel .removed true 2 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_creating" (ControlPlane.cleanupDecisionModel .creating false 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_failed" (ControlPlane.cleanupDecisionModel .failed true 1 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_dirty" (ControlPlane.cleanupDecisionModel .active true 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_ahead" (ControlPlane.cleanupDecisionModel .active false 2 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_clean" (ControlPlane.cleanupDecisionModel .active false 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_forced" (ControlPlane.cleanupDecisionModel .active true 0 true)
+  expectFixture st fx "control_plane.worktrees.cleanup_retained" (ControlPlane.cleanupDecisionModel .retained true 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_merged" (ControlPlane.cleanupDecisionModel .merged false 0 false)
+  expectFixtureBool st fx "control_plane.worktrees.bounds_allow"
+    (ControlPlane.boundsDecisionModel { activeCount := 2, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_limit"
+    (ControlPlane.boundsDecisionModel { activeCount := 8, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_clamped_limit"
+    (ControlPlane.boundsDecisionModel { activeCount := 64, maxActive := some 1000, freeBytes := 0, minFreeBytes := 0 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_low_disk"
+    (ControlPlane.boundsDecisionModel { activeCount := 2, maxActive := some 8, freeBytes := 100, minFreeBytes := 512 })
+  -- Ship
+  expectFixtureBool st fx "control_plane.ship.gate_ok"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_confirm_missing"
+    (ControlPlane.executeGateModel false "planned" "abc" "abc" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_provided_mismatch"
+    (ControlPlane.executeGateModel true "planned" "abc" "abd" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_stale"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "def" false)
+  expectFixtureBool st fx "control_plane.ship.gate_blockers"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" true)
+  expectFixtureBool st fx "control_plane.ship.gate_not_planned"
+    (ControlPlane.executeGateModel true "committed" "abc" "abc" "abc" false)
+  -- Triggers
+  expectFixture st fx "control_plane.triggers.ingest_missing_secret" (ControlPlane.decideIngestModel false true true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_bad_signature" (ControlPlane.decideIngestModel true false true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_disabled" (ControlPlane.decideIngestModel true true false true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_too_large" (ControlPlane.decideIngestModel true true true false true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_unknown_event" (ControlPlane.decideIngestModel true true true true false false true true)
+  expectFixture st fx "control_plane.triggers.ingest_duplicate" (ControlPlane.decideIngestModel true true true true true true true true)
+  expectFixture st fx "control_plane.triggers.ingest_rate_limited" (ControlPlane.decideIngestModel true true true true true false false true)
+  expectFixture st fx "control_plane.triggers.ingest_pending" (ControlPlane.decideIngestModel true true true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_queued" (ControlPlane.decideIngestModel true true true true true false true false)
+  expectFixtureBool st fx "control_plane.triggers.transition_pending_approved" (ControlPlane.canTransitionModel "pending_approval" "approved")
+  expectFixtureBool st fx "control_plane.triggers.transition_pending_running" (ControlPlane.canTransitionModel "pending_approval" "running")
+  expectFixtureBool st fx "control_plane.triggers.transition_queued_running" (ControlPlane.canTransitionModel "queued" "running")
+  expectFixtureBool st fx "control_plane.triggers.transition_completed_queued" (ControlPlane.canTransitionModel "completed" "queued")
+  expectFixtureBool st fx "control_plane.triggers.transition_reflexive_completed" (ControlPlane.canTransitionModel "completed" "completed")
+  expectFixture st fx "control_plane.triggers.signature_tolerance" (toString ControlPlane.TRIGGER_SIGNATURE_TOLERANCE_SECONDS)
+  expectFixture st fx "control_plane.triggers.min_payload" (toString ControlPlane.TRIGGER_MIN_PAYLOAD_BYTES)
+  expectFixture st fx "control_plane.triggers.max_payload_ceiling" (toString ControlPlane.TRIGGER_MAX_PAYLOAD_CEILING)
+  expectFixture st fx "control_plane.triggers.max_rate_limit" (toString ControlPlane.TRIGGER_MAX_RATE_LIMIT)
+  expectFixture st fx "control_plane.triggers.default_rate_limit" (toString ControlPlane.TRIGGER_DEFAULT_RATE_LIMIT)
+  -- Team
+  expectFixtureBool st fx "control_plane.team.role_admin_manage" (ControlPlane.roleAllowsModel .admin .teamManage)
+  expectFixtureBool st fx "control_plane.team.role_owner_manage" (ControlPlane.roleAllowsModel .owner .teamManage)
+  expectFixtureBool st fx "control_plane.team.role_member_invite" (ControlPlane.roleAllowsModel .member .memberInvite)
+  expectFixtureBool st fx "control_plane.team.role_viewer_read" (ControlPlane.roleAllowsModel .viewer .sessionRead)
+  expectFixtureBool st fx "control_plane.team.assign_admin_owner" (ControlPlane.canAssignRoleModel .admin .owner)
+  expectFixtureBool st fx "control_plane.team.assign_owner_member" (ControlPlane.canAssignRoleModel .owner .member)
+  expectFixtureBool st fx "control_plane.team.remove_last_owner" (ControlPlane.canRemoveMemberModel .owner .owner false 1)
+  expectFixtureBool st fx "control_plane.team.remove_coowner" (ControlPlane.canRemoveMemberModel .owner .owner false 2)
+  expectFixtureBool st fx "control_plane.team.change_self" (ControlPlane.canChangeRoleModel .owner .owner .admin true 2)
+  expectFixtureBool st fx "control_plane.team.change_promote_owner" (ControlPlane.canChangeRoleModel .owner .viewer .owner false 1)
+  expectFixtureBool st fx "control_plane.team.change_last_owner" (ControlPlane.canChangeRoleModel .owner .owner .admin false 1)
+  expectFixtureBool st fx "control_plane.team.change_owner_demote_member" (ControlPlane.canChangeRoleModel .owner .member .viewer false 1)
+  expectFixtureBool st fx "control_plane.team.change_admin_member_viewer" (ControlPlane.canChangeRoleModel .admin .member .viewer false 1)
+  expectFixtureBool st fx "control_plane.team.change_admin_member_admin" (ControlPlane.canChangeRoleModel .admin .member .admin false 1)
+  expectFixtureBool st fx "control_plane.team.transfer_owner_member" ((ControlPlane.transferRolesModel .owner .member false 1).isSome)
+  expectFixtureBool st fx "control_plane.team.transfer_self" ((ControlPlane.transferRolesModel .owner .owner true 2).isSome)
+  expectFixtureBool st fx "control_plane.team.transfer_nonowner" ((ControlPlane.transferRolesModel .admin .member false 1).isSome)
+  expectFixtureBool st fx "control_plane.team.grant_manage_read" (ControlPlane.canGrantAccessModel .manage .read)
+  expectFixtureBool st fx "control_plane.team.grant_write_read" (ControlPlane.canGrantAccessModel .write .read)
+  expectFixtureBool st fx "control_plane.team.grant_manage_none" (ControlPlane.canGrantAccessModel .manage .none)
+  expectFixtureBool st fx "control_plane.team.effective_owner" (ControlPlane.effectiveSessionAccessModel true (some .viewer) none none == .manage)
+  expectFixtureBool st fx "control_plane.team.effective_acl_manage" (ControlPlane.effectiveSessionAccessModel false (some .member) (some .read) (some .manage) == .manage)
+  expectFixtureBool st fx "control_plane.team.invitation_usable" (ControlPlane.invitationUsableModel false false false)
+  expectFixtureBool st fx "control_plane.team.invitation_accepted_unusable" (ControlPlane.invitationUsableModel true false false)
+  -- Durable turns
+  expectFixtureBool st fx "control_plane.durable.can_claim_queued" (ControlPlane.canClaimRowModel .queued false false false)
+  expectFixtureBool st fx "control_plane.durable.can_claim_running_self" (ControlPlane.canClaimRowModel .running true true true)
+  expectFixtureBool st fx "control_plane.durable.can_claim_running_dead" (ControlPlane.canClaimRowModel .running false true false)
+  expectFixtureBool st fx "control_plane.durable.can_claim_completed" (ControlPlane.canClaimRowModel .completed true true false)
+  expectFixture st fx "control_plane.durable.recovery_queued" (ControlPlane.recoveryActionModel .queued false false false)
+  expectFixture st fx "control_plane.durable.recovery_running_dead" (ControlPlane.recoveryActionModel .running false true false)
+  expectFixture st fx "control_plane.durable.recovery_running_self" (ControlPlane.recoveryActionModel .running true true true)
+  expectFixture st fx "control_plane.durable.recovery_completed" (ControlPlane.recoveryActionModel .completed true true false)
+  expectFixtureBool st fx "control_plane.durable.cancel_running" (ControlPlane.canCancelStatusModel .running)
+  expectFixtureBool st fx "control_plane.durable.cancel_cancelled" (ControlPlane.canCancelStatusModel .cancelled)
+  expectFixture st fx "control_plane.durable.row_completed" (ControlPlane.rowStatusForTerminalReasonModel "completed" false)
+  expectFixture st fx "control_plane.durable.row_cancelled" (ControlPlane.rowStatusForTerminalReasonModel "cancelled" false)
+  expectFixture st fx "control_plane.durable.row_interrupted" (ControlPlane.rowStatusForTerminalReasonModel "aborted" true)
+  expectFixture st fx "control_plane.durable.row_failed" (ControlPlane.rowStatusForTerminalReasonModel "aborted" false)
+  expectFixture st fx "control_plane.durable.max_queued" (toString ControlPlane.MAX_QUEUED_TURNS)
+  expectFixture st fx "control_plane.durable.max_text" (toString ControlPlane.MAX_TEXT_CHARS)
+  expectFixture st fx "control_plane.durable.max_idempotency" (toString ControlPlane.MAX_IDEMPOTENCY_CHARS)
+  expectFixture st fx "control_plane.durable.claim_ttl" (toString ControlPlane.CLAIM_TTL_SECONDS)
+  -- Push
+  expectFixture st fx "control_plane.push.notify_duplicate" (ControlPlane.notificationActionModel true true true)
+  expectFixture st fx "control_plane.push.notify_disabled" (ControlPlane.notificationActionModel true false true)
+  expectFixture st fx "control_plane.push.notify_expired" (ControlPlane.notificationActionModel true false false)
+  expectFixture st fx "control_plane.push.notify_deliver" (ControlPlane.notificationActionModel false false false)
+  expectFixture st fx "control_plane.push.failure_ok" (ControlPlane.failureActionModel (some 201) 0 5)
+  expectFixture st fx "control_plane.push.failure_404" (ControlPlane.failureActionModel (some 404) 0 5)
+  expectFixture st fx "control_plane.push.failure_410" (ControlPlane.failureActionModel (some 410) 0 5)
+  expectFixture st fx "control_plane.push.failure_400" (ControlPlane.failureActionModel (some 400) 0 5)
+  expectFixture st fx "control_plane.push.failure_503_retry" (ControlPlane.failureActionModel (some 503) 3 5)
+  expectFixture st fx "control_plane.push.failure_503_disable" (ControlPlane.failureActionModel (some 503) 4 5)
+  expectFixture st fx "control_plane.push.failure_exception_disable" (ControlPlane.failureActionModel none 4 5)
+  expectFixture st fx "control_plane.push.failure_custom_threshold" (ControlPlane.failureActionModel (some 500) 1 2)
+  expectFixture st fx "control_plane.push.max_subscriptions" (toString ControlPlane.MAX_SUBSCRIPTIONS_PER_PRINCIPAL)
+  expectFixture st fx "control_plane.push.notification_ttl" (toString ControlPlane.NOTIFICATION_TTL_SECONDS)
+  expectFixture st fx "control_plane.push.notification_expiry_hours" (toString ControlPlane.NOTIFICATION_EXPIRY_HOURS)
+  expectFixture st fx "control_plane.push.max_failures" (toString ControlPlane.MAX_FAILURES)
+  expectFixture st fx "control_plane.push.max_attempts" (toString ControlPlane.MAX_ATTEMPTS)
+  expectFixture st fx "control_plane.push.max_payload" (toString ControlPlane.MAX_PAYLOAD_BYTES)
+  expectFixture st fx "control_plane.push.vapid_ttl" (toString ControlPlane.VAPID_JWT_TTL_SECONDS)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -1138,7 +1987,7 @@ def main (args : List String) : IO UInt32 := do
   check st "model.auth.device_token_short_rejected" (Auth.isDeviceTokenChars shortTokChars == false)
   check st "model.auth.device_token_upper_hex_rejected" (Auth.isDeviceTokenChars badHexChars == false)
   check st "model.auth.device_mobile_scopes_exact"
-    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events"])
+    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events", "push"])
   check st "model.auth.normalize_denied_none" (Auth.normalizeScopes ["host"] == none)
   check st "model.auth.normalize_unknown_none" (Auth.normalizeScopes ["chat", "superuser"] == none)
   check st "model.auth.normalize_empty_none" (Auth.normalizeScopes [] == none)
@@ -1788,10 +2637,12 @@ def main (args : List String) : IO UInt32 := do
 
   -- Platform contract / questions / config helpers
   check st "model.protocol.contract"
-    (Protocol.coreOperationPairs.length == 23 &&
+    (Protocol.coreOperationPairs.length == 37 &&
       Protocol.resolveOperationModel "session.prompt" == "prompt.submit" &&
       Protocol.resolveOperationModel "approval.reply" == "approvals.resolve" &&
       Protocol.resolveOperationModel "config.get" == "config.get" &&
+      Protocol.resolveOperationModel "acp.approval.resolve" == "acp.resolvePermission" &&
+      Protocol.resolveOperationModel "worktree.list" == "worktrees.list" &&
       Protocol.resolveOperationModel "bogus.method" == "bogus.method")
   let pendingOwner : Protocol.PendingQuestion :=
     { ownerSession := "owner", session := "worker", done := false, allowOther := false, optionLabels := ["Work", "Personal"] }
@@ -1989,6 +2840,8 @@ def main (args : List String) : IO UInt32 := do
   runM5bModels st
   runM6Models st
   runM6Extras st
+  runContextOSModels st
+  runControlPlaneModels st
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -2088,7 +2941,7 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureBool st fx "auth.device.valid_token" (Auth.isDeviceTokenChars validTokChars)
   expectFixtureBool st fx "auth.device.invalid_short" (Auth.isDeviceTokenChars shortTokChars)
   expectFixtureBool st fx "auth.device.invalid_hex" (Auth.isDeviceTokenChars badHexChars)
-  expectFixture st fx "auth.device.default_scopes" "chat,approve,resident:read,resident:write,events"
+  expectFixture st fx "auth.device.default_scopes" "chat,approve,resident:read,resident:write,events,push"
   expectFixture st fx "auth.device.normalized_scopes" "approve,chat"
   expectFixture st fx "auth.device.denied_scope_rejected" "ValueError"
   expectFixture st fx "auth.device.unknown_scope_rejected" "ValueError"
@@ -3134,6 +3987,146 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureBool st fx "memory.experience.too_small_budget"
     (MemoryStore.briefMaxCharsModel 79 100 == 0)
 
+
+  -- ── Private resident boundaries (MIG milestone) model ↔ fixture cross-checks ─
+  let pl : PrivateResident.BudgetLimits :=
+    { dailyTokens := 100, dailyCostMicros := 50, dailyActions := 3, dailyStorageBytes := 20 }
+  let pu : PrivateResident.BudgetUsage :=
+    { tokens := 10, costMicros := 10, actions := 1, storageBytes := 5 }
+  let pr : PrivateResident.BudgetRequest :=
+    { tokens := 5, costMicros := 5, actions := 1, storageBytes := 5, actionKey := "k" }
+  expectFixtureBool st fx "private.budget.fits"
+    (PrivateResident.budgetFits pl pu pr == true &&
+      PrivateResident.budgetDenial pl pu pr true false false true == .ok)
+  expectFixtureBool st fx "private.budget.paused"
+    (PrivateResident.budgetDenial pl pu pr true false true true == .residentPaused)
+  expectFixtureBool st fx "private.budget.disabled"
+    (PrivateResident.budgetDenial pl pu pr false false false true == .budgetDisabled)
+  expectFixtureBool st fx "private.budget.vault"
+    (PrivateResident.budgetDenial pl pu pr true false false false == .vaultUnavailable)
+  expectFixtureBool st fx "private.budget.cooldown"
+    (PrivateResident.budgetDenial pl pu pr true true false true == .cooldownActive)
+  expectFixtureBool st fx "private.budget.cooldown_no_key"
+    (PrivateResident.budgetDenial pl pu { pr with actionKey := "" } true true false true ≠ .cooldownActive)
+  expectFixtureBool st fx "private.budget.token_exhausted"
+    (PrivateResident.budgetDenial pl { pu with tokens := 96 } { pr with costMicros := 0 } true false false true == .tokenBudgetExhausted)
+  expectFixtureBool st fx "private.budget.cost_exhausted"
+    (PrivateResident.budgetDenial pl { pu with costMicros := 45 } { pr with tokens := 0, costMicros := 6 } true false false true == .costBudgetExhausted)
+  expectFixtureBool st fx "private.budget.action_exhausted"
+    (PrivateResident.budgetDenial pl { pu with actions := 3 } { pr with tokens := 0, costMicros := 0, storageBytes := 0 } true false false true == .actionBudgetExhausted)
+  expectFixtureBool st fx "private.budget.storage_exhausted"
+    (PrivateResident.budgetDenial pl { pu with storageBytes := 16 } { pr with tokens := 0, costMicros := 0 } true false false true == .storageBudgetExhausted)
+  expectFixtureBool st fx "private.budget.exact_boundary"
+    (PrivateResident.budgetFits { dailyTokens := 10, dailyCostMicros := 10, dailyActions := 1, dailyStorageBytes := 10 }
+      { tokens := 0, costMicros := 0, actions := 0, storageBytes := 0 }
+      { tokens := 10, costMicros := 10, actions := 1, storageBytes := 10 } == true)
+  expectFixtureBool st fx "private.budget.over_boundary"
+    (PrivateResident.budgetFits { dailyTokens := 10, dailyCostMicros := 10, dailyActions := 1, dailyStorageBytes := 10 }
+      { tokens := 0, costMicros := 0, actions := 0, storageBytes := 0 }
+      { tokens := 11, costMicros := 10, actions := 1, storageBytes := 10 } == false)
+  expectFixtureBool st fx "private.budget.charge"
+    ((PrivateResident.applyBudgetCharge pu pr).tokens == 15 &&
+      (PrivateResident.applyBudgetCharge pu pr).actions == 2)
+  expectFixtureBool st fx "private.budget.midnight" true
+
+  expectFixtureBool st fx "private.channel.operator_only_denied"
+    (PrivateResident.channelAllows [.read, .prompt, .approve] .grant == false &&
+      PrivateResident.channelAllows [.read, .prompt, .approve] .budgetSet == false &&
+      PrivateResident.channelAllows [.read, .prompt, .approve] .widenScope == false &&
+      PrivateResident.channelAllows [.read, .prompt, .approve] .kill == false &&
+      PrivateResident.channelAllows [.read, .prompt, .approve] .vaultExport == false &&
+      PrivateResident.channelAllows [.read, .prompt, .approve] .unknown == false)
+  expectFixtureBool st fx "private.channel.scopes_normalize"
+    (PrivateResident.channelAllows [.read] .status == true &&
+      PrivateResident.channelAllows [.read] .prompt == false &&
+      PrivateResident.channelAllows [.prompt] .approve == false &&
+      PrivateResident.channelAllows [.approve] .prompt == false)
+  expectFixtureBool st fx "private.channel.limits"
+    (PrivateResident.rateLimitOk 2 2 == true && PrivateResident.rateLimitOk 3 2 == false &&
+      PrivateResident.messageSizeOk 10 10 10 == true && PrivateResident.messageSizeOk 11 10 10 == false)
+  expectFixtureBool st fx "private.channel.outbound_authorization"
+    (PrivateResident.outboundSendAuthorized true true .humanOperator == true &&
+      PrivateResident.outboundSendAuthorized true true .pairedChannelHuman == true &&
+      PrivateResident.outboundSendAuthorized true true .residentAgent == false &&
+      PrivateResident.outboundSendAuthorized true true .modelPolicy == false &&
+      PrivateResident.outboundSendAuthorized false true .humanOperator == false &&
+      PrivateResident.outboundSendAuthorized true false .humanOperator == false)
+  expectFixtureBool st fx "private.pairing.valid"
+    (PrivateResident.redeemPairing { channelActive := true, revoked := false, expired := false, used := false, senderMatches := true } != none)
+  expectFixtureBool st fx "private.pairing.denials"
+    (PrivateResident.redeemPairing { channelActive := true, revoked := true, expired := false, used := false, senderMatches := true } == none &&
+      PrivateResident.redeemPairing { channelActive := true, revoked := false, expired := true, used := false, senderMatches := true } == none &&
+      PrivateResident.redeemPairing { channelActive := true, revoked := false, expired := false, used := true, senderMatches := true } == none &&
+      PrivateResident.redeemPairing { channelActive := true, revoked := false, expired := false, used := false, senderMatches := false } == none &&
+      PrivateResident.redeemPairing { channelActive := false, revoked := false, expired := false, used := false, senderMatches := true } == none)
+
+  let pgood : PrivateResident.ReceiptLink :=
+    { seq := 1, prevHash := 0, payloadHash := 7, chainHash := PrivateResident.linkHash 0 7,
+      signature := none, label := .unsignedLocal, limitsDisclosed := ["local receipt limit"],
+      redacted := true, bodyOmitted := true }
+  expectFixtureBool st fx "private.receipt.redaction"
+    (PrivateResident.validReceipt pgood == true &&
+      (PrivateResident.appendReceipt pgood 2 9 none .unsignedLocal ["limit"]).redacted == true)
+  expectFixtureBool st fx "private.receipt.limits"
+    (PrivateResident.validReceipt { pgood with limitsDisclosed := [] } == false)
+  expectFixtureBool st fx "private.receipt.provenance"
+    (PrivateResident.validReceipt { pgood with label := .signedLocal, signature := some 1 } == true &&
+      PrivateResident.validReceipt { pgood with label := .signedLocal, signature := none } == false &&
+      PrivateResident.validReceipt { pgood with label := .unsignedLocal, signature := some 1 } == false)
+  expectFixtureBool st fx "private.receipt.verify_valid" (PrivateResident.validReceipt pgood == true)
+  expectFixtureBool st fx "private.receipt.verify_tamper"
+    (PrivateResident.validReceipt { pgood with chainHash := PrivateResident.linkHash 0 8 } == false)
+  expectFixtureBool st fx "private.receipt.verify_empty_limits"
+    (PrivateResident.validReceipt (PrivateResident.appendReceipt pgood 2 9 none .unsignedLocal []) == false)
+  expectFixtureBool st fx "private.receipt.verify_forged_label"
+    (PrivateResident.validReceipt { pgood with label := .signedLocal } == false)
+  expectFixtureBool st fx "private.receipt.verify_link"
+    (PrivateResident.verifyFrom 0 [pgood] == true &&
+      PrivateResident.verifyFrom 0 [{ pgood with prevHash := 5 }] == false)
+  let psecond := PrivateResident.appendReceipt pgood 2 9 none .unsignedLocal ["limit"]
+  expectFixtureBool st fx "private.receipt.bundle"
+    (PrivateResident.verifyFrom 0 [pgood, psecond] == true &&
+      PrivateResident.verifyFrom 0 ([pgood] ++ [psecond]) == true)
+
+  expectFixtureBool st fx "private.vault.states"
+    (PrivateResident.vaultAccessible { state := .ready, keyPresent := true, items := [1] } == true &&
+      PrivateResident.vaultAccessible { state := .locked, keyPresent := true, items := [1] } == false &&
+      PrivateResident.vaultAccessible { state := .corrupt, keyPresent := true, items := [1] } == false &&
+      PrivateResident.vaultAccessible { state := .permissionError, keyPresent := true, items := [1] } == false &&
+      PrivateResident.vaultAccessible { state := .ready, keyPresent := false, items := [1] } == false &&
+      PrivateResident.vaultAccessible { state := .uninitialized, keyPresent := false, items := [] } == false)
+  expectFixtureBool st fx "private.vault.access"
+    (PrivateResident.vaultAccessible (PrivateResident.deleteAllVaultItems { state := .ready, keyPresent := true, items := [1, 2] }) == false &&
+      (PrivateResident.deleteAllVaultItems { state := .ready, keyPresent := true, items := [1, 2] }).items == [] &&
+      PrivateResident.deleteAllVaultItems { state := .locked, keyPresent := true, items := [1] } == { state := .locked, keyPresent := true, items := [1] })
+  expectFixtureBool st fx "private.vault.retention"
+    (PrivateResident.retentionKeep none 100 == true &&
+      PrivateResident.retentionKeep (some 101) 100 == true &&
+      PrivateResident.retentionKeep (some 100) 100 == false &&
+      PrivateResident.vaultWithinLimits 1 10 2 20 1 10 == true &&
+      PrivateResident.vaultWithinLimits 2 10 2 20 1 0 == false &&
+      PrivateResident.vaultWithinLimits 0 20 10 20 1 1 == false)
+
+  let vp : PrivateResident.VoicePrefs :=
+    { outputEnabled := true, pushToTalk := true, reducedMotion := false, privacyIndicator := true }
+  let vi : PrivateResident.VoiceInput :=
+    { listening := true, held := true, permission := .granted, sttAvailable := true,
+      speaking := false, thinking := false, ttsAvailable := true }
+  expectFixtureBool st fx "private.voice.state_machine"
+    (PrivateResident.voiceMode vp vi == .listening &&
+      PrivateResident.micOpenModel vp vi == true &&
+      PrivateResident.indicatorVisibleModel vp vi == true &&
+      PrivateResident.animateWaveformModel vp vi == true &&
+      PrivateResident.voiceMode vp { vi with held := false } == .blocked &&
+      PrivateResident.micOpenModel vp { vi with held := false } == false &&
+      PrivateResident.voiceMode vp { vi with permission := .denied } == .permissionRequired &&
+      PrivateResident.voiceMode vp { vi with sttAvailable := false } == .textOnlyFallback &&
+      PrivateResident.animateWaveformModel { vp with reducedMotion := true } vi == false &&
+      PrivateResident.indicatorVisibleModel { vp with privacyIndicator := false } vi == false &&
+      PrivateResident.voiceMode vp { vi with listening := false, speaking := true } == .speaking &&
+      PrivateResident.voiceMode { vp with outputEnabled := false } { vi with listening := false, speaking := true } == .idle &&
+      PrivateResident.voiceMode vp { vi with listening := false, speaking := true, ttsAvailable := false } == .textOnlyFallback)
+
   runM5bFixtures st fx
   runM6Fixtures st fx
   runM6ExtraFixtures st fx
@@ -3141,7 +4134,13 @@ def main (args : List String) : IO UInt32 := do
   runM7PluginFixtures st fx
   runM7JobsModels st
   runM7JobsFixtures st fx
+  runContextOSFixtures st fx
   runRecoveryModels st
+  runWorkReceiptsModels st
+  runWorkReceiptsFixtures st fx
+  runStandardsModels st
+  runStandardsFixtures st fx
+  runControlPlaneFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

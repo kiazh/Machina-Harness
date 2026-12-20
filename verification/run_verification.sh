@@ -57,6 +57,11 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_request_projection_threading.py" \
   "$ROOT/tests/test_context_window_catalog.py" \
   "$ROOT/tests/test_resident_delegation_authority.py" \
+  "$ROOT/tests/test_resident_private_policy.py" \
+  "$ROOT/tests/test_resident_private_vault.py" \
+  "$ROOT/tests/test_resident_private_cli.py" \
+  "$ROOT/tests/test_resident_channel_transports.py" \
+  "$ROOT/tests/test_resident_windows_portability.py" \
   "$ROOT/tests/test_line_pack.py" \
   "$ROOT/tests/test_platform_contract.py" \
   "$ROOT/tests/test_questions.py" \
@@ -112,7 +117,26 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_contract_operations.py" \
   "$ROOT/tests/test_background_tasks.py" \
   "$ROOT/tests/test_cli_command_set.py" \
-  "$ROOT/tests/test_approval_service_parity.py"
+  "$ROOT/tests/test_approval_service_parity.py" \
+  "$ROOT/tests/test_work_receipts_core.py" \
+  "$ROOT/tests/test_work_receipts_fraud.py" \
+  "$ROOT/tests/test_agents_md_standard.py" \
+  "$ROOT/tests/test_project_instructions.py" \
+  "$ROOT/tests/test_agent_plugins_apm.py" \
+  "$ROOT/tests/test_agent_plugin_hooks.py" \
+  "$ROOT/tests/test_mcp_stateless_protocol.py" \
+  "$ROOT/tests/test_mcp_stateless_stdio.py" \
+  "$ROOT/tests/test_claude_code_interop.py" \
+  "$ROOT/tests/test_context_os_engine.py" \
+  "$ROOT/tests/test_context_os_store.py" \
+  "$ROOT/tests/test_context_os_mcp.py" \
+  "$ROOT/tests/test_context_os_http.py" \
+  "$ROOT/tests/test_context_os_cli.py" \
+  "$ROOT/tests/test_context_os_plugin_e2e.py" \
+  "$ROOT/tests/test_context_os_eval.py"
+
+echo "==> Context OS deterministic evals"
+"$PY" "$ROOT/tools/eval_context_os.py"
 
 echo "==> TypeScript UI targeted tests"
 if (cd "$ROOT/ui" && node --test --test-reporter=spec \
@@ -121,7 +145,9 @@ if (cd "$ROOT/ui" && node --test --test-reporter=spec \
   test/auth.test.ts \
   test/gateway-restart.test.ts \
   test/restart-reload.test.ts \
-  test/protocol-parity.test.ts) >"$TMP/ui.log" 2>&1; then
+  test/protocol-parity.test.ts \
+  test/receipts.test.ts \
+  test/fleet.test.ts) >"$TMP/ui.log" 2>&1; then
   grep -E "^ℹ (tests|pass|fail)" "$TMP/ui.log" || true
 else
   cat "$TMP/ui.log"

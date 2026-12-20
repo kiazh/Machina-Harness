@@ -38,6 +38,7 @@ from machina.api.routes import (
     a2a,
     agents,
     approvals,
+    channels,
     devices,
     documents,
     health,
@@ -45,8 +46,12 @@ from machina.api.routes import (
     memory,
     mobile,
     openapi,
+    push,
+    pwa,
     rpc,
     sessions,
+    team,
+    triggers,
 )
 from machina.api.routes.models import (
     CreateDocumentRequest,
@@ -166,6 +171,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 # once; an already-terminated turn is never given a second
                 # terminal.
                 try:
+                    from machina.control_plane.durable_turns import (
+                        reconcile_detached_turns,
+                        start_background_runner,
+                    )
+
+                    detached = await reconcile_detached_turns()
+                    if detached.get("interrupted"):
+                        logger.warning(
+                            "reconciled %d interrupted detached turn(s) after restart",
+                            detached["interrupted"],
+                        )
+                    await start_background_runner()
+                except Exception as reconcile_error:
+                    logger.warning("detached turn reconciliation failed: %s", reconcile_error)
+                try:
+                    from machina.control_plane.triggers import trigger_service
+
+                    await trigger_service.expire_stale_pending()
+                except Exception as trigger_error:
+                    logger.warning("trigger delivery expiry failed: %s", trigger_error)
+                try:
                     from machina.core.turn_events import reconcile_interrupted_turns
 
                     reconciled = await reconcile_interrupted_turns()
@@ -221,6 +247,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         if runner is not None:
             await _cleanup_stage("job_runner_stop", runner.stop, 10)
+        try:
+            from machina.control_plane.durable_turns import shutdown_detached_runner
+
+            await _cleanup_stage("detached_runner_stop", shutdown_detached_runner, 8)
+        except Exception:
+            pass
+        try:
+            from machina.acp_client import acp_client_manager
+
+            await _cleanup_stage("acp_client_close_all", acp_client_manager.close_all, 8)
+        except Exception:
+            pass
         if warmers_task is not None:
             warmers_task.cancel()
 
@@ -338,6 +376,11 @@ def create_app() -> FastAPI:
         approvals,
         devices,
         mobile,
+        channels,
+        push,
+        pwa,
+        triggers,
+        team,
         agents,
         rpc,
         openapi,

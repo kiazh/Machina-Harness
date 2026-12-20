@@ -22,6 +22,7 @@ import { mcpCommand } from "./mcp.ts";
 import { pluginsCommand } from "./plugins.ts";
 import { interopCommand } from "./interop.ts";
 import { harnessesCommand } from "./harnesses.ts";
+import { fleetCommand } from "./fleet.ts";
 import { outputCommand } from "./output.ts";
 import { settingsCommands } from "./settings.ts";
 import { themeCommand } from "./theme.ts";
@@ -155,6 +156,7 @@ const COMMANDS: Command[] = [
 	pluginsCommand,
 	interopCommand,
 	harnessesCommand,
+	fleetCommand,
 	...settingsCommands,
 	...runtimeCommands,
 	...workspaceCommands,

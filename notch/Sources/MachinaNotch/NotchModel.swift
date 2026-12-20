@@ -1386,6 +1386,7 @@ final class NotchModel: ObservableObject {
     ) {
         let started = Date()
         busy = true
+        if spoken { ResidentSpeech.shared.stop() }
         // Show the operator's line immediately. Waiting for the gateway to
         // accept a long desktop turn made the chat look frozen.
         let optimistic = ChatLine(text: text, fromUser: true)
@@ -1409,6 +1410,7 @@ final class NotchModel: ObservableObject {
                     messages[index].turnID = receipt.turnId
                 }
                 let reply = try await receiveReply(sessionId: sessionId, receipt: receipt, after: checkpoint)
+                if spoken { ResidentSpeech.shared.speakReply(reply.content) }
                 onReply?(reply.content)
                 completed = reply.failed != true
             } catch {

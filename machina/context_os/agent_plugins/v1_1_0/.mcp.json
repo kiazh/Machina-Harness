@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "context-os": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/context-os-mcp",
+      "args": [
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "MACHINA_CONTEXT_OS_STORE": "${CLAUDE_PLUGIN_DATA}/store/context_os.sqlite3"
+      }
+    }
+  }
+}

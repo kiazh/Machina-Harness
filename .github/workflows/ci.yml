@@ -423,6 +423,18 @@ jobs:
       - name: Run platform-sensitive startup and update tests
         shell: bash
         run: python -m pytest tests/test_entrypoint.py tests/test_gateway_branch.py tests/test_provider_catalog_fast.py tests/test_update.py -q -p no:cacheprovider
+      - name: Run Maki Windows portability tests
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          python -m pytest
+          tests/test_resident_windows_portability.py
+          tests/test_resident_private_policy.py
+          tests/test_resident_private_vault.py
+          tests/test_resident_channel_transports.py
+          tests/test_resident_token.py
+          tests/test_life_workspace_policy.py
+          -q -p no:cacheprovider
 
   native-notch:
     runs-on: macos-latest

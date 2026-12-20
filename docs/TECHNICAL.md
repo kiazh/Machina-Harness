@@ -14,7 +14,8 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | OpenSpec | Reviewed plan graph, task execution links, and archive; not an external runner | [`machina/plan/`](../machina/plan), [`machina/tools/plan.py`](../machina/tools/plan.py) |
 | Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
 | Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
-| Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
+| Mobile facade | Narrow API + durable detached turns, allowlisted Web Push, installable PWA shells at `/pwa/` and `/maki/`, and team-mode session ACLs | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md), [`CONTROL_PLANE.md`](CONTROL_PLANE.md) |
+| Work Receipts v0.1 (capture, sign, verify, policy gate, PR gate, MCP/CLI/TUI, standards, Lean) | Implemented; local signatures labeled unsigned-local; Sigstore path optional and requires cosign/OIDC | [`machina/receipts/`](../machina/receipts), [`spec/work-receipt-v0.1/`](../spec/work-receipt-v0.1/SPEC.md), [`docs/RECEIPTS.md`](RECEIPTS.md), [`verification/lean/MachinaVerification/WorkReceipts.lean`](../verification/lean/MachinaVerification/WorkReceipts.lean) |
 | CodeRabbit | Research notes only; no shipped integration in this checkout | [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) |
 | Sentience, hosted SLA, benchmark superiority | Absent / not claimed | — |
 
@@ -39,6 +40,7 @@ If a claim is not tied to a file or document here, treat it as unverified.
 15. [Testing and CI](#15-testing-and-ci)
 16. [Security, performance, and current limits](#16-security-performance-and-current-limits)
 17. [Contribution and runbooks](#17-contribution-and-runbooks)
+18. [Work Receipts v0.1](#18-work-receipts-v01)
 
 ## 1. Architecture and data model
 
@@ -64,7 +66,7 @@ flowchart TB
 | Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `memory_provenance`, `persona_memories`, `learning_reviews`, `agent_beliefs` | Provenance, review graph, corrections, persona facts, beliefs |
 | Adaptation | `agent_growth`, `growth_episodes`, `rsi_profiles`, `rsi_revisions`, `rsi_episodes`, `resident_preference_rules` | Outcome episodes, bounded strategy/skill weights, reversible revisions |
 | Authority | `permission_grants`, `permission_approvals`, `agent_messages` | Grants, one-shot approvals, delegation ledger |
-| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution |
+| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks`, `turn_receipts`, `turn_receipt_events` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution, durable Work Receipt capture and per-turn action journal |
 | Delegation | `delegation_peer_messages`, `delegation_team_events` | Peer mailbox and append-only worker-team mesh |
 | Identity and residents | `agents`, `user_profiles`, `resident_profile`, `resident_self_model`, `resident_core_memory`, `resident_goals`, `resident_life*` | Agent definitions, profiles, self-model, goals, personal projects |
 | Remote and protocol | `client_devices`, `turn_events`, `connector_action_receipts` | Paired devices, SSE replay, connector receipts |
@@ -276,6 +278,14 @@ flowchart TD
 - Defaults are four hours, 12,000 reserved tokens per UTC day, $0.05 estimated cost per UTC day, and 1 MiB lifetime artifact allocation. Configured prices come from `pricing_table_json`; actual billing depends on the provider.
 - Handoff lets Maki inspect and guide an existing Harness session for a bounded time with explicit grants. Approval decisions need a separate session and operation grant.
 
+### Private boundaries: receipts, budgets, vault, channels, local voice
+
+- **Receipts:** `resident_receipts` is an append-only per-profile hash chain. Every resident approval, grant, kill, desktop, handoff, personal-cycle, memory/vault/budget/voice setting, channel, and general `resident_actions` row emits a redacted receipt binding grant, exact approval id/digest, budget snapshot, redacted action metadata, artifact SHA-256/size, outcome, and mandatory `limitsDisclosed`. A local Ed25519 key (0600) signs the chain hash and labels receipts `signed-local`; absent signing they are honestly `unsigned-local`. `machina resident receipts list|export|verify` and `resident.receipt.*` verify format, links, hashes, limits disclosure, redaction disclosure, and signatures; all receipts are mirrored into the encrypted vault. Start receipts for personal cycles commit in the same transaction as run admission (fail closed).
+- **Budgets:** `resident_budgets` holds hard per-UTC-day token/cost/action/storage limits and cooldown defaults (200,000 tokens / $2.00 / 500 actions / 64 MiB / 0 s). `resident_budget_usage`, `resident_budget_reservations`, and `resident_cooldowns` are updated in one transaction under an advisory lock; denial order is paused → disabled → vault → cooldown → token → cost → action → storage. Personal cycles, channel prompts/approvals/sends, and vault-dependent actions pass the shared gate; settled actuals adjust usage, releases refund only no-effect reservations, and crashes leave reservations counted so restart cannot reset spend. Budgets and grants are operator-only; channel scopes never authorize them.
+- **Vault:** `machina/resident/vault.py` stores AES-256-GCM ciphertext per item under `private-vault/` (on POSIX: 0700 directories, 0600 files, owner/single-link/symlink checks, key file 0600 or OS keyring; on Windows: DPAPI-wrapped key file by default, `msvcrt` lock, atomic replace retries, and link/reparse checks instead of POSIX mode bits, with the optional OS keyring backend). Cross-platform filesystem/locking/DPAPI primitives live in `machina/resident/platform_support.py`; Windows status reports `keyProtection: windows-dpapi`. The encrypted index carries per-item kind, size, SHA-256, timestamps, expiry, tags, provenance, and redaction. Core-memory writes/forgets mirror encrypted copies fail-closed; personal-cycle artifacts receive encrypted vault copies (cycle fails closed if unavailable); channel shared secrets/outbox bodies and redacted receipts live only as ciphertext. Rotation adds the new key before re-encrypting and prunes old keys last; batch deletion is one atomic index write; key loss/corruption/unsafe permissions fail closed. Controls: `machina resident vault status|init|export|delete|retention|rotate` and `resident.vault.*`.
+- **Channels:** `machina/resident/channels/` implements Email, Slack, Telegram, and generic webhook adapters with HMAC-SHA256 raw-body verification (`X-Maki-Signature`), one-use sender/channel-bound expiring pairing codes (`MPAIR-...`, stored hashed), capability-separated `read`/`prompt`/`approve` sender scopes, optional allowlists, rate/size limits, and `(channel, external_id)` replay idempotency. Privileged commands are always denied with a receipt. Inbound HTTP is `POST /api/v1/channels/{channel_id}/inbound`. Outbound defaults to an inspectable local spool (`local`); explicit per-channel production transports are `smtp` (stdlib `smtplib` + `EmailMessage`, STARTTLS/implicit SSL with strict certificate verification, authored Message-ID, header-injection and size checks), `slack_api` (fixed `chat.postMessage`, bearer-header token), `telegram_api` (fixed Bot API `sendMessage`, no forwarded `parse_mode`/client fields, token confined to the fixed request path), and `https` (signed HTTPS webhook with HMAC-SHA256 over `<timestamp>.<body>`, https-only URL validation, DNS resolution checked for globally routable addresses and pinned to the connection, no redirects). Non-secret options and timeouts (1–60s, default 15) live in config; credentials (`username`/`password`, `botToken`, `signingSecret`) are validated and sealed in the encrypted vault under a `transportRef` omitted from public views/status/receipts. Operator surfaces are `resident.channels.transport.set` and `channels transport` (credentials via stdin/hidden prompt only). Outbound sends store bodies as vault ciphertext, require an explicit human approval bound to the exact digest recorded on the outbox (`approved_by`; grants/agents/residents/policies cannot resolve), claim once, and record `sent`/`failed`/`unknown`: definite pre-delivery transport rejections (`transport_rejected:<reason>`) fail, while timeouts/ambiguous/malformed responses and stale sends become `unknown` (`outcome_unknown:<reason>`) without automatic retry. Missing/mismatched transport credentials fail closed before approval claim.
+- **Voice and PWA:** voice policy is shared between `machina/resident/voice.py` and the notch's `VoiceReplyPolicy.swift`: push-to-talk gating, explicit permission states, privacy indicator only while the mic is open, reduced-motion waveform disable, explicit opt-in local TTS with text-only fallback. Notch adds opt-in on-device `AVSpeechSynthesizer` reply speech; backend TTS uses local `/usr/bin/say` argv on macOS or Windows SAPI via fixed PowerShell argv/stdin when available, otherwise honest text-only fallback, and never captures/stores audio. The native notch, Apple Speech, screen capture, and focused desktop input are macOS-only; on Windows the resident backend, vault (DPAPI), budgets/receipts, channels/transports, CLI/RPC, mobile API, and `/maki/` PWA run natively. `/maki/` serves an installable PWA shell (strict CSP, no inline script, service worker that never caches `/api/*`, pairing, status/budget, approvals, prompt, receipts, outbound messages with explicit confirm-then-send for approved rows, voice surface, notification/push registration). Mobile adds receipt/voice/push-subscription/outbox endpoints: `GET /api/v1/mobile/resident/outbox` is redacted and reconciles stale sends to `unknown`, while `POST .../outbox/{id}/execute` requires the `approve` scope and calls the same single-claim `execute_outbound` path; approval alone never sends and unknown outcomes are never retried automatically. No push sender exists yet (parent integration).
+
 Full detail and controls are in [RESIDENT.md](RESIDENT.md); acceptance checks are in [MAKI_AND_HARNESS_DONE.md](MAKI_AND_HARNESS_DONE.md).
 
 ## 6. Delegation and peer messaging
@@ -453,7 +463,7 @@ The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/
 
 Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials`, `interop.run`, `runtime.reload`, and `runtime.restart` even with a valid API key; the local stdio channel keeps runtime reload/restart control. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
 
-Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, and `resident:write`; unknown scopes are rejected. Device turns are capped at `max_mode="ask"` and reject `full` sessions. Mobile approvals use the same digest and one-shot store as desktop approvals.
+Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, and `resident:write`; unknown scopes are rejected. Device turns are capped at `max_mode="ask"` and reject `full` sessions. Mobile approvals use the same digest and one-shot store as desktop approvals; for outbound channel sends, approval only marks the row `approved`, and a separate explicit `POST /api/v1/mobile/resident/outbox/{outboxId}/execute` (scope `approve`, PWA confirm dialog) performs the one-time send with the same transport/approval/budget/receipt checks and `unknown` no-resend semantics.
 
 ```mermaid
 sequenceDiagram
@@ -472,7 +482,7 @@ sequenceDiagram
   api->>db: one-shot decision and digest revalidation
 ```
 
-Mobile limits are explicit: no PWA assets, no push notifications, no mobile cancel/steer, process-local pairing codes, in-process detached turns, no restart-resume, and bounded event replay. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) for the full contract and threat model.
+Mobile limits are explicit: no generic `/rpc`, no host/provider/secret/resident-grant APIs from devices, process-local pairing codes, no mid-turn restart-resume (interrupted detached turns end honestly and can be resubmitted), bounded event replay, and Web Push only (VAPID keys fail closed; payloads carry allowlisted ids/kinds only). Installable PWA shells live at `/pwa/` and `/maki/`; durable detached turns support idempotency/cancel/status and restart reconciliation; team mode adds session-ACL checks; Maki outbound execution is limited to already human-approved rows with explicit confirmation. Maki's resident backend, encrypted vault, budgets, receipts, channels, CLI/RPC, mobile API, and `/maki/` PWA also work on Windows (vault key protection via user-scope DPAPI, Windows-safe locking/paths, browser voice; backend voice uses Windows SAPI or honest text-only fallback); the native notch/desktop input remain macOS-only. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md), [RESIDENT.md](RESIDENT.md), and [CONTROL_PLANE.md](CONTROL_PLANE.md) for the full contracts and threat models.
 
 ## 12. Notch, signing, TCC, and remote deployment
 
@@ -517,10 +527,18 @@ Skills are `SKILL.md` packages. Selection is catalog-first; the body loads only 
 | MCP servers | Explicit connect/configure flow | Tool schemas and effects join the registry |
 | Skills | Catalog, on-demand body, optional resources | `skill_*` tools |
 | Agents | Bundled and user definitions | Child sessions and delegation policy |
-| External harnesses | Interop registration and `interop.run` | Separate runtime and authority |
-| Plugins | Opt-in modules | In-process with host privileges |
+| External harnesses | Interop registration and `interop.run` (OpenCode, Codex, Hermes, Claude Code) | Separate runtime and authority |
+| Plugins | Out-of-process JSON-RPC modules | Host privileges, manifest capabilities |
+| Agent Plugins 1.0/1.1 + APM | `machina plugin validate/import/installed/remove/export/apm-import/apm-export` | Managed copy under `~/.machina/agent-plugins`; default skills-only allowlist; MCP servers/hooks require explicit approval |
+| Project instructions | `AGENTS.md` / `AGENTS.override.md` loader | Model guidance only; never a permission grant |
 
-Use `machina skills`, `machina providers`, `machina mcp`, and `machina harnesses` to inspect extension state.
+Use `machina skills`, `machina providers`, `machina mcp`, `machina harnesses`, and `machina plugin --help` to inspect extension state.
+
+### Standards compatibility
+
+- **AGENTS.md hierarchy.** Context preparation loads the global `AGENTS.override.md`/`AGENTS.md` and one file per directory from the workspace root down to the selected target directory (override shadows `AGENTS.md`; nearest-only lookup available). Only resolved paths inside the workspace are read; binary/NUL files are skipped; invalid UTF-8 is marked; secret-like text is redacted; per-file bytes, total bytes, and file-count caps plus include/exclude globs are enforced (`project_instructions_enabled`, `project_instructions_max_bytes`, `project_instructions_total_bytes`, `project_instructions_max_files`, `project_instructions_include`, `project_instructions_exclude`). Loaded text uses an explicit untrusted-guidance preamble and grants no authority. The default prompt is byte-identical when no file exists.
+- **Agent Plugins 1.0/1.1 + APM.** Validation is read-only and never executes or fetches package code. Managed import copies regular files only (bounded count/size; symlink escapes rejected), stores an explicit capability allowlist, and leaves MCP server launch and portable hooks disabled until reviewed (`allow_mcp`, `allow_hooks`). 1.1 hooks run as fresh bounded subprocesses with a scrubbed environment plus `PLUGIN_ROOT`/`PLUGIN_DATA`, strict input/output schemas, timeout/output caps, and failure isolation; a hook can deny or add bounded untrusted context but cannot grant permissions (`agent_plugin_hooks_enabled`). APM manifest/lockfile v1-4/policy validation and allowlist narrowing are supported (deny wins; enforcement off/warn/block); APM export writes an Agent Plugin plus `apm.yml` and lockfile v4 local deployed files/hashes; plain APM project import records an inert no-fetch/no-execute receipt.
+- **Stateless MCP 2026-07-28 + Claude Code interop.** See [MCP.md](MCP.md#stateless-mcp-2026-07-28) for the server/client compatibility matrix, `server/discover` negotiation, routing headers, MRTR fail-closed connector behavior, tasks extension polling, and `mcp_protocol_mode`/`mcp_tasks_enabled`. Claude Code is an interop platform with project/user registration (`claude mcp add --scope`), CLI-only auth status (`claude auth status`; auth files are never read), and bounded print-mode delegation (`claude -p --output-format json --permission-mode dontAsk --max-turns 20 -- <prompt>`).
 
 ## 15. Testing and CI
 
@@ -567,7 +585,7 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - Provider retries are limited and adapter behavior can differ; a provider may have received or billed a request.
 - There is no universal comparative benchmark claim or hosted SLA.
 - Redaction cannot identify every unknown, encoded, or transformed secret. Protect `.env`, PostgreSQL, backups, logs, and the workspace.
-- Mobile detached turns are in-process and lost on server restart; pairing codes are process-local; no push, PWA, cancel, or steering path exists.
+- Mobile detached turns are in-process and lost on server restart; pairing codes are process-local. The `/maki/` PWA shell and push-subscription registration exist, but no server-side push sender or mobile cancel/steering path is implemented. Local receipt signing and encrypted-vault key loss cannot be recovered without the operator's key.
 - Resident personal activity supports small text artifacts only. A crash between file write and database commit can leave an unlisted file whose reservation still counts. A complete project correction and forgetting interface remains open.
 - RSI is bounded strategy/skill weighting, not model self-modification. It can be wrong and should be inspected.
 - The memory approval gate is opt-in; default behavior writes approved-by-policy memories directly.
@@ -588,3 +606,45 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - [audit index](audit/2026-11-29/README.md) — historical audits and fix-wave context
 
 When reporting a problem, reproduce through the same user-facing path, trace the action through the relevant surface, permission decision, provider call, and stored outcome, and keep prompts, secrets, and private artifact contents out of routine diagnostics.
+
+## 18. Work Receipts v0.1
+
+Every settled turn is captured with zero extra model calls into durable
+`turn_receipts` + `turn_receipt_events` rows and assembled into a canonical,
+signed **Work Receipt**. Capture hooks live in `TurnLifecycle` (open/finalize),
+`PermissionBroker.guard` (authorized action/digest/approval/grant journal),
+`ToolResultRecorder` (exit code/output hash/artifact handle), and
+`request_gate.evaluate_request` (projection/omission summary); snapshots record
+`turn_id`/`finalized_at`. The assembler reads approvals/grants, `llm_usage`,
+`tool_artifacts`, `context_chunks` compaction/memory, `plan_*` OpenSpec rows,
+and read-only git state; missing optional rows are disclosed, never invented.
+
+- **Signing**: ed25519 key at `~/.machina/keys/receipt_ed25519.key` (0600) labels
+  local receipts `unsigned-local`/`untrusted-local-identity`. Optional
+  Sigstore/OIDC signing fails closed unless `cosign` + explicit opt-in exist.
+- **Verifier**: `machina.receipts.verify` is deterministic, reads the workspace
+  read-only (no mutation), uses row statuses `pass/fail/warn/skip`, and emits
+  JSON, human, SARIF 2.1.0, or static HTML. `--reexecute` runs declared checks
+  as argv in a clean temp copy with sanitized env and OS network isolation when
+  available. Rules cover schema/canonical hash/signature/trust anchor,
+  base-commit + file/diff binding and coverage gaps, approval digest → claim →
+  action binding (replay/expiry/scope/revocation), artifact hashes, check on
+  final diff/test edits, disclosures/unknown cost, and policy gate
+  (required checks, allowed provenance, max unsandboxed, models/routes,
+  skill/plugin hashes, approval/sandbox requirements, base-branch policy).
+- **Surfaces**: CLI `machina receipt export|verify|status|attach-pr|wrap`;
+  gateway `receipt.get/export/verify`; MCP `receipt_status/receipt_verify/
+  receipt_emit`; TUI Changes **4 Evidence** tab (`V` verify, `E` export);
+  composite GitHub Action `.github/actions/machina-receipts-gate`; Agent Plugin
+  under `integrations/agent-plugin/`.
+- **Standards**: bundle exports in-toto Statement, SLSA-style provenance,
+  in-toto test-result predicate, and CycloneDX ABOM profile with explicit
+  non-certification notes; spec/schema/corpus under `spec/work-receipt-v0.1/`.
+- **Verification**: `WorkReceipts.lean` proves provenance/no-inflation,
+  coverage/hash binding, approval-claim binding/no replay/expiry/scope/grants,
+  check-on-final-diff/test edits, disclosures, artifact binding, policy gate,
+  and base-branch policy source. Conformance fixtures `workreceipt.*` are
+  cross-checked in `MachinaTests`; a 24-task seeded fraud benchmark
+  (`tools/receipts_fraud_bench.py`) proves zero false greens. PostgreSQL,
+  cryptography, git, subprocess re-execution, and UI remain tested/unmodeled
+  runtime boundaries. See [RECEIPTS.md](RECEIPTS.md).

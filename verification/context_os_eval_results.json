@@ -1,0 +1,258 @@
+{
+  "aggregate": {
+    "adaptive_dates_ok": true,
+    "adaptive_fallback_ok": true,
+    "adaptive_mode_ok": true,
+    "baseline_truncation_answer_quality": 0.325,
+    "baseline_truncation_token_savings_ratio": 0.92,
+    "edge_roundtrips_ok": true,
+    "exact_recovery_rate": 1.0,
+    "full_context_answer_quality": 0.9375,
+    "omission_correctness": true,
+    "pointer_validity": true,
+    "search_read_recovery_rate": 1.0,
+    "source_artifact_exact_equal": true,
+    "token_savings_ratio": 0.9201,
+    "view_answer_quality": 1.0
+  },
+  "deterministic_fixture_clock": "2026-01-15T12:00:00.000000Z",
+  "edge_roundtrips": {
+    "all_ok": true,
+    "cases": {
+      "empty": {
+        "exact_chars": 0,
+        "ok": true,
+        "view_chars": 389,
+        "view_within_budget": true
+      },
+      "large": {
+        "exact_chars": 163860,
+        "ok": true,
+        "view_chars": 394,
+        "view_within_budget": true
+      },
+      "multiline": {
+        "exact_chars": 20,
+        "ok": true,
+        "view_chars": 437,
+        "view_within_budget": true
+      },
+      "unicode": {
+        "exact_chars": 880,
+        "ok": true,
+        "view_chars": 391,
+        "view_within_budget": true
+      }
+    }
+  },
+  "fixture_count": 4,
+  "format": "machina-context-os-eval",
+  "format_version": 1,
+  "latency_ms": 531.161,
+  "latency_note": "Latency is informational and host dependent; all other fields are deterministic.",
+  "memory_workload": {
+    "adaptive_dates_ok": true,
+    "baseline_truncation_answer_quality": 0.6,
+    "baseline_truncation_token_savings_ratio": 0.4203,
+    "description": "16 provenance memories (with duplicate facts) -> bounded MMR digest vs full dump and head truncation.",
+    "duplicates_collapsed": 2,
+    "full_context_answer_quality": 1.0,
+    "latency_ms": 10.936,
+    "omission_correct": true,
+    "omitted": 0,
+    "omitted_disclosed": true,
+    "original_chars": 1179,
+    "original_tokens": 295,
+    "recall_returns_provenance": true,
+    "selected_facts": 6,
+    "token_savings_ratio": 0.4203,
+    "total_remembered": 16,
+    "unique_count": 6,
+    "unique_memories": 14,
+    "view_answer_quality": 1.0,
+    "view_chars": 682,
+    "view_tokens": 171,
+    "workload": "memory_digest"
+  },
+  "passed": true,
+  "thresholds": {
+    "min_token_savings": 0.2,
+    "require_equal_full_quality": true,
+    "require_exact_recovery": true,
+    "require_omission_correct": true
+  },
+  "token_estimator": "approx_tokens = ceil(chars/4)",
+  "workloads": [
+    {
+      "adaptive_fallback_ok": true,
+      "adaptive_mode_ok": true,
+      "artifact_ids": [
+        "art_32131b05e57a16e0fff9c733",
+        "art_4b93f0da18d2774b342c511c"
+      ],
+      "artifact_search_lookup_rate": 1.0,
+      "baseline_truncation_answer_quality": 0.0,
+      "baseline_truncation_token_savings_ratio": 0.9441,
+      "budget_sweep": [
+        {
+          "budget": 640,
+          "ok": true,
+          "omitted_receipts": 6,
+          "view_chars": 629
+        },
+        {
+          "budget": 1000,
+          "ok": true,
+          "omitted_receipts": 6,
+          "view_chars": 986
+        },
+        {
+          "budget": 2400,
+          "ok": true,
+          "omitted_receipts": 3,
+          "view_chars": 2297
+        },
+        {
+          "budget": 6000,
+          "ok": true,
+          "omitted_receipts": 0,
+          "view_chars": 2842
+        }
+      ],
+      "decompress_pages": 9,
+      "description": "Huge multiline tool log folded into receipts + ledger + checkpoint with an artifact pointer.",
+      "exact_recovery_rate": 1.0,
+      "full_context_answer_quality": 1.0,
+      "l1_equals_view": true,
+      "l2_chars": 184,
+      "latency_ms": 25.784,
+      "omission_correct": true,
+      "original_chars": 31357,
+      "original_tokens": 7840,
+      "pointer_validity": true,
+      "questions": 5,
+      "search_read_recovery_rate": 1.0,
+      "source_artifact_exact_equal": true,
+      "token_savings_ratio": 0.9441,
+      "view_answer_quality": 1.0,
+      "view_chars": 1749,
+      "view_redacted": false,
+      "view_tokens": 438,
+      "workload": "incident_triage"
+    },
+    {
+      "adaptive_fallback_ok": true,
+      "adaptive_mode_ok": true,
+      "artifact_ids": [
+        "art_f78c5503a5faf9c3bfd7c93d",
+        "art_249581b517d55c555ef5e23c",
+        "art_3fb0966dac61c81acf3ac49b"
+      ],
+      "artifact_search_lookup_rate": 1.0,
+      "baseline_truncation_answer_quality": 0.2,
+      "baseline_truncation_token_savings_ratio": 0.9123,
+      "budget_sweep": [
+        {
+          "budget": 640,
+          "ok": true,
+          "omitted_receipts": 7,
+          "view_chars": 629
+        },
+        {
+          "budget": 1000,
+          "ok": true,
+          "omitted_receipts": 7,
+          "view_chars": 957
+        },
+        {
+          "budget": 2400,
+          "ok": true,
+          "omitted_receipts": 2,
+          "view_chars": 2370
+        },
+        {
+          "budget": 6000,
+          "ok": true,
+          "omitted_receipts": 0,
+          "view_chars": 2873
+        }
+      ],
+      "decompress_pages": 6,
+      "description": "Multi-turn tool transcript with oversized results, failed test output, and a decision checkpoint.",
+      "exact_recovery_rate": 1.0,
+      "full_context_answer_quality": 1.0,
+      "l1_equals_view": true,
+      "l2_chars": 168,
+      "latency_ms": 15.968,
+      "omission_correct": true,
+      "original_chars": 18870,
+      "original_tokens": 4718,
+      "pointer_validity": true,
+      "questions": 5,
+      "search_read_recovery_rate": 1.0,
+      "source_artifact_exact_equal": true,
+      "token_savings_ratio": 0.9123,
+      "view_answer_quality": 1.0,
+      "view_chars": 1656,
+      "view_redacted": false,
+      "view_tokens": 414,
+      "workload": "code_review"
+    },
+    {
+      "adaptive_fallback_ok": true,
+      "adaptive_mode_ok": true,
+      "artifact_ids": [
+        "art_bcd3daed7848cdb0d1dff177"
+      ],
+      "artifact_search_lookup_rate": 1.0,
+      "baseline_truncation_answer_quality": 0.5,
+      "baseline_truncation_token_savings_ratio": 0.9192,
+      "budget_sweep": [
+        {
+          "budget": 640,
+          "ok": true,
+          "omitted_receipts": 1,
+          "view_chars": 629
+        },
+        {
+          "budget": 1000,
+          "ok": true,
+          "omitted_receipts": 1,
+          "view_chars": 934
+        },
+        {
+          "budget": 2400,
+          "ok": true,
+          "omitted_receipts": 0,
+          "view_chars": 1229
+        },
+        {
+          "budget": 6000,
+          "ok": true,
+          "omitted_receipts": 0,
+          "view_chars": 1229
+        }
+      ],
+      "decompress_pages": 4,
+      "description": "Unicode/multiline/CRLF research notes compressed as a single content source with exact recovery.",
+      "exact_recovery_rate": 1.0,
+      "full_context_answer_quality": 0.75,
+      "l1_equals_view": true,
+      "l2_chars": 177,
+      "latency_ms": 17.591,
+      "omission_correct": true,
+      "original_chars": 15249,
+      "original_tokens": 3813,
+      "pointer_validity": true,
+      "questions": 4,
+      "search_read_recovery_rate": 1.0,
+      "source_artifact_exact_equal": true,
+      "token_savings_ratio": 0.9192,
+      "view_answer_quality": 1.0,
+      "view_chars": 1229,
+      "view_redacted": false,
+      "view_tokens": 308,
+      "workload": "research_unicode"
+    }
+  ]
+}

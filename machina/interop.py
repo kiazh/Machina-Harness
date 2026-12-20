@@ -1,7 +1,7 @@
 """Interop self-setup — detect external agent harnesses and register Machina.
 
 Machina ships an MCP server (``python -m machina.mcp_server``) that external
-agent harnesses — OpenCode, Codex, Hermes — can call as tools. Registering it
+agent harnesses — OpenCode, Codex, Hermes, Claude Code — can call as tools. Registering it
 used to be a manual, per-host recipe; this module makes that a first-class,
 inspectable operation:
 
@@ -20,7 +20,7 @@ inspectable operation:
 
 ``run_task(platform, prompt, timeout=...)``
     Delegate one prompt to an installed harness's documented headless command
-    (``opencode run``, ``codex exec``, ``hermes -z``) through the same bounded
+    (``opencode run``, ``codex exec``, ``hermes -z``, ``claude -p``) through the same bounded
     runner; returns a typed :class:`RunResult`. It is total: a failed or
     unsupported run is a value (``ok``/``unsupported_reason``), never raised.
 
@@ -169,6 +169,7 @@ class PlatformSpec:
     enable_stdin: str | None = None
     disable_stdin: str | None = None
     env_passthrough: tuple[str, ...] = field(default_factory=tuple)
+    auth_args: tuple[str, ...] = field(default_factory=tuple)
 
 
 PLATFORMS: dict[str, PlatformSpec] = {
@@ -207,6 +208,17 @@ PLATFORMS: dict[str, PlatformSpec] = {
         enable_stdin="\n",
         disable_stdin="\n",
         env_passthrough=("HERMES_HOME",),
+    ),
+    "claude": PlatformSpec(
+        key="claude",
+        label="Claude Code",
+        binaries=("claude",),
+        version_args=("--version",),
+        list_args=("mcp", "list"),
+        supports_scopes=("project", "global"),  # CLI --scope project|user|local
+        remove_args=("mcp", "remove", SERVER_NAME),
+        env_passthrough=("CLAUDE_CONFIG_DIR",),
+        auth_args=("auth", "status"),
     ),
 }
 
@@ -255,6 +267,13 @@ def _opencode_global_config() -> Path:
     return base / "opencode" / "opencode.json"
 
 
+def _claude_home_config() -> Path:
+    override = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if override:
+        return Path(override).expanduser() / ".claude.json"
+    return Path.home() / ".claude.json"
+
+
 def _config_files(spec: PlatformSpec) -> dict[str, Path]:
     """Known registration files per scope (used for pre-checks and fallback)."""
     if spec.key == "opencode":
@@ -266,6 +285,11 @@ def _config_files(spec: PlatformSpec) -> dict[str, Path]:
         return {"global": _codex_home() / "config.toml"}
     if spec.key == "hermes":
         return {"global": _hermes_home() / "config.yaml"}
+    if spec.key == "claude":
+        return {
+            "project": _repo_root() / ".mcp.json",
+            "global": _claude_home_config(),
+        }
     return {}
 
 
@@ -300,6 +324,18 @@ def add_argv(spec: PlatformSpec, binary: str, scope: str) -> list[str]:
             "--args",
             "-m",
             SERVER_MODULE,
+        ]
+    if spec.key == "claude":
+        claude_scope = "user" if scope == "global" else "project"
+        return [
+            binary,
+            "mcp",
+            "add",
+            "--scope",
+            claude_scope,
+            SERVER_NAME,
+            "--",
+            *command,
         ]
     raise UnknownPlatform(spec.key)  # pragma: no cover — descriptors are fixed
 
@@ -513,6 +549,44 @@ def _parse_codex_listing(text: str, *, json_mode: bool) -> list[tuple[str, str]]
     return rows
 
 
+_CLAUDE_MCP_LINE_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,99})\s*:\s*(.*)$")
+_CLAUDE_HEALTH_MARKERS = (
+    ("needs authentication", "needs_authentication"),
+    ("requires authentication", "needs_authentication"),
+    ("failed to connect", "failed"),
+    ("connection error", "failed"),
+    ("pending approval", "pending_approval"),
+    ("rejected", "rejected"),
+    ("blocked by enterprise", "blocked"),
+    ("disabled", "disabled"),
+    ("connected", "connected"),
+)
+
+
+def _parse_claude_listing(text: str) -> list[tuple[str, str]]:
+    """Parse ``claude mcp list`` health lines (name: command - status)."""
+    rows: list[tuple[str, str]] = []
+    for raw_line in _strip_ansi(text).splitlines():
+        match = _CLAUDE_MCP_LINE_RE.match(raw_line.strip())
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if name.lower() in _SKIP_NAMES:
+            continue
+        tail = match.group(2).lower()
+        status = ""
+        for marker, canonical in _CLAUDE_HEALTH_MARKERS:
+            if marker in tail:
+                status = canonical
+                break
+        if not status:
+            # Keep the final compact token; callers use it as display detail.
+            parts = [part for part in re.split(r"[-–—|]+", tail) if part.strip()]
+            status = (parts[-1].strip() if parts else "")[:80]
+        rows.append((name, status))
+    return rows
+
+
 def _parse_listing(spec: PlatformSpec, text: str) -> list[tuple[str, str]]:
     if spec.key == "codex":
         return _parse_codex_listing(text, json_mode=spec.list_json)
@@ -520,6 +594,8 @@ def _parse_listing(spec: PlatformSpec, text: str) -> list[tuple[str, str]]:
         return _parse_opencode_listing(text)
     if spec.key == "hermes":
         return _parse_hermes_listing(text)
+    if spec.key == "claude":
+        return _parse_claude_listing(text)
     return _parse_text_listing(text)  # pragma: no cover
 
 
@@ -670,6 +746,15 @@ def _registered_in_file(spec: PlatformSpec, path: Path) -> bool:
                 if re.match(r"^\s+machina\s*:", line) and not re.match(r"^\s{8,}", line):
                     return True
         return False
+    if spec.key == "claude":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return False
+        if not isinstance(data, dict):
+            return False
+        servers = data.get("mcpServers")
+        return isinstance(servers, dict) and SERVER_NAME in servers
     return False
 
 
@@ -833,6 +918,95 @@ def _record_state(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class AuthProbe:
+    """Bounded read-only CLI auth-status probe result (never reads auth files)."""
+
+    checked: bool = False
+    authenticated: bool | None = None
+    method: str | None = None
+    detail: str = ""
+    failed: bool = False
+    timed_out: bool = False
+
+
+def _parse_claude_auth(text: str) -> tuple[bool | None, str | None, str]:
+    """Parse JSON from ``claude auth status`` (or a short textual fallback)."""
+    cleaned = _strip_ansi(text or "").strip()
+    if not cleaned:
+        return None, None, "empty auth status output"
+    for candidate in (cleaned,):
+        try:
+            payload = json.loads(candidate)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            logged_in = payload.get("loggedIn")
+            if not isinstance(logged_in, bool):
+                logged_in = payload.get("logged_in")
+            if not isinstance(logged_in, bool):
+                logged_in = None
+            method = payload.get("authMethod") or payload.get("auth_method")
+            method_text = (
+                str(method).strip().lower()[:40]
+                if isinstance(method, str) and method.strip()
+                else None
+            )
+            detail = "logged in" if logged_in else "not logged in"
+            if method_text and method_text != "none":
+                detail = f"{detail} ({method_text})"
+            return logged_in, method_text, detail
+    lowered = cleaned.lower()
+    if "not logged in" in lowered or "logged out" in lowered or "no active" in lowered:
+        return False, None, "not logged in"
+    if "logged in" in lowered:
+        return True, None, "logged in"
+    return None, None, "unrecognized auth status output"
+
+
+def _probe_auth(spec: PlatformSpec, binary: str) -> AuthProbe:
+    """Read-only, bounded CLI auth-status check for platforms that support it."""
+    if not spec.auth_args:
+        return AuthProbe()
+    try:
+        result = _run(
+            [binary, *spec.auth_args],
+            env=_child_env(spec),
+            timeout=VERSION_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        return AuthProbe(
+            checked=True, detail=f"auth probe unavailable ({type(error).__name__})", failed=True
+        )
+    if result.timed_out:
+        return AuthProbe(checked=True, detail="auth probe timed out", timed_out=True, failed=True)
+    output = _redact_output((result.output or "") + (result.stderr or ""))
+    authenticated, method, detail = _parse_claude_auth(output)
+    # `claude auth status` exits 0 when logged in and 1 when not logged in;
+    # parse output regardless because the JSON is still descriptive.
+    if authenticated is None and result.returncode == 1:
+        return AuthProbe(
+            checked=True,
+            authenticated=False,
+            method=None,
+            detail=detail or "not logged in",
+            failed=False,
+        )
+    if authenticated is None and result.returncode not in (0, None):
+        return AuthProbe(
+            checked=True,
+            authenticated=None,
+            detail=f"auth probe failed ({detail or f'exit {result.returncode}'})",
+            failed=True,
+        )
+    return AuthProbe(
+        checked=True,
+        authenticated=authenticated,
+        method=method,
+        detail=detail,
+    )
+
+
 @dataclass
 class DetectResult:
     """One platform's live interop picture."""
@@ -849,6 +1023,10 @@ class DetectResult:
     enabled: bool | None
     state_scope: str | None
     notes: list[str]
+    authenticated: bool | None = None
+    auth_method: str | None = None
+    auth_detail: str = ""
+    auth_required: bool | None = None
 
     @property
     def enabled_cell(self) -> str:
@@ -872,22 +1050,26 @@ def detect_platform(
         state = load_state()
     binary = _which(spec)
     installed = binary is not None
+    auth = AuthProbe()
     if binary:
         # The probes are independent bounded children. Running them together
         # keeps a slow `mcp list` on one platform from serializing behind the
         # version/running checks (Hermes is the observed worst case).
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             version_future = pool.submit(_probe_version, spec, binary)
             list_future = pool.submit(_probe_list, spec, binary)
+            auth_future = pool.submit(_probe_auth, spec, binary) if spec.auth_args else None
             if process_lines is None:
                 running_future = pool.submit(_is_running, spec)
                 version = version_future.result()
                 probe = list_future.result()
                 running = running_future.result()
+                auth = auth_future.result() if auth_future is not None else AuthProbe()
             else:
                 version = version_future.result()
                 probe = list_future.result()
                 running = _is_running(spec, process_lines)
+                auth = auth_future.result() if auth_future is not None else AuthProbe()
     else:
         version = None
         probe = _ListProbe(False, False, "", "not installed")
@@ -907,6 +1089,24 @@ def detect_platform(
         notes.append("registered outside Machina's state (shows as manual)")
     if not registered and entry is not None and entry.get("enabled"):
         notes.append("state says enabled but no registration found")
+    if auth.checked:
+        if auth.timed_out:
+            notes.append("auth probe timed out")
+        elif auth.failed and auth.authenticated is not True:
+            notes.append(f"auth probe failed: {auth.detail}")
+        elif auth.authenticated is False:
+            notes.append(f"authentication required ({auth.detail})")
+    if probe.found and probe.status == "needs_authentication":
+        notes.append("MCP server needs authentication")
+    elif probe.found and probe.status == "failed":
+        notes.append("MCP server failed to connect")
+    auth_required = None
+    if auth.checked and auth.authenticated is False:
+        auth_required = True
+    elif probe.found and probe.status == "needs_authentication":
+        auth_required = True
+    elif auth.authenticated is True:
+        auth_required = False
     return DetectResult(
         platform=spec.key,
         label=spec.label,
@@ -920,6 +1120,10 @@ def detect_platform(
         enabled=enabled,
         state_scope=state_scope,
         notes=notes,
+        authenticated=auth.authenticated if auth.checked else None,
+        auth_method=auth.method if auth.checked else None,
+        auth_detail=auth.detail if auth.checked else "",
+        auth_required=auth_required,
     )
 
 
@@ -1036,6 +1240,10 @@ def _fast_detection() -> dict[str, DetectResult]:
             enabled=enabled,
             state_scope=state_scope,
             notes=notes,
+            authenticated=None,
+            auth_method=None,
+            auth_detail="",
+            auth_required=None,
         )
     return results
 
@@ -1561,6 +1769,7 @@ RUN_PLATFORMS: dict[str, list[str]] = {
     "opencode": ["opencode", "run"],
     "codex": ["codex", "exec"],
     "hermes": ["hermes", "chat"],  # --query-file - (stdin) + stream-json
+    "claude": ["claude", "-p"],
 }
 
 _RUN_DESCRIPTIONS: dict[str, str] = {
@@ -1572,6 +1781,10 @@ _RUN_DESCRIPTIONS: dict[str, str] = {
     "hermes": (
         "hermes chat --oneshot --yolo --query-file - --format stream-json — "
         "structured headless run (prompt on stdin, live tool events)"
+    ),
+    "claude": (
+        "claude -p --output-format json --permission-mode dontAsk --max-turns 20 -- "
+        "<prompt> — structured print-mode run (prompt after option terminator)"
     ),
 }
 
@@ -1729,6 +1942,16 @@ def _with_model(command: list[str], key: str, model: str) -> list[str]:
     Hermes takes ``-m`` at the top level; OpenCode and Codex define it on the
     headless subcommand (``run``/``exec``), so a top-level insert is rejected.
     """
+    if key == "claude":
+        updated = list(command)
+        if "--" in updated:
+            index = updated.index("--")
+        else:
+            index = 1
+        already = any(part in {"--model", "-m"} for part in updated[:index])
+        if already:
+            return updated
+        return [*updated[:index], "--model", model, *updated[index:]]
     inserted = ["-m", model]
     has_subcommand = len(RUN_PLATFORMS.get(key, ())) > 1
     if not has_subcommand:
@@ -1805,6 +2028,24 @@ def _literal_prompt_invocation(
         return [*entry, "--format", "json", "--auto", "--", prompt], None
     if key == "codex":
         return [*entry, "-"], prompt
+    if key == "claude":
+        # Print mode with no interactive permission host: dontAsk denies actions
+        # that would prompt rather than hanging, and --max-turns bounds work.
+        return (
+            [
+                binary,
+                "-p",
+                "--output-format",
+                "json",
+                "--permission-mode",
+                "dontAsk",
+                "--max-turns",
+                "20",
+                "--",
+                prompt,
+            ],
+            None,
+        )
     if key == "hermes":
         # --oneshot: explicit headless semantics (no clarify prompts).
         # --yolo/--accept-hooks: a child with no TTY cannot answer approval
@@ -1847,6 +2088,42 @@ class RunResult:
     stderr: str
     ok: bool
     unsupported_reason: str = ""
+
+
+def _claude_result_payload(output: str) -> dict[str, Any] | None:
+    """Parse Claude Code print-mode ``--output-format json`` output (one object)."""
+    cleaned = _strip_ansi(output or "").strip()
+    if not cleaned:
+        return None
+    try:
+        payload = json.loads(cleaned)
+    except ValueError:
+        # Tolerate leading/trailing non-JSON chatter by decoding the first object.
+        try:
+            decoder = json.JSONDecoder()
+            start = cleaned.find("{")
+            if start < 0:
+                return None
+            payload, _end = decoder.raw_decode(cleaned[start:])
+        except ValueError:
+            return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _claude_is_auth_failure(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "not logged in",
+            "please log in",
+            "run /login",
+            "authentication required",
+            "invalid api key",
+            "api key not set",
+            "claude auth login",
+        )
+    )
 
 
 def run_task(
@@ -2113,6 +2390,32 @@ def run_task(
                 if errors:
                     err = _redact_output(errors)
                 out = ""
+        if key == "claude":
+            payload = _claude_result_payload(result.output)
+            if payload is not None:
+                session = payload.get("session_id")
+                if isinstance(session, str) and session.strip() and on_session_id is not None:
+                    try:
+                        on_session_id(session.strip())
+                    except Exception:
+                        pass
+                answer = payload.get("result")
+                answer_text = _redact_output(str(answer or ""))
+                is_error = bool(payload.get("is_error"))
+                subtype = str(payload.get("subtype") or "").strip()
+                if result.returncode == 0 and not is_error:
+                    out = answer_text
+                else:
+                    out = ""
+                    stream_state["claude_error"] = True
+                    failure = answer_text or subtype or "claude reported an error"
+                    if _claude_is_auth_failure(failure):
+                        failure = f"authentication required: {failure}"
+                    err = _redact_output("\n".join(filter(None, (err, failure))))
+            elif result.returncode == 0:
+                # JSON parse failed on a successful exit: keep bounded raw text
+                # so the caller sees what happened without claiming structure.
+                out = result.output
         return out, err
 
     def _watch(source: str, text: str) -> None:
@@ -2219,5 +2522,7 @@ def run_task(
         exit_code=proc.returncode,
         stdout=stdout,
         stderr=stderr,
-        ok=proc.returncode == 0 and not proc.timed_out,
+        ok=proc.returncode == 0
+        and not proc.timed_out
+        and not (key == "claude" and bool(stream_state.get("claude_error"))),
     )

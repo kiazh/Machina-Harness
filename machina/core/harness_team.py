@@ -4,7 +4,7 @@ The single-harness delegate (``harness_delegate`` → ``route_prompt`` →
 ``interop.run_task``) already decides *which* external harness fits one task,
 deterministically and with no model call. This module is the team layer: given
 one goal, it fans the work out in parallel across the harnesses the
-deterministic router picks for each sub-intent (OpenCode, Codex, Hermes, or the
+deterministic router picks for each sub-intent (OpenCode, Codex, Hermes, Claude Code, or the
 internal Machina loop), runs the external members concurrently under a bounded
 pool, and merges their typed results.
 

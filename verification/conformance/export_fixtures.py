@@ -3401,12 +3401,13 @@ def main() -> int:
     from machina.core import harness_inventory, harness_jobs, harness_team, harness_communications
 
     emit("interop.platforms",
-         set(interop.PLATFORMS) == {"opencode", "codex", "hermes"} and
+         set(interop.PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
          interop.resolve_platform(" Codex ").key == "codex" and
          _raises(lambda: interop.resolve_platform("unknown")) and
          interop.PLATFORMS["opencode"].supports_scopes == ("project", "global") and
          interop.PLATFORMS["codex"].supports_scopes == ("global",) and
-         interop.PLATFORMS["hermes"].supports_scopes == ("global",))
+         interop.PLATFORMS["hermes"].supports_scopes == ("global",) and
+         interop.PLATFORMS["claude"].supports_scopes == ("project", "global"))
     emit("interop.argv",
          interop.remove_argv(interop.PLATFORMS["opencode"], "opencode") is None and
          interop.remove_argv(interop.PLATFORMS["codex"], "codex") ==
@@ -3414,7 +3415,15 @@ def main() -> int:
          interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "project") ==
            ["opencode", "mcp", "add", "machina", "--", *interop.server_command()] and
          interop.add_argv(interop.PLATFORMS["opencode"], "opencode", "global") ==
-           ["opencode", "mcp", "add", "--global", "machina", "--", *interop.server_command()])
+           ["opencode", "mcp", "add", "--global", "machina", "--", *interop.server_command()] and
+         interop.remove_argv(interop.PLATFORMS["claude"], "claude") ==
+           ["claude", "mcp", "remove", "machina"] and
+         interop.add_argv(interop.PLATFORMS["claude"], "claude", "project") ==
+           ["claude", "mcp", "add", "--scope", "project", "machina", "--",
+            *interop.server_command()] and
+         interop.add_argv(interop.PLATFORMS["claude"], "claude", "global") ==
+           ["claude", "mcp", "add", "--scope", "user", "machina", "--",
+            *interop.server_command()])
     emit("interop.effective_scope",
          interop._effective_scope(interop.PLATFORMS["opencode"], "project") == ("project", []) and
          interop._effective_scope(interop.PLATFORMS["codex"], "global") == ("global", []) and
@@ -3424,12 +3433,18 @@ def main() -> int:
     lit_opencode = interop._literal_prompt_invocation("opencode", ["opencode", "run"], "/bin/oc", "-i")
     lit_codex = interop._literal_prompt_invocation("codex", ["codex", "exec"], "/bin/cx", "-i")
     lit_hermes = interop._literal_prompt_invocation("hermes", ["hermes", "chat"], "/bin/hm", "-i")
+    lit_claude = interop._literal_prompt_invocation("claude", interop.RUN_PLATFORMS["claude"], "/bin/cl", "-i")
     emit("interop.literal_prompt",
          lit_opencode is not None and lit_opencode[1] is None and
          lit_opencode[0][-2:] == ["--", "-i"] and
          lit_codex is not None and lit_codex == (["/bin/cx", "exec", "-"], "-i") and
          lit_hermes is not None and lit_hermes[1] == "-i" and
          "--query-file" in lit_hermes[0] and lit_hermes[0][-1] == "stream-json" and
+         lit_claude is not None and lit_claude[1] is None and
+         lit_claude[0][:2] == ["/bin/cl", "-p"] and
+         "--permission-mode" in lit_claude[0] and
+         lit_claude[0][lit_claude[0].index("--permission-mode") + 1] == "dontAsk" and
+         lit_claude[0][-2:] == ["--", "-i"] and
          interop._literal_prompt_invocation("bogus", ["x", "y"], "/bin/x", "p") is None)
     emit("interop.bounded",
          interop._bounded("hello world", 5) == "\n[tru" and
@@ -3477,9 +3492,29 @@ def main() -> int:
          interop.RUNNING_TIMEOUT_SECONDS == 5.0 and
          interop.MAX_OUTPUT_CHARS == 32_000 and interop.MAX_STDERR_CHARS == 8_000 and
          interop.MAX_VERSION_CHARS == 200 and interop.MAX_DETAIL_CHARS == 500 and
-         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes"} and
+         set(interop.RUN_PLATFORMS) == {"opencode", "codex", "hermes", "claude"} and
+         interop.PLATFORMS["claude"].auth_args == ("auth", "status") and
          interop._MODEL_FAMILY == "deepseek" and
          len(interop._CREDIT_FAILURE_HINTS) == 8)
+    claude_auth_in = interop._parse_claude_auth(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+    claude_auth_out = interop._parse_claude_auth(json.dumps({"loggedIn": False, "authMethod": "none"}))
+    claude_payload = interop._claude_result_payload(json.dumps({
+        "type": "result", "subtype": "success", "is_error": False,
+        "result": "done", "session_id": "sess-claude"}))
+    emit("interop.claude",
+         claude_auth_in[0] is True and claude_auth_in[1] == "claude.ai" and
+         claude_auth_out[0] is False and claude_auth_out[1] == "none" and
+         claude_payload is not None and claude_payload.get("session_id") == "sess-claude" and
+         interop._parse_claude_listing(
+           "machina: /bin/python -m machina.mcp_server - ✔ Connected\n"
+           "other: x - ! Needs authentication\n"
+           "broken: y - ✘ Failed to connect\n") ==
+           [("machina", "connected"), ("other", "needs_authentication"),
+            ("broken", "failed")] and
+         interop._claude_is_auth_failure("Please log in with /login") and
+         interop._parse_claude_auth("not logged in")[0] is False and
+         interop._with_model(["claude", "-p", "--", "hi"], "claude", "sonnet") ==
+           ["claude", "-p", "--model", "sonnet", "--", "hi"])
     emit("interop.team_cap",
          harness_team.DEFAULT_MAX_MEMBERS == 4 and harness_team.MAX_MEMBERS == 8 and
          harness_team.DEFAULT_MEMBER_TIMEOUT == 300.0 and
@@ -4209,6 +4244,2304 @@ def main() -> int:
          len(trimmed_updates) == 128 and
          trimmed_updates[-1]["id"] == "k199" and
          all(item["id"] != "j2" for item in trimmed_updates))
+
+    # ── Work Receipts v0.1 verification kernels ──────────────────────────
+    from machina.receipts import canonical as wr_canonical
+    from machina.receipts import policy as wr_policy
+    from machina.receipts import rules as wr_rules
+    from machina.receipts import signing as wr_signing
+
+    emit("workreceipt.provenance.runtime_valid",
+         wr_rules.provenance_honest("runtime_bound", "machina", "turn_lifecycle") is True)
+    emit("workreceipt.provenance.observed_valid",
+         wr_rules.provenance_honest("observed_hook", "machina", "process_wrap") is True)
+    emit("workreceipt.provenance.inflation",
+         wr_rules.provenance_honest("runtime_bound", "machina", "process_wrap") is True)
+    emit("workreceipt.provenance.wrap_observed",
+         wr_rules.wrap_provenance(observed=True, self_reported=True) == "observed_hook")
+    emit("workreceipt.provenance.wrap_self",
+         wr_rules.wrap_provenance(observed=False, self_reported=True) == "self_reported")
+    emit("workreceipt.provenance.reexecuted_effective",
+         wr_rules.effective_provenance("runtime_bound", reexecuted=True) == "reexecuted")
+    emit("workreceipt.provenance.allowed",
+         wr_rules.provenance_allowed("runtime_bound", ["runtime_bound", "observed_hook"]) is True)
+    emit("workreceipt.provenance.disallowed",
+         wr_rules.provenance_allowed("self_reported", ["runtime_bound"]) is False)
+
+    emit("workreceipt.canonical.deterministic",
+         wr_canonical.canonical_json({"b": 1, "a": [True, None]}) == '{"a":[true,null],"b":1}' and
+         wr_canonical.canonical_json({"a": [True, None], "b": 1}) == '{"a":[true,null],"b":1}' and
+         wr_canonical.canonical_bytes({"b": 1, "a": [True, None]}) == b'{"a":[true,null],"b":1}' and
+         wr_canonical.sha256_json({"b": 1, "a": [True, None]}) ==
+           wr_canonical.sha256_text('{"a":[true,null],"b":1}'))
+    emit("workreceipt.canonical.rejects",
+         _raises(lambda: wr_canonical.canonical_json({"x": float("nan")})) and
+         _raises(lambda: wr_canonical.canonical_json({1: "key"})))
+
+    h_a = wr_canonical.sha256_text("a1")
+    h_b = wr_canonical.sha256_text("a2")
+    h_c = wr_canonical.sha256_text("b2")
+    wr_files = [
+        {"path": "b.py", "change": "added", "before_sha256": None, "after_sha256": h_c,
+         "binary": False, "size_after": 2},
+        {"path": "a.py", "change": "modified", "before_sha256": h_a, "after_sha256": h_b,
+         "binary": False, "size_after": 2},
+    ]
+    emit("workreceipt.diff.deterministic",
+         wr_rules.compute_diff_hash("abc", wr_files) ==
+           wr_rules.compute_diff_hash("abc", list(reversed(wr_files))) and
+         wr_rules.compute_diff_hash("abc", wr_files) !=
+           wr_rules.compute_diff_hash("abd", wr_files) and
+         wr_rules.compute_manifest_hash(wr_files) ==
+           wr_rules.compute_manifest_hash(list(reversed(wr_files))))
+    emit("workreceipt.coverage.gap",
+         wr_rules.coverage_gaps(["a.py"], ["a.py", "b.py"]) == ["b.py"] and
+         wr_rules.coverage_gaps(["a.py"], ["a.py"]) == [])
+    emit("workreceipt.coverage.missing",
+         wr_rules.missing_receipt_files(["a.py"], ["b.py"]) == ["a.py"])
+    mismatches = wr_rules.file_hash_mismatches([wr_files[1]], {"a.py": h_c})
+    emit("workreceipt.file.mismatch",
+         len(mismatches) == 1 and mismatches[0]["code"] == "file_hash_mismatch")
+    emit("workreceipt.file.symlink_path",
+         wr_canonical.resolve_inside(Path("/tmp"), "../escape") is None and
+         wr_canonical.safe_relative_path("/abs") is None and
+         wr_canonical.safe_relative_path("a/../b") is None and
+         wr_canonical.safe_relative_path("a/b.py") == "a/b.py")
+
+    digest = wr_canonical.sha256_text("approval-digest")
+    wr_approval = {
+        "approval_id": "req-1", "digest": digest, "status": "completed",
+        "consumed": True, "claim_count": 1, "principal": "tui", "agent_id": "harness",
+        "resolved_at": "2026-12-20T12:00:00Z", "expires_at": "2026-12-20T12:10:00Z",
+        "proposal": {"operation": "process.exec", "tool": "terminal",
+                     "argv": ["pytest", "-q"], "cwd": ".", "content_digest": ""},
+    }
+    wr_action = {
+        "index": 0, "ts": "2026-12-20T12:00:05Z", "operation": "process.exec",
+        "tool": "terminal", "argv": ["pytest", "-q"], "cwd": ".", "content_digest": "",
+        "approval_id": "req-1", "approval_digest": digest, "approval_required": True,
+        "authority": "approval", "status": "completed",
+    }
+    emit("workreceipt.approval.valid",
+         wr_rules.approval_action_violations([wr_action], [wr_approval], []) == [])
+    bad_digest = {**wr_action, "approval_digest": wr_canonical.sha256_text("other")}
+    emit("workreceipt.approval.digest_mismatch",
+         any(item["code"] == "approval_digest_mismatch"
+             for item in wr_rules.approval_action_violations([bad_digest], [wr_approval], [])))
+    expired_approval = {**wr_approval, "expires_at": "2026-12-20T12:00:01Z"}
+    emit("workreceipt.approval.expired",
+         any(item["code"] == "approval_expired"
+             for item in wr_rules.approval_action_violations([wr_action], [expired_approval], [])))
+    replay_action = {**wr_action, "index": 1}
+    emit("workreceipt.approval.replay",
+         any(item["code"] == "approval_replay"
+             for item in wr_rules.approval_action_violations(
+                 [wr_action, replay_action], [wr_approval], [])))
+    self_approval = {**wr_approval, "principal": "agent:harness"}
+    emit("workreceipt.approval.self_approved",
+         any(item["code"] == "approval_self_approved"
+             for item in wr_rules.approval_action_violations([wr_action], [self_approval], [])))
+    scope_action = {**wr_action, "argv": ["pytest", "-q", "-k", "other"]}
+    emit("workreceipt.approval.scope_mismatch",
+         any(item["code"] == "approval_scope_mismatch"
+             for item in wr_rules.approval_action_violations([scope_action], [wr_approval], [])))
+    grant_action = {"index": 0, "ts": "2026-12-20T12:00:05Z", "operation": "process.exec",
+                    "tool": "terminal", "approval_id": None, "authority": "grant",
+                    "grant_id": "g1", "grant_revoked": True, "capabilities": [],
+                    "status": "completed"}
+    grant = {"grant_id": "g1", "capability": "process.exec", "scope_type": "file",
+             "scope_path": "", "revoked": True}
+    emit("workreceipt.approval.grant_revoked",
+         any(item["code"] == "grant_revoked"
+             for item in wr_rules.approval_action_violations([grant_action], [], [grant])))
+
+    final_at = "2026-12-20T12:00:10Z"
+    good_check = {"id": "check_0", "command": "pytest -q", "exit_code": 0, "result": "pass",
+                  "on_final_diff": True, "completed_at": "2026-12-20T12:00:12Z",
+                  "declared": True, "tamper": {"tests_modified": False,
+                  "outside_scope": False, "skipped": False}}
+    emit("workreceipt.check.final_valid",
+         wr_rules.check_violations([good_check], final_diff_at=final_at) == [])
+    stale_check = {**good_check, "completed_at": "2026-12-20T12:00:09Z"}
+    emit("workreceipt.check.stale",
+         any(item["code"] == "check_stale"
+             for item in wr_rules.check_violations([stale_check], final_diff_at=final_at)))
+    tampered_check = {**good_check, "tamper": {"tests_modified": True,
+                       "outside_scope": False, "skipped": False}}
+    emit("workreceipt.check.tamper_flag",
+         any(item["code"] == "tests_modified"
+             for item in wr_rules.check_violations([tampered_check], final_diff_at=final_at)))
+    test_file = {"path": "tests/test_app.py", "change": "modified", "after_sha256": h_b,
+                 "before_sha256": h_a, "binary": False, "size_after": 2}
+    emit("workreceipt.test_edit.forbid",
+         any(item["code"] == "test_edit_outside_scope"
+             for item in wr_rules.test_edit_violations([test_file], [], {"test_edit_policy": "forbid"})))
+    test_approval = {**wr_approval, "approval_id": "req-test",
+                     "proposal": {**wr_approval["proposal"], "targets": ["tests/test_app.py"]}}
+    emit("workreceipt.test_edit.approved",
+         wr_rules.test_edit_violations([test_file], [test_approval],
+                                       {"test_edit_policy": "require_approval"}) == [])
+    emit("workreceipt.test_edit.unapproved",
+         any(item["code"] == "test_edit_outside_scope"
+             for item in wr_rules.test_edit_violations([test_file], [],
+                                                       {"test_edit_policy": "require_approval"})))
+
+    def _disclosure_receipt(omitted=0, complete=True, limits=None):
+        return {
+            "context": {"projection": {"omitted": omitted, "omission_disclosed": omitted > 0}},
+            "usage": {"usage_basis": "provider",
+                      "cost": {"known": True, "usd": 0.01, "unknown_calls": 0}},
+            "workspace": {"coverage_gaps": []},
+            "disclosures": {"complete": complete},
+            "limits_disclosed": ["does not prove correctness", "redaction is best effort",
+                                 "unobserved effects are not attested"] if limits is None else limits,
+        }
+
+    emit("workreceipt.disclosure.complete",
+         wr_rules.disclosure_violations(_disclosure_receipt()) == [] and
+         wr_rules.disclosure_flags(_disclosure_receipt())["complete"] is True)
+    emit("workreceipt.disclosure.false_complete",
+         any(item["code"] == "false_complete_claim"
+             for item in wr_rules.disclosure_violations(
+                 _disclosure_receipt(omitted=1, complete=True))))
+    emit("workreceipt.disclosure.missing_limits",
+         any(item["code"] == "limits_disclosed_missing"
+             for item in wr_rules.disclosure_violations(
+                 _disclosure_receipt(limits=[]))))
+
+    art_action = {**wr_action, "artifact": {"artifact_id": "art-1", "content_sha256": h_c}}
+    art_ref = [{"artifact_id": "art-1", "content_sha256": h_c}]
+    emit("workreceipt.artifact.valid", wr_rules.artifact_violations([art_action], art_ref) == [])
+    bad_art_action = {**wr_action, "artifact": {"artifact_id": "art-1", "content_sha256": h_b}}
+    emit("workreceipt.artifact.mismatch",
+         any(item["code"] == "artifact_hash_mismatch"
+             for item in wr_rules.artifact_violations([bad_art_action], art_ref)))
+
+    emit("workreceipt.policy.check_match",
+         wr_policy.check_matches("pytest -q", {"command": "pytest -q tests/", "declared": True}) and
+         not wr_policy.check_matches("pytest -q", {"command": "npm test", "declared": True}) and
+         not wr_policy.check_matches({"command": "pytest*", "declared_only": True},
+                                     {"command": "pytest -q", "declared": False}))
+    emit("workreceipt.policy.unsandboxed",
+         wr_policy.action_unsandboxed({"tool": "terminal", "operation": "process.exec",
+                                       "backend": "host", "mode": "ask"}) and
+         not wr_policy.action_unsandboxed({"tool": "terminal", "operation": "process.exec",
+                                           "backend": "sandbox", "mode": "sandbox"}) and
+         not wr_policy.action_unsandboxed({"tool": "read_file", "operation": "file.read",
+                                           "backend": "host", "mode": "ask"}))
+    emit("workreceipt.policy.model_allowed",
+         wr_policy.model_allowed({"provider": "testprovider", "resolved_model": "m",
+                                  "role": "agent"}, ["testprovider/*"]) and
+         not wr_policy.model_allowed({"provider": "other", "resolved_model": "m",
+                                      "role": "agent"}, ["testprovider/*"]))
+
+    wr_key = __import__("cryptography.hazmat.primitives.asymmetric.ed25519",
+                        fromlist=["Ed25519PrivateKey"]).Ed25519PrivateKey.generate()
+    wr_receipt = {
+        "receipt_version": "work-receipt-v0.1", "receipt_id": "wr-fixture",
+        "created_at": "2026-12-20T12:00:00Z", "producer": {"name": "machina"},
+        "provenance_level": "runtime_bound",
+        "provenance": {"level": "runtime_bound", "capture": "turn_lifecycle",
+                       "finalization": "settle"},
+        "task": {"prompt_sha256": wr_canonical.sha256_text("p"), "session_id": "s",
+                 "turn_id": "t"},
+        "workspace": {"vcs": "git", "files": wr_files,
+                      "manifest_hash": wr_rules.compute_manifest_hash(wr_files),
+                      "diff_hash": wr_rules.compute_diff_hash("abc", wr_files),
+                      "final_diff_at": final_at, "coverage_gaps": []},
+        "context": {"routes": [], "projection": {"omitted": 0, "omission_disclosed": False},
+                    "artifacts_referenced": [], "components": {}},
+        "authority": {"mode": "ask", "approvals": [], "grants": []},
+        "actions": [wr_action], "checks": [good_check],
+        "deliverables": {"files": []},
+        "usage": {"requests": 1, "usage_basis": "provider",
+                  "cost": {"known": True, "usd": 0.01, "unknown_calls": 0}},
+        "disclosures": {"complete": True},
+        "limits_disclosed": ["does not prove correctness", "redaction is best effort",
+                             "unobserved effects are not attested"],
+        "redaction": {"mode": "minimized", "raw_content_included": False},
+    }
+    signed_fixture = wr_signing.sign_receipt(wr_receipt, key=wr_key)
+    ok_sig, _detail = wr_signing.verify_ed25519_signature(
+        signed_fixture, signed_fixture["signatures"][0])
+    tampered_fixture = dict(signed_fixture)
+    tampered_fixture["receipt_id"] = "wr-tampered"
+    ok_bad, _detail2 = wr_signing.verify_ed25519_signature(
+        tampered_fixture, signed_fixture["signatures"][0])
+    emit("workreceipt.signing.roundtrip", bool(ok_sig))
+    emit("workreceipt.signing.tamper_rejected", not ok_bad)
+    emit("workreceipt.signing.labels",
+         signed_fixture["signatures"][0]["label"] == "unsigned-local" and
+         signed_fixture["signatures"][0]["identity"] == "untrusted-local-identity" and
+         signed_fixture["signatures"][0]["trust_anchor"] == "local-key")
+    # ── Standards compatibility: AGENTS.md, Agent Plugins/APM, stateless MCP ──
+    from machina.connectors import stateless as mcp_stateless
+    from machina.core import project_instructions as agents_md
+    from machina.platform import agent_plugin_hooks as plugin_hooks
+    from machina.platform import agent_plugins as plugin_mod
+    from machina.platform import apm as apm_mod
+
+    agents_root = Path(tempfile.mkdtemp(prefix="machina-conformance-agents-", dir=SCRATCH))
+    empty_home = agents_root / "empty-home"
+    empty_home.mkdir()
+
+    ws_root = agents_root / "ws-root"
+    ws_root.mkdir()
+    (ws_root / "AGENTS.md").write_text("Root rules\n", encoding="utf-8")
+    loaded_root = agents_md.load_project_instructions(workspace=ws_root, home=empty_home)
+    emit("agents.root_only",
+         [item.relative_path for item in loaded_root] == ["AGENTS.md"] and
+         loaded_root[0].source == "workspace" and
+         loaded_root[0].text == "Root rules" and
+         agents_md.build_project_instruction_section(workspace=ws_root, home=empty_home)
+           .startswith("\n\n## Project Instructions\n"))
+
+    ws_override = agents_root / "ws-override"
+    (ws_override / "sub").mkdir(parents=True)
+    (ws_override / "AGENTS.md").write_text("Root rules\n", encoding="utf-8")
+    (ws_override / "AGENTS.override.md").write_text("Root override\n", encoding="utf-8")
+    (ws_override / "sub" / "AGENTS.md").write_text("Sub rules\n", encoding="utf-8")
+    loaded_override = agents_md.load_project_instructions(
+        workspace=ws_override, home=empty_home, target_path="sub/mod.py")
+    emit("agents.override_shadows",
+         [item.relative_path for item in loaded_override] ==
+           ["AGENTS.override.md", "sub/AGENTS.md"] and
+         [item.text for item in loaded_override] == ["Root override", "Sub rules"] and
+         loaded_override[0].override is True and
+         loaded_override[1].override is False and
+         agents_md.nearest_instruction_file(ws_override, "sub/mod.py", home=empty_home)
+           .relative_path == "sub/AGENTS.md")
+
+    ws_chain = agents_root / "ws-chain"
+    (ws_chain / "sub" / "deep").mkdir(parents=True)
+    (ws_chain / "AGENTS.md").write_text("Root\n", encoding="utf-8")
+    (ws_chain / "sub" / "AGENTS.md").write_text("Sub\n", encoding="utf-8")
+    (ws_chain / "sub" / "deep" / "AGENTS.md").write_text("Deep agents\n", encoding="utf-8")
+    (ws_chain / "sub" / "deep" / "AGENTS.override.md").write_text("Deep override\n", encoding="utf-8")
+    loaded_chain = agents_md.load_project_instructions(
+        workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py")
+    emit("agents.nested_chain_order",
+         [item.relative_path for item in loaded_chain] ==
+           ["AGENTS.md", "sub/AGENTS.md", "sub/deep/AGENTS.override.md"] and
+         [item.text for item in loaded_chain] == ["Root", "Sub", "Deep override"] and
+         agents_md.nearest_instruction_file(ws_chain, "sub/deep/file.py", home=empty_home)
+           .relative_path == "sub/deep/AGENTS.override.md" and
+         agents_md.nearest_instruction_file(ws_chain, "sub/mod.py", home=empty_home)
+           .relative_path == "sub/AGENTS.md")
+    include_loaded = agents_md.load_project_instructions(
+        workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+        include=["**/AGENTS.md"])
+    emit("agents.include_exclude",
+         [item.relative_path for item in include_loaded] ==
+           ["AGENTS.md", "sub/AGENTS.md", "sub/deep/AGENTS.md"] and
+         [item.relative_path for item in agents_md.load_project_instructions(
+            workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+            include=["**/AGENTS.md"], exclude=["sub/*"])] == ["AGENTS.md"] and
+         [item.relative_path for item in agents_md.load_project_instructions(
+            workspace=ws_chain, home=empty_home, target_path="sub/deep/file.py",
+            exclude=["**/AGENTS.md"])] == ["sub/deep/AGENTS.override.md"])
+
+    agents_global_home = agents_root / "global-home"
+    agents_global_home.mkdir()
+    (agents_global_home / "AGENTS.md").write_text("Global rules\n", encoding="utf-8")
+    (agents_global_home / "AGENTS.override.md").write_text("Global override\n", encoding="utf-8")
+    ws_global = agents_root / "ws-global"
+    (ws_global / "sub").mkdir(parents=True)
+    (ws_global / "AGENTS.md").write_text("Root\n", encoding="utf-8")
+    (ws_global / "sub" / "AGENTS.md").write_text("Sub\n", encoding="utf-8")
+    loaded_global = agents_md.load_project_instructions(
+        workspace=ws_global, home=agents_global_home, target_path="sub/file.py")
+    emit("agents.global_scope",
+         [item.source for item in loaded_global] == ["global", "workspace", "nested"] and
+         [item.text for item in loaded_global] ==
+           ["Global override", "Root", "Sub"] and
+         [item.relative_path for item in loaded_global] ==
+           ["AGENTS.override.md", "AGENTS.md", "sub/AGENTS.md"])
+
+    budget_path = agents_root / "budget.md"
+    budget_path.write_text("a" * 100, encoding="utf-8")
+    budget_read = agents_md._read_instruction(
+        budget_path, "workspace", 1000, max_bytes=20)
+    remaining_read = agents_md._read_instruction(
+        budget_path, "workspace", 5, max_bytes=20)
+    emit("agents.budget_truncation",
+         budget_read is not None and
+         budget_read.text.startswith("a" * 20) and
+         "truncated to the project-instruction budget" in budget_read.text and
+         remaining_read is not None and
+         remaining_read.text.startswith("a" * 5) and
+         not remaining_read.text.startswith("a" * 6) and
+         agents_md._read_instruction(budget_path, "workspace", 0, max_bytes=20) is None and
+         agents_md.MAX_PROJECT_INSTRUCTION_BYTES == 16000 and
+         agents_md.MAX_PROJECT_INSTRUCTIONS_TOTAL_BYTES == 24000 and
+         agents_md.MAX_PROJECT_INSTRUCTION_FILES == 32)
+
+    ws_binary = agents_root / "ws-binary"
+    ws_binary.mkdir()
+    (ws_binary / "AGENTS.md").write_bytes(b"abc\x00def")
+    ws_invalid = agents_root / "ws-invalid"
+    ws_invalid.mkdir()
+    (ws_invalid / "AGENTS.md").write_bytes(b"bad \xff utf8")
+    invalid_loaded = agents_md.load_project_instructions(workspace=ws_invalid, home=empty_home)
+    emit("agents.binary_and_invalid_utf8",
+         agents_md.load_project_instructions(workspace=ws_binary, home=empty_home) == [] and
+         len(invalid_loaded) == 1 and
+         "\ufffd" in invalid_loaded[0].text and
+         "invalid UTF-8 bytes" in invalid_loaded[0].text)
+
+    old_agents_env = os.environ.get("MACHINA_AGENTS_MD")
+    os.environ["MACHINA_AGENTS_MD"] = "0"
+    try:
+        disabled_loaded = agents_md.load_project_instructions(workspace=ws_root, home=empty_home)
+    finally:
+        if old_agents_env is None:
+            os.environ.pop("MACHINA_AGENTS_MD", None)
+        else:
+            os.environ["MACHINA_AGENTS_MD"] = old_agents_env
+    ws_empty = agents_root / "ws-empty"
+    ws_empty.mkdir()
+    emit("agents.disabled_and_missing",
+         disabled_loaded == [] and
+         agents_md.load_project_instructions(workspace=ws_empty, home=empty_home) == [] and
+         agents_md.build_project_instruction_section(workspace=ws_empty, home=empty_home) == "")
+
+    plugin_root = agents_root / "plugins"
+    plugin_root.mkdir()
+    old_plugin_dir = os.environ.get("MACHINA_AGENT_PLUGINS_DIR")
+    os.environ["MACHINA_AGENT_PLUGINS_DIR"] = str(plugin_root / "managed")
+    try:
+        schema_10 = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        schema_11 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+
+        def _write_plugin(name: str, schema_uri: str, *, skill: bool = False,
+                          mcp: bool = False, hooks: bool = False) -> Path:
+            root = plugin_root / name
+            (root / "hooks").mkdir(parents=True, exist_ok=True)
+            (root / "plugin.json").write_text(json.dumps({
+                "$schema": schema_uri, "name": name, "version": "1.0.0",
+                "description": f"{name} fixture"}), encoding="utf-8")
+            if skill:
+                skill_dir = root / "skills" / "demo-skill"
+                skill_dir.mkdir(parents=True, exist_ok=True)
+                (skill_dir / "SKILL.md").write_text(
+                    "---\nname: demo-skill\ndescription: Demo skill\n---\n\nDo the thing.\n",
+                    encoding="utf-8")
+            if mcp:
+                (root / "mcp.json").write_text(json.dumps({
+                    "$schema": schema_uri.replace("plugin.schema.json", "mcp.schema.json"),
+                    "mcpServers": {"demo": {
+                        "type": "stdio", "command": "python3", "args": ["-m", "demo"]}}}
+                ), encoding="utf-8")
+            if hooks:
+                script = root / "hooks" / "noop.py"
+                script.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+                                  encoding="utf-8")
+                script.chmod(0o755)
+                (root / "hooks.json").write_text(json.dumps({
+                    "$schema": schema_uri.replace("plugin.schema.json", "hooks.schema.json"),
+                    "hooks": {"SessionStart": [{"command": "./hooks/noop.py"}]}}
+                ), encoding="utf-8")
+            return root
+
+        plug_10 = _write_plugin("plugin-ten", schema_10, skill=True, mcp=True, hooks=True)
+        plug_11 = _write_plugin("plugin-eleven", schema_11, skill=True, mcp=True, hooks=True)
+        v10_report = plugin_mod.validate_agent_plugin(plug_10)
+        v11_report = plugin_mod.validate_agent_plugin(plug_11)
+        bad_schema_dir = _write_plugin("plugin-bad", "https://agent-plugins.org/schemas/2.0.0/plugin.schema.json")
+        bad_schema = plugin_mod.validate_agent_plugin(bad_schema_dir)
+        emit("agent_plugin.schema_versions",
+             v10_report.ok and v10_report.schema_version == "1.0.0" and
+             v11_report.ok and v11_report.schema_version == "1.1.0" and
+             not bad_schema.ok and
+             any(err["code"] == "unsupported_schema_version" for err in bad_schema.errors))
+        emit("agent_plugin.components_by_version",
+             len(v10_report.skills) == 1 and len(v10_report.mcp_servers) == 1 and
+             len(v10_report.hooks) == 0 and
+             any(w["code"] == "unsupported_component" for w in v10_report.warnings) and
+             len(v11_report.skills) == 1 and
+             v11_report.skills[0]["name"] == "demo-skill" and
+             len(v11_report.mcp_servers) == 1 and len(v11_report.hooks) == 1 and
+             v11_report.hooks[0]["event"] == "SessionStart")
+
+        default_install = plugin_mod.install_agent_plugin(plug_11)
+        default_packages = plugin_mod.installed_agent_plugin_packages(hooks_only=True)
+        default_hooks_active = plugin_hooks.has_active_hooks()
+        approved_install = plugin_mod.install_agent_plugin(
+            plug_11, allow_mcp=["demo"], allow_hooks=True)
+        approved_packages = plugin_mod.installed_agent_plugin_packages(hooks_only=True)
+        approved_hooks_active = plugin_hooks.has_active_hooks()
+        index_path = plugin_mod.agent_plugins_home() / "index.json"
+        index_mode = index_path.stat().st_mode & 0o777
+        emit("agent_plugin.capability_allowlist",
+             default_install["ok"] and
+             default_install["allowlist"] ==
+               {"skills": True, "mcp": [], "hooks": False} and
+             default_install["plugin"]["hooks"] is True and
+             default_packages == [] and
+             not default_hooks_active and
+             approved_install["ok"] and
+             approved_install["allowlist"] ==
+               {"skills": True, "mcp": ["demo"], "hooks": True} and
+             [pkg.manifest["name"] for pkg in approved_packages] == ["plugin-eleven"] and
+             approved_hooks_active and
+             index_mode == 0o600)
+
+        emit("agent_plugin.name_and_path_rules",
+             plugin_mod.validate_plugin_name("portable-plugin") and
+             not plugin_mod.validate_plugin_name("-bad") and
+             not plugin_mod.validate_plugin_name("Bad") and
+             not plugin_mod.validate_plugin_name("a--b") and
+             not plugin_mod.validate_plugin_name("a..b") and
+             not plugin_mod.validate_plugin_name("a" * 65) and
+             plugin_mod._safe_relative_path("skills/demo") and
+             not plugin_mod._safe_relative_path("../x") and
+             not plugin_mod._safe_relative_path("/abs") and
+             not plugin_mod._safe_relative_path("a\\b") and
+             not plugin_mod._safe_relative_path(""))
+
+        escape_root = _write_plugin("plugin-escape", schema_11)
+        outside = agents_root / "outside.txt"
+        outside.write_text("outside", encoding="utf-8")
+        (escape_root / "escape.txt").symlink_to(outside)
+        escaped_install = plugin_mod.install_agent_plugin(escape_root)
+        emit("agent_plugin.symlink_escape",
+             not escaped_install["ok"] and
+             any("symlink escapes plugin root" in err.get("message", "")
+                 for err in escaped_install.get("errors", [])))
+
+        block_policy = {
+            "enforcement": "block",
+            "dependencies": {"deny": ["bad/*"]},
+            "executables": {"deny_all": True},
+            "mcp": {"deny": ["demo"], "allow": ["demo", "other"]},
+        }
+        warn_policy = {"enforcement": "warn", "dependencies": {"deny": ["bad/*"]}}
+        off_policy = {"enforcement": "off", "dependencies": {"deny": ["bad/*"]}}
+        input_allow = {"skills": True, "mcp": ["demo"], "hooks": True}
+        narrowed = apm_mod.apply_allowlist_policy(
+            block_policy, input_allow, package_identity="good/pkg",
+            mcp_transports={"demo": "stdio"})
+        off_result = apm_mod.apply_allowlist_policy(
+            off_policy, input_allow, package_identity="bad/pkg")
+        warn_result = apm_mod.apply_allowlist_policy(
+            warn_policy, input_allow, package_identity="bad/pkg")
+        emit("apm.policy",
+             apm_mod.evaluate_apm_policy(block_policy, dependencies=["bad/repo"])["ok"] is False and
+             apm_mod.evaluate_apm_policy(warn_policy, dependencies=["bad/repo"])["ok"] is True and
+             apm_mod.evaluate_apm_policy(off_policy, dependencies=["bad/repo"])["ok"] is True and
+             bool(apm_mod.evaluate_apm_policy(warn_policy, dependencies=["bad/repo"])["violations"]) and
+             not apm_mod.validate_apm_policy({"enforcement": "bogus"})["valid"] and
+             apm_mod.validate_apm_policy({"enforcement": "block"})["valid"])
+        emit("apm.allowlist_narrowing",
+             narrowed["ok"] is True and
+             narrowed["allowlist"] == {"skills": True, "mcp": [], "hooks": False} and
+             off_result["ok"] is True and
+             off_result["allowlist"] == input_allow and
+             warn_result["ok"] is True and
+             warn_result["allowlist"] == input_allow and
+             apm_mod.apply_allowlist_policy(
+                 {"enforcement": "block", "executables": {"deny_all": True}},
+                 input_allow, package_identity="good/pkg")["allowlist"] ==
+               {"skills": True, "mcp": [], "hooks": False})
+
+        lock_ok = apm_mod.validate_apm_lockfile(
+            {"lockfile_version": "4", "dependencies": []})
+        lock_bad = apm_mod.validate_apm_lockfile(
+            {"lockfile_version": "5", "dependencies": []})
+        lock_unsafe = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["../escape.txt"]})
+        verify_dir = agents_root / "apm-verify"
+        verify_dir.mkdir()
+        (verify_dir / "a.txt").write_text("hello", encoding="utf-8")
+        good_hash = "sha256:" + __import__("hashlib").sha256(b"hello").hexdigest()
+        lock_verify_ok = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["a.txt"],
+            "local_deployed_file_hashes": {"a.txt": good_hash}},
+            verify_files=verify_dir)
+        lock_verify_bad = apm_mod.validate_apm_lockfile({
+            "lockfile_version": "4", "dependencies": [],
+            "local_deployed_files": ["a.txt"],
+            "local_deployed_file_hashes": {"a.txt": "sha256:" + "0" * 64}},
+            verify_files=verify_dir)
+        emit("apm.lockfile",
+             lock_ok["valid"] and not lock_bad["valid"] and
+             not lock_unsafe["valid"] and
+             lock_verify_ok["valid"] and not lock_verify_bad["valid"] and
+             any(err["code"] == "content_integrity"
+                 for err in lock_verify_bad["errors"]))
+
+        bundle_source = _write_plugin("apm-fixture", schema_11, skill=True)
+        bundle_dest = plugin_root / "bundle-dest"
+        exported = apm_mod.export_apm_bundle(bundle_source, bundle_dest)
+        bundle_project = apm_mod.validate_apm_project(bundle_dest)
+        bundle_lock = apm_mod.validate_apm_lockfile(
+            bundle_dest / "apm.lock.yaml", verify_files=bundle_dest)
+        plain_project = plugin_root / "plain-apm"
+        plain_project.mkdir(parents=True, exist_ok=True)
+        (plain_project / "apm.yml").write_text(
+            "name: plain-apm\nversion: 1.0.0\ndescription: plain fixture\n",
+            encoding="utf-8")
+        plain_import = apm_mod.import_apm(plain_project)
+        receipt_path = Path(plain_import["record_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        bundle_import = apm_mod.import_apm(bundle_dest)
+        emit("apm.bundle_and_project",
+             exported["ok"] and
+             (bundle_dest / "plugin.json").is_file() and
+             (bundle_dest / "apm.yml").is_file() and
+             (bundle_dest / "apm.lock.yaml").is_file() and
+             bundle_project["valid"] and bundle_lock["valid"] and
+             bundle_project["lockfile"]["lockfile_version"] == "4" and
+             "apm.yml" in bundle_project["lockfile"]["local_deployed_files"] and
+             plain_import["ok"] and plain_import["action"] == "validated" and
+             plain_import["imported"] is False and
+             receipt["executed"] is False and receipt["fetched"] is False and
+             bundle_import["ok"] and bundle_import["allowlist"]["hooks"] is False)
+    finally:
+        if old_plugin_dir is None:
+            os.environ.pop("MACHINA_AGENT_PLUGINS_DIR", None)
+        else:
+            os.environ["MACHINA_AGENT_PLUGINS_DIR"] = old_plugin_dir
+
+    ms = mcp_stateless
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": ms.MCP_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientInfo": {"name": "fixture", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    emit("mcp.stateless.constants",
+         ms.MCP_PROTOCOL_VERSION == "2026-07-28" and
+         ms.TASKS_EXTENSION_ID == "io.modelcontextprotocol/tasks" and
+         ms.ERROR_HEADER_MISMATCH == -32020 and
+         ms.ERROR_MISSING_CLIENT_CAPABILITY == -32021 and
+         ms.ERROR_UNSUPPORTED_PROTOCOL_VERSION == -32022 and
+         ms.MODERN_PROTOCOL_VERSIONS == ("2026-07-28",) and
+         ms.HANDSHAKE_PROTOCOL_VERSIONS ==
+           ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05") and
+         ms.MAX_MRTR_ROUNDS == 10 and ms.MAX_TASK_POLLS == 120 and
+         ms.DEFAULT_TASK_POLL_INTERVAL_MS == 250 and
+         ms.MIN_TASK_POLL_INTERVAL_MS == 10 and
+         ms.MAX_TASK_POLL_INTERVAL_MS == 30000 and
+         ms.TASK_TERMINAL_STATES == frozenset({"completed", "failed", "cancelled"}))
+    emit("mcp.stateless.negotiation",
+         ms.negotiate_protocol_version(["2026-07-28", "2025-11-25"]) == "2026-07-28" and
+         ms.negotiate_protocol_version(["2025-11-25"]) == "2025-11-25" and
+         ms.negotiate_protocol_version(["1999-01-01"]) is None and
+         ms.is_modern_protocol_version("2026-07-28") and
+         ms.is_legacy_protocol_version("2025-11-25") and
+         not ms.is_modern_protocol_version("2025-11-25") and
+         ms.is_known_protocol_version("2024-11-05"))
+    emit("mcp.stateless.discover_probe",
+         ms.discover_probe_action(success=True, supported_versions=["2026-07-28"]) == "modern" and
+         ms.discover_probe_action(success=True, supported_versions=["2025-11-25"]) ==
+           "legacy_fallback" and
+         ms.discover_probe_action(success=True, supported_versions=[]) == "legacy_fallback" and
+         ms.discover_probe_action(success=True) == "legacy_fallback" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2026-07-28"]) == "retry_supported" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2025-11-25"]) == "legacy_fallback" and
+         ms.discover_probe_action(success=False, error_code=-32022,
+                                  error_supported=["2099-01-01"]) == "modern_incompatible" and
+         ms.discover_probe_action(success=False, error_code=-32601) == "legacy_fallback")
+    emit("mcp.stateless.result_types",
+         ms.classify_result_type(None) == "unknown" and
+         ms.classify_result_type({}) == "complete" and
+         ms.classify_result_type({"resultType": "complete"}) == "complete" and
+         ms.classify_result_type({"resultType": "input_required"}) == "input_required" and
+         ms.classify_result_type({"resultType": "task"}) == "task" and
+         ms.classify_result_type({"resultType": "weird"}) == "unknown")
+    cases = {
+        "us-west1": "us-west1",
+        "Hello, 世界": "=?base64?SGVsbG8sIOS4lueVjA==?=",
+        " padded ": "=?base64?IHBhZGRlZCA=?=",
+        "line1\nline2": "=?base64?bGluZTEKbGluZTI=?=",
+        "=?base64?literal?=": "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=",
+    }
+    x_schema = {
+        "type": "object",
+        "properties": {
+            "region": {"type": "string", "x-mcp-header": "Region"},
+            "query": {"type": "string"},
+            "nested": {"type": "object", "properties": {
+                "count": {"type": "integer", "x-mcp-header": "Count"}}},
+        },
+        "required": ["region", "query"],
+    }
+    emit("mcp.stateless.headers",
+         ms.required_http_headers("tools/call", {"name": "search"}) == {
+             "MCP-Protocol-Version": "2026-07-28",
+             "Mcp-Method": "tools/call",
+             "Mcp-Name": "search"} and
+         ms.required_http_headers("tools/list", {}) == {
+             "MCP-Protocol-Version": "2026-07-28",
+             "Mcp-Method": "tools/list"} and
+         ms.required_http_headers("resources/read", {"uri": "file:///a b"})["Mcp-Name"] ==
+           "file:///a b" and
+         all(ms.encode_header_value(k) == v and ms.decode_header_value(v) == k
+             for k, v in cases.items()) and
+         ms.decode_header_value("=?base64?not base64?=") is None and
+         ms.encode_header_value(True) == "true" and ms.encode_header_value(42) == "42" and
+         ms._static_x_mcp_headers_ok(x_schema) and
+         ms.x_mcp_header_values(x_schema, {"region": "us-west1", "query": "q",
+                                          "nested": {"count": 3}}) ==
+           {"Mcp-Param-Region": "us-west1", "Mcp-Param-Count": "3"} and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "items": {"type": "array", "items": {
+                 "type": "string", "x-mcp-header": "Item"}}}}) and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "a": {"type": "string", "x-mcp-header": "X"},
+             "b": {"type": "string", "x-mcp-header": "x"}}}) and
+         not ms._static_x_mcp_headers_ok({"type": "object", "properties": {
+             "n": {"type": "number", "x-mcp-header": "N"}}}))
+    good_headers = {
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "echo",
+        "Mcp-Param-Region": "us-west1",
+    }
+    params = {"name": "echo", "arguments": {"region": "us-west1", "query": "hi"},
+              "_meta": meta}
+    bad_cases = [
+        {**good_headers, "Mcp-Method": "tools/list"},
+        {k: v for k, v in good_headers.items() if k != "Mcp-Name"},
+        {**good_headers, "Mcp-Name": "other"},
+        {**good_headers, "Mcp-Param-Region": "eu-west1"},
+        {k: v for k, v in good_headers.items() if k != "Mcp-Param-Region"},
+        {k: v for k, v in good_headers.items() if k != "MCP-Protocol-Version"},
+    ]
+    emit("mcp.stateless.header_validation",
+         ms.validate_http_request_headers(
+             good_headers, method="tools/call", params=params,
+             protocol_version="2026-07-28", schema_for_tool=x_schema)["ok"] and
+         all(
+             ms.validate_http_request_headers(
+                 headers, method="tools/call", params=params,
+                 protocol_version="2026-07-28", schema_for_tool=x_schema)["code"]
+             == -32020
+             for headers in bad_cases) and
+         ms.validate_http_request_headers(
+             good_headers, method="tools/call",
+             params={**params, "_meta": {**meta,
+               "io.modelcontextprotocol/protocolVersion": "2025-11-25"}},
+             protocol_version="2026-07-28")["code"] == -32020 and
+         ms.validate_http_request_headers(
+             {**good_headers, "MCP-Protocol-Version": "2099-01-01"},
+             method="tools/call", params=params,
+             protocol_version="2099-01-01")["code"] == -32022 and
+         ms.validate_http_request_headers(
+             {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call",
+              "Mcp-Name": ms.encode_header_value("名前")},
+             method="tools/call",
+             params={"name": "名前", "arguments": {}, "_meta": meta},
+             protocol_version="2026-07-28")["ok"])
+    original_params = {"name": "tool", "arguments": {"x": 1}}
+    mrtr_result = {
+        "resultType": "input_required",
+        "inputRequests": {"a": {"method": "roots/list"},
+                          "b": {"method": "roots/list"}},
+        "requestState": "opaque-state",
+    }
+    retried = ms.mrtr_retry_params(
+        original_params, mrtr_result,
+        {"a": {"roots": []}, "b": {"roots": []}, "extra": {"ignored": True}})
+    emit("mcp.stateless.mrtr",
+         retried == {"name": "tool", "arguments": {"x": 1},
+                     "inputResponses": {"a": {"roots": []}, "b": {"roots": []}},
+                     "requestState": "opaque-state"} and
+         original_params == {"name": "tool", "arguments": {"x": 1}} and
+         ms.mrtr_retry_params(original_params, mrtr_result, {"a": {"roots": []}}) is None and
+         ms.mrtr_retry_params(original_params, {"resultType": "complete"}, {}) is None and
+         ms.mrtr_retry_params(original_params, {"resultType": "input_required"}, {}) is None and
+         ms.mrtr_retry_params(
+             original_params,
+             {"resultType": "input_required", "requestState": "s"}, None) ==
+           {"name": "tool", "arguments": {"x": 1}, "requestState": "s"})
+    snapshot = ms.task_wire_status({
+        "taskId": "task_1", "status": "working", "createdAt": "t0",
+        "lastUpdatedAt": "t0", "ttlMs": 1000, "pollIntervalMs": 5,
+    })
+    emit("mcp.stateless.tasks",
+         ms.task_status_valid("working") and not ms.task_status_valid("bogus") and
+         ms.task_is_terminal("completed") and not ms.task_is_terminal("working") and
+         ms.task_transition_allowed("working", "completed") and
+         ms.task_transition_allowed("completed", "completed") and
+         not ms.task_transition_allowed("completed", "working") and
+         not ms.task_transition_allowed("cancelled", "completed") and
+         not ms.task_transition_allowed("failed", "working") and
+         ms.task_poll_decision("working", 0) == "continue" and
+         ms.task_poll_decision("working", 120) == "exhausted" and
+         ms.task_poll_decision("completed", 0) == "terminal" and
+         ms.task_poll_decision("cancelled", 0) == "terminal" and
+         ms.task_poll_decision("input_required", 0) == "cancel_required" and
+         ms.task_poll_decision("bogus", 0) == "exhausted" and
+         ms.task_poll_interval_ms(None) == 250 and
+         ms.task_poll_interval_ms(1) == 10 and
+         ms.task_poll_interval_ms(99999999) == 30000 and
+         snapshot is not None and snapshot["pollIntervalMs"] == 10 and
+         ms.task_wire_status({"taskId": "task_1", "status": "bogus"}) is None and
+         ms.task_status_snapshot({"taskId": "task_1", "status": "working"}) and
+         not ms.task_status_snapshot({"task_id": "task_1", "status": "working"}) and
+         ms.tasks_capability_declared(
+             {"extensions": {ms.TASKS_EXTENSION_ID: {}}}) and
+         not ms.tasks_capability_declared({"extensions": {}}) and
+         not ms.tasks_capability_declared({}))
+    # ── Context OS (standalone engine, store, MCP protocol) ───────────────
+    from machina.context_os import constants as cos_constants
+    from machina.context_os import engine as cos_engine
+    from machina.context_os.protocol import MCPProtocol as CosProtocol
+    from machina.context_os.store import ContextOSStore as CosStore
+    from machina.context_os.tools import AuthContext as CosAuth
+    from machina.context_os.tools import ToolDispatcher as CosTools
+
+    cos_fixed = "2026-01-15T12:00:00.000000Z"
+    cos_store_dir = Path(SCRATCH) / "context-os-fixtures"
+    cos_store = CosStore(cos_store_dir / "store.sqlite3", clock=lambda: cos_fixed)
+    cos_disp = CosTools(cos_store, local_project="fixture", local_session="s")
+    cos_auth = CosAuth()
+    emit("context_os.tool_count", len(cos_constants.TOOL_NAMES))
+    emit("context_os.tool_first", cos_constants.TOOL_NAMES[0])
+    emit("context_os.tool_last", cos_constants.TOOL_NAMES[-1])
+    emit("context_os.protocol_version", cos_constants.PROTOCOL_VERSION)
+    emit("context_os.constants", (
+        cos_constants.MIN_BUDGET_CHARS == 640
+        and cos_constants.DEFAULT_BUDGET_CHARS == 3000
+        and cos_constants.MAX_BUDGET_CHARS == 8000
+        and cos_constants.MIN_OUTPUT_CHARS == 720
+        and cos_constants.MAX_OUTPUT_CHARS == 20000
+        and cos_constants.MAX_RECEIPTS == 64
+        and cos_constants.MAX_ENTRIES == 200
+        and cos_constants.RECEIPT_EXCERPT_CHARS == 220
+        and cos_constants.CURSOR_VERSION == 1
+        and cos_constants.TOOL_LIST_PAGE_SIZE == 5
+        and cos_constants.STORE_SCHEMA_VERSION == 1))
+    emit("context_os.budget_default_valid", cos_engine.resolve_budget(None) == cos_constants.DEFAULT_BUDGET_CHARS)
+    emit("context_os.budget_min_valid", cos_engine.resolve_budget(cos_constants.MIN_BUDGET_CHARS) == 640)
+    emit("context_os.budget_max_valid", cos_engine.resolve_budget(cos_constants.MAX_BUDGET_CHARS) == 8000)
+    emit("context_os.budget_below_invalid", _raises(lambda: cos_engine.resolve_budget(cos_constants.MIN_BUDGET_CHARS - 1)))
+    emit("context_os.budget_above_invalid", _raises(lambda: cos_engine.resolve_budget(cos_constants.MAX_BUDGET_CHARS + 1)))
+    emit("context_os.cursor_version", cos_constants.CURSOR_VERSION)
+    emit("context_os.page_size", cos_constants.TOOL_LIST_PAGE_SIZE)
+    cos_pages = []
+    cos_cursor = None
+    while True:
+        tool_page, cos_cursor = cos_disp.list_tools_page(cos_cursor)
+        cos_pages.extend(tool["name"] for tool in tool_page)
+        if not cos_cursor:
+            break
+    emit("context_os.tool_list_order", cos_pages == list(cos_constants.TOOL_NAMES))
+    emit("context_os.tool_list_page_1", len(cos_disp.list_tools_page()[0]))
+    emit("context_os.tool_list_page_2", len(cos_disp.list_tools_page(cos_disp.list_tools_page()[1])[0]))
+
+    cos_entries = [
+        {"kind": "user", "content": "fixture task 東京\nsecond line", "source": "fixture"},
+        {"kind": "tool", "tool": "terminal", "args": {"command": "cat log.txt"}, "call_id": "c1",
+         "content": "fixture log line\r\n" + ("log payload " * 130)},
+        {"kind": "result", "tool": "terminal", "call_id": "c1", "status": "ok",
+         "content": "fixture result " + ("r" * 1300)},
+        {"kind": "assistant", "content": "Decision: keep exact pointers; next: verify fixture"},
+    ]
+    cos_cp = cos_disp.call_tool("context_checkpoint", {
+        "objective": "fixture objective",
+        "expected_artifact": "fixture.md",
+        "constraints": ["c1"],
+        "findings": [{"finding": "f", "count": 2}],
+        "next_action": "verify fixture",
+        "task_brief": "brief " * 1000,
+        "source": "fixture",
+    }, cos_auth)
+    emit("context_os.checkpoint.created", not cos_cp.get("isError") and cos_cp["structuredContent"]["created"])
+    cos_comp = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries,
+        "budget_chars": 900,
+        "source": "fixture",
+    }, cos_auth)
+    cos_view = cos_comp["content"][0]["text"]
+    cos_struct = cos_comp["structuredContent"]
+    cos_cid = cos_struct["compression_id"]
+    emit("context_os.compress.id_format", cos_cid.startswith("cx_") and len(cos_cid) == 27)
+    emit("context_os.compress.within_budget", len(cos_view) <= 900)
+    emit("context_os.compress.disclosure",
+         ("[omitted receipts=" + str(cos_struct["omitted_receipts"]) + " of " + str(cos_struct["total_receipts"])) in cos_view)
+    cos_pointers_ok = True
+    for ptr in __import__("re").findall(r"\[chunk (ch_[0-9a-f]{24})\]", cos_view):
+        cos_pointers_ok = cos_pointers_ok and cos_store.get_chunk("fixture", "s", ptr) is not None
+    for art in __import__("re").findall(r"artifact=(art_[0-9a-f]{24})", cos_view):
+        cos_pointers_ok = cos_pointers_ok and cos_store.get_artifact("fixture", "s", art) is not None
+    emit("context_os.compress.pointers_valid", cos_pointers_ok)
+    emit("context_os.compress.footer", ("context_decompress(compression_id=" + cos_cid + ")") in cos_view)
+    emit("context_os.compress.l2_prefix", cos_struct["tier_l2"].startswith("[L2]"))
+    cos_exact = ""
+    cos_exact_cursor = ""
+    cos_pages_seen = 0
+    while True:
+        cos_args = {"compression_id": cos_cid, "tier": "exact", "limit": 400}
+        if cos_exact_cursor:
+            cos_args["cursor"] = cos_exact_cursor
+        cos_exact_res = cos_disp.call_tool("context_decompress", cos_args, cos_auth)
+        cos_exact += cos_exact_res["structuredContent"]["text"]
+        cos_exact_cursor = cos_exact_res["structuredContent"]["next_cursor"]
+        cos_pages_seen += 1
+        if not cos_exact_cursor or cos_pages_seen > 200:
+            break
+    emit("context_os.compress.exact_roundtrip",
+         cos_exact == cos_store.get_compression("fixture", "s", cos_cid)["source_text"] and cos_pages_seen > 1)
+    cos_dup = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries, "budget_chars": 900, "source": "fixture"}, cos_auth)
+    emit("context_os.compress.duplicate_idempotent",
+         cos_dup["structuredContent"]["duplicate"] is True
+         and cos_dup["structuredContent"]["compression_id"] == cos_cid)
+    cos_small_comp = cos_disp.call_tool("context_compress", {
+        "content": "short fixture content", "budget_chars": 4000, "include_checkpoint": False}, cos_auth)
+    cos_small = cos_small_comp["structuredContent"]
+    emit("context_os.pack.all_fit",
+         cos_small["omitted_receipts"] == 0 and cos_small["omitted_ledger_items"] == 0
+         and len(cos_small_comp["content"][0]["text"]) <= 4000)
+    cos_adaptive_res = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries, "mode": "adaptive", "adaptive": {"l1": "model summary"},
+        "budget_chars": 900}, cos_auth)
+    cos_adaptive = cos_adaptive_res["structuredContent"]
+    emit("context_os.compress.adaptive_ok",
+         cos_adaptive["mode_used"] == "adaptive" and cos_adaptive["fallback"] is False
+         and "Fallback ledger:" in cos_adaptive_res["content"][0]["text"])
+    cos_fallback = cos_disp.call_tool("context_compress", {
+        "content": "adaptive fixture", "mode": "adaptive", "adaptive": {"l1": "   "},
+        "budget_chars": 900}, cos_auth)["structuredContent"]
+    emit("context_os.compress.adaptive_fallback",
+         cos_fallback["mode_used"] == "receipts" and cos_fallback["fallback"] is True)
+
+    cur_payload = {"v": 1, "op": "cs", "sid": "sc_fixture", "gen": 3, "qh": "h", "kind": "", "off": 2}
+    cur_token = cos_engine.encode_cursor(cur_payload)
+    emit("context_os.cursor.roundtrip", cos_engine.decode_cursor(cur_token, expected_op="cs") == cur_payload)
+    emit("context_os.cursor.matches", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_fixture", generation=3, bindings={"qh": "h", "kind": ""}))
+    emit("context_os.cursor.gen_mismatch", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_fixture", generation=4))
+    emit("context_os.cursor.scope_mismatch", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_other", generation=3))
+    emit("context_os.cursor.wrong_op", cos_engine.cursor_matches(
+        cur_payload, op="as", scope_id="sc_fixture", generation=3))
+    emit("context_os.cursor.malformed_error", _raises(lambda: cos_engine.decode_cursor("v1.!!!", expected_op="cs")))
+    emit("context_os.cursor.stale_error", cos_engine.CursorError("stale", code=cos_constants.ERR_STALE_CURSOR).code == "stale_cursor")
+
+    def _cos_auth(token, p, s_):
+        try:
+            sc = cos_engine.authorize_scope(token, requested_project=p, requested_session=s_,
+                                             local_project="local", local_session="default")
+            return f"allow:{sc.project}/{sc.session}"
+        except cos_engine.ScopeDenied:
+            return "deny"
+        except cos_engine.ToolValidationError:
+            return "invalid"
+
+    cos_tok = {"project": "alpha", "session": "s1", "all_sessions": False}
+    cos_wild = {"project": "alpha", "session": "s1", "all_sessions": True}
+    emit("context_os.auth.in_scope", _cos_auth(cos_tok, "alpha", "s1") == "allow:alpha/s1")
+    emit("context_os.auth.cross_project", _cos_auth(cos_tok, "beta", "s1") == "deny")
+    emit("context_os.auth.cross_session", _cos_auth(cos_tok, "alpha", "s2") == "deny")
+    emit("context_os.auth.wild_other_session", _cos_auth(cos_wild, "alpha", "s2") == "allow:alpha/s2")
+    emit("context_os.auth.wild_cross_project", _cos_auth(cos_wild, "beta", "s2") == "deny")
+    emit("context_os.auth.local_defaults", _cos_auth(None, None, None) == "allow:local/default")
+    emit("context_os.auth.traversal_invalid", _cos_auth(None, "../escape", "s") == "invalid")
+
+    cos_validated_cp = cos_engine.validate_checkpoint({
+        "objective": "o", "expected_artifact": "a", "constraints": ["c"],
+        "read_only_scope": "", "findings": [{"finding": "f", "count": 3}],
+        "unresolved_questions": [], "next_action": "do next", "task_brief": "x" * 5000,
+    })
+    emit("context_os.checkpoint.brief_len", len(cos_validated_cp["task_brief"]))
+    emit("context_os.checkpoint.brief_marker", "task truncated" in cos_validated_cp["task_brief"])
+    emit("context_os.checkpoint.empty_objective_error", _raises(lambda: cos_engine.validate_checkpoint({
+        "objective": "  ", "expected_artifact": "a", "constraints": [], "read_only_scope": "",
+        "findings": [], "unresolved_questions": [], "next_action": "n"})))
+    emit("context_os.checkpoint.render_next", cos_engine.render_checkpoint_lines(cos_validated_cp)[-2] == "next: do next")
+    emit("context_os.checkpoint.effective_latest",
+         cos_engine.effective_instruction(cos_validated_cp, "latest") == "latest")
+    emit("context_os.checkpoint.effective_blank",
+         cos_engine.effective_instruction(cos_validated_cp, "   ") == "do next")
+
+    cos_candidates = [
+        {"id": "m1", "content": "alpha fact one", "category": "fact", "importance": 0.7, "score": 0.9, "created_at": cos_fixed},
+        {"id": "m2", "content": "alpha fact one", "category": "fact", "importance": 0.7, "score": 0.8, "created_at": cos_fixed},
+        {"id": "m3", "content": "alpha fact two", "category": "fact", "importance": 0.6, "score": 0.7, "created_at": cos_fixed},
+        {"id": "m4", "content": "alpha fact three", "category": "fact", "importance": 0.5, "score": 0.6, "created_at": cos_fixed},
+        {"id": "m5", "content": "unrelated gamma", "category": "fact", "importance": 0.2, "score": 0.1, "created_at": cos_fixed},
+    ]
+    cos_digest = cos_engine.build_memory_digest(cos_candidates, "alpha fact", max_items=2, max_chars=300)
+    emit("context_os.digest.unique", cos_digest["unique_count"])
+    emit("context_os.digest.selected", len(cos_digest["selected_ids"]))
+    emit("context_os.digest.omitted", cos_digest["omitted"])
+    emit("context_os.digest.consistent",
+         len(cos_digest["selected_ids"]) + cos_digest["omitted"] == cos_digest["unique_count"]
+         and len(cos_digest["text"]) <= 300)
+    emit("context_os.digest.selected_two", cos_digest["unique_count"] == 4 and cos_digest["omitted"] == 2)
+
+    cos_proto = CosProtocol(cos_disp)
+    cos_meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}}
+    def _cos_modern(method, params=None, rid=1):
+        merged = dict(params or {})
+        merged["_meta"] = dict(cos_meta)
+        return {"jsonrpc": "2.0", "id": rid, "method": method, "params": merged}
+    cos_disc = cos_proto.handle_message(_cos_modern("server/discover")).response["result"]
+    emit("context_os.protocol.discover_supported", cos_disc["supportedVersions"] == ["2026-07-28"])
+    emit("context_os.protocol.discover_cache", cos_disc["ttlMs"] > 0 and cos_disc["cacheScope"] == "public")
+    emit("context_os.protocol.result_type", cos_disc["resultType"] == "complete")
+    emit("context_os.protocol.capabilities_tools_only", cos_disc["capabilities"] == {"tools": {}})
+    emit("context_os.protocol.server_info", cos_disc["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "machina-context-os")
+    cos_bad_ver = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+        "io.modelcontextprotocol/clientCapabilities": {}}}}
+    emit("context_os.protocol.unsupported_version_code",
+         cos_proto.handle_message(cos_bad_ver).response["error"]["code"] == -32022)
+    cos_no_caps = {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}
+    emit("context_os.protocol.missing_capabilities_code",
+         cos_proto.handle_message(cos_no_caps).response["error"]["code"] == -32602)
+    emit("context_os.protocol.initialize_modern_code",
+         cos_proto.handle_message(_cos_modern("initialize")).response["error"]["code"] == -32601)
+    cos_legacy = cos_proto.handle_message({"jsonrpc": "2.0", "id": 4, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "c", "version": "1"}}})
+    emit("context_os.protocol.legacy_initialize_version",
+         cos_legacy.response["result"]["protocolVersion"] == "2025-06-18")
+    emit("context_os.protocol.legacy_ping",
+         cos_proto.handle_message({"jsonrpc": "2.0", "id": 5, "method": "ping", "params": {}}).response["result"] == {})
+    emit("context_os.protocol.unknown_tool_code",
+         cos_proto.handle_message(_cos_modern("tools/call", {"name": "nope", "arguments": {}})).response["error"]["code"] == -32602)
+    cos_bad_args = cos_proto.handle_message(_cos_modern("tools/call", {"name": "context_search", "arguments": {}}))
+    emit("context_os.protocol.tool_is_error", cos_bad_args.response["result"].get("isError") is True)
+    emit("context_os.protocol.mrtr_accepted",
+         "result" in cos_proto.handle_message(_cos_modern("tools/call", {
+             "name": "memory_remember", "arguments": {"content": "mrtr fixture"},
+             "inputResponses": {}, "requestState": "state"})).response)
+
+    cos_epoch_before = cos_store.scope_epoch("fixture", "s")
+    cos_mem1 = cos_store.save_memory("fixture", "s", memory_id="mem_" + "1" * 24, content="store fixture",
+                                     category="fact", importance=0.5, source="fixture", content_hash="h")
+    cos_mem2 = cos_store.save_memory("fixture", "s", memory_id="mem_" + "1" * 24, content="store fixture",
+                                     category="fact", importance=0.5, source="fixture", content_hash="h")
+    cos_epoch_after = cos_store.scope_epoch("fixture", "s")
+    emit("context_os.store.schema_version", cos_constants.STORE_SCHEMA_VERSION)
+    emit("context_os.store.duplicate_idempotent", cos_mem1["created"] is True and cos_mem2["created"] is False
+         and cos_mem2["duplicate"] is True)
+    emit("context_os.store.generation_bumps",
+         cos_epoch_before is not None and cos_epoch_after is not None
+         and cos_epoch_after[1] == cos_epoch_before[1] + 1)
+    import sqlite3 as _cos_sqlite3
+    cos_raw = _cos_sqlite3.connect(str(cos_store.path), isolation_level=None)
+    cos_raw.execute("BEGIN IMMEDIATE")
+    cos_raw.execute(
+        "INSERT INTO memories(project, session, id, content, category, importance, source, content_hash, created_at, access_count) "
+        "VALUES('fixture','s','mem_uncommitted','pending','fact',0.5,'fixture','h','x',0)")
+    cos_raw.close()
+    emit("context_os.store.uncommitted_invisible",
+         all(m["id"] != "mem_uncommitted" for m in cos_store.list_memories("fixture", "s")))
+    cos_raw2 = _cos_sqlite3.connect(str(cos_store.path))
+    cos_journal = cos_raw2.execute("PRAGMA journal_mode").fetchone()[0].lower()
+    cos_raw2.close()
+    emit("context_os.store.wal", cos_journal == "wal")
+    cos_store.close()
+    # ── Private resident boundaries (budgets, channels, receipts, vault, voice) ──
+    from machina.resident import budgets as priv_budgets
+    from machina.resident import push as priv_push
+    from machina.resident import receipts as priv_receipts
+    from machina.resident import vault as priv_vault
+    from machina.resident import voice as priv_voice
+    from machina.resident.channels import policy as channel_policy
+
+    blim = {
+        "daily_tokens": 100,
+        "daily_cost_micros": 50,
+        "daily_actions": 3,
+        "daily_storage_bytes": 20,
+        "cooldown_seconds": 0,
+    }
+    buse = {"tokens": 10, "cost_micros": 10, "actions": 1, "storage_bytes": 5}
+    breq = {"tokens": 5, "cost_micros": 5, "actions": 1, "storage_bytes": 5, "action_key": "k"}
+
+    def _pbudget(limits=None, usage=None, request=None, **flags):
+        return priv_budgets.evaluate(limits or blim, usage or buse, request or breq, **flags)
+
+    emit("private.budget.fits", _pbudget()["allowed"] is True and _pbudget()["reason"] == "ok")
+    emit("private.budget.paused", _pbudget(paused=True)["reason"] == "resident_paused")
+    emit("private.budget.disabled", _pbudget(enabled=False)["reason"] == "budget_disabled")
+    emit("private.budget.vault", _pbudget(vault_ready=False)["reason"] == "vault_unavailable")
+    emit("private.budget.cooldown", _pbudget(cooldown_active=True)["reason"] == "cooldown_active")
+    emit(
+        "private.budget.cooldown_no_key",
+        _pbudget(
+            request={"tokens": 5, "cost_micros": 5, "actions": 1, "storage_bytes": 5},
+            cooldown_active=True,
+        )["reason"]
+        == "ok",
+    )
+    emit(
+        "private.budget.token_exhausted",
+        _pbudget(usage={**buse, "tokens": 96}, request={**breq, "cost_micros": 0})["reason"]
+        == "token_budget_exhausted",
+    )
+    emit(
+        "private.budget.cost_exhausted",
+        _pbudget(
+            usage={**buse, "cost_micros": 45}, request={**breq, "tokens": 0, "cost_micros": 6}
+        )["reason"]
+        == "cost_budget_exhausted",
+    )
+    emit(
+        "private.budget.action_exhausted",
+        _pbudget(
+            usage={**buse, "actions": 3},
+            request={**breq, "tokens": 0, "cost_micros": 0, "storage_bytes": 0},
+        )["reason"]
+        == "action_budget_exhausted",
+    )
+    emit(
+        "private.budget.storage_exhausted",
+        _pbudget(
+            usage={**buse, "storage_bytes": 16}, request={**breq, "tokens": 0, "cost_micros": 0}
+        )["reason"]
+        == "storage_budget_exhausted",
+    )
+    emit(
+        "private.budget.exact_boundary",
+        priv_budgets.within_limits(
+            priv_budgets.BudgetLimits(10, 10, 1, 10),
+            priv_budgets.BudgetUsage(0, 0, 0, 0),
+            priv_budgets.BudgetRequest(10, 10, 1, 10),
+        )
+        is True,
+    )
+    emit(
+        "private.budget.over_boundary",
+        priv_budgets.within_limits(
+            priv_budgets.BudgetLimits(10, 10, 1, 10),
+            priv_budgets.BudgetUsage(0, 0, 0, 0),
+            priv_budgets.BudgetRequest(11, 10, 1, 10),
+        )
+        is False,
+    )
+    emit(
+        "private.budget.charge",
+        _pbudget()["after"] == {"tokens": 15, "costMicros": 15, "actions": 2, "storageBytes": 10}
+        and _pbudget()["remaining"]
+        == {"tokens": 90, "costMicros": 40, "actions": 2, "storageBytes": 15},
+    )
+    emit(
+        "private.budget.limit_validation",
+        priv_budgets.validate_limit_update(daily_tokens=0, enabled=False)
+        == {"daily_tokens": 0, "enabled": False}
+        and _raises(lambda: priv_budgets.validate_limit_update(daily_actions=True))
+        and _raises(lambda: priv_budgets.validate_limit_update(cooldown_seconds=86_401))
+        and _raises(lambda: priv_budgets.validate_limit_update(daily_tokens=-1)),
+    )
+    emit(
+        "private.budget.midnight",
+        priv_budgets.next_utc_midnight(datetime(2026, 12, 20, 23, 30, tzinfo=UTC)).isoformat()
+        == "2026-12-21T00:00:00+00:00",
+    )
+
+    scope_matrix = []
+    for scopes in (["read"], ["prompt"], ["approve"], ["read", "prompt", "approve"], []):
+        for act in ("status", "prompt", "approve", "deny", "approvals"):
+            ok, _reason = channel_policy.channel_action_allowed(scopes, act)
+            scope_matrix.append(f"{'+'.join(scopes) or 'none'}:{act}={'1' if ok else '0'}")
+    emit("private.channel.scope_matrix", ",".join(scope_matrix))
+    emit(
+        "private.channel.operator_only_denied",
+        all(
+            not channel_policy.channel_action_allowed(["read", "prompt", "approve"], act)[0]
+            for act in (
+                "grant",
+                "grant_revoke",
+                "budget_set",
+                "widen_scope",
+                "kill",
+                "vault_export",
+                "vault_delete",
+                "channel_create",
+                "pairing_create",
+                "rotate_key",
+                "self_grant",
+                "unknown_action",
+            )
+        ),
+    )
+    emit(
+        "private.channel.scopes_normalize",
+        channel_policy.normalize_scopes("read, prompt,read") == ["read", "prompt"]
+        and _raises(lambda: channel_policy.normalize_scopes("read,root"))
+        and channel_policy.read_only(["read"]) is True
+        and channel_policy.read_only(["read", "prompt"]) is False,
+    )
+    emit(
+        "private.channel.parse_status",
+        channel_policy.parse_command("/status") == {"action": "status"},
+    )
+    emit(
+        "private.channel.parse_receipts",
+        channel_policy.parse_command("/receipts 3") == {"action": "receipts", "limit": 3},
+    )
+    emit(
+        "private.channel.parse_prompt",
+        channel_policy.parse_command("hello") == {"action": "prompt", "text": "hello"},
+    )
+    emit(
+        "private.channel.parse_approve",
+        channel_policy.parse_command("/approve r1 d1")
+        == {"action": "approve", "requestId": "r1", "digest": "d1"},
+    )
+    emit(
+        "private.channel.parse_operator_only",
+        channel_policy.parse_command("/grant *")["action"] == "operator_only"
+        and channel_policy.parse_command("/budget 1")["action"] == "operator_only"
+        and channel_policy.parse_command("/kill")["action"] == "operator_only"
+        and channel_policy.parse_command("/unknowncmd")["action"] == "operator_only",
+    )
+    emit(
+        "private.channel.parse_errors",
+        channel_policy.parse_command("/approve r1")["digest"] == ""
+        and channel_policy.parse_command("/approve r1 d1 extra")["error"] == "unexpected_arguments"
+        and channel_policy.parse_command("/approve ../x")["error"] == "invalid_request_id"
+        and channel_policy.parse_command("")["error"] == "empty_message",
+    )
+    pairing_base = {
+        "revoked": False,
+        "expires_at": 110.0,
+        "uses": 0,
+        "max_uses": 1,
+        "used": False,
+        "sender": "a@example.test",
+    }
+    emit(
+        "private.pairing.valid",
+        channel_policy.pairing_redeem_denial(
+            pairing_base, channel_active=True, sender="a@example.test", now=100.0
+        )
+        == "ok",
+    )
+    emit(
+        "private.pairing.denials",
+        channel_policy.pairing_redeem_denial(
+            None, channel_active=True, sender="a@example.test", now=100.0
+        )
+        == "unknown_code"
+        and channel_policy.pairing_redeem_denial(
+            pairing_base, channel_active=False, sender="a@example.test", now=100.0
+        )
+        == "channel_inactive"
+        and channel_policy.pairing_redeem_denial(
+            {**pairing_base, "revoked": True},
+            channel_active=True,
+            sender="a@example.test",
+            now=100.0,
+        )
+        == "code_revoked"
+        and channel_policy.pairing_redeem_denial(
+            pairing_base, channel_active=True, sender="a@example.test", now=111.0
+        )
+        == "code_expired"
+        and channel_policy.pairing_redeem_denial(
+            {**pairing_base, "used": True}, channel_active=True, sender="a@example.test", now=100.0
+        )
+        == "code_already_used"
+        and channel_policy.pairing_redeem_denial(
+            {**pairing_base, "uses": 1}, channel_active=True, sender="a@example.test", now=100.0
+        )
+        == "code_already_used"
+        and channel_policy.pairing_redeem_denial(
+            pairing_base, channel_active=True, sender="b@example.test", now=100.0
+        )
+        == "sender_mismatch",
+    )
+    code_sample = "MPAIR-ABCD-EFGH-JKLM"
+    emit(
+        "private.pairing.code",
+        channel_policy.pairing_code_valid(code_sample) is True
+        and channel_policy.pairing_code_valid("MPAIR-0000-0000-0000") is False
+        and channel_policy.normalize_pairing_code(" mpair-abcd-efgh-jklm ") == code_sample
+        and code_sample not in channel_policy.hash_pairing_code(code_sample)
+        and len(channel_policy.hash_pairing_code(code_sample)) == 64
+        and channel_policy.pairing_code_valid(channel_policy.generate_pairing_code()) is True,
+    )
+    emit(
+        "private.channel.limits",
+        channel_policy.rate_limit_ok(2, 2) is True
+        and channel_policy.rate_limit_ok(3, 2) is False
+        and channel_policy.message_size_ok(body_bytes=10, text_bytes=10, max_message_bytes=10)
+        == (True, "ok")
+        and channel_policy.message_size_ok(body_bytes=11, text_bytes=10, max_message_bytes=10)
+        == (False, "message_too_large")
+        and channel_policy.message_size_ok(
+            body_bytes=10,
+            text_bytes=10,
+            max_message_bytes=10,
+            attachment_bytes=1,
+            max_attachment_bytes=0,
+        )
+        == (False, "attachment_too_large"),
+    )
+    emit(
+        "private.channel.human_principal",
+        channel_policy.human_approval_principal_ok("tui") is True
+        and channel_policy.human_approval_principal_ok("http") is True
+        and channel_policy.human_approval_principal_ok("notch") is True
+        and channel_policy.human_approval_principal_ok("channel:abc:deadbeef", channel_id="abc")
+        is True
+        and channel_policy.human_approval_principal_ok("channel:abc:deadbeef", channel_id="other")
+        is False
+        and channel_policy.human_approval_principal_ok("device:1234") is True
+        and all(
+            not channel_policy.human_approval_principal_ok(p)
+            for p in (
+                "",
+                "agent",
+                "agent:harness",
+                "resident",
+                "resident:g1",
+                "policy:full-grant",
+                "model:auto",
+            )
+        ),
+    )
+    emit(
+        "private.channel.outbound_authorization",
+        channel_policy.outbound_send_authorized(
+            approval_status="approved",
+            approval_digest_matches=True,
+            principal="tui",
+            channel_id="c",
+        )
+        == (True, "ok")
+        and channel_policy.outbound_send_authorized(
+            approval_status="pending", approval_digest_matches=True, principal="tui"
+        )[0]
+        is False
+        and channel_policy.outbound_send_authorized(
+            approval_status="approved", approval_digest_matches=False, principal="tui"
+        )[0]
+        is False
+        and channel_policy.outbound_send_authorized(
+            approval_status="approved", approval_digest_matches=True, principal="resident:g"
+        )[0]
+        is False,
+    )
+    emit(
+        "private.channel.config_validation",
+        channel_policy.validate_channel_config(
+            "email", {"address": "Maki@Example.test", "allowedSenders": ["Owner@Example.test"]}
+        )
+        == {
+            "address": "maki@example.test",
+            "mailbox": "INBOX",
+            "allowedSenders": ["owner@example.test"],
+        }
+        and _raises(
+            lambda: channel_policy.validate_channel_config(
+                "email", {"address": "a@b.co", "token": "x"}
+            )
+        )
+        and _raises(lambda: channel_policy.validate_channel_config("slack", {"signingSecret": "x"}))
+        and _raises(lambda: channel_policy.validate_channel_config("webhook", {"secretRef": "x"}))
+        and _raises(
+            lambda: channel_policy.validate_channel_config(
+                "webhook", {"allowedSenders": ["bad sender"]}
+            )
+        )
+        and channel_policy.public_channel_config(
+            {"address": "a@b.co", "secretRef": "x", "apiKey": "y"}
+        )
+        == {"address": "a@b.co"},
+    )
+    emit(
+        "private.channel.hmac",
+        channel_policy.verify_signature(
+            "secret", b"body", channel_policy.sign_payload("secret", b"body")
+        )
+        is True
+        and channel_policy.verify_signature(
+            "secret", b"body2", channel_policy.sign_payload("secret", b"body")
+        )
+        is False
+        and channel_policy.verify_signature(
+            "other", b"body", channel_policy.sign_payload("secret", b"body")
+        )
+        is False
+        and channel_policy.sign_payload("secret", b"body").startswith("sha256="),
+    )
+    emit(
+        "private.channel.recipient",
+        channel_policy.recipient_ok("email", "a@b.co") is True
+        and channel_policy.recipient_ok("email", "bad") is False
+        and channel_policy.recipient_ok("telegram", "-100123") is True
+        and channel_policy.recipient_ok("slack", "C123") is True,
+    )
+
+    # ── Production outbound channel transports (pure validation/signing) ──
+    emit(
+        "private.transport.mode_matrix",
+        channel_policy.normalize_transport("email", "smtp") == "smtp"
+        and channel_policy.normalize_transport("slack", "slack_api") == "slack_api"
+        and channel_policy.normalize_transport("telegram", "telegram_api") == "telegram_api"
+        and channel_policy.normalize_transport("webhook", "https") == "https"
+        and channel_policy.normalize_transport("slack", "local") == "local"
+        and _raises(lambda: channel_policy.normalize_transport("slack", "smtp"))
+        and _raises(lambda: channel_policy.normalize_transport("email", "https"))
+        and channel_policy.transport_requires_credentials("smtp") is True
+        and channel_policy.transport_requires_credentials("slack_api") is True
+        and channel_policy.transport_requires_credentials("telegram_api") is True
+        and channel_policy.transport_requires_credentials("https") is True
+        and channel_policy.transport_requires_credentials("local") is False,
+    )
+    emit(
+        "private.transport.options_validation",
+        channel_policy.validate_transport_options(
+            "email", "smtp", {"transport": "smtp", "smtpHost": "smtp.example.test"}
+        )
+        == {
+            "transport": "smtp",
+            "transportTimeoutSeconds": 15,
+            "smtpHost": "smtp.example.test",
+            "smtpPort": 587,
+            "smtpTls": "starttls",
+        }
+        and channel_policy.validate_transport_options(
+            "email",
+            "smtp",
+            {"transport": "smtp", "smtpHost": "smtp.example.test", "smtpTls": "ssl"},
+        )["smtpPort"]
+        == 465
+        and _raises(
+            lambda: channel_policy.validate_transport_options(
+                "email",
+                "smtp",
+                {"transport": "smtp", "smtpHost": "smtp.example.test", "smtpTls": "none"},
+            )
+        )
+        and _raises(
+            lambda: channel_policy.validate_transport_options(
+                "slack", "slack_api", {"transport": "slack_api", "transportTimeoutSeconds": 0}
+            )
+        )
+        and _raises(
+            lambda: channel_policy.validate_transport_options(
+                "slack", "slack_api", {"transport": "slack_api", "url": "https://x.test"}
+            )
+        )
+        and _raises(
+            lambda: channel_policy.validate_transport_options(
+                "webhook", "https", {"transport": "https"}
+            )
+        )
+        and _raises(
+            lambda: channel_policy.validate_channel_config("slack", {"transportTimeoutSeconds": 5})
+        )
+        and _raises(
+            lambda: channel_policy.validate_channel_config(
+                "slack", {"transport": "slack_api", "transportRef": "x"}
+            )
+        )
+        and channel_policy.validate_channel_config("slack", {"transport": "slack_api"})["transport"]
+        == "slack_api",
+    )
+    emit(
+        "private.transport.url_denial",
+        channel_policy.webhook_url_denial("https://hooks.example.test/events") == "ok"
+        and channel_policy.webhook_url_denial("https://93.184.216.34/hook") == "ok"
+        and channel_policy.webhook_url_denial("http://hooks.example.test/events")
+        == "https_required"
+        and channel_policy.webhook_url_denial("https://user:pass@hooks.example.test/events")
+        == "credentials_not_allowed"
+        and channel_policy.webhook_url_denial("https://localhost/events") == "blocked_host"
+        and channel_policy.webhook_url_denial("https://169.254.169.254/latest/meta-data")
+        == "blocked_host"
+        and channel_policy.webhook_url_denial("https://10.0.0.5/events") == "blocked_host"
+        and channel_policy.webhook_url_denial("https://[::1]/events") == "blocked_host"
+        and channel_policy.webhook_url_denial("https://hooks.example.test\\evil") == "invalid_url",
+    )
+    transport_slack_token = "\x78oxb-1234567890-abcdefghijklmnop"
+    transport_telegram_token = "\x3123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+    transport_smtp_password = "synthetic-smtp-password"
+    transport_https_secret = "0123456789abcdef0123456789abcdef"
+    slack_creds = channel_policy.validate_transport_credentials(
+        "slack_api", {"botToken": transport_slack_token}
+    )
+    telegram_creds = channel_policy.validate_transport_credentials(
+        "telegram_api", {"botToken": transport_telegram_token}
+    )
+    smtp_creds = channel_policy.validate_transport_credentials(
+        "smtp", {"username": "maki@example.test", "password": transport_smtp_password}
+    )
+    https_creds = channel_policy.validate_transport_credentials(
+        "https", {"signingSecret": transport_https_secret}
+    )
+    rejected_credential_messages = []
+    for transport_name, bad_credentials in (
+        ("slack_api", {"botToken": "\x78oxp-1234567890-abcdefghijklmnop"}),
+        ("telegram_api", {"botToken": "123456/wrong"}),
+        ("smtp", {"username": "maki@example.test", "password": "bad\npassword"}),
+        ("https", {"signingSecret": "short"}),
+    ):
+        try:
+            channel_policy.validate_transport_credentials(transport_name, bad_credentials)
+        except ValueError as exc:
+            rejected_credential_messages.append(str(exc))
+    emit(
+        "private.transport.credentials_validation",
+        slack_creds["botToken"] == transport_slack_token
+        and telegram_creds["botToken"] == transport_telegram_token
+        and smtp_creds["username"] == "maki@example.test"
+        and https_creds["signingSecret"] == transport_https_secret
+        and len(rejected_credential_messages) == 4
+        and all(
+            secret not in " ".join(rejected_credential_messages)
+            for secret in (
+                transport_slack_token,
+                transport_telegram_token,
+                transport_smtp_password,
+                "bad\npassword",
+            )
+        )
+        and channel_policy.validate_transport_credentials("local", None) == {}
+        and _raises(
+            lambda: channel_policy.validate_transport_credentials(
+                "local", {"botToken": transport_slack_token}
+            )
+        ),
+    )
+    emit(
+        "private.transport.public_config",
+        channel_policy.public_channel_config(
+            {
+                "address": "a@b.co",
+                "transport": "smtp",
+                "transportTimeoutSeconds": 12,
+                "smtpHost": "smtp.example.test",
+                "secretRef": "s",
+                "transportRef": "t",
+            }
+        )
+        == {
+            "address": "a@b.co",
+            "transport": "smtp",
+            "transportTimeoutSeconds": 12,
+            "smtpHost": "smtp.example.test",
+        },
+    )
+    webhook_signature = channel_policy.sign_webhook_request(
+        transport_https_secret, "1700000000", b'{"a":1}'
+    )
+    emit(
+        "private.transport.webhook_signature",
+        webhook_signature
+        == channel_policy.sign_payload(transport_https_secret, b"1700000000." + b'{"a":1}')
+        and webhook_signature.startswith("sha256=")
+        and len(webhook_signature) == 71
+        and webhook_signature
+        != channel_policy.sign_webhook_request(transport_https_secret, "1700000001", b'{"a":1}')
+        and webhook_signature
+        != channel_policy.sign_webhook_request(transport_https_secret, "1700000000", b'{"a":2}')
+        and _raises(lambda: channel_policy.sign_webhook_request(transport_https_secret, "", b"x"))
+        and _raises(
+            lambda: channel_policy.sign_webhook_request(transport_https_secret, True, b"x")
+        ),
+    )
+    import ssl as conformance_ssl
+
+    from machina.resident.channels import adapters as channel_adapters
+
+    local_transport = channel_adapters.transport_for({"kind": "slack", "config": {}})
+    missing_credential_reason = ""
+    try:
+        channel_adapters.transport_for(
+            {
+                "kind": "slack",
+                "config": {"transport": "slack_api", "transportTimeoutSeconds": 15},
+            }
+        )
+    except channel_adapters.ChannelUnavailable as exc:
+        missing_credential_reason = exc.reason
+    http_rejection_reason = ""
+    try:
+        channel_adapters._default_https_post(
+            "http://hooks.example.test/x",
+            headers={},
+            body=b"",
+            timeout=5,
+            max_response_bytes=100,
+        )
+    except channel_adapters.TransportRejected as exc:
+        http_rejection_reason = exc.reason
+    strict_tls_context = channel_adapters.strict_ssl_context()
+    emit(
+        "private.transport.https_and_fail_closed",
+        isinstance(local_transport, channel_adapters.LocalSpoolTransport)
+        and missing_credential_reason == "transport_credentials_missing"
+        and http_rejection_reason == "https_required"
+        and strict_tls_context.check_hostname is True
+        and strict_tls_context.verify_mode == conformance_ssl.CERT_REQUIRED,
+    )
+
+    redacted_sample, redaction_meta = priv_receipts.redact_receipt_payload(
+        {
+            "note": "key \x73k-abcdefghijklmnopqrstuvwx password=hunter2 email bob@example.com",
+            "token": "\x78oxb-1234567890-abcdefghijklmnop",
+            "nested": {"secret": "hidden", "prompt_digest": "abc"},
+        }
+    )
+    redacted_json = json.dumps(redacted_sample)
+    emit(
+        "private.receipt.redaction",
+        all(
+            leak not in redacted_json
+            for leak in ("sk-abcdef", "hunter2", "bob@example.com", "xoxb-", "hidden")
+        )
+        and redacted_sample["token"] == "[REDACTED]"
+        and redacted_sample["nested"]["prompt_digest"] == "abc"
+        and redaction_meta["mode"] == "redacted"
+        and redaction_meta["fieldsRedacted"] >= 3
+        and priv_receipts.redact_receipt_payload(redacted_sample)[0] == redacted_sample,
+    )
+    limits_sample = priv_receipts.receipt_limits(["extra", "extra", ""])
+    emit(
+        "private.receipt.limits",
+        limits_sample[0] == priv_receipts.BASE_LIMITS_DISCLOSED[0]
+        and limits_sample.count("extra") == 1
+        and "" not in limits_sample
+        and len(limits_sample) == 6,
+    )
+    emit(
+        "private.receipt.provenance",
+        priv_receipts.validate_provenance(
+            {"label": "unsigned-local", "level": "runtime_bound"}, ""
+        )[0]
+        is True
+        and priv_receipts.validate_provenance(
+            {"label": "signed-local", "level": "runtime_bound"}, ""
+        )[0]
+        is False
+        and priv_receipts.validate_provenance(
+            {
+                "label": "signed-local",
+                "level": "runtime_bound",
+                "signerPublicKey": "x",
+                "signerKeyId": "y",
+            },
+            "s" * 40,
+        )[0]
+        is True
+        and priv_receipts.validate_provenance(
+            {"label": "unsigned-local", "level": "runtime_bound"}, "s" * 40
+        )[0]
+        is False,
+    )
+
+    def _unsigned_doc(seq, prev, outcome="ok", limits=None, label="unsigned-local", sig=""):
+        payload = {
+            "receiptVersion": priv_receipts.RECEIPT_FORMAT,
+            "receiptId": f"r-{seq}",
+            "profile": "default",
+            "createdAt": "2026-12-20T00:00:00+00:00",
+            "kind": "action",
+            "action": "test.action",
+            "subject": "subject",
+            "sessionId": None,
+            "grantId": None,
+            "approval": {"id": "", "digest": "", "claimed": False},
+            "budget": {},
+            "actionDetail": {},
+            "artifact": {"sha256": "", "size": 0},
+            "outcome": outcome,
+            "limitsDisclosed": (limits if limits is not None else priv_receipts.receipt_limits()),
+            "redaction": {"mode": "redacted", "fieldsRedacted": 0},
+            "provenance": {
+                "label": label,
+                "level": "runtime_bound",
+                "producer": "machina-resident",
+                "surface": "test",
+            },
+            "payload": {},
+        }
+        ph = priv_receipts.compute_payload_hash(payload)
+        ch = priv_receipts.compute_chain_hash(prev, ph)
+        return {
+            "format": priv_receipts.RECEIPT_FORMAT,
+            "seq": seq,
+            "prevHash": prev,
+            "payloadHash": ph,
+            "chainHash": ch,
+            "signature": sig,
+            "signatureStatus": label,
+            "signerKeyId": "",
+            "payload": payload,
+        }
+
+    doc1 = _unsigned_doc(1, priv_receipts.GENESIS_HASH)
+    doc2 = _unsigned_doc(2, doc1["chainHash"], outcome="created")
+    emit(
+        "private.receipt.verify_valid", priv_receipts.verify_receipt_document(doc1)["valid"] is True
+    )
+    tampered_doc = json.loads(json.dumps(doc1))
+    tampered_doc["payload"]["outcome"] = "forged"
+    emit(
+        "private.receipt.verify_tamper",
+        priv_receipts.verify_receipt_document(tampered_doc)["valid"] is False,
+    )
+    emit(
+        "private.receipt.verify_empty_limits",
+        priv_receipts.verify_receipt_document(
+            _unsigned_doc(1, priv_receipts.GENESIS_HASH, limits=[])
+        )["valid"]
+        is False,
+    )
+    unsigned_forged = _unsigned_doc(1, priv_receipts.GENESIS_HASH, label="signed-local")
+    emit(
+        "private.receipt.verify_forged_label",
+        priv_receipts.verify_receipt_document(unsigned_forged)["valid"] is False,
+    )
+    emit(
+        "private.receipt.verify_link",
+        priv_receipts.verify_receipt_document(doc2, expect_prev=doc1["chainHash"], expected_seq=2)[
+            "valid"
+        ]
+        is True
+        and priv_receipts.verify_receipt_document(doc2, expect_prev=priv_receipts.GENESIS_HASH)[
+            "valid"
+        ]
+        is False
+        and priv_receipts.verify_receipt_document(doc2, expected_seq=3)["valid"] is False,
+    )
+    bundle = {
+        "format": priv_receipts.BUNDLE_FORMAT,
+        "chainStart": {"seq": 1, "prevHash": priv_receipts.GENESIS_HASH},
+        "head": {"seq": 2, "chainHash": doc2["chainHash"]},
+        "receipts": [doc1, doc2],
+    }
+    bundle_result = priv_receipts.verify_bundle(bundle)
+    gap_bundle = {**bundle, "receipts": [doc1, _unsigned_doc(3, doc1["chainHash"])]}
+    broken_link = {**bundle, "receipts": [doc1, _unsigned_doc(2, "0" * 63 + "1")]}
+    emit(
+        "private.receipt.bundle",
+        bundle_result["valid"] is True
+        and bundle_result["checked"] == 2
+        and bundle_result["unsigned"] == 2
+        and priv_receipts.verify_bundle(gap_bundle)["valid"] is False
+        and priv_receipts.verify_bundle(broken_link)["valid"] is False
+        and priv_receipts.verify_bundle({"format": "other"})["valid"] is False,
+    )
+
+    emit(
+        "private.vault.states",
+        priv_vault.vault_state_name(
+            key_present=True, index_present=True, index_decrypts=True, permissions_ok=True
+        )
+        == "ready"
+        and priv_vault.vault_state_name(
+            key_present=False, index_present=False, index_decrypts=False, permissions_ok=True
+        )
+        == "uninitialized"
+        and priv_vault.vault_state_name(
+            key_present=False, index_present=True, index_decrypts=False, permissions_ok=True
+        )
+        == "key_missing"
+        and priv_vault.vault_state_name(
+            key_present=True, index_present=True, index_decrypts=False, permissions_ok=True
+        )
+        == "corrupt"
+        and priv_vault.vault_state_name(
+            key_present=True, index_present=True, index_decrypts=True, permissions_ok=False
+        )
+        == "permission_error",
+    )
+    emit(
+        "private.vault.access",
+        priv_vault.vault_access_allowed("ready") is True
+        and all(
+            not priv_vault.vault_access_allowed(s)
+            for s in (
+                "uninitialized",
+                "key_missing",
+                "corrupt",
+                "permission_error",
+                "unavailable",
+                "locked",
+            )
+        ),
+    )
+    emit(
+        "private.vault.retention",
+        priv_vault.retention_keep(None, 100.0) is True
+        and priv_vault.retention_keep(101.0, 100.0) is True
+        and priv_vault.retention_keep(100.0, 100.0) is False
+        and priv_vault.within_storage_limits(
+            item_count=1, total_bytes=10, max_items=2, max_bytes=20, added_count=1, added_bytes=10
+        )
+        is True
+        and priv_vault.within_storage_limits(
+            item_count=2, total_bytes=10, max_items=2, max_bytes=20, added_count=1, added_bytes=0
+        )
+        is False
+        and priv_vault.within_storage_limits(
+            item_count=0, total_bytes=20, max_items=10, max_bytes=20, added_count=1, added_bytes=1
+        )
+        is False,
+    )
+
+    vcaps = priv_voice.capability_matrix(platform="darwin", say_present=True)
+    vfallback = priv_voice.capability_matrix(
+        platform="linux", say_present=False, on_device_stt=False, notch_tts=False
+    )
+    emit(
+        "private.voice.capabilities",
+        vcaps["preferredStt"] == "apple-speech-on-device"
+        and vcaps["preferredTts"] == "notch-avspeech"
+        and vcaps["localOnly"] is True
+        and vcaps["cloudProviders"] == []
+        and vfallback["preferredStt"] == "manual-text"
+        and vfallback["preferredTts"] == "text-only",
+    )
+    vsettings = dict(priv_voice.DEFAULT_VOICE_SETTINGS)
+    vblocked = priv_voice.voice_state(
+        vsettings, mic_permission="granted", listening=True, held=False
+    )
+    vneed = priv_voice.voice_state(
+        vsettings, mic_permission="not_determined", listening=True, held=True
+    )
+    vdenied = priv_voice.voice_state(vsettings, mic_permission="denied", listening=True, held=True)
+    vlistening = priv_voice.voice_state(
+        vsettings, mic_permission="granted", listening=True, held=True
+    )
+    vreduced = priv_voice.voice_state(
+        {**vsettings, "reducedMotion": True}, mic_permission="granted", listening=True, held=True
+    )
+    vnoind = priv_voice.voice_state(
+        {**vsettings, "privacyIndicator": False},
+        mic_permission="granted",
+        listening=True,
+        held=True,
+    )
+    vnostt = priv_voice.voice_state(
+        vsettings, mic_permission="granted", listening=True, held=True, stt_available=False
+    )
+    vspeak = priv_voice.voice_state(vsettings, speaking=True)
+    vdisabled = priv_voice.voice_state({**vsettings, "outputEnabled": False}, speaking=True)
+    vnotts = priv_voice.voice_state(vsettings, speaking=True, tts_available=False)
+    emit(
+        "private.voice.state_machine",
+        vblocked["state"] == "blocked"
+        and vblocked["reason"] == "push_to_talk_required"
+        and vblocked["micOpen"] is False
+        and vneed["state"] == "permission_required"
+        and vneed["reason"] == "mic_not_determined"
+        and vneed["permissionPrompt"] == "request_microphone_and_speech"
+        and vdenied["state"] == "permission_required"
+        and vdenied["reason"] == "mic_denied"
+        and vlistening["state"] == "listening"
+        and vlistening["micOpen"] is True
+        and vlistening["indicatorVisible"] is True
+        and vlistening["animateWaveform"] is True
+        and vreduced["waveform"] == "reduced"
+        and vreduced["animateWaveform"] is False
+        and vreduced["micOpen"] is True
+        and vnoind["micOpen"] is True
+        and vnoind["indicatorVisible"] is False
+        and vnostt["state"] == "text_only_fallback"
+        and vnostt["reason"] == "stt_unavailable"
+        and vspeak["state"] == "speaking"
+        and vspeak["ttsMode"] == "local_tts"
+        and vdisabled["state"] == "idle"
+        and vdisabled["ttsMode"] == "disabled"
+        and vnotts["state"] == "text_only_fallback"
+        and vnotts["reason"] == "tts_unavailable"
+        and priv_voice.normalize_permission("not-determined") == "not_determined"
+        and priv_voice.normalize_permission("bogus") == "unknown",
+    )
+    speak_text, speak_redacted = priv_voice.validate_speak_text("key \x73k-abcdefghijklmnopqrstuvwx")
+    emit(
+        "private.voice.text",
+        speak_redacted is True
+        and "sk-abcdef" not in speak_text
+        and priv_voice.say_argv("hello", rate=0.5, voice_id="Samantha")
+        == ["/usr/bin/say", "-r", "90", "-v", "Samantha", "--", "hello"]
+        and priv_voice.validate_settings_update(
+            {
+                "outputEnabled": True,
+                "pushToTalk": False,
+                "reducedMotion": True,
+                "privacyIndicator": False,
+                "voiceId": "Samantha",
+                "rate": 1.25,
+            }
+        )
+        == {
+            "outputEnabled": True,
+            "pushToTalk": False,
+            "reducedMotion": True,
+            "privacyIndicator": False,
+            "voiceId": "Samantha",
+            "rate": 1.25,
+        }
+        and _raises(lambda: priv_voice.validate_settings_update({"unknown": True}))
+        and _raises(lambda: priv_voice.validate_settings_update({"rate": 3.5}))
+        and _raises(lambda: priv_voice.validate_speak_text("   ")),
+    )
+
+    vwin = priv_voice.capability_matrix(
+        platform="win32",
+        say_present=False,
+        on_device_stt=False,
+        notch_tts=False,
+        sapi_present=True,
+    )
+    vwin_argv = priv_voice.windows_sapi_argv(rate=1.0, powershell_path="powershell.exe")
+    emit(
+        "private.voice.windows_sapi",
+        vwin["platform"] == "win32"
+        and vwin["preferredTts"] == "windows-sapi"
+        and vwin["preferredStt"] == "manual-text"
+        and any(item["id"] == "windows-sapi" and item["available"] for item in vwin["tts"])
+        and all(
+            not item["available"]
+            for item in vwin["tts"]
+            if item["id"] in ("macos-say", "notch-avspeech")
+        )
+        and vwin_argv[0] == "powershell.exe"
+        and vwin_argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
+        and "System.Speech" in vwin_argv[-1]
+        and "hello" not in " ".join(vwin_argv)
+        and priv_voice.capability_matrix(platform="win32", sapi_present=False)["preferredTts"]
+        == "text-only",
+    )
+
+    emit(
+        "private.push.validation",
+        priv_push.push_endpoint_ok("https://push.example.test/x") is True
+        and priv_push.push_endpoint_ok("http://push.example.test/x") is False
+        and priv_push.push_endpoint_ok("https://user:pass@push.example.test/x") is False
+        and priv_push.validate_subscription(
+            {
+                "endpoint": "https://push.example.test/x",
+                "keys": {"p256dh": "A" * 40, "auth": "B" * 16},
+            }
+        )["endpoint"]
+        == "https://push.example.test/x"
+        and _raises(
+            lambda: priv_push.validate_subscription(
+                {
+                    "endpoint": "http://push.example.test/x",
+                    "keys": {"p256dh": "A" * 40, "auth": "B" * 16},
+                }
+            )
+        )
+        and _raises(
+            lambda: priv_push.validate_subscription(
+                {
+                    "endpoint": "https://push.example.test/x",
+                    "keys": {"p256dh": "short", "auth": "B" * 16},
+                }
+            )
+        ),
+    )
+    # ── Control-plane governance kernels ────────────────────────────────
+    from machina.control_plane import durable_turns as cp_durable
+    from machina.control_plane import push as cp_push
+    from machina.control_plane import ship as cp_ship
+    from machina.control_plane import team as cp_team
+    from machina.control_plane import triggers as cp_triggers
+    from machina.control_plane import worktrees as cp_worktrees
+
+    emit("control_plane.worktrees.clamp_none", cp_worktrees.clamp_max_active(None))
+    emit("control_plane.worktrees.clamp_zero", cp_worktrees.clamp_max_active(0))
+    emit("control_plane.worktrees.clamp_eight", cp_worktrees.clamp_max_active(8))
+    emit("control_plane.worktrees.clamp_large", cp_worktrees.clamp_max_active(999))
+    for key, args in (
+        ("removed", ("removed", True, 2, False)),
+        ("creating", ("creating", False, 0, False)),
+        ("failed", ("failed", True, 1, False)),
+        ("dirty", ("active", True, 0, False)),
+        ("ahead", ("active", False, 2, False)),
+        ("clean", ("active", False, 0, False)),
+        ("forced", ("active", True, 0, True)),
+        ("retained", ("retained", True, 0, False)),
+        ("merged", ("merged", False, 0, False)),
+    ):
+        status, dirty, ahead, forced = args
+        emit(
+            f"control_plane.worktrees.cleanup_{key}",
+            cp_worktrees.cleanup_decision(
+                status, dirty, ahead, force_discard=forced
+            ),
+        )
+    emit(
+        "control_plane.worktrees.bounds_allow",
+        cp_worktrees.bounds_decision(2, 8, 1024, 512)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_limit",
+        cp_worktrees.bounds_decision(8, 8, 1024, 512)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_clamped_limit",
+        cp_worktrees.bounds_decision(64, 1000, 0, 0)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_low_disk",
+        cp_worktrees.bounds_decision(2, 8, 100, 512)[0],
+    )
+
+    def _ship_gate(**overrides):
+        params = {
+            "stored_digest": "abc",
+            "provided_digest": "abc",
+            "current_digest": "abc",
+            "confirm": True,
+            "status": "planned",
+            "blockers": [],
+        }
+        params.update(overrides)
+        return cp_ship.execute_gate(**params)[0]
+
+    emit("control_plane.ship.gate_ok", _ship_gate())
+    emit("control_plane.ship.gate_confirm_missing", _ship_gate(confirm=False))
+    emit("control_plane.ship.gate_provided_mismatch", _ship_gate(provided_digest="abd"))
+    emit("control_plane.ship.gate_stale", _ship_gate(current_digest="def"))
+    emit("control_plane.ship.gate_blockers", _ship_gate(blockers=["review findings"]))
+    emit("control_plane.ship.gate_not_planned", _ship_gate(status="committed"))
+
+    def _ingest_decision(**overrides):
+        params = {
+            "secret_present": True,
+            "signature_ok": True,
+            "signature_error": "",
+            "enabled": True,
+            "payload_size": 16,
+            "max_payload_bytes": 1024,
+            "duplicate": False,
+            "event_allowed": True,
+            "rate_count": 0,
+            "rate_limit": 30,
+            "require_approval": True,
+        }
+        params.update(overrides)
+        return cp_triggers.decide_ingest(**params)[0]
+
+    emit(
+        "control_plane.triggers.ingest_missing_secret",
+        _ingest_decision(secret_present=False),
+    )
+    emit(
+        "control_plane.triggers.ingest_bad_signature",
+        _ingest_decision(signature_ok=False),
+    )
+    emit("control_plane.triggers.ingest_disabled", _ingest_decision(enabled=False))
+    emit(
+        "control_plane.triggers.ingest_too_large",
+        _ingest_decision(payload_size=2000),
+    )
+    emit(
+        "control_plane.triggers.ingest_unknown_event",
+        _ingest_decision(event_allowed=False),
+    )
+    emit("control_plane.triggers.ingest_duplicate", _ingest_decision(duplicate=True))
+    emit(
+        "control_plane.triggers.ingest_rate_limited",
+        _ingest_decision(rate_count=30, rate_limit=30),
+    )
+    emit("control_plane.triggers.ingest_pending", _ingest_decision())
+    emit(
+        "control_plane.triggers.ingest_queued",
+        _ingest_decision(require_approval=False),
+    )
+    for key, current, nxt in (
+        ("pending_approved", "pending_approval", "approved"),
+        ("pending_running", "pending_approval", "running"),
+        ("queued_running", "queued", "running"),
+        ("completed_queued", "completed", "queued"),
+        ("reflexive_completed", "completed", "completed"),
+    ):
+        emit(
+            f"control_plane.triggers.transition_{key}",
+            cp_triggers.can_transition(current, nxt),
+        )
+    emit(
+        "control_plane.triggers.signature_tolerance",
+        cp_triggers.SIGNATURE_TOLERANCE_SECONDS,
+    )
+    emit("control_plane.triggers.min_payload", cp_triggers.MIN_PAYLOAD_BYTES)
+    emit(
+        "control_plane.triggers.max_payload_ceiling",
+        cp_triggers.MAX_PAYLOAD_CEILING,
+    )
+    emit("control_plane.triggers.max_rate_limit", cp_triggers.MAX_RATE_LIMIT)
+    emit("control_plane.triggers.default_rate_limit", cp_triggers.DEFAULT_RATE_LIMIT)
+
+    emit(
+        "control_plane.team.role_admin_manage",
+        cp_team.role_allows("admin", "team.manage"),
+    )
+    emit(
+        "control_plane.team.role_owner_manage",
+        cp_team.role_allows("owner", "team.manage"),
+    )
+    emit(
+        "control_plane.team.role_member_invite",
+        cp_team.role_allows("member", "member.invite"),
+    )
+    emit(
+        "control_plane.team.role_viewer_read",
+        cp_team.role_allows("viewer", "session.read"),
+    )
+    emit(
+        "control_plane.team.assign_admin_owner",
+        cp_team.can_assign_role("admin", "owner"),
+    )
+    emit(
+        "control_plane.team.assign_owner_member",
+        cp_team.can_assign_role("owner", "member"),
+    )
+    emit(
+        "control_plane.team.remove_last_owner",
+        cp_team.can_remove_member(
+            "owner", "owner", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.remove_coowner",
+        cp_team.can_remove_member(
+            "owner", "owner", is_self=False, owner_count=2
+        ),
+    )
+    emit(
+        "control_plane.team.change_self",
+        cp_team.can_change_role(
+            "owner", "owner", "admin", is_self=True, owner_count=2
+        ),
+    )
+    emit(
+        "control_plane.team.change_promote_owner",
+        cp_team.can_change_role(
+            "owner", "viewer", "owner", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_last_owner",
+        cp_team.can_change_role(
+            "owner", "owner", "admin", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_owner_demote_member",
+        cp_team.can_change_role(
+            "owner", "member", "viewer", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_admin_member_viewer",
+        cp_team.can_change_role(
+            "admin", "member", "viewer", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_admin_member_admin",
+        cp_team.can_change_role(
+            "admin", "member", "admin", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.transfer_owner_member",
+        cp_team.transfer_roles(
+            "owner", "member", actor_is_target=False, owner_count=1
+        )[0],
+    )
+    emit(
+        "control_plane.team.transfer_self",
+        cp_team.transfer_roles(
+            "owner", "owner", actor_is_target=True, owner_count=2
+        )[0],
+    )
+    emit(
+        "control_plane.team.transfer_nonowner",
+        cp_team.transfer_roles(
+            "admin", "member", actor_is_target=False, owner_count=1
+        )[0],
+    )
+    emit(
+        "control_plane.team.grant_manage_read",
+        cp_team.can_grant_access("manage", "read"),
+    )
+    emit(
+        "control_plane.team.grant_write_read",
+        cp_team.can_grant_access("write", "read"),
+    )
+    emit(
+        "control_plane.team.grant_manage_none",
+        cp_team.can_grant_access("manage", "none"),
+    )
+    emit(
+        "control_plane.team.effective_owner",
+        cp_team.effective_session_access(is_owner=True, team_role="viewer") == "manage",
+    )
+    emit(
+        "control_plane.team.effective_acl_manage",
+        cp_team.effective_session_access(
+            is_owner=False, team_role="member", user_acl="read", team_acl="manage"
+        ) == "manage",
+    )
+    emit(
+        "control_plane.team.invitation_usable",
+        cp_team.invitation_usable(accepted=False, revoked=False, expired=False),
+    )
+    emit(
+        "control_plane.team.invitation_accepted_unusable",
+        cp_team.invitation_usable(accepted=True, revoked=False, expired=False),
+    )
+
+    emit(
+        "control_plane.durable.can_claim_queued",
+        cp_durable.can_claim_row(
+            "queued", claim_expired=False, holder_dead=False, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_running_self",
+        cp_durable.can_claim_row(
+            "running", claim_expired=True, holder_dead=True, holder_is_self=True
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_running_dead",
+        cp_durable.can_claim_row(
+            "running", claim_expired=False, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_completed",
+        cp_durable.can_claim_row(
+            "completed", claim_expired=True, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_queued",
+        cp_durable.recovery_action(
+            "queued", claim_expired=False, holder_dead=False, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_running_dead",
+        cp_durable.recovery_action(
+            "running", claim_expired=False, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_running_self",
+        cp_durable.recovery_action(
+            "running", claim_expired=True, holder_dead=True, holder_is_self=True
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_completed",
+        cp_durable.recovery_action(
+            "completed", claim_expired=True, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.cancel_running",
+        cp_durable.can_cancel_status("running"),
+    )
+    emit(
+        "control_plane.durable.cancel_cancelled",
+        cp_durable.can_cancel_status("cancelled"),
+    )
+    emit(
+        "control_plane.durable.row_completed",
+        cp_durable.row_status_for_terminal("completed", ""),
+    )
+    emit(
+        "control_plane.durable.row_cancelled",
+        cp_durable.row_status_for_terminal("cancelled", ""),
+    )
+    emit(
+        "control_plane.durable.row_interrupted",
+        cp_durable.row_status_for_terminal(
+            "aborted", "turn interrupted by server restart"
+        ),
+    )
+    emit(
+        "control_plane.durable.row_failed",
+        cp_durable.row_status_for_terminal("aborted", "boom"),
+    )
+    emit("control_plane.durable.max_queued", cp_durable.MAX_QUEUED_TURNS)
+    emit("control_plane.durable.max_text", cp_durable.MAX_TEXT_CHARS)
+    emit("control_plane.durable.max_idempotency", cp_durable.MAX_IDEMPOTENCY_CHARS)
+    emit("control_plane.durable.claim_ttl", cp_durable.CLAIM_TTL_SECONDS)
+
+    emit(
+        "control_plane.push.notify_duplicate",
+        cp_push.notification_action(
+            expired=True, duplicate=True, subscription_disabled=True
+        ),
+    )
+    emit(
+        "control_plane.push.notify_disabled",
+        cp_push.notification_action(
+            expired=True, duplicate=False, subscription_disabled=True
+        ),
+    )
+    emit(
+        "control_plane.push.notify_expired",
+        cp_push.notification_action(
+            expired=True, duplicate=False, subscription_disabled=False
+        ),
+    )
+    emit(
+        "control_plane.push.notify_deliver",
+        cp_push.notification_action(
+            expired=False, duplicate=False, subscription_disabled=False
+        ),
+    )
+    emit(
+        "control_plane.push.failure_ok",
+        cp_push.failure_action(201, 0),
+    )
+    emit(
+        "control_plane.push.failure_404",
+        cp_push.failure_action(404, 0),
+    )
+    emit(
+        "control_plane.push.failure_410",
+        cp_push.failure_action(410, 0),
+    )
+    emit(
+        "control_plane.push.failure_400",
+        cp_push.failure_action(400, 0),
+    )
+    emit(
+        "control_plane.push.failure_503_retry",
+        cp_push.failure_action(503, 3),
+    )
+    emit(
+        "control_plane.push.failure_503_disable",
+        cp_push.failure_action(503, 4),
+    )
+    emit(
+        "control_plane.push.failure_exception_disable",
+        cp_push.failure_action(None, 4, exception=True),
+    )
+    emit(
+        "control_plane.push.failure_custom_threshold",
+        cp_push.failure_action(500, 1, max_failures=2),
+    )
+    emit(
+        "control_plane.push.max_subscriptions",
+        cp_push.MAX_SUBSCRIPTIONS_PER_PRINCIPAL,
+    )
+    emit("control_plane.push.notification_ttl", cp_push.NOTIFICATION_TTL_SECONDS)
+    emit("control_plane.push.notification_expiry_hours", cp_push.NOTIFICATION_EXPIRY_HOURS)
+    emit("control_plane.push.max_failures", cp_push.MAX_FAILURES)
+    emit("control_plane.push.max_attempts", cp_push.MAX_ATTEMPTS)
+    emit("control_plane.push.max_payload", cp_push.MAX_PAYLOAD_BYTES)
+    emit("control_plane.push.vapid_ttl", cp_push.VAPID_JWT_TTL_SECONDS)
 
     print("\n".join(LINES))
     return 0

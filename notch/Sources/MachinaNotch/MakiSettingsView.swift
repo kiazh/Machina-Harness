@@ -13,6 +13,8 @@ struct MakiSettingsView: View {
     @AppStorage("maki.widget.calendar") private var showCalendar = false
     @AppStorage("maki.voiceShortcut.keyCode") private var shortcutKeyCode = 10
     @AppStorage("maki.voiceShortcut.modifiers") private var shortcutModifiers = 256
+    @AppStorage("maki.voice.outputEnabled") private var voiceOutputEnabled = false
+    @AppStorage("maki.voice.privacyIndicator") private var voicePrivacyIndicator = true
 
     @StateObject private var access = MakiSystemAccess()
     @StateObject private var shortcut = GlobalVoiceShortcut.shared
@@ -235,6 +237,20 @@ struct MakiSettingsView: View {
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
+            toggleRow(
+                "Speak replies locally",
+                detail: voiceOutputEnabled
+                    ? "Maki reads replies aloud on this Mac with the local system voice. Text stays visible; audio is never recorded or uploaded."
+                    : "Off. Maki replies in text. Turn on to read replies with the local system voice.",
+                isOn: $voiceOutputEnabled
+            )
+            toggleRow(
+                "Privacy indicator while listening",
+                detail: voicePrivacyIndicator
+                    ? "Shows a microphone-open indicator and on-device recognition note whenever dictation is active."
+                    : "The microphone still only opens while you hold or tap dictation.",
+                isOn: $voicePrivacyIndicator
+            )
 
             MakiDivider()
             heading("Now page")

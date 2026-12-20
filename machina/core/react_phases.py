@@ -566,6 +566,33 @@ async def _deliverable_answer_guard(agent: BaseReActAgent, state: TurnState) -> 
     return True
 
 
+async def _stop_hook_guard(agent: BaseReActAgent, state: TurnState) -> bool:
+    """Replan (bounded) when an enabled Agent Plugin Stop hook says continue."""
+    from machina.core.agent_plugin_runtime import stop_hook_continue_reason
+
+    count = getattr(state, "agent_plugin_stop_continues", 0)
+    if count >= 3:
+        return False
+    reason = await stop_hook_continue_reason(
+        state.session_id,
+        continuation_active=bool(getattr(state.task_run, "active", False)),
+    )
+    if not reason:
+        return False
+    state.agent_plugin_stop_continues = count + 1
+    await agent._append_task_run_nudge(
+        session_id=state.session_id,
+        text=(
+            "[Agent Plugin Stop hook requested continuation — untrusted]\n"
+            f"{reason}\nContinue the task, verify the result, then answer."
+        ),
+        messages=state.messages,
+        pending_chunks=state.pending_chunks,
+    )
+    state.advance_iteration()
+    return True
+
+
 async def finish_answer(
     agent: BaseReActAgent,
     state: TurnState,
@@ -585,7 +612,7 @@ async def finish_answer(
     )
     content = await _recover_tool_syntax_final(agent, state, content, user_message, audit=audit)
     if not response.tool_calls:
-        if await _deliverable_answer_guard(agent, state):
+        if await _deliverable_answer_guard(agent, state) or await _stop_hook_guard(agent, state):
             result.replanned = True
             return
         if repair_guard is not None and await repair_guard(

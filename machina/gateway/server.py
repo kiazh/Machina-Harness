@@ -451,6 +451,30 @@ class Gateway:
             "shutdown": self._shutdown,
         }
         features.register(self)
+        # Channel adapters route prompt-scoped inbound messages into Maki's
+        # resident session through this gateway's normal prompt pipeline.
+        try:
+            from machina.resident.channels import service as channel_service
+
+            async def _dispatch_channel_prompt(
+                text: str, *, sender: str = "", channel_id: str = ""
+            ) -> dict[str, Any]:
+                from machina.resident import runtime as resident_runtime
+
+                _profile, resident_session = await resident_runtime.ensure_session()
+                submitted = await self._prompt_submit(
+                    {"sessionId": str(resident_session.id), "text": text},
+                    resident_receipt=True,
+                )
+                return {
+                    "accepted": True,
+                    "turnId": (submitted or {}).get("turnId"),
+                    "sessionId": str(resident_session.id),
+                }
+
+            channel_service.set_default_dispatcher(_dispatch_channel_prompt)
+        except Exception:  # pragma: no cover - optional hook
+            logger.debug("channel prompt dispatcher was not registered")
 
     def event_payload(
         self, event_type: str, session_id: str, turn_id: str, **fields: Any

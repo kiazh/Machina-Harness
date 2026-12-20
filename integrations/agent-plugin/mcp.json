@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "machina": {
+      "command": "python3",
+      "args": ["-m", "machina.mcp_server"],
+      "env": {
+        "MACHINA_RECEIPT_PLUGIN": "agent-plugin/0.1.0"
+      },
+      "tools": ["receipt_status", "receipt_verify", "receipt_emit"]
+    }
+  }
+}

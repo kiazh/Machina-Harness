@@ -32,7 +32,9 @@ from machina.api.auth import AuthContext, require_scope
 from machina.api.routes.approvals import apply_approval_decision
 from machina.api.routes.models import PromptRequest
 from machina.api.routes.shared import _redact_value
-from machina.api.routes.streaming import _stream_session
+from machina.api.routes.streaming import (  # noqa: F401 - durable turns/tests patch this seam
+    _stream_session,
+)
 from machina.core.context import context_manager
 from machina.core.session import session_manager
 from machina.core.turn_events import MAX_READ_LIMIT, latest_seq
@@ -146,42 +148,85 @@ async def _run_detached(
         await _close_iterator(iterator)
 
 
+def _durable_http_error(error: Any) -> HTTPException:
+    status = int(getattr(error, "http_status", 400) or 400)
+    code = str(getattr(error, "code", "turn.error"))
+    detail = str(error)
+    if status == 404:
+        return HTTPException(404, detail)
+    return HTTPException(status, {"type": code, "message": detail})
+
+
 async def _start_detached(
     session_id: uuid.UUID,
     req: PromptRequest,
     *,
     resume: tuple[dict, dict] | None = None,
     authority: dict[str, Any] | None = None,
+    principal: str = "",
+    device_id: str | None = None,
+    idempotency_key: str | None = None,
 ) -> tuple[str, int]:
-    """Start a turn independent of the request and return ``(turn_id, cursor)``."""
-    response = await _stream_session(
-        str(session_id), req, resume=resume, persist=True, authority=authority
-    )
-    iterator = response.body_iterator
-    ready: asyncio.Future[tuple[str, int]] = asyncio.get_running_loop().create_future()
+    """Submit a durable, claim-backed turn and return ``(turn_id, cursor)``.
 
-    def _consume_result(future: asyncio.Future[tuple[str, int]]) -> None:
-        # Mark a failure as observed even if the request task was cancelled
-        # before awaiting it (no "exception never retrieved" noise).
-        if future.done() and not future.cancelled():
-            future.exception()
+    The row is persisted before any task starts; the execution task drains the
+    shared ``_stream_session`` lifecycle (which owns the session claim,
+    approval pauses, cancellation, and replay events).  Duplicate submissions
+    with the same ``Idempotency-Key`` return the original turn id and never
+    enqueue a second run.
+    """
+    from machina.control_plane import durable_turns
 
-    ready.add_done_callback(_consume_result)
-    task = asyncio.create_task(_run_detached(session_id, iterator, ready), name="mobile-turn")
-    _DETACHED_TURNS.add(task)
-    task.add_done_callback(_DETACHED_TURNS.discard)
     try:
-        from machina.core.runtime import runtime_services
+        submitted = await durable_turns.submit_turn(
+            session_id,
+            req.text,
+            principal=principal,
+            device_id=device_id,
+            authority=authority,
+            resume=resume,
+            protocol_version=req.protocolVersion,
+            event_format=req.eventFormat,
+            idempotency_key=idempotency_key,
+        )
+    except durable_turns.DurableTurnError as error:
+        raise _durable_http_error(error) from None
+    row_id = str(submitted["turnId"])
+    duplicate = bool(submitted.get("duplicate"))
+    if duplicate and submitted.get("status") in durable_turns.TERMINAL_STATUSES:
+        return row_id, int(submitted.get("cursor") or 0)
+    if duplicate and submitted.get("status") == "running":
+        # Already executing under this process; report its id and current cursor.
+        from machina.core.turn_events import latest_seq
 
-        runtime_services.track(task)
-    except Exception:
-        logger.warning("detached turn could not join the runtime registry")
+        return row_id, await latest_seq(session_id)
+    try:
+        task, ready = await durable_turns.start_row(row_id)
+    except durable_turns.DurableTurnError as error:
+        raise _durable_http_error(error) from None
+    if task is not None:
+        _DETACHED_TURNS.add(task)
+        task.add_done_callback(_DETACHED_TURNS.discard)
+        try:
+            from machina.core.runtime import runtime_services
+
+            runtime_services.track(task)
+        except Exception:
+            logger.warning("detached turn could not join the runtime registry")
+    if duplicate and submitted.get("status") == "queued":
+        # A concurrent duplicate may have started this queued row; wait for its
+        # first frame when we own the start, otherwise fall back to the cursor.
+        try:
+            turn_id, cursor = await asyncio.wait_for(asyncio.shield(ready), timeout=10.0)
+            return turn_id, cursor
+        except Exception:
+            from machina.core.turn_events import latest_seq
+
+            return row_id, await latest_seq(session_id)
     try:
         turn_id, cursor = await ready
     except BaseException:
-        # Rejected before acceptance (client disconnect, claim error, no turn
-        # id): never leave a turn running that the client never learned about.
-        if not task.done():
+        if task is not None and not task.done():
             task.cancel()
         raise
     return turn_id, cursor
@@ -309,16 +354,53 @@ async def _session_or_404(session_id: uuid.UUID) -> Any:
     return session
 
 
+def _auth_method(auth: AuthContext) -> str:
+    if auth.method == "api_key":
+        return "api_key"
+    if auth.method == "notch":
+        return "notch"
+    return "oidc"
+
+
+async def _require_session_access(auth: AuthContext, session_id: uuid.UUID, action: str) -> None:
+    """Team-mode per-principal session isolation (single-operator is a no-op)."""
+    try:
+        from machina.control_plane import team as team_pure
+        from machina.control_plane.team_store import team_store
+
+        access = await team_store.session_access(
+            session_id, principal=auth.principal, method=_auth_method(auth)
+        )
+    except Exception as error:
+        logger.warning("mobile session access check failed (%s)", type(error).__name__)
+        raise HTTPException(404, "session not found") from None
+    if not team_pure.access_satisfies(access, action):
+        raise HTTPException(404, "session not found")
+
+
+async def _visible_sessions(auth: AuthContext, limit: int) -> list[Any]:
+    from machina.control_plane.team_store import team_store
+
+    sessions = await session_manager.list_sessions(limit=limit)
+    try:
+        visible = await team_store.visible_session_ids(auth.principal, _auth_method(auth))
+    except Exception:
+        visible = None
+    if visible is None:
+        return sessions
+    return [session for session in sessions if session.id in visible]
+
+
 # ─── sessions ──────────────────────────────────────────────────────────────
 
 
 @router.get("/api/v1/mobile/sessions")
 async def mobile_sessions(
     limit: int = Query(20, ge=1, le=100),
-    _auth: AuthContext = Depends(require_scope("chat")),
+    auth: AuthContext = Depends(require_scope("chat")),
 ) -> dict[str, Any]:
     """Recent sessions plus Maki, so the phone always has its companion."""
-    sessions = await session_manager.list_sessions(limit=limit)
+    sessions = await _visible_sessions(auth, limit)
     resident_id: str | None = None
     resident = None
     try:
@@ -328,8 +410,17 @@ async def mobile_sessions(
         resident_id = str(resident.id)
     except Exception as error:
         logger.warning("mobile session list could not load Maki (%s)", type(error).__name__)
+    from machina.control_plane import team as team_pure
+    from machina.control_plane.team_store import team_store
+
+    try:
+        access = await team_store.session_access(
+            resident.id, principal=auth.principal, method=_auth_method(auth)
+        )
+    except Exception:
+        access = "manage" if auth.method == "api_key" else "none"
     ordered = []
-    if resident is not None:
+    if resident is not None and team_pure.access_satisfies(access, "read"):
         ordered.append(resident)
     ordered.extend(session for session in sessions if session.id != getattr(resident, "id", None))
     return {
@@ -342,11 +433,12 @@ async def mobile_sessions(
 async def mobile_history(
     session_id: str,
     limit: int = Query(200, ge=1, le=500),
-    _auth: AuthContext = Depends(require_scope("chat")),
+    auth: AuthContext = Depends(require_scope("chat")),
 ) -> dict[str, Any]:
     """Transcript snapshot plus the event cursor that follows it."""
     sid = _uuid_or_400(session_id)
     session = await _session_or_404(sid)
+    await _require_session_access(auth, sid, "read")
     chunks, cursor = await _history_snapshot(sid, limit=limit)
     history = _redact_value(history_from_chunks(chunks))
     resident_id = None
@@ -372,11 +464,13 @@ async def mobile_history(
 async def mobile_turn(
     session_id: str,
     req: MobileTurnRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     auth: AuthContext = Depends(require_scope("chat")),
 ) -> dict[str, Any]:
-    """Start a detached turn; the HTTP client may disconnect immediately."""
+    """Start a durable detached turn; the HTTP client may disconnect immediately."""
     sid = _uuid_or_400(session_id)
     session = await _session_or_404(sid)
+    await _require_session_access(auth, sid, "write")
     if isinstance(getattr(session, "state", None), dict) and session.state.get("harness_platform"):
         # Bridged child chats forward prompts to an external Harness. Running
         # a native agent here would silently diverge from that project.
@@ -406,8 +500,66 @@ async def mobile_turn(
         sid,
         PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
         authority=_device_authority(auth),
+        principal=auth.principal,
+        device_id=auth.device_id,
+        idempotency_key=idempotency_key,
     )
     return {"sessionId": str(sid), "turnId": turn_id, "cursor": cursor}
+
+
+@router.get("/api/v1/mobile/sessions/{session_id}/turns")
+async def mobile_turns(
+    session_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Durable detached-turn status for this session (newest first)."""
+    from machina.control_plane import durable_turns
+
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    await _require_session_access(auth, sid, "read")
+    rows = await durable_turns.list_turns(sid, limit=limit)
+    public = [{key: value for key, value in row.items() if key != "authority"} for row in rows]
+    return {"sessionId": str(sid), "turns": public}
+
+
+@router.get("/api/v1/mobile/turns/{turn_id}")
+async def mobile_turn_status(
+    turn_id: str,
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """One durable detached-turn status (session-scoped access enforced)."""
+    from machina.control_plane import durable_turns
+
+    row = await durable_turns.get_turn(turn_id)
+    if row is None or not row.get("sessionId"):
+        raise HTTPException(404, "turn not found")
+    sid = uuid.UUID(str(row["sessionId"]))
+    await _require_session_access(auth, sid, "read")
+    return {"turn": {key: value for key, value in row.items() if key != "authority"}}
+
+
+@router.post("/api/v1/mobile/sessions/{session_id}/turns/{turn_id}/cancel")
+async def mobile_cancel_turn(
+    session_id: str,
+    turn_id: str,
+    auth: AuthContext = Depends(require_scope("chat")),
+) -> dict[str, Any]:
+    """Cancel one queued/running durable turn owned by this session."""
+    from machina.control_plane import durable_turns
+
+    sid = _uuid_or_400(session_id)
+    await _session_or_404(sid)
+    await _require_session_access(auth, sid, "write")
+    explicit = None if turn_id in ("current", "latest") else turn_id[:64]
+    try:
+        row = await durable_turns.cancel_turn(
+            sid, turn_id=explicit, reason="cancelled by mobile client"
+        )
+    except durable_turns.DurableTurnError as error:
+        raise _durable_http_error(error) from None
+    return {"sessionId": str(sid), "turn": row}
 
 
 # ─── event replay ──────────────────────────────────────────────────────────
@@ -424,6 +576,7 @@ async def mobile_events(
     """SSE replay from ``after`` (or Last-Event-ID), then live polling."""
     sid = _uuid_or_400(session_id)
     await _session_or_404(sid)
+    await _require_session_access(auth, sid, "read")
     # F4: cursor is max(query, valid Last-Event-ID); a malformed header is a
     # 400, never silently treated as after=0. A browser reconnect to the same
     # URL plus Last-Event-ID cannot replay already-seen events.
@@ -504,7 +657,7 @@ async def mobile_events(
 @router.get("/api/v1/mobile/approvals")
 async def mobile_approvals(
     sessionId: uuid.UUID | None = Query(default=None),
-    _auth: AuthContext = Depends(require_scope("approve")),
+    auth: AuthContext = Depends(require_scope("approve")),
 ) -> dict[str, Any]:
     """Pending human approvals for one session or the recent mobile set."""
     from machina.permissions import store as approval_store
@@ -512,8 +665,9 @@ async def mobile_approvals(
 
     if sessionId is not None:
         await _session_or_404(sessionId)
+        await _require_session_access(auth, sessionId, "read")
         return {"approvals": await approval_store.list_pending(str(sessionId))}
-    sessions = await session_manager.list_sessions(limit=20)
+    sessions = await _visible_sessions(auth, 20)
     session_ids: list[str] = []
     approvals: list[dict[str, Any]] = []
     try:
@@ -521,10 +675,12 @@ async def mobile_approvals(
 
         _profile, resident = await resident_runtime.ensure_session()
         resident_id = str(resident.id)
-        session_ids.append(resident_id)
-        # Maki's delegated workers are part of the companion surface even when
-        # they fall outside the recent-session page.
-        approvals.extend(await resident_store.family_pending_approvals(resident_id))
+        access = await _mobile_access_or_none(auth, resident.id)
+        if access is not None:
+            session_ids.append(resident_id)
+            # Maki's delegated workers are part of the companion surface even
+            # when they fall outside the recent-session page.
+            approvals.extend(await resident_store.family_pending_approvals(resident_id))
     except Exception as error:
         logger.warning("mobile approval list could not load Maki (%s)", type(error).__name__)
     session_ids.extend(
@@ -541,6 +697,19 @@ async def mobile_approvals(
     return {"approvals": ordered[:50]}
 
 
+async def _mobile_access_or_none(auth: AuthContext, session_id: uuid.UUID) -> str | None:
+    try:
+        from machina.control_plane import team as team_pure
+        from machina.control_plane.team_store import team_store
+
+        access = await team_store.session_access(
+            session_id, principal=auth.principal, method=_auth_method(auth)
+        )
+    except Exception:
+        return None
+    return access if team_pure.access_satisfies(access, "read") else None
+
+
 @router.post("/api/v1/mobile/approvals/{request_id}/resolve")
 async def mobile_resolve_approval(
     request_id: str,
@@ -548,6 +717,21 @@ async def mobile_resolve_approval(
     auth: AuthContext = Depends(require_scope("approve")),
 ) -> dict[str, Any]:
     """Resolve with the shared exact ownership/verdict/grant semantics."""
+    from machina.control_plane import team as team_pure
+    from machina.control_plane.team_store import team_store
+    from machina.permissions import store as approval_store
+
+    record = await approval_store.get_approval(request_id)
+    if record is not None and record.get("session_id"):
+        try:
+            approval_sid = uuid.UUID(str(record["session_id"]))
+        except ValueError:
+            raise HTTPException(404, "approval not found") from None
+        access = await team_store.session_access(
+            approval_sid, principal=auth.principal, method=_auth_method(auth)
+        )
+        if not team_pure.access_satisfies(access, "approval"):
+            raise HTTPException(404, "approval not found")
     result = await apply_approval_decision(
         request_id,
         session_id=req.sessionId,
@@ -564,7 +748,7 @@ async def mobile_resolve_approval(
 async def mobile_resume_approval(
     request_id: str,
     req: MobileResumeApprovalRequest,
-    _auth: AuthContext = Depends(require_scope("approve")),
+    auth: AuthContext = Depends(require_scope("approve")),
 ) -> dict[str, Any]:
     """Continue one approved exact action as a detached turn."""
     from machina.connectors.models import ConnectorError
@@ -575,6 +759,7 @@ async def mobile_resume_approval(
     record = await store.get_approval(request_id)
     if record is None:
         raise HTTPException(404, "approval not found")
+    await _require_session_access(auth, req.sessionId, "write")
     if (
         record.get("session_id") != str(req.sessionId)
         or (record.get("turn_id") or "") != req.turnId
@@ -614,6 +799,8 @@ async def mobile_resume_approval(
         req.sessionId,
         PromptRequest(text="approval continuation", protocolVersion=1),
         resume=(record, req.toolArgs),
+        principal=auth.principal,
+        device_id=auth.device_id,
     )
     return {"sessionId": str(req.sessionId), "turnId": turn_id, "cursor": cursor}
 
@@ -633,6 +820,9 @@ async def mobile_resident_status(
     profile, session = await resident_runtime.ensure_session()
     # Include delegated workers, matching the desktop resident status count.
     pending = await resident_store.family_pending_approvals(str(session.id))
+    from machina.resident import budgets
+
+    budget = await budgets.snapshot_or_unavailable()
     return {
         "sessionId": str(session.id),
         "name": profile.get("name"),
@@ -644,6 +834,7 @@ async def mobile_resident_status(
         "provider": session.provider,
         "pendingApprovals": len(pending),
         "turnRunning": await turn_active(session.id),
+        "budget": budget,
     }
 
 
@@ -656,6 +847,14 @@ async def mobile_resident_prompt(
     from machina.resident import runtime as resident_runtime
 
     _profile, session = await resident_runtime.ensure_session()
+    from machina.control_plane import team as team_pure
+    from machina.control_plane.team_store import team_store
+
+    access = await team_store.session_access(
+        session.id, principal=auth.principal, method=_auth_method(auth)
+    )
+    if not team_pure.access_satisfies(access, "write"):
+        raise HTTPException(403, "you do not have access to this resident session")
     turn_id, cursor = await _start_detached(
         session.id,
         PromptRequest(text=_prompt_text(req.text), protocolVersion=1, eventFormat="native"),
@@ -664,5 +863,109 @@ async def mobile_resident_prompt(
         # without widening session/agent authority. Resident prompt already
         # requires resident:write.
         authority=_device_authority(auth),
+        principal=auth.principal,
+        device_id=auth.device_id,
     )
     return {"sessionId": str(session.id), "turnId": turn_id, "cursor": cursor}
+
+
+# ─── Private resident surface: receipts, voice ───────────────────────────────
+
+
+@router.get("/api/v1/mobile/resident/receipts")
+async def mobile_resident_receipts(
+    limit: int = Query(20, ge=1, le=50),
+    afterSeq: int = Query(0, ge=0),
+    kind: str | None = Query(default=None, max_length=40),
+    _auth: AuthContext = Depends(require_scope("resident:read")),
+) -> dict[str, Any]:
+    """Redacted resident receipt summaries for paired devices (read-only)."""
+    from machina.resident import receipts
+
+    if kind is not None and kind not in receipts.RECEIPT_KINDS:
+        raise HTTPException(400, "unknown receipt kind")
+    rows = await receipts.list_receipts(kind=kind, limit=limit, after_seq=afterSeq, summaries=True)
+    total = await receipts.count_receipts()
+    return {
+        "receipts": rows,
+        "count": total,
+        "redactedByDefault": True,
+        "exportVia": "machina resident receipts export",
+    }
+
+
+@router.get("/api/v1/mobile/resident/voice")
+async def mobile_resident_voice(
+    _auth: AuthContext = Depends(require_scope("resident:read")),
+) -> dict[str, Any]:
+    """Local voice capabilities/preferences (no audio is captured or stored)."""
+    from machina.resident import voice
+
+    return await voice.status()
+
+
+@router.get("/api/v1/mobile/resident/voice/preferences")
+async def mobile_resident_voice_preferences_alias(
+    _auth: AuthContext = Depends(require_scope("resident:read")),
+) -> dict[str, Any]:
+    from machina.resident import voice
+
+    return await voice.status()
+
+
+# ─── Governed channel outbox: explicit approval then explicit send ───────────
+
+
+def _mobile_channel_error(error: BaseException) -> HTTPException:
+    from machina.resident.channels.adapters import ChannelDenied, ChannelUnavailable
+
+    if isinstance(error, ChannelDenied):
+        receipt = error.receipt if isinstance(error.receipt, dict) else {}
+        payload = receipt.get("payload") if isinstance(receipt.get("payload"), dict) else {}
+        return HTTPException(
+            error.status_code,
+            {"reason": error.reason, "receiptId": payload.get("receiptId")},
+        )
+    if isinstance(error, ChannelUnavailable):
+        return HTTPException(error.status_code, {"reason": error.reason, "failClosed": True})
+    return HTTPException(503, {"reason": "channel_service_unavailable", "failClosed": True})
+
+
+@router.get("/api/v1/mobile/resident/outbox")
+async def mobile_resident_outbox(
+    _auth: AuthContext = Depends(require_scope("resident:read")),
+) -> dict[str, Any]:
+    """Redacted outbound channel rows and explicit approval/send state.
+
+    Stale in-flight rows are reconciled to ``unknown`` (never resent) first.
+    Bodies, recipient addresses, and credentials are never returned.
+    """
+    from machina.resident.channels import service
+
+    try:
+        return await service.list_outbox_status()
+    except Exception as error:
+        logger.warning("mobile outbox list failed (%s)", type(error).__name__)
+        raise _mobile_channel_error(error) from None
+
+
+@router.post("/api/v1/mobile/resident/outbox/{outbox_id}/execute")
+async def mobile_resident_outbox_execute(
+    outbox_id: str,
+    _auth: AuthContext = Depends(require_scope("approve")),
+) -> dict[str, Any]:
+    """Explicitly send one already human-approved outbound row through the governed path.
+
+    Requires the ``approve`` device scope. The server still verifies the
+    recorded human approval, exact digest, live approval TTL, single-claim,
+    budget/cooldown/pause/vault gates, configured transport, and receipts.
+    Unknown outcomes are returned as ``status=unknown`` and never retried.
+    """
+    from machina.resident.channels import service
+
+    try:
+        return await service.execute_outbound(outbox_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except Exception as error:
+        raise _mobile_channel_error(error) from None

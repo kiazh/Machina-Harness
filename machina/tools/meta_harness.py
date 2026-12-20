@@ -30,7 +30,7 @@ _DEFAULT_TIMEOUT = 120
     description=(
         "Run one bounded task in an installed external agent harness. Omit "
         "platform to let the local meta-harness router choose from OpenCode, "
-        "Codex, and Hermes. Background jobs return immediately and keep the "
+        "Codex, Hermes, and Claude Code. Background jobs return immediately and keep the "
         "main agent usable; check them with harness_job. Requires normal "
         "execution approval."
     ),
@@ -43,7 +43,7 @@ _DEFAULT_TIMEOUT = 120
             },
             "platform": {
                 "type": "string",
-                "description": "Optional harness key: opencode, codex, or hermes",
+                "description": "Optional harness key: opencode, codex, hermes, or claude",
             },
             "timeout": {
                 "type": "integer",

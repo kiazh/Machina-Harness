@@ -224,6 +224,18 @@ async def rpc_dispatch(
                 auth_context is not None and auth_context.method == "oidc" and oidc_host_allowed()
             ),
         )
+    from machina.gateway.context import reset_rpc_actor, set_rpc_actor
+
+    actor_token = set_rpc_actor(
+        {
+            "principal": "notch"
+            if notch_only
+            else (auth_context.principal if auth_context else "http"),
+            "method": "notch"
+            if notch_only
+            else (auth_context.method if auth_context else "api_key"),
+        }
+    )
     try:
         if notch and (
             req.method.startswith("resident.")
@@ -272,3 +284,5 @@ async def rpc_dispatch(
     except Exception:
         logger.exception("RPC dispatch failed for method %s", req.method)
         raise HTTPException(500, "internal error") from None
+    finally:
+        reset_rpc_actor(actor_token)

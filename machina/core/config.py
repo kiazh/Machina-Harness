@@ -503,6 +503,26 @@ DEFAULTS: dict[str, Any] = {
     # spawn. Execution remains the approval-gated harness_delegate tool.
     "meta_harness_enabled": True,
     "meta_harness_hint": True,
+    # AGENTS.md project instructions (opt-in additive layer; absent files add
+    # nothing to the prompt). The loader walks global -> project root -> nested
+    # AGENTS.override.md/AGENTS.md with bounded bytes/count and deterministic
+    # ordering for prompt-cache stability. Include/exclude are workspace-
+    # relative glob lists (exclude wins; empty = all).
+    "project_instructions_enabled": True,
+    "project_instructions_max_bytes": 16000,
+    "project_instructions_total_bytes": 24000,
+    "project_instructions_max_files": 32,
+    "project_instructions_include": [],
+    "project_instructions_exclude": [],
+    # Stateless MCP client negotiation: auto probes server/discover then falls
+    # back to the legacy initialize handshake; legacy/2026-07-28 pin one era.
+    "mcp_protocol_mode": "auto",
+    # 2026-07-28 tasks extension: advertise capability and poll task handles
+    # returned by long-running tools. Off keeps the pre-tasks client surface.
+    "mcp_tasks_enabled": True,
+    # Agent Plugins 1.1 portable hooks dispatch only for imported packages whose
+    # reviewed capability allowlist explicitly includes hooks (none by default).
+    "agent_plugin_hooks_enabled": True,
     # Optional JSON price overrides for cost estimates (USD per million
     # tokens), keyed by provider or "provider/model", e.g.
     # {"anthropic": {"input_per_mtok": 3.0, "output_per_mtok": 15.0}}.
@@ -613,6 +633,25 @@ DEFAULTS: dict[str, Any] = {
     "maki_quiet_hours_enabled": True,
     "maki_quiet_start_hour": 22,
     "maki_quiet_end_hour": 8,
+    # Worktree-isolated delegation: "auto" isolates every delegation whose
+    # parent workspace is a git repository, "on"/"required" fails a delegation
+    # outside one, "off" keeps every worker in the shared workspace.
+    "delegate_worktree_isolation": "auto",
+    "worktree_root": "",
+    "worktree_max_active": 8,
+    "worktree_min_free_mb": 256,
+    "worktree_retain_dirty": True,
+    # Event triggers run turns only after explicit approval by default.
+    "event_triggers_enabled": True,
+    # Safe lifecycle hooks: list of {id, event, command: [argv...], timeout?}.
+    "lifecycle_hooks": [],
+    # Web Push notifications (requires MACHINA_VAPID_* keys to deliver).
+    "push_notifications_enabled": True,
+    # "single" keeps historical shared operator access; "team" enforces the
+    # durable user/team membership and per-session ACL model.
+    "team_mode": "single",
+    # Optional external ACP agent command definitions: [{name, command: [...], args?: [...]}]
+    "acp_agents": [],
 }
 
 # Map config keys to their legacy environment variable names
@@ -671,6 +710,9 @@ _ENUM_VALIDATORS: dict[str, tuple[str, ...]] = {
     "reranker_backend": ("auto", "cohere", "local", "http", "none"),
     "output_policy": ("legacy", "concise"),
     "hermes_proxy_provider": ("auto", "nous", "xai"),
+    "mcp_protocol_mode": ("auto", "legacy", "2026-07-28"),
+    "delegate_worktree_isolation": ("auto", "on", "off"),
+    "team_mode": ("single", "team"),
 }
 
 
@@ -759,6 +801,18 @@ def _validate_value(key: str, value: Any) -> Any:
         return mode
     if key == "policy_rules":
         return _validate_policy_rules(value)
+    if key in ("project_instructions_include", "project_instructions_exclude"):
+        return _validate_glob_list(key, value)
+    if key == "lifecycle_hooks":
+        return _validate_lifecycle_hooks(value)
+    if key == "acp_agents":
+        return _validate_acp_agents(value)
+    if key in ("worktree_max_active", "worktree_min_free_mb"):
+        coerced = int(str(value).strip()) if isinstance(value, str) else int(value)
+        low, high = (1, 64) if key == "worktree_max_active" else (0, 1_000_000)
+        if coerced < low or coerced > high:
+            raise ValueError(f"{key} must be between {low} and {high}")
+        return coerced
     if key not in DEFAULTS:
         return value
     default_value = DEFAULTS[key]
@@ -791,6 +845,119 @@ def _validate_value(key: str, value: Any) -> Any:
         raise ValueError(f"{key} must be {type(default_value).__name__}, got {value!r}") from e
     except (TypeError, AttributeError) as e:
         raise ValueError(f"{key} must be {type(default_value).__name__}, got {value!r}") from e
+
+
+_HOOK_EVENTS = frozenset(
+    {
+        "turn.start",
+        "turn.end",
+        "tool.before",
+        "tool.after",
+        "session.create",
+        "trigger.fire",
+        "ship.before",
+        "ship.after",
+    }
+)
+
+
+def _validate_lifecycle_hooks(value: Any) -> list[dict[str, Any]]:
+    """Validate the bounded lifecycle hook list (argv only, never shell strings)."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            value = json.loads(text)
+        except ValueError as error:
+            raise ValueError("lifecycle_hooks must be a JSON list") from error
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("lifecycle_hooks must be a list")
+    if len(value) > 64:
+        raise ValueError("lifecycle_hooks may contain at most 64 hooks")
+    import re as _re
+
+    ident = _re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("lifecycle_hooks entries must be mappings")
+        hook_id = str(item.get("id") or "").strip()
+        if not ident.fullmatch(hook_id) or hook_id in seen:
+            raise ValueError("lifecycle_hooks id must be a unique lowercase slug")
+        seen.add(hook_id)
+        event = str(item.get("event") or "").strip()
+        if event not in _HOOK_EVENTS:
+            raise ValueError(
+                "lifecycle_hooks event must be one of " + ", ".join(sorted(_HOOK_EVENTS))
+            )
+        command = item.get("command")
+        if (
+            not isinstance(command, (list, tuple))
+            or not command
+            or len(command) > 64
+            or any(not isinstance(part, str) or not part or len(part) > 1000 for part in command)
+        ):
+            raise ValueError("lifecycle_hooks command must be a non-empty argv list of strings")
+        timeout = item.get("timeout", 5)
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+            raise ValueError("lifecycle_hooks timeout must be a number of seconds")
+        if not (0.1 <= float(timeout) <= 120.0):
+            raise ValueError("lifecycle_hooks timeout must be between 0.1 and 120 seconds")
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError("lifecycle_hooks enabled must be a boolean")
+        result.append(
+            {
+                "id": hook_id,
+                "event": event,
+                "command": list(command),
+                "timeout": float(timeout),
+                "enabled": enabled,
+            }
+        )
+    return result
+
+
+def _validate_acp_agents(value: Any) -> list[dict[str, Any]]:
+    """Validate optional external ACP agent command definitions (no shell)."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            value = json.loads(text)
+        except ValueError as error:
+            raise ValueError("acp_agents must be a JSON list") from error
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("acp_agents must be a list")
+    if len(value) > 32:
+        raise ValueError("acp_agents may contain at most 32 agents")
+    import re as _re
+
+    ident = _re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("acp_agents entries must be mappings")
+        name = str(item.get("name") or "").strip()
+        if not ident.fullmatch(name) or name in seen:
+            raise ValueError("acp_agents name must be a unique lowercase slug")
+        seen.add(name)
+        command = item.get("command")
+        if (
+            not isinstance(command, (list, tuple))
+            or not command
+            or len(command) > 32
+            or any(not isinstance(part, str) or not part or len(part) > 1000 for part in command)
+        ):
+            raise ValueError("acp_agents command must be a non-empty argv list of strings")
+        result.append({"name": name, "command": list(command)})
+    return result
 
 
 def _validate_policy_rules(value: Any) -> list[dict[str, str]]:
@@ -832,6 +999,36 @@ def _validate_policy_rules(value: Any) -> list[dict[str, str]]:
             rule["source"] = source[:100]
         rules.append(rule)
     return rules
+
+
+def _validate_glob_list(key: str, value: Any) -> list[str]:
+    """Validate a bounded list of workspace-relative glob patterns."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                value = json.loads(text)
+            except ValueError as error:
+                raise ValueError(f"{key} must be a JSON list of glob patterns") from error
+        else:
+            value = [part.strip() for part in text.split(",") if part.strip()]
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{key} must be a list of glob patterns")
+    if len(value) > 64:
+        raise ValueError(f"{key} may contain at most 64 patterns")
+    patterns: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{key} entries must be non-empty strings")
+        pattern = item.strip().replace("\\", "/")
+        if len(pattern) > 256:
+            raise ValueError(f"{key} entry exceeds 256 characters")
+        if pattern.startswith("/") or ".." in pattern.split("/"):
+            raise ValueError(f"{key} entries must stay workspace-relative")
+        patterns.append(pattern[2:] if pattern.startswith("./") else pattern)
+    return patterns
 
 
 def validate_value(key: str, value: Any) -> Any:
@@ -885,6 +1082,9 @@ def _check_int_bounds(key: str, val: int) -> None:
         "artifact_max_per_session": (0, 100_000),
         "artifact_max_chars": (1000, 100_000_000),
         "retrieval_token_budget": (0, 1_000_000),
+        "project_instructions_max_bytes": (0, 1_000_000),
+        "project_instructions_total_bytes": (0, 1_000_000),
+        "project_instructions_max_files": (0, 1024),
         "request_working_set_tokens": (0, 1_000_000),
         "memory_digest_max_chars": (200, 8000),
         "memory_digest_max_facts": (1, 20),
@@ -1096,6 +1296,15 @@ class Config:
     output_policy: str = "legacy"
     meta_harness_enabled: bool = True
     meta_harness_hint: bool = True
+    project_instructions_enabled: bool = True
+    project_instructions_max_bytes: int = 16000
+    project_instructions_total_bytes: int = 24000
+    project_instructions_max_files: int = 32
+    project_instructions_include: list[str] = field(default_factory=list)
+    project_instructions_exclude: list[str] = field(default_factory=list)
+    mcp_protocol_mode: str = "auto"
+    mcp_tasks_enabled: bool = True
+    agent_plugin_hooks_enabled: bool = True
     pricing_table_json: str = ""
     # Execution modes (Phase 5)
     execution_mode: str = "ask"
@@ -1145,6 +1354,17 @@ class Config:
     # UI_PREFERENCES_MAX_BYTES for the bound.
     ui_preferences: str = ""
     keybindings: str = ""
+    # Control-plane governance settings (defaults mirror DEFAULTS above).
+    delegate_worktree_isolation: str = "auto"
+    worktree_root: str = ""
+    worktree_max_active: int = 8
+    worktree_min_free_mb: int = 256
+    worktree_retain_dirty: bool = True
+    event_triggers_enabled: bool = True
+    lifecycle_hooks: list[dict[str, Any]] = field(default_factory=list)
+    push_notifications_enabled: bool = True
+    team_mode: str = "single"
+    acp_agents: list[dict[str, Any]] = field(default_factory=list)
     # n4: compaction_check_enabled was dead config surface (no production
     # reader); it was removed rather than kept as a misleading toggle.
 

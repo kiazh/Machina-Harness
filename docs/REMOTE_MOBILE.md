@@ -6,10 +6,19 @@ transcript, start a turn, reconnect to its events, and resolve approvals.
 It cannot call generic `/rpc`, read host credentials, change providers, or
 use Maki's grant/kill/setup authority.
 
-This page covers the first remote/mobile slice: the pairing and HTTP contract.
-It does not ship a PWA bundle; any HTTPS-capable client can use the endpoints.
-Serve the app from the same origin as the API or add a deliberate CORS layer;
-this slice adds no CORS headers.
+This page covers the pairing and HTTP contract, the narrow mobile facade, and
+the two installable PWA shells. Machina serves a privacy-first Maki resident PWA
+at `/maki/` (pairing, resident status/budget, approvals, prompt, redacted
+receipts, explicit approved-outbox send, voice push-to-talk with manual
+fallback) and a compact control-plane mobile PWA at `/pwa/` (sessions,
+approvals, durable turns, push registration). Both are static, CSP-strict,
+credential-free assets that talk only to the `/api/v1/mobile/*` facade and
+share one allowlisted Web Push contract (scope `push`, VAPID keys). Durable
+detached turns support idempotency, status, cancel, and restart reconciliation;
+team mode adds session ACL checks. See [CONTROL_PLANE.md](CONTROL_PLANE.md) for
+those endpoints and threat-model details. Any HTTPS-capable client can use the
+same endpoints; serve the app from the same origin as the API or add a
+deliberate CORS layer; this slice adds no CORS headers.
 
 ## Deployment
 
@@ -131,8 +140,82 @@ All paths are under the API origin and require
 | `GET /api/v1/mobile/approvals?sessionId=<id>` | `approve` | Pending approvals (omit `sessionId` for recent sessions). |
 | `POST /api/v1/mobile/approvals/{requestId}/resolve` | `approve` | Approve/deny with exact session binding. |
 | `POST /api/v1/mobile/approvals/{requestId}/resume` | `approve` | Continue one approved exact action. |
-| `GET /api/v1/mobile/resident/status` | `resident:read` | Maki's availability. |
+| `GET /api/v1/mobile/resident/outbox` | `resident:read` | Redacted outbound channel rows and explicit send state; stale `sending` rows reconcile to `unknown` first. |
+| `POST /api/v1/mobile/resident/outbox/{outboxId}/execute` | `approve` | Explicitly send one already human-approved outbound row via the governed path. |
+| `GET /api/v1/mobile/resident/status` | `resident:read` | Maki's availability plus budget snapshot. |
 | `POST /api/v1/mobile/resident/prompt` | `resident:write` | Send Maki a turn. |
+| `GET /api/v1/mobile/resident/receipts?limit=&afterSeq=&kind=` | `resident:read` | Redacted receipt summaries, newest first. |
+| `GET /api/v1/mobile/resident/voice` | `resident:read` | Local voice capabilities, preferences, and privacy flags. |
+| `GET /api/v1/mobile/push/vapid` | `resident:read` | Push-signing configuration (`{configured, publicKey}`; null when unset). |
+| `GET /api/v1/mobile/push/subscriptions` | `events` | This device's active push subscriptions. |
+| `POST /api/v1/mobile/push/subscriptions` | `events` | Register/update this device's Web Push subscription (https endpoint, bounded base64url keys). |
+| `DELETE /api/v1/mobile/push/subscriptions/{id}` | `events` | Revoke one of this device's subscriptions. |
+
+### Windows
+
+The mobile facade and `/maki/` PWA are platform-neutral and run on a Windows
+Machina host. Serve the API on loopback over HTTPS (a private tunnel/reverse
+proxy, or Tailscale on Windows) and pair the phone exactly as above; device
+tokens, scopes, approvals, receipts, voice status, and the explicit
+approved-outbox send flow have no macOS dependency. The PWA is served from
+`machina/api/pwa/` via `pathlib` with fixed allowlisted asset names and strict
+CSP, so Windows checkout paths and separators do not affect `/maki/` URLs.
+PWA voice uses the browser's Web Speech API/speech synthesis on any OS. The
+backend `GET /api/v1/mobile/resident/voice` reports what the host supports:
+`windows-sapi` when Windows PowerShell `System.Speech` is available, or
+honest `text_only` state (`ttsAvailable: false`, `ttsMode: text_only`) with a
+`windows_sapi_unavailable` speak fallback when not; the native Swift notch,
+Apple Speech/AVSpeech, and desktop input remain macOS-only. Web Push/VAPID
+dispatch is still parent integration on every platform.
+
+### PWA shell (`/maki/`)
+
+- `GET /maki` redirects to `/maki/`; static assets live in `machina/api/pwa/`
+  and are served with a strict Content-Security-Policy (`script-src 'self'`, no
+  inline script), `nosniff`, `no-referrer`, and a `Service-Worker-Allowed:
+  /maki/` header on `sw.js`.
+- The shell stores the paired device bearer token only in browser
+  `localStorage`, calls only `/api/v1/mobile/*` (plus `/api/v1/devices/pair`),
+  and never caches API responses: `sw.js` bypasses `/api/` entirely. The
+  service worker handles `push` notifications and notification clicks for a
+  parent push worker; Machina stores subscriptions but does not send pushes in
+  this slice.
+- **Outbound messages use two explicit human steps.** Approving a
+  `channel.send` approval on the phone only records the decision and marks the
+  outbox row `approved`; it never sends. The PWA lists redacted outbox rows
+  (`GET /api/v1/mobile/resident/outbox`: status, channel name/kind, transport,
+  body/recipient digests, approval digest, error reason; no body, recipient
+  address, or credentials). Only an `approved` row with a recorded human
+  resolver is sendable, and only through an explicit confirmation dialog that
+  names the channel, outbox id, approval digest, and transport before calling
+  `POST /api/v1/mobile/resident/outbox/{outboxId}/execute`. The server still
+  re-checks the human principal, exact digest, live approval TTL, one-shot
+  claim, budget/cooldown/pause/vault gates, configured transport, and receipt.
+  Responses report `sent`, `failed` (definite transport rejection with reason),
+  `unknown` (timeout/ambiguous failure, never retried automatically), `denied`
+  (including `approval_expired`), `cancelled`, `pending_approval`, or `sending`;
+  a replay returns `already` with the existing terminal state and never sends
+  twice. Expired approvals show as non-executable in the list and become
+  `denied` with reason `approval_expired` if executed; an already-claimed
+  approval without an outbox outcome becomes `unknown`. Budget/blocked denials
+  return `403` with the reason and leave the approval unclaimed for retry after
+  the budget/state is restored. Without the `approve` scope the execute endpoint
+  returns `403`.
+- Voice uses the browser's Web Speech API when available, with push-to-talk
+  gating, explicit permission/fallback states, a privacy indicator shown only
+  while the microphone is open, reduced-motion handling, opt-in browser speech
+  output, and manual text entry as fallback. No audio is captured by or sent
+  to Machina; the backend voice endpoint uses local adapters only.
+
+### Inbound channel route (not a device surface)
+
+`POST /api/v1/channels/{channel_id}/inbound` accepts channel-transport payloads
+(Email/Slack/Telegram/webhook JSON) authenticated by `X-Maki-Signature`
+(HMAC-SHA256 over the exact raw body with the channel secret held in the local
+encrypted vault). It rejects unknown channels, invalid signatures, paused or
+revoked channels, unpaired senders, replays, rate/size violations, operator-only
+commands, and budget/cooldown denials. Results include the receipt id for
+accepted actions; see [RESIDENT.md](RESIDENT.md#channels-with-pairing-and-scopes).
 
 ### Turns are detached
 
@@ -238,21 +321,30 @@ What it does **not** protect against:
 
 ## Limitations and deferred work
 
-- **No PWA assets in this slice.** The contract in
-  `packages/contracts/src/mobile.ts` is ready for one, but the web/mobile UI is
-  not part of this change.
-- **Detached turns are in-process.** A server restart loses the in-flight turn
-  and its live task. The session claim expires through the existing TTL, and
-  replay keeps the events that were already persisted. There is no
-  restart-resume of a detached turn yet.
+- **The PWA shells are minimal by design.** `/maki/` (Maki resident) and
+  `/pwa/` (control-plane mobile) are installable shells with manifests, icons,
+  service workers scoped to their own paths, and no embedded keys. Both work
+  with a Windows or macOS Machina host. They are not replacements for the TUI's
+  editor or the parent web-hosting client; a parent frontend can mount the same
+  assets or call the same mobile API.
+- **Detached turns are durable.** Turns persist in `detached_turns` with
+  idempotency, cancellation, status/list endpoints, and a background runner.
+  Startup reconciliation marks dead/expired running rows `interrupted`, appends
+  one aborted terminal, cancels bound approvals, and keeps queued rows so they
+  execute after restart. There is no mid-turn restart-resume: an interrupted
+  turn ends honestly and a new turn can be submitted.
 - **Event retention is bounded** to 5,000 rows per session (pruned in
   increments). Replay is a reconnect convenience, not an audit log; durable
   audit events remain authoritative.
 - **Pairing codes are process-local** with a five-minute TTL and a 16-code
   cap. Multi-worker pairing needs a shared table.
-- **No push notifications.** There is no ntfy/APNs/FCM sender in this slice,
-  so an approval waits until the app reconnects. If one is added, its payload
-  must carry only ids and event kind, never message content.
+- **Push is Web Push only.** There is no ntfy/APNs/FCM sender; Web Push uses
+  RFC 8291 `aes128gcm` + VAPID ES256 and allowlisted payloads carrying only ids
+  and event kind, never message content. VAPID credentials come from
+  `MACHINA_VAPID_PUBLIC_KEY`, `MACHINA_VAPID_PRIVATE_KEY`, and
+  `MACHINA_VAPID_SUBJECT` (the Maki alias `MACHINA_PUSH_VAPID_PUBLIC_KEY` is
+  accepted for the public key); when VAPID is unconfigured, delivery fails
+  closed and queued notifications stay pending, so nothing is sent.
 - **One session event stream per turn family.** Events are stored per session,
   not per turn; clients filter on `turnId`.
 - **Replay covers mobile-started detached turns.** Foreground `/prompt` and

@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 from machina.core.exceptions import ToolError
+from machina.resident import platform_support
 
 OPERATION = "tool.resident_desktop_press"
 SEQUENCE_OPERATION = "tool.resident_desktop_run"
@@ -86,6 +87,11 @@ _OWNED_AFTER_LOCK = (
 
 
 def action_spec(args: dict) -> dict:
+    if not platform_support.is_macos():
+        raise ToolError(
+            "Focused desktop input is delivered only by the native macOS notch and is "
+            "unavailable on this platform"
+        )
     bundle, label = args.get("bundle"), args.get("label")
     if (
         not isinstance(bundle, str)
@@ -192,7 +198,7 @@ async def enqueue(
 ) -> uuid.UUID | None:
     from machina.db.connection import db
 
-    return await db.fetchval(
+    action_id = await db.fetchval(
         """
         WITH eligible AS MATERIALIZED (
             SELECT a.request_id,s.id,s.claim_owner,s.claim_expires_at FROM sessions s
@@ -216,6 +222,38 @@ async def enqueue(
         json.dumps(steps) if steps is not None else None,
         SEQUENCE_OPERATION if steps is not None else OPERATION,
     )
+    if action_id is not None:
+        try:
+            from machina.resident import receipts
+
+            await receipts.emit(
+                "desktop",
+                "desktop.enqueue",
+                subject=bundle,
+                session_id=str(worker),
+                approval_id=approval,
+                approval_digest=digest,
+                outcome="queued",
+                action_detail={
+                    "bundle": bundle,
+                    "label": label,
+                    "steps": len(steps) if steps is not None else 1,
+                },
+                payload={
+                    "actionId": str(action_id),
+                    "bundle": bundle,
+                    "label": label,
+                    "stepCount": len(steps) if steps is not None else 1,
+                    "requiresLocalNotch": True,
+                },
+                limits_disclosed=[
+                    "Desktop input is delivered only to the authenticated local notch, expires in about 40 seconds, is one-shot, and requires the exact approved digest."
+                ],
+                provenance={"surface": "desktop"},
+            )
+        except Exception:
+            pass
+    return action_id
 
 
 async def pending(approval_id: str | None = None) -> list[dict]:
@@ -266,9 +304,8 @@ async def finish(
 
     if result not in OUTCOMES:
         return False
-    return bool(
-        await db.fetchval(
-            """UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4,observation=$5
+    updated = await db.fetchrow(
+        """UPDATE resident_desktop_actions SET outcome=$3,steps_done=$4,observation=$5
             WHERE id=$1 AND claim_token=$2 AND outcome IS NULL
               AND (
                   (steps IS NULL AND $4::int IS NULL) OR
@@ -279,16 +316,44 @@ async def finish(
                   $3='pressed'
                   AND steps @> '[{"action":"read"}]'::jsonb AND $4=jsonb_array_length(steps)
                   AND EXISTS ("""
-            + _OWNED_AFTER_LOCK
-            + """ AND claim_token=$2)
-              )) RETURNING TRUE""",
-            action,
-            token,
-            result,
-            steps_done,
-            redact_secrets(observation).text[:3000] if observation else None,
-        )
+        + _OWNED_AFTER_LOCK
+        + """ AND claim_token=$2)
+              )) RETURNING approval_id, worker_id, bundle, label, outcome, steps_done""",
+        action,
+        token,
+        result,
+        steps_done,
+        redact_secrets(observation).text[:3000] if observation else None,
     )
+    if updated is None:
+        return False
+    try:
+        from machina.resident import receipts
+
+        await receipts.emit(
+            "desktop",
+            "desktop.finish",
+            subject=str(updated["bundle"]),
+            session_id=str(updated["worker_id"]),
+            approval_id=str(updated["approval_id"]),
+            outcome=str(updated["outcome"]),
+            payload={
+                "actionId": str(action),
+                "bundle": updated["bundle"],
+                "label": updated["label"],
+                "outcome": updated["outcome"],
+                "stepsDone": updated["steps_done"],
+                "observationPresent": bool(observation),
+                "observationBytes": len(observation.encode("utf-8")) if observation else 0,
+            },
+            limits_disclosed=[
+                "Desktop outcome reflects only the local notch report; verify any app/screen change separately. Window text observed is untrusted and redacted before storage."
+            ],
+            provenance={"surface": "desktop"},
+        )
+    except Exception:
+        pass
+    return True
 
 
 async def take_observation(action: uuid.UUID) -> str | None:
