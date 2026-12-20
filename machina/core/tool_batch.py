@@ -748,6 +748,9 @@ class ToolBatchExecutor:
         item["_failed"] = bool(getattr(result, "is_error", False)) or str(result).startswith(
             "Error:"
         )
+        _exit_code = getattr(result, "returncode", None)
+        if isinstance(_exit_code, int):
+            item["_exit_code"] = _exit_code
         note_skill_read(tool_name, result, tool_args, failed=item["_failed"])
         item["result"] = str(result)
         mask_turn_contact(item, tool_name)
@@ -792,6 +795,7 @@ class ToolBatchExecutor:
         ``approval_timeout`` (0 = wait for the human) may end that wait.
         """
         request = await self._bounded_request(run)
+        run.item["_request_id"] = getattr(request, "request_id", "") or ""
         if not await self._guard_tool(run, request):
             return False
         await self._execute_tool(run)

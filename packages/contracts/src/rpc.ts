@@ -1249,3 +1249,80 @@ export interface ChangeDiffResult {
 export interface ReviewRunResult {
 	review: ReviewRunInfo;
 }
+
+/** Work Receipt v0.1 gateway shapes (receipt.get / receipt.export / receipt.verify). */
+export interface ReceiptCheckCounts {
+	total: number;
+	passed: number;
+	finalDiff: number;
+}
+
+export interface ReceiptSummaryInfo {
+	turnId: string;
+	sessionId: string;
+	status: string;
+	outcome: string;
+	provenanceLevel: string;
+	receiptVersion: string;
+	receiptId: string;
+	receiptHash: string;
+	finalizedAt: string | null;
+	startedAt: string | null;
+	filesCount: number;
+	coverageGaps: number;
+	checks: ReceiptCheckCounts;
+	approvals: number;
+	usage: {
+		requests: number;
+		usageBasis: string;
+		costKnown: boolean;
+		costUsd: number | null;
+	};
+	disclosures: { complete: boolean; flags: string[] };
+	hasReceipt: boolean;
+	limitsDisclosed: number;
+}
+
+export interface ReceiptGetResult {
+	sessionId: string;
+	turnId: string;
+	status: string;
+	receipt: Record<string, unknown>;
+	summary: ReceiptSummaryInfo | null;
+	receiptHash: string;
+	limitsDisclosed: string[];
+	available: boolean;
+}
+
+export interface ReceiptVerifyRow {
+	id: string;
+	category: string;
+	status: "pass" | "fail" | "warn" | "skip" | string;
+	detail: string;
+	title?: string;
+}
+
+export interface ReceiptVerifyResult {
+	status: "pass" | "review" | "fail" | string;
+	passed: boolean;
+	receipt_id?: string;
+	receipt_hash?: string;
+	provenance_level?: string;
+	effective_provenance?: string;
+	summary: { rows: number; pass: number; fail: number; warn: number; skip: number; status: string; passed: boolean };
+	rows: ReceiptVerifyRow[];
+	policy?: { name?: string; policy_hash?: string; source?: Record<string, unknown> };
+	limits_disclosed?: string[];
+	bundlePath?: string;
+}
+
+export interface ReceiptExportResult {
+	outDir: string;
+	receiptId: string;
+	receiptHash: string;
+	files: string[];
+	bytes: number;
+	signatureLabels: Array<{ label?: string; identity?: string }>;
+	sessionId: string;
+	turnId: string;
+}

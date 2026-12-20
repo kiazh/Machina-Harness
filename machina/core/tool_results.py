@@ -59,11 +59,24 @@ class ToolResultRecorder:
         """Retain the original once; cache view + handle before recording (MCH-010)."""
         return await retain_recoverable_tool_output(self.agent, item, session_id)
 
+    async def _capture_receipt_action(self, item, session_id) -> None:
+        """Journal the tool result for the per-turn Work Receipt (best effort)."""
+        if item.get("_receipt_recorded"):
+            return
+        item["_receipt_recorded"] = True
+        try:
+            from machina.receipts.capture import capture_tool_result
+
+            await capture_tool_result(item, session_id)
+        except Exception:
+            pass
+
     async def record_action_joined(self, item, session_id, pending_chunks, tool_calls_made) -> None:
         result_str = item["result"]
         outcome = (
             "failed" if item.get("_failed") or str(result_str).startswith("Error:") else "completed"
         )
+        await self._capture_receipt_action(item, session_id)
         await self.retire_approval(item, outcome)
         if item.get("_recorded"):
             return

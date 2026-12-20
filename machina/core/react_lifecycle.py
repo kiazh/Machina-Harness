@@ -58,12 +58,19 @@ async def begin_turn_snapshot(
 
         context = await resolve_execution_context(str(state.session_id), "terminal")
         state.task_run.deliverables.use_workspace(context.workspace)
+        try:
+            from machina.permissions.broker import get_current_turn
+
+            _turn_id = str(get_current_turn() or "")
+        except Exception:
+            _turn_id = ""
         state.turn_snapshot = begin_turn(
             session_id=str(state.session_id),
             workspace=context.workspace,
             prompt=user_message,
             provider=str(getattr(session, "provider", "") or ""),
             model=str(getattr(session, "model", "") or ""),
+            turn_id=_turn_id,
         )
     except Exception as snapshot_error:
         # Snapshot support is additive; a failed store must not fail

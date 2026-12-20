@@ -85,6 +85,7 @@ GROUPS = (
     "storage",
     "debug",
     "maintenance",
+    "receipt",
 )
 
 

@@ -15,6 +15,7 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
 | Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
 | Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
+| Work Receipts v0.1 (capture, sign, verify, policy gate, PR gate, MCP/CLI/TUI, standards, Lean) | Implemented; local signatures labeled unsigned-local; Sigstore path optional and requires cosign/OIDC | [`machina/receipts/`](../machina/receipts), [`spec/work-receipt-v0.1/`](../spec/work-receipt-v0.1/SPEC.md), [`docs/RECEIPTS.md`](RECEIPTS.md), [`verification/lean/MachinaVerification/WorkReceipts.lean`](../verification/lean/MachinaVerification/WorkReceipts.lean) |
 | CodeRabbit | Research notes only; no shipped integration in this checkout | [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) |
 | Sentience, hosted SLA, benchmark superiority | Absent / not claimed | — |
 
@@ -39,6 +40,7 @@ If a claim is not tied to a file or document here, treat it as unverified.
 15. [Testing and CI](#15-testing-and-ci)
 16. [Security, performance, and current limits](#16-security-performance-and-current-limits)
 17. [Contribution and runbooks](#17-contribution-and-runbooks)
+18. [Work Receipts v0.1](#18-work-receipts-v01)
 
 ## 1. Architecture and data model
 
@@ -64,7 +66,7 @@ flowchart TB
 | Memory and learning | `memories`, `pending_memories`, `memory_edges`, `memory_entities`, `memory_provenance`, `persona_memories`, `learning_reviews`, `agent_beliefs` | Provenance, review graph, corrections, persona facts, beliefs |
 | Adaptation | `agent_growth`, `growth_episodes`, `rsi_profiles`, `rsi_revisions`, `rsi_episodes`, `resident_preference_rules` | Outcome episodes, bounded strategy/skill weights, reversible revisions |
 | Authority | `permission_grants`, `permission_approvals`, `agent_messages` | Grants, one-shot approvals, delegation ledger |
-| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution |
+| Work and evidence | `tool_artifacts`, `llm_usage`, `audit_events`, `jobs`, `session_steering`, `plan_changes`, `plan_tasks`, `turn_receipts`, `turn_receipt_events` | Exact retained output, usage ledger, sanitized audit, scheduled work, steering, plan review and task execution, durable Work Receipt capture and per-turn action journal |
 | Delegation | `delegation_peer_messages`, `delegation_team_events` | Peer mailbox and append-only worker-team mesh |
 | Identity and residents | `agents`, `user_profiles`, `resident_profile`, `resident_self_model`, `resident_core_memory`, `resident_goals`, `resident_life*` | Agent definitions, profiles, self-model, goals, personal projects |
 | Remote and protocol | `client_devices`, `turn_events`, `connector_action_receipts` | Paired devices, SSE replay, connector receipts |
@@ -588,3 +590,45 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - [audit index](audit/2026-11-29/README.md) — historical audits and fix-wave context
 
 When reporting a problem, reproduce through the same user-facing path, trace the action through the relevant surface, permission decision, provider call, and stored outcome, and keep prompts, secrets, and private artifact contents out of routine diagnostics.
+
+## 18. Work Receipts v0.1
+
+Every settled turn is captured with zero extra model calls into durable
+`turn_receipts` + `turn_receipt_events` rows and assembled into a canonical,
+signed **Work Receipt**. Capture hooks live in `TurnLifecycle` (open/finalize),
+`PermissionBroker.guard` (authorized action/digest/approval/grant journal),
+`ToolResultRecorder` (exit code/output hash/artifact handle), and
+`request_gate.evaluate_request` (projection/omission summary); snapshots record
+`turn_id`/`finalized_at`. The assembler reads approvals/grants, `llm_usage`,
+`tool_artifacts`, `context_chunks` compaction/memory, `plan_*` OpenSpec rows,
+and read-only git state; missing optional rows are disclosed, never invented.
+
+- **Signing**: ed25519 key at `~/.machina/keys/receipt_ed25519.key` (0600) labels
+  local receipts `unsigned-local`/`untrusted-local-identity`. Optional
+  Sigstore/OIDC signing fails closed unless `cosign` + explicit opt-in exist.
+- **Verifier**: `machina.receipts.verify` is deterministic, reads the workspace
+  read-only (no mutation), uses row statuses `pass/fail/warn/skip`, and emits
+  JSON, human, SARIF 2.1.0, or static HTML. `--reexecute` runs declared checks
+  as argv in a clean temp copy with sanitized env and OS network isolation when
+  available. Rules cover schema/canonical hash/signature/trust anchor,
+  base-commit + file/diff binding and coverage gaps, approval digest → claim →
+  action binding (replay/expiry/scope/revocation), artifact hashes, check on
+  final diff/test edits, disclosures/unknown cost, and policy gate
+  (required checks, allowed provenance, max unsandboxed, models/routes,
+  skill/plugin hashes, approval/sandbox requirements, base-branch policy).
+- **Surfaces**: CLI `machina receipt export|verify|status|attach-pr|wrap`;
+  gateway `receipt.get/export/verify`; MCP `receipt_status/receipt_verify/
+  receipt_emit`; TUI Changes **4 Evidence** tab (`V` verify, `E` export);
+  composite GitHub Action `.github/actions/machina-receipts-gate`; Agent Plugin
+  under `integrations/agent-plugin/`.
+- **Standards**: bundle exports in-toto Statement, SLSA-style provenance,
+  in-toto test-result predicate, and CycloneDX ABOM profile with explicit
+  non-certification notes; spec/schema/corpus under `spec/work-receipt-v0.1/`.
+- **Verification**: `WorkReceipts.lean` proves provenance/no-inflation,
+  coverage/hash binding, approval-claim binding/no replay/expiry/scope/grants,
+  check-on-final-diff/test edits, disclosures, artifact binding, policy gate,
+  and base-branch policy source. Conformance fixtures `workreceipt.*` are
+  cross-checked in `MachinaTests`; a 24-task seeded fraud benchmark
+  (`tools/receipts_fraud_bench.py`) proves zero false greens. PostgreSQL,
+  cryptography, git, subprocess re-execution, and UI remain tested/unmodeled
+  runtime boundaries. See [RECEIPTS.md](RECEIPTS.md).

@@ -77,6 +77,7 @@ from machina.cli.parity import models, run, session_app, undo, update
 from machina.cli.plan import app as plan_app
 from machina.cli.plugin import app as plugin_app
 from machina.cli.providers import app as providers_app
+from machina.cli.receipt import app as receipt_app
 from machina.cli.route import route
 from machina.cli.service import app as service_app
 from machina.cli.sessions import (
@@ -196,6 +197,7 @@ app.add_typer(service_app, name="service")
 app.add_typer(storage_app, name="storage")
 app.add_typer(debug_app, name="debug")
 app.add_typer(maintenance_app, name="maintenance")
+app.add_typer(receipt_app, name="receipt")
 
 
 @app.callback()

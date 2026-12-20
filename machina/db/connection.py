@@ -129,7 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 # DDL on every CLI launch is measurable on a laptop. The marker is advanced
 # only after the whole transaction commits; bump the version whenever the
 # migration set changes.
-_RUNTIME_SCHEMA_VERSION = "2026-12-19.restart-recovery.1"
+_RUNTIME_SCHEMA_VERSION = "2026-12-20.work-receipts.1"
 _RUNTIME_SCHEMA_FILES = (
     "growth_schema.sql",
     "delegation_schema.sql",
@@ -140,6 +140,7 @@ _RUNTIME_SCHEMA_FILES = (
     "connector_receipts_schema.sql",
     "steering_schema.sql",
     "remote_schema.sql",
+    "work_receipts_schema.sql",
 )
 # Migrations are not request-path queries. asyncpg's ``timeout=None`` means
 # "use the pool's command_timeout" (30s), and its NO_TIMEOUT sentinel is not

@@ -93,6 +93,9 @@ Project-scope registration writes the host's own config file (`opencode.json` fo
 - `machina_agents` — list the agent roles an external orchestrator can call.
 - `machina_delegate` — run one child agent in a fresh durable Machina session.
 - `machina_delegate_many` — run up to 20 child agents in bounded waves.
+- `receipt_status` — list durable Work Receipt capture rows/summaries for a session or turn.
+- `receipt_verify` — deterministically verify a local Work Receipt bundle (signature, diff/file binding, approvals, checks, disclosures, policy); optional `reexecute` runs declared checks in a clean temp copy.
+- `receipt_emit` — finalize and export a signed local Work Receipt bundle under `~/.machina/receipts/<receipt-id>/` (labels `unsigned-local`; never pushes or posts).
 
 Chat is text-only; a turn that pauses for approval (CLI exit 3) returns `{"status": "paused_for_approval", ...}` with pending request ids instead of hanging; the caller resolves the request in Machina and resumes the session. Chat subprocesses run in the host's launch directory with a minimal environment allowlist, their own process group and a bounded kill-tree deadline; stdout is the reply and stderr is diagnostics-only, so child secret material never enters a tool result. Delegated children instead run in-process under Machina's configured workspace, provider, accounting and permission ceiling.
 

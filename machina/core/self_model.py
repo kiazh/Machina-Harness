@@ -51,7 +51,7 @@ SPECIALIST_AGENTS = 71
 UI_SKINS = 72
 SLASH_COMMANDS = 59
 CLI_COMMANDS = 49
-CLI_GROUPS = 18
+CLI_GROUPS = 19
 
 # ---------------------------------------------------------------------------
 # Inventories
@@ -82,7 +82,7 @@ SURFACE_ROWS: tuple[tuple[str, str, str], ...] = (
         "MCP server",
         "`python -m machina.mcp_server` over stdio",
         "machina_status, machina_chat, machina_session_create, machina_agents, "
-        "machina_delegate, machina_delegate_many; approval pause returns paused_for_approval",
+        "machina_delegate, machina_delegate_many, receipt_status/verify/emit; pause returns paused_for_approval",
     ),
     (
         "MCP client",
@@ -114,7 +114,7 @@ MECHANISMS: dict[str, str] = {
     "terminal": "foreground commands, background shell jobs, and deferred compute with output, wait, and stop",
     "context": "typed chunks, token budget, projection, receipt compaction, continuity, archive, artifacts, reducers",
     "memory": "consolidation, scoring, dedupe, redaction/provenance, optional approval, hybrid retrieval, digest, growth/RSI",
-    "permissions": "canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation",
+    "permissions": "canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation, receipts",
     "routing": "connected-model inventory; planner/supervisor/worker/utility fit; cost tiers; pins and fallbacks; native/proxy/MCP transports",
     "orchestration": "task classification, delegation, dependency-aware parallel plans, supervisor synthesis",
     "repair": "TaskRun phases, evidence tracking, turn/token caps, repeated-loop stops, verification gate",
@@ -291,6 +291,16 @@ FEATURE_BRIEFS: dict[str, str] = {
         "definition, references, symbols or hover for one authorized file: source analysis, "
         "not runtime or test success. Unsaved content is shared only when attached "
         "(/attach); a visible pane grants no edit, command or file permission."
+    ),
+    "receipts": (
+        "Each settled turn captures a durable Work Receipt v0.1 (zero extra model calls) binding task/session/turn, "
+        "repo base commit, file and diff hashes, permission approvals/claims and grants, tool actions, checks on the "
+        "final diff, artifacts, usage/cost, context omissions/compaction, and limits_disclosed. Manage with "
+        "`machina receipt export|verify|status|attach-pr|wrap`; Changes has a 4 Evidence tab with V verify and E export; "
+        "gateway receipt.get/export/verify; MCP receipt_status/receipt_verify/receipt_emit. Local ed25519 receipts are "
+        "labeled unsigned-local/untrusted-identity. Verify is deterministic and never mutates the workspace; --reexecute "
+        "reruns declared checks in a clean temp copy. Policy gates required checks, allowed provenance, unsandboxed "
+        "actions, models/routes, skill/plugin hashes, approvals, and base-branch policy. Receipts attest process, not correctness."
     ),
 }
 
@@ -821,8 +831,8 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "and review, approval cards, and Activity. Slash commands are UI actions, not "
             "model tools, and are not injected into the provider prompt.",
             "CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, "
-            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and "
-            "maintenance. This checkout registers 49 commands and 17 groups.",
+            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, "
+            "maintenance, receipt. Registers 49 commands and 19 groups.",
             "HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST "
             "resources for sessions, memory, jobs, documents, approvals, agents, A2A, an "
             "authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses "
@@ -830,8 +840,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "external services.",
             "MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat "
             "(one text-only headless turn), machina_session_create, machina_agents, "
-            "machina_delegate, and machina_delegate_many (up to 20 in bounded waves). An "
-            "approval pause returns paused_for_approval with request ids.",
+            "machina_delegate, machina_delegate_many (up to 20 in bounded waves), and "
+            "receipt_status/verify/emit. Approval pauses return "
+            "paused_for_approval with request ids.",
             "MCP client: stdio and Streamable HTTP servers, catalog-first tool paging, "
             "namespaced calls, OAuth Authorization Code + S256 PKCE, encrypted credentials, "
             "and ~/.machina/mcp.json (0600). Stdio is host execution and is refused in "

@@ -444,3 +444,21 @@ See [AGENTS.md](AGENTS.md) and [SECURITY.md](SECURITY.md).
 ## License
 
 MIT
+
+## Verifiable work receipts
+
+Every settled turn captures a durable, portable **Work Receipt v0.1** (zero
+extra model calls): task/turn binding, repo base commit and file/diff hashes,
+approvals/claims/grants, tool actions, checks on the final diff, artifacts,
+usage/cost, context omissions, and mandatory limit disclosures. Export, verify
+deterministically, re-execute declared checks in a clean copy, attach to PRs
+with confirmation, or wrap external harnesses with honest provenance labels
+(`runtime_bound` / `observed_hook` / `reexecuted` / `self_reported`).
+
+```bash
+machina receipt export --session <id> --out ./receipt-bundle
+machina receipt verify ./receipt-bundle --policy policy.json --repo . --reexecute
+```
+
+See [docs/RECEIPTS.md](docs/RECEIPTS.md) and the open
+[Work Receipt v0.1 spec](spec/work-receipt-v0.1/SPEC.md).

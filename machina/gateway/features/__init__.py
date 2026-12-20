@@ -195,6 +195,7 @@ from machina.gateway.features.providers_feature import (
     providers_list,
     providers_remove,
 )
+from machina.gateway.features.receipts import receipt_export, receipt_get, receipt_verify
 from machina.gateway.features.resident import (
     resident_approval_list,
     resident_approval_resolve,
@@ -511,6 +512,9 @@ METHODS: dict[str, Handler] = {
     "agents.get": agent_get,
     "artifacts.list": artifact_list,
     "artifacts.get": artifact_get,
+    "receipt.get": receipt_get,
+    "receipt.export": receipt_export,
+    "receipt.verify": receipt_verify,
     "agents.save": agents_save,
     "agents.delete": agents_delete,
     "agents.run": agents_run,

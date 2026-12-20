@@ -128,6 +128,8 @@ class TurnLifecycle:
         self._agent: Any | None = None
         self._started = False
         self._approval_installed = False
+        self._receipt_capture_started = False
+        self._receipt_finalized = False
         self._renew_task: asyncio.Task | None = None
         self.engine = engine or TurnEngine(
             TurnSpec(
@@ -200,8 +202,45 @@ class TurnLifecycle:
         self.engine.attach(agent)
         return agent
 
+    async def _begin_receipt_capture(self) -> None:
+        """Open the per-turn receipt capture row before the agent loop runs."""
+        if self._receipt_capture_started:
+            return
+        self._receipt_capture_started = True
+        try:
+            from machina.receipts.capture import begin_turn_capture
+
+            await begin_turn_capture(
+                self.session_id,
+                self.turn_id,
+                text=self.engine.spec.text if hasattr(self.engine, "spec") else "",
+                boundary=self._boundary,
+            )
+        except Exception as exc:
+            self._record("receipt_capture_begin", exc)
+
+    async def _finalize_receipt(self, *, cancelled: bool = False, timed_out: bool = False) -> None:
+        """Assemble and persist the Work Receipt once at turn settle."""
+        if self._receipt_finalized:
+            return
+        self._receipt_finalized = True
+        try:
+            from machina.receipts.capture import finalize_turn_capture
+
+            await finalize_turn_capture(
+                self.session_id,
+                self.turn_id,
+                final=self.final,
+                cancelled=cancelled,
+                timed_out=timed_out,
+                boundary=self._boundary,
+            )
+        except Exception as exc:
+            self._record("receipt_capture_finalize", exc)
+
     async def stream(self) -> AsyncIterator[TurnEvent]:
         """Relay semantic events; the transport owns per-step supervision."""
+        await self._begin_receipt_capture()
         source = self.engine.stream()
         try:
             async for event in source:
@@ -214,6 +253,7 @@ class TurnLifecycle:
 
     async def run(self, *, prompt: str | None = None) -> Any:
         """Drive the attached agent's non-streaming ``run`` (jobs)."""
+        await self._begin_receipt_capture()
         return await self.engine.run(prompt=prompt)
 
     async def close(
@@ -238,11 +278,16 @@ class TurnLifecycle:
                 on_closing()
             except Exception as exc:
                 self._record("on_closing", exc)
-        return await self.engine.close(
+        close = await self.engine.close(
             cancelled=cancelled,
             timed_out=timed_out,
             retirement_task=retirement_task,
         )
+        try:
+            await self._finalize_receipt(cancelled=cancelled, timed_out=timed_out)
+        except Exception as exc:  # pragma: no cover - defensive
+            self._record("receipt_capture_finalize", exc)
+        return close
 
     # ─── engine proxies (terminal/accounting stay single-sourced) ──────────
 

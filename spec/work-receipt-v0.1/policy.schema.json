@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://machina.dev/schemas/work-receipt-policy-v0.1.schema.json",
+  "title": "Machina Work Receipt verification policy v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "policy_version": { "const": "work-receipt-policy-v0.1" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "allowed_provenance": {
+      "type": "array",
+      "items": { "enum": ["runtime_bound", "observed_hook", "reexecuted", "self_reported"] }
+    },
+    "trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_signature": { "type": "boolean" },
+        "allow_local_identity": { "type": "boolean" },
+        "local_public_keys": { "type": "array", "items": { "type": "string", "maxLength": 256 } },
+        "sigstore_identities": { "type": "array", "items": { "type": "string", "maxLength": 256 } }
+      }
+    },
+    "required_checks": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          { "type": "string", "minLength": 1, "maxLength": 512 },
+          {
+            "type": "object",
+            "required": ["command"],
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "declared_only": { "type": "boolean" }
+            }
+          }
+        ]
+      }
+    },
+    "require_final_diff_checks": { "type": "boolean" },
+    "test_edit_policy": { "enum": ["allow", "forbid", "require_approval"] },
+    "test_paths": { "type": "array", "items": { "type": "string", "maxLength": 256 } },
+    "max_unsandboxed_actions": { "type": ["integer", "null"], "minimum": 0 },
+    "allowed_models": { "type": "array", "items": { "type": "string", "maxLength": 256 } },
+    "allowed_routes": { "type": "array", "items": { "type": "string", "maxLength": 256 } },
+    "skill_hashes": {
+      "type": "object",
+      "properties": {
+        "allowed": { "type": "array", "items": { "type": "string" } },
+        "revoked": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "plugin_hashes": {
+      "type": "object",
+      "properties": {
+        "allowed": { "type": "array", "items": { "type": "string" } },
+        "revoked": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "require_approval_for_unsandboxed": { "type": "boolean" },
+    "require_approval_for_consequential": { "type": "boolean" },
+    "require_sandbox": { "type": "boolean" },
+    "require_known_cost": { "type": "boolean" },
+    "max_cost_usd": { "type": ["number", "null"], "minimum": 0 },
+    "fail_on_gaps": { "type": "boolean" },
+    "base_branch": { "type": ["string", "null"], "maxLength": 256 },
+    "require_git": { "type": "boolean" },
+    "require_base_commit_ancestor": { "type": "boolean" },
+    "ignore_paths": { "type": "array", "items": { "type": "string", "maxLength": 512 } },
+    "require_limits_disclosed": { "type": "boolean" },
+    "max_bundle_bytes": { "type": "integer", "minimum": 1024, "maximum": 100000000 }
+  }
+}

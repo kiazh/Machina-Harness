@@ -77,6 +77,9 @@ __all__ = [
     "machina_session_create",
     "machina_status",
     "main",
+    "receipt_emit",
+    "receipt_status",
+    "receipt_verify",
 ]
 
 # ---------------------------------------------------------------------------
@@ -988,6 +991,181 @@ async def machina_delegate_many(
 
 
 # ---------------------------------------------------------------------------
+# Work Receipts v0.1 tools (receipt_status, receipt_verify, receipt_emit)
+# ---------------------------------------------------------------------------
+
+MAX_RECEIPT_TOOL_CHARS = 48_000
+MAX_RECEIPT_PATH_CHARS = 2_048
+
+
+def _receipt_error(status: str, error: str) -> str:
+    return _json_text({"status": status, "error": _bounded(error, MAX_ERROR_CHARS)})
+
+
+async def receipt_status(session_id: str | None = None, turn_id: str | None = None) -> str:
+    """List durable Work Receipt capture rows and evidence summaries.
+
+    Returns bounded JSON with per-turn status, provenance, check counts,
+    disclosures, and receipt hash. Read-only; never calls a model.
+    """
+    if session_id is not None:
+        if not isinstance(session_id, str) or not session_id.strip():
+            return _receipt_error("invalid_request", "session_id must be a UUID string or null")
+        try:
+            uuid.UUID(session_id.strip())
+        except (ValueError, AttributeError, TypeError):
+            return _receipt_error("invalid_request", "session_id is not a valid UUID")
+    if turn_id is not None and (not isinstance(turn_id, str) or len(turn_id) > 128):
+        return _receipt_error("invalid_request", "turn_id must be a bounded string or null")
+    try:
+        from machina.receipts import service
+
+        async with _db_section() as db:
+            try:
+                await db.initialize_runtime_schema()
+            except Exception:
+                pass
+            result = await service.receipt_status(
+                session_id=session_id.strip()
+                if isinstance(session_id, str) and session_id.strip()
+                else None,
+                turn_id=turn_id,
+                limit=20,
+            )
+    except Exception as exc:
+        return _receipt_error("unavailable", f"{type(exc).__name__}: {exc}")
+    text = _json_text(result)
+    if len(text) > MAX_RECEIPT_TOOL_CHARS:
+        result["receipts"] = result.get("receipts", [])[:20]
+        result["truncated"] = True
+        text = _json_text(result)[:MAX_RECEIPT_TOOL_CHARS]
+    return text
+
+
+async def receipt_verify(
+    bundle_path: str,
+    policy_path: str | None = None,
+    repo: str | None = None,
+    reexecute: bool = False,
+) -> str:
+    """Deterministically verify a local Work Receipt bundle directory or JSON file.
+
+    Runs the same verifier as `machina receipt verify`: schema, canonical hash,
+    signature/trust anchor, diff/file binding and coverage gaps, approval-claim
+    binding, check-on-final-diff/test edits, disclosures, and policy rows.
+    `reexecute=true` reruns declared checks in a clean temporary copy. Read-only
+    with respect to the workspace; never calls a model.
+    """
+    if (
+        not isinstance(bundle_path, str)
+        or not bundle_path.strip()
+        or len(bundle_path) > MAX_RECEIPT_PATH_CHARS
+    ):
+        return _receipt_error(
+            "invalid_request", "bundle_path must be a bounded non-empty path string"
+        )
+    for name, value in (("policy_path", policy_path), ("repo", repo)):
+        if value is not None and (
+            not isinstance(value, str) or len(value) > MAX_RECEIPT_PATH_CHARS
+        ):
+            return _receipt_error(
+                "invalid_request", f"{name} must be a bounded path string or null"
+            )
+    try:
+        from machina.receipts import service
+
+        result = service.verify_receipt_path(
+            bundle_path.strip(),
+            policy_path=policy_path.strip()
+            if isinstance(policy_path, str) and policy_path.strip()
+            else None,
+            repo=repo.strip() if isinstance(repo, str) and repo.strip() else ".",
+            reexecute=bool(reexecute),
+        )
+    except Exception as exc:
+        return _receipt_error("error", f"{type(exc).__name__}: {exc}")
+    payload = {
+        "status": result.get("status"),
+        "passed": result.get("passed"),
+        "summary": result.get("summary"),
+        "receipt_id": result.get("receipt_id"),
+        "receipt_hash": result.get("receipt_hash"),
+        "provenance_level": result.get("provenance_level"),
+        "effective_provenance": result.get("effective_provenance"),
+        "policy": result.get("policy"),
+        "rows": list(result.get("rows") or [])[:120],
+        "limits_disclosed": list(result.get("limits_disclosed") or [])[:32],
+    }
+    text = _json_text(payload)
+    if len(text) > MAX_RECEIPT_TOOL_CHARS:
+        payload["rows"] = payload["rows"][:40]
+        payload["truncated"] = True
+        text = _json_text(payload)
+    return text[:MAX_RECEIPT_TOOL_CHARS]
+
+
+async def receipt_emit(session_id: str | None = None, turn_id: str | None = None) -> str:
+    """Finalize and export a signed local Work Receipt bundle for a turn or session.
+
+    With no session_id, uses the most recently active Machina session. The
+    bundle is written under ~/.machina/receipts/<receipt-id>/ (or the
+    session's latest finalized turn) and labeled unsigned-local; this tool
+    never pushes, posts, or calls a model.
+    """
+    if session_id is not None:
+        if not isinstance(session_id, str) or not session_id.strip():
+            return _receipt_error("invalid_request", "session_id must be a UUID string or null")
+        try:
+            uuid.UUID(session_id.strip())
+        except (ValueError, AttributeError, TypeError):
+            return _receipt_error("invalid_request", "session_id is not a valid UUID")
+    if turn_id is not None and (not isinstance(turn_id, str) or len(turn_id) > 128):
+        return _receipt_error("invalid_request", "turn_id must be a bounded string or null")
+    try:
+        from machina.receipts import service
+
+        async with _db_section() as db:
+            try:
+                await db.initialize_runtime_schema()
+            except Exception:
+                pass
+            resolved_session = (
+                session_id.strip() if isinstance(session_id, str) and session_id.strip() else None
+            )
+            if resolved_session is None:
+                from machina.core.session import session_manager
+
+                latest = await session_manager.get_last_active()
+                if latest is None:
+                    return _receipt_error("not_found", "no active Machina session; pass session_id")
+                resolved_session = str(latest.id)
+            summary = await service.export_turn_receipt(
+                session_id=resolved_session,
+                turn_id=turn_id,
+                signer="local",
+                include_evidence=False,
+            )
+    except Exception as exc:
+        return _receipt_error("error", f"{type(exc).__name__}: {exc}")
+    receipt = summary.get("receipt") if isinstance(summary.get("receipt"), dict) else {}
+    payload = {
+        "status": "emitted",
+        "session_id": summary.get("sessionId"),
+        "turn_id": summary.get("turnId"),
+        "receipt_id": summary.get("receiptId"),
+        "receipt_hash": summary.get("receiptHash"),
+        "out_dir": summary.get("outDir"),
+        "files": list(summary.get("files") or []),
+        "bytes": summary.get("bytes"),
+        "signature_labels": summary.get("signatureLabels") or [],
+        "provenance_level": receipt.get("provenance_level"),
+        "disclosures": receipt.get("disclosures"),
+        "limits_disclosed": list(receipt.get("limits_disclosed") or [])[:32],
+    }
+    return _json_text(payload)[:MAX_RECEIPT_TOOL_CHARS]
+
+
+# ---------------------------------------------------------------------------
 # Server assembly (stdio)
 # ---------------------------------------------------------------------------
 
@@ -1087,7 +1265,10 @@ def build_server() -> MCPServer:
             "for one child or machina_delegate_many for up to 20 children in bounded waves "
             "(max_concurrency defaults to max_delegate_concurrency). Delegated children "
             "inherit the server execution-mode ceiling and cannot approve their own actions; "
-            "a waiting_approval result must be resolved by a human in Machina."
+            "a waiting_approval result must be resolved by a human in Machina. "
+            "For verifiable evidence, receipt_emit finalizes/exports a signed local Work Receipt, "
+            "receipt_status lists per-turn receipt summaries, and receipt_verify runs the deterministic "
+            "verifier (signature, diff/file binding, approvals, checks, disclosures, policy) on a bundle."
         ),
         version=__version__,
     )
@@ -1097,6 +1278,9 @@ def build_server() -> MCPServer:
     server.add_tool(machina_session_create)
     server.add_tool(machina_delegate)
     server.add_tool(machina_delegate_many)
+    server.add_tool(receipt_status, annotations=ToolAnnotations(read_only_hint=True))
+    server.add_tool(receipt_verify, annotations=ToolAnnotations(read_only_hint=True))
+    server.add_tool(receipt_emit)
     return server
 
 

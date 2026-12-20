@@ -1,0 +1,110 @@
+name: machina-receipts-gate
+description: >-
+  Verify a Machina Work Receipt v0.1 bundle against policy read from the PR
+  base branch, post a row-by-row PR comment and check run, and fail closed on
+  evidence gaps. Never auto-merges, approves, pushes, or tags.
+author: Machina
+branding:
+  icon: shield
+  color: blue
+inputs:
+  bundle-path:
+    description: >-
+      Path to a receipt bundle directory or receipt JSON file (relative to the
+      repository root). Empty searches .machina/receipts/ and PR comments
+      posted by `machina receipt attach-pr`.
+    required: false
+    default: ""
+  policy-path:
+    description: Repository-relative policy path read from the PR base branch only.
+    required: false
+    default: .machina/receipt-policy.json
+  base-ref:
+    description: Base ref to read policy from (defaults to the PR base branch).
+    required: false
+    default: ""
+  pr-number:
+    description: Pull request number for comment attachment and context (defaults to GITHUB context).
+    required: false
+    default: ""
+  reexecute:
+    description: Re-run declared checks in a clean temporary copy with network isolation when available.
+    required: false
+    default: "false"
+  post-comment:
+    description: Post the row-by-row verification table as a PR comment.
+    required: false
+    default: "true"
+  post-check:
+    description: Create a completed machina-receipts-gate check run.
+    required: false
+    default: "true"
+  check-name:
+    description: Check-run name.
+    required: false
+    default: machina-receipts-gate
+  github-token:
+    description: Token used for `gh pr comment` / check-run API (defaults to github.token).
+    required: false
+    default: ""
+outputs:
+  status:
+    description: "pass, review, or fail"
+    value: ${{ steps.gate.outputs.status }}
+  exit-code:
+    description: "0 pass, 2 review, 1 fail"
+    value: ${{ steps.gate.outputs.exit_code }}
+runs:
+  using: composite
+  steps:
+    - name: Verify Work Receipt against base-branch policy
+      id: gate
+      shell: bash
+      env:
+        INPUT_POLICY_PATH: ${{ inputs.policy-path }}
+        INPUT_BUNDLE_PATH: ${{ inputs.bundle-path }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+        INPUT_REEXECUTE: ${{ inputs.reexecute }}
+        INPUT_POST_COMMENT: ${{ inputs.post-comment }}
+        INPUT_POST_CHECK: ${{ inputs.post-check }}
+        INPUT_CHECK_NAME: ${{ inputs.check-name }}
+        INPUT_TOKEN: ${{ inputs.github-token }}
+        DEFAULT_TOKEN: ${{ github.token }}
+        GITHUB_WORKSPACE_DIR: ${{ github.workspace }}
+        GITHUB_HEAD_SHA_VALUE: ${{ github.event.pull_request.head.sha }}
+        GITHUB_TOKEN: ${{ inputs.github-token || github.token }}
+      run: |
+        set -euo pipefail
+        ACTION_REPO="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        python3 -m pip install --quiet --disable-pip-version-check "cryptography>=42" "PyYAML>=6"
+        export PYTHONPATH="${ACTION_REPO}${PYTHONPATH:+:$PYTHONPATH}"
+        args=(--repo "$GITHUB_WORKSPACE_DIR" --policy-path "$INPUT_POLICY_PATH" --check-name "$INPUT_CHECK_NAME")
+        if [ -n "$INPUT_BUNDLE_PATH" ]; then args+=(--bundle "$INPUT_BUNDLE_PATH"); fi
+        if [ -n "$INPUT_BASE_REF" ]; then args+=(--base-ref "$INPUT_BASE_REF"); fi
+        if [ -n "$INPUT_PR_NUMBER" ]; then args+=(--pr "$INPUT_PR_NUMBER"); fi
+        if [ -n "$GITHUB_HEAD_SHA_VALUE" ]; then args+=(--head-sha "$GITHUB_HEAD_SHA_VALUE"); fi
+        case "$INPUT_REEXECUTE" in true|True|1|yes) args+=(--reexecute) ;; esac
+        case "$INPUT_POST_COMMENT" in false|False|0|no) ;; *) args+=(--post-comment) ;; esac
+        case "$INPUT_POST_CHECK" in false|False|0|no) ;; *) args+=(--post-check) ;; esac
+        args+=(--format json --out-result "$RUNNER_TEMP/machina-receipts-result.json")
+        set +e
+        python3 -m machina.receipts.github_gate "${args[@]}" > "$RUNNER_TEMP/machina-receipts-output.json"
+        code=$?
+        set -e
+        python3 - "$RUNNER_TEMP/machina-receipts-result.json" "$GITHUB_OUTPUT" <<'PY'
+        import json, sys
+        from pathlib import Path
+        path = Path(sys.argv[1])
+        status = "fail"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            status = str(data.get("status") or "fail")
+        except Exception:
+            pass
+        with open(sys.argv[2], "a", encoding="utf-8") as handle:
+            handle.write(f"status={status}\n")
+        PY
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+        python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('comment',''))" "$RUNNER_TEMP/machina-receipts-result.json" | head -c 60000 > "$RUNNER_TEMP/machina-receipts-comment.md" || true
+        exit "$code"

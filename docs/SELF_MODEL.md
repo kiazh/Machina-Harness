@@ -24,7 +24,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
 | Slash commands | 59 | `docs/COMMAND_SURFACE.md` |
-| CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
+| CLI commands / groups | 49 / 19 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
 are pinned by `tests/test_self_model.py`; the Markdown file is pinned byte-for-byte
@@ -62,9 +62,9 @@ The same durable records survive a restart: sessions, context and archives, memo
 Nine surfaces share one engine: terminal UI, CLI, HTTP API, A2A, MCP server, MCP client, external-harness interop, ACP editor bridge, and remote host.
 
 - Terminal UI: a pi-tui workbench speaking JSON-RPC over stdio. It includes chat, editor/tabs/explorer/Quick Open, LSP intelligence, Problems, per-prompt Changes and review, approval cards, and Activity. Slash commands are UI actions, not model tools, and are not injected into the provider prompt.
-- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and maintenance. This checkout registers 49 commands and 17 groups.
+- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, maintenance, receipt. Registers 49 commands and 19 groups.
 - HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST resources for sessions, memory, jobs, documents, approvals, agents, A2A, an authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses host.credentials and interop.run. Readiness checks DB/schema, not providers or external services.
-- MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat (one text-only headless turn), machina_session_create, machina_agents, machina_delegate, and machina_delegate_many (up to 20 in bounded waves). An approval pause returns paused_for_approval with request ids.
+- MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat (one text-only headless turn), machina_session_create, machina_agents, machina_delegate, machina_delegate_many (up to 20 in bounded waves), and receipt_status/verify/emit. Approval pauses return paused_for_approval with request ids.
 - MCP client: stdio and Streamable HTTP servers, catalog-first tool paging, namespaced calls, OAuth Authorization Code + S256 PKCE, encrypted credentials, and ~/.machina/mcp.json (0600). Stdio is host execution and is refused in sandbox mode; HTTP disables redirects and inherited proxies.
 - Interop: OpenCode, Codex, and Hermes are detected installed/running/registered; Machina can register its MCP server with them or delegate one bounded external task. External execution has separate runtime and authority, is approval-gated, and never edits the other harness's auth files.
 - ACP: `machina acp` translates editor requests and permissions into the shared session and turn lifecycle. It does not create a second tool or permission path.
@@ -76,7 +76,7 @@ Nine surfaces share one engine: terminal UI, CLI, HTTP API, A2A, MCP server, MCP
 - CLI — entry: Typer command set: `machina --help`; headless `machina chat`; boundary: same turn engine; approval pauses return exit 3 instead of hanging
 - HTTP API — entry: FastAPI: /health, /ready, authenticated /metrics, REST resources, /rpc subset, SSE prompt stream; boundary: bearer API key; one operator; host mutation over /rpc is local-channel only
 - A2A endpoint — entry: /.well-known/agent-card.json and /a2a; boundary: agent-to-agent HTTP JSON-RPC; same API-key and operator boundary
-- MCP server — entry: `python -m machina.mcp_server` over stdio; boundary: machina_status, machina_chat, machina_session_create, machina_agents, machina_delegate, machina_delegate_many; approval pause returns paused_for_approval
+- MCP server — entry: `python -m machina.mcp_server` over stdio; boundary: machina_status, machina_chat, machina_session_create, machina_agents, machina_delegate, machina_delegate_many, receipt_status/verify/emit; pause returns paused_for_approval
 - MCP client — entry: outbound stdio and Streamable HTTP with OAuth PKCE; boundary: catalog-first; ~/.machina/mcp.json 0600; exact approvals; no automatic retry
 - external harness interop — entry: OpenCode, Codex, Hermes detection and registration; boundary: separate runtime and authority; harness_delegate/harness_team/harness_job are approval-gated
 - ACP editor bridge — entry: `machina acp` Agent Client Protocol adapter; boundary: same session factory and turn lifecycle; approvals become ACP permission requests
@@ -387,7 +387,7 @@ RSI is bounded adaptation of retrieval, skill ranks, tool order, and approach, w
 - terminal — foreground commands, background shell jobs, and deferred compute with output, wait, and stop
 - context — typed chunks, token budget, projection, receipt compaction, continuity, archive, artifacts, reducers
 - memory — consolidation, scoring, dedupe, redaction/provenance, optional approval, hybrid retrieval, digest, growth/RSI
-- permissions — canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation
+- permissions — canonical digest, allow/deny/review, durable approvals and grants, modes, execution revalidation, receipts
 - routing — connected-model inventory; planner/supervisor/worker/utility fit; cost tiers; pins and fallbacks; native/proxy/MCP transports
 - orchestration — task classification, delegation, dependency-aware parallel plans, supervisor synthesis
 - repair — TaskRun phases, evidence tracking, turn/token caps, repeated-loop stops, verification gate

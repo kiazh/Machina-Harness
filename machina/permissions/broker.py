@@ -297,6 +297,18 @@ async def _require_live_resident_worker(req: ActionRequest) -> None:
         raise ApprovalDenied(reason)
 
 
+async def _capture_receipt_action(
+    req: ActionRequest, *, reason: str = "", grants: list[dict] | None = None
+) -> None:
+    """Best-effort Work Receipt journal hook; never changes authorization."""
+    try:
+        from machina.receipts.capture import capture_broker_action
+
+        await capture_broker_action(req, reason=reason, grants=grants)
+    except Exception:
+        pass
+
+
 class PermissionBroker:
     @instrumented("permissions", "guard")
     async def guard(self, req: ActionRequest) -> ActionRequest:
@@ -395,6 +407,7 @@ class PermissionBroker:
             req.approval_id = resume_id
             _stamp_execution(req)
             audit_permission_verdict("allowed", req, reason="approval resumed")
+            await _capture_receipt_action(req, reason="approval resumed")
             return req
         try:
             grants = await _store.list_grants(req.session_id) if req.session_id else []
@@ -440,6 +453,7 @@ class PermissionBroker:
             # exactly what was authorized, even if globals change next.
             _stamp_execution(req)
             audit_permission_verdict("allowed", req, reason=decision.reason)
+            await _capture_receipt_action(req, reason=decision.reason, grants=grants)
             return req
         if decision.verdict == "denied":
             audit_permission_verdict("denied", req, reason=decision.reason)
@@ -471,6 +485,7 @@ class PermissionBroker:
                 req.approval_id = approval_id
                 _stamp_execution(req)
                 audit_permission_verdict("allowed", req, reason="resident standing connector grant")
+                await _capture_receipt_action(req, reason="resident standing connector grant")
                 return req
         audit_permission_verdict("pending", req, reason=decision.reason)
         if handler is None:
@@ -561,6 +576,7 @@ class PermissionBroker:
                 req.approval_id = approved["request_id"]
                 _stamp_execution(req)
                 audit_permission_verdict("allowed", req, reason="approved action resumed")
+                await _capture_receipt_action(req, reason="approved action resumed")
                 _record_resume_wait(approved)
                 return req
             current = await _store.get_approval(approved["request_id"])
@@ -603,6 +619,7 @@ class PermissionBroker:
                     req.approval_id = req.request_id
                     _stamp_execution(req)
                     audit_permission_verdict("allowed", req, reason="approval resumed")
+                    await _capture_receipt_action(req, reason="approval resumed")
                     _record_resume_wait(current)
                     return req
                 current = await _store.get_approval(req.request_id)
@@ -671,6 +688,7 @@ class PermissionBroker:
         # time when the user explicitly chose a session/directory grant.
         _stamp_execution(req)
         audit_permission_verdict("allowed", req, reason="approval granted")
+        await _capture_receipt_action(req, reason="approval granted")
         return req
 
     async def _approval_deadline(
@@ -714,6 +732,7 @@ class PermissionBroker:
                 req.approval_id = req.request_id
                 _stamp_execution(req)
                 audit_permission_verdict("allowed", req, reason="approval granted at deadline")
+                await _capture_receipt_action(req, reason="approval granted at deadline")
                 return req
             # Approved but not claimable by this execution (changed action or
             # an existing claim): report the live durable state, fail closed.

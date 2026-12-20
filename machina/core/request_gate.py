@@ -289,6 +289,22 @@ async def evaluate_request(
             agent_id=agent_id,
             user_message=user_message,
         )
+        if report is not None:
+            await _record_receipt_projection(
+                session_id,
+                {
+                    "mode": "shadow",
+                    "projected": False,
+                    "degraded": False,
+                    "would_fit": bool(report.get("would_fit")),
+                    "refusal": (report.get("refusal") or {}).get("code"),
+                    "budget": effective_budget,
+                    "request_tokens": None,
+                    "protected": len(report.get("retained_pins") or []),
+                    "omitted": len(report.get("omitted") or []),
+                    "omitted_units": _omitted_units(report.get("omitted") or []),
+                },
+            )
         _audit_decision(
             mode="shadow",
             degraded=report is None,
@@ -312,6 +328,22 @@ async def evaluate_request(
             total_tokens=total_tokens,
             iterations=iterations,
             tool_calls_made=tool_calls_made,
+        )
+    if _wired_enabled():
+        await _record_receipt_projection(
+            session_id,
+            {
+                "mode": "wired",
+                "projected": False,
+                "degraded": True,
+                "would_fit": failure is None,
+                "refusal": None,
+                "budget": effective_budget,
+                "request_tokens": request_tokens,
+                "protected": 0,
+                "omitted": 0,
+                "omitted_units": [],
+            },
         )
     return RequestGate(
         messages=messages,
@@ -395,6 +427,38 @@ def _project_with_working_set(inp: ProjectionInput, target: int) -> ProjectionRe
     return project_request(inp)
 
 
+async def _record_receipt_projection(session_id: Any, summary: dict[str, Any]) -> None:
+    """Best-effort per-turn projection receipt journal (no model call)."""
+    try:
+        from machina.db.connection import db
+
+        if not db.connected:
+            return
+        from machina.permissions.broker import get_current_turn
+
+        if not get_current_turn():
+            return
+        from machina.receipts.capture import record_context_projection
+
+        await record_context_projection(session_id, summary)
+    except Exception:
+        pass
+
+
+def _omitted_units(items: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for item in list(items or [])[:100]:
+        unit_id = getattr(item, "unit_id", None)
+        reason = getattr(item, "reason", None)
+        if unit_id is None and isinstance(item, dict):
+            unit_id = item.get("unit_id")
+            reason = item.get("reason")
+        elif unit_id is None:
+            unit_id = str(item)
+        out.append({"unit_id": str(unit_id or ""), "reason": str(reason or "")})
+    return out
+
+
 async def _wired_gate(
     messages: list[dict[str, Any]],
     *,
@@ -468,6 +532,21 @@ async def _wired_gate(
             projected=False,
             session_id=session_id,
         )
+        await _record_receipt_projection(
+            session_id,
+            {
+                "mode": "wired",
+                "projected": False,
+                "degraded": False,
+                "would_fit": False,
+                "refusal": result.refusal.code,
+                "budget": effective_budget,
+                "request_tokens": result.refusal.required_tokens,
+                "protected": len(result.retained_pins),
+                "omitted": len(result.omitted),
+                "omitted_units": _omitted_units(result.omitted),
+            },
+        )
         return gate
 
     planned = list(result.planned_messages)
@@ -505,6 +584,21 @@ async def _wired_gate(
         passes=result.passes,
         projected=True,
         session_id=session_id,
+    )
+    await _record_receipt_projection(
+        session_id,
+        {
+            "mode": "wired",
+            "projected": True,
+            "degraded": False,
+            "would_fit": gate.failure is None,
+            "refusal": None,
+            "budget": effective_budget,
+            "request_tokens": gate.request_tokens,
+            "protected": len(result.retained_pins),
+            "omitted": len(result.omitted),
+            "omitted_units": _omitted_units(result.omitted),
+        },
     )
     return gate
 
