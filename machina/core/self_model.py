@@ -51,7 +51,7 @@ SPECIALIST_AGENTS = 71
 UI_SKINS = 72
 SLASH_COMMANDS = 59
 CLI_COMMANDS = 49
-CLI_GROUPS = 18
+CLI_GROUPS = 19
 
 # ---------------------------------------------------------------------------
 # Inventories
@@ -821,8 +821,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "and review, approval cards, and Activity. Slash commands are UI actions, not "
             "model tools, and are not injected into the provider prompt.",
             "CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, "
-            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and "
-            "maintenance. This checkout registers 49 commands and 17 groups.",
+            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, "
+            "maintenance, and context-os (standalone Context OS server/plugin CLI). "
+            "This checkout registers 49 commands and 19 groups.",
             "HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST "
             "resources for sessions, memory, jobs, documents, approvals, agents, A2A, an "
             "authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses "
@@ -1057,10 +1058,11 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "slice is folded into a bounded deterministic summary. If the boundary row is "
             "missing, loading falls back to the durable transcript rather than dropping "
             "history.",
-            "Billion-context-style reversible range compression, model-facing compress/"
-            "decompress, hierarchical summary tiers, and provider-native checkpoints are not "
-            "implemented. context_search/context_read provide one-chunk recovery over folded "
-            "or archived history.",
+            "In-session compaction keeps one summary/checkpoint; the standalone Context OS "
+            "(`machina context-os`, docs/CONTEXT_OS.md) adds reversible compress/decompress, "
+            "adaptive summaries, L1/L2 tiers, exact artifacts, and provenance memory via a "
+            "stateless MCP 2026-07-28 server and Agent Plugin. context_search/context_read "
+            "remain one-chunk in-session recovery.",
         ),
     ),
     SelfModelSection(
@@ -1182,7 +1184,10 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "Chat children run in the host launch directory with a minimal environment "
             "allowlist, own process group, bounded kill-tree deadline, and diagnostics on "
             "stderr. Delegated children run in-process under Machina's configured workspace, "
-            "provider, accounting, and permission ceiling.",
+            "provider, accounting, and permission ceiling. Context OS (`python -m "
+            "machina.context_os.server`) is a separate stateless MCP server exposing "
+            "reversible context/artifact/memory tools with scoped tokens and an Agent Plugin "
+            "package.",
             "Plugins run out-of-process over line-delimited JSON-RPC with manifest-declared "
             "capabilities and a scrubbed environment containing no provider keys or OAuth "
             "tokens. The host accepts initialize, tools/call, and shutdown. plugin_call is "

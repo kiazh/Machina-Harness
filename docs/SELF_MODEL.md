@@ -24,7 +24,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
 | Slash commands | 59 | `docs/COMMAND_SURFACE.md` |
-| CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
+| CLI commands / groups | 49 / 19 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
 are pinned by `tests/test_self_model.py`; the Markdown file is pinned byte-for-byte
@@ -62,7 +62,7 @@ The same durable records survive a restart: sessions, context and archives, memo
 Nine surfaces share one engine: terminal UI, CLI, HTTP API, A2A, MCP server, MCP client, external-harness interop, ACP editor bridge, and remote host.
 
 - Terminal UI: a pi-tui workbench speaking JSON-RPC over stdio. It includes chat, editor/tabs/explorer/Quick Open, LSP intelligence, Problems, per-prompt Changes and review, approval cards, and Activity. Slash commands are UI actions, not model tools, and are not injected into the provider prompt.
-- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, and maintenance. This checkout registers 49 commands and 17 groups.
+- CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, maintenance, and context-os (standalone Context OS server/plugin CLI). This checkout registers 49 commands and 19 groups.
 - HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST resources for sessions, memory, jobs, documents, approvals, agents, A2A, an authenticated /rpc subset, and an SSE prompt stream. HTTP /rpc refuses host.credentials and interop.run. Readiness checks DB/schema, not providers or external services.
 - MCP server: `python -m machina.mcp_server` exposes machina_status, machina_chat (one text-only headless turn), machina_session_create, machina_agents, machina_delegate, and machina_delegate_many (up to 20 in bounded waves). An approval pause returns paused_for_approval with request ids.
 - MCP client: stdio and Streamable HTTP servers, catalog-first tool paging, namespaced calls, OAuth Authorization Code + S256 PKCE, encrypted credentials, and ~/.machina/mcp.json (0600). Stdio is host execution and is refused in sandbox mode; HTTP disables redirects and inherited proxies.
@@ -281,7 +281,7 @@ Durable transcripts are the source of truth. Each provider request gets a fitted
 - Images dropped or pasted into the TUI are sent inline as image blocks and kept in recent context; understanding requires a vision-capable model. Markers alone do not prove an image reached the provider.
 
 The continuity sawtooth keeps every turn below a high watermark; above it, the newest clean user-aligned tail at the low watermark is retained and the evicted slice is folded into a bounded deterministic summary. If the boundary row is missing, loading falls back to the durable transcript rather than dropping history.
-Billion-context-style reversible range compression, model-facing compress/decompress, hierarchical summary tiers, and provider-native checkpoints are not implemented. context_search/context_read provide one-chunk recovery over folded or archived history.
+In-session compaction keeps one summary/checkpoint; the standalone Context OS (`machina context-os`, docs/CONTEXT_OS.md) adds reversible compress/decompress, adaptive summaries, L1/L2 tiers, exact artifacts, and provenance memory via a stateless MCP 2026-07-28 server and Agent Plugin. context_search/context_read remain one-chunk in-session recovery.
 
 ## Playbooks, routing, skills, and repair control
 
@@ -332,7 +332,7 @@ MCP and plugins join the same broker as built-ins; external harnesses keep their
 
 - MCP client supports stdio and Streamable HTTP, typed schema validation, namespaced names, catalog-first paging, optional OAuth PKCE, trust labels, and trusted_read allowlists. Configuration is local JSON at ~/.machina/mcp.json (0600) with atomic replacement and generations. Disabled or unauthorized servers stay disconnected; startup reconnects do not open a browser.
 - MCP calls bind the complete non-secret configuration/revision, resolved executable identity, schema, remote name, and canonical arguments to the broker digest. Altered configuration/schema/arguments, missing connections, disabled servers, and owner mismatches refuse dispatch. A dispatched timeout is outcome_unknown; no remote call is automatically retried.
-- MCP server is the reverse direction: external hosts call Machina's stdio shim. Chat children run in the host launch directory with a minimal environment allowlist, own process group, bounded kill-tree deadline, and diagnostics on stderr. Delegated children run in-process under Machina's configured workspace, provider, accounting, and permission ceiling.
+- MCP server is the reverse direction: external hosts call Machina's stdio shim. Chat children run in the host launch directory with a minimal environment allowlist, own process group, bounded kill-tree deadline, and diagnostics on stderr. Delegated children run in-process under Machina's configured workspace, provider, accounting, and permission ceiling. Context OS (`python -m machina.context_os.server`) is a separate stateless MCP server exposing reversible context/artifact/memory tools with scoped tokens and an Agent Plugin package.
 - Plugins run out-of-process over line-delimited JSON-RPC with manifest-declared capabilities and a scrubbed environment containing no provider keys or OAuth tokens. The host accepts initialize, tools/call, and shutdown. plugin_call is approval-gated for exec/net and its output is untrusted third-party data.
 - Interop detects OpenCode, Codex, and Hermes from PATH, state, and known config; `machina harnesses status|enable|disable|setup|run` manages registration and one-shot execution. State lives in ~/.machina/interop.json; /interop is an alias. harness_features caches models/agents/MCP/auth/plugins with staleness, and harness_delegate/harness_team/harness_job are the execution surface.
 - Machina never edits another harness's auth files or config for Machina settings; edit OpenCode/Codex/Hermes configs only when the user explicitly asks to change that harness. Codex imports are one-way. Reverse control of OpenCode subagents is not exposed through MCP; the one-shot harness run remains the supported bridge.

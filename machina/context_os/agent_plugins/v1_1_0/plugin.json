@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "machina-context-os",
+  "displayName": "Machina Context OS",
+  "version": "1.0.0",
+  "description": "Portable, reversible context compression, exact artifact recovery, search, checkpoints, and provenance memory as a stateless MCP server.",
+  "author": {
+    "name": "Machina"
+  },
+  "homepage": "https://github.com/kiazh/Machina-Harness",
+  "repository": "https://github.com/kiazh/Machina-Harness",
+  "license": "MIT",
+  "keywords": [
+    "context",
+    "compaction",
+    "memory",
+    "artifacts",
+    "mcp",
+    "provenance"
+  ]
+}

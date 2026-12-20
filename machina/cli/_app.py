@@ -38,6 +38,7 @@ from machina.cli.common import (
     _sync_env_shadow,
 )
 from machina.cli.completions import completions
+from machina.cli.context_os import app as context_os_app
 from machina.cli.debug import app as debug_app
 from machina.cli.growth import app as growth_app
 from machina.cli.host import host_app
@@ -196,6 +197,7 @@ app.add_typer(service_app, name="service")
 app.add_typer(storage_app, name="storage")
 app.add_typer(debug_app, name="debug")
 app.add_typer(maintenance_app, name="maintenance")
+app.add_typer(context_os_app, name="context-os")
 
 
 @app.callback()

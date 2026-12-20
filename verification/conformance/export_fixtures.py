@@ -4210,6 +4210,262 @@ def main() -> int:
          trimmed_updates[-1]["id"] == "k199" and
          all(item["id"] != "j2" for item in trimmed_updates))
 
+    # ── Context OS (standalone engine, store, MCP protocol) ───────────────
+    from machina.context_os import constants as cos_constants
+    from machina.context_os import engine as cos_engine
+    from machina.context_os.protocol import MCPProtocol as CosProtocol
+    from machina.context_os.store import ContextOSStore as CosStore
+    from machina.context_os.tools import AuthContext as CosAuth
+    from machina.context_os.tools import ToolDispatcher as CosTools
+
+    cos_fixed = "2026-01-15T12:00:00.000000Z"
+    cos_store_dir = Path(SCRATCH) / "context-os-fixtures"
+    cos_store = CosStore(cos_store_dir / "store.sqlite3", clock=lambda: cos_fixed)
+    cos_disp = CosTools(cos_store, local_project="fixture", local_session="s")
+    cos_auth = CosAuth()
+    emit("context_os.tool_count", len(cos_constants.TOOL_NAMES))
+    emit("context_os.tool_first", cos_constants.TOOL_NAMES[0])
+    emit("context_os.tool_last", cos_constants.TOOL_NAMES[-1])
+    emit("context_os.protocol_version", cos_constants.PROTOCOL_VERSION)
+    emit("context_os.constants", (
+        cos_constants.MIN_BUDGET_CHARS == 640
+        and cos_constants.DEFAULT_BUDGET_CHARS == 3000
+        and cos_constants.MAX_BUDGET_CHARS == 8000
+        and cos_constants.MIN_OUTPUT_CHARS == 720
+        and cos_constants.MAX_OUTPUT_CHARS == 20000
+        and cos_constants.MAX_RECEIPTS == 64
+        and cos_constants.MAX_ENTRIES == 200
+        and cos_constants.RECEIPT_EXCERPT_CHARS == 220
+        and cos_constants.CURSOR_VERSION == 1
+        and cos_constants.TOOL_LIST_PAGE_SIZE == 5
+        and cos_constants.STORE_SCHEMA_VERSION == 1))
+    emit("context_os.budget_default_valid", cos_engine.resolve_budget(None) == cos_constants.DEFAULT_BUDGET_CHARS)
+    emit("context_os.budget_min_valid", cos_engine.resolve_budget(cos_constants.MIN_BUDGET_CHARS) == 640)
+    emit("context_os.budget_max_valid", cos_engine.resolve_budget(cos_constants.MAX_BUDGET_CHARS) == 8000)
+    emit("context_os.budget_below_invalid", _raises(lambda: cos_engine.resolve_budget(cos_constants.MIN_BUDGET_CHARS - 1)))
+    emit("context_os.budget_above_invalid", _raises(lambda: cos_engine.resolve_budget(cos_constants.MAX_BUDGET_CHARS + 1)))
+    emit("context_os.cursor_version", cos_constants.CURSOR_VERSION)
+    emit("context_os.page_size", cos_constants.TOOL_LIST_PAGE_SIZE)
+    cos_pages = []
+    cos_cursor = None
+    while True:
+        tool_page, cos_cursor = cos_disp.list_tools_page(cos_cursor)
+        cos_pages.extend(tool["name"] for tool in tool_page)
+        if not cos_cursor:
+            break
+    emit("context_os.tool_list_order", cos_pages == list(cos_constants.TOOL_NAMES))
+    emit("context_os.tool_list_page_1", len(cos_disp.list_tools_page()[0]))
+    emit("context_os.tool_list_page_2", len(cos_disp.list_tools_page(cos_disp.list_tools_page()[1])[0]))
+
+    cos_entries = [
+        {"kind": "user", "content": "fixture task 東京\nsecond line", "source": "fixture"},
+        {"kind": "tool", "tool": "terminal", "args": {"command": "cat log.txt"}, "call_id": "c1",
+         "content": "fixture log line\r\n" + ("log payload " * 130)},
+        {"kind": "result", "tool": "terminal", "call_id": "c1", "status": "ok",
+         "content": "fixture result " + ("r" * 1300)},
+        {"kind": "assistant", "content": "Decision: keep exact pointers; next: verify fixture"},
+    ]
+    cos_cp = cos_disp.call_tool("context_checkpoint", {
+        "objective": "fixture objective",
+        "expected_artifact": "fixture.md",
+        "constraints": ["c1"],
+        "findings": [{"finding": "f", "count": 2}],
+        "next_action": "verify fixture",
+        "task_brief": "brief " * 1000,
+        "source": "fixture",
+    }, cos_auth)
+    emit("context_os.checkpoint.created", not cos_cp.get("isError") and cos_cp["structuredContent"]["created"])
+    cos_comp = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries,
+        "budget_chars": 900,
+        "source": "fixture",
+    }, cos_auth)
+    cos_view = cos_comp["content"][0]["text"]
+    cos_struct = cos_comp["structuredContent"]
+    cos_cid = cos_struct["compression_id"]
+    emit("context_os.compress.id_format", cos_cid.startswith("cx_") and len(cos_cid) == 27)
+    emit("context_os.compress.within_budget", len(cos_view) <= 900)
+    emit("context_os.compress.disclosure",
+         ("[omitted receipts=" + str(cos_struct["omitted_receipts"]) + " of " + str(cos_struct["total_receipts"])) in cos_view)
+    cos_pointers_ok = True
+    for ptr in __import__("re").findall(r"\[chunk (ch_[0-9a-f]{24})\]", cos_view):
+        cos_pointers_ok = cos_pointers_ok and cos_store.get_chunk("fixture", "s", ptr) is not None
+    for art in __import__("re").findall(r"artifact=(art_[0-9a-f]{24})", cos_view):
+        cos_pointers_ok = cos_pointers_ok and cos_store.get_artifact("fixture", "s", art) is not None
+    emit("context_os.compress.pointers_valid", cos_pointers_ok)
+    emit("context_os.compress.footer", ("context_decompress(compression_id=" + cos_cid + ")") in cos_view)
+    emit("context_os.compress.l2_prefix", cos_struct["tier_l2"].startswith("[L2]"))
+    cos_exact = ""
+    cos_exact_cursor = ""
+    cos_pages_seen = 0
+    while True:
+        cos_args = {"compression_id": cos_cid, "tier": "exact", "limit": 400}
+        if cos_exact_cursor:
+            cos_args["cursor"] = cos_exact_cursor
+        cos_exact_res = cos_disp.call_tool("context_decompress", cos_args, cos_auth)
+        cos_exact += cos_exact_res["structuredContent"]["text"]
+        cos_exact_cursor = cos_exact_res["structuredContent"]["next_cursor"]
+        cos_pages_seen += 1
+        if not cos_exact_cursor or cos_pages_seen > 200:
+            break
+    emit("context_os.compress.exact_roundtrip",
+         cos_exact == cos_store.get_compression("fixture", "s", cos_cid)["source_text"] and cos_pages_seen > 1)
+    cos_dup = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries, "budget_chars": 900, "source": "fixture"}, cos_auth)
+    emit("context_os.compress.duplicate_idempotent",
+         cos_dup["structuredContent"]["duplicate"] is True
+         and cos_dup["structuredContent"]["compression_id"] == cos_cid)
+    cos_small_comp = cos_disp.call_tool("context_compress", {
+        "content": "short fixture content", "budget_chars": 4000, "include_checkpoint": False}, cos_auth)
+    cos_small = cos_small_comp["structuredContent"]
+    emit("context_os.pack.all_fit",
+         cos_small["omitted_receipts"] == 0 and cos_small["omitted_ledger_items"] == 0
+         and len(cos_small_comp["content"][0]["text"]) <= 4000)
+    cos_adaptive_res = cos_disp.call_tool("context_compress", {
+        "entries": cos_entries, "mode": "adaptive", "adaptive": {"l1": "model summary"},
+        "budget_chars": 900}, cos_auth)
+    cos_adaptive = cos_adaptive_res["structuredContent"]
+    emit("context_os.compress.adaptive_ok",
+         cos_adaptive["mode_used"] == "adaptive" and cos_adaptive["fallback"] is False
+         and "Fallback ledger:" in cos_adaptive_res["content"][0]["text"])
+    cos_fallback = cos_disp.call_tool("context_compress", {
+        "content": "adaptive fixture", "mode": "adaptive", "adaptive": {"l1": "   "},
+        "budget_chars": 900}, cos_auth)["structuredContent"]
+    emit("context_os.compress.adaptive_fallback",
+         cos_fallback["mode_used"] == "receipts" and cos_fallback["fallback"] is True)
+
+    cur_payload = {"v": 1, "op": "cs", "sid": "sc_fixture", "gen": 3, "qh": "h", "kind": "", "off": 2}
+    cur_token = cos_engine.encode_cursor(cur_payload)
+    emit("context_os.cursor.roundtrip", cos_engine.decode_cursor(cur_token, expected_op="cs") == cur_payload)
+    emit("context_os.cursor.matches", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_fixture", generation=3, bindings={"qh": "h", "kind": ""}))
+    emit("context_os.cursor.gen_mismatch", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_fixture", generation=4))
+    emit("context_os.cursor.scope_mismatch", cos_engine.cursor_matches(
+        cur_payload, op="cs", scope_id="sc_other", generation=3))
+    emit("context_os.cursor.wrong_op", cos_engine.cursor_matches(
+        cur_payload, op="as", scope_id="sc_fixture", generation=3))
+    emit("context_os.cursor.malformed_error", _raises(lambda: cos_engine.decode_cursor("v1.!!!", expected_op="cs")))
+    emit("context_os.cursor.stale_error", cos_engine.CursorError("stale", code=cos_constants.ERR_STALE_CURSOR).code == "stale_cursor")
+
+    def _cos_auth(token, p, s_):
+        try:
+            sc = cos_engine.authorize_scope(token, requested_project=p, requested_session=s_,
+                                             local_project="local", local_session="default")
+            return f"allow:{sc.project}/{sc.session}"
+        except cos_engine.ScopeDenied:
+            return "deny"
+        except cos_engine.ToolValidationError:
+            return "invalid"
+
+    cos_tok = {"project": "alpha", "session": "s1", "all_sessions": False}
+    cos_wild = {"project": "alpha", "session": "s1", "all_sessions": True}
+    emit("context_os.auth.in_scope", _cos_auth(cos_tok, "alpha", "s1") == "allow:alpha/s1")
+    emit("context_os.auth.cross_project", _cos_auth(cos_tok, "beta", "s1") == "deny")
+    emit("context_os.auth.cross_session", _cos_auth(cos_tok, "alpha", "s2") == "deny")
+    emit("context_os.auth.wild_other_session", _cos_auth(cos_wild, "alpha", "s2") == "allow:alpha/s2")
+    emit("context_os.auth.wild_cross_project", _cos_auth(cos_wild, "beta", "s2") == "deny")
+    emit("context_os.auth.local_defaults", _cos_auth(None, None, None) == "allow:local/default")
+    emit("context_os.auth.traversal_invalid", _cos_auth(None, "../escape", "s") == "invalid")
+
+    cos_validated_cp = cos_engine.validate_checkpoint({
+        "objective": "o", "expected_artifact": "a", "constraints": ["c"],
+        "read_only_scope": "", "findings": [{"finding": "f", "count": 3}],
+        "unresolved_questions": [], "next_action": "do next", "task_brief": "x" * 5000,
+    })
+    emit("context_os.checkpoint.brief_len", len(cos_validated_cp["task_brief"]))
+    emit("context_os.checkpoint.brief_marker", "task truncated" in cos_validated_cp["task_brief"])
+    emit("context_os.checkpoint.empty_objective_error", _raises(lambda: cos_engine.validate_checkpoint({
+        "objective": "  ", "expected_artifact": "a", "constraints": [], "read_only_scope": "",
+        "findings": [], "unresolved_questions": [], "next_action": "n"})))
+    emit("context_os.checkpoint.render_next", cos_engine.render_checkpoint_lines(cos_validated_cp)[-2] == "next: do next")
+    emit("context_os.checkpoint.effective_latest",
+         cos_engine.effective_instruction(cos_validated_cp, "latest") == "latest")
+    emit("context_os.checkpoint.effective_blank",
+         cos_engine.effective_instruction(cos_validated_cp, "   ") == "do next")
+
+    cos_candidates = [
+        {"id": "m1", "content": "alpha fact one", "category": "fact", "importance": 0.7, "score": 0.9, "created_at": cos_fixed},
+        {"id": "m2", "content": "alpha fact one", "category": "fact", "importance": 0.7, "score": 0.8, "created_at": cos_fixed},
+        {"id": "m3", "content": "alpha fact two", "category": "fact", "importance": 0.6, "score": 0.7, "created_at": cos_fixed},
+        {"id": "m4", "content": "alpha fact three", "category": "fact", "importance": 0.5, "score": 0.6, "created_at": cos_fixed},
+        {"id": "m5", "content": "unrelated gamma", "category": "fact", "importance": 0.2, "score": 0.1, "created_at": cos_fixed},
+    ]
+    cos_digest = cos_engine.build_memory_digest(cos_candidates, "alpha fact", max_items=2, max_chars=300)
+    emit("context_os.digest.unique", cos_digest["unique_count"])
+    emit("context_os.digest.selected", len(cos_digest["selected_ids"]))
+    emit("context_os.digest.omitted", cos_digest["omitted"])
+    emit("context_os.digest.consistent",
+         len(cos_digest["selected_ids"]) + cos_digest["omitted"] == cos_digest["unique_count"]
+         and len(cos_digest["text"]) <= 300)
+    emit("context_os.digest.selected_two", cos_digest["unique_count"] == 4 and cos_digest["omitted"] == 2)
+
+    cos_proto = CosProtocol(cos_disp)
+    cos_meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}}
+    def _cos_modern(method, params=None, rid=1):
+        merged = dict(params or {})
+        merged["_meta"] = dict(cos_meta)
+        return {"jsonrpc": "2.0", "id": rid, "method": method, "params": merged}
+    cos_disc = cos_proto.handle_message(_cos_modern("server/discover")).response["result"]
+    emit("context_os.protocol.discover_supported", cos_disc["supportedVersions"] == ["2026-07-28"])
+    emit("context_os.protocol.discover_cache", cos_disc["ttlMs"] > 0 and cos_disc["cacheScope"] == "public")
+    emit("context_os.protocol.result_type", cos_disc["resultType"] == "complete")
+    emit("context_os.protocol.capabilities_tools_only", cos_disc["capabilities"] == {"tools": {}})
+    emit("context_os.protocol.server_info", cos_disc["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "machina-context-os")
+    cos_bad_ver = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+        "io.modelcontextprotocol/clientCapabilities": {}}}}
+    emit("context_os.protocol.unsupported_version_code",
+         cos_proto.handle_message(cos_bad_ver).response["error"]["code"] == -32022)
+    cos_no_caps = {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}
+    emit("context_os.protocol.missing_capabilities_code",
+         cos_proto.handle_message(cos_no_caps).response["error"]["code"] == -32602)
+    emit("context_os.protocol.initialize_modern_code",
+         cos_proto.handle_message(_cos_modern("initialize")).response["error"]["code"] == -32601)
+    cos_legacy = cos_proto.handle_message({"jsonrpc": "2.0", "id": 4, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "c", "version": "1"}}})
+    emit("context_os.protocol.legacy_initialize_version",
+         cos_legacy.response["result"]["protocolVersion"] == "2025-06-18")
+    emit("context_os.protocol.legacy_ping",
+         cos_proto.handle_message({"jsonrpc": "2.0", "id": 5, "method": "ping", "params": {}}).response["result"] == {})
+    emit("context_os.protocol.unknown_tool_code",
+         cos_proto.handle_message(_cos_modern("tools/call", {"name": "nope", "arguments": {}})).response["error"]["code"] == -32602)
+    cos_bad_args = cos_proto.handle_message(_cos_modern("tools/call", {"name": "context_search", "arguments": {}}))
+    emit("context_os.protocol.tool_is_error", cos_bad_args.response["result"].get("isError") is True)
+    emit("context_os.protocol.mrtr_accepted",
+         "result" in cos_proto.handle_message(_cos_modern("tools/call", {
+             "name": "memory_remember", "arguments": {"content": "mrtr fixture"},
+             "inputResponses": {}, "requestState": "state"})).response)
+
+    cos_epoch_before = cos_store.scope_epoch("fixture", "s")
+    cos_mem1 = cos_store.save_memory("fixture", "s", memory_id="mem_" + "1" * 24, content="store fixture",
+                                     category="fact", importance=0.5, source="fixture", content_hash="h")
+    cos_mem2 = cos_store.save_memory("fixture", "s", memory_id="mem_" + "1" * 24, content="store fixture",
+                                     category="fact", importance=0.5, source="fixture", content_hash="h")
+    cos_epoch_after = cos_store.scope_epoch("fixture", "s")
+    emit("context_os.store.schema_version", cos_constants.STORE_SCHEMA_VERSION)
+    emit("context_os.store.duplicate_idempotent", cos_mem1["created"] is True and cos_mem2["created"] is False
+         and cos_mem2["duplicate"] is True)
+    emit("context_os.store.generation_bumps",
+         cos_epoch_before is not None and cos_epoch_after is not None
+         and cos_epoch_after[1] == cos_epoch_before[1] + 1)
+    import sqlite3 as _cos_sqlite3
+    cos_raw = _cos_sqlite3.connect(str(cos_store.path), isolation_level=None)
+    cos_raw.execute("BEGIN IMMEDIATE")
+    cos_raw.execute(
+        "INSERT INTO memories(project, session, id, content, category, importance, source, content_hash, created_at, access_count) "
+        "VALUES('fixture','s','mem_uncommitted','pending','fact',0.5,'fixture','h','x',0)")
+    cos_raw.close()
+    emit("context_os.store.uncommitted_invisible",
+         all(m["id"] != "mem_uncommitted" for m in cos_store.list_memories("fixture", "s")))
+    cos_raw2 = _cos_sqlite3.connect(str(cos_store.path))
+    cos_journal = cos_raw2.execute("PRAGMA journal_mode").fetchone()[0].lower()
+    cos_raw2.close()
+    emit("context_os.store.wal", cos_journal == "wal")
+    cos_store.close()
+
     print("\n".join(LINES))
     return 0
 

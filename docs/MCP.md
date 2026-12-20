@@ -110,6 +110,18 @@ The reverse direction (Machina as planner over OpenCode child sessions) is not e
 
 The `j9` gate journey proves the OpenCode → shim → Machina-session roundtrip end to end and SKIPs unless `opencode` is installed and the project has a registered `machina` server; the round trip, database token check, and unit + stdio-handshake coverage live in the interop test suite.
 
+## Context OS standalone MCP server
+
+Separately from the interop shim, Machina ships a portable context engine as a **stateless MCP 2026-07-28 server** (dual-era: legacy `initialize` clients still work). It exposes `context_checkpoint`, `context_compress`, `context_decompress`, `context_search`, `context_read`, `artifact_read`, `artifact_search`, `memory_digest`, `memory_remember`, and `memory_recall` over stdio and loopback Streamable HTTP, with reversible compression, adaptive summaries + fallback ledger, L1/L2 tiers, exact artifact recovery, omission disclosure, revision-bound cursors, token-scoped project/session isolation, and an Agent Plugins 1.0.0/1.1.0 package.
+
+```bash
+machina context-os serve --transport stdio
+machina context-os pair --project demo --session work
+machina context-os serve --transport http --token-file ~/.machina/context-os/token-demo-work
+```
+
+Modern requests carry per-request `_meta` version/capabilities and HTTP `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers; there is no session header or connection state. See [CONTEXT_OS.md](CONTEXT_OS.md) for the full tool, protocol, security, plugin, eval, and Lean verification contract.
+
 ## Scope and remaining work
 
 Only the schema subset enforced by `machina/connectors/policy.py` is accepted: typed values, properties/required, arrays, enum/const, numeric/string/item bounds and supported combinators. Unsupported constraints or malformed schemas fail closed rather than being silently ignored.

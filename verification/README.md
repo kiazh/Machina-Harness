@@ -2,19 +2,19 @@
 
 This directory contains the strongest honest, machine-checked verification deliverable
 that maps to this repository. It does **not** claim a literal formal proof of the full
-program (524 Python source files, 137 TypeScript source files, 34 Swift source files,
+program (538 Python source files, 137 TypeScript source files, 34 Swift source files,
 PostgreSQL, OS/network effects, and external LLM providers). See
 [`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) for the complete subsystem-by-subsystem
 matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (51
-  subsystem rows; 25 `PROVEN_MODEL+CONFORMANCE`, 20
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (52
+  subsystem rows; 26 `PROVEN_MODEL+CONFORMANCE`, 20
   `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 5 `CONFORMANCE`, 0 `NOT_MODELED`)
   plus live-scanned inventories of Python packages, gateway RPC methods (239 across
-  36 namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (36 modules, 1242
+  36 namespaces), REST routes (52), CLI surface (49 commands / 19 groups), TypeScript
+  UI features/tests, Swift sources/checks, and Lean theorems (37 modules, 1308
   theorems, 814 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
@@ -25,10 +25,12 @@ matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
   implementations in an isolated temporary HOME/working directory and prints
   deterministic `key=value` fixtures (no secrets, no database).
 - `conformance/expected_fixtures.txt` — checked-in golden fixture output.
+- `context_os_eval_results.json` — checked-in deterministic Context OS eval results
+  (token savings, answer/recovery quality, omission correctness; latency informational).
 - `run_verification.sh` — deterministic gate: Lean build, Lean model tests, real
   Python export through `IO.Process` + golden comparison + model↔fixture checks,
-  targeted pure Python pytest subset, targeted TypeScript UI tests, and Swift native
-  notch checks.
+  targeted pure Python pytest subset, deterministic Context OS evals, targeted
+  TypeScript UI tests, and Swift native notch checks.
 
 ## What is formally proven (Lean kernel, universal over models)
 
@@ -59,6 +61,7 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/PlatformRules.lean` | effect rank ordering (allow < ask < deny) and worst-effect aggregation; last-match rule selection model; plugin id grammar/length properties and uppercase rejection; entrypoint path safety; capability vocabulary; manifest validation contradictions and host limits |
 | `MachinaVerification/PluginLifecycle.lean` | wildcard glob matching (`*`/`?`/literals) with ASCII case-lowering; semantic-version grammar 2–4 numeric segments plus optional sign suffix bounds/rejections; SDK tool-name grammar and duplicate rejection; SDK request-handling decision precedence; registry unique registration/unregister filtering, hook vocabulary, timeout floor/default, three-failure circuit-breaker transition; loader decision precedence; constants |
 | `MachinaVerification/Recovery.lean` | claim reconciliation decisions (live/self claims never released; dead-instance or expired turn release clears the claim, appends one interruption marker, cancels pending approvals, preserves queued steering; mutation release; idempotent reconciliation) and agent/RPC restart loop guard (pending, hourly limit, cooldown, allowed) |
+| `MachinaVerification/ContextOS.lean` | standalone Context OS kernels: reversible compress/decompress roundtrip, view/tier independence, paged read roundtrip/bounds, adaptive-mode fallback, budget/omission/pointer invariants (`packLines` cost/subset/pointer/accounting/all-fit/omission), digest accounting/budget, checkpoint validation and instruction precedence, token scope authorization (project and pinned-session containment), cursor validity/invalidation/scope predicates and page bounds, stateless protocol metadata/capability checks and tools-only capability discovery, crash/restart store recovery atomicity/idempotence/schema preservation |
 | `MachinaVerification/Providers.lean` | provider alias canonicalization (`hermes-proxy→hermes`) and identity; per-provider reasoning-effort vocabularies, unset/valid/invalid normalization and kiro rejection; pricing selective cost summation (zero categories skipped, used missing rate unknown, zero total unknown), override provenance defaults/preservation, entry-rate presence; constants |
 | `MachinaVerification/MemoryStore.lean` | memory category vocabulary membership/rejection; importance/base-strength clamp bounds; age-days nonnegative/future zero; forgetting threshold iff/zero-threshold and importance decay-factor bounds; proposal kind/origin/title/payload bounds and pending-cap; teach key/content/notes bounds; bounded tool-name selection; brief budget cap; authority tier cases |
 | `MachinaVerification/Workspace.lean` | CR/LF/CRLF scan ordering and line-ending detection (default LF, CRLF, CR, mixed, no-terminator); language/LSP extension mappings and profile cases; revision token 32-lower-hex+digits format; quickopen subsequence/reflexive/append-left and bounded ranked take; review severity normalization/rank, compact findings caps, reviewed-count bound, constants |
@@ -101,9 +104,11 @@ model computations.
   crawl validators, core progress/models/session/deliverables/prompt/tool-view/
   triage/complexity/serialization helpers, question-broker lifecycle helpers, plugin
   glob/version/SDK/registry/request-handling helpers, and cron field/calendar/leap-day/
-  weekday, script dependency/allowlist/approval, and shell notify-retention helpers).
-  The checked-in golden file pins 927 deterministic key/value lines, and `MachinaTests`
-  executes 1132 model/conformance checks (cross-checking selected fixtures against Lean
+  weekday, script dependency/allowlist/approval, and shell notify-retention helpers),
+  plus Context OS engine/store/tool/protocol fixtures (`context_os.*`) and
+  deterministic evals.
+  The checked-in golden file pins 997 deterministic key/value lines, and `MachinaTests`
+  executes 1199 model/conformance checks (cross-checking selected fixtures against Lean
   model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,

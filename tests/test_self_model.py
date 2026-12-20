@@ -154,7 +154,7 @@ def test_canonical_counts_match_live_sources() -> None:
     from machina import cli
 
     assert counts["cli_commands"] == len(cli.app.registered_commands) == 49
-    assert counts["cli_groups"] == len(cli.app.registered_groups) == 18
+    assert counts["cli_groups"] == len(cli.app.registered_groups) == 19
 
     # Known drift found by the audit: the old map claimed 53 skins and omitted
     # two supported subscription auth flows.
@@ -188,6 +188,7 @@ def test_no_invented_backticked_names() -> None:
     allowed |= {
         "assembler",
         "config-set",
+        "context-os",
         "context.read",
         "context_prep",
         "context_prompt",
@@ -223,8 +224,9 @@ def test_deep_brief_has_no_secrets_or_private_paths() -> None:
 
 def test_deep_brief_size_and_depth_budget() -> None:
     text = _brief()
-    assert len(text) <= 34_000
-    assert get_token_count(text) <= 7_600
+    # Context OS (standalone server/CLI/plugin) adds ~300 chars of surface prose.
+    assert len(text) <= 34_600
+    assert get_token_count(text) <= 7_750
     for required in (
         "## Identity and scope",
         "## Architecture and request lifecycle",

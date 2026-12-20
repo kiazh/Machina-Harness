@@ -998,6 +998,166 @@ def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
       Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
       Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
 
+
+def runContextOSModels (st : IO.Ref Tally) : IO Unit := do
+  let _ := ContextOS.PROTOCOL_VERSION
+  check st "model.context_os.constants"
+    (ContextOS.TOOL_NAMES.length == 10 &&
+      ContextOS.MIN_BUDGET_CHARS == 640 && ContextOS.DEFAULT_BUDGET_CHARS == 3000 &&
+      ContextOS.MAX_BUDGET_CHARS == 8000 && ContextOS.CURSOR_VERSION == 1 &&
+      ContextOS.TOOL_LIST_PAGE_SIZE == 5 && ContextOS.STORE_SCHEMA_VERSION == 1 &&
+      ContextOS.validBudget ContextOS.DEFAULT_BUDGET_CHARS == true &&
+      ContextOS.validBudget 639 == false && ContextOS.validBudget 8001 == false)
+  let src : ContextOS.Source := ["alpha", "beta"]
+  let rec1 := ContextOS.compressModel src "rendered view" "tier1" "tier2" 900 "receipts" true
+  check st "model.context_os.roundtrip"
+    (ContextOS.decompressTierModel rec1 .exact == src &&
+      ContextOS.decompressTierModel (ContextOS.compressModel src "other view" "x" "y" 640 "adaptive" false) .exact == src)
+  check st "model.context_os.page_roundtrip"
+    (ContextOS.pageModel 0 (String.toList "abcd").length (String.toList "abcd") == String.toList "abcd" &&
+      (ContextOS.pageModel 1 2 (String.toList "abcd")).length ≤ 2 &&
+      (ContextOS.pageModel 0 2 (String.toList "abcd")) == String.toList "ab")
+  check st "model.context_os.adaptive"
+    ((ContextOS.compressModel src "v" "t1" "t2" 900 "adaptive" false).modeUsed == "receipts" &&
+      ContextOS.fallbackModel "adaptive" false == true &&
+      (ContextOS.compressModel src "v" "t1" "t2" 900 "adaptive" true).modeUsed == "adaptive" &&
+      ContextOS.fallbackModel "adaptive" true == false &&
+      (ContextOS.compressModel src "v" "t1" "t2" 900 "receipts" false).modeUsed == "receipts")
+  let l1 : ContextOS.Line := { text := "aaaa", pointer := some "ch_1", isReceipt := true }
+  let l2 : ContextOS.Line := { text := "bb", pointer := some "ch_2", isReceipt := true }
+  let l3 : ContextOS.Line := { text := "cccccc", pointer := none, isReceipt := false }
+  let big : ContextOS.Line := { text := "0123456789", pointer := some "art_1", isReceipt := false }
+  let packed := ContextOS.packLines 8 [l1, l2, l3]
+  let skipped := ContextOS.packLines 5 [big, l2]
+  let allFit := ContextOS.packLines 20 [l1, l2, l3]
+  check st "model.context_os.pack"
+    (packed.1.length == 2 && packed.2 == 8 &&
+      packed.1.length + ([l1, l2, l3].length - packed.1.length) == 3 &&
+      allFit.1.length == 3 && allFit.2 == 15 &&
+      skipped.1.length == 1 && skipped.2 == 3 &&
+      skipped.1.map (fun l => l.text) == ["bb"] &&
+      skipped.1.all (fun l => l.pointer.isSome) == true)
+  let cpv : ContextOS.CheckpointModel := { objective := "o", expectedArtifact := "a", nextAction := "n" }
+  check st "model.context_os.checkpoint"
+    (ContextOS.checkpointValid cpv == true &&
+      ContextOS.checkpointValid { objective := "", expectedArtifact := "a", nextAction := "n" } == false &&
+      ContextOS.effectiveInstructionModel "do next" (some "latest") == some "latest" &&
+      ContextOS.effectiveInstructionModel "do next" (some "") == some "do next" &&
+      ContextOS.effectiveInstructionModel "do next" none == some "do next")
+  check st "model.context_os.digest"
+    (ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 250, maxChars := 300 } == true &&
+      ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 1, chars := 250, maxChars := 300 } == false &&
+      ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 301, maxChars := 300 } == false)
+  let tok : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := false }
+  let wild : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := true }
+  check st "model.context_os.auth"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s1") "local" "default" == .allow { project := "alpha", session := "s1" } &&
+      ContextOS.authorizeModel (some tok) (some "beta") (some "s1") "local" "default" == .denyProject &&
+      ContextOS.authorizeModel (some tok) (some "alpha") (some "s2") "local" "default" == .denySession &&
+      ContextOS.authorizeModel (some wild) (some "alpha") (some "s2") "local" "default" == .allow { project := "alpha", session := "s2" } &&
+      ContextOS.authorizeModel (some wild) (some "beta") (some "s2") "local" "default" == .denyProject &&
+      ContextOS.authorizeModel none none none "local" "default" == .allow { project := "local", session := "default" } &&
+      ContextOS.authorizeModel (some wild) none none "local" "default" == .allow { project := "alpha", session := "s1" })
+  let cur : ContextOS.Cursor := { version := 1, op := "cs", scopeId := "sc_fixture", generation := 3, offset := 2 }
+  check st "model.context_os.cursor"
+    (ContextOS.cursorValid "cs" "sc_fixture" 3 cur == true &&
+      ContextOS.cursorValid "cs" "sc_fixture" 4 cur == false &&
+      ContextOS.cursorValid "cs" "sc_other" 3 cur == false &&
+      ContextOS.cursorValid "as" "sc_fixture" 3 cur == false &&
+      ContextOS.offsetValid 2 5 == true && ContextOS.offsetValid 6 5 == false)
+  check st "model.context_os.pages"
+    (ContextOS.pageEnd 0 10 100 == 10 && ContextOS.pageEnd 95 10 100 == 100 &&
+      ContextOS.pageEnd 95 10 100 ≤ 100 && 95 ≤ ContextOS.pageEnd 95 10 100 &&
+      ContextOS.pageEnd 95 10 100 > 95)
+  check st "model.context_os.protocol"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") true == .ok &&
+      ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") false == .missingCapabilities &&
+      ContextOS.checkMetaModel ["2026-07-28"] (some "1900-01-01") true == .unsupportedVersion &&
+      ContextOS.checkMetaModel ["2026-07-28"] none true == .missingMeta &&
+      ContextOS.contextOSCapabilities.tools == true && ContextOS.contextOSCapabilities.tasks == false)
+  let s0 : ContextOS.StoreState := {}
+  let s1 := ContextOS.stageModel s0 [("k", "v")]
+  check st "model.context_os.store_recovery"
+    (s1.committed == [] && s1.pending == [("k", "v")] &&
+      (ContextOS.crashModel s1).committed == [] &&
+      (ContextOS.commitModel s1).committed == [("k", "v")] &&
+      (ContextOS.commitModel s1).pending == [] &&
+      (ContextOS.crashModel (ContextOS.commitModel s1)).committed == [("k", "v")] &&
+      ContextOS.recoverModel (ContextOS.recoverModel s1) == ContextOS.recoverModel s1 &&
+      ContextOS.schemaCompatible s1 == true)
+
+def runContextOSFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixture st fx "context_os.tool_count" (toString ContextOS.TOOL_NAMES.length)
+  expectFixture st fx "context_os.tool_first" "context_checkpoint"
+  expectFixture st fx "context_os.tool_last" "memory_recall"
+  expectFixture st fx "context_os.protocol_version" ContextOS.PROTOCOL_VERSION
+  expectFixture st fx "context_os.cursor_version" (toString ContextOS.CURSOR_VERSION)
+  expectFixture st fx "context_os.page_size" (toString ContextOS.TOOL_LIST_PAGE_SIZE)
+  expectFixture st fx "context_os.checkpoint.brief_len" "1600"
+  expectFixture st fx "context_os.digest.unique" "4"
+  expectFixture st fx "context_os.digest.selected" "2"
+  expectFixture st fx "context_os.digest.omitted" "2"
+  expectFixture st fx "context_os.store.schema_version" (toString ContextOS.STORE_SCHEMA_VERSION)
+  expectFixtureTrue st fx "context_os.constants"
+  expectFixtureBool st fx "context_os.digest.consistent"
+    (ContextOS.digestConsistent { uniqueCount := 4, selectedCount := 2, omitted := 2, chars := 250, maxChars := 300 })
+  expectFixtureBool st fx "context_os.budget_default_valid" (ContextOS.validBudget ContextOS.DEFAULT_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_min_valid" (ContextOS.validBudget ContextOS.MIN_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_max_valid" (ContextOS.validBudget ContextOS.MAX_BUDGET_CHARS)
+  expectFixtureBool st fx "context_os.budget_below_invalid" (!ContextOS.validBudget 639)
+  expectFixtureBool st fx "context_os.budget_above_invalid" (!ContextOS.validBudget 8001)
+  expectFixtureTrue st fx "context_os.compress.exact_roundtrip"
+  expectFixtureTrue st fx "context_os.compress.within_budget"
+  expectFixtureTrue st fx "context_os.compress.disclosure"
+  expectFixtureTrue st fx "context_os.compress.pointers_valid"
+  expectFixtureTrue st fx "context_os.compress.adaptive_ok"
+  expectFixtureTrue st fx "context_os.compress.adaptive_fallback"
+  expectFixtureTrue st fx "context_os.pack.all_fit"
+  let cur : ContextOS.Cursor := { version := 1, op := "cs", scopeId := "sc_fixture", generation := 3, offset := 2 }
+  expectFixtureBool st fx "context_os.cursor.matches" (ContextOS.cursorValid "cs" "sc_fixture" 3 cur)
+  expectFixtureBool st fx "context_os.cursor.gen_mismatch" (ContextOS.cursorValid "cs" "sc_fixture" 4 cur)
+  expectFixtureBool st fx "context_os.cursor.scope_mismatch" (ContextOS.cursorValid "cs" "sc_other" 3 cur)
+  expectFixtureBool st fx "context_os.cursor.wrong_op" (ContextOS.cursorValid "as" "sc_fixture" 3 cur)
+  expectFixtureTrue st fx "context_os.cursor.roundtrip"
+  expectFixtureTrue st fx "context_os.cursor.malformed_error"
+  expectFixtureTrue st fx "context_os.cursor.stale_error"
+  let tok : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := false }
+  let wild : ContextOS.TokenScope := { project := "alpha", session := "s1", allSessions := true }
+  expectFixtureBool st fx "context_os.auth.in_scope"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s1") "local" "default" == .allow { project := "alpha", session := "s1" })
+  expectFixtureBool st fx "context_os.auth.cross_project"
+    (ContextOS.authorizeModel (some tok) (some "beta") (some "s1") "local" "default" == .denyProject)
+  expectFixtureBool st fx "context_os.auth.cross_session"
+    (ContextOS.authorizeModel (some tok) (some "alpha") (some "s2") "local" "default" == .denySession)
+  expectFixtureBool st fx "context_os.auth.wild_other_session"
+    (ContextOS.authorizeModel (some wild) (some "alpha") (some "s2") "local" "default" == .allow { project := "alpha", session := "s2" })
+  expectFixtureBool st fx "context_os.auth.wild_cross_project"
+    (ContextOS.authorizeModel (some wild) (some "beta") (some "s2") "local" "default" == .denyProject)
+  expectFixtureBool st fx "context_os.auth.local_defaults"
+    (ContextOS.authorizeModel none none none "local" "default" == .allow { project := "local", session := "default" })
+  expectFixtureTrue st fx "context_os.auth.traversal_invalid"
+  expectFixtureTrue st fx "context_os.checkpoint.brief_marker"
+  expectFixtureTrue st fx "context_os.checkpoint.empty_objective_error"
+  expectFixtureTrue st fx "context_os.checkpoint.render_next"
+  expectFixtureBool st fx "context_os.checkpoint.effective_latest"
+    (ContextOS.effectiveInstructionModel "do next" (some "latest") == some "latest")
+  expectFixtureBool st fx "context_os.checkpoint.effective_blank"
+    (ContextOS.effectiveInstructionModel "do next" (some "") == some "do next")
+  expectFixtureBool st fx "context_os.protocol.capabilities_tools_only"
+    (ContextOS.contextOSCapabilities.tools == true && ContextOS.contextOSCapabilities.tasks == false)
+  expectFixtureBool st fx "context_os.protocol.unsupported_version_code"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "1900-01-01") true == .unsupportedVersion)
+  expectFixtureBool st fx "context_os.protocol.missing_capabilities_code"
+    (ContextOS.checkMetaModel ["2026-07-28"] (some "2026-07-28") false == .missingCapabilities)
+  expectFixtureTrue st fx "context_os.protocol.result_type"
+  expectFixtureTrue st fx "context_os.protocol.discover_supported"
+  expectFixtureTrue st fx "context_os.protocol.discover_cache"
+  expectFixtureTrue st fx "context_os.protocol.initialize_modern_code"
+  expectFixtureTrue st fx "context_os.store.duplicate_idempotent"
+  expectFixtureTrue st fx "context_os.store.generation_bumps"
+  expectFixtureTrue st fx "context_os.store.uncommitted_invisible"
+  expectFixtureTrue st fx "context_os.store.wal"
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -1989,6 +2149,7 @@ def main (args : List String) : IO UInt32 := do
   runM5bModels st
   runM6Models st
   runM6Extras st
+  runContextOSModels st
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -3141,6 +3302,7 @@ def main (args : List String) : IO UInt32 := do
   runM7PluginFixtures st fx
   runM7JobsModels st
   runM7JobsFixtures st fx
+  runContextOSFixtures st fx
   runRecoveryModels st
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"

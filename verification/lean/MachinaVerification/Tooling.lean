@@ -538,7 +538,7 @@ structure CatalogCounts where
   uiSkins : Nat := 72
   slashCommands : Nat := 59
   cliCommands : Nat := 49
-  cliGroups : Nat := 18
+  cliGroups : Nat := 19
   deriving DecidableEq, Repr
 
 def canonicalCountsModel : CatalogCounts := {}
@@ -558,7 +558,7 @@ theorem catalog_pinned_counts :
     canonicalCountsModel.uiSkins = 72 ∧
     canonicalCountsModel.slashCommands = 59 ∧
     canonicalCountsModel.cliCommands = 49 ∧
-    canonicalCountsModel.cliGroups = 18 := by decide
+    canonicalCountsModel.cliGroups = 19 := by decide
 
 theorem catalog_core_tool_groups_positive :
     0 < canonicalCountsModel.toolGroups ∧ 0 < canonicalCountsModel.providers ∧

@@ -382,7 +382,7 @@ python -B -m tools.preview_installer --layout spotlight install
 | --- | --- |
 | **Turns** | Claim-backed sessions, resumable transcripts, goals, forks, exports, crash reconciliation |
 | **Approvals** | Ordered policy, digest-bound approvals, one-time claims, revalidation, fresh review after edits |
-| **Context** | Typed chunks, archive and fold, request fitting, omission disclosure, exact artifacts, `context_search` and `context_read` |
+| **Context** | Typed chunks, archive and fold, request fitting, omission disclosure, exact artifacts, `context_search` and `context_read`; standalone **Context OS** stateless MCP server + Agent Plugin with reversible compression, adaptive/L1/L2 tiers, exact artifacts, and provenance memory (`machina context-os`, [CONTEXT_OS.md](docs/CONTEXT_OS.md)) |
 | **Compaction** | Threshold compaction, LLM summary with deterministic fallback, recent-turn preservation, durable checkpoint |
 | **Memory** | Provenance-aware recall, hybrid retrieval, digest, correction and forgetting, personas, bounded RSI |
 | **Agents** | 75 roles, 71 curated specialist routes, custom YAML agents, child sessions, ledger, peer mailbox, team events |
@@ -421,6 +421,7 @@ Full contracts and failure semantics: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - [Token efficiency](docs/TOKEN_EFFICIENCY.md)
 - [Architecture scorecard](docs/ARCHITECTURE_SCORECARD.md)
 - [Context and memory](docs/CONTEXT_MEMORY_DEEP_DIVE.md)
+- [Context OS (portable MCP server, store, Agent Plugin, evals)](docs/CONTEXT_OS.md)
 - [OpenCode comparison](docs/platform/OPENCODE-COMPARISON.md)
 - [Operations](OPERATIONS.md)
 - [Security](SECURITY.md)

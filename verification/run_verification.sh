@@ -112,7 +112,17 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_contract_operations.py" \
   "$ROOT/tests/test_background_tasks.py" \
   "$ROOT/tests/test_cli_command_set.py" \
+  "$ROOT/tests/test_context_os_engine.py" \
+  "$ROOT/tests/test_context_os_store.py" \
+  "$ROOT/tests/test_context_os_mcp.py" \
+  "$ROOT/tests/test_context_os_http.py" \
+  "$ROOT/tests/test_context_os_cli.py" \
+  "$ROOT/tests/test_context_os_plugin_e2e.py" \
+  "$ROOT/tests/test_context_os_eval.py" \
   "$ROOT/tests/test_approval_service_parity.py"
+
+echo "==> Context OS deterministic evals"
+"$PY" "$ROOT/tools/eval_context_os.py"
 
 echo "==> TypeScript UI targeted tests"
 if (cd "$ROOT/ui" && node --test --test-reporter=spec \
