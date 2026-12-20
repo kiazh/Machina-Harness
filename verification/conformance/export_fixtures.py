@@ -4210,6 +4210,236 @@ def main() -> int:
          trimmed_updates[-1]["id"] == "k199" and
          all(item["id"] != "j2" for item in trimmed_updates))
 
+    # ── Work Receipts v0.1 verification kernels ──────────────────────────
+    from machina.receipts import canonical as wr_canonical
+    from machina.receipts import policy as wr_policy
+    from machina.receipts import rules as wr_rules
+    from machina.receipts import signing as wr_signing
+
+    emit("workreceipt.provenance.runtime_valid",
+         wr_rules.provenance_honest("runtime_bound", "machina", "turn_lifecycle") is True)
+    emit("workreceipt.provenance.observed_valid",
+         wr_rules.provenance_honest("observed_hook", "machina", "process_wrap") is True)
+    emit("workreceipt.provenance.inflation",
+         wr_rules.provenance_honest("runtime_bound", "machina", "process_wrap") is True)
+    emit("workreceipt.provenance.wrap_observed",
+         wr_rules.wrap_provenance(observed=True, self_reported=True) == "observed_hook")
+    emit("workreceipt.provenance.wrap_self",
+         wr_rules.wrap_provenance(observed=False, self_reported=True) == "self_reported")
+    emit("workreceipt.provenance.reexecuted_effective",
+         wr_rules.effective_provenance("runtime_bound", reexecuted=True) == "reexecuted")
+    emit("workreceipt.provenance.allowed",
+         wr_rules.provenance_allowed("runtime_bound", ["runtime_bound", "observed_hook"]) is True)
+    emit("workreceipt.provenance.disallowed",
+         wr_rules.provenance_allowed("self_reported", ["runtime_bound"]) is False)
+
+    emit("workreceipt.canonical.deterministic",
+         wr_canonical.canonical_json({"b": 1, "a": [True, None]}) == '{"a":[true,null],"b":1}' and
+         wr_canonical.canonical_json({"a": [True, None], "b": 1}) == '{"a":[true,null],"b":1}' and
+         wr_canonical.canonical_bytes({"b": 1, "a": [True, None]}) == b'{"a":[true,null],"b":1}' and
+         wr_canonical.sha256_json({"b": 1, "a": [True, None]}) ==
+           wr_canonical.sha256_text('{"a":[true,null],"b":1}'))
+    emit("workreceipt.canonical.rejects",
+         _raises(lambda: wr_canonical.canonical_json({"x": float("nan")})) and
+         _raises(lambda: wr_canonical.canonical_json({1: "key"})))
+
+    h_a = wr_canonical.sha256_text("a1")
+    h_b = wr_canonical.sha256_text("a2")
+    h_c = wr_canonical.sha256_text("b2")
+    wr_files = [
+        {"path": "b.py", "change": "added", "before_sha256": None, "after_sha256": h_c,
+         "binary": False, "size_after": 2},
+        {"path": "a.py", "change": "modified", "before_sha256": h_a, "after_sha256": h_b,
+         "binary": False, "size_after": 2},
+    ]
+    emit("workreceipt.diff.deterministic",
+         wr_rules.compute_diff_hash("abc", wr_files) ==
+           wr_rules.compute_diff_hash("abc", list(reversed(wr_files))) and
+         wr_rules.compute_diff_hash("abc", wr_files) !=
+           wr_rules.compute_diff_hash("abd", wr_files) and
+         wr_rules.compute_manifest_hash(wr_files) ==
+           wr_rules.compute_manifest_hash(list(reversed(wr_files))))
+    emit("workreceipt.coverage.gap",
+         wr_rules.coverage_gaps(["a.py"], ["a.py", "b.py"]) == ["b.py"] and
+         wr_rules.coverage_gaps(["a.py"], ["a.py"]) == [])
+    emit("workreceipt.coverage.missing",
+         wr_rules.missing_receipt_files(["a.py"], ["b.py"]) == ["a.py"])
+    mismatches = wr_rules.file_hash_mismatches([wr_files[1]], {"a.py": h_c})
+    emit("workreceipt.file.mismatch",
+         len(mismatches) == 1 and mismatches[0]["code"] == "file_hash_mismatch")
+    emit("workreceipt.file.symlink_path",
+         wr_canonical.resolve_inside(Path("/tmp"), "../escape") is None and
+         wr_canonical.safe_relative_path("/abs") is None and
+         wr_canonical.safe_relative_path("a/../b") is None and
+         wr_canonical.safe_relative_path("a/b.py") == "a/b.py")
+
+    digest = wr_canonical.sha256_text("approval-digest")
+    wr_approval = {
+        "approval_id": "req-1", "digest": digest, "status": "completed",
+        "consumed": True, "claim_count": 1, "principal": "tui", "agent_id": "harness",
+        "resolved_at": "2026-12-20T12:00:00Z", "expires_at": "2026-12-20T12:10:00Z",
+        "proposal": {"operation": "process.exec", "tool": "terminal",
+                     "argv": ["pytest", "-q"], "cwd": ".", "content_digest": ""},
+    }
+    wr_action = {
+        "index": 0, "ts": "2026-12-20T12:00:05Z", "operation": "process.exec",
+        "tool": "terminal", "argv": ["pytest", "-q"], "cwd": ".", "content_digest": "",
+        "approval_id": "req-1", "approval_digest": digest, "approval_required": True,
+        "authority": "approval", "status": "completed",
+    }
+    emit("workreceipt.approval.valid",
+         wr_rules.approval_action_violations([wr_action], [wr_approval], []) == [])
+    bad_digest = {**wr_action, "approval_digest": wr_canonical.sha256_text("other")}
+    emit("workreceipt.approval.digest_mismatch",
+         any(item["code"] == "approval_digest_mismatch"
+             for item in wr_rules.approval_action_violations([bad_digest], [wr_approval], [])))
+    expired_approval = {**wr_approval, "expires_at": "2026-12-20T12:00:01Z"}
+    emit("workreceipt.approval.expired",
+         any(item["code"] == "approval_expired"
+             for item in wr_rules.approval_action_violations([wr_action], [expired_approval], [])))
+    replay_action = {**wr_action, "index": 1}
+    emit("workreceipt.approval.replay",
+         any(item["code"] == "approval_replay"
+             for item in wr_rules.approval_action_violations(
+                 [wr_action, replay_action], [wr_approval], [])))
+    self_approval = {**wr_approval, "principal": "agent:harness"}
+    emit("workreceipt.approval.self_approved",
+         any(item["code"] == "approval_self_approved"
+             for item in wr_rules.approval_action_violations([wr_action], [self_approval], [])))
+    scope_action = {**wr_action, "argv": ["pytest", "-q", "-k", "other"]}
+    emit("workreceipt.approval.scope_mismatch",
+         any(item["code"] == "approval_scope_mismatch"
+             for item in wr_rules.approval_action_violations([scope_action], [wr_approval], [])))
+    grant_action = {"index": 0, "ts": "2026-12-20T12:00:05Z", "operation": "process.exec",
+                    "tool": "terminal", "approval_id": None, "authority": "grant",
+                    "grant_id": "g1", "grant_revoked": True, "capabilities": [],
+                    "status": "completed"}
+    grant = {"grant_id": "g1", "capability": "process.exec", "scope_type": "file",
+             "scope_path": "", "revoked": True}
+    emit("workreceipt.approval.grant_revoked",
+         any(item["code"] == "grant_revoked"
+             for item in wr_rules.approval_action_violations([grant_action], [], [grant])))
+
+    final_at = "2026-12-20T12:00:10Z"
+    good_check = {"id": "check_0", "command": "pytest -q", "exit_code": 0, "result": "pass",
+                  "on_final_diff": True, "completed_at": "2026-12-20T12:00:12Z",
+                  "declared": True, "tamper": {"tests_modified": False,
+                  "outside_scope": False, "skipped": False}}
+    emit("workreceipt.check.final_valid",
+         wr_rules.check_violations([good_check], final_diff_at=final_at) == [])
+    stale_check = {**good_check, "completed_at": "2026-12-20T12:00:09Z"}
+    emit("workreceipt.check.stale",
+         any(item["code"] == "check_stale"
+             for item in wr_rules.check_violations([stale_check], final_diff_at=final_at)))
+    tampered_check = {**good_check, "tamper": {"tests_modified": True,
+                       "outside_scope": False, "skipped": False}}
+    emit("workreceipt.check.tamper_flag",
+         any(item["code"] == "tests_modified"
+             for item in wr_rules.check_violations([tampered_check], final_diff_at=final_at)))
+    test_file = {"path": "tests/test_app.py", "change": "modified", "after_sha256": h_b,
+                 "before_sha256": h_a, "binary": False, "size_after": 2}
+    emit("workreceipt.test_edit.forbid",
+         any(item["code"] == "test_edit_outside_scope"
+             for item in wr_rules.test_edit_violations([test_file], [], {"test_edit_policy": "forbid"})))
+    test_approval = {**wr_approval, "approval_id": "req-test",
+                     "proposal": {**wr_approval["proposal"], "targets": ["tests/test_app.py"]}}
+    emit("workreceipt.test_edit.approved",
+         wr_rules.test_edit_violations([test_file], [test_approval],
+                                       {"test_edit_policy": "require_approval"}) == [])
+    emit("workreceipt.test_edit.unapproved",
+         any(item["code"] == "test_edit_outside_scope"
+             for item in wr_rules.test_edit_violations([test_file], [],
+                                                       {"test_edit_policy": "require_approval"})))
+
+    def _disclosure_receipt(omitted=0, complete=True, limits=None):
+        return {
+            "context": {"projection": {"omitted": omitted, "omission_disclosed": omitted > 0}},
+            "usage": {"usage_basis": "provider",
+                      "cost": {"known": True, "usd": 0.01, "unknown_calls": 0}},
+            "workspace": {"coverage_gaps": []},
+            "disclosures": {"complete": complete},
+            "limits_disclosed": ["does not prove correctness", "redaction is best effort",
+                                 "unobserved effects are not attested"] if limits is None else limits,
+        }
+
+    emit("workreceipt.disclosure.complete",
+         wr_rules.disclosure_violations(_disclosure_receipt()) == [] and
+         wr_rules.disclosure_flags(_disclosure_receipt())["complete"] is True)
+    emit("workreceipt.disclosure.false_complete",
+         any(item["code"] == "false_complete_claim"
+             for item in wr_rules.disclosure_violations(
+                 _disclosure_receipt(omitted=1, complete=True))))
+    emit("workreceipt.disclosure.missing_limits",
+         any(item["code"] == "limits_disclosed_missing"
+             for item in wr_rules.disclosure_violations(
+                 _disclosure_receipt(limits=[]))))
+
+    art_action = {**wr_action, "artifact": {"artifact_id": "art-1", "content_sha256": h_c}}
+    art_ref = [{"artifact_id": "art-1", "content_sha256": h_c}]
+    emit("workreceipt.artifact.valid", wr_rules.artifact_violations([art_action], art_ref) == [])
+    bad_art_action = {**wr_action, "artifact": {"artifact_id": "art-1", "content_sha256": h_b}}
+    emit("workreceipt.artifact.mismatch",
+         any(item["code"] == "artifact_hash_mismatch"
+             for item in wr_rules.artifact_violations([bad_art_action], art_ref)))
+
+    emit("workreceipt.policy.check_match",
+         wr_policy.check_matches("pytest -q", {"command": "pytest -q tests/", "declared": True}) and
+         not wr_policy.check_matches("pytest -q", {"command": "npm test", "declared": True}) and
+         not wr_policy.check_matches({"command": "pytest*", "declared_only": True},
+                                     {"command": "pytest -q", "declared": False}))
+    emit("workreceipt.policy.unsandboxed",
+         wr_policy.action_unsandboxed({"tool": "terminal", "operation": "process.exec",
+                                       "backend": "host", "mode": "ask"}) and
+         not wr_policy.action_unsandboxed({"tool": "terminal", "operation": "process.exec",
+                                           "backend": "sandbox", "mode": "sandbox"}) and
+         not wr_policy.action_unsandboxed({"tool": "read_file", "operation": "file.read",
+                                           "backend": "host", "mode": "ask"}))
+    emit("workreceipt.policy.model_allowed",
+         wr_policy.model_allowed({"provider": "testprovider", "resolved_model": "m",
+                                  "role": "agent"}, ["testprovider/*"]) and
+         not wr_policy.model_allowed({"provider": "other", "resolved_model": "m",
+                                      "role": "agent"}, ["testprovider/*"]))
+
+    wr_key = __import__("cryptography.hazmat.primitives.asymmetric.ed25519",
+                        fromlist=["Ed25519PrivateKey"]).Ed25519PrivateKey.generate()
+    wr_receipt = {
+        "receipt_version": "work-receipt-v0.1", "receipt_id": "wr-fixture",
+        "created_at": "2026-12-20T12:00:00Z", "producer": {"name": "machina"},
+        "provenance_level": "runtime_bound",
+        "provenance": {"level": "runtime_bound", "capture": "turn_lifecycle",
+                       "finalization": "settle"},
+        "task": {"prompt_sha256": wr_canonical.sha256_text("p"), "session_id": "s",
+                 "turn_id": "t"},
+        "workspace": {"vcs": "git", "files": wr_files,
+                      "manifest_hash": wr_rules.compute_manifest_hash(wr_files),
+                      "diff_hash": wr_rules.compute_diff_hash("abc", wr_files),
+                      "final_diff_at": final_at, "coverage_gaps": []},
+        "context": {"routes": [], "projection": {"omitted": 0, "omission_disclosed": False},
+                    "artifacts_referenced": [], "components": {}},
+        "authority": {"mode": "ask", "approvals": [], "grants": []},
+        "actions": [wr_action], "checks": [good_check],
+        "deliverables": {"files": []},
+        "usage": {"requests": 1, "usage_basis": "provider",
+                  "cost": {"known": True, "usd": 0.01, "unknown_calls": 0}},
+        "disclosures": {"complete": True},
+        "limits_disclosed": ["does not prove correctness", "redaction is best effort",
+                             "unobserved effects are not attested"],
+        "redaction": {"mode": "minimized", "raw_content_included": False},
+    }
+    signed_fixture = wr_signing.sign_receipt(wr_receipt, key=wr_key)
+    ok_sig, _detail = wr_signing.verify_ed25519_signature(
+        signed_fixture, signed_fixture["signatures"][0])
+    tampered_fixture = dict(signed_fixture)
+    tampered_fixture["receipt_id"] = "wr-tampered"
+    ok_bad, _detail2 = wr_signing.verify_ed25519_signature(
+        tampered_fixture, signed_fixture["signatures"][0])
+    emit("workreceipt.signing.roundtrip", bool(ok_sig))
+    emit("workreceipt.signing.tamper_rejected", not ok_bad)
+    emit("workreceipt.signing.labels",
+         signed_fixture["signatures"][0]["label"] == "unsigned-local" and
+         signed_fixture["signatures"][0]["identity"] == "untrusted-local-identity" and
+         signed_fixture["signatures"][0]["trust_anchor"] == "local-key")
+
     print("\n".join(LINES))
     return 0
 

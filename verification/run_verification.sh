@@ -112,7 +112,9 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_contract_operations.py" \
   "$ROOT/tests/test_background_tasks.py" \
   "$ROOT/tests/test_cli_command_set.py" \
-  "$ROOT/tests/test_approval_service_parity.py"
+  "$ROOT/tests/test_approval_service_parity.py" \
+  "$ROOT/tests/test_work_receipts_core.py" \
+  "$ROOT/tests/test_work_receipts_fraud.py"
 
 echo "==> TypeScript UI targeted tests"
 if (cd "$ROOT/ui" && node --test --test-reporter=spec \
@@ -121,7 +123,8 @@ if (cd "$ROOT/ui" && node --test --test-reporter=spec \
   test/auth.test.ts \
   test/gateway-restart.test.ts \
   test/restart-reload.test.ts \
-  test/protocol-parity.test.ts) >"$TMP/ui.log" 2>&1; then
+  test/protocol-parity.test.ts \
+  test/receipts.test.ts) >"$TMP/ui.log" 2>&1; then
   grep -E "^ℹ (tests|pass|fail)" "$TMP/ui.log" || true
 else
   cat "$TMP/ui.log"

@@ -998,6 +998,172 @@ def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
       Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
       Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
 
+def runWorkReceiptsModels (st : IO.Ref Tally) : IO Unit := do
+  check st "model.workreceipts.provenance"
+    (WorkReceipts.provenanceHonest .runtimeBound "machina" "turn_lifecycle" == true &&
+      WorkReceipts.provenanceHonest .runtimeBound "machina" "process_wrap" == false &&
+      WorkReceipts.provenanceHonest .observedHook "machina" "process_wrap" == true &&
+      WorkReceipts.provenanceHonest .reexecuted "machina" "turn_lifecycle" == false &&
+      WorkReceipts.wrapProvenance true true == .observedHook &&
+      WorkReceipts.wrapProvenance false true == .selfReported &&
+      WorkReceipts.wrapProvenance false false == .selfReported &&
+      WorkReceipts.effectiveProvenance .runtimeBound true == .reexecuted &&
+      WorkReceipts.provenanceAllowed .runtimeBound [.runtimeBound, .observedHook] == true &&
+      WorkReceipts.provenanceAllowed .selfReported [.runtimeBound] == false)
+  let entryA : WorkReceipts.FileDigest :=
+    { path := "a.py", beforeHash := some "h1", afterHash := some "h2" }
+  let entryB : WorkReceipts.FileDigest :=
+    { path := "b.py", beforeHash := none, afterHash := some "h3" }
+  let entryBad : WorkReceipts.FileDigest :=
+    { path := "a.py", beforeHash := some "h1", afterHash := some "hX" }
+  check st "model.workreceipts.hash_coverage"
+    (WorkReceipts.hashesMatch [entryA] [entryA, entryB] == true &&
+      WorkReceipts.hashesMatch [entryBad] [entryA] == false &&
+      WorkReceipts.coverageGaps ["a.py"] ["a.py", "b.py"] == ["b.py"] &&
+      WorkReceipts.coverageGaps ["a.py", "b.py"] ["a.py"] == [] &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryA] == true &&
+      WorkReceipts.diffBindingOk "abc" "abd" [entryA] [entryA] == false &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryB] == false &&
+      WorkReceipts.diffBindingOk "abc" "abc" [entryA] [entryA, entryB] == false)
+  let ap : WorkReceipts.Approval :=
+    { approvalId := "req-1", digest := "d1", status := "completed", consumed := true,
+      claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 5,
+      expiresAt := 100, proposalArgv := ["pytest", "-q"] }
+  let action : WorkReceipts.Action :=
+    { approvalId := "req-1", approvalDigest := "d1", argv := ["pytest", "-q"], executedAt := 10 }
+  let replay : WorkReceipts.Action := { action with executedAt := 11 }
+  let expiredAction : WorkReceipts.Action := { action with executedAt := 200 }
+  let wrongScope : WorkReceipts.Action := { action with argv := ["pytest", "-q", "-k", "x"] }
+  let selfApproval : WorkReceipts.Approval := { ap with principal := "agent:harness" }
+  check st "model.workreceipts.approval_binding"
+    (WorkReceipts.approvalValidFor action ap == true &&
+      WorkReceipts.approvalValidFor expiredAction ap == false &&
+      WorkReceipts.approvalValidFor wrongScope ap == false &&
+      WorkReceipts.approvalValidFor action selfApproval == false &&
+      WorkReceipts.approvalValidFor action { ap with claimCount := 2 } == false &&
+      WorkReceipts.approvalValidFor action { ap with consumed := false } == false &&
+      WorkReceipts.noReplayPair action replay == false &&
+      WorkReceipts.noReplayPair action { action with approvalId := "req-2" } == true &&
+      WorkReceipts.approvalBindingOk [action] [ap] == true &&
+      WorkReceipts.approvalBindingOk [{ action with approvalDigest := "d2" }] [ap] == false)
+  let grantAction : WorkReceipts.Action :=
+    { approvalId := "", authority := "grant", grantId := "g1", grantRevoked := true,
+      grantCapability := "file.read", grantOperation := "process.exec" }
+  check st "model.workreceipts.grant_scope"
+    (WorkReceipts.grantOk grantAction == false &&
+      WorkReceipts.grantOk { grantAction with grantRevoked := false, grantCapability := "process.exec" } == true)
+  let okCheck : WorkReceipts.Check :=
+    { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+      completedAt := 10, finalDiffAt := 5 }
+  check st "model.workreceipts.check_final_diff"
+    (WorkReceipts.checkValid okCheck == true &&
+      WorkReceipts.checkValid { okCheck with completedAt := 4 } == false &&
+      WorkReceipts.checkValid { okCheck with onFinalDiff := false } == false &&
+      WorkReceipts.checkValid { okCheck with testsModified := true } == false &&
+      WorkReceipts.checkValid { okCheck with skipped := true } == false &&
+      WorkReceipts.checkValid { okCheck with exitCode := 1, result := "fail" } == false)
+  check st "model.workreceipts.test_edits"
+    (WorkReceipts.testEditFlagged "forbid" "tests/test_app.py" [] == true &&
+      WorkReceipts.testEditFlagged "forbid" "src/app.py" [] == false &&
+      WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["tests/test_app.py"] == false &&
+      WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["src/app.py"] == true &&
+      WorkReceipts.testEditFlagged "allow" "tests/test_app.py" [] == false)
+  let refs : List WorkReceipts.ArtifactRef := [{ artifactId := "art-1", contentHash := "h1" }]
+  let used : List WorkReceipts.ActionArtifact :=
+    [{ actionIndex := 0, artifactId := "art-1", contentHash := "h1" }]
+  check st "model.workreceipts.artifacts"
+    (WorkReceipts.artifactBindingOk refs used == true &&
+      WorkReceipts.artifactBindingOk refs [{ actionIndex := 0, artifactId := "art-1", contentHash := "h2" }] == false)
+  check st "model.workreceipts.disclosures"
+    (WorkReceipts.completeFlags
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 1, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := true } == false &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := true, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 3, claimsComplete := false } == true &&
+      WorkReceipts.disclosureConsistent
+        { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+          limitsCount := 2, claimsComplete := false } == false)
+  let gate : WorkReceipts.GateInput :=
+    { provenance := .runtimeBound, allowedProvenance := [.runtimeBound, .observedHook],
+      declaredRequired := ["pytest -q"], passedCheckCommands := ["pytest -q"],
+      unsandboxedActions := 1, maxUnsandboxed := some 2, requireKnownCost := true,
+      costKnown := true, modelsAllowed := true, componentsAllowed := true,
+      approvalsOk := true, limitsDisclosed := true, basePolicyFromBaseRef := true,
+      baseCommitAncestor := true }
+  check st "model.workreceipts.policy_gate"
+    (WorkReceipts.policyGatePass gate == true &&
+      WorkReceipts.policyGatePass { gate with allowedProvenance := [.selfReported] } == false &&
+      WorkReceipts.policyGatePass { gate with passedCheckCommands := [] } == false &&
+      WorkReceipts.policyGatePass { gate with unsandboxedActions := 3 } == false &&
+      WorkReceipts.policyGatePass { gate with costKnown := false } == false &&
+      WorkReceipts.policyGatePass { gate with modelsAllowed := false } == false &&
+      WorkReceipts.policyGatePass { gate with componentsAllowed := false } == false &&
+      WorkReceipts.policyGatePass { gate with approvalsOk := false } == false &&
+      WorkReceipts.policyGatePass { gate with limitsDisclosed := false } == false &&
+      WorkReceipts.policyGatePass { gate with basePolicyFromBaseRef := false } == false &&
+      WorkReceipts.policyGatePass { gate with baseCommitAncestor := false } == false)
+  check st "model.workreceipts.base_policy"
+    (WorkReceipts.baseBranchPolicyOk "main" "main" true == true &&
+      WorkReceipts.baseBranchPolicyOk "refs/heads/main" "main" true == true &&
+      WorkReceipts.baseBranchPolicyOk "feature" "main" true == false &&
+      WorkReceipts.baseBranchPolicyOk "main" "main" false == false)
+
+def runWorkReceiptsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  expectFixtureTrue st fx "workreceipt.provenance.runtime_valid"
+  expectFixtureTrue st fx "workreceipt.provenance.observed_valid"
+  expectFixtureFalse st fx "workreceipt.provenance.inflation"
+  expectFixtureBool st fx "workreceipt.provenance.wrap_observed"
+    (WorkReceipts.wrapProvenance true true == .observedHook)
+  expectFixtureBool st fx "workreceipt.provenance.wrap_self"
+    (WorkReceipts.wrapProvenance false true == .selfReported)
+  expectFixtureBool st fx "workreceipt.provenance.reexecuted_effective"
+    (WorkReceipts.effectiveProvenance .runtimeBound true == .reexecuted)
+  expectFixtureTrue st fx "workreceipt.provenance.allowed"
+  -- Python fixture asserts provenance_allowed("self_reported", ["runtime_bound"]) is False
+  expectFixtureBool st fx "workreceipt.provenance.disallowed"
+    (WorkReceipts.provenanceAllowed .selfReported [.runtimeBound] == false)
+  expectFixtureBool st fx "workreceipt.check.final_valid"
+    (WorkReceipts.checkValid
+      { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+        completedAt := 12, finalDiffAt := 10 } == true)
+  expectFixtureBool st fx "workreceipt.check.stale"
+    (WorkReceipts.checkValid
+      { declared := true, exitCode := 0, result := "pass", onFinalDiff := true,
+        completedAt := 9, finalDiffAt := 10 } == false)
+  expectFixtureBool st fx "workreceipt.test_edit.forbid"
+    (WorkReceipts.testEditFlagged "forbid" "tests/test_app.py" [] == true)
+  expectFixtureBool st fx "workreceipt.test_edit.approved"
+    (WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" ["tests/test_app.py"] == false)
+  expectFixtureBool st fx "workreceipt.test_edit.unapproved"
+    (WorkReceipts.testEditFlagged "require_approval" "tests/test_app.py" [] == true)
+  expectFixtureBool st fx "workreceipt.disclosure.complete"
+    (WorkReceipts.disclosureConsistent
+      { omissions := 0, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+        limitsCount := 3, claimsComplete := true } == true)
+  expectFixtureBool st fx "workreceipt.disclosure.false_complete"
+    (WorkReceipts.disclosureConsistent
+      { omissions := 1, unknownCost := false, coverageGapCount := 0, partialUsage := false,
+        limitsCount := 3, claimsComplete := true } == false)
+  expectFixtureBool st fx "workreceipt.approval.valid"
+    (WorkReceipts.approvalValidFor
+      { approvalId := "req-1", approvalDigest := "d", argv := ["pytest", "-q"], executedAt := 5 }
+      { approvalId := "req-1", digest := "d", status := "completed", consumed := true,
+        claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 0,
+        expiresAt := 10, proposalArgv := ["pytest", "-q"] } == true)
+  expectFixtureBool st fx "workreceipt.approval.expired"
+    (WorkReceipts.approvalValidFor
+      { approvalId := "req-1", approvalDigest := "d", argv := ["pytest", "-q"], executedAt := 11 }
+      { approvalId := "req-1", digest := "d", status := "completed", consumed := true,
+        claimCount := 1, principal := "tui", agentId := "harness", resolvedAt := 0,
+        expiresAt := 10, proposalArgv := ["pytest", "-q"] } == false)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -3142,6 +3308,8 @@ def main (args : List String) : IO UInt32 := do
   runM7JobsModels st
   runM7JobsFixtures st fx
   runRecoveryModels st
+  runWorkReceiptsModels st
+  runWorkReceiptsFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

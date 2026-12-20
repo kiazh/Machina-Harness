@@ -2,20 +2,20 @@
 
 This directory contains the strongest honest, machine-checked verification deliverable
 that maps to this repository. It does **not** claim a literal formal proof of the full
-program (524 Python source files, 137 TypeScript source files, 34 Swift source files,
+program (545 Python source files, 138 TypeScript source files, 34 Swift source files,
 PostgreSQL, OS/network effects, and external LLM providers). See
 [`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) for the complete subsystem-by-subsystem
 matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (51
-  subsystem rows; 25 `PROVEN_MODEL+CONFORMANCE`, 20
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (52
+  subsystem rows; 26 `PROVEN_MODEL+CONFORMANCE`, 20
   `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 5 `CONFORMANCE`, 0 `NOT_MODELED`)
-  plus live-scanned inventories of Python packages, gateway RPC methods (239 across
-  36 namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (36 modules, 1242
-  theorems, 814 `#guard`s at last regeneration).
+  plus live-scanned inventories of Python packages, gateway RPC methods (242 across
+  37 namespaces), REST routes (52), CLI surface (49 commands / 19 groups), TypeScript
+  UI features/tests, Swift sources/checks, and Lean theorems (37 modules, 1295
+  theorems, 831 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -70,6 +70,7 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/BuiltinTools.lean` | private-part/private-file policy with env-prefix exception and append closure; read/edit/page byte bounds; symlink/regular/hard-link checks; command allowlist/blocked args; localhost URL and external-network decision; compute languages/argv/shell payload/timeout/snapshot match; sandbox class/isolation/runtime mapping; crawl bounded ints/constants |
 | `MachinaVerification/CoreSupport.lean` | stagnation round/trailing-K decision; cache-hit/source coherence; context-token fallback accounting; session-create validation precedence/initial state; deliverable cap/basename/satisfied-unmet/scratch; retention gate/preserved types; prompt preview/exempt append/page-refusal/upstream truncation; triage resolution; complexity caps/levels; preselect token filter; embedding-token parse bound |
 | `MachinaVerification/QuestionBroker.lean` | broker bind/unbind lookup replacement/removal; session pending cancellation membership; ask admission precedence/accepted-iff; answer acceptance conditions/rejections/done/cancel-blank bypass; second-answer rejection; question/answer/label/description caps; skip-text substitution; constants |
+| `MachinaVerification/WorkReceipts.lean` | provenance honesty/no-inflation/wrapper labels/reexecuted effective level; file hash + diff binding and coverage gaps; approval digest → one-shot claim → action binding (replay, expiry, scope, self-approval, grant revocation) and artifact hash binding; check-on-final-diff/tamper/test-edit scope rules; mandatory limit disclosures/false-complete rejection; policy gate (provenance, required checks, unsandboxed cap, cost, models/components, approvals, limits) and base-branch policy source |
 
 `MachinaTests` also executes concrete model checks (`#guard` examples live in each
 module) and cross-checks selected fixtures from the real Python export against Lean
@@ -100,10 +101,12 @@ model computations.
   opencli/Apple validation and design ranking, builtin file/terminal/compute/sandbox/
   crawl validators, core progress/models/session/deliverables/prompt/tool-view/
   triage/complexity/serialization helpers, question-broker lifecycle helpers, plugin
-  glob/version/SDK/registry/request-handling helpers, and cron field/calendar/leap-day/
-  weekday, script dependency/allowlist/approval, and shell notify-retention helpers).
-  The checked-in golden file pins 927 deterministic key/value lines, and `MachinaTests`
-  executes 1132 model/conformance checks (cross-checking selected fixtures against Lean
+  glob/version/SDK/registry/request-handling helpers, cron field/calendar/leap-day/
+  weekday, script dependency/allowlist/approval, shell notify-retention helpers, and
+  Work Receipt canonicalization/hash/coverage/approval/check/disclosure/artifact/policy/signing
+  kernels).
+  The checked-in golden file pins 966 deterministic key/value lines, and `MachinaTests`
+  executes 1159 model/conformance checks (cross-checking selected fixtures against Lean
   model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
