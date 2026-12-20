@@ -998,6 +998,243 @@ def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
       Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
       Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
 
+def runControlPlaneModels (st : IO.Ref Tally) : IO Unit := do
+  -- Governed control plane: worktrees/ship, triggers, team, durable turns, push.
+  check st "model.control_plane.worktree_bounds_cleanup"
+    (ControlPlane.boundsDecisionModel
+        { activeCount := 2, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 } == true &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 8, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 } == false &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 2, maxActive := some 8, freeBytes := 100, minFreeBytes := 512 } == false &&
+      ControlPlane.boundsDecisionModel
+        { activeCount := 64, maxActive := some 1000, freeBytes := 0, minFreeBytes := 0 } == false &&
+      ControlPlane.clampMaxActiveModel none == 8 &&
+      ControlPlane.clampMaxActiveModel (some 0) == 1 &&
+      ControlPlane.clampMaxActiveModel (some 999) == 64 &&
+      ControlPlane.cleanupDecisionModel .active true 0 false == "retain" &&
+      ControlPlane.cleanupDecisionModel .active false 2 false == "retain" &&
+      ControlPlane.cleanupDecisionModel .active false 0 false == "remove" &&
+      ControlPlane.cleanupDecisionModel .active true 0 true == "remove" &&
+      ControlPlane.cleanupDecisionModel .retained true 0 false == "noop" &&
+      ControlPlane.cleanupDecisionModel .merged false 0 false == "noop" &&
+      ControlPlane.cleanupDecisionModel .creating false 0 false == "remove" &&
+      ControlPlane.cleanupDecisionModel .removed true 0 false == "noop")
+  check st "model.control_plane.ship_gate"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" false == true &&
+      ControlPlane.executeGateModel false "planned" "abc" "abc" "abc" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abd" "abc" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abc" "def" false == false &&
+      ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" true == false &&
+      ControlPlane.executeGateModel true "committed" "abc" "abc" "abc" false == false)
+  check st "model.control_plane.trigger_ingest_transitions"
+    (ControlPlane.decideIngestModel false true true true true false true true ==
+        "reject_secret_missing" &&
+      ControlPlane.decideIngestModel true false true true true false true true ==
+        "reject_signature" &&
+      ControlPlane.decideIngestModel true true false true true false true true ==
+        "reject_disabled" &&
+      ControlPlane.decideIngestModel true true true false true false true true ==
+        "reject_payload_too_large" &&
+      ControlPlane.decideIngestModel true true true true false false true true ==
+        "reject_unknown_event" &&
+      ControlPlane.decideIngestModel true true true true true true true true == "duplicate" &&
+      ControlPlane.decideIngestModel true true true true true false false true ==
+        "reject_rate_limited" &&
+      ControlPlane.decideIngestModel true true true true true false true true ==
+        "pending_approval" &&
+      ControlPlane.decideIngestModel true true true true true false true false == "queued" &&
+      ControlPlane.canTransitionModel "pending_approval" "approved" == true &&
+      ControlPlane.canTransitionModel "pending_approval" "running" == false &&
+      ControlPlane.canTransitionModel "queued" "running" == true &&
+      ControlPlane.canTransitionModel "completed" "queued" == false &&
+      ControlPlane.canTransitionModel "completed" "completed" == true)
+  check st "model.control_plane.team_roles_acl"
+    (ControlPlane.roleAllowsModel .admin .teamManage == false &&
+      ControlPlane.roleAllowsModel .owner .teamManage == true &&
+      ControlPlane.roleAllowsModel .member .memberInvite == false &&
+      ControlPlane.roleAllowsModel .viewer .sessionRead == true &&
+      ControlPlane.roleAllowsModel .admin .memberInvite == true &&
+      ControlPlane.canAssignRoleModel .admin .owner == false &&
+      ControlPlane.canAssignRoleModel .owner .member == true &&
+      ControlPlane.canRemoveMemberModel .owner .owner false 1 == false &&
+      ControlPlane.canRemoveMemberModel .owner .owner false 2 == true &&
+      ControlPlane.canChangeRoleModel .owner .owner .admin true 2 == false &&
+      ControlPlane.canChangeRoleModel .owner .viewer .owner false 1 == false &&
+      ControlPlane.canChangeRoleModel .owner .owner .admin false 1 == false &&
+      ControlPlane.canChangeRoleModel .owner .member .viewer false 1 == true &&
+      ControlPlane.canChangeRoleModel .admin .member .viewer false 1 == true &&
+      ControlPlane.canChangeRoleModel .admin .member .admin false 1 == false &&
+      (ControlPlane.transferRolesModel .owner .member false 1).isSome == true &&
+      (ControlPlane.transferRolesModel .owner .owner true 2).isSome == false &&
+      (ControlPlane.transferRolesModel .admin .member false 1).isSome == false &&
+      ControlPlane.canGrantAccessModel .manage .read == true &&
+      ControlPlane.canGrantAccessModel .write .read == false &&
+      ControlPlane.canGrantAccessModel .manage .none == false &&
+      ControlPlane.effectiveSessionAccessModel true (some .viewer) none none == .manage &&
+      ControlPlane.effectiveSessionAccessModel false (some .member) (some .read) (some .manage) == .manage &&
+      ControlPlane.invitationUsableModel false false false == true &&
+      ControlPlane.invitationUsableModel true false false == false &&
+      ControlPlane.roleRank .owner > ControlPlane.roleRank .admin &&
+      ControlPlane.roleRank .admin > ControlPlane.roleRank .member &&
+      ControlPlane.roleRank .member > ControlPlane.roleRank .viewer)
+  check st "model.control_plane.durable_turns"
+    (ControlPlane.canClaimRowModel .queued false false false == true &&
+      ControlPlane.canClaimRowModel .running true true true == false &&
+      ControlPlane.canClaimRowModel .running false true false == true &&
+      ControlPlane.canClaimRowModel .completed true true false == false &&
+      ControlPlane.recoveryActionModel .queued false false false == "keep_queued" &&
+      ControlPlane.recoveryActionModel .running false true false == "mark_interrupted" &&
+      ControlPlane.recoveryActionModel .running true true true == "noop" &&
+      ControlPlane.recoveryActionModel .completed true true false == "noop" &&
+      ControlPlane.canCancelStatusModel .running == true &&
+      ControlPlane.canCancelStatusModel .cancelled == false &&
+      ControlPlane.rowStatusForTerminalReasonModel "completed" false == "completed" &&
+      ControlPlane.rowStatusForTerminalReasonModel "cancelled" false == "cancelled" &&
+      ControlPlane.rowStatusForTerminalReasonModel "aborted" true == "interrupted" &&
+      ControlPlane.rowStatusForTerminalReasonModel "aborted" false == "failed" &&
+      ControlPlane.MAX_QUEUED_TURNS == 200 && ControlPlane.MAX_TEXT_CHARS == 20000 &&
+      ControlPlane.MAX_IDEMPOTENCY_CHARS == 128 && ControlPlane.CLAIM_TTL_SECONDS == 360)
+  check st "model.control_plane.push_dedupe_limits"
+    (ControlPlane.notificationActionModel true true true == "suppress_duplicate" &&
+      ControlPlane.notificationActionModel true false true == "suppress_disabled" &&
+      ControlPlane.notificationActionModel true false false == "suppress_expired" &&
+      ControlPlane.notificationActionModel false false false == "deliver" &&
+      ControlPlane.failureActionModel (some 201) 0 5 == "ok" &&
+      ControlPlane.failureActionModel (some 404) 0 5 == "delete" &&
+      ControlPlane.failureActionModel (some 410) 0 5 == "delete" &&
+      ControlPlane.failureActionModel (some 400) 0 5 == "disable" &&
+      ControlPlane.failureActionModel (some 503) 3 5 == "retry" &&
+      ControlPlane.failureActionModel (some 503) 4 5 == "disable" &&
+      ControlPlane.failureActionModel none 4 5 == "disable" &&
+      ControlPlane.failureActionModel (some 500) 1 2 == "disable" &&
+      ControlPlane.MAX_SUBSCRIPTIONS_PER_PRINCIPAL == 10 &&
+      ControlPlane.NOTIFICATION_TTL_SECONDS == 86400 &&
+      ControlPlane.MAX_FAILURES == 5 && ControlPlane.MAX_ATTEMPTS == 3 &&
+      ControlPlane.MAX_PAYLOAD_BYTES == 2048 &&
+      ControlPlane.VAPID_JWT_TTL_SECONDS == 43200)
+
+def runControlPlaneFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Unit := do
+  -- Worktrees
+  expectFixture st fx "control_plane.worktrees.clamp_none" (toString (ControlPlane.clampMaxActiveModel none))
+  expectFixture st fx "control_plane.worktrees.clamp_zero" (toString (ControlPlane.clampMaxActiveModel (some 0)))
+  expectFixture st fx "control_plane.worktrees.clamp_eight" (toString (ControlPlane.clampMaxActiveModel (some 8)))
+  expectFixture st fx "control_plane.worktrees.clamp_large" (toString (ControlPlane.clampMaxActiveModel (some 999)))
+  expectFixture st fx "control_plane.worktrees.cleanup_removed" (ControlPlane.cleanupDecisionModel .removed true 2 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_creating" (ControlPlane.cleanupDecisionModel .creating false 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_failed" (ControlPlane.cleanupDecisionModel .failed true 1 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_dirty" (ControlPlane.cleanupDecisionModel .active true 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_ahead" (ControlPlane.cleanupDecisionModel .active false 2 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_clean" (ControlPlane.cleanupDecisionModel .active false 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_forced" (ControlPlane.cleanupDecisionModel .active true 0 true)
+  expectFixture st fx "control_plane.worktrees.cleanup_retained" (ControlPlane.cleanupDecisionModel .retained true 0 false)
+  expectFixture st fx "control_plane.worktrees.cleanup_merged" (ControlPlane.cleanupDecisionModel .merged false 0 false)
+  expectFixtureBool st fx "control_plane.worktrees.bounds_allow"
+    (ControlPlane.boundsDecisionModel { activeCount := 2, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_limit"
+    (ControlPlane.boundsDecisionModel { activeCount := 8, maxActive := some 8, freeBytes := 1024, minFreeBytes := 512 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_clamped_limit"
+    (ControlPlane.boundsDecisionModel { activeCount := 64, maxActive := some 1000, freeBytes := 0, minFreeBytes := 0 })
+  expectFixtureBool st fx "control_plane.worktrees.bounds_low_disk"
+    (ControlPlane.boundsDecisionModel { activeCount := 2, maxActive := some 8, freeBytes := 100, minFreeBytes := 512 })
+  -- Ship
+  expectFixtureBool st fx "control_plane.ship.gate_ok"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_confirm_missing"
+    (ControlPlane.executeGateModel false "planned" "abc" "abc" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_provided_mismatch"
+    (ControlPlane.executeGateModel true "planned" "abc" "abd" "abc" false)
+  expectFixtureBool st fx "control_plane.ship.gate_stale"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "def" false)
+  expectFixtureBool st fx "control_plane.ship.gate_blockers"
+    (ControlPlane.executeGateModel true "planned" "abc" "abc" "abc" true)
+  expectFixtureBool st fx "control_plane.ship.gate_not_planned"
+    (ControlPlane.executeGateModel true "committed" "abc" "abc" "abc" false)
+  -- Triggers
+  expectFixture st fx "control_plane.triggers.ingest_missing_secret" (ControlPlane.decideIngestModel false true true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_bad_signature" (ControlPlane.decideIngestModel true false true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_disabled" (ControlPlane.decideIngestModel true true false true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_too_large" (ControlPlane.decideIngestModel true true true false true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_unknown_event" (ControlPlane.decideIngestModel true true true true false false true true)
+  expectFixture st fx "control_plane.triggers.ingest_duplicate" (ControlPlane.decideIngestModel true true true true true true true true)
+  expectFixture st fx "control_plane.triggers.ingest_rate_limited" (ControlPlane.decideIngestModel true true true true true false false true)
+  expectFixture st fx "control_plane.triggers.ingest_pending" (ControlPlane.decideIngestModel true true true true true false true true)
+  expectFixture st fx "control_plane.triggers.ingest_queued" (ControlPlane.decideIngestModel true true true true true false true false)
+  expectFixtureBool st fx "control_plane.triggers.transition_pending_approved" (ControlPlane.canTransitionModel "pending_approval" "approved")
+  expectFixtureBool st fx "control_plane.triggers.transition_pending_running" (ControlPlane.canTransitionModel "pending_approval" "running")
+  expectFixtureBool st fx "control_plane.triggers.transition_queued_running" (ControlPlane.canTransitionModel "queued" "running")
+  expectFixtureBool st fx "control_plane.triggers.transition_completed_queued" (ControlPlane.canTransitionModel "completed" "queued")
+  expectFixtureBool st fx "control_plane.triggers.transition_reflexive_completed" (ControlPlane.canTransitionModel "completed" "completed")
+  expectFixture st fx "control_plane.triggers.signature_tolerance" (toString ControlPlane.TRIGGER_SIGNATURE_TOLERANCE_SECONDS)
+  expectFixture st fx "control_plane.triggers.min_payload" (toString ControlPlane.TRIGGER_MIN_PAYLOAD_BYTES)
+  expectFixture st fx "control_plane.triggers.max_payload_ceiling" (toString ControlPlane.TRIGGER_MAX_PAYLOAD_CEILING)
+  expectFixture st fx "control_plane.triggers.max_rate_limit" (toString ControlPlane.TRIGGER_MAX_RATE_LIMIT)
+  expectFixture st fx "control_plane.triggers.default_rate_limit" (toString ControlPlane.TRIGGER_DEFAULT_RATE_LIMIT)
+  -- Team
+  expectFixtureBool st fx "control_plane.team.role_admin_manage" (ControlPlane.roleAllowsModel .admin .teamManage)
+  expectFixtureBool st fx "control_plane.team.role_owner_manage" (ControlPlane.roleAllowsModel .owner .teamManage)
+  expectFixtureBool st fx "control_plane.team.role_member_invite" (ControlPlane.roleAllowsModel .member .memberInvite)
+  expectFixtureBool st fx "control_plane.team.role_viewer_read" (ControlPlane.roleAllowsModel .viewer .sessionRead)
+  expectFixtureBool st fx "control_plane.team.assign_admin_owner" (ControlPlane.canAssignRoleModel .admin .owner)
+  expectFixtureBool st fx "control_plane.team.assign_owner_member" (ControlPlane.canAssignRoleModel .owner .member)
+  expectFixtureBool st fx "control_plane.team.remove_last_owner" (ControlPlane.canRemoveMemberModel .owner .owner false 1)
+  expectFixtureBool st fx "control_plane.team.remove_coowner" (ControlPlane.canRemoveMemberModel .owner .owner false 2)
+  expectFixtureBool st fx "control_plane.team.change_self" (ControlPlane.canChangeRoleModel .owner .owner .admin true 2)
+  expectFixtureBool st fx "control_plane.team.change_promote_owner" (ControlPlane.canChangeRoleModel .owner .viewer .owner false 1)
+  expectFixtureBool st fx "control_plane.team.change_last_owner" (ControlPlane.canChangeRoleModel .owner .owner .admin false 1)
+  expectFixtureBool st fx "control_plane.team.change_owner_demote_member" (ControlPlane.canChangeRoleModel .owner .member .viewer false 1)
+  expectFixtureBool st fx "control_plane.team.change_admin_member_viewer" (ControlPlane.canChangeRoleModel .admin .member .viewer false 1)
+  expectFixtureBool st fx "control_plane.team.change_admin_member_admin" (ControlPlane.canChangeRoleModel .admin .member .admin false 1)
+  expectFixtureBool st fx "control_plane.team.transfer_owner_member" ((ControlPlane.transferRolesModel .owner .member false 1).isSome)
+  expectFixtureBool st fx "control_plane.team.transfer_self" ((ControlPlane.transferRolesModel .owner .owner true 2).isSome)
+  expectFixtureBool st fx "control_plane.team.transfer_nonowner" ((ControlPlane.transferRolesModel .admin .member false 1).isSome)
+  expectFixtureBool st fx "control_plane.team.grant_manage_read" (ControlPlane.canGrantAccessModel .manage .read)
+  expectFixtureBool st fx "control_plane.team.grant_write_read" (ControlPlane.canGrantAccessModel .write .read)
+  expectFixtureBool st fx "control_plane.team.grant_manage_none" (ControlPlane.canGrantAccessModel .manage .none)
+  expectFixtureBool st fx "control_plane.team.effective_owner" (ControlPlane.effectiveSessionAccessModel true (some .viewer) none none == .manage)
+  expectFixtureBool st fx "control_plane.team.effective_acl_manage" (ControlPlane.effectiveSessionAccessModel false (some .member) (some .read) (some .manage) == .manage)
+  expectFixtureBool st fx "control_plane.team.invitation_usable" (ControlPlane.invitationUsableModel false false false)
+  expectFixtureBool st fx "control_plane.team.invitation_accepted_unusable" (ControlPlane.invitationUsableModel true false false)
+  -- Durable turns
+  expectFixtureBool st fx "control_plane.durable.can_claim_queued" (ControlPlane.canClaimRowModel .queued false false false)
+  expectFixtureBool st fx "control_plane.durable.can_claim_running_self" (ControlPlane.canClaimRowModel .running true true true)
+  expectFixtureBool st fx "control_plane.durable.can_claim_running_dead" (ControlPlane.canClaimRowModel .running false true false)
+  expectFixtureBool st fx "control_plane.durable.can_claim_completed" (ControlPlane.canClaimRowModel .completed true true false)
+  expectFixture st fx "control_plane.durable.recovery_queued" (ControlPlane.recoveryActionModel .queued false false false)
+  expectFixture st fx "control_plane.durable.recovery_running_dead" (ControlPlane.recoveryActionModel .running false true false)
+  expectFixture st fx "control_plane.durable.recovery_running_self" (ControlPlane.recoveryActionModel .running true true true)
+  expectFixture st fx "control_plane.durable.recovery_completed" (ControlPlane.recoveryActionModel .completed true true false)
+  expectFixtureBool st fx "control_plane.durable.cancel_running" (ControlPlane.canCancelStatusModel .running)
+  expectFixtureBool st fx "control_plane.durable.cancel_cancelled" (ControlPlane.canCancelStatusModel .cancelled)
+  expectFixture st fx "control_plane.durable.row_completed" (ControlPlane.rowStatusForTerminalReasonModel "completed" false)
+  expectFixture st fx "control_plane.durable.row_cancelled" (ControlPlane.rowStatusForTerminalReasonModel "cancelled" false)
+  expectFixture st fx "control_plane.durable.row_interrupted" (ControlPlane.rowStatusForTerminalReasonModel "aborted" true)
+  expectFixture st fx "control_plane.durable.row_failed" (ControlPlane.rowStatusForTerminalReasonModel "aborted" false)
+  expectFixture st fx "control_plane.durable.max_queued" (toString ControlPlane.MAX_QUEUED_TURNS)
+  expectFixture st fx "control_plane.durable.max_text" (toString ControlPlane.MAX_TEXT_CHARS)
+  expectFixture st fx "control_plane.durable.max_idempotency" (toString ControlPlane.MAX_IDEMPOTENCY_CHARS)
+  expectFixture st fx "control_plane.durable.claim_ttl" (toString ControlPlane.CLAIM_TTL_SECONDS)
+  -- Push
+  expectFixture st fx "control_plane.push.notify_duplicate" (ControlPlane.notificationActionModel true true true)
+  expectFixture st fx "control_plane.push.notify_disabled" (ControlPlane.notificationActionModel true false true)
+  expectFixture st fx "control_plane.push.notify_expired" (ControlPlane.notificationActionModel true false false)
+  expectFixture st fx "control_plane.push.notify_deliver" (ControlPlane.notificationActionModel false false false)
+  expectFixture st fx "control_plane.push.failure_ok" (ControlPlane.failureActionModel (some 201) 0 5)
+  expectFixture st fx "control_plane.push.failure_404" (ControlPlane.failureActionModel (some 404) 0 5)
+  expectFixture st fx "control_plane.push.failure_410" (ControlPlane.failureActionModel (some 410) 0 5)
+  expectFixture st fx "control_plane.push.failure_400" (ControlPlane.failureActionModel (some 400) 0 5)
+  expectFixture st fx "control_plane.push.failure_503_retry" (ControlPlane.failureActionModel (some 503) 3 5)
+  expectFixture st fx "control_plane.push.failure_503_disable" (ControlPlane.failureActionModel (some 503) 4 5)
+  expectFixture st fx "control_plane.push.failure_exception_disable" (ControlPlane.failureActionModel none 4 5)
+  expectFixture st fx "control_plane.push.failure_custom_threshold" (ControlPlane.failureActionModel (some 500) 1 2)
+  expectFixture st fx "control_plane.push.max_subscriptions" (toString ControlPlane.MAX_SUBSCRIPTIONS_PER_PRINCIPAL)
+  expectFixture st fx "control_plane.push.notification_ttl" (toString ControlPlane.NOTIFICATION_TTL_SECONDS)
+  expectFixture st fx "control_plane.push.notification_expiry_hours" (toString ControlPlane.NOTIFICATION_EXPIRY_HOURS)
+  expectFixture st fx "control_plane.push.max_failures" (toString ControlPlane.MAX_FAILURES)
+  expectFixture st fx "control_plane.push.max_attempts" (toString ControlPlane.MAX_ATTEMPTS)
+  expectFixture st fx "control_plane.push.max_payload" (toString ControlPlane.MAX_PAYLOAD_BYTES)
+  expectFixture st fx "control_plane.push.vapid_ttl" (toString ControlPlane.VAPID_JWT_TTL_SECONDS)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -1138,7 +1375,7 @@ def main (args : List String) : IO UInt32 := do
   check st "model.auth.device_token_short_rejected" (Auth.isDeviceTokenChars shortTokChars == false)
   check st "model.auth.device_token_upper_hex_rejected" (Auth.isDeviceTokenChars badHexChars == false)
   check st "model.auth.device_mobile_scopes_exact"
-    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events"])
+    (Auth.mobileScopes == ["chat", "approve", "resident:read", "resident:write", "events", "push"])
   check st "model.auth.normalize_denied_none" (Auth.normalizeScopes ["host"] == none)
   check st "model.auth.normalize_unknown_none" (Auth.normalizeScopes ["chat", "superuser"] == none)
   check st "model.auth.normalize_empty_none" (Auth.normalizeScopes [] == none)
@@ -1788,10 +2025,12 @@ def main (args : List String) : IO UInt32 := do
 
   -- Platform contract / questions / config helpers
   check st "model.protocol.contract"
-    (Protocol.coreOperationPairs.length == 23 &&
+    (Protocol.coreOperationPairs.length == 37 &&
       Protocol.resolveOperationModel "session.prompt" == "prompt.submit" &&
       Protocol.resolveOperationModel "approval.reply" == "approvals.resolve" &&
       Protocol.resolveOperationModel "config.get" == "config.get" &&
+      Protocol.resolveOperationModel "acp.approval.resolve" == "acp.resolvePermission" &&
+      Protocol.resolveOperationModel "worktree.list" == "worktrees.list" &&
       Protocol.resolveOperationModel "bogus.method" == "bogus.method")
   let pendingOwner : Protocol.PendingQuestion :=
     { ownerSession := "owner", session := "worker", done := false, allowOther := false, optionLabels := ["Work", "Personal"] }
@@ -1989,6 +2228,7 @@ def main (args : List String) : IO UInt32 := do
   runM5bModels st
   runM6Models st
   runM6Extras st
+  runControlPlaneModels st
   -- ── Real Python fixture export via IO.Process ──────────────────────────
   let goldenPath := root ++ "/verification/conformance/expected_fixtures.txt"
   let goldenText ←
@@ -2088,7 +2328,7 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureBool st fx "auth.device.valid_token" (Auth.isDeviceTokenChars validTokChars)
   expectFixtureBool st fx "auth.device.invalid_short" (Auth.isDeviceTokenChars shortTokChars)
   expectFixtureBool st fx "auth.device.invalid_hex" (Auth.isDeviceTokenChars badHexChars)
-  expectFixture st fx "auth.device.default_scopes" "chat,approve,resident:read,resident:write,events"
+  expectFixture st fx "auth.device.default_scopes" "chat,approve,resident:read,resident:write,events,push"
   expectFixture st fx "auth.device.normalized_scopes" "approve,chat"
   expectFixture st fx "auth.device.denied_scope_rejected" "ValueError"
   expectFixture st fx "auth.device.unknown_scope_rejected" "ValueError"
@@ -3142,6 +3382,7 @@ def main (args : List String) : IO UInt32 := do
   runM7JobsModels st
   runM7JobsFixtures st fx
   runRecoveryModels st
+  runControlPlaneFixtures st fx
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

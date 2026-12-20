@@ -109,7 +109,7 @@ theorem device_token_length_bounds (cs : List Char)
 
 -- Mobile scope vocabulary. String names match device_tokens.MOBILE_SCOPES.
 def mobileScopes : List String :=
-  ["chat", "approve", "resident:read", "resident:write", "events"]
+  ["chat", "approve", "resident:read", "resident:write", "events", "push"]
 
 def deniedScopes : List String :=
   [ "resident.grant", "resident.grant.kill", "resident.kill", "resident.setup"

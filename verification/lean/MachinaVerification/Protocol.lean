@@ -33,9 +33,16 @@ def coreOperationPairs : List (String × String) :=
     ("session.interrupt", "prompt.cancel"), ("session.list", "session.list"),
     ("session.prompt", "prompt.submit"), ("session.compact", "context.compress"),
     ("skill.list", "skills.list"), ("tool.list", "tools.list"),
-    ("workspace.get", "workspace.get") ]
+    ("workspace.get", "workspace.get"),
+    ("acp.approval.resolve", "acp.resolvePermission"), ("acp.cancel", "acp.cancel"),
+    ("acp.close", "acp.close"), ("acp.connect", "acp.connect"),
+    ("acp.discover", "acp.discover"), ("acp.prompt", "acp.prompt.start"),
+    ("fleet.overview", "fleet.overview"), ("ship.execute", "ship.execute"),
+    ("ship.plan", "ship.plan"), ("team.me", "team.me"),
+    ("trigger.approve", "triggers.approve"), ("trigger.list", "triggers.list"),
+    ("trigger.reject", "triggers.reject"), ("worktree.list", "worktrees.list") ]
 
-theorem coreOperationPairs_length : coreOperationPairs.length = 23 := rfl
+theorem coreOperationPairs_length : coreOperationPairs.length = 37 := rfl
 
 def resolveOperationModel (name : String) : String :=
   match coreOperationPairs.find? (fun p => p.1 == name) with
@@ -296,8 +303,10 @@ theorem parseBoolString_unknown (s : String) (h : s ≠ "true") (h2 : s ≠ "1")
 
 -- ─── Executable checks ──────────────────────────────────────────────────────
 
-#guard (coreOperationPairs.length == 23) == true
+#guard (coreOperationPairs.length == 37) == true
 #guard resolveOperationModel "session.prompt" == "prompt.submit"
+#guard resolveOperationModel "acp.approval.resolve" == "acp.resolvePermission"
+#guard resolveOperationModel "worktree.list" == "worktrees.list"
 #guard resolveOperationModel "unknown" == "unknown"
 #guard questionTextValidModel 0 == false
 #guard questionTextValidModel 2000 == true

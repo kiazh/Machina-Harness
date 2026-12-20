@@ -4210,6 +4210,406 @@ def main() -> int:
          trimmed_updates[-1]["id"] == "k199" and
          all(item["id"] != "j2" for item in trimmed_updates))
 
+    # ── Control-plane governance kernels ────────────────────────────────
+    from machina.control_plane import durable_turns as cp_durable
+    from machina.control_plane import push as cp_push
+    from machina.control_plane import ship as cp_ship
+    from machina.control_plane import team as cp_team
+    from machina.control_plane import triggers as cp_triggers
+    from machina.control_plane import worktrees as cp_worktrees
+
+    emit("control_plane.worktrees.clamp_none", cp_worktrees.clamp_max_active(None))
+    emit("control_plane.worktrees.clamp_zero", cp_worktrees.clamp_max_active(0))
+    emit("control_plane.worktrees.clamp_eight", cp_worktrees.clamp_max_active(8))
+    emit("control_plane.worktrees.clamp_large", cp_worktrees.clamp_max_active(999))
+    for key, args in (
+        ("removed", ("removed", True, 2, False)),
+        ("creating", ("creating", False, 0, False)),
+        ("failed", ("failed", True, 1, False)),
+        ("dirty", ("active", True, 0, False)),
+        ("ahead", ("active", False, 2, False)),
+        ("clean", ("active", False, 0, False)),
+        ("forced", ("active", True, 0, True)),
+        ("retained", ("retained", True, 0, False)),
+        ("merged", ("merged", False, 0, False)),
+    ):
+        status, dirty, ahead, forced = args
+        emit(
+            f"control_plane.worktrees.cleanup_{key}",
+            cp_worktrees.cleanup_decision(
+                status, dirty, ahead, force_discard=forced
+            ),
+        )
+    emit(
+        "control_plane.worktrees.bounds_allow",
+        cp_worktrees.bounds_decision(2, 8, 1024, 512)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_limit",
+        cp_worktrees.bounds_decision(8, 8, 1024, 512)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_clamped_limit",
+        cp_worktrees.bounds_decision(64, 1000, 0, 0)[0],
+    )
+    emit(
+        "control_plane.worktrees.bounds_low_disk",
+        cp_worktrees.bounds_decision(2, 8, 100, 512)[0],
+    )
+
+    def _ship_gate(**overrides):
+        params = {
+            "stored_digest": "abc",
+            "provided_digest": "abc",
+            "current_digest": "abc",
+            "confirm": True,
+            "status": "planned",
+            "blockers": [],
+        }
+        params.update(overrides)
+        return cp_ship.execute_gate(**params)[0]
+
+    emit("control_plane.ship.gate_ok", _ship_gate())
+    emit("control_plane.ship.gate_confirm_missing", _ship_gate(confirm=False))
+    emit("control_plane.ship.gate_provided_mismatch", _ship_gate(provided_digest="abd"))
+    emit("control_plane.ship.gate_stale", _ship_gate(current_digest="def"))
+    emit("control_plane.ship.gate_blockers", _ship_gate(blockers=["review findings"]))
+    emit("control_plane.ship.gate_not_planned", _ship_gate(status="committed"))
+
+    def _ingest_decision(**overrides):
+        params = {
+            "secret_present": True,
+            "signature_ok": True,
+            "signature_error": "",
+            "enabled": True,
+            "payload_size": 16,
+            "max_payload_bytes": 1024,
+            "duplicate": False,
+            "event_allowed": True,
+            "rate_count": 0,
+            "rate_limit": 30,
+            "require_approval": True,
+        }
+        params.update(overrides)
+        return cp_triggers.decide_ingest(**params)[0]
+
+    emit(
+        "control_plane.triggers.ingest_missing_secret",
+        _ingest_decision(secret_present=False),
+    )
+    emit(
+        "control_plane.triggers.ingest_bad_signature",
+        _ingest_decision(signature_ok=False),
+    )
+    emit("control_plane.triggers.ingest_disabled", _ingest_decision(enabled=False))
+    emit(
+        "control_plane.triggers.ingest_too_large",
+        _ingest_decision(payload_size=2000),
+    )
+    emit(
+        "control_plane.triggers.ingest_unknown_event",
+        _ingest_decision(event_allowed=False),
+    )
+    emit("control_plane.triggers.ingest_duplicate", _ingest_decision(duplicate=True))
+    emit(
+        "control_plane.triggers.ingest_rate_limited",
+        _ingest_decision(rate_count=30, rate_limit=30),
+    )
+    emit("control_plane.triggers.ingest_pending", _ingest_decision())
+    emit(
+        "control_plane.triggers.ingest_queued",
+        _ingest_decision(require_approval=False),
+    )
+    for key, current, nxt in (
+        ("pending_approved", "pending_approval", "approved"),
+        ("pending_running", "pending_approval", "running"),
+        ("queued_running", "queued", "running"),
+        ("completed_queued", "completed", "queued"),
+        ("reflexive_completed", "completed", "completed"),
+    ):
+        emit(
+            f"control_plane.triggers.transition_{key}",
+            cp_triggers.can_transition(current, nxt),
+        )
+    emit(
+        "control_plane.triggers.signature_tolerance",
+        cp_triggers.SIGNATURE_TOLERANCE_SECONDS,
+    )
+    emit("control_plane.triggers.min_payload", cp_triggers.MIN_PAYLOAD_BYTES)
+    emit(
+        "control_plane.triggers.max_payload_ceiling",
+        cp_triggers.MAX_PAYLOAD_CEILING,
+    )
+    emit("control_plane.triggers.max_rate_limit", cp_triggers.MAX_RATE_LIMIT)
+    emit("control_plane.triggers.default_rate_limit", cp_triggers.DEFAULT_RATE_LIMIT)
+
+    emit(
+        "control_plane.team.role_admin_manage",
+        cp_team.role_allows("admin", "team.manage"),
+    )
+    emit(
+        "control_plane.team.role_owner_manage",
+        cp_team.role_allows("owner", "team.manage"),
+    )
+    emit(
+        "control_plane.team.role_member_invite",
+        cp_team.role_allows("member", "member.invite"),
+    )
+    emit(
+        "control_plane.team.role_viewer_read",
+        cp_team.role_allows("viewer", "session.read"),
+    )
+    emit(
+        "control_plane.team.assign_admin_owner",
+        cp_team.can_assign_role("admin", "owner"),
+    )
+    emit(
+        "control_plane.team.assign_owner_member",
+        cp_team.can_assign_role("owner", "member"),
+    )
+    emit(
+        "control_plane.team.remove_last_owner",
+        cp_team.can_remove_member(
+            "owner", "owner", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.remove_coowner",
+        cp_team.can_remove_member(
+            "owner", "owner", is_self=False, owner_count=2
+        ),
+    )
+    emit(
+        "control_plane.team.change_self",
+        cp_team.can_change_role(
+            "owner", "owner", "admin", is_self=True, owner_count=2
+        ),
+    )
+    emit(
+        "control_plane.team.change_promote_owner",
+        cp_team.can_change_role(
+            "owner", "viewer", "owner", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_last_owner",
+        cp_team.can_change_role(
+            "owner", "owner", "admin", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_owner_demote_member",
+        cp_team.can_change_role(
+            "owner", "member", "viewer", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_admin_member_viewer",
+        cp_team.can_change_role(
+            "admin", "member", "viewer", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.change_admin_member_admin",
+        cp_team.can_change_role(
+            "admin", "member", "admin", is_self=False, owner_count=1
+        ),
+    )
+    emit(
+        "control_plane.team.transfer_owner_member",
+        cp_team.transfer_roles(
+            "owner", "member", actor_is_target=False, owner_count=1
+        )[0],
+    )
+    emit(
+        "control_plane.team.transfer_self",
+        cp_team.transfer_roles(
+            "owner", "owner", actor_is_target=True, owner_count=2
+        )[0],
+    )
+    emit(
+        "control_plane.team.transfer_nonowner",
+        cp_team.transfer_roles(
+            "admin", "member", actor_is_target=False, owner_count=1
+        )[0],
+    )
+    emit(
+        "control_plane.team.grant_manage_read",
+        cp_team.can_grant_access("manage", "read"),
+    )
+    emit(
+        "control_plane.team.grant_write_read",
+        cp_team.can_grant_access("write", "read"),
+    )
+    emit(
+        "control_plane.team.grant_manage_none",
+        cp_team.can_grant_access("manage", "none"),
+    )
+    emit(
+        "control_plane.team.effective_owner",
+        cp_team.effective_session_access(is_owner=True, team_role="viewer") == "manage",
+    )
+    emit(
+        "control_plane.team.effective_acl_manage",
+        cp_team.effective_session_access(
+            is_owner=False, team_role="member", user_acl="read", team_acl="manage"
+        ) == "manage",
+    )
+    emit(
+        "control_plane.team.invitation_usable",
+        cp_team.invitation_usable(accepted=False, revoked=False, expired=False),
+    )
+    emit(
+        "control_plane.team.invitation_accepted_unusable",
+        cp_team.invitation_usable(accepted=True, revoked=False, expired=False),
+    )
+
+    emit(
+        "control_plane.durable.can_claim_queued",
+        cp_durable.can_claim_row(
+            "queued", claim_expired=False, holder_dead=False, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_running_self",
+        cp_durable.can_claim_row(
+            "running", claim_expired=True, holder_dead=True, holder_is_self=True
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_running_dead",
+        cp_durable.can_claim_row(
+            "running", claim_expired=False, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.can_claim_completed",
+        cp_durable.can_claim_row(
+            "completed", claim_expired=True, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_queued",
+        cp_durable.recovery_action(
+            "queued", claim_expired=False, holder_dead=False, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_running_dead",
+        cp_durable.recovery_action(
+            "running", claim_expired=False, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_running_self",
+        cp_durable.recovery_action(
+            "running", claim_expired=True, holder_dead=True, holder_is_self=True
+        ),
+    )
+    emit(
+        "control_plane.durable.recovery_completed",
+        cp_durable.recovery_action(
+            "completed", claim_expired=True, holder_dead=True, holder_is_self=False
+        ),
+    )
+    emit(
+        "control_plane.durable.cancel_running",
+        cp_durable.can_cancel_status("running"),
+    )
+    emit(
+        "control_plane.durable.cancel_cancelled",
+        cp_durable.can_cancel_status("cancelled"),
+    )
+    emit(
+        "control_plane.durable.row_completed",
+        cp_durable.row_status_for_terminal("completed", ""),
+    )
+    emit(
+        "control_plane.durable.row_cancelled",
+        cp_durable.row_status_for_terminal("cancelled", ""),
+    )
+    emit(
+        "control_plane.durable.row_interrupted",
+        cp_durable.row_status_for_terminal(
+            "aborted", "turn interrupted by server restart"
+        ),
+    )
+    emit(
+        "control_plane.durable.row_failed",
+        cp_durable.row_status_for_terminal("aborted", "boom"),
+    )
+    emit("control_plane.durable.max_queued", cp_durable.MAX_QUEUED_TURNS)
+    emit("control_plane.durable.max_text", cp_durable.MAX_TEXT_CHARS)
+    emit("control_plane.durable.max_idempotency", cp_durable.MAX_IDEMPOTENCY_CHARS)
+    emit("control_plane.durable.claim_ttl", cp_durable.CLAIM_TTL_SECONDS)
+
+    emit(
+        "control_plane.push.notify_duplicate",
+        cp_push.notification_action(
+            expired=True, duplicate=True, subscription_disabled=True
+        ),
+    )
+    emit(
+        "control_plane.push.notify_disabled",
+        cp_push.notification_action(
+            expired=True, duplicate=False, subscription_disabled=True
+        ),
+    )
+    emit(
+        "control_plane.push.notify_expired",
+        cp_push.notification_action(
+            expired=True, duplicate=False, subscription_disabled=False
+        ),
+    )
+    emit(
+        "control_plane.push.notify_deliver",
+        cp_push.notification_action(
+            expired=False, duplicate=False, subscription_disabled=False
+        ),
+    )
+    emit(
+        "control_plane.push.failure_ok",
+        cp_push.failure_action(201, 0),
+    )
+    emit(
+        "control_plane.push.failure_404",
+        cp_push.failure_action(404, 0),
+    )
+    emit(
+        "control_plane.push.failure_410",
+        cp_push.failure_action(410, 0),
+    )
+    emit(
+        "control_plane.push.failure_400",
+        cp_push.failure_action(400, 0),
+    )
+    emit(
+        "control_plane.push.failure_503_retry",
+        cp_push.failure_action(503, 3),
+    )
+    emit(
+        "control_plane.push.failure_503_disable",
+        cp_push.failure_action(503, 4),
+    )
+    emit(
+        "control_plane.push.failure_exception_disable",
+        cp_push.failure_action(None, 4, exception=True),
+    )
+    emit(
+        "control_plane.push.failure_custom_threshold",
+        cp_push.failure_action(500, 1, max_failures=2),
+    )
+    emit(
+        "control_plane.push.max_subscriptions",
+        cp_push.MAX_SUBSCRIPTIONS_PER_PRINCIPAL,
+    )
+    emit("control_plane.push.notification_ttl", cp_push.NOTIFICATION_TTL_SECONDS)
+    emit("control_plane.push.notification_expiry_hours", cp_push.NOTIFICATION_EXPIRY_HOURS)
+    emit("control_plane.push.max_failures", cp_push.MAX_FAILURES)
+    emit("control_plane.push.max_attempts", cp_push.MAX_ATTEMPTS)
+    emit("control_plane.push.max_payload", cp_push.MAX_PAYLOAD_BYTES)
+    emit("control_plane.push.vapid_ttl", cp_push.VAPID_JWT_TTL_SECONDS)
+
     print("\n".join(LINES))
     return 0
 

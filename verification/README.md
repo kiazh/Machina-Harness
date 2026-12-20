@@ -2,20 +2,20 @@
 
 This directory contains the strongest honest, machine-checked verification deliverable
 that maps to this repository. It does **not** claim a literal formal proof of the full
-program (524 Python source files, 137 TypeScript source files, 34 Swift source files,
+program (544 Python source files, 141 TypeScript source files, 34 Swift source files,
 PostgreSQL, OS/network effects, and external LLM providers). See
 [`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) for the complete subsystem-by-subsystem
 matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (51
-  subsystem rows; 25 `PROVEN_MODEL+CONFORMANCE`, 20
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (52
+  subsystem rows; 26 `PROVEN_MODEL+CONFORMANCE`, 20
   `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 5 `CONFORMANCE`, 0 `NOT_MODELED`)
-  plus live-scanned inventories of Python packages, gateway RPC methods (239 across
-  36 namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (36 modules, 1242
-  theorems, 814 `#guard`s at last regeneration).
+  plus live-scanned inventories of Python packages, gateway RPC methods (286 across
+  43 namespaces), REST routes (96), CLI surface (49 commands / 20 groups), TypeScript
+  UI features/tests, Swift sources/checks, and Lean theorems (37 modules, 1307
+  theorems, 888 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -58,6 +58,7 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Security.lean` | provider-name grammar/reserved rejection; loopback host classification and base-URL authorization/plaintext opt-in; env-key grammar and file/line byte limits; Host authority IPv6/default-port elision; URL control-character rejection; IP public policy; store-fence constants |
 | `MachinaVerification/PlatformRules.lean` | effect rank ordering (allow < ask < deny) and worst-effect aggregation; last-match rule selection model; plugin id grammar/length properties and uppercase rejection; entrypoint path safety; capability vocabulary; manifest validation contradictions and host limits |
 | `MachinaVerification/PluginLifecycle.lean` | wildcard glob matching (`*`/`?`/literals) with ASCII case-lowering; semantic-version grammar 2–4 numeric segments plus optional sign suffix bounds/rejections; SDK tool-name grammar and duplicate rejection; SDK request-handling decision precedence; registry unique registration/unregister filtering, hook vocabulary, timeout floor/default, three-failure circuit-breaker transition; loader decision precedence; constants |
+| `MachinaVerification/ControlPlane.lean` | worktree active-cap clamp and count/free-disk admission, dirty/ahead cleanup retention vs explicit discard, ship execute gate (confirm + exact/stale digest + blockers), trigger ingress precedence (secret → signature → enabled → size → event → dedupe → rate limit → approval pause/auto-queue) and transition table, role permission monotonicity, session-access lattice/effective owner+ACL composition, conservative role assign/remove/change/transfer guards, ACL grant bounds, invitation usability, durable turn claim/recovery/cancel/status/idempotency rules, push dedupe/disabled/expiry suppression precedence, delivery failure classification, and governance constants |
 | `MachinaVerification/Recovery.lean` | claim reconciliation decisions (live/self claims never released; dead-instance or expired turn release clears the claim, appends one interruption marker, cancels pending approvals, preserves queued steering; mutation release; idempotent reconciliation) and agent/RPC restart loop guard (pending, hourly limit, cooldown, allowed) |
 | `MachinaVerification/Providers.lean` | provider alias canonicalization (`hermes-proxy→hermes`) and identity; per-provider reasoning-effort vocabularies, unset/valid/invalid normalization and kiro rejection; pricing selective cost summation (zero categories skipped, used missing rate unknown, zero total unknown), override provenance defaults/preservation, entry-rate presence; constants |
 | `MachinaVerification/MemoryStore.lean` | memory category vocabulary membership/rejection; importance/base-strength clamp bounds; age-days nonnegative/future zero; forgetting threshold iff/zero-threshold and importance decay-factor bounds; proposal kind/origin/title/payload bounds and pending-cap; teach key/content/notes bounds; bounded tool-name selection; brief budget cap; authority tier cases |
@@ -102,9 +103,10 @@ model computations.
   triage/complexity/serialization helpers, question-broker lifecycle helpers, plugin
   glob/version/SDK/registry/request-handling helpers, and cron field/calendar/leap-day/
   weekday, script dependency/allowlist/approval, and shell notify-retention helpers).
-  The checked-in golden file pins 927 deterministic key/value lines, and `MachinaTests`
-  executes 1132 model/conformance checks (cross-checking selected fixtures against Lean
-  model computations).
+  The checked-in golden file pins 1030 deterministic key/value lines, and `MachinaTests`
+  executes 1241 model/conformance checks (cross-checking selected fixtures against Lean
+  model computations, including 103 `control_plane.*` worktree/ship/trigger/team/durable/
+  push fixtures).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
   context-window, resident-delegation, line-pack, platform-contract, questions,
@@ -113,7 +115,7 @@ model computations.
   suites, plus targeted connector/workspace/skill/config/interop/harness/a2a/acp/
   questions/session/opencli/web-form/terminal/compute/sandbox/file-edit tests where
   pure, plus plugin-runtime/platform-client/contract-operations/background-task suites
-  (plus the existing 337-file Python, 111-file UI, and 8-check Swift suites which
+  (plus the existing 345-file Python, 114-file UI, and 8-check Swift suites which
   remain the authoritative behavioral tests for unmodeled subsystems).
 - TypeScript UI targeted node tests and Swift `notch/test-native.sh`.
 
@@ -149,7 +151,7 @@ here is a literal proof of the full program.
 At last regeneration there are **0 `NOT_MODELED` rows**. Status is deliberately
 conservative:
 
-- `PROVEN_MODEL+CONFORMANCE` (25 rows) have universal Lean theorems over their pure
+- `PROVEN_MODEL+CONFORMANCE` (26 rows) have universal Lean theorems over their pure
   deterministic kernels plus real-Python conformance fixtures/tests. External effects
   (DB/transactions, OS/TCC, network/TLS, subprocess/streaming, UI/Swift) remain
   explicitly unmodeled per row.
@@ -178,7 +180,10 @@ waiting and transport runtime unmodeled. Milestone 7 additionally promoted `plug
 (wildcard glob/version grammar/SDK tool+request handling/registry breaker/loader
 decisions) and `jobs-cron-scripts` (multi-part cron expansion bounds, Gregorian
 calendar/leap-year/weekday arithmetic, script dependency/allowlist/approval policy,
-shell notify retention); the remaining 20 `MODEL_CHECKED+CONFORMANCE` rows each
+shell notify retention). The control-plane milestone promoted `control-plane-governance`
+(worktree ownership/cleanup, ship gate, trigger dedupe/approval pause, team role/ACL
+monotonicity, durable turn claims/recovery, push dedupe/limits) to
+`PROVEN_MODEL+CONFORMANCE`; the remaining 20 `MODEL_CHECKED+CONFORMANCE` rows each
 record their exact deterministic gap plus runtime boundaries in `unmodeled`.
 
 ## Toolchain setup (already performed in this environment)
