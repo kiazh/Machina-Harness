@@ -116,6 +116,8 @@ export interface FeatureHost {
 	openUsage?(): void;
 	/** Open the per-prompt Changes screen for the current chat. */
 	openChanges?(): void;
+	/** Open Activity pre-filtered to the control-fleet panel (`/fleet`). */
+	openFleet?(): void;
 	/** Active user profile id (preferences bucket + new-chat agent scope). */
 	profileId(): string;
 	/** Switch the active profile (existing chats keep theirs). */

@@ -30,12 +30,12 @@ options.
 | Metric | Before | After | Change |
 |---|---:|---:|---:|
 | `/help` output | 1,163 tokens / 4,461 chars | **173 tokens / 596 chars** | **−85.1% tokens** |
-| Commands | 57 | 59 | no dead registry entries |
+| Commands | 57 | 60 | no dead registry entries |
 | Aliases | 1 (`quit`) | 8 (`quit`, `q`, `cls`, `h`, `?`, `config`, `model`, `compress`) | real dispatch + help |
-| Commands with argument completion | 25 | 30 | `/help`, `/activity`, `/rsi`, `/profile`, `/usage` |
-| Commands with `/command help` | 0 | 30 | same metadata as autocomplete |
+| Commands with argument completion | 25 | 31 | `/help`, `/activity`, `/rsi`, `/profile`, `/usage`, `/fleet` |
+| Commands with `/command help` | 0 | 31 | same metadata as autocomplete |
 | Parse cost | — | 0.150 µs/op | — |
-| Lookup cost | — | 0.843 µs/op | linear over 59 is below noise |
+| Lookup cost | — | 0.843 µs/op | linear over 60 is below noise |
 | Help index render | — | 11.5 µs/op | 0.06% of a 20 ms frame |
 | Help detail render | — | 5.5 µs/op (models: 39 tokens; plan: 116; jobs: 132) | — |
 
@@ -106,7 +106,7 @@ RSI evidence; teach, feedback, forget, rollback |
 | `/login` | `[provider] [action]` | Opens the sign-in menu; provider/action flows straight through |
 | `/keys` | `[list|set|clear]` | Opens the key editor; list/set/clear are scriptable |
 
-### Controls (12)
+### Controls (13)
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
@@ -122,6 +122,7 @@ RSI evidence; teach, feedback, forget, rollback |
 | `/usage` | `[session|details]` | Opens the usage dashboard; session/details print the breakdown |
 | `/theme` | `[skin]` | Live preview picker; a skin previews directly |
 | `/music` | `[action]` | Opens the playback menu; actions go straight through |
+| `/fleet` | `[status|help]` | Opens Activity › Fleet (harnesses, live ACP sessions, worktrees/ship, triggers, team); hosts without the panel print a live summary |
 
 ### Workspace (7)
 

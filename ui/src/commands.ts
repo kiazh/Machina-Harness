@@ -163,6 +163,7 @@ const COMMAND_CATEGORIES: Record<string, string> = {
 	attach: "Workspace",
 	jobs: "Automation",
 	plan: "Automation",
+	fleet: "Controls",
 	init: "Automation",
 	review: "Automation",
 	mcp: "Integrations",

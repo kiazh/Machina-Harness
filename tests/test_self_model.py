@@ -149,12 +149,12 @@ def test_canonical_counts_match_live_sources() -> None:
 
     commands_doc = (ROOT / "docs" / "COMMAND_SURFACE.md").read_text(encoding="utf-8")
     slash_names = set(re.findall(r"^\| `/([a-z0-9-]+)`", commands_doc, re.M))
-    assert counts["slash_commands"] == len(slash_names) == 59
+    assert counts["slash_commands"] == len(slash_names) == 60
 
     from machina import cli
 
     assert counts["cli_commands"] == len(cli.app.registered_commands) == 49
-    assert counts["cli_groups"] == len(cli.app.registered_groups) == 18
+    assert counts["cli_groups"] == len(cli.app.registered_groups) == 20
 
     # Known drift found by the audit: the old map claimed 53 skins and omitted
     # two supported subscription auth flows.

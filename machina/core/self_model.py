@@ -49,9 +49,9 @@ AGENT_ROSTER = 75
 CORE_AGENTS = 4
 SPECIALIST_AGENTS = 71
 UI_SKINS = 72
-SLASH_COMMANDS = 59
+SLASH_COMMANDS = 60
 CLI_COMMANDS = 49
-CLI_GROUPS = 18
+CLI_GROUPS = 20
 
 # ---------------------------------------------------------------------------
 # Inventories

@@ -23,8 +23,8 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Route roles | 4 | `machina.core.routing.types.ROLES` |
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
-| Slash commands | 59 | `docs/COMMAND_SURFACE.md` |
-| CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
+| Slash commands | 60 | `docs/COMMAND_SURFACE.md` |
+| CLI commands / groups | 49 / 20 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
 are pinned by `tests/test_self_model.py`; the Markdown file is pinned byte-for-byte

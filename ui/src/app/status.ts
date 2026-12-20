@@ -17,8 +17,14 @@ import { activityEmptyGuidance, type ShellJob, type SteeringItem } from "../acti
 import type { NavSnapshot, NavView } from "../components/NavBar.ts";
 import { OutputViewer, type OutputRecord } from "../components/OutputViewer.ts";
 import type { StatusRow, StatusSnapshot } from "../components/StatusPage.ts";
+import {
+	applyFleetRefreshResult,
+	fetchStatusSources,
+	harnessRowsFromInterop,
+	mcpRowsFromServers,
+} from "./statusRefresh.ts";
 import { sanitizeDisplay } from "../design/text.ts";
-import type { InteropStatusResult, MCPServerView, SessionListResult } from "../protocol.ts";
+import type { FleetActivityState } from "../fleet.ts";
 import type { ScreenView, StatusHost } from "./contracts.ts";
 import {
 	type HarnessJobView,
@@ -56,6 +62,8 @@ export class StatusController {
 	private slowRefreshAt = 0;
 	private updatedAt = "";
 	private error = "";
+	private fleetState: FleetActivityState = { loading: true, stale: false };
+	private fleetRefreshPending = false;
 	private timer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(host: StatusHost) {
@@ -81,6 +89,24 @@ export class StatusController {
 	 */
 	openChanges(): void {
 		this.openScreen("changes");
+	}
+
+	/** Open Activity pre-filtered to the control-fleet panel (`/fleet`). */
+	openFleet(): void {
+		this.openScreen("status");
+		this.host.statusPage().setFilter("fleet");
+		void this.refresh();
+	}
+
+	/** Coalesced post-action fleet refresh: never overlaps an in-flight refresh. */
+	requestFleetRefresh(): void {
+		if (this.host.isExiting()) return;
+		if (this.host.screen() !== "status") return;
+		if (this.refreshing) {
+			this.fleetRefreshPending = true;
+			return;
+		}
+		void this.refresh();
 	}
 
 	/** Command-strip click: switch screens without changing the app's key map. */
@@ -154,6 +180,7 @@ export class StatusController {
 			approvals: this.host.turnSession.approvalDialogCount(),
 			updatedAt: this.updatedAt,
 			error: this.error,
+			fleet: this.fleetState,
 		};
 	}
 
@@ -179,31 +206,17 @@ export class StatusController {
 		const sessionId = this.host.current()?.id;
 		const slow = Date.now() - this.slowRefreshAt >= 15_000;
 		if (slow) this.slowRefreshAt = Date.now();
+		const wantFleet = screen === "status";
+		if (wantFleet && !this.fleetState.data) {
+			this.fleetState = { ...this.fleetState, loading: true };
+		}
 		try {
-			const [interop, mcp, jobs, harnessJobs, steering, sessionsResult, rsi] = await Promise.allSettled([
-				slow ? this.host.request<InteropStatusResult>("interop.status") : Promise.resolve(null),
-				slow ? this.host.request<{ servers?: MCPServerView[] }>("mcp.list") : Promise.resolve(null),
-				sessionId
-					? this.host.request<{ jobs?: ShellJob[] }>("shell.jobs", { sessionId })
-					: Promise.resolve({ jobs: [] }),
-				sessionId
-					? this.host.request<{ jobs?: HarnessJobView[] }>("interop.jobs", { sessionId })
-					: Promise.resolve({ jobs: [] }),
-				sessionId
-					? this.host.request<{ items?: SteeringItem[] }>("prompt.steering", { sessionId })
-					: Promise.resolve({ items: [] }),
-				// Fetch a wider window so hidden worker/archived rows cannot
-				// crowd user chats out of the visible 40-row projection.
-				slow ? this.host.request<SessionListResult>("session.list", { limit: 200 }) : Promise.resolve(null),
-				// RSI proposals/versions are agent-level, so they load even
-				// before a session is open; keep them on the slow cadence.
-				slow && sessionId
-					? this.host.request<{
-						proposals?: RsiProposalView[];
-						rsi?: { revision?: number; history?: RsiRevisionView[] };
-					}>("growth.proposals", { sessionId })
-					: Promise.resolve(null),
-			]);
+			const [interop, mcp, jobs, harnessJobs, steering, sessionsResult, rsi, fleet] = await fetchStatusSources(
+				this.host,
+				sessionId,
+				slow,
+				wantFleet,
+			);
 			if (this.host.screen() !== "status" && !(allowChat && this.host.screen() === "chat")) return;
 			if (sessionId) {
 				if (jobs.status === "fulfilled") {
@@ -238,44 +251,16 @@ export class StatusController {
 					}
 				}
 			}
-			if (interop.status === "fulfilled" && interop.value) {
-				this.harnesses = (interop.value.platforms ?? []).map((row) => ({
-					id: `harness:${row.platform}`,
-					label: row.label || row.platform,
-					detail: [row.version, row.scope, row.notes?.[0]].filter(Boolean).join(" · "),
-					state: row.running ? "running" : row.installed ? "installed" : "not installed",
-					logs: [
-						`Platform: ${row.platform}`,
-						`Installed: ${row.installed ? "yes" : "no"}`,
-						`Running: ${row.running ? "yes" : "no"}`,
-						`Version: ${row.version || "unknown"}`,
-						`Scope: ${row.scope || "none"}`,
-						...(row.notes?.length ? ["", "Notes:", ...row.notes] : []),
-					],
-				}));
-			}
-			if (mcp.status === "fulfilled" && mcp.value) {
-				this.mcp = (mcp.value.servers ?? []).map((server) => ({
-					id: `mcp:${server.id}`,
-					label: server.display_name || server.id,
-					detail: [server.transport, server.server_version, server.error].filter(Boolean).join(" · "),
-					state: server.error ? "error" : server.state,
-					logs: [
-						`ID: ${server.id}`,
-						`Transport: ${server.transport}`,
-						`State: ${server.state}`,
-						`Server: ${server.server_name || "unknown"}${server.server_version ? ` ${server.server_version}` : ""}`,
-						`Protocol: ${server.protocol_version || "unknown"}`,
-						...(server.error ? [`Error: ${server.error}`] : []),
-					],
-				}));
-			}
+			if (interop.status === "fulfilled" && interop.value) this.harnesses = harnessRowsFromInterop(interop.value);
+			if (mcp.status === "fulfilled" && mcp.value) this.mcp = mcpRowsFromServers(mcp.value);
 			if (rsi.status === "fulfilled" && rsi.value) {
 				this.rsiProposals = rsi.value.proposals ?? [];
 				this.rsiRevisions = rsi.value.rsi?.history ?? [];
 				this.rsiCurrentRevision = rsi.value.rsi?.revision;
 			}
-			const failures = [interop, mcp].filter((result) => result.status === "rejected").length;			this.error = failures ? `Live status refresh incomplete (${failures} source${failures === 1 ? "" : "s"} unavailable).` : "";
+			this.fleetState = applyFleetRefreshResult(this.fleetState, fleet);
+			const failures = [interop, mcp].filter((result) => result.status === "rejected").length;
+			this.error = failures ? `Live status refresh incomplete (${failures} source${failures === 1 ? "" : "s"} unavailable).` : "";
 			this.host.log.debug("status.refresh", {
 				sessions: this.sessions.length,
 				harnesses: this.harnesses.length,
@@ -291,6 +276,12 @@ export class StatusController {
 		} finally {
 			this.refreshing = false;
 			this.host.tui.requestRender();
+			if (this.fleetRefreshPending && this.host.screen() === "status" && !this.host.isExiting()) {
+				this.fleetRefreshPending = false;
+				void this.refresh();
+			} else {
+				this.fleetRefreshPending = false;
+			}
 		}
 	}
 

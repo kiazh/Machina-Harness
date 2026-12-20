@@ -414,6 +414,8 @@ Full contracts and failure semantics: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 - [Architecture](docs/ARCHITECTURE.md)
 - [Technical README](docs/TECHNICAL.md)
 - [Command surface](docs/COMMAND_SURFACE.md)
+- [Control plane](docs/CONTROL_PLANE.md)
+- [ACP client](docs/ACP_CLIENT.md)
 - [Self-model](docs/SELF_MODEL.md)
 - [Self-knowledge answers](docs/SELF_KNOWLEDGE.md)
 - [Self-knowledge audit](docs/SELF_KNOWLEDGE_AUDIT.md)

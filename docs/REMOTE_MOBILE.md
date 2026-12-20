@@ -6,8 +6,12 @@ transcript, start a turn, reconnect to its events, and resolve approvals.
 It cannot call generic `/rpc`, read host credentials, change providers, or
 use Maki's grant/kill/setup authority.
 
-This page covers the first remote/mobile slice: the pairing and HTTP contract.
-It does not ship a PWA bundle; any HTTPS-capable client can use the endpoints.
+This page covers the pairing and HTTP contract. The control-plane line adds an
+installable static PWA shell at `/pwa/`, allowlisted Web Push notifications
+(scope `push`, VAPID keys), durable detached turns with idempotency, status,
+cancel, and restart reconciliation, and team-mode session ACL checks — see
+[CONTROL_PLANE.md](CONTROL_PLANE.md) for those endpoints and threat-model
+details. Any HTTPS-capable client can still use the narrow endpoints directly.
 Serve the app from the same origin as the API or add a deliberate CORS layer;
 this slice adds no CORS headers.
 
@@ -238,21 +242,25 @@ What it does **not** protect against:
 
 ## Limitations and deferred work
 
-- **No PWA assets in this slice.** The contract in
-  `packages/contracts/src/mobile.ts` is ready for one, but the web/mobile UI is
-  not part of this change.
-- **Detached turns are in-process.** A server restart loses the in-flight turn
-  and its live task. The session claim expires through the existing TTL, and
-  replay keeps the events that were already persisted. There is no
-  restart-resume of a detached turn yet.
+- **PWA/push additions.** `/pwa/` ships a CSP-strict static shell and service
+  worker (cache limited to `/pwa/`, no embedded keys, only the narrow mobile
+  facade API). Web Push uses allowlisted payloads (never transcript/prompt
+  content) and VAPID credentials from env; when VAPID is unconfigured, test
+  delivery stays pending and nothing is sent.
+- **Detached turns are durable.** Turns persist in `detached_turns` with
+  idempotency, cancellation, status/list endpoints, and a background runner.
+  Startup reconciliation marks dead/expired running rows `interrupted`, appends
+  one aborted terminal, cancels bound approvals, and keeps queued rows so they
+  execute after restart. There is no mid-turn restart-resume: an interrupted
+  turn ends honestly and a new turn can be submitted.
 - **Event retention is bounded** to 5,000 rows per session (pruned in
   increments). Replay is a reconnect convenience, not an audit log; durable
   audit events remain authoritative.
 - **Pairing codes are process-local** with a five-minute TTL and a 16-code
   cap. Multi-worker pairing needs a shared table.
-- **No push notifications.** There is no ntfy/APNs/FCM sender in this slice,
-  so an approval waits until the app reconnects. If one is added, its payload
-  must carry only ids and event kind, never message content.
+- **Push is Web Push only.** There is no ntfy/APNs/FCM sender; Web Push uses
+  RFC 8291 `aes128gcm` + VAPID ES256 and allowlisted payloads carrying only ids
+  and event kind, never message content.
 - **One session event stream per turn family.** Events are stored per session,
   not per turn; clients filter on `turnId`.
 - **Replay covers mobile-started detached turns.** Foreground `/prompt` and

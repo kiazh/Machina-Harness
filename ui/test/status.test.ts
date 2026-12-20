@@ -99,8 +99,9 @@ test("number keys jump between filters", () => {
 	const filtered = page.render(96).map(stripTerminalSequences).join("\n");
 	assert.match(filtered, /Tools\s+│/);
 	assert.doesNotMatch(filtered, /Shells\s+│/);
-	assert.equal(page.handleInput("9"), true); // 9 = Versions (last filter)
-	assert.equal(page.handleInput("0"), false); // no 10th filter
+	assert.equal(page.handleInput("9"), true); // 9 = Versions (last numbered filter)
+	assert.equal(page.handleInput("0"), true); // 0 = Fleet (control-plane section)
+	assert.equal(page.filterId(), "fleet");
 });
 
 test("expanded logs page with PgUp/PgDn instead of clipping", () => {

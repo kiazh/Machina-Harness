@@ -14,7 +14,7 @@ Audience: engineers evaluating, operating, or extending Machina. This page descr
 | OpenSpec | Reviewed plan graph, task execution links, and archive; not an external runner | [`machina/plan/`](../machina/plan), [`machina/tools/plan.py`](../machina/tools/plan.py) |
 | Maki resident and opt-in personal activity | Implemented with documented open work | [`RESIDENT.md`](RESIDENT.md) |
 | Native notch client | Implemented for macOS; Developer ID signing/notarization open | [`notch/README.md`](../notch/README.md) |
-| Mobile facade | Implemented narrow API; no bundled PWA or push | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md) |
+| Mobile facade | Narrow API + durable detached turns, allowlisted Web Push, and installable PWA shell | [`REMOTE_MOBILE.md`](REMOTE_MOBILE.md), [`CONTROL_PLANE.md`](CONTROL_PLANE.md) |
 | CodeRabbit | Research notes only; no shipped integration in this checkout | [`internal/docs/RESEARCH_CODERABBIT_2026-11-25.md`](../internal/docs/RESEARCH_CODERABBIT_2026-11-25.md) |
 | Sentience, hosted SLA, benchmark superiority | Absent / not claimed | — |
 
@@ -472,7 +472,7 @@ sequenceDiagram
   api->>db: one-shot decision and digest revalidation
 ```
 
-Mobile limits are explicit: no PWA assets, no push notifications, no mobile cancel/steer, process-local pairing codes, in-process detached turns, no restart-resume, and bounded event replay. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) for the full contract and threat model.
+Mobile limits are explicit: no generic `/rpc`, no host/provider/secret/resident-grant APIs from devices, bounded event replay, and process-local pairing codes. The control-plane line adds an installable PWA shell at `/pwa/`, allowlisted Web Push notifications (scope `push`; VAPID keys fail closed), durable detached turns with idempotency/cancel/status and restart reconciliation, and team mode session-ACL checks. Read [REMOTE_MOBILE.md](REMOTE_MOBILE.md) and [CONTROL_PLANE.md](CONTROL_PLANE.md) for the full contract and threat model.
 
 ## 12. Notch, signing, TCC, and remote deployment
 
