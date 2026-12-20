@@ -2,16 +2,10 @@
   <title>Slipstream</title>
   <style>
     @media (prefers-reduced-motion: no-preference) {
-      #eye { transform-origin: 82px 69px; animation: blink 3.7s ease-in-out; }
-      #pupil { animation: glance 3.7s ease-in-out; }
+      #eye { transform-origin: 82px 69px; animation: blink 180ms cubic-bezier(.645,.045,.355,1) 950ms; }
     }
     @keyframes blink {
-      0%, 35%, 41%, 100% { transform: scaleY(1); }
-      38% { transform: scaleY(.04); }
-    }
-    @keyframes glance {
-      0%, 12%, 38%, 100% { transform: translateX(0); }
-      19%, 32% { transform: translateX(-4px); }
+      50% { transform: scaleY(.06); }
     }
   </style>
   <path fill="#24282a" fill-rule="evenodd" d="M11 24C22 34 46 30 60 43 52 30 43 27 39 16 54 20 69 8 82 29 86 35 86 42 93 46 100 51 102 62 108 66L116 72Q118 74 115 79L113 87Q110 95 102 96C91 97 85 95 75 100L55 112 52 103 36 106 41 93 18 94Q31 84 38 74C23 66 16 46 11 24ZM24 41Q30 53 42 61Q49 53 60 56Q47 46 24 41Z"/>

@@ -11,6 +11,7 @@
   --amber: oklch(79% 0.153 72);
   --rule: color-mix(in oklch, currentColor 23%, transparent);
   --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
   background: var(--paper);
   color: var(--ink);
   font: 550 100%/1.58 Manrope, system-ui, sans-serif;
@@ -21,7 +22,6 @@
 body, p, figure, pre, h1, h2 { margin: 0; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; text-underline-offset: .25em; }
-a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
 .skip { position: fixed; left: 1rem; top: -6rem; background: var(--paper); padding: .75rem; z-index: 2; }
 .skip:focus { top: 1rem; }
@@ -50,7 +50,6 @@ nav a, .actions a, #install a, figure span {
   font-weight: 730;
 }
 nav a { text-decoration: none; }
-nav a:hover { text-decoration: underline; }
 
 .hero {
   display: grid;
@@ -62,16 +61,22 @@ nav a:hover { text-decoration: underline; }
 .intro { grid-area: 1 / 1; position: relative; }
 .portrait {
   grid-area: 1 / 2;
+  min-width: 0;
+}
+.print {
   position: relative;
   isolation: isolate;
   aspect-ratio: 1;
+  --print-color: var(--amber);
+  --print-shadow: transparent;
 }
 .sun {
   position: absolute;
   inset: 0 1% 7% 6%;
   z-index: -1;
-  background: var(--amber);
+  background: var(--print-color);
   border-radius: 50%;
+  overflow: hidden;
 }
 .sun::before {
   content: "";
@@ -81,7 +86,98 @@ nav a:hover { text-decoration: underline; }
   background: radial-gradient(var(--paper) 1.2px, transparent 1.4px) 0 0 / 6px 6px;
   mask-image: linear-gradient(20deg, black 12%, transparent 69%);
 }
-.portrait img { position: absolute; width: 95%; bottom: 0; left: 0; }
+.sun::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("grain.svg") 0 0 / 160px;
+  mix-blend-mode: multiply;
+  opacity: .36;
+}
+.print img, .type-fill {
+  position: absolute;
+  width: 95%;
+  bottom: 0;
+  left: 0;
+}
+.print img {
+  filter: drop-shadow(0 1px 0 var(--print-shadow)) drop-shadow(0 -1px 0 var(--print-shadow));
+}
+.type-fill { display: none; }
+.textures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem .4rem;
+  padding: 0;
+  margin: .75rem 0 0;
+  border: 0;
+  min-width: 0;
+  font: 600 .75rem/1.3 var(--mono);
+}
+.textures legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.textures label { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+.textures input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.textures span {
+  display: inline-flex;
+  align-items: center;
+  gap: .42em;
+  padding: .42em .55em;
+  border: 1px solid transparent;
+  border-radius: .25rem;
+}
+.textures span::before {
+  content: "";
+  width: .7em;
+  height: .7em;
+  border-radius: 50%;
+  background: var(--sample, var(--amber));
+}
+.textures :checked + span { border-color: var(--rule); background: color-mix(in oklch, var(--ink) 6%, var(--paper)); }
+.textures :focus-visible + span { outline: 2px solid currentColor; outline-offset: 3px; }
+.thermal { --sample: oklch(64% .22 342); }
+.blueprint { --sample: oklch(52% .16 249); }
+.ascii { --sample: oklch(57% .126 153); }
+.portrait:has([value="thermal"]:checked) .print {
+  --print-color: radial-gradient(ellipse at 72% 27%, oklch(93% .14 110), oklch(76% .19 58) 19%, oklch(64% .28 348) 42%, oklch(50% .23 305) 64%, oklch(25% .15 276) 94%);
+  --print-shadow: oklch(88% .13 70);
+}
+.portrait:has([value="thermal"]:checked) .sun::before {
+  background: repeating-radial-gradient(ellipse at 72% 27%, transparent 0 16px, oklch(96% .06 100 / .5) 17px 18px, transparent 19px 22px);
+  mask-image: linear-gradient(45deg, black 10%, transparent 85%);
+}
+.portrait:has([value="blueprint"]:checked) .print {
+  --print-color: oklch(37% .109 251);
+  --print-shadow: oklch(94% .05 235);
+}
+.portrait:has([value="blueprint"]:checked) .sun::before {
+  background:
+    repeating-radial-gradient(ellipse at 25% 76%, transparent 0 13px, oklch(82% .105 233 / .45) 14px 15px, transparent 16px 20px),
+    linear-gradient(oklch(91% .045 230 / .19) 1px, transparent 1px) 0 0 / 14px 14px,
+    linear-gradient(90deg, oklch(91% .045 230 / .19) 1px, transparent 1px) 0 0 / 14px 14px;
+  mask-image: none;
+}
+.portrait:has([value="ascii"]:checked) .print {
+  --print-color: oklch(25% .047 160);
+  --print-shadow: oklch(82% .15 151 / .5);
+}
+.portrait:has([value="ascii"]:checked) .sun::before {
+  background: linear-gradient(90deg, transparent 70%, oklch(84% .12 156 / .35) 71%) 0 0 / 8px 8px;
+  mask-image: linear-gradient(145deg, black, transparent 72%);
+}
+.portrait:has([value="ascii"]:checked) .type-fill {
+  display: block;
+  color: oklch(84% .156 148);
+  mask: url("slipstream.svg") center / contain no-repeat;
+  opacity: .88;
+}
 .eyebrow {
   font: 600 .79rem/1.5 var(--mono);
   text-transform: uppercase;
@@ -111,7 +207,53 @@ h1 span, .brand span { color: var(--amber); }
   padding: .8rem 1.25rem;
   text-decoration: none;
 }
-.primary:hover { background: var(--ink); color: var(--paper); }
+:is(.actions a, button):active, .textures label:active span { scale: .97; }
+
+@media (hover: hover) and (pointer: fine) {
+  a:hover { text-decoration-thickness: 2px; }
+  nav a:hover { text-decoration: underline; }
+  .primary:hover { background: var(--ink); color: var(--paper); }
+  button:hover { border-color: currentColor; }
+  .textures label:hover span { border-color: var(--rule); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .print img { animation: resolve-ink 220ms var(--ease-out) both; }
+  .print::after {
+    content: "";
+    position: absolute;
+    inset: auto auto 0 0;
+    width: 95%;
+    aspect-ratio: 112 / 102;
+    pointer-events: none;
+    background: radial-gradient(var(--ink) 0 1px, transparent 1.4px) 0 0 / 5px 5px;
+    mask: url("slipstream.svg") center / contain no-repeat;
+    animation: clear-dots 220ms var(--ease-out) both;
+  }
+  .intro > * { animation: arrive 180ms var(--ease-out) both; }
+  .intro h1 { animation-delay: 35ms; }
+  .intro .pitch { animation-delay: 70ms; }
+  .intro .actions { animation-delay: 105ms; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .actions a span { transition: translate 150ms var(--ease-out); }
+  .actions a:hover span { translate: 2px -2px; }
+  .actions .primary:hover span { translate: 0 2px; }
+}
+
+@keyframes arrive {
+  from { opacity: 0; scale: .95; }
+}
+
+@keyframes resolve-ink {
+  from { opacity: .12; }
+}
+
+@keyframes clear-dots {
+  from { opacity: .9; }
+  to { opacity: 0; }
+}
 
 .split {
   display: grid;
@@ -164,7 +306,6 @@ button {
   min-height: 44px;
   padding-inline: .75em;
 }
-button:hover { border-color: currentColor; }
 pre { padding: 1.5rem 1.4rem .6rem; font: clamp(.82rem, 1.5vw, 1.2rem)/1.85 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font: inherit; }
 #copy-status { min-height: 3.25rem; padding: 0 1.4rem 1rem; }
@@ -193,6 +334,10 @@ code { font: inherit; }
 }
 @media (max-height: 40rem) and (max-width: 32rem) {
   .hero { min-height: auto; padding-top: .65rem; gap: .8rem; }
+  .portrait { width: 100%; }
+  .print { width: min(68%, 28svh); margin-inline: auto; }
+  .textures { margin-top: .25rem; gap: .1rem; }
+  .textures span { padding-inline: .4em; }
   .pitch { font-size: 1rem; }
   .actions { margin-top: .85rem; gap: .5rem; }
   .actions a { font-size: .82rem; min-height: 44px; }

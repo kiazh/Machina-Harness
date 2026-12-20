@@ -24,8 +24,30 @@
   <main id="main" tabindex="-1">
     <section class="hero wrap" aria-labelledby="name">
       <div class="portrait">
-        <div class="sun"></div>
-        <img src="site/slipstream.svg" width="560" height="510" alt="Slipstream, a charcoal fox with a swept-back mane and amber eye">
+        <div class="print">
+          <div class="sun"></div>
+          <img src="site/slipstream.svg" width="560" height="510" alt="Slipstream, a fox with a swept-back mane and amber eye">
+          <svg class="type-fill" viewBox="0 0 112 102" aria-hidden="true">
+            <defs>
+              <pattern id="glyphs" width="16" height="12" patternUnits="userSpaceOnUse">
+                <text fill="currentColor" font-size="2.7" font-family="monospace">
+                  <tspan x="0" y="2.5">.::+*#%#</tspan>
+                  <tspan x="0" y="5.5">*#@o.::+</tspan>
+                  <tspan x="0" y="8.5">:~=##*+$</tspan>
+                  <tspan x="0" y="11.5">++=:o#%-</tspan>
+                </text>
+              </pattern>
+            </defs>
+            <path fill="url(#glyphs)" fill-rule="evenodd" d="M0 0h112v102H0zM59 51Q77 45 88 59Q70 73 59 51Z"/>
+          </svg>
+        </div>
+        <fieldset class="textures">
+          <legend>Artwork texture</legend>
+          <label class="paper"><input type="radio" name="texture" value="paper" checked><span>Paper</span></label>
+          <label class="thermal"><input type="radio" name="texture" value="thermal"><span>Thermal</span></label>
+          <label class="blueprint"><input type="radio" name="texture" value="blueprint"><span>Blueprint</span></label>
+          <label class="ascii"><input type="radio" name="texture" value="ascii"><span>ASCII</span></label>
+        </fieldset>
       </div>
       <div class="intro">
         <p class="eyebrow">Open source &nbsp; / &nbsp; Self-hosted</p>
