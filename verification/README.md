@@ -2,20 +2,20 @@
 
 This directory contains the strongest honest, machine-checked verification deliverable
 that maps to this repository. It does **not** claim a literal formal proof of the full
-program (522 Python source files, 136 TypeScript source files, 34 Swift source files,
+program (524 Python source files, 137 TypeScript source files, 34 Swift source files,
 PostgreSQL, OS/network effects, and external LLM providers). See
 [`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) for the complete subsystem-by-subsystem
 matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (50
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (51
   subsystem rows; 25 `PROVEN_MODEL+CONFORMANCE`, 20
-  `MODEL_CHECKED+CONFORMANCE`, 5 `CONFORMANCE`, 0 `NOT_MODELED`) plus
-  live-scanned inventories of Python packages, gateway RPC methods (237 across 36
-  namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (35 modules, 1221
-  theorems, 803 `#guard`s at last regeneration).
+  `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 5 `CONFORMANCE`, 0 `NOT_MODELED`)
+  plus live-scanned inventories of Python packages, gateway RPC methods (239 across
+  36 namespaces), REST routes (52), CLI surface (49 commands / 18 groups), TypeScript
+  UI features/tests, Swift sources/checks, and Lean theorems (36 modules, 1242
+  theorems, 814 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib
@@ -58,6 +58,7 @@ The Lean modules model deterministic kernels with OS/DB/time inputs supplied exp
 | `MachinaVerification/Security.lean` | provider-name grammar/reserved rejection; loopback host classification and base-URL authorization/plaintext opt-in; env-key grammar and file/line byte limits; Host authority IPv6/default-port elision; URL control-character rejection; IP public policy; store-fence constants |
 | `MachinaVerification/PlatformRules.lean` | effect rank ordering (allow < ask < deny) and worst-effect aggregation; last-match rule selection model; plugin id grammar/length properties and uppercase rejection; entrypoint path safety; capability vocabulary; manifest validation contradictions and host limits |
 | `MachinaVerification/PluginLifecycle.lean` | wildcard glob matching (`*`/`?`/literals) with ASCII case-lowering; semantic-version grammar 2–4 numeric segments plus optional sign suffix bounds/rejections; SDK tool-name grammar and duplicate rejection; SDK request-handling decision precedence; registry unique registration/unregister filtering, hook vocabulary, timeout floor/default, three-failure circuit-breaker transition; loader decision precedence; constants |
+| `MachinaVerification/Recovery.lean` | claim reconciliation decisions (live/self claims never released; dead-instance or expired turn release clears the claim, appends one interruption marker, cancels pending approvals, preserves queued steering; mutation release; idempotent reconciliation) and agent/RPC restart loop guard (pending, hourly limit, cooldown, allowed) |
 | `MachinaVerification/Providers.lean` | provider alias canonicalization (`hermes-proxy→hermes`) and identity; per-provider reasoning-effort vocabularies, unset/valid/invalid normalization and kiro rejection; pricing selective cost summation (zero categories skipped, used missing rate unknown, zero total unknown), override provenance defaults/preservation, entry-rate presence; constants |
 | `MachinaVerification/MemoryStore.lean` | memory category vocabulary membership/rejection; importance/base-strength clamp bounds; age-days nonnegative/future zero; forgetting threshold iff/zero-threshold and importance decay-factor bounds; proposal kind/origin/title/payload bounds and pending-cap; teach key/content/notes bounds; bounded tool-name selection; brief budget cap; authority tier cases |
 | `MachinaVerification/Workspace.lean` | CR/LF/CRLF scan ordering and line-ending detection (default LF, CRLF, CR, mixed, no-terminator); language/LSP extension mappings and profile cases; revision token 32-lower-hex+digits format; quickopen subsequence/reflexive/append-left and bounded ranked take; review severity normalization/rank, compact findings caps, reviewed-count bound, constants |
@@ -102,7 +103,7 @@ model computations.
   glob/version/SDK/registry/request-handling helpers, and cron field/calendar/leap-day/
   weekday, script dependency/allowlist/approval, and shell notify-retention helpers).
   The checked-in golden file pins 927 deterministic key/value lines, and `MachinaTests`
-  executes 1127 model/conformance checks (cross-checking selected fixtures against Lean
+  executes 1132 model/conformance checks (cross-checking selected fixtures against Lean
   model computations).
 - Repository pytest subset in `run_verification.sh`, including the affected
   tool-projection, capability-catalog, self-model, evidence/request projection,
@@ -152,6 +153,10 @@ conservative:
   deterministic kernels plus real-Python conformance fixtures/tests. External effects
   (DB/transactions, OS/TCC, network/TLS, subprocess/streaming, UI/Swift) remain
   explicitly unmodeled per row.
+- `PROVEN_MODEL` (1 row: `restart-recovery`) has universal Lean theorems over its pure
+  claim-reconciliation and restart-loop-guard kernels plus executable model checks and
+  repository tests, without a golden Python conformance-fixture cross-check; PostgreSQL
+  row locks, PID/start-marker probes, process spawning, and UI timing remain unmodeled.
 - `MODEL_CHECKED+CONFORMANCE` (20 rows) have executable Lean models/invariants and
   conformance fixtures/tests, but still omit at least one deterministic kernel detail
   (for example regex/language classification tables, floating-point RRF/cost/ranking

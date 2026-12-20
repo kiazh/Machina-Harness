@@ -523,7 +523,7 @@ theorem surface_respects_allowlist (delegated residentCoordinator personalityMem
 -- ─── Catalog/self-model counts and section validation ───────────────────────
 
 structure CatalogCounts where
-  tools : Nat := 88
+  tools : Nat := 89
   toolGroups : Nat := 16
   providers : Nat := 20
   surfaces : Nat := 9
@@ -536,7 +536,7 @@ structure CatalogCounts where
   specialistAgents : Nat := 71
   coreAgents : Nat := 4
   uiSkins : Nat := 72
-  slashCommands : Nat := 57
+  slashCommands : Nat := 59
   cliCommands : Nat := 49
   cliGroups : Nat := 18
   deriving DecidableEq, Repr
@@ -556,7 +556,7 @@ theorem catalog_pinned_counts :
     canonicalCountsModel.workflows = 8 ∧
     canonicalCountsModel.routeRoles = 4 ∧
     canonicalCountsModel.uiSkins = 72 ∧
-    canonicalCountsModel.slashCommands = 57 ∧
+    canonicalCountsModel.slashCommands = 59 ∧
     canonicalCountsModel.cliCommands = 49 ∧
     canonicalCountsModel.cliGroups = 18 := by decide
 

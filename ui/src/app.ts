@@ -22,13 +22,13 @@ import { DEFAULT_MENU_VISIBLE_ROWS, MENU_OVERLAY_OPTIONS, Menu } from "./compone
 import { OAuthProgress } from "./components/OAuthProgress.ts";
 import { AppShell } from "./components/AppShell.ts";
 import { SessionSidebar } from "./components/SessionSidebar.ts";
-import { ActivityBar, ActivityStore } from "./activity.ts";
+import { ActivityBar, ActivityStore, type SteeringItem } from "./activity.ts";
 import { StatusPage } from "./components/StatusPage.ts";
 import { ChangesPage } from "./components/ChangesPage.ts";
 import { OutputStore, OutputViewer, type OutputRecord } from "./components/OutputViewer.ts";
 import { AnimationCoordinator, CURSOR_BLINK_INTERVAL_MS, CURSOR_BLINK_RESUME_DELAY_MS, reducedMotionFromEnv } from "./design/motion.ts";
 import type { AnimationSubscription } from "./design/motion.ts";
-import { AppKeybindings, effectiveShortcutRows, type BindingOverrides } from "./keybindings.ts";
+import { AppKeybindings, effectiveShortcutRows, parseBindingOverrides, type BindingOverrides } from "./keybindings.ts";
 import { KeybindingsDialog } from "./components/KeybindingsDialog.ts";
 import { KeysDialog, type KeysDialogChoice } from "./components/KeysDialog.ts";
 import { loadKeyRows, redactSecret } from "./features/keys.ts";
@@ -48,8 +48,10 @@ import type {
 	ContextResult,
 	GatewayEvent,
 	HistoryEntry,
+	InitializeResult,
 	KiroFallback,
 	ProvidersListResult,
+	ResumeResult,
 	SessionInfo,
 } from "./protocol.ts";
 import { sanitizeDisplay } from "./editor/display.ts";
@@ -69,7 +71,7 @@ import { TerminalThemeSync } from "./terminal-theme.ts";
 export { isKiroQuotaError } from "./app/events.ts";
 export { commandCarriesSecret } from "./app/commands.ts";
 
-import { editorTheme, getSkin, setSkin, setBackdropDim, SKIN_NAMES, skinDescription, withBackdropUndimmed } from "./theme.ts";
+import { editorTheme, getSkin, isOpaqueBackground, setBackdropDim, setOpaqueBackground, setSkin, SKIN_NAMES, skinDescription, withBackdropUndimmed } from "./theme.ts";
 import { Transcript, TranscriptView } from "./transcript.ts";
 import {
 	type ConflictResolution,
@@ -216,6 +218,10 @@ export class App implements FeatureHost {
 	private readonly dialogs: Array<{ handle: OverlayHandle; cancel: () => void; hidden: boolean }> = [];
 	private exiting = false;
 	private logValue: ReturnType<typeof uiLog.scope> | undefined;
+	private restartPromise: Promise<void> | undefined;
+	private reloadPromise: Promise<void> | undefined;
+	private pendingAgentRestart: { requestId: string; reason: string; queuedAt: number } | undefined;
+	private agentRestartTimer: ReturnType<typeof setInterval> | undefined;
 	/** Lazy so prototype-based tests and partially built instances stay safe. */
 	private get log() {
 		return (this.logValue ??= uiLog.scope("app"));
@@ -346,6 +352,9 @@ export class App implements FeatureHost {
 			};
 		}));
 		this.events = new EventRouter(this.eventHost());
+		this.featureEventHandlers.add((event) => {
+			if (event.type === "runtime.restart.requested") this.onRuntimeRestartRequested(event);
+		});
 		this.editor.setAutocompleteProvider(new ArgumentAwareAutocompleteProvider(SLASH_COMMANDS, process.cwd()));
 		this.editor.setAutocompleteMaxVisible(8);
 		this.editor.onSubmit = (text) => void this.submit(text);
@@ -1689,8 +1698,194 @@ export class App implements FeatureHost {
 	}
 
 	async exit(): Promise<void> {
+		this.stopAgentRestartTimer();
+		this.pendingAgentRestart = undefined;
 		await this.bootstrap.exit();
 		if (this.exiting) this.terminalTheme.dispose();
+	}
+
+	// ─── in-terminal runtime reload / restart ───────────────────────────────
+
+	/** FeatureHost: reload config/skills/providers/MCP without closing the TUI. */
+	reloadRuntime(): Promise<void> {
+		if (this.reloadPromise) return this.reloadPromise;
+		this.reloadPromise = this.performRuntimeReload().finally(() => { this.reloadPromise = undefined; });
+		return this.reloadPromise;
+	}
+
+	private async performRuntimeReload(): Promise<void> {
+		this.print("Reloading runtime config, skills, and connections…", "info");
+		try {
+			const report = await this.client.request<RuntimeReloadReport>("runtime.reload", {}, 120_000);
+			await this.applyConfigSnapshot();
+			if (report.model) this.footer.model = report.model;
+			await this.status.refreshSidebar();
+			this.refreshFamily();
+			this.print(formatReloadReport(report), "success");
+		} catch (error) {
+			this.log.warn("runtime.reload.failed", { error: describeError(error) });
+			this.print(`Runtime reload failed: ${message(error)}`, "error");
+		} finally {
+			this.tui.requestRender();
+		}
+	}
+
+	/** FeatureHost/command: restart the Python gateway in place and reconnect. */
+	restartRuntime(reason = "user requested"): Promise<void> {
+		if (this.exiting) return Promise.resolve();
+		if (this.restartPromise) return this.restartPromise;
+		this.restartPromise = this.performRuntimeRestart(reason).finally(() => { this.restartPromise = undefined; });
+		return this.restartPromise;
+	}
+
+	private async performRuntimeRestart(reason: string): Promise<void> {
+		const label = sanitizeDisplay(reason || "user requested").trim() || "user requested";
+		const sessionId = this.current?.id;
+		const inFlight = this.turnSession.inFlightSessions();
+		const draft = this.editor.getExpandedText();
+		this.log.info("runtime.restart", { session: sessionId ?? null, inFlight: inFlight.length });
+		this.stopAgentRestartTimer();
+		this.pendingAgentRestart = undefined;
+		this.print(`Restarting Machina runtime (${label})…`, "info");
+		this.footer.status = "stopping";
+		this.shell.invalidateChrome();
+		this.cancelRequested.clear();
+		this.turnSession.clearAllInFlight();
+		this.setRunning(false);
+		this.invalidateApprovals();
+		this.tui.requestRender();
+		try {
+			await this.client.restart();
+			const init = await this.client.request<InitializeResult>(
+				"initialize",
+				{ protocolVersion: 2, model: this.options.model, provider: this.options.provider, mode: this.options.mode },
+				60_000,
+			);
+			Object.assign(this.footer, { cwd: init.cwd, branch: init.branch, model: init.model, status: "ready" });
+			await this.applyConfigSnapshot();
+			if (sessionId) {
+				const resumed = await this.client.request<ResumeResult>("session.resume", { sessionId }, 30_000);
+				this.restoreSessionAfterRestart(resumed.session, resumed.history);
+				if (inFlight.includes(sessionId)) this.turnSession.setInterrupted(sessionId, true);
+				await this.restoreSteeringQueue(sessionId);
+			}
+			if (draft && !this.editor.getExpandedText()) this.editor.setText(draft);
+			const recovery = (init as InitializeResult & { recovery?: RecoveryReport }).recovery;
+			const recoveryNotice = formatRecoveryNotice(recovery, inFlight.length > 0);
+			if (recoveryNotice) this.print(recoveryNotice, "warning");
+			this.print(`Machina runtime restarted (${label}).`, "success");
+			await this.status.refreshSidebar();
+			this.refreshFamily();
+		} catch (error) {
+			this.log.error("runtime.restart.failed", { error: describeError(error) });
+			this.footer.status = "offline";
+			this.shell.invalidateChrome();
+			this.transcript.addNotice(`Runtime restart failed: ${message(error)}. Type /restart to retry.`, "error");
+			const tail = this.client.stderr().slice(-6);
+			if (tail.length) this.transcript.addNotice(tail.join("\n"));
+			if (draft && !this.editor.getExpandedText()) this.editor.setText(draft);
+			this.showApprovalDock();
+		} finally {
+			this.tui.requestRender();
+		}
+	}
+
+	private async applyConfigSnapshot(): Promise<void> {
+		try {
+			const { config } = await this.client.request<ConfigGetResult>("config.get", {}, 30_000);
+			if (typeof config.keybindings === "string") this.applyKeybindings(parseBindingOverrides(config.keybindings));
+			if (typeof config.theme === "string" && config.theme && config.theme !== getSkin()) setSkin(config.theme);
+			if (typeof config.transparent_background === "boolean") {
+				const opaque = !config.transparent_background;
+				if (opaque !== isOpaqueBackground()) setOpaqueBackground(opaque);
+			}
+			this.restyle();
+		} catch {
+			// Config refresh is best-effort; the restarted runtime still works.
+		}
+	}
+
+	private restoreSessionAfterRestart(session: SessionInfo, history: HistoryEntry[]): void {
+		this.updateSession(session);
+		this.rememberSession(session.id);
+		this.transcript.clear();
+		this.transcript.replay(history);
+		this.turnSession.restoreSessionTokens(session.id);
+		this.footer.tokens = this.turnSession.displayTokens(session.id);
+		this.footer.contextTokens = 0;
+		this.footer.contextPercent = 0;
+		this.contextReadVersion++;
+		void this.refreshContextUsage(session.id);
+		this.invalidateApprovals(session.id);
+		this.flushPendingQuestions(session.id);
+		this.setRunning(false);
+		this.refreshFamily();
+		void this.request<{ mode: string }>("mode.get", { sessionId: session.id }).catch(() => {});
+	}
+
+	private async restoreSteeringQueue(sessionId: string): Promise<void> {
+		try {
+			const result = await this.client.request<{ items?: SteeringItem[] }>(
+				"prompt.steering",
+				{ sessionId },
+				30_000,
+			);
+			const items = result.items ?? [];
+			this.activity.setQueue(sessionId, items);
+			const local = this.turnSession.queuedSteering(sessionId).length;
+			const total = items.length + local;
+			if (total > 0) {
+				this.transcript.addNotice(
+					`${total} queued input item${total === 1 ? "" : "s"} retained; open /activity to send or edit it.`,
+					"info",
+				);
+			}
+		} catch {
+			// Local queue survives regardless; the Activity refresh retries the read.
+		}
+	}
+
+	private onRuntimeRestartRequested(event: Extract<GatewayEvent, { type: "runtime.restart.requested" }>): void {
+		if (this.exiting) return;
+		if (this.restartPromise) {
+			this.transcript.addNotice("A runtime restart is already in progress.", "info");
+			this.tui.requestRender();
+			return;
+		}
+		if (this.pendingAgentRestart) {
+			this.transcript.addNotice("A runtime restart request is already pending; ignoring duplicate.", "warning");
+			this.tui.requestRender();
+			return;
+		}
+		const reason = sanitizeDisplay(event.reason || "agent requested").trim() || "agent requested";
+		this.pendingAgentRestart = { requestId: event.requestId, reason, queuedAt: Date.now() };
+		this.log.info("runtime.restart.requested", { requestId: event.requestId });
+		this.transcript.addNotice(
+			`Agent requested a runtime restart: ${reason}. It will restart after the current turn finishes (or run /restart now).`,
+			"info",
+		);
+		this.tui.requestRender();
+		this.scheduleAgentRestart();
+	}
+
+	private scheduleAgentRestart(): void {
+		if (this.agentRestartTimer) return;
+		const tick = () => {
+			const pending = this.pendingAgentRestart;
+			if (!pending || this.exiting || this.restartPromise) return;
+			const waiting = this.turnSession.inFlightSessions().length > 0 && Date.now() - pending.queuedAt < 30_000;
+			if (waiting) return;
+			this.stopAgentRestartTimer();
+			this.pendingAgentRestart = undefined;
+			void this.restartRuntime(`agent: ${pending.reason}`);
+		};
+		this.agentRestartTimer = setInterval(tick, 50);
+		this.agentRestartTimer.unref?.();
+	}
+
+	private stopAgentRestartTimer(): void {
+		if (this.agentRestartTimer !== undefined) clearInterval(this.agentRestartTimer);
+		this.agentRestartTimer = undefined;
 	}
 
 
@@ -2131,6 +2326,8 @@ export class App implements FeatureHost {
 	}
 
 	onGatewayExit(code: number | null, stderr: string[]): void {
+		this.stopAgentRestartTimer();
+		this.pendingAgentRestart = undefined;
 		this.bootstrap.onGatewayExit(code, stderr);
 	}
 
@@ -2138,4 +2335,68 @@ export class App implements FeatureHost {
 
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+interface RecoveryReport {
+	database?: string;
+	deadInstances?: number;
+	counts?: {
+		sessions?: number;
+		interrupted?: number;
+		markersWritten?: number;
+		approvalsCancelled?: number;
+		workersInterrupted?: number;
+		orphanedWorkers?: number;
+		turnEventsReconciled?: number;
+	};
+}
+
+interface RuntimeReloadReport {
+	generation?: number;
+	model?: string;
+	provider?: string;
+	environment?: { reloaded?: boolean; error?: string };
+	config?: { changed?: string[]; error?: string };
+	skills?: { count?: number; added?: string[]; removed?: string[]; error?: string };
+	connectors?: { reconnect?: Record<string, string>; error?: string };
+	plugins?: { loaded?: string[]; hooks?: string[]; error?: string };
+	runtime?: { error?: string };
+}
+
+function formatRecoveryNotice(report: RecoveryReport | undefined, hadInFlightTurn: boolean): string {
+	const counts = report?.counts ?? {};
+	const parts: string[] = [];
+	if (counts.interrupted) parts.push(`${counts.interrupted} interrupted turn${counts.interrupted === 1 ? "" : "s"} reconciled`);
+	if (counts.approvalsCancelled) parts.push(`${counts.approvalsCancelled} stale approval${counts.approvalsCancelled === 1 ? "" : "s"} cancelled`);
+	const workers = (counts.workersInterrupted ?? 0) + (counts.orphanedWorkers ?? 0);
+	if (workers) parts.push(`${workers} interrupted worker${workers === 1 ? "" : "s"} marked`);
+	if (!parts.length && hadInFlightTurn) {
+		parts.push("the interrupted turn was stopped and its transcript reconciled");
+	}
+	if (!parts.length) return "";
+	return `Restart recovery: ${parts.join("; ")}.`;
+}
+
+function formatReloadReport(report: RuntimeReloadReport): string {
+	const lines: string[] = ["Runtime reloaded."];
+	const changed = report.config?.changed ?? [];
+	lines.push(`Config: ${changed.length ? `updated ${changed.join(", ")}` : "no file changes"}${report.environment?.reloaded === false ? " (env reload failed)" : ""}.`);
+	if (report.skills?.error) lines.push(`Skills: reload error (${report.skills.error}).`);
+	else {
+		const added = report.skills?.added ?? [];
+		const removed = report.skills?.removed ?? [];
+		const details = [
+			added.length ? `added ${added.join(", ")}` : "",
+			removed.length ? `removed ${removed.join(", ")}` : "",
+		].filter(Boolean).join("; ");
+		lines.push(`Skills: ${report.skills?.count ?? 0} loaded${details ? ` (${details})` : ""}.`);
+	}
+	const reconnect = Object.entries(report.connectors?.reconnect ?? {});
+	if (report.connectors?.error) lines.push(`MCP: refresh error (${report.connectors.error}).`);
+	else lines.push(`MCP: ${reconnect.length ? reconnect.map(([id, state]) => `${id} ${state}`).join(", ") : "no configured servers"}.`);
+	const loaded = report.plugins?.loaded ?? [];
+	const hooks = report.plugins?.hooks ?? [];
+	if (report.plugins?.error) lines.push(`Plugins: refresh error (${report.plugins.error}).`);
+	else lines.push(`Plugins: ${loaded.length ? `loaded ${loaded.join(", ")}` : "no new entry points"}${hooks.length ? `; hooks active: ${hooks.join(", ")}` : ""}.`);
+	return lines.join("\n");
 }

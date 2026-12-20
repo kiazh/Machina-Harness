@@ -132,6 +132,10 @@
     },
     "resident.initiative": {
       "initiative": "object"
+    },
+    "runtime.restart.requested": {
+      "requestId": "string",
+      "reason": "string"
     }
   }
 }

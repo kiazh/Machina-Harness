@@ -11,7 +11,7 @@ import type { SelectItem } from "@earendil-works/pi-tui";
 import { parseCommand } from "../src/commands.ts";
 import { type FeatureHost, type NoticeKind, runCommand } from "../src/features/index.ts";
 import { GatewayClient } from "../src/gateway.ts";
-import type { HistoryEntry, InitializeResult, SessionInfo, SessionListResult, SessionResult } from "../src/protocol.ts";
+import type { HistoryEntry, InitializeResult, ResumeResult, SessionInfo, SessionListResult, SessionResult } from "../src/protocol.ts";
 
 const python = process.env.MACHINA_TEST_PYTHON;
 const dsn = process.env.MACHINA_TEST_DATABASE_URL;
@@ -124,6 +124,32 @@ test("talks to the real gateway", { skip, timeout: 90_000 }, async () => {
 		await client.stop();
 	}
 	assert.equal(crashed(), false, `gateway crashed:\n${client.stderr().join("\n")}`);
+});
+
+test("restart replaces the real gateway in place and resumes durable sessions", { skip, timeout: 90_000 }, async () => {
+	const { client, crashed } = startClient();
+	let sessionId: string | undefined;
+	try {
+		await client.request("initialize", { protocolVersion: 2 }, 60_000);
+		const firstPid = client.pid;
+		assert.ok(firstPid, "gateway child has a pid");
+		const { session } = await client.request<SessionResult>("session.create", { title: "restart e2e" });
+		sessionId = session.id;
+		await client.request("runtime.reload", {}, 60_000);
+		await client.restart();
+		const secondPid = client.pid;
+		assert.ok(secondPid && secondPid !== firstPid, "replacement gateway has a fresh pid");
+		const init = await client.request<InitializeResult & { recovery?: { counts?: Record<string, number> } }>(
+			"initialize", { protocolVersion: 2 }, 60_000,
+		);
+		assert.ok(init.recovery?.counts, "initialize reports restart recovery summary");
+		const resumed = await client.request<ResumeResult>("session.resume", { sessionId });
+		assert.equal(resumed.session.title, "restart e2e", "durable session survives in-place restart");
+	} finally {
+		if (sessionId) await client.request("session.delete", { sessionId }).catch(() => {});
+		await client.stop().catch(() => {});
+	}
+	assert.equal(crashed(), false, `gateway crashed during restart:\n${client.stderr().join("\n")}`);
 });
 
 test("readline interfaces are closed after stop()", { skip, timeout: 90_000 }, async () => {

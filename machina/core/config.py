@@ -212,6 +212,7 @@ __all__ = [
     "default_config_path",
     "get_config",
     "persist_provider_fallback",
+    "reload_config_file",
     "validate_value",
 ]
 
@@ -1322,6 +1323,30 @@ def get_config() -> Config:
             _config = None
             raise
     return _config
+
+
+def reload_config_file(path: str | Path | None = None) -> dict[str, Any]:
+    """Re-read ``config.yaml`` into the live config singleton (in place).
+
+    Restart-like semantics for file-backed non-secret values: keys removed from
+    the file return to defaults, invalid values are ignored with a warning, and
+    env/secret resolution stays live through ``Config.get``. In-process session
+    overrides and explicit gateway routes are not touched. Returns only key
+    names that changed (never secret values).
+    """
+    target = get_config()
+    before_attrs = {key: getattr(target, key, None) for key in DEFAULTS if key not in SECRET_KEYS}
+    fresh = Config.load(path)
+    for key in DEFAULTS:
+        if key in SECRET_KEYS:
+            continue
+        setattr(target, key, getattr(fresh, key, DEFAULTS.get(key)))
+    changed = sorted(
+        key
+        for key in DEFAULTS
+        if key not in SECRET_KEYS and before_attrs.get(key) != getattr(fresh, key, None)
+    )
+    return {"changed": changed}
 
 
 def persist_provider_fallback(provider: str = "openrouter", model: str | None = None) -> None:

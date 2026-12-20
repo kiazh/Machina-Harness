@@ -67,6 +67,8 @@ _REMOTE_CONTROL_PLANE_METHODS = frozenset(
         "nowplaying.command",
         "providers.add",
         "providers.remove",
+        "runtime.reload",
+        "runtime.restart",
         "runtime.selectWorkspace",
         "secrets.set",
         "skills.curator",

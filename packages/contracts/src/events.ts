@@ -30,6 +30,7 @@ export type CanonicalEvent = { protocolVersion: 2; sessionId: string; turnId: st
 	| { type: "auth.opencode.completed"; account_id: string|null; expiry: number|null; org_id: string|null }
 	| { type: "auth.opencode.failed"; reason: string }
 	| { type: "resident.initiative"; initiative: Record<string, unknown> }
+	| { type: "runtime.restart.requested"; requestId: string; reason: string }
 );
 export type LegacyGatewayEvent = { protocolVersion?: 1; sessionId: string; turnId: string } & (
 	{ type: "message.start" }
@@ -62,5 +63,6 @@ export type LegacyGatewayEvent = { protocolVersion?: 1; sessionId: string; turnI
 	| { type: "auth.opencode.completed"; account_id: string|null; expiry: number|null; org_id: string|null }
 	| { type: "auth.opencode.failed"; reason: string }
 	| { type: "resident.initiative"; initiative: Record<string, unknown> }
+	| { type: "runtime.restart.requested"; requestId: string; reason: string }
 );
 export type GatewayEvent = CanonicalEvent | LegacyGatewayEvent;

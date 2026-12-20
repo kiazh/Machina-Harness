@@ -166,6 +166,15 @@ async def _stream_session(
     turn_id = uuid.uuid4().hex[:12]
     turn_token = await TurnLifecycle.acquire_claim(sid, turn_id=turn_id)
     if not turn_token:
+        try:
+            from machina.core.recovery import recover_stale_session_claim
+
+            recovered = await recover_stale_session_claim(sid)
+        except Exception:
+            recovered = None
+        if recovered is not None:
+            turn_token = await TurnLifecycle.acquire_claim(sid, turn_id=turn_id)
+    if not turn_token:
         raise HTTPException(409, "a turn is already running for this session")
 
     # AH-AUDIT-013: managed renewal while the stream owns the turn

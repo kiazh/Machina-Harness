@@ -27,6 +27,7 @@ import { settingsCommands } from "./settings.ts";
 import { themeCommand } from "./theme.ts";
 import { musicCommand } from "./music.ts";
 import { contextCommands } from "./context.ts";
+import { runtimeCommands } from "./runtime.ts";
 import { workspaceCommands } from "./workspace.ts";
 import { options, type AskTextOptions, type AskTextResult, type Command, type FamilySession, type FeatureHost, type NoticeKind } from "./types.ts";
 
@@ -155,6 +156,7 @@ const COMMANDS: Command[] = [
 	interopCommand,
 	harnessesCommand,
 	...settingsCommands,
+	...runtimeCommands,
 	...workspaceCommands,
 	...appCommands,
 ].map(withAliases);

@@ -50,6 +50,7 @@ HOME="$TMP/home" MACHINA_HOME="$TMP/home/.machina" "$PY" -m pytest -q \
   "$ROOT/tests/test_token_budget.py" \
   "$ROOT/tests/test_playbooks.py" \
   "$ROOT/tests/test_self_model.py" \
+  "$ROOT/tests/test_restart_recovery.py" \
   "$ROOT/tests/test_tool_projection.py" \
   "$ROOT/tests/test_capability_catalog.py" \
   "$ROOT/tests/test_evidence_projection.py" \
@@ -118,6 +119,8 @@ if (cd "$ROOT/ui" && node --test --test-reporter=spec \
   test/plan-command.test.ts \
   test/features.test.ts \
   test/auth.test.ts \
+  test/gateway-restart.test.ts \
+  test/restart-reload.test.ts \
   test/protocol-parity.test.ts) >"$TMP/ui.log" 2>&1; then
   grep -E "^ℹ (tests|pass|fail)" "$TMP/ui.log" || true
 else

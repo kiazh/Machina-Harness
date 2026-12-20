@@ -136,3 +136,83 @@ async def config_set(key: str, value: str, persist: bool = True) -> str:
         },
         ensure_ascii=False,
     )
+
+
+@registry.register(
+    name="restart_runtime",
+    description=(
+        "Request a permissions-reviewed, loop-guarded in-place runtime restart. "
+        "Use only when a change genuinely requires reloading process state. The "
+        "operator approves it through the broker; the terminal UI restarts the "
+        "gateway after the current turn and reconnects in place, preserving "
+        "sessions, transcript, draft, and queued input. A cooldown and hourly "
+        "limit prevent restart loops. Prefer /reload or config_set for ordinary "
+        "config, skill, or MCP changes."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "reason": {
+                "type": "string",
+                "description": "Short, human-readable reason the runtime must restart",
+                "maxLength": 500,
+            }
+        },
+        "required": ["reason"],
+        "additionalProperties": False,
+    },
+    effects=("exec",),
+)
+async def restart_runtime(reason: str) -> str:
+    """Queue a permissions-reviewed, loop-guarded in-terminal restart request."""
+    from machina.core.exceptions import ToolError
+    from machina.core.recovery import RestartRequestError, request_runtime_restart
+    from machina.permissions.broker import get_current_turn
+    from machina.resident.runtime import turn_gateway
+    from machina.tools.agents import current_session_id
+
+    gateway = turn_gateway.get()
+    if gateway is None or not bool(getattr(gateway, "_local_only", False)):
+        raise ToolError(
+            "in-place restart is available only from the interactive terminal gateway; "
+            "use /restart in the TUI or restart the service process"
+        )
+    session_id = current_session_id.get()
+    if session_id is None:
+        raise ToolError("restart_runtime requires an active gateway session")
+    task = getattr(gateway, "_turns", {}).get(str(session_id))
+    if task is None or task.done():
+        raise ToolError(
+            "on-demand restart is only available from a top-level interactive turn "
+            "(not a delegated worker or background job)"
+        )
+    text = str(reason or "").strip()
+    if not text:
+        raise ToolError("reason is required for a runtime restart request")
+    if len(text) > 500:
+        raise ToolError("reason must be 500 characters or fewer")
+    try:
+        report = await request_runtime_restart(
+            session_id=str(session_id),
+            turn_id=get_current_turn(),
+            reason=text,
+        )
+    except RestartRequestError as error:
+        raise ToolError(str(error)) from None
+    notify = getattr(gateway, "notify_runtime_restart_requested", None)
+    if callable(notify):
+        notify(report)
+    return json.dumps(
+        {
+            "requested": True,
+            "requestId": report.get("requestId"),
+            "reason": report.get("reason"),
+            "status": report.get("status", "pending"),
+            "cooldownSeconds": report.get("cooldownSeconds"),
+            "detail": (
+                "The terminal UI will restart the gateway/runtime after this turn "
+                "finishes and reconnect to the same session."
+            ),
+        },
+        ensure_ascii=False,
+    )

@@ -99,6 +99,7 @@ export const PLATFORM_EVENT_TYPES = [
   "needs_approval",
   "question.asked",
   "resident.initiative",
+  "runtime.restart.requested",
   "shell.job",
   "steering.update",
   "tool.complete",

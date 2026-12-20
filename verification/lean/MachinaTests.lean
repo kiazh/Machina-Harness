@@ -964,6 +964,40 @@ def runM7JobsFixtures (st : IO.Ref Tally) (fx : List (String × String)) : IO Un
       Jobs.trimUpdates128 (List.replicate 5 1) == List.replicate 5 1 &&
       Jobs.shouldAnnounceModel false true false == true)
 
+def runRecoveryModels (st : IO.Ref Tally) : IO Unit := do
+  let deadTurn : Recovery.SessionRecoveryState :=
+    { claim := { owner := some "turn:x:y", kind := .turn, holderDead := true },
+      interruptedMarker := 0, pendingApprovals := 2, queuedSteering := 1 }
+  let deadResult := Recovery.reconcileModel deadTurn
+  check st "model.recovery.dead_turn_releases_and_marks"
+    (deadResult.action == .releaseTurn && deadResult.markerAdded == true &&
+      deadResult.state.claim.owner == none &&
+      deadResult.state.interruptedMarker == 1 &&
+      deadResult.state.pendingApprovals == 0 &&
+      deadResult.approvalsCancelled == 2 &&
+      deadResult.state.queuedSteering == 1)
+  let liveState : Recovery.SessionRecoveryState :=
+    { claim := { owner := some "turn:x:y", kind := .turn } }
+  check st "model.recovery.live_claim_kept"
+    (Recovery.reconcileModel liveState == { state := liveState, action := .keep })
+  let selfState : Recovery.SessionRecoveryState :=
+    { claim := { owner := some "turn:x:y", kind := .turn, expired := true, holderIsSelf := true } }
+  check st "model.recovery.self_claim_kept"
+    (Recovery.reconcileModel selfState == { state := selfState, action := .keep })
+  check st "model.recovery.idempotent"
+    (Recovery.reconcileModel deadResult.state ==
+      { state := deadResult.state, action := .keep })
+  check st "model.recovery.restart_guard"
+    (Recovery.decideRestartModel
+        { pending := false, lastRequestAgo := some 30, requestsLastHour := 1 } == .denyCooldown &&
+      Recovery.decideRestartModel
+        { pending := false, lastRequestAgo := some 120, requestsLastHour := 1 } == .allow &&
+      Recovery.decideRestartModel
+        { pending := false, lastRequestAgo := some 500, requestsLastHour := 3 } == .denyLimit &&
+      Recovery.decideRestartModel { pending := true } == .denyPending &&
+      Recovery.RESTART_COOLDOWN_SECONDS == 120 &&
+      Recovery.MAX_RESTART_REQUESTS_PER_HOUR == 3)
+
 def main (args : List String) : IO UInt32 := do
   let root := (findArg args "--root").getD "."
   let pythonOverride := findArg args "--python"
@@ -2421,7 +2455,7 @@ def main (args : List String) : IO UInt32 := do
   expectFixtureTrue st fx "catalog.index.offered"
   expectFixtureTrue st fx "catalog.index.none"
   expectFixtureBool st fx "self_model.tool_entries.count"
-    (Tooling.canonicalCountsModel.tools == 88)
+    (Tooling.canonicalCountsModel.tools == 89)
 
   -- ── Milestone 3 model ↔ real Python fixture cross-checks ───────────────
   expectFixtureBool st fx "broker.publish.basic_tools"
@@ -3107,6 +3141,7 @@ def main (args : List String) : IO UInt32 := do
   runM7PluginFixtures st fx
   runM7JobsModels st
   runM7JobsFixtures st fx
+  runRecoveryModels st
   let t ← ST.Ref.get st
   IO.println s!"SUMMARY passed={t.passed} failed={t.failed}"
   pure (if t.failed == 0 then 0 else 1)

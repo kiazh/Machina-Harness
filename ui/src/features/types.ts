@@ -120,6 +120,13 @@ export interface FeatureHost {
 	profileId(): string;
 	/** Switch the active profile (existing chats keep theirs). */
 	setProfile(userId: string): void;
+	/**
+	 * Restart the Python gateway/runtime in place, keeping the terminal UI
+	 * open and reconnecting to the same session. Optional: non-App hosts omit it.
+	 */
+	restartRuntime?(reason?: string): Promise<void>;
+	/** Reload config/skills/providers/MCP connections in place (no restart). */
+	reloadRuntime?(): Promise<void>;
 	/** Agent name for newly created sessions (undefined = shared default). */
 	sessionAgent(): string | undefined;
 	/**

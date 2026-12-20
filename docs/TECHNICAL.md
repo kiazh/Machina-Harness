@@ -92,11 +92,15 @@ erDiagram
 
 ### Ownership and fencing
 
-`try_begin_turn` returns an opaque owner token stored in `claim_owner`; the default TTL is 360 seconds and renewal runs every 30 seconds. Expiry reopens the claim. Release matches the token exactly, so a stale worker cannot clear a successor's claim. Interactive waits can renew a live claim; failure to confirm ownership or authority fails protected effects closed. See [`turns.py`](../machina/core/turns.py) and [ADR 0001](adr/0001-harness-as-state-machine.md).
+`try_begin_turn` returns an opaque owner token stored in `claim_owner`; the default TTL is 360 seconds and renewal runs every 30 seconds. Expiry reopens the claim. Each claim also records its owning process instance in `claim_instance`, heartbeated in `runtime_instances` (PID/start-marker on the same host, heartbeat TTL across hosts), so a freshly started process can immediately reclaim a provably dead local owner without waiting for the full TTL. Release matches the token exactly, so a stale worker cannot clear a successor's claim. Interactive waits can renew a live claim; failure to confirm ownership or authority fails protected effects closed. See [`turns.py`](../machina/core/turns.py), [`instances.py`](../machina/core/instances.py), [`recovery.py`](../machina/core/recovery.py), and [ADR 0001](adr/0001-harness-as-state-machine.md).
 
 ### What survives a restart
 
-The database is the durable copy. Sessions, context, archives, memories, goals, approvals, usage, artifacts, devices, and RSI records are ordinary rows. A process restart loses in-flight work unless it is explicitly resumable, but it does not lose the state those rows describe. The 2026-11-30 QA sweep verified that sessions and goals survived a gateway restart and that no live expired claims were presented as running: [`backend-evidence.md`](qa/evidence-2026-11-30/backend-evidence.md#database-consistency).
+The database is the durable copy. Sessions, context and archives, compaction checkpoints, memories, goals/tasks, approvals, queued steering, worker/delegation rows, usage, artifacts, devices, and RSI records are ordinary rows. Startup (and a prompt blocked by a stale claim) reconciles durable state honestly: claims owned by dead instances or expired TTLs are released only under an owner-matched row lock, an interrupted top-level turn gets one `[interrupted]` transcript marker when no reply was persisted, orphaned pending approvals are cancelled, interrupted workers are marked `interrupted`, blocked plan tasks are parked, and queued steering stays retained for the user. Nothing is reported as a silent success and external tool effects are never assumed complete. The 2026-11-30 QA sweep verified that sessions and goals survived a gateway restart and that no live expired claims were presented as running: [`backend-evidence.md`](qa/evidence-2026-11-30/backend-evidence.md#database-consistency).
+
+### In-terminal reload and restart
+
+The terminal UI owns one Python gateway child process over stdio. `/reload` calls the local-only `runtime.reload` RPC to re-read `config.yaml`/`.env`, invalidate provider secret/response caches, re-scan skills, reconnect configured MCP servers, refresh plugin entry points/hooks, and recompute capabilities; `/restart` stops the old gateway gracefully (cancelling owned turns and releasing claims), waits for it to exit, spawns exactly one replacement with the same token, re-initializes, resumes the visible session from durable history, and preserves the composer draft and queued input. The model can request the same safe restart through the approval-gated `restart_runtime` tool (or local `runtime.restart` RPC) with a required reason, a cooldown, and an hourly limit; the UI performs it after the current turn finishes and shows the reason/result. No UI relaunch or terminal restart is required.
 
 ## 2. Turn lifecycle and request gate
 
@@ -387,7 +391,7 @@ flowchart TB
 | Problems | Version-aware per-producer diagnostics; stale pushes dropped; bounded rows; severity ordering; jump-to-line | [`ui/src/components/ProblemsPane.ts`](../ui/src/components/ProblemsPane.ts), [`ui/test/editor-problems.test.ts`](../ui/test/editor-problems.test.ts) |
 | Changes | Per-prompt snapshot list, diff files, review runs, handled findings, Fix in Chat | [`machina/gateway/features/changes.py`](../machina/gateway/features/changes.py), [`ui/src/app/changes.ts`](../ui/src/app/changes.ts) |
 | Status | Sessions, agents, shells, tools, MCP, harness jobs, queued steering, approvals count | [`ui/src/app/status.ts`](../ui/src/app/status.ts), [`ui/src/app/statusRows.ts`](../ui/src/app/statusRows.ts) |
-| Commands | `/workspace`, `/lsp`, `/changes`, `/activity`, model/mode/session/skill commands, pickers | [`ui/src/commands.ts`](../ui/src/commands.ts), [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts) |
+| Commands | `/workspace`, `/lsp`, `/changes`, `/activity`, `/reload`, `/restart`, model/mode/session/skill commands, pickers | [`ui/src/commands.ts`](../ui/src/commands.ts), [`ui/src/features/workspace.ts`](../ui/src/features/workspace.ts), [`ui/src/features/runtime.ts`](../ui/src/features/runtime.ts) |
 
 Limits: this is a TUI workspace, not a VS Code extension host or a general IDE. LSP quality depends on the servers you configure and the trust state of the workspace. Status lists are bounded projections, not an audit log.
 
@@ -447,7 +451,7 @@ The shared parsing helpers live in [`machina/core/openspec.py`](../machina/core/
 | Notch | Loopback HTTP `/rpc` with a 0600 token | Resident-scoped local surface; not a generic remote credential. |
 | Mobile | `/api/v1/mobile/*` | Narrow facade for paired devices. |
 
-Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials` and `interop.run` even with a valid API key. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
+Core JSON-RPC methods and feature registries live in [`machina/gateway/`](../machina/gateway). HTTP `/rpc` refuses `host.credentials`, `interop.run`, `runtime.reload`, and `runtime.restart` even with a valid API key; the local stdio channel keeps runtime reload/restart control. `/ready` checks database access and required tables; it does not verify providers, Docker, OAuth logins, or search endpoints.
 
 Mobile pairing uses an operator-minted one-use code with a five-minute TTL. The server stores only a token hash. Device scopes are `chat`, `events`, `approve`, `resident:read`, and `resident:write`; unknown scopes are rejected. Device turns are capped at `max_mode="ask"` and reject `full` sessions. Mobile approvals use the same digest and one-shot store as desktop approvals.
 
@@ -569,6 +573,7 @@ Live provider behavior, platform isolation, alert delivery, and a verified resto
 - The memory approval gate is opt-in; default behavior writes approved-by-policy memories directly.
 - The workbench is a TUI. LSP quality depends on configured servers; the Problems pane is diagnostic state, not a full static-analysis product.
 - Change review is per-prompt and diff-scoped. The model reviewer can miss issues, and the rules engine is pattern-based. "Fix in Chat" is a conversation handoff, not an automatic patch.
+- Restart recovery reports interrupted work honestly but cannot prove whether an external effect completed or replay it. A resistant process may survive termination escalation and is handled by the gateway's bounded shutdown, not guaranteed kill.
 - OpenSpec planning does not publish issues; publication is a separate authorized agent action. A task starts only after the plan is approved, and archive applies the delta before moving the change.
 - Notarization remains open. Stable local signing preserves TCC grants, but a development rebuild can still require fresh macOS permissions.
 - Compose has no Docker socket, so terminal sandbox execution is unavailable there by design.

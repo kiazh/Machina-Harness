@@ -197,6 +197,8 @@ export const RPC_METHODS = [
   "review.get",
   "review.start",
   "runtime.capabilities",
+  "runtime.reload",
+  "runtime.restart",
   "runtime.selectWorkspace",
   "secrets.clear",
   "secrets.list",

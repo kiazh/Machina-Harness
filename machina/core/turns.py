@@ -179,37 +179,70 @@ def _live_claim_where() -> str:
     return "(claim_owner IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= now())"
 
 
+def _schema_compat(error: BaseException) -> bool:
+    """True for missing-column/table errors from an older un-migrated schema."""
+    return str(getattr(error, "sqlstate", "")) in {"42703", "42P01"}
+
+
 async def _db_claim(session_id: uuid.UUID, owner: str, kind: str, ttl_s: int) -> bool:
     """Atomic single-statement claim. True iff this owner now holds it."""
+    from machina.core import instances
     from machina.db.connection import db
 
-    row = await db.fetchrow(
-        f"""
-        UPDATE sessions SET claim_owner = $2, claim_kind = $3,
-            claim_expires_at = now() + ($4 * interval '1 second')
-        WHERE id = $1 AND {_live_claim_where()}
-        RETURNING id
-        """,  # nosec B608 # Fixed SQL fragments; external values use bound parameters.
-        session_id,
-        owner,
-        kind,
-        ttl_s,
-    )
+    holder = await instances.current_instance(db)
+    try:
+        row = await db.fetchrow(
+            f"""
+            UPDATE sessions SET claim_owner = $2, claim_kind = $3,
+                claim_instance = $5,
+                claim_expires_at = now() + ($4 * interval '1 second')
+            WHERE id = $1 AND {_live_claim_where()}
+            RETURNING id
+            """,  # nosec B608 # Fixed SQL fragments; external values use bound parameters.
+            session_id,
+            owner,
+            kind,
+            ttl_s,
+            holder,
+        )
+    except Exception as error:
+        if not _schema_compat(error):
+            raise
+        row = await db.fetchrow(
+            f"""
+            UPDATE sessions SET claim_owner = $2, claim_kind = $3,
+                claim_expires_at = now() + ($4 * interval '1 second')
+            WHERE id = $1 AND {_live_claim_where()}
+            RETURNING id
+            """,  # nosec B608 # Fixed SQL fragments; external values use bound parameters.
+            session_id,
+            owner,
+            kind,
+            ttl_s,
+        )
     return row is not None
 
 
 async def _db_release(session_id: uuid.UUID, owner: str) -> bool:
     """Owner-matched release. False for stale/foreign owners (no effect)."""
-    from machina.db.connection import db
+    from machina.db.connection import db, parse_command_count
 
-    result = await db.execute(
-        "UPDATE sessions SET claim_owner = NULL, claim_kind = NULL, claim_expires_at = NULL "
-        "WHERE id = $1 AND claim_owner = $2",
-        session_id,
-        owner,
-    )
-    from machina.db.connection import parse_command_count
-
+    try:
+        result = await db.execute(
+            "UPDATE sessions SET claim_owner = NULL, claim_kind = NULL, claim_instance = NULL, "
+            "claim_expires_at = NULL WHERE id = $1 AND claim_owner = $2",
+            session_id,
+            owner,
+        )
+    except Exception as error:
+        if not _schema_compat(error):
+            raise
+        result = await db.execute(
+            "UPDATE sessions SET claim_owner = NULL, claim_kind = NULL, claim_expires_at = NULL "
+            "WHERE id = $1 AND claim_owner = $2",
+            session_id,
+            owner,
+        )
     return parse_command_count(result) > 0
 
 
@@ -411,7 +444,17 @@ async def renew_turn(
         owner = _local_owner(session_id)
         return bool(owner is not None and owner.get("token") == token)
     try:
-        return await _db_renew(session_id, token, ttl_s)
+        renewed = await _db_renew(session_id, token, ttl_s)
+        if renewed:
+            # Keep this process instance's heartbeat fresh alongside the claim
+            # so a restarted process can distinguish live work from a dead PID.
+            from machina.core import instances
+
+            try:
+                await instances.touch(db)
+            except Exception:
+                pass
+        return renewed
     except Exception as _boundary_error:
         # Optional fallback preserves the primary outcome; report no payload.
         record_failure("turns.renew_turn", _boundary_error)

@@ -50,6 +50,7 @@ const SESSIONLESS_FEATURE_FRAMES = new Set<string>([
 	"auth.copilot.failed",
 	"auth.opencode.completed",
 	"auth.opencode.failed",
+	"runtime.restart.requested",
 ]);
 
 /**

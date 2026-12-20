@@ -12,7 +12,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 
 | Entity | Count | Source |
 | --- | ---: | --- |
-| Built-in tools | 88 | `machina.tools.base.registry.visible_tools` |
+| Built-in tools | 89 | `machina.tools.base.registry.visible_tools` |
 | Tool groups | 16 | `TOOL_GROUPS` |
 | Providers | 20 | `machina.core.provider.PROVIDERS` |
 | Surfaces | 9 | `SURFACE_ROWS` |
@@ -23,7 +23,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Route roles | 4 | `machina.core.routing.types.ROLES` |
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
-| Slash commands | 57 | `docs/COMMAND_SURFACE.md` |
+| Slash commands | 59 | `docs/COMMAND_SURFACE.md` |
 | CLI commands / groups | 49 / 18 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names
@@ -52,10 +52,10 @@ Every request is a claim-backed turn: prepare and persist context, fit the reque
 - Context preparation (`context_prep`, `continuity`, `context_prompt`, `assembler`, `prompt`) gathers native history, the compaction anchor, memory, skills, RAG evidence, images, project instructions, and the dynamic tail. `request_gate`/`request_projection` fit messages and tool schemas to the effective window, protect required material, and disclose omissions.
 - The tool broker plans and validates a whole batch, emits starts in request order, runs bounded concurrency, and authorizes each canonical action before execution. Results are redacted, exact oversized output is retained as an artifact, and only then is a reduced view published.
 - Durable groups: sessions/context; memory and learning; authority (permission_grants, permission_approvals, agent_messages); work and evidence (tool_artifacts, llm_usage, audit_events, jobs, plan_changes); delegation; identity; protocol/remote; optimization. `machina init` applies additive, transactional schema migrations; there are no destructive reverse migrations, so rollback is backup restore.
-- A crash leaves committed rows and an expiring claim another turn can take over. In-flight work is lost unless explicitly resumable. Cancellation and timeouts are best effort against resistant tasks, providers, and child processes.
+- A crash leaves committed rows and an expiring claim another turn can take over. Claims also record their owning process instance, so startup reconciliation can immediately release claims owned by a provably dead instance or expired TTL, append one honest interruption marker for an interrupted turn, cancel orphaned pending approvals, mark interrupted workers and plan tasks, and preserve queued steering. The operator can say clearly what to continue. In-flight external effects are never assumed complete; cancellation and timeouts are best effort against resistant tasks, providers, and child processes.
 
 Module boundaries follow the turn: `machina/core` owns lifecycle, context, routing, accounting, and orchestration; `machina/tools` registers model tools; `machina/permissions` owns policy, grants, approvals, and the broker; `machina/memory` owns consolidation, retrieval, growth, and proposals; `machina/rag` owns document ingestion and hybrid search; `machina/skills` owns skill catalogs and loading; `machina/plan` owns the OpenSpec plan graph; `machina/gateway` is the JSON-RPC feature registry; `machina/api` is FastAPI; `machina/mcp_server` is the inbound shim; `machina/connectors` and `machina/platform` own MCP clients and plugins; `machina/workspace` owns editor/LSP/review state; and `ui/` is the terminal workbench.
-The same durable records survive a restart: sessions, context and archives, memories, goals, approvals, usage, artifacts, devices, and RSI records. Approval states are pending, approved, denied, expired, cancelled, claimed, completed, and failed.
+The same durable records survive a restart: sessions, context and archives, memories, goals, approvals, usage, artifacts, devices, and RSI records. Approval states are pending, approved, denied, expired, cancelled, claimed, completed, and failed. `/reload` refreshes config, environment secrets, skills, provider caches, MCP connections, and plugin entry points in place; `/restart` stops and replaces the Python gateway while the terminal UI stays open, reconnects, replays durable history, and preserves the draft and queued input.
 
 ## Surfaces and entry points
 
@@ -86,7 +86,7 @@ The gateway is the shared JSON-RPC feature registry for the TUI and HTTP /rpc. A
 
 ## Tools, effects, and permissions
 
-The live registry defines 88 built-in tools in 16 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
+The live registry defines 89 built-in tools in 16 groups. A tool's name is not authority: declared effects and the canonical action are evaluated by the permission broker.
 
 - Effects vocabulary includes fs.read, fs.write, exec, net, memory, rag.read, rag.write, context.read, skill.read, delegate, and desktop. Effects are declared facts; the broker decides allow, deny, or review for the exact action. Some read-only or control tools declare no effects and still follow policy.
 - Only the offered set is callable now. Dynamic projection and role all-tools can hide tools from a child; tool_search/tool_invoke are the prefix-stable discovery path, while tool_load is the legacy direct-schema path.
@@ -154,6 +154,7 @@ The live registry defines 88 built-in tools in 16 groups. A tool's name is not a
 | **settings** | | |
 | `config_get` | `none` | Read harness configuration. With key, return that value (secrets report only whether they are set). With query, return matching key names. |
 | `config_set` | `fs.write` | Set one non-secret harness setting with validation. |
+| `restart_runtime` | `exec` | Request a permissions-reviewed, loop-guarded in-place runtime restart. |
 | **agents and harnesses** | | |
 | `delegate` | `delegate` | Hand a self-contained task to another agent and get its result. |
 | `delegate_status` | `none` | Check whether one of your delegated workers is queued, running, finished, or interrupted. |
@@ -345,7 +346,7 @@ Setup is one action: provision the database, apply the schema, configure a provi
 - Install: `machina install` / `machina setup --wizard`; database modes auto, docker, native, existing. Writes .env at 0600, applies the schema, exits nonzero if the post-setup check fails; `machina doctor` and `machina status` verify health.
 - Update: clean source checkouts fast-forward origin/main; package installs use `machina update` or the launch check (checksums verified) to switch runtimes without Setup. MACHINA_AUTO_UPDATE=0 disables launch checks. Rollback restores a verified backup plus prior artifacts; no destructive reverse migrations.
 - Own settings live under ~/.machina (config.yaml, providers.json, .env, mcp.json), never OpenCode/Codex/Hermes configs. Precedence: per-call/session, MACHINA_<KEY>, legacy env, config.yaml, default; secrets then <ENV_NAME>_FILE, Vault/AWS; YAML credential fields ignored.
-- config_get reads non-secret values and reports whether a secret is set; config_set writes one validated non-secret setting with approval and optional persistence. `/settings` manages non-secret settings in the TUI; `/keys` and `machina auth` handle credentials. `machina config`/`config-set` are CLI equivalents.
+- config_get reads non-secret values and reports whether a secret is set; config_set writes one validated non-secret setting with approval and optional persistence; restart_runtime requests a permissions-reviewed in-terminal restart with a cooldown and hourly limit to prevent restart loops. `/reload` picks up config file, environment, skill, provider, MCP, and plugin changes live. `/settings` manages non-secret settings in the TUI; `/keys` and `machina auth` handle credentials. `machina config`/`config-set` are CLI equivalents.
 - Uninstall is guided: everything, choose, or cancel. Nothing is removed before final confirmation; everything requires typing DELETE. A pip install directory is not treated as a source checkout.
 - Runtime requirements: PostgreSQL 16+ with vector and pg_trgm, Python 3.11+, and Node 22.19+ for the TUI. Keep UI and backend from the same release; the TUI negotiates protocol v2 while legacy clients may omit protocolVersion.
 

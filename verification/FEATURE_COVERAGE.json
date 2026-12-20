@@ -9,27 +9,28 @@
     "NOT_MODELED": "Not modeled in Lean; only existing repository tests/conformance evidence, with the unmodeled reason recorded."
   },
   "summary": {
-    "python_source_files": 522,
-    "python_source_files_cited_by_matrix_rows": 522,
-    "python_test_files": 337,
-    "typescript_source_files": 136,
-    "typescript_test_files": 111,
-    "typescript_feature_files": 29,
+    "python_source_files": 524,
+    "python_source_files_cited_by_matrix_rows": 524,
+    "python_test_files": 339,
+    "typescript_source_files": 137,
+    "typescript_test_files": 113,
+    "typescript_feature_files": 30,
     "swift_source_files": 34,
     "swift_test_checks": 8,
-    "gateway_methods": 237,
+    "gateway_methods": 239,
     "gateway_namespaces": 36,
     "rest_routes": 52,
     "rest_route_modules": 12,
     "cli_commands": 49,
     "cli_groups": 18,
-    "lean_modules": 35,
-    "lean_theorems": 1221,
-    "lean_guards": 803,
-    "matrix_rows": 50,
+    "lean_modules": 36,
+    "lean_theorems": 1242,
+    "lean_guards": 814,
+    "matrix_rows": 51,
     "status_counts": {
       "PROVEN_MODEL+CONFORMANCE": 25,
       "MODEL_CHECKED+CONFORMANCE": 20,
+      "PROVEN_MODEL": 1,
       "CONFORMANCE": 5
     }
   },
@@ -692,6 +693,54 @@
       ]
     },
     {
+      "id": "restart-recovery",
+      "area": "Restart/reboot recovery, in-terminal reload/restart, guarded model restart requests",
+      "status": "PROVEN_MODEL",
+      "sources": [
+        "machina/core/recovery.py",
+        "machina/core/instances.py",
+        "machina/core/turns.py",
+        "machina/gateway/features/runtime.py",
+        "machina/tools/harness_config.py",
+        "machina/core/runtime.py",
+        "machina/core/config.py",
+        "ui/src/gateway.ts",
+        "ui/src/features/runtime.ts",
+        "ui/src/app.ts"
+      ],
+      "tests": [
+        "tests/test_restart_recovery.py",
+        "tests/test_restart_gateway_e2e.py",
+        "tests/test_gateway_local_only.py",
+        "ui/test/gateway-restart.test.ts",
+        "ui/test/restart-reload.test.ts"
+      ],
+      "lean": [
+        "verification/lean/MachinaVerification/Recovery.lean"
+      ],
+      "evidence": "Recovery.lean: decideClaimModel never releases live/self claims, dead/expired turn release properties (clears claim, appends one marker, cancels pending approvals, preserves steering), mutation release, idempotent reconciliation; restart loop guard pending/limit/cooldown/allowed theorems. Repo tests cover real DB reconciliation, prompt continue after dead claim, runtime.reload, tool approval gating/cooldown, GatewayClient single-child restart, and UI /reload//restart reconnect.",
+      "unmodeled": "PostgreSQL row locks/transactions, OS PID/start-marker and remote heartbeat probes, transcript/approval/worker row writes, live skill/connector/plugin reload IO, process spawning/signals, and UI composition root timing. Covered by repository tests; formal model covers only the pure decision kernels.",
+      "sources_expanded": [
+        "machina/core/config.py",
+        "machina/core/instances.py",
+        "machina/core/recovery.py",
+        "machina/core/runtime.py",
+        "machina/core/turns.py",
+        "machina/gateway/features/runtime.py",
+        "machina/tools/harness_config.py",
+        "ui/src/app.ts",
+        "ui/src/features/runtime.ts",
+        "ui/src/gateway.ts"
+      ],
+      "tests_expanded": [
+        "tests/test_gateway_local_only.py",
+        "tests/test_restart_gateway_e2e.py",
+        "tests/test_restart_recovery.py",
+        "ui/test/gateway-restart.test.ts",
+        "ui/test/restart-reload.test.ts"
+      ]
+    },
+    {
       "id": "delegation-team",
       "area": "Delegation/worker teams: narrow child authority composition, child sessions, concurrency caps, peer messages, agent roster/routing",
       "status": "PROVEN_MODEL+CONFORMANCE",
@@ -1027,7 +1076,7 @@
     },
     {
       "id": "gateway-registry",
-      "area": "Gateway JSON-RPC feature registry (all 237 methods across namespaces)",
+      "area": "Gateway JSON-RPC feature registry (all 239 methods across namespaces)",
       "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/gateway/features/__init__.py",
@@ -1054,7 +1103,7 @@
         "verification/lean/MachinaVerification/RuntimeSupport.lean"
       ],
       "evidence": "RuntimeSupport.lean: JSON-RPC/application error-code constants, local-only transport admission model (`local_only || notch_local`) with allow/refuse equivalence, protocol legacy-event canonicalization/idempotence; plus Auth/RPC guard model covers the HTTP bridge gate. Fixtures runtime.gateway.* and runtime.protocol.* cross-checked.",
-      "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 237-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+      "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 239-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
       "sources_expanded": [
         "machina/gateway/errors.py",
         "machina/gateway/features/__init__.py",
@@ -2411,6 +2460,7 @@
         "machina/core/harness_variant.py",
         "machina/core/hermes_proxy.py",
         "machina/core/images.py",
+        "machina/core/instances.py",
         "machina/core/intent.py",
         "machina/core/job_scripts.py",
         "machina/core/line_pack.py",
@@ -2495,6 +2545,7 @@
         "machina/core/react_presentation.py",
         "machina/core/react_terminals.py",
         "machina/core/receipts.py",
+        "machina/core/recovery.py",
         "machina/core/reducers.py",
         "machina/core/repair_gate.py",
         "machina/core/request_gate.py",
@@ -2719,6 +2770,7 @@
         "ui/src/features/plugins.ts",
         "ui/src/features/progress.ts",
         "ui/src/features/routing.ts",
+        "ui/src/features/runtime.ts",
         "ui/src/features/sessions.ts",
         "ui/src/features/settings.ts",
         "ui/src/features/skills.ts",
@@ -2792,6 +2844,7 @@
         "ui/test/final-review-ui-followups.test.ts",
         "ui/test/fm7-display.test.ts",
         "ui/test/footer-hints.test.ts",
+        "ui/test/gateway-restart.test.ts",
         "ui/test/gateway-start.test.ts",
         "ui/test/gateway.e2e.test.ts",
         "ui/test/golden-ui.test.ts",
@@ -2835,6 +2888,7 @@
         "ui/test/r5-mode-indicator.test.ts",
         "ui/test/reference.test.ts",
         "ui/test/response-layout.test.ts",
+        "ui/test/restart-reload.test.ts",
         "ui/test/session-sidebar.test.ts",
         "ui/test/skills-menu.test.ts",
         "ui/test/skills-revert.test.ts",
@@ -2842,6 +2896,7 @@
         "ui/test/status-rows.test.ts",
         "ui/test/status.test.ts",
         "ui/test/support/capture-reference.ts",
+        "ui/test/support/fake-gateway.mjs",
         "ui/test/support/golden.ts",
         "ui/test/support/pty-driver.py",
         "ui/test/support/reference.ts",
@@ -3111,6 +3166,7 @@
       "machina/core/harness_variant.py",
       "machina/core/hermes_proxy.py",
       "machina/core/images.py",
+      "machina/core/instances.py",
       "machina/core/intent.py",
       "machina/core/job_scripts.py",
       "machina/core/line_pack.py",
@@ -3192,6 +3248,7 @@
       "machina/core/react_presentation.py",
       "machina/core/react_terminals.py",
       "machina/core/receipts.py",
+      "machina/core/recovery.py",
       "machina/core/reducers.py",
       "machina/core/repair_gate.py",
       "machina/core/request_gate.py",
@@ -3516,7 +3573,7 @@
       "machina/cli": 33,
       "machina/connectors": 19,
       "machina/controller": 5,
-      "machina/core": 178,
+      "machina/core": 180,
       "machina/db": 7,
       "machina/desktop": 3,
       "machina/gateway": 45,
@@ -3787,6 +3844,8 @@
       "tests/test_resident_self.py",
       "tests/test_resident_token.py",
       "tests/test_resident_worker_stop.py",
+      "tests/test_restart_gateway_e2e.py",
+      "tests/test_restart_recovery.py",
       "tests/test_retention.py",
       "tests/test_review_model.py",
       "tests/test_review_model_gateway.py",
@@ -3982,6 +4041,7 @@
       "ui/src/features/plugins.ts",
       "ui/src/features/progress.ts",
       "ui/src/features/routing.ts",
+      "ui/src/features/runtime.ts",
       "ui/src/features/sessions.ts",
       "ui/src/features/settings.ts",
       "ui/src/features/skills.ts",
@@ -4057,6 +4117,7 @@
       "ui/test/final-review-ui-followups.test.ts",
       "ui/test/fm7-display.test.ts",
       "ui/test/footer-hints.test.ts",
+      "ui/test/gateway-restart.test.ts",
       "ui/test/gateway-start.test.ts",
       "ui/test/gateway.e2e.test.ts",
       "ui/test/golden-ui.test.ts",
@@ -4097,6 +4158,7 @@
       "ui/test/r5-mode-indicator.test.ts",
       "ui/test/reference.test.ts",
       "ui/test/response-layout.test.ts",
+      "ui/test/restart-reload.test.ts",
       "ui/test/session-sidebar.test.ts",
       "ui/test/skills-menu.test.ts",
       "ui/test/skills-revert.test.ts",
@@ -4153,6 +4215,7 @@
       "ui/src/features/plugins.ts",
       "ui/src/features/progress.ts",
       "ui/src/features/routing.ts",
+      "ui/src/features/runtime.ts",
       "ui/src/features/sessions.ts",
       "ui/src/features/settings.ts",
       "ui/src/features/skills.ts",
@@ -4165,7 +4228,7 @@
       "ui/src/components": 30,
       "ui/src/design": 11,
       "ui/src/editor": 13,
-      "ui/src/features": 29,
+      "ui/src/features": 30,
       "ui/src/nowplaying": 1,
       "ui/src/workspace": 9
     },
@@ -4463,6 +4526,8 @@
       ],
       "runtime": [
         "runtime.capabilities",
+        "runtime.reload",
+        "runtime.restart",
         "runtime.selectWorkspace"
       ],
       "secrets": [
@@ -6602,6 +6667,42 @@
         "guard_count": 26,
         "theorem_count": 45,
         "line_count": 737
+      },
+      "verification/lean/MachinaVerification/Recovery.lean": {
+        "theorems": [
+          "decideClaim_none_kept",
+          "decideClaim_self_kept",
+          "decideClaim_live_kept",
+          "decideClaim_dead_turn_releases",
+          "decideClaim_expired_turn_releases",
+          "decideClaim_dead_mutation_releases",
+          "decideClaim_cleared",
+          "reconcileModel_keep",
+          "reconcileModel_mutation",
+          "reconcileModel_turn",
+          "reconcile_self_unchanged",
+          "reconcile_live_unchanged",
+          "reconcile_dead_turn_properties",
+          "reconcile_preserves_steering",
+          "reconcile_release_clears_claim",
+          "reconcile_idempotent",
+          "restart_pending_denied",
+          "restart_limit_denied",
+          "restart_cooldown_denied",
+          "restart_allowed_after_cooldown",
+          "restart_first_allowed"
+        ],
+        "defs": [
+          "decideClaimModel",
+          "clearedClaim",
+          "reconcileModel",
+          "RESTART_COOLDOWN_SECONDS",
+          "MAX_RESTART_REQUESTS_PER_HOUR",
+          "decideRestartModel"
+        ],
+        "guard_count": 11,
+        "theorem_count": 21,
+        "line_count": 306
       },
       "verification/lean/MachinaVerification/Resident.lean": {
         "theorems": [

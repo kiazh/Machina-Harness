@@ -298,6 +298,27 @@ def _default_agent_factory(model: str, provider: str) -> StreamingAgent:
     return agent
 
 
+async def _acquire_turn_claim(session_id: uuid.UUID, *, turn_id: str) -> str | None:
+    """Acquire a turn claim, reconciling a dead/expired prior owner first."""
+    token = await TurnLifecycle.acquire_claim(session_id, turn_id=turn_id)
+    if token is not None or not db.connected:
+        return token
+    try:
+        from machina.core.recovery import recover_stale_session_claim
+
+        recovered = await recover_stale_session_claim(session_id)
+    except Exception as error:
+        record_failure("gateway.recover_stale_claim", error)
+        recovered = None
+    if recovered is None:
+        return None
+    try:
+        return await TurnLifecycle.acquire_claim(session_id, turn_id=turn_id)
+    except Exception as error:
+        record_failure("gateway.recover_stale_claim_acquire", error)
+        return None
+
+
 class Gateway:
     """Dispatches JSON-RPC requests and streams agent turns as events."""
 
@@ -381,6 +402,8 @@ class Gateway:
         # completion (quarantine fallback vs late genuine completion races).
         self._turn_finished: set[str] = set()
         self._cancel_requested: set[str] = set()
+        self.reload_generation = 0
+        self.last_recovery: dict[str, Any] | None = None
         # AH-AUDIT-029: accumulated genuine human-approval wait per turn.
         # Compute accounting pauses during these waits; approval timeout
         # stays separately bounded by the broker handler.
@@ -443,6 +466,28 @@ class Gateway:
         if name in self._methods:
             logger.debug("method already registered, overwriting: %s", name)
         self._methods[name] = handler
+
+    def notify_runtime_restart_requested(self, report: dict[str, Any]) -> None:
+        """Tell the local terminal client that a safe in-place restart was requested."""
+        request_id = str(report.get("requestId") or report.get("request_id") or "")
+        if not request_id:
+            return
+        try:
+            self._write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": self.event_payload(
+                        "runtime.restart.requested",
+                        "",
+                        "",
+                        requestId=request_id,
+                        reason=str(report.get("reason") or ""),
+                    ),
+                }
+            )
+        except Exception as error:
+            record_failure("gateway.restart_requested", error)
 
     def turn_running(self, session_id: uuid.UUID) -> bool:
         task = self._turns.get(str(session_id))
@@ -717,6 +762,16 @@ class Gateway:
             raise
         except Exception as _boundary_error:
             record_failure("server.close", _boundary_error)
+        # Out-of-process plugin hosts must not outlive the gateway that owns
+        # their stdio pipes. Bounded close; failures are diagnostics only.
+        try:
+            from machina.platform.plugin_runtime import plugin_host
+
+            await asyncio.wait_for(plugin_host.close(), timeout=min(timeout, 5.0))
+        except asyncio.CancelledError:
+            raise
+        except Exception as _boundary_error:
+            record_failure("server.close", _boundary_error)
         # An in-flight ChatGPT login owns a loopback listener and a background
         # task; cancel and join it here instead of leaving it for process
         # shutdown to kill without observing the socket teardown.
@@ -964,6 +1019,23 @@ class Gateway:
                     )
             except Exception as purge_error:
                 logger.warning("archived worker purge failed: %s", purge_error)
+            try:
+                from machina.core.recovery import reconcile_restart_state
+
+                self.last_recovery = await reconcile_restart_state()
+                counts = self.last_recovery.get("counts", {})
+                if counts.get("sessions"):
+                    logger.warning(
+                        "restart recovery: %d session(s), %d interrupted, %d approval(s) cancelled, "
+                        "%d worker(s) interrupted",
+                        counts.get("sessions", 0),
+                        counts.get("interrupted", 0),
+                        counts.get("approvalsCancelled", 0),
+                        counts.get("workersInterrupted", 0) + counts.get("orphanedWorkers", 0),
+                    )
+            except Exception as reconcile_error:
+                logger.warning("restart reconciliation failed: %s", reconcile_error)
+                self.last_recovery = {"error": type(reconcile_error).__name__}
             from machina.observability.audit import audit_persistence
 
             audit_persistence.start()
@@ -1018,6 +1090,8 @@ class Gateway:
             # leak usernames / machine layout to unauthenticated callers.
             "cwd": os.path.basename(os.getcwd()),
             "branch": _git_branch(),
+            "recovery": self.last_recovery
+            or {"database": "ready" if self._db_ready else "unavailable", "counts": {}},
         }
         # The absolute launch directory is only disclosed to a caller that
         # presented the valid auth token (the local UI always does). The
@@ -1305,7 +1379,7 @@ class Gateway:
                 raise RpcError(INVALID_PARAMS, "This request needs a native resident session.")
             key = str(session.id)
             turn_id = uuid.uuid4().hex[:12]
-            token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
+            token = await _acquire_turn_claim(session.id, turn_id=turn_id)
             if not token:
                 raise RpcError(TURN_IN_PROGRESS, "a turn is already running for this session")
             running = self._turns.get(key)
@@ -1340,7 +1414,7 @@ class Gateway:
         # the former `_turn_locks` in-process lock was declared but never
         # acquired - removed). Fails closed on claim errors.
         turn_id = uuid.uuid4().hex[:12]
-        token = await TurnLifecycle.acquire_claim(session.id, turn_id=turn_id)
+        token = await _acquire_turn_claim(session.id, turn_id=turn_id)
         if not token and admit_turn is None and db.connected:
             from machina.resident.life import interrupt
 

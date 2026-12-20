@@ -39,6 +39,38 @@ CREATE TABLE IF NOT EXISTS sessions (
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS claim_owner TEXT;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS claim_kind TEXT;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS claim_expires_at TIMESTAMPTZ;
+-- Process instance that owns the live claim (see machina.core.instances).
+-- NULL is a legacy/untagged claim and recovers by TTL expiry only.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS claim_instance TEXT;
+
+-- Process-instance heartbeats let a restarted process immediately reclaim
+-- claims owned by a provably dead local process (same host PID/start marker)
+-- or a stale remote instance, instead of waiting for the full turn TTL.
+CREATE TABLE IF NOT EXISTS runtime_instances (
+    instance_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'process',
+    pid INTEGER,
+    host TEXT NOT NULL DEFAULT '',
+    start_marker TEXT NOT NULL DEFAULT '',
+    started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_instances_heartbeat ON runtime_instances(heartbeat_at);
+
+-- Agent-requested in-terminal restarts are durable requests with a loop guard
+-- (cooldown/rate limit) and an audit trail of who asked and why.
+CREATE TABLE IF NOT EXISTS runtime_restart_requests (
+    request_id TEXT PRIMARY KEY,
+    session_id UUID REFERENCES sessions(id) ON DELETE SET NULL,
+    turn_id TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'applied', 'failed', 'expired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    handled_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_runtime_restart_requests_created
+    ON runtime_restart_requests(created_at DESC);
 DO $$ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM schema_meta WHERE key = 'maintenance:session_claim_status_v1'

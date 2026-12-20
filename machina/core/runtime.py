@@ -216,6 +216,91 @@ class RuntimeServices:
             self._last_report = report
             return self.status()
 
+    async def reload(self) -> dict[str, Any]:
+        """Reload config, secrets, skills, connectors, and plugins in place.
+
+        This is the live counterpart to a process restart: newly written
+        config.yaml/.env values, installed skills, configured MCP servers, and
+        plugin entry points become visible without closing the terminal. The
+        report contains only names/counts/states — never secret values.
+        """
+        report: dict[str, Any] = {}
+        try:
+            from machina.core.config import reload_config_file, reload_environment_file
+            from machina.security.env_file import find_env_file
+
+            env_info: dict[str, Any] = {"reloaded": False}
+            try:
+                reload_environment_file(find_env_file())
+                env_info = {"reloaded": True}
+            except Exception as error:
+                env_info = {"reloaded": False, "error": type(error).__name__}
+            config_info = reload_config_file()
+            report["environment"] = env_info
+            report["config"] = {"changed": config_info.get("changed", [])}
+        except Exception as error:
+            record = type(error).__name__
+            report["environment"] = {"reloaded": False, "error": record}
+            report["config"] = {"changed": [], "error": record}
+        try:
+            from machina.core.provider.caches import _cache_clear
+
+            _cache_clear()
+            from machina.core.provider.rate_limit import reload_rate_limiters
+
+            reload_rate_limiters()
+            from machina.security.secrets import invalidate_secret_cache
+
+            invalidate_secret_cache()
+        except Exception:
+            pass
+        try:
+            from machina.skills import sections as skill_sections
+            from machina.skills.registry import skill_registry
+
+            def _reload_skills() -> tuple[list[str], list[str]]:
+                before = sorted(skill.name for skill in skill_registry.list_skills())
+                skill_registry.load_all(refresh=True)
+                after = sorted(skill.name for skill in skill_registry.list_skills())
+                skill_sections.clear_section_cache()
+                return before, after
+
+            before_skills, after_skills = await asyncio.to_thread(_reload_skills)
+            report["skills"] = {
+                "count": len(after_skills),
+                "added": sorted(set(after_skills) - set(before_skills)),
+                "removed": sorted(set(before_skills) - set(after_skills)),
+            }
+        except Exception as error:
+            report["skills"] = {"error": type(error).__name__}
+        try:
+            service = self.get_connector_service()
+            results = await service.auto_connect_authorized()
+            report["connectors"] = {"reconnect": {str(k): str(v) for k, v in results.items()}}
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            report["connectors"] = {"error": type(error).__name__}
+        try:
+            from machina.platform.plugin_runtime import plugin_host
+            from machina.plugins.loader import load_plugins
+
+            loaded = await asyncio.to_thread(load_plugins)
+            active = await plugin_host.activate_hooks()
+            report["plugins"] = {"loaded": list(loaded), "hooks": list(active)}
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            report["plugins"] = {"error": type(error).__name__}
+        try:
+            status = await self.refresh()
+            report["runtime"] = {"capabilities": status.get("capabilities", [])}
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            report["runtime"] = {"error": type(error).__name__}
+        return report
+
     def status(self) -> dict[str, Any]:
         report = dict(getattr(self, "_last_report", {}))
         report["capabilities"] = [

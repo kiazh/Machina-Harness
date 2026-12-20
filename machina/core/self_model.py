@@ -49,7 +49,7 @@ AGENT_ROSTER = 75
 CORE_AGENTS = 4
 SPECIALIST_AGENTS = 71
 UI_SKINS = 72
-SLASH_COMMANDS = 57
+SLASH_COMMANDS = 59
 CLI_COMMANDS = 49
 CLI_GROUPS = 18
 
@@ -387,7 +387,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
         "propose_improvement",
     ),
     "skills": ("skill_list", "skill_read", "skill_resource", "skill_learn"),
-    "settings": ("config_get", "config_set"),
+    "settings": ("config_get", "config_set", "restart_runtime"),
     "agents and harnesses": (
         "delegate",
         "delegate_status",
@@ -471,7 +471,9 @@ TOOL_GROUP_GUIDANCE: dict[str, str] = {
     ),
     "settings": (
         "config_get/config_set handle non-secret settings only; config_set is "
-        "approval-gated. Secrets use /keys or `machina auth`. Never invent a key."
+        "approval-gated. Secrets use /keys or `machina auth`. Never invent a key. "
+        "restart_runtime requests a permissions-reviewed in-terminal restart with a "
+        "cooldown; /reload covers ordinary live refreshes without a restart."
     ),
     "agents and harnesses": (
         "delegate/list_agents/delegate_status manage Machina subagents; peer_message "
@@ -778,8 +780,13 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "transactional schema migrations; there are no destructive reverse migrations, "
             "so rollback is backup restore.",
             "A crash leaves committed rows and an expiring claim another turn can take over. "
-            "In-flight work is lost unless explicitly resumable. Cancellation and timeouts "
-            "are best effort against resistant tasks, providers, and child processes.",
+            "Claims also record their owning process instance, so startup reconciliation can "
+            "immediately release claims owned by a provably dead instance or expired TTL, "
+            "append one honest interruption marker for an interrupted turn, cancel orphaned "
+            "pending approvals, mark interrupted workers and plan tasks, and preserve queued "
+            "steering. The operator can say clearly what to continue. In-flight external "
+            "effects are never assumed complete; cancellation and timeouts are best effort "
+            "against resistant tasks, providers, and child processes.",
         ),
         notes=(
             "Module boundaries follow the turn: `machina/core` owns lifecycle, context, "
@@ -795,7 +802,10 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "The same durable records survive a restart: sessions, context and archives, "
             "memories, goals, approvals, usage, artifacts, devices, and RSI records. "
             "Approval states are pending, approved, denied, expired, cancelled, claimed, "
-            "completed, and failed.",
+            "completed, and failed. `/reload` refreshes config, environment secrets, skills, "
+            "provider caches, MCP connections, and plugin entry points in place; `/restart` "
+            "stops and replaces the Python gateway while the terminal UI stays open, "
+            "reconnects, replays durable history, and preserves the draft and queued input.",
         ),
     ),
     SelfModelSection(
@@ -848,7 +858,7 @@ SECTIONS: tuple[SelfModelSection, ...] = (
         id="tools",
         title="Tools, effects, and permissions",
         summary=(
-            "The live registry defines 88 built-in tools in 16 groups. A tool's name is not "
+            "The live registry defines 89 built-in tools in 16 groups. A tool's name is not "
             "authority: declared effects and the canonical action are evaluated by the "
             "permission broker."
         ),
@@ -1217,9 +1227,11 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "credential fields ignored.",
             "config_get reads non-secret values and reports whether a secret is set; "
             "config_set writes one validated non-secret setting with approval and optional "
-            "persistence. `/settings` manages non-secret settings in the TUI; `/keys` and "
-            "`machina auth` handle credentials. `machina config`/`config-set` are CLI "
-            "equivalents.",
+            "persistence; restart_runtime requests a permissions-reviewed in-terminal restart "
+            "with a cooldown and hourly limit to prevent restart loops. `/reload` picks up "
+            "config file, environment, skill, provider, MCP, and plugin changes live. "
+            "`/settings` manages non-secret settings in the TUI; `/keys` and `machina auth` "
+            "handle credentials. `machina config`/`config-set` are CLI equivalents.",
             "Uninstall is guided: everything, choose, or cancel. Nothing is removed before "
             "final confirmation; everything requires typing DELETE. A pip install directory is "
             "not treated as a source checkout.",

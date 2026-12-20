@@ -241,7 +241,12 @@ from machina.gateway.features.resident_desktop import (
     resident_desktop_pending,
 )
 from machina.gateway.features.routing import model_inventory, model_route
-from machina.gateway.features.runtime import runtime_capabilities, tools_list
+from machina.gateway.features.runtime import (
+    runtime_capabilities,
+    runtime_reload,
+    runtime_restart,
+    tools_list,
+)
 from machina.gateway.features.secrets import secrets_clear, secrets_list, secrets_set
 from machina.gateway.features.sessions import (
     context_compress,
@@ -310,6 +315,8 @@ METHODS: dict[str, Handler] = {
     "operations.get": operations_get,
     "operations.cancel": operations_cancel,
     "runtime.capabilities": runtime_capabilities,
+    "runtime.reload": runtime_reload,
+    "runtime.restart": runtime_restart,
     "tools.list": tools_list,
     "runtime.selectWorkspace": runtime_select_workspace,
     "auth.chatgpt.status": auth_chatgpt_status,

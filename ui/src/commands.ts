@@ -146,6 +146,8 @@ const COMMAND_CATEGORIES: Record<string, string> = {
 	approvals: "Controls",
 	grants: "Controls",
 	settings: "Controls",
+	reload: "Controls",
+	restart: "Controls",
 	persona: "Controls",
 	profile: "Controls",
 	status: "Controls",
