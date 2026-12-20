@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+  <defs>
+    <radialGradient id="beam" cx=".5" cy=".64" r=".6">
+      <stop stop-color="#97903c"/>
+      <stop offset=".26" stop-color="#68612e"/>
+      <stop offset=".72" stop-color="#292c1b"/>
+      <stop offset="1" stop-color="#171a14"/>
+    </radialGradient>
+    <pattern id="glyphs" width="103" height="48" patternUnits="userSpaceOnUse">
+      <text fill="#f3e79a" font-family="monospace" font-size="10">
+        <tspan x="3" y="11">::+#%+..:==#@%:</tspan>
+        <tspan x="3" y="23">#@o.:+=:.:@%**=</tspan>
+        <tspan x="3" y="35">~=##*:$#%*+..:~</tspan>
+        <tspan x="3" y="47">+o#%--#%#:..+=.</tspan>
+      </text>
+    </pattern>
+    <radialGradient id="falloff">
+      <stop offset=".24" stop-color="white"/>
+      <stop offset="1" stop-color="black"/>
+    </radialGradient>
+    <mask id="letters"><ellipse cx="606" cy="411" rx="605" ry="248" fill="url(#falloff)"/></mask>
+  </defs>
+  <path fill="url(#beam)" d="M0 0h1200v620H0z"/>
+  <path fill="url(#glyphs)" d="M0 160h1200v460H0z" mask="url(#letters)" opacity=".72"/>
+  <g stroke="#f3df89" fill="none" opacity=".66">
+    <path d="M186 276v-25h38m752 0h38v25m0 258v25h-38m-752 0h-38v-25"/>
+    <path d="M44 405h111m890 0h111M600 187v49m0 350v34" stroke-dasharray="4 5"/>
+    <circle cx="600" cy="401" r="162" stroke-dasharray="3 6"/>
+    <path d="M287 473l70-48m486 0 70 48m-569 35 72 26m368 0 72-26"/>
+  </g>
+</svg>

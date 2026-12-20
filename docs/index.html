@@ -3,94 +3,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f8f6ee">
-  <title>Machina | A self-hosted coding agent for your terminal</title>
-  <meta name="description" content="Edit code beside your agent, review the diff and test output, and keep project decisions across sessions with Machina.">
+  <meta name="theme-color" content="#100e17">
+  <title>Machina | The coding agent that remembers</title>
+  <meta name="description" content="Machina is a self-hosted terminal coding agent with a built-in editor, verifiable turns, and PostgreSQL-backed memory.">
   <link rel="icon" href="site/slipstream.svg" type="image/svg+xml">
-  <link rel="preload" href="site/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site/machina.css">
+  <script src="site/scene.js" defer></script>
   <script src="site/install.js" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="wrap">
-    <a href="#top" class="brand"><img src="site/slipstream.svg" width="42" height="38" alt="">Machina</a>
-    <nav aria-label="Project">
+  <header class="shell masthead">
+    <a class="brand" href="#top"><span aria-hidden="true">✳</span> Machina Harness</a>
+    <nav aria-label="Main navigation">
       <a href="#workbench">Workbench</a>
-      <a href="https://www.npmjs.com/package/machina-harness">npm ↗</a>
-      <a href="https://github.com/kiazh/Machina-Harness">GitHub ↗</a>
+      <a href="https://github.com/kiazh/Machina-Harness">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
+
   <main id="main" tabindex="-1">
-    <section class="hero wrap" aria-labelledby="name">
-      <div class="portrait">
-        <div class="print">
-          <div class="sun"></div>
-          <img src="site/slipstream.svg" width="560" height="510" alt="Slipstream, a fox with a swept-back mane and amber eye">
-          <svg class="type-fill" viewBox="0 0 112 102" aria-hidden="true">
-            <defs>
-              <pattern id="glyphs" width="16" height="12" patternUnits="userSpaceOnUse">
-                <text fill="currentColor" font-size="2.7" font-family="monospace">
-                  <tspan x="0" y="2.5">.::+*#%#</tspan>
-                  <tspan x="0" y="5.5">*#@o.::+</tspan>
-                  <tspan x="0" y="8.5">:~=##*+$</tspan>
-                  <tspan x="0" y="11.5">++=:o#%-</tspan>
-                </text>
-              </pattern>
-            </defs>
-            <path fill="url(#glyphs)" fill-rule="evenodd" d="M0 0h112v102H0zM59 51Q77 45 88 59Q70 73 59 51Z"/>
-          </svg>
+    <section class="shell studio" aria-labelledby="title">
+      <div class="display">
+        <div class="art" aria-hidden="true">
+          <img class="scene terrain" src="site/terrain.svg" width="1200" height="620" alt="" fetchpriority="high">
+          <img class="scene contour" src="site/contour.svg" width="1200" height="620" alt="">
+          <img class="scene signal" src="site/signal.svg" width="1200" height="620" alt="">
+          <img class="fox" src="site/slipstream.svg" alt="" width="560" height="510">
         </div>
-        <fieldset class="textures">
-          <legend>Artwork texture</legend>
-          <label class="thermal"><input type="radio" name="texture" value="thermal" checked><span>Thermal</span></label>
-          <label class="paper"><input type="radio" name="texture" value="paper"><span>Paper</span></label>
-          <label class="blueprint"><input type="radio" name="texture" value="blueprint"><span>Blueprint</span></label>
-          <label class="ascii"><input type="radio" name="texture" value="ascii"><span>ASCII</span></label>
+        <div class="title">
+          <p>Open source <span aria-hidden="true">/</span> Self-hosted</p>
+          <h1 id="title">Machina<span>.</span></h1>
+        </div>
+        <div class="plate" aria-hidden="true"><span>Fig. 01</span><span>Slipstream</span></div>
+      </div>
+      <div class="console">
+        <div class="intro">
+          <p>A coding agent that runs in your terminal. It edits code, runs your checks, and remembers what you decided.</p>
+          <a class="button" href="#install">Install Machina <span aria-hidden="true">↘</span></a>
+        </div>
+        <fieldset class="views">
+          <legend>Change the artwork</legend>
+          <label><input type="radio" name="scene" value="terrain" checked><span><b aria-hidden="true">01</b> Thermal</span></label>
+          <label><input type="radio" name="scene" value="contour"><span><b aria-hidden="true">02</b> Contour</span></label>
+          <label><input type="radio" name="scene" value="signal"><span><b aria-hidden="true">03</b> ASCII</span></label>
         </fieldset>
       </div>
-      <div class="intro">
-        <p class="eyebrow">Open source &nbsp; / &nbsp; Self-hosted</p>
-        <h1 id="name">machina<span>.</span></h1>
-        <p class="pitch">A coding agent for your terminal that remembers your project and runs your checks.</p>
-        <div class="actions">
-          <a class="primary" href="#install">Install Machina <span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md">Documentation <span aria-hidden="true">↗</span></a>
-        </div>
-      </div>
     </section>
-    <section id="workbench" aria-labelledby="editor">
-      <div class="wrap split">
-        <div>
-          <p class="eyebrow">The workbench</p>
-          <h2 id="editor">Code beside your agent.</h2>
-          <p>Open a file next to the conversation. Edit it, jump to a definition, or inspect a diagnostic without leaving the terminal.</p>
-          <details>
-            <summary>What changed?</summary>
-            <p>Review each prompt’s diff alongside test, build, or typecheck output. Send a finding back to the agent with Fix in Chat.</p>
-          </details>
-          <details>
-            <summary>What carries over?</summary>
-            <p>PostgreSQL stores your sessions and decisions. Follow a memory back to its source, correct it, or ask Machina to forget it.</p>
-          </details>
+
+    <section class="workbench" id="workbench" aria-labelledby="workbench-title">
+      <div class="shell bench-grid">
+        <div class="bench-copy">
+          <p class="label">01 / The workbench</p>
+          <h2 id="workbench-title">See what the agent did.</h2>
+          <p>Open an editor beside the conversation. After a turn, read the diff and the output from the tests, build, or typecheck.</p>
+          <p>Pick up the session later with decisions and their sources stored in PostgreSQL.</p>
+          <a href="https://github.com/kiazh/Machina-Harness/blob/main/docs/ARCHITECTURE.md">Read the documentation <span aria-hidden="true">↗</span></a>
         </div>
         <figure>
           <a href="assets/readme/demo-turn-collapse.jpg">
-            <img src="assets/readme/demo-turn-collapse.jpg" width="2000" height="1072" alt="Machina chat with collapsed tool calls and the context panel open" loading="lazy">
-            <span>View full-size terminal capture ↗</span>
+            <img src="assets/readme/demo-turn-collapse.jpg" width="2000" height="1072" loading="lazy" alt="Machina’s terminal interface showing a conversation beside a context panel">
+            <span>Open full-size terminal capture ↗</span>
           </a>
         </figure>
       </div>
     </section>
-    <section class="wrap split" id="install" aria-labelledby="setup">
+
+    <section class="shell install" id="install" aria-labelledby="install-title">
       <div>
-        <p class="eyebrow">Get started</p>
-        <h2 id="setup">Install Machina.</h2>
-        <p>Paste both lines into your terminal. Setup guides you through connecting a model and PostgreSQL, then checks the installation.</p>
-        <a href="https://github.com/kiazh/Machina-Harness#install">Other install methods ↗</a>
+        <p class="label">02 / Setup</p>
+        <h2 id="install-title">Run Machina.</h2>
+        <p>Guided setup connects your model and PostgreSQL, then checks the installation.</p>
+        <a href="https://github.com/kiazh/Machina-Harness#install">Other install methods <span aria-hidden="true">↗</span></a>
       </div>
       <div class="command">
-        <div class="bar">
+        <div class="command-bar">
           <span>npm · Node.js 22.19+</span>
           <button id="copy-install" type="button" aria-controls="install-command" hidden>Copy commands</button>
         </div>
@@ -100,12 +86,10 @@ machina install</code></pre>
       </div>
     </section>
   </main>
-  <footer class="wrap">
-    <a class="brand" href="#top">machina<span>.</span></a>
-    <nav aria-label="Resources">
-      <a href="https://github.com/kiazh/Machina-Harness/blob/main/LICENSE">MIT license</a>
-      <a href="https://github.com/kiazh/Machina-Harness/issues">Issues ↗</a>
-    </nav>
+
+  <footer class="shell masthead">
+    <a href="#top">↑ Back to top</a>
+    <a href="https://github.com/kiazh/Machina-Harness/blob/main/LICENSE">MIT license</a>
   </footer>
 </body>
 </html>
