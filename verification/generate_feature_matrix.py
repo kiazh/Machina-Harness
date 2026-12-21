@@ -669,23 +669,30 @@ ROWS = [
     },
     {
         "id": "mobile-auth-device",
-        "area": "Mobile auth: device token shape/hash, mobile scopes, denied scopes, device pairing/revocation/expiry, mobile REST facade",
+        "area": "Mobile auth & hosted web facade: device token shape/hash, mobile scopes (incl. opt-in sandbox), pairing/revocation/expiry, multi-session REST controls, SSE steering/cancel, sandbox/workspace enforcement, loopback web shell + machina web",
         "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/api/device_tokens.py",
             "machina/api/auth.py",
             "machina/api/routes/devices.py",
             "machina/api/routes/mobile.py",
+            "machina/api/routes/webapp.py",
+            "machina/api/turn_control.py",
+            "machina/core/sandbox_mode.py",
+            "machina/core/hosted_workspace.py",
+            "machina/cli/web.py",
+            "machina/web/__init__.py",
         ],
         "tests": [
             "tests/test_device_pairing.py",
             "tests/test_remote_mobile.py",
+            "tests/test_web_hosting.py",
             "tests/test_auth_oidc.py",
             "tests/test_rpc_host_oidc.py",
         ],
         "lean": ["verification/lean/MachinaVerification/Auth.lean"],
         "evidence": "device_token_has_prefix, device_token_length_bounds, normalizeScopes_subset, normalizeScopes_rejects_empty/denied/unknown, denied_scopes_never_mobile, operator_rejects_device, scope_requires_mobile_name, scope_requires_membership, scope_missing_rejected, operator_has_all_mobile_scopes, normalized_device_scopes_subset_mobile.",
-        "unmodeled": "SHA-256 token hashing/storage/revocation/expiry DB rows, constant-time compare, FastAPI dependencies, mobile turn/event streams. Token regex shape/scopes checked by fixtures auth.device.*.",
+        "unmodeled": "SHA-256 token hashing/storage/revocation/expiry DB rows, constant-time compare, FastAPI dependencies, mobile turn/event streams, browser UI behavior (covered by web/ Vitest + Chrome checks, not Lean), Docker/wasmtime readiness probes. Token regex shape/scopes checked by fixtures auth.device.*.",
     },
     {
         "id": "rpc-http-guards",
@@ -750,7 +757,7 @@ ROWS = [
     },
     {
         "id": "rest-api",
-        "area": "HTTP API: health/readiness/metrics, sessions, memory, jobs, documents, approvals, agents, devices, mobile, A2A, OpenAPI",
+        "area": "HTTP API: health/readiness/metrics, sessions, memory, jobs, documents, approvals, agents, devices, mobile, web shell, A2A, OpenAPI",
         "status": "CONFORMANCE",
         "sources": [
             "machina/api/app.py",
@@ -763,6 +770,7 @@ ROWS = [
             "machina/api/routes/agents.py",
             "machina/api/routes/devices.py",
             "machina/api/routes/mobile.py",
+            "machina/api/routes/webapp.py",
             "machina/api/routes/a2a.py",
             "machina/api/routes/models.py",
             "machina/api/routes/openapi.py",
@@ -784,11 +792,11 @@ ROWS = [
         ],
         "lean": [],
         "evidence": "Auth scope/RPC guard models cover shared dependencies; route handlers and SSE streams are conformance-tested only.",
-        "unmodeled": "FastAPI/Starlette request handling, DB/transcript streaming, SSE backpressure, A2A protocol details. Route inventory (65 routes) in appendix/JSON.",
+        "unmodeled": "FastAPI/Starlette request handling, DB/transcript streaming, SSE backpressure, static asset serving, A2A protocol details. Route inventory is recorded in appendix/JSON.",
     },
     {
         "id": "cli",
-        "area": "Typer CLI: 49 commands + 23 groups (including receipt, context-os, resident: receipts, vault, budgets, channels, voice; fleet; team), setup/install/update/uninstall, chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, maintenance",
+        "area": "Typer CLI: 50 commands + 23 groups (including receipt, context-os, resident: receipts, vault, budgets, channels, voice; fleet; team; web), setup/install/update/uninstall, chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, web, maintenance",
         "status": "CONFORMANCE",
         "sources": [
             "machina/cli/*.py",
@@ -802,6 +810,7 @@ ROWS = [
             "tests/test_cli_completions.py",
             "tests/test_cli_doctor.py",
             "tests/test_cli_host.py",
+            "tests/test_web_hosting.py",
             "tests/test_cli_lazy.py",
             "tests/test_cli_output_markers.py",
             "tests/test_cli_parity.py",
@@ -1153,7 +1162,7 @@ ROWS = [
     },
     {
         "id": "config-install-host",
-        "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH)",
+        "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH) and machina web loopback hosting",
         "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/core/config.py",
@@ -1165,6 +1174,7 @@ ROWS = [
             "machina/cli/setup_ui.py",
             "machina/cli/host.py",
             "machina/cli/maintenance.py",
+            "machina/cli/web.py",
         ],
         "tests": [
             "tests/test_config_home.py",
@@ -1176,6 +1186,7 @@ ROWS = [
             "tests/test_install_ps1.py",
             "tests/test_host_setup.py",
             "tests/test_setup_wizard.py",
+            "tests/test_web_hosting.py",
         ],
         "lean": [
             "verification/lean/MachinaVerification/RuntimeSupport.lean",
@@ -1392,6 +1403,29 @@ ROWS = [
         "lean": ["verification/lean/MachinaVerification/WorkReceipts.lean"],
         "evidence": "WorkReceipts.lean: provenanceHonest_runtime_bound_capture, provenanceHonest_observed_not_runtime, provenanceHonest_reexecuted_false, wrapProvenance_not_runtimeBound/observed/self, effectiveProvenance_reexecuted/not_reexecuted, provenanceAllowed_iff; hashesMatch_sound/empty, mem_coverageGaps, coverageGaps_sound/nil_iff, diffBindingOk hash/hashes/no_gap/after_hash theorems; approvalValidFor digest/not_self_approved/not_expired/scope/consumed/claim_once/expiry_order, findApproval_mem, approvalBindingOk_found, noReplayPair_rejects_replay/distinct, grantOk_revoked/scope, artifactBindingOk_sound; checkValid passed/on_final/no_tamper, checkStale_rejected, testEdit forbid/approved/non_test/unapproved; disclosureConsistent limits, false_complete_rejected, complete_with_omission_rejected; policyGatePass provenance/required/unsandboxed/cost/models/components/approvals/base_branch, baseBranchPolicyOk ref/not-ancestor/wrong-ref. Fixtures workreceipt.* and MachinaTests cross-checks; 24-task seeded fraud corpus proves 0 false greens over stale diff, test edits, approval mismatches/replays, unreceipted files, artifact mismatches, forged signatures, malformed bundles.",
         "unmodeled": "PostgreSQL rows/migrations/advisory behavior, SHA-256/file hashing and symlink/path resolution syscalls, Ed25519/Sigstore cryptography, git and GitHub CLI subprocesses, clean-copy re-execution and OS network isolation, TUI rendering/controller wiring, MCP stdio transport, and exact JSON schema validation. These runtime/IO boundaries are covered by pytest/DB/CLI/UI tests and the fraud benchmark, not by Lean.",
+    },
+    {
+        "id": "hosted-web-client",
+        "area": "Hosted browser client (TypeScript/Vite): responsive desktop/mobile DOM app, SSE reconnect, multi-session cache, steering/cancel, inline approvals, inspector, settings, themes, PWA shell",
+        "status": "CONFORMANCE",
+        "sources": [
+            "web/src",
+            "web/index.html",
+            "web/public",
+            "web/package.json",
+            "web/test",
+            "machina/web/__init__.py",
+        ],
+        "tests": [
+            "web/test/api.test.ts",
+            "web/test/store.test.ts",
+            "web/test/markdown.test.ts",
+            "web/test/app.test.ts",
+            "tests/test_web_hosting.py",
+        ],
+        "lean": [],
+        "evidence": "Vitest suites cover SSE parser/reconnect/429, turn-event reduction/dedupe, safe markdown, DOM pairing/session switching/drafts/stream cap/steering/cancel/approvals/modes/settings/401 + compact drawer/inspector accessibility; production assets built by Vite into machina/web/static and exercised in headless Chrome (desktop + 390px mobile, light/dark).",
+        "unmodeled": "Full visual/browser rendering semantics, real network latency, OS-specific keyboards/screen readers, Docker/wasm backends. Conformance only; not a Lean model.",
     },
     {
         "id": "ui-typescript",

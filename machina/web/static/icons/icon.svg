@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Machina">
+  <rect width="64" height="64" rx="15" fill="#2d4bd0"/>
+  <path d="M15 47V17l17 17 17-17v30" fill="none" stroke="#f6f4ee" stroke-width="6.5" stroke-linejoin="miter"/>
+</svg>

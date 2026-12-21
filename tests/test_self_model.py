@@ -153,7 +153,7 @@ def test_canonical_counts_match_live_sources() -> None:
 
     from machina import cli
 
-    assert counts["cli_commands"] == len(cli.app.registered_commands) == 49
+    assert counts["cli_commands"] == len(cli.app.registered_commands) == 50
     assert counts["cli_groups"] == len(cli.app.registered_groups) == 23
 
     # Known drift found by the audit: the old map claimed 53 skins and omitted

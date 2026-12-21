@@ -107,6 +107,7 @@ from machina.cli.skills import (
 from machina.cli.snapshots import app as snapshots_app
 from machina.cli.storage import app as storage_app
 from machina.cli.team import app as team_app
+from machina.cli.web import web
 from machina.db.connection import db
 from machina.ui_launcher import launch_ui
 
@@ -262,6 +263,7 @@ app.command(name="install", help="Run the guided installer.")(setup)
 app.command(name="setup")(setup)
 app.command(name="version")(version)
 app.command(name="serve")(serve)
+app.command(name="web")(web)
 app.command(name="stop")(stop_all)
 app.command(name="config")(config_show)
 app.command(name="config-set")(config_set)

@@ -20,12 +20,14 @@ from typing import Any
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from machina.api import turn_control
 from machina.api.routes.models import PromptRequest
 from machina.api.routes.shared import _redact_value, _serialize_event
 from machina.core.config import config
 from machina.core.exceptions import StaleOwnershipError
 from machina.core.execution_context import begin_turn_scope, end_turn_scope
 from machina.core.models import StreamEvent
+from machina.core.steering import SteeringInbox, steering_inbox
 from machina.core.turn_lifecycle import ApprovalPolicy, TurnLifecycle, TurnStepSupervisor
 from machina.observability.diagnostics import record_failure
 
@@ -57,12 +59,37 @@ _TERMINAL_PERSIST_TIMEOUT_S = 10.0
 HEARTBEAT_SECONDS = 15.0
 
 
-async def _heartbeats_until(task: asyncio.Task[Any]) -> AsyncGenerator[None, None]:
-    """Yield a tick at the heartbeat interval until *task* finishes."""
+async def _heartbeats_until(
+    task: asyncio.Task[Any], cancel_event: asyncio.Event | None = None
+) -> AsyncGenerator[None, None]:
+    """Yield a tick at the heartbeat interval until *task* finishes.
+
+    When *cancel_event* is supplied, wake immediately on an operator cancel
+    request and raise ``CancelledError`` so the stream runs its existing
+    bounded cleanup and persists one cancelled terminal.
+    """
     while not task.done():
-        done, _ = await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
-        if done:
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError
+        cancel_wait: asyncio.Task[Any] | None = None
+        waiters: set[asyncio.Task[Any]] = {task}
+        if cancel_event is not None:
+            cancel_wait = asyncio.create_task(cancel_event.wait())
+            waiters.add(cancel_wait)
+        try:
+            done, _ = await asyncio.wait(
+                waiters, timeout=HEARTBEAT_SECONDS, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            if cancel_wait is not None:
+                if not cancel_wait.done():
+                    cancel_wait.cancel()
+                with suppress(BaseException):
+                    await cancel_wait
+        if task in done:
             return
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError
         yield None
 
 
@@ -200,6 +227,18 @@ async def _stream_session(
     # Shared per-step supervisor: owns the F07 step Context, the active task
     # handoff used by quarantine cleanup, and the ownership-loss/deadline race.
     supervisor = TurnStepSupervisor()
+
+    # HTTP/mobile control handle: one active turn per session (the claim above
+    # is exclusive). The durable steering inbox lets a steering request queued
+    # from the composer reach the shared TurnEngine at its next safe boundary,
+    # and cancel_event wakes the relay immediately without task-cancellation
+    # games that would bypass the bounded cleanup path.
+    control = turn_control.ActiveTurn(
+        session_id=session_id,
+        turn_id=turn_id,
+        owner_token=turn_token,
+        inbox=SteeringInbox(sid, owner_token=turn_token),
+    )
 
     async def approval_data(request_id: str) -> dict[str, Any]:
         """Return a redacted approval event, raising if the stored proposal is unavailable."""
@@ -400,6 +439,11 @@ async def _stream_session(
         await _persist_terminal(data)
 
     async def event_stream() -> AsyncGenerator[str, None]:
+        control.attach_task(asyncio.current_task())
+        from machina.db.connection import db as _turn_control_db
+
+        control.inbox.durable = bool(_turn_control_db.connected)
+        steering_token = steering_inbox.set(control.inbox)
         terminal_data = None
         resume_token = None
         _stream_cancelled = False
@@ -508,7 +552,11 @@ async def _stream_session(
         )
 
         _retirement_sink_token = set_turn_retirement_sink(lifecycle.engine.register_retirement)
+        turn_control.register(control)
         try:
+            if control.cancel_event.is_set():
+                _stream_cancelled = True
+                raise asyncio.CancelledError
             lifecycle.start(ownership_lost=supervisor.ownership_lost)
             turn_scope_token = begin_turn_scope()
             started = {"type": "turn.started", "sessionId": session_id, "turnId": turn_id}
@@ -534,7 +582,7 @@ async def _stream_session(
                 )
             )
             try:
-                async for _ in _heartbeats_until(prepare_task):
+                async for _ in _heartbeats_until(prepare_task, control.cancel_event):
                     yield ": keep-alive\n\n"
                 await prepare_task
             except BaseException:
@@ -566,6 +614,8 @@ async def _stream_session(
             supervisor.arm(contextvars.copy_context())
             stream = lifecycle.stream()
             while True:
+                if control.cancel_event.is_set():
+                    raise asyncio.CancelledError
                 remaining = (
                     deadline - asyncio.get_running_loop().time() + _approval_wait_total
                     if timeout > 0
@@ -575,7 +625,7 @@ async def _stream_session(
                     raise TimeoutError("turn timed out")
                 read_task = asyncio.create_task(supervisor.run(stream.__anext__(), remaining))
                 try:
-                    async for _ in _heartbeats_until(read_task):
+                    async for _ in _heartbeats_until(read_task, control.cancel_event):
                         yield ": keep-alive\n\n"
                         if timeout > 0:
                             remaining_now = (
@@ -897,6 +947,13 @@ async def _stream_session(
                     reset_turn_retirement_sink(_retirement_sink_token)
                 except ValueError:
                     pass
+            control.inbox.changed = None
+            turn_control.unregister(control)
+            try:
+                steering_inbox.reset(steering_token)
+            except ValueError:
+                # Same cross-task generator close case as the authority token.
+                pass
 
     async def _release_turn_on_stream_close() -> None:
         """Stale-safe claim release for an unstarted/unfinished stream (F8)."""

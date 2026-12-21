@@ -52,6 +52,7 @@ from machina.api.routes import (
     sessions,
     team,
     triggers,
+    webapp,
 )
 from machina.api.routes.models import (
     CreateDocumentRequest,
@@ -385,6 +386,7 @@ def create_app() -> FastAPI:
         rpc,
         openapi,
         a2a,
+        webapp,
     ):
         app.router.routes.extend(resource.router.routes)
     _mark_changed = getattr(app.router, "_mark_routes_changed", None)

@@ -9,29 +9,29 @@
     "NOT_MODELED": "Not modeled in Lean; only existing repository tests/conformance evidence, with the unmodeled reason recorded."
   },
   "summary": {
-    "python_source_files": 599,
-    "python_source_files_cited_by_matrix_rows": 586,
-    "python_test_files": 367,
-    "typescript_source_files": 142,
-    "typescript_test_files": 115,
+    "python_source_files": 605,
+    "python_source_files_cited_by_matrix_rows": 592,
+    "python_test_files": 368,
+    "typescript_source_files": 149,
+    "typescript_test_files": 119,
     "typescript_feature_files": 31,
     "swift_source_files": 36,
     "swift_test_checks": 9,
     "gateway_methods": 316,
     "gateway_namespaces": 44,
-    "rest_routes": 105,
-    "rest_route_modules": 17,
-    "cli_commands": 49,
+    "rest_routes": 121,
+    "rest_route_modules": 18,
+    "cli_commands": 50,
     "cli_groups": 23,
     "lean_modules": 41,
     "lean_theorems": 1575,
     "lean_guards": 1041,
-    "matrix_rows": 58,
+    "matrix_rows": 59,
     "status_counts": {
       "PROVEN_MODEL+CONFORMANCE": 31,
       "MODEL_CHECKED+CONFORMANCE": 20,
       "PROVEN_MODEL": 1,
-      "CONFORMANCE": 6
+      "CONFORMANCE": 7
     }
   },
   "rows": [
@@ -1182,17 +1182,24 @@
     },
     {
       "id": "mobile-auth-device",
-      "area": "Mobile auth: device token shape/hash, mobile scopes, denied scopes, device pairing/revocation/expiry, mobile REST facade",
+      "area": "Mobile auth & hosted web facade: device token shape/hash, mobile scopes (incl. opt-in sandbox), pairing/revocation/expiry, multi-session REST controls, SSE steering/cancel, sandbox/workspace enforcement, loopback web shell + machina web",
       "status": "PROVEN_MODEL+CONFORMANCE",
       "sources": [
         "machina/api/device_tokens.py",
         "machina/api/auth.py",
         "machina/api/routes/devices.py",
-        "machina/api/routes/mobile.py"
+        "machina/api/routes/mobile.py",
+        "machina/api/routes/webapp.py",
+        "machina/api/turn_control.py",
+        "machina/core/sandbox_mode.py",
+        "machina/core/hosted_workspace.py",
+        "machina/cli/web.py",
+        "machina/web/__init__.py"
       ],
       "tests": [
         "tests/test_device_pairing.py",
         "tests/test_remote_mobile.py",
+        "tests/test_web_hosting.py",
         "tests/test_auth_oidc.py",
         "tests/test_rpc_host_oidc.py"
       ],
@@ -1200,18 +1207,25 @@
         "verification/lean/MachinaVerification/Auth.lean"
       ],
       "evidence": "device_token_has_prefix, device_token_length_bounds, normalizeScopes_subset, normalizeScopes_rejects_empty/denied/unknown, denied_scopes_never_mobile, operator_rejects_device, scope_requires_mobile_name, scope_requires_membership, scope_missing_rejected, operator_has_all_mobile_scopes, normalized_device_scopes_subset_mobile.",
-      "unmodeled": "SHA-256 token hashing/storage/revocation/expiry DB rows, constant-time compare, FastAPI dependencies, mobile turn/event streams. Token regex shape/scopes checked by fixtures auth.device.*.",
+      "unmodeled": "SHA-256 token hashing/storage/revocation/expiry DB rows, constant-time compare, FastAPI dependencies, mobile turn/event streams, browser UI behavior (covered by web/ Vitest + Chrome checks, not Lean), Docker/wasmtime readiness probes. Token regex shape/scopes checked by fixtures auth.device.*.",
       "sources_expanded": [
         "machina/api/auth.py",
         "machina/api/device_tokens.py",
         "machina/api/routes/devices.py",
-        "machina/api/routes/mobile.py"
+        "machina/api/routes/mobile.py",
+        "machina/api/routes/webapp.py",
+        "machina/api/turn_control.py",
+        "machina/cli/web.py",
+        "machina/core/hosted_workspace.py",
+        "machina/core/sandbox_mode.py",
+        "machina/web/__init__.py"
       ],
       "tests_expanded": [
         "tests/test_auth_oidc.py",
         "tests/test_device_pairing.py",
         "tests/test_remote_mobile.py",
-        "tests/test_rpc_host_oidc.py"
+        "tests/test_rpc_host_oidc.py",
+        "tests/test_web_hosting.py"
       ]
     },
     {
@@ -1371,7 +1385,7 @@
     },
     {
       "id": "rest-api",
-      "area": "HTTP API: health/readiness/metrics, sessions, memory, jobs, documents, approvals, agents, devices, mobile, A2A, OpenAPI",
+      "area": "HTTP API: health/readiness/metrics, sessions, memory, jobs, documents, approvals, agents, devices, mobile, web shell, A2A, OpenAPI",
       "status": "CONFORMANCE",
       "sources": [
         "machina/api/app.py",
@@ -1384,6 +1398,7 @@
         "machina/api/routes/agents.py",
         "machina/api/routes/devices.py",
         "machina/api/routes/mobile.py",
+        "machina/api/routes/webapp.py",
         "machina/api/routes/a2a.py",
         "machina/api/routes/models.py",
         "machina/api/routes/openapi.py",
@@ -1405,7 +1420,7 @@
       ],
       "lean": [],
       "evidence": "Auth scope/RPC guard models cover shared dependencies; route handlers and SSE streams are conformance-tested only.",
-      "unmodeled": "FastAPI/Starlette request handling, DB/transcript streaming, SSE backpressure, A2A protocol details. Route inventory (65 routes) in appendix/JSON.",
+      "unmodeled": "FastAPI/Starlette request handling, DB/transcript streaming, SSE backpressure, static asset serving, A2A protocol details. Route inventory is recorded in appendix/JSON.",
       "sources_expanded": [
         "machina/api/app.py",
         "machina/api/routes/a2a.py",
@@ -1421,7 +1436,8 @@
         "machina/api/routes/openapi.py",
         "machina/api/routes/sessions.py",
         "machina/api/routes/shared.py",
-        "machina/api/routes/streaming.py"
+        "machina/api/routes/streaming.py",
+        "machina/api/routes/webapp.py"
       ],
       "tests_expanded": [
         "tests/test_a2a.py",
@@ -1439,7 +1455,7 @@
     },
     {
       "id": "cli",
-      "area": "Typer CLI: 49 commands + 23 groups (including receipt, context-os, resident: receipts, vault, budgets, channels, voice; fleet; team), setup/install/update/uninstall, chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, maintenance",
+      "area": "Typer CLI: 50 commands + 23 groups (including receipt, context-os, resident: receipts, vault, budgets, channels, voice; fleet; team; web), setup/install/update/uninstall, chat, sessions, memory, usage, routing, auth, MCP, skills, plans, providers, harnesses, host, web, maintenance",
       "status": "CONFORMANCE",
       "sources": [
         "machina/cli/*.py",
@@ -1453,6 +1469,7 @@
         "tests/test_cli_completions.py",
         "tests/test_cli_doctor.py",
         "tests/test_cli_host.py",
+        "tests/test_web_hosting.py",
         "tests/test_cli_lazy.py",
         "tests/test_cli_output_markers.py",
         "tests/test_cli_parity.py",
@@ -1502,6 +1519,7 @@
         "machina/cli/snapshots.py",
         "machina/cli/storage.py",
         "machina/cli/team.py",
+        "machina/cli/web.py",
         "machina/entrypoint.py"
       ],
       "tests_expanded": [
@@ -1514,7 +1532,8 @@
         "tests/test_cli_lazy.py",
         "tests/test_cli_output_markers.py",
         "tests/test_cli_parity.py",
-        "tests/test_service_cli.py"
+        "tests/test_service_cli.py",
+        "tests/test_web_hosting.py"
       ]
     },
     {
@@ -2232,7 +2251,7 @@
     },
     {
       "id": "config-install-host",
-      "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH)",
+      "area": "Configuration precedence, install/setup wizard, update/uninstall, doctor/status, remote host (tmux/ttyd/SSH) and machina web loopback hosting",
       "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/core/config.py",
@@ -2243,7 +2262,8 @@
         "machina/cli/setup_providers.py",
         "machina/cli/setup_ui.py",
         "machina/cli/host.py",
-        "machina/cli/maintenance.py"
+        "machina/cli/maintenance.py",
+        "machina/cli/web.py"
       ],
       "tests": [
         "tests/test_config_home.py",
@@ -2254,7 +2274,8 @@
         "tests/test_installer_contract.py",
         "tests/test_install_ps1.py",
         "tests/test_host_setup.py",
-        "tests/test_setup_wizard.py"
+        "tests/test_setup_wizard.py",
+        "tests/test_web_hosting.py"
       ],
       "lean": [
         "verification/lean/MachinaVerification/RuntimeSupport.lean",
@@ -2268,6 +2289,7 @@
         "machina/cli/setup_providers.py",
         "machina/cli/setup_ui.py",
         "machina/cli/setup_wizard.py",
+        "machina/cli/web.py",
         "machina/core/config.py",
         "machina/host.py",
         "machina/host_setup.py",
@@ -2282,7 +2304,8 @@
         "tests/test_host_setup.py",
         "tests/test_install_ps1.py",
         "tests/test_installer_contract.py",
-        "tests/test_setup_wizard.py"
+        "tests/test_setup_wizard.py",
+        "tests/test_web_hosting.py"
       ]
     },
     {
@@ -2681,6 +2704,7 @@
         "machina/core/harness_team.py",
         "machina/core/harness_variant.py",
         "machina/core/hermes_proxy.py",
+        "machina/core/hosted_workspace.py",
         "machina/core/images.py",
         "machina/core/instances.py",
         "machina/core/intent.py",
@@ -2779,6 +2803,7 @@
         "machina/core/routing/types.py",
         "machina/core/rsi_context.py",
         "machina/core/runtime.py",
+        "machina/core/sandbox_mode.py",
         "machina/core/scheduler.py",
         "machina/core/self_knowledge.py",
         "machina/core/self_model.py",
@@ -2947,6 +2972,62 @@
       ]
     },
     {
+      "id": "hosted-web-client",
+      "area": "Hosted browser client (TypeScript/Vite): responsive desktop/mobile DOM app, SSE reconnect, multi-session cache, steering/cancel, inline approvals, inspector, settings, themes, PWA shell",
+      "status": "CONFORMANCE",
+      "sources": [
+        "web/src",
+        "web/index.html",
+        "web/public",
+        "web/package.json",
+        "web/test",
+        "machina/web/__init__.py"
+      ],
+      "tests": [
+        "web/test/api.test.ts",
+        "web/test/store.test.ts",
+        "web/test/markdown.test.ts",
+        "web/test/app.test.ts",
+        "tests/test_web_hosting.py"
+      ],
+      "lean": [],
+      "evidence": "Vitest suites cover SSE parser/reconnect/429, turn-event reduction/dedupe, safe markdown, DOM pairing/session switching/drafts/stream cap/steering/cancel/approvals/modes/settings/401 + compact drawer/inspector accessibility; production assets built by Vite into machina/web/static and exercised in headless Chrome (desktop + 390px mobile, light/dark).",
+      "unmodeled": "Full visual/browser rendering semantics, real network latency, OS-specific keyboards/screen readers, Docker/wasm backends. Conformance only; not a Lean model.",
+      "sources_expanded": [
+        "machina/web/__init__.py",
+        "web/index.html",
+        "web/package.json",
+        "web/public/favicon.svg",
+        "web/public/icons/icon-192.png",
+        "web/public/icons/icon-512.png",
+        "web/public/icons/icon-maskable-512.png",
+        "web/public/icons/icon.svg",
+        "web/public/manifest.webmanifest",
+        "web/public/sw.js",
+        "web/src/api.ts",
+        "web/src/app.ts",
+        "web/src/icons.ts",
+        "web/src/main.ts",
+        "web/src/markdown.ts",
+        "web/src/store.ts",
+        "web/src/styles.css",
+        "web/src/types.ts",
+        "web/src/vite-env.d.ts",
+        "web/test/api.test.ts",
+        "web/test/app.test.ts",
+        "web/test/fakeServer.ts",
+        "web/test/markdown.test.ts",
+        "web/test/store.test.ts"
+      ],
+      "tests_expanded": [
+        "tests/test_web_hosting.py",
+        "web/test/api.test.ts",
+        "web/test/app.test.ts",
+        "web/test/markdown.test.ts",
+        "web/test/store.test.ts"
+      ]
+    },
+    {
       "id": "ui-typescript",
       "area": "Terminal UI (TypeScript): 136 source files, 30 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 114 test files",
       "status": "CONFORMANCE",
@@ -2983,6 +3064,7 @@
         "ui/src/app/eventApprovals.ts",
         "ui/src/app/events.ts",
         "ui/src/app/fleet.ts",
+        "ui/src/app/harnesses.ts",
         "ui/src/app/keyboard.ts",
         "ui/src/app/keyboardExplorer.ts",
         "ui/src/app/receiptEvidence.ts",
@@ -2990,11 +3072,14 @@
         "ui/src/app/status.ts",
         "ui/src/app/statusRefresh.ts",
         "ui/src/app/statusRows.ts",
+        "ui/src/app/statusScreens.ts",
         "ui/src/app/tailReplay.ts",
         "ui/src/app/usage.ts",
         "ui/src/app/workspace.ts",
         "ui/src/app/workspaceText.ts",
         "ui/src/autocomplete.ts",
+        "ui/src/chatText.ts",
+        "ui/src/chatTui.ts",
         "ui/src/clipboard.ts",
         "ui/src/commandDispatch.ts",
         "ui/src/commands.ts",
@@ -3006,6 +3091,7 @@
         "ui/src/components/DiffBlock.ts",
         "ui/src/components/EditorPane.ts",
         "ui/src/components/FilePreviewPane.ts",
+        "ui/src/components/FleetPanel.ts",
         "ui/src/components/Footer.ts",
         "ui/src/components/Form.ts",
         "ui/src/components/IntelligencePopups.ts",
@@ -3087,8 +3173,10 @@
         "ui/src/features/types.ts",
         "ui/src/features/workspace.ts",
         "ui/src/fleet.ts",
+        "ui/src/fleetView.ts",
         "ui/src/format.ts",
         "ui/src/gateway.ts",
+        "ui/src/harnesses.ts",
         "ui/src/images.ts",
         "ui/src/keybindings.ts",
         "ui/src/links.ts",
@@ -3123,6 +3211,7 @@
         "ui/test/bootstrap-controller.test.ts",
         "ui/test/changes.test.ts",
         "ui/test/channel.test.ts",
+        "ui/test/chat-copy.test.ts",
         "ui/test/chrome-injection.test.ts",
         "ui/test/clipboard.test.ts",
         "ui/test/command-dispatch.test.ts",
@@ -3163,6 +3252,9 @@
         "ui/test/golden/keys.json",
         "ui/test/golden/screens.json",
         "ui/test/harness-activity.test.ts",
+        "ui/test/harnesses-app.test.ts",
+        "ui/test/harnesses-model.test.ts",
+        "ui/test/harnesses-page.test.ts",
         "ui/test/harnesses.test.ts",
         "ui/test/holistic-h24-delegate-pause.test.ts",
         "ui/test/host.test.ts",
@@ -3482,7 +3574,9 @@
       "machina/api/routes/streaming.py",
       "machina/api/routes/team.py",
       "machina/api/routes/triggers.py",
+      "machina/api/routes/webapp.py",
       "machina/api/team_guard.py",
+      "machina/api/turn_control.py",
       "machina/bench/__init__.py",
       "machina/bench/ledger.py",
       "machina/browser_setup.py",
@@ -3524,6 +3618,7 @@
       "machina/cli/snapshots.py",
       "machina/cli/storage.py",
       "machina/cli/team.py",
+      "machina/cli/web.py",
       "machina/connectors/__init__.py",
       "machina/connectors/action_receipts.py",
       "machina/connectors/catalog.py",
@@ -3611,6 +3706,7 @@
       "machina/core/harness_team.py",
       "machina/core/harness_variant.py",
       "machina/core/hermes_proxy.py",
+      "machina/core/hosted_workspace.py",
       "machina/core/images.py",
       "machina/core/instances.py",
       "machina/core/intent.py",
@@ -3706,6 +3802,7 @@
       "machina/core/routing/types.py",
       "machina/core/rsi_context.py",
       "machina/core/runtime.py",
+      "machina/core/sandbox_mode.py",
       "machina/core/scheduler.py",
       "machina/core/self_knowledge.py",
       "machina/core/self_model.py",
@@ -4036,6 +4133,7 @@
       "machina/tools/web_research.py",
       "machina/ui_launcher.py",
       "machina/update.py",
+      "machina/web/__init__.py",
       "machina/workspace/__init__.py",
       "machina/workspace/documents.py",
       "machina/workspace/files.py",
@@ -4066,15 +4164,15 @@
       "machina/context_os/validation.py"
     ],
     "python_package_dir_counts": {
-      "machina/api": 29,
+      "machina/api": 31,
       "machina/bench": 2,
       "machina/bundled_agents": 0,
-      "machina/cli": 38,
+      "machina/cli": 39,
       "machina/connectors": 20,
       "machina/context_os": 13,
       "machina/control_plane": 9,
       "machina/controller": 5,
-      "machina/core": 181,
+      "machina/core": 183,
       "machina/db": 7,
       "machina/desktop": 3,
       "machina/gateway": 49,
@@ -4096,6 +4194,7 @@
       "machina/skills": 17,
       "machina/soulspec": 6,
       "machina/tools": 41,
+      "machina/web": 1,
       "machina/workspace": 13,
       "machina (top-level modules)": 16
     },
@@ -4453,6 +4552,7 @@
       "tests/test_web_browse.py",
       "tests/test_web_extract_validation.py",
       "tests/test_web_form.py",
+      "tests/test_web_hosting.py",
       "tests/test_web_search_fallback.py",
       "tests/test_web_tool_limits.py",
       "tests/test_web_verify_snapshot.py",
@@ -4480,6 +4580,7 @@
       "ui/src/app/eventApprovals.ts",
       "ui/src/app/events.ts",
       "ui/src/app/fleet.ts",
+      "ui/src/app/harnesses.ts",
       "ui/src/app/keyboard.ts",
       "ui/src/app/keyboardExplorer.ts",
       "ui/src/app/receiptEvidence.ts",
@@ -4487,11 +4588,14 @@
       "ui/src/app/status.ts",
       "ui/src/app/statusRefresh.ts",
       "ui/src/app/statusRows.ts",
+      "ui/src/app/statusScreens.ts",
       "ui/src/app/tailReplay.ts",
       "ui/src/app/usage.ts",
       "ui/src/app/workspace.ts",
       "ui/src/app/workspaceText.ts",
       "ui/src/autocomplete.ts",
+      "ui/src/chatText.ts",
+      "ui/src/chatTui.ts",
       "ui/src/clipboard.ts",
       "ui/src/commandDispatch.ts",
       "ui/src/commands.ts",
@@ -4503,6 +4607,7 @@
       "ui/src/components/DiffBlock.ts",
       "ui/src/components/EditorPane.ts",
       "ui/src/components/FilePreviewPane.ts",
+      "ui/src/components/FleetPanel.ts",
       "ui/src/components/Footer.ts",
       "ui/src/components/Form.ts",
       "ui/src/components/IntelligencePopups.ts",
@@ -4584,8 +4689,10 @@
       "ui/src/features/types.ts",
       "ui/src/features/workspace.ts",
       "ui/src/fleet.ts",
+      "ui/src/fleetView.ts",
       "ui/src/format.ts",
       "ui/src/gateway.ts",
+      "ui/src/harnesses.ts",
       "ui/src/images.ts",
       "ui/src/keybindings.ts",
       "ui/src/links.ts",
@@ -4622,6 +4729,7 @@
       "ui/test/bootstrap-controller.test.ts",
       "ui/test/changes.test.ts",
       "ui/test/channel.test.ts",
+      "ui/test/chat-copy.test.ts",
       "ui/test/chrome-injection.test.ts",
       "ui/test/clipboard.test.ts",
       "ui/test/command-dispatch.test.ts",
@@ -4659,6 +4767,9 @@
       "ui/test/gateway.e2e.test.ts",
       "ui/test/golden-ui.test.ts",
       "ui/test/harness-activity.test.ts",
+      "ui/test/harnesses-app.test.ts",
+      "ui/test/harnesses-model.test.ts",
+      "ui/test/harnesses-page.test.ts",
       "ui/test/harnesses.test.ts",
       "ui/test/holistic-h24-delegate-pause.test.ts",
       "ui/test/host.test.ts",
@@ -4763,8 +4874,8 @@
       "ui/src/features/workspace.ts"
     ],
     "typescript_src_dir_counts": {
-      "ui/src/app": 20,
-      "ui/src/components": 30,
+      "ui/src/app": 22,
+      "ui/src/components": 31,
       "ui/src/design": 11,
       "ui/src/editor": 13,
       "ui/src/features": 31,
@@ -5287,7 +5398,17 @@
         "GET /api/v1/mobile/resident/voice",
         "GET /api/v1/mobile/resident/voice/preferences",
         "GET /api/v1/mobile/resident/outbox",
-        "POST /api/v1/mobile/resident/outbox/{outbox_id}/execute"
+        "POST /api/v1/mobile/resident/outbox/{outbox_id}/execute",
+        "GET /api/v1/mobile/meta",
+        "POST /api/v1/mobile/sessions",
+        "PATCH /api/v1/mobile/sessions/{session_id}",
+        "POST /api/v1/mobile/sessions/{session_id}/mode",
+        "POST /api/v1/mobile/sessions/{session_id}/cancel",
+        "POST /api/v1/mobile/sessions/{session_id}/steer",
+        "GET /api/v1/mobile/sessions/{session_id}/steering",
+        "DELETE /api/v1/mobile/sessions/{session_id}/steering/{item_id}",
+        "GET /api/v1/mobile/sessions/{session_id}/context",
+        "GET /api/v1/mobile/sessions/{session_id}/artifacts"
       ],
       "machina/api/routes/openapi.py": [
         "GET /openapi.json",
@@ -5365,6 +5486,14 @@
         "POST /api/v1/triggers/{trigger_id}/webhook",
         "POST /api/v1/triggers/{trigger_id}/mcp",
         "POST /api/v1/triggers/{trigger_id}/github"
+      ],
+      "machina/api/routes/webapp.py": [
+        "GET /",
+        "GET /assets/{asset_path:path}",
+        "GET /icons/{icon_path:path}",
+        "GET /favicon.svg",
+        "GET /manifest.webmanifest",
+        "GET /sw.js"
       ]
     },
     "cli_surface": {
@@ -5402,6 +5531,7 @@
         "setup",
         "version",
         "serve",
+        "web",
         "stop",
         "config",
         "config-set",
@@ -5713,7 +5843,7 @@
         ],
         "guard_count": 42,
         "theorem_count": 70,
-        "line_count": 751
+        "line_count": 754
       },
       "verification/lean/MachinaVerification/Basic.lean": {
         "theorems": [

@@ -2,20 +2,20 @@
 
 This directory contains the strongest honest, machine-checked verification deliverable
 that maps to this repository. It does **not** claim a literal formal proof of the full
-program (599 Python source files, 142 TypeScript source files, 36 Swift source files,
+program (605 Python source files, 149 TypeScript source files, 36 Swift source files,
 PostgreSQL, OS/network effects, and external LLM providers). See
 [`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) for the complete subsystem-by-subsystem
 matrix and `FEATURE_COVERAGE.json` for the machine-readable inventory.
 
 ## What is here
 
-- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (58
+- `FEATURE_COVERAGE.md` / `FEATURE_COVERAGE.json` — generated coverage matrix (59
   subsystem rows; 31 `PROVEN_MODEL+CONFORMANCE`, 20
-  `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 6 `CONFORMANCE`, 0 `NOT_MODELED`)
+  `MODEL_CHECKED+CONFORMANCE`, 1 `PROVEN_MODEL`, 7 `CONFORMANCE`, 0 `NOT_MODELED`)
   plus live-scanned inventories of Python packages, gateway RPC methods (316 across
-  44 namespaces), REST routes (105), CLI surface (49 commands / 23 groups), TypeScript
-  UI features/tests, Swift sources/checks, and Lean theorems (41 modules, 1575
-  theorems, 1041 `#guard`s at last regeneration).
+  44 namespaces), REST routes (121), CLI surface (50 commands / 23 groups), TypeScript
+  UI/hosted-web features and tests, Swift sources/checks, and Lean theorems (41 modules,
+  1,575 theorems, 1,041 `#guard`s at last regeneration).
 - `generate_feature_matrix.py` — regenerates both matrix files from the repository
   scan + hand-curated status rows.
 - `lean/` — self-contained Lean 4 project (`leanprover/lean4:v4.37.1`, no Mathlib

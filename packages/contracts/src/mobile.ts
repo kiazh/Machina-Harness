@@ -3,7 +3,14 @@
 // tools/contracts/export_contracts.py; this file describes the mobile facade.
 
 /** Scopes a paired device may hold. Anything else is refused at pairing. */
-export type MobileScope = "chat" | "approve" | "resident:read" | "resident:write" | "events";
+export type MobileScope =
+	| "chat"
+	| "approve"
+	| "resident:read"
+	| "resident:write"
+	| "events"
+	/** Opt-in: drive sessions whose execution mode is isolated `sandbox`. */
+	| "sandbox";
 
 export interface MobileSession {
 	id: string;
@@ -19,6 +26,12 @@ export interface MobileSession {
 	executionMode: string;
 	workspaceRoot?: string;
 	harnessPlatform?: string;
+	/** Per-session activity for multi-session clients (additive). */
+	running: boolean;
+	activeTurnId: string | null;
+	pendingApprovals: number;
+	lastEventSeq: number;
+	queuedSteering: number;
 }
 
 export interface MobileSessionList {
@@ -169,4 +182,127 @@ export interface MobilePairResult {
 	device: MobileDevice;
 	/** Shown once; the server stores only a hash. */
 	token: string;
+}
+
+/** Server-side sandbox readiness; `ready` is authoritative for enabling sandbox mode. */
+export interface MobileSandboxStatus {
+	ready: boolean;
+	backend: string;
+	state: "ready" | "unavailable" | "degraded" | string;
+	reason: string;
+	isolation: "container" | "wasm" | "none" | string;
+}
+
+export interface MobileMcpServer {
+	id: string;
+	displayName: string;
+	kind: string;
+	enabled: boolean;
+	transport: string;
+	state: string;
+	serverName: string;
+	error: string;
+}
+
+/** Read-only capabilities/settings for the hosted web client (`GET /api/v1/mobile/meta`). */
+export interface MobileMeta {
+	version: string;
+	principal: string | null;
+	authMethod: string;
+	operator: boolean;
+	scopes: MobileScope[] | string[];
+	device: MobileDevice | null;
+	modes: { allowed: string[]; default: string };
+	sandbox: MobileSandboxStatus;
+	workspace: { root: string };
+	model: { provider: string; model: string };
+	mcp: MobileMcpServer[];
+}
+
+export interface MobileCreateSessionRequest {
+	title?: string;
+	/** Devices may create `ask` or `sandbox` (with the `sandbox` scope). */
+	executionMode?: "ask" | "workspace" | "sandbox" | "full" | string;
+	/** Relative folder inside the host workspace (confined server-side). */
+	workspace?: string;
+}
+
+export interface MobileCreateSessionResult {
+	session: MobileSession;
+	sandbox: MobileSandboxStatus | null;
+}
+
+export interface MobileModeRequest {
+	mode: "ask" | "workspace" | "sandbox" | "full" | string;
+}
+
+export interface MobileModeResult {
+	session: MobileSession;
+	mode: string;
+	sandbox: MobileSandboxStatus | null;
+}
+
+export interface MobileCancelResult {
+	sessionId: string;
+	cancelled: boolean;
+	turnId: string | null;
+}
+
+export interface MobileSteerRequest {
+	text: string;
+}
+
+export interface MobileSteerItem {
+	id: string;
+	text: string;
+	retained?: boolean;
+}
+
+export interface MobileSteerResult {
+	queued: boolean;
+	id: string;
+	items: MobileSteerItem[];
+}
+
+export interface MobileSteerList {
+	items: MobileSteerItem[];
+}
+
+export interface MobileSteerRemoveResult {
+	removed: boolean;
+	items: MobileSteerItem[];
+}
+
+export interface MobileContextChunk {
+	id: string;
+	type: string;
+	agent: string;
+	tokens: number;
+	createdAt: string | null;
+	preview: string;
+}
+
+export interface MobileContextView {
+	session: MobileSession;
+	chunks: MobileContextChunk[];
+	totalTokens: number;
+	budget: number;
+	goal: string;
+}
+
+export interface MobileArtifactMeta {
+	artifact_id: string;
+	kind: string;
+	status: string;
+	session_id: string;
+	agent_id: string;
+	summary: string;
+	content_bytes: number;
+	token_estimate: number;
+	complete: boolean;
+	created_at: string | null;
+}
+
+export interface MobileArtifactList {
+	artifacts: MobileArtifactMeta[];
 }

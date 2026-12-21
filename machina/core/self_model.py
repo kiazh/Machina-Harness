@@ -50,7 +50,7 @@ CORE_AGENTS = 4
 SPECIALIST_AGENTS = 71
 UI_SKINS = 72
 SLASH_COMMANDS = 60
-CLI_COMMANDS = 49
+CLI_COMMANDS = 50
 CLI_GROUPS = 23
 
 # ---------------------------------------------------------------------------
@@ -163,7 +163,7 @@ FEATURE_BRIEFS: dict[str, str] = {
     "mcp": "TUI /mcp manages servers (cached tools, Authorize, Remove). mcp_connect/mcp_disconnect add/remove; @provider routes to mcp_list/mcp_describe/mcp_call. mcp_call needs exact approval unless trusted-read; HTTP OAuth uses PKCE and grants no execution permission. mcp_protocol_mode negotiates stateless 2026-07-28/legacy; tasks polled; MRTR fails closed.",
     "plugins": "Plugins run out of process with manifest capabilities; /plugins lists manifests, plugin_list reads them, plugin_call runs one tool under exec/net approval. Host passes no keys/OAuth tokens. `machina plugin validate|import|installed|remove|export` handles Agent Plugins 1.0/1.1 (skills/mcp/hooks) and `apm-import|apm-export` APM inertly; MCP/hooks need explicit allowlist.",
     "harnesses": 'OpenCode/Codex/Hermes/Claude Code installed/running/registered; `machina harnesses status|enable|disable|setup|run` manages them and registers Machina\'s MCP server (~/.machina/interop.json; /interop). harness_features models/agents/MCP/auth/plugins. /harnesses; "connect to opencode" means `machina harnesses enable opencode`; `machina harnesses run` delegates with approval. Claude Code print mode uses CLI auth; never touches auth files.',
-    "host": "Remote persistent host: /host setup installs tmux/ttyd and a loopback browser bridge; `machina host start|status|url|attach|stop` runs it. Host installs and TUI overlays need human consent.",
+    "host": "Hosting: `machina web` serves the web app + API on loopback with pairing codes and sandbox checks; /host setup installs tmux/ttyd and a loopback browser bridge (`machina host start|status|url|attach|stop`). Host installs and TUI overlays need human consent.",
     "images": "The TUI accepts dropped PNG/JPEG/GIF/WebP or clipboard images (Ctrl+V), sent inline as [image 1] markers and kept in recent context. Vision needs a vision-capable model; markers alone do not prove an image was supplied.",
     "music": "A pinned bar shows what is playing (/music: play/pause, next/previous, on|off; nowplaying_enabled). Detection is local and best-effort (system media APIs, Spotify/Music, a front YouTube tab); permission prompts are reported, never guessed.",
     "workspace": "Terminal has an editor and optional language servers (/workspace, /editor, /explorer, /lsp, /problems, /find). code_intelligence answers diagnostics, definition, references, symbols or hover for one authorized file: source analysis, not runtime or test success. Unsaved content is shared only when attached (/attach); a visible pane grants no edit, command or file permission.",
@@ -207,9 +207,9 @@ WORKFLOWS: dict[str, str] = {
         "75 built-ins."
     ),
     "self_host": (
-        "/host setup installs tmux/ttyd and a loopback browser bridge with SSH/Tailscale "
-        "guidance; `machina host start|status|url|attach|stop` runs it. Host-level installs "
-        "and consent are human steps; the agent cannot drive TUI overlays."
+        "`machina web` serves the bundled web app with pairing, multi-session chat, "
+        "steering/cancel, approvals, and fail-closed sandboxes; /host sets up a tmux/ttyd "
+        "mirror (`machina host start|status|url|attach|stop`). Host installs need consent."
     ),
     "inspect_self": (
         "The self-model brief answers identity, architecture, tools, providers, authority, "
@@ -706,9 +706,9 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "and review, approval cards, and Activity. Slash commands are UI actions, not "
             "model tools, and are not injected into the provider prompt.",
             "CLI: Typer commands (`machina --help`) for headless chat, sessions, memory, "
-            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, "
+            "usage, routing, auth, MCP, skills, plans, providers, harnesses, host, web, "
             "maintenance, receipt, context-os (standalone Context OS server/plugin CLI), "
-            "resident (Maki private resident), fleet, and team. Registers 49 commands and "
+            "resident (Maki private resident), fleet, and team. Registers 50 commands and "
             "23 groups.",
             "HTTP API: FastAPI with public /health and /ready, authenticated /metrics, REST "
             "resources for sessions, memory, jobs, documents, approvals, agents, A2A, an "

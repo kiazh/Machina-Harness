@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#13151b" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="Machina hosted workspace: chat, steer, and approve agent sessions from any screen." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Machina" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <title>Machina</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to conversation</a>
+    <div id="app">
+      <main class="boot-screen" aria-busy="true">
+        <p class="boot-mark" aria-hidden="true">M</p>
+        <p>Loading Machina…</p>
+      </main>
+    </div>
+    <noscript>
+      <main>
+        <h1>Machina needs JavaScript</h1>
+        <p>The hosted web client requires JavaScript. Enable it, or use the terminal UI on the host.</p>
+      </main>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
