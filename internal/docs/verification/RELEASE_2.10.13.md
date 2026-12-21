@@ -55,9 +55,9 @@ transports and Windows support, and crash-safe in-terminal restart/live reload.
   contracts run in CI on the release commit.
 - Release artifacts rebuilt reproducibly from the tagged commit:
   - `machina-harness-2.10.13.tgz`:
-    `72e89c8cb63e2acf81390ab60a086599af4f7d1adc2281b7552612f2e60eb7d3`
+    `44cbb85e4c7440f522570a3b0e2a1d0c68252e96a7505bbcad1808a6abc60562`
   - `machina-setup-source-2.10.13.tar.gz`:
-    `f6c5784d7f7cf8ca61f6098dc0bc272cdcf0aed2b86fb516c6f998b12e4a93cd`
+    `f3e168a8f328479e248d33b3167d525d639ac58da50b301b5686e32fd796887f`
 
 ## Install / update
 
