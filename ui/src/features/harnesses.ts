@@ -1,8 +1,8 @@
-// /harnesses — opens Activity › Harnesses when the host supports pages
-// (live per-harness status, background jobs, streamed ACP sessions and
-// actions). Hosts without pages fall back to a picker over interop.list with
-// the same per-harness actions: Status, Register (enable), Unregister
-// (disable) and Run a task.
+// /harnesses — opens the combined Activity › Fleet tab when the host supports
+// pages (live per-harness status, background jobs, streamed ACP sessions,
+// worktrees, ships, triggers and actions). Hosts without pages fall back to a
+// picker over interop.list with the same per-harness actions: Status, Register
+// (enable), Unregister (disable) and Run a task.
 //
 // Running delegates one prompt into the external harness through interop.run;
 // the gateway bounds and redacts the child output. The harness executes with
@@ -238,7 +238,7 @@ async function openMenu(host: FeatureHost): Promise<void> {
 
 export const harnessesCommand: Command = {
 	name: "harnesses",
-	description: "Open Activity › Harnesses live view; [harness] focuses one",
+	description: "Open Activity › Fleet (live Harnesses and control plane); [harness] focuses one",
 	argumentHint: "[harness]",
 	async run(args, host) {
 		const key = args.trim().toLowerCase();

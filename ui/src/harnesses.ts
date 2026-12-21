@@ -1,4 +1,4 @@
-// Live Harnesses screen view-model: one row per external harness merging
+// Live Fleet harness view-model: one row per external harness merging
 // interop detection (interop.list), ACP discovery/overview (fleet.overview),
 // streamed background jobs (interop.jobs / harness.job) and live ACP
 // sessions. Pure shaping only; HarnessesController owns polling and actions.
@@ -34,7 +34,7 @@ export interface HarnessJobView {
 	timeout?: number;
 }
 
-/** Everything the live Harnesses screen shows for one refresh cycle. */
+/** Everything the combined live Fleet panel shows for one refresh cycle. */
 export interface HarnessSnapshot {
 	loading: boolean;
 	stale: boolean;

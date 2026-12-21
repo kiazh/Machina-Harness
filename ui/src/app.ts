@@ -516,7 +516,7 @@ export class App implements FeatureHost {
 			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
 			currentSessionId: () => this.current?.id,
 			screen: () => this.view,
-			visible: () => this.view === "status" && this.statusPage !== undefined && this.statusPage.filterId() === "harnesses",
+			visible: () => this.view === "status" && this.statusPage !== undefined && this.statusPage.filterId() === "fleet",
 			isExiting: () => this.exiting,
 			openFamily: (sessionId: string) => this.sessions.openFamily(sessionId),
 			closeScreen: () => this.closeScreen(),
@@ -1342,7 +1342,7 @@ export class App implements FeatureHost {
 		this.status.openFleet();
 	}
 
-	/** Open Activity › Harnesses with live per-harness state (also `/harnesses [harness]`). */
+	/** Open Activity › Fleet focused on live harness state (also `/harnesses [harness]`). */
 	openHarnesses(harness?: string): void {
 		this.status.openHarnesses(harness);
 	}

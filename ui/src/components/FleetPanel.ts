@@ -1,30 +1,41 @@
-// Live Harnesses panel (embedded in Activity › Harnesses, also renderable
-// standalone): one row per external harness (status + current work) with a
-// selectable detail pane showing background jobs, streamed progress, live ACP
-// sessions, approvals and actions. Rows refresh from the gateway snapshot;
-// selection stays keyed by harness so updates never lose the cursor.
+// Activity › Fleet panel: one unified, live work list combining external
+// harnesses (status, background jobs, streamed ACP sessions, approvals) with
+// control-plane worktrees, ships, triggers, deliveries and teams. Embedded in
+// StatusPage; selection and refresh stay keyed by stable entry keys.
 
 import {
 	Key,
 	matchesKey,
 	truncateToWidth,
 	visibleWidth,
-	type Component,
 	type TUI,
 	type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { inspectLayout, selectionWindow } from "../design/inspect.ts";
 import { sanitizeDisplay, wrapDisplay } from "../design/text.ts";
 import { describeError, uiLog } from "../debug.ts";
-import { acpUpdateLine, approvalSummary, formatElapsed } from "../fleet.ts";
 import {
-	buildHarnessRows,
+	approvalSummary,
+	fleetActionHints,
+	fleetSourceErrors,
+	formatElapsed,
+	latestShipForWorktree,
+	type FleetActionHandlers,
+	type FleetOverview,
+	type FleetRow,
+} from "../fleet.ts";
+import {
+	buildFleetEntries,
+	fleetEntriesFlat,
+	fleetSummaryLine,
+	type FleetEntry,
+} from "../fleetView.ts";
+import {
 	firstPendingApproval,
 	firstRunningAcp,
 	firstRunningJob,
 	formatIsoElapsed,
 	harnessActionHints,
-	harnessSummaryLines,
 	preferredAcpSession,
 	type HarnessActionHandlers,
 	type HarnessActionOutcome,
@@ -35,9 +46,9 @@ import {
 } from "../harnesses.ts";
 import { selectionBar, theme } from "../theme.ts";
 
-const log = uiLog.scope("harnesses");
+const log = uiLog.scope("fleet");
 
-interface HarnessPromptState {
+interface PromptState {
 	kind: "confirm" | "input";
 	title: string;
 	detail: string;
@@ -89,6 +100,37 @@ function toneForState(tone: HarnessStateTone): (text: string) => string {
 	}
 }
 
+function stateStyle(state: string | undefined): (text: string) => string {
+	const value = (state ?? "").toLowerCase();
+	if (/(error|failed|denied|disconnected|offline)/.test(value)) return theme.error;
+	if (/(pending|queued|paused|starting|awaiting)/.test(value)) return theme.warning;
+	if (/\b(running|connected|ok|ready|active|approved|live|passed)\b/.test(value) && !/\bnot\b/.test(value)) {
+		return theme.success;
+	}
+	return theme.muted;
+}
+
+/** Compact streamed ACP line: plain text for answers/thoughts, verb for tools. */
+function acpEventLine(event: HarnessViewRow["acpSessions"][number]["historyTail"][number]): string {
+	if (event.type === "text") return String(event.content ?? "");
+	if (event.type === "thought") return `thought · ${String(event.content ?? "")}`;
+	if (event.type === "tool_call") {
+		return `tool · ${String(event.title ?? event.name ?? event.toolCallId ?? "tool")}${event.kind ? ` (${String(event.kind)})` : ""}`;
+	}
+	if (event.type === "tool_update") {
+		return `tool · ${String(event.title ?? event.toolCallId ?? "tool")} · ${String(event.toolStatus ?? "")}`;
+	}
+	if (event.type === "plan") return `plan · ${Array.isArray(event.entries) ? event.entries.length : 0} step(s)`;
+	if (event.type === "usage") return `usage · ${String(event.used ?? "?")}/${String(event.size ?? "?")}`;
+	if (event.type === "notice") return `notice · ${String(event.severity ?? "")} ${String(event.description ?? "")}`.trim();
+	if (event.type === "error") return `error · ${String(event.error ?? "failed")}`;
+	if (event.type === "done") {
+		return `done · ${String(event.stopReason ?? "end_turn")}${event.timedOut ? " (timed out)" : ""}${event.backpressureDropped ? ` · ${String(event.backpressureDropped)} update(s) dropped` : ""}`;
+	}
+	if (event.type === "update") return `update · ${String(event.sessionUpdate ?? "event")}`;
+	return String(event.type);
+}
+
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -102,11 +144,12 @@ function acpSessionIssue(session: { state: string; promptState?: { stopReason?: 
 		|| Boolean(prompt?.error);
 }
 
-export class HarnessesPage implements Component {
+export class FleetPanel {
 	private readonly tui: TUI;
 	private readonly snapshot: () => HarnessSnapshot;
-	private readonly actions: HarnessActionHandlers;
-	private prompt: HarnessPromptState | undefined;
+	private readonly harnessActions: HarnessActionHandlers;
+	private readonly fleetActions?: FleetActionHandlers;
+	private prompt: PromptState | undefined;
 	private feedback: { text: string; tone: FeedbackTone } | undefined;
 	private selectedKey: string | undefined;
 	private preferredKey: string | undefined;
@@ -114,22 +157,30 @@ export class HarnessesPage implements Component {
 	private detailScroll = 0;
 	private detailMax = 0;
 	private detailPage = 8;
-	private viewportRows: number | undefined;
 	private hitboxes: Hitbox[] = [];
 	private wheelRegions: Array<{ x: number; width: number; y0: number; y1: number; kind: "list" | "detail" }> = [];
 
 	constructor(
 		tui: TUI,
 		snapshot: () => HarnessSnapshot,
-		actions: HarnessActionHandlers,
+		harnessActions: HarnessActionHandlers,
+		fleetActions?: FleetActionHandlers,
 	) {
 		this.tui = tui;
 		this.snapshot = snapshot;
-		this.actions = actions;
+		this.harnessActions = harnessActions;
+		this.fleetActions = fleetActions;
 	}
 
-	setViewportRows(rows: number): void {
-		this.viewportRows = rows;
+	/** Total selectable entries (used by Activity's Fleet tab count). */
+	rowCount(): number {
+		return fleetEntriesFlat(this.snapshot()).length;
+	}
+
+	/** Refresh the harness/fleet sources (also used when switching to Fleet). */
+	refresh(): void {
+		this.harnessActions.refresh();
+		this.fleetActions?.refresh();
 	}
 
 	/** Preselect one harness (used by `/harnesses <key>`) once data arrives. */
@@ -138,7 +189,7 @@ export class HarnessesPage implements Component {
 		if (!normalized) return;
 		this.preferredKey = normalized;
 		const snap = this.snapshot();
-		this.applyPreferred(buildHarnessRows(snap), snap);
+		this.applyPreferred(fleetEntriesFlat(snap), snap);
 		this.tui.requestRender();
 	}
 
@@ -147,7 +198,7 @@ export class HarnessesPage implements Component {
 		return this.prompt !== undefined;
 	}
 
-	/** Drop any open prompt when Activity switches away from Harnesses. */
+	/** Drop any open prompt when Activity switches away from Fleet. */
 	resetPrompt(): void {
 		this.prompt = undefined;
 	}
@@ -161,13 +212,14 @@ export class HarnessesPage implements Component {
 		this.wheelRegions = [];
 	}
 
-	private applyPreferred(rows: HarnessViewRow[], snap: HarnessSnapshot): void {
+	private applyPreferred(entries: FleetEntry[], snap: HarnessSnapshot): void {
 		if (!this.preferredKey) return;
 		const needle = this.preferredKey;
-		const match = rows.find((row) =>
-			row.key.toLowerCase() === needle
-			|| row.acpAgentName.toLowerCase() === needle
-			|| row.label.toLowerCase() === needle,
+		const match = entries.find((entry) =>
+			entry.kind === "harness" && entry.harness !== undefined
+			&& (entry.harness.key.toLowerCase() === needle
+				|| entry.harness.acpAgentName.toLowerCase() === needle
+				|| entry.harness.label.toLowerCase() === needle),
 		);
 		if (match) {
 			if (this.selectedKey !== match.key) {
@@ -177,13 +229,13 @@ export class HarnessesPage implements Component {
 			this.preferredKey = undefined;
 			return;
 		}
-		if (rows.length > 0 || snap.interop || snap.fleet) this.preferredKey = undefined;
+		if (entries.length > 0 || snap.interop || snap.fleet) this.preferredKey = undefined;
 	}
 
-	private syncSelection(rows: HarnessViewRow[]): HarnessViewRow | undefined {
-		const current = this.selectedKey ? rows.find((row) => row.key === this.selectedKey) : undefined;
+	private syncSelection(entries: FleetEntry[]): FleetEntry | undefined {
+		const current = this.selectedKey ? entries.find((entry) => entry.key === this.selectedKey) : undefined;
 		if (current) return current;
-		const next = rows[0];
+		const next = entries[0];
 		if (this.selectedKey !== next?.key) {
 			this.selectedKey = next?.key;
 			this.detailScroll = 0;
@@ -191,9 +243,9 @@ export class HarnessesPage implements Component {
 		return next;
 	}
 
-	private selectIndex(rows: HarnessViewRow[], index: number): void {
-		if (!rows.length) return;
-		const target = rows[Math.max(0, Math.min(rows.length - 1, index))];
+	private selectIndex(entries: FleetEntry[], index: number): void {
+		if (!entries.length) return;
+		const target = entries[Math.max(0, Math.min(entries.length - 1, index))];
 		if (!target) return;
 		if (target.key !== this.selectedKey) {
 			this.preferredKey = undefined;
@@ -203,10 +255,10 @@ export class HarnessesPage implements Component {
 		}
 	}
 
-	private moveSelection(rows: HarnessViewRow[], delta: number): void {
-		if (!rows.length) return;
-		const index = Math.max(0, rows.findIndex((row) => row.key === this.selectedKey));
-		this.selectIndex(rows, index + delta);
+	private moveSelection(entries: FleetEntry[], delta: number): void {
+		if (!entries.length) return;
+		const index = Math.max(0, entries.findIndex((entry) => entry.key === this.selectedKey));
+		this.selectIndex(entries, index + delta);
 	}
 
 	handleInput(data: string): boolean {
@@ -215,23 +267,23 @@ export class HarnessesPage implements Component {
 			return true;
 		}
 		const snap = this.snapshot();
-		const rows = buildHarnessRows(snap);
-		this.applyPreferred(rows, snap);
-		const selected = this.syncSelection(rows);
+		const entries = fleetEntriesFlat(snap);
+		this.applyPreferred(entries, snap);
+		const selected = this.syncSelection(entries);
 		if (data === "j" || matchesKey(data, Key.down)) {
-			this.moveSelection(rows, 1);
+			this.moveSelection(entries, 1);
 			return true;
 		}
 		if (data === "k" || matchesKey(data, Key.up)) {
-			this.moveSelection(rows, -1);
+			this.moveSelection(entries, -1);
 			return true;
 		}
 		if (matchesKey(data, Key.home)) {
-			this.selectIndex(rows, 0);
+			this.selectIndex(entries, 0);
 			return true;
 		}
 		if (matchesKey(data, Key.end)) {
-			this.selectIndex(rows, rows.length - 1);
+			this.selectIndex(entries, entries.length - 1);
 			return true;
 		}
 		if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.pageDown)) {
@@ -244,32 +296,151 @@ export class HarnessesPage implements Component {
 			return true;
 		}
 		if (data === "r") {
-			this.actions.refresh();
-			this.setFeedback("Refreshing harness state…", "info");
+			this.refresh();
+			this.setFeedback("Refreshing fleet…", "info");
 			return true;
 		}
 		if (!selected) return false;
-		if (data === " ") {
+		if (data === " " || matchesKey(data, Key.enter)) {
 			if (this.expanded.has(selected.key)) this.expanded.delete(selected.key);
 			else this.expanded.add(selected.key);
 			this.detailScroll = 0;
 			this.tui.requestRender();
 			return true;
 		}
+		if (selected.kind !== "harness") return this.handleFleetAction(selected, data, snap);
+		const row = selected.harness;
+		if (!row) return false;
 		switch (data) {
-			case "g": this.beginRegister(selected); return true;
-			case "u": this.beginUnregister(selected); return true;
-			case "n": this.beginRun(selected, snap); return true;
-			case "c": this.beginConnect(selected); return true;
-			case "p": this.beginAcpPrompt(selected); return true;
-			case "s": this.beginStopJob(selected); return true;
-			case "t": this.beginCancelAcp(selected); return true;
-			case "a": this.beginApproval(selected, "approved"); return true;
-			case "d": this.beginApproval(selected, "denied"); return true;
-			case "x": this.beginDisconnectAcp(selected); return true;
-			case "o": this.beginOpenSession(selected); return true;
+			case "g": this.beginRegister(row); return true;
+			case "u": this.beginUnregister(row); return true;
+			case "n": this.beginRun(row, snap); return true;
+			case "c": this.beginConnect(row); return true;
+			case "p": this.beginAcpPrompt(row); return true;
+			case "s": this.beginStopJob(row); return true;
+			case "t": this.beginCancelAcp(row); return true;
+			case "a": this.beginApproval(row, "approved"); return true;
+			case "d": this.beginApproval(row, "denied"); return true;
+			case "x": this.beginDisconnectAcp(row); return true;
+			case "o": this.beginOpenSession(row); return true;
 			default: return false;
 		}
+	}
+
+	/** Control-plane row keys: worktrees, ships, triggers, deliveries. */
+	private handleFleetAction(entry: FleetEntry, data: string, snap: HarnessSnapshot): boolean {
+		const row = entry.fleet;
+		const overview = snap.fleet;
+		if (!row || !overview) return false;
+		if (row.kind === "team" || row.kind === "team-summary") return false;
+		if ((row.kind === "worktree" && row.worktree) || (row.kind === "ship" && row.ship)) {
+			const worktree = row.worktree;
+			const ship = row.kind === "ship" ? row.ship : (worktree ? latestShipForWorktree(overview, worktree.id) : undefined);
+			const planned = ship?.status === "planned";
+			if (data === "s" && row.kind === "worktree" && worktree) {
+				const action = this.fleetAction(() => this.fleetActions!.planShip(worktree.id, "commit", worktree.branch));
+				if (action) this.runAction("Planning ship", action);
+				return true;
+			}
+			if (data === "P" && row.kind === "worktree" && worktree) {
+				const action = this.fleetAction(() => this.fleetActions!.planShip(worktree.id, "pr", worktree.branch));
+				if (action) this.runAction("Planning PR ship", action);
+				return true;
+			}
+			if (data === "x") {
+				if (!planned || !ship) {
+					this.setFeedback("Create a ship plan first (s commit, P draft PR), then confirm execution.", "info");
+					return true;
+				}
+				const actionsBits = ship.plan?.actions ?? {};
+				const review = ship.plan?.review?.total ?? 0;
+				const checks = (ship.plan?.checks ?? []).map((check) => check.name).join(", ") || "none";
+				this.confirmFleetAction(
+					`Execute ship ${ship.id.slice(0, 8)}?`,
+					`Branch ${ship.branch} → ${ship.baseBranch || "base"} · digest ${ship.digest} · ` +
+						`actions commit=${Boolean(actionsBits.commit)} push=${Boolean(actionsBits.push)} pr=${Boolean(actionsBits.pr)} · ` +
+						`review ${review} finding(s) · checks: ${checks}. ` +
+						"Fixed argv git/gh run only after this explicit confirmation; failures stop before later steps.",
+					`Execute ship ${ship.id.slice(0, 8)}`,
+					() => this.fleetActions!.executeShip(ship.id, ship.digest),
+				);
+				return true;
+			}
+			if (data === "b") {
+				if (!planned || !ship) {
+					this.setFeedback("No planned ship to abort.", "info");
+					return true;
+				}
+				this.confirmFleetAction(
+					`Abort planned ship ${ship.id.slice(0, 8)}?`,
+					"Nothing has executed yet; the plan is marked aborted and requires a new plan.",
+					`Abort ship ${ship.id.slice(0, 8)}`,
+					() => this.fleetActions!.abortShip(ship.id),
+				);
+				return true;
+			}
+			if (data === "d" && row.kind === "worktree" && worktree) {
+				this.confirmFleetAction(
+					`Discard worktree ${worktree.branch}?`,
+					`Removes ${worktree.path || "the worktree"} (${worktree.status}, ${worktree.changedFiles.length} changed file(s), ` +
+						`ahead ${worktree.aheadCommits}/behind ${worktree.behindCommits}). Uncommitted changes are lost.`,
+					"Discard & clean",
+					() => this.fleetActions!.cleanupWorktree(worktree.id),
+				);
+				return true;
+			}
+		}
+		if (row.kind === "trigger" && row.trigger && data === "t") {
+			const trigger = row.trigger;
+			const next = !trigger.enabled;
+			this.confirmFleetAction(
+				`${next ? "Resume" : "Pause"} trigger ${trigger.name}?`,
+				next
+					? "Resumed triggers accept signed deliveries again (approval-paused by default)."
+					: "Paused triggers reject deliveries until resumed; pending deliveries still require a decision.",
+				`${next ? "Resume" : "Pause"} trigger`,
+				() => this.fleetActions!.setTrigger(trigger.id, next),
+			);
+			return true;
+		}
+		if (row.kind === "delivery" && row.delivery && (data === "a" || data === "x")) {
+			const delivery = row.delivery;
+			if (delivery.status !== "pending_approval") {
+				this.setFeedback(`Delivery is ${delivery.status}; no decision needed.`, "info");
+				return true;
+			}
+			const approve = data === "a";
+			this.confirmFleetAction(
+				approve ? "Approve trigger delivery?" : "Reject trigger delivery?",
+				`Trigger ${delivery.triggerName || delivery.triggerId} · event ${delivery.eventType || "event"} · ` +
+					`key ${delivery.deliveryKey} · ${approve ? "maps to a durable ask-capped turn on the trigger session." : "no turn is created."}`,
+				approve ? "Approve delivery" : "Reject delivery",
+				() => approve
+					? this.fleetActions!.approveDelivery(delivery.id)
+					: this.fleetActions!.rejectDelivery(delivery.id),
+			);
+			return true;
+		}
+		return false;
+	}
+
+	private fleetAction(action: () => Promise<string>): (() => Promise<HarnessActionOutcome>) | undefined {
+		if (!this.fleetActions) {
+			this.setFeedback("Fleet actions are unavailable in this host.", "error");
+			return undefined;
+		}
+		return async () => ({ ok: true, message: await action() });
+	}
+
+	private confirmFleetAction(
+		title: string,
+		detail: string,
+		label: string,
+		action: () => Promise<string>,
+	): void {
+		const wrapped = this.fleetAction(action);
+		if (!wrapped) return;
+		this.openPrompt({ kind: "confirm", title, detail, submit: () => this.runAction(label, wrapped) });
 	}
 
 	handleMouse(event: TuiMouseEvent): { handled: boolean; focus?: boolean; render?: boolean } | undefined {
@@ -281,8 +452,8 @@ export class HarnessesPage implements Component {
 			);
 			if (!region) return undefined;
 			if (region.kind === "list") {
-				const rows = buildHarnessRows(this.snapshot());
-				this.moveSelection(rows, delta > 0 ? 1 : -1);
+				const entries = fleetEntriesFlat(this.snapshot());
+				this.moveSelection(entries, delta > 0 ? 1 : -1);
 			} else {
 				const step = Math.max(1, Math.floor(this.detailPage / 2));
 				this.detailScroll = Math.max(0, Math.min(this.detailMax, this.detailScroll + (delta > 0 ? step : -step)));
@@ -295,8 +466,8 @@ export class HarnessesPage implements Component {
 			event.y === candidate.y && event.x >= candidate.x && event.x < candidate.x + candidate.width,
 		);
 		if (!hit?.key) return undefined;
-		const rows = buildHarnessRows(this.snapshot());
-		const target = rows.find((row) => row.key === hit.key);
+		const entries = fleetEntriesFlat(this.snapshot());
+		const target = entries.find((entry) => entry.key === hit.key);
 		if (!target) return undefined;
 		this.preferredKey = undefined;
 		if (this.selectedKey !== target.key) {
@@ -312,7 +483,7 @@ export class HarnessesPage implements Component {
 		this.tui.requestRender();
 	}
 
-	private openPrompt(prompt: HarnessPromptState): void {
+	private openPrompt(prompt: PromptState): void {
 		this.prompt = prompt;
 		this.detailScroll = 0;
 		this.tui.requestRender();
@@ -413,7 +584,7 @@ export class HarnessesPage implements Component {
 			`Register Machina's MCP server with ${row.label}?`,
 			`This writes ${row.label} config outside this repository.`,
 			"Register",
-			() => this.actions.register(key),
+			() => this.harnessActions.register(key),
 		);
 	}
 
@@ -427,7 +598,7 @@ export class HarnessesPage implements Component {
 			`Remove Machina's MCP server registration from ${row.label}?`,
 			`This edits ${row.label} config outside this repository.`,
 			"Unregister",
-			() => this.actions.unregister(key),
+			() => this.harnessActions.unregister(key),
 		);
 	}
 
@@ -462,7 +633,7 @@ export class HarnessesPage implements Component {
 					kind: "confirm",
 					title: `Run this prompt inside ${row.label}?`,
 					detail: "It executes in the external harness with host access (files, network, tools).",
-					submit: () => this.runAction("Run task", () => this.actions.runTask(key, promptText)),
+					submit: () => this.runAction("Run task", () => this.harnessActions.runTask(key, promptText)),
 				});
 			},
 		});
@@ -482,7 +653,7 @@ export class HarnessesPage implements Component {
 			`Connect ${agent} over ACP?`,
 			"Starts the external agent over stdio with a scrubbed environment (no Machina/provider secrets). It runs under its own authority; mutating/executing permission requests create durable Machina approvals (mode ask).",
 			"Connect ACP",
-			() => this.actions.connectAgent(agent),
+			() => this.harnessActions.connectAgent(agent),
 		);
 	}
 
@@ -502,7 +673,7 @@ export class HarnessesPage implements Component {
 			running ? `Steer ${session.agent} (queued after current turn)` : `Prompt ${session.agent}`,
 			"External ACP content is untrusted; Machina bridges permission requests through its broker and never auto-approves them.",
 			"Prompt",
-			(value) => this.actions.promptAcp(session.id, value),
+			(value) => this.harnessActions.promptAcp(session.id, value),
 		);
 	}
 
@@ -516,7 +687,7 @@ export class HarnessesPage implements Component {
 			`Stop ${row.label} job ${job.id}?`,
 			`Stops the background task: ${clipLine(job.task, 160)}. Partial effects may be uncertain.`,
 			"Stop job",
-			() => this.actions.stopJob(job.owner_session_id, job.id),
+			() => this.harnessActions.stopJob(job.owner_session_id, job.id),
 		);
 	}
 
@@ -530,7 +701,7 @@ export class HarnessesPage implements Component {
 			`Cancel ${session.agent} turn?`,
 			`Sends session/cancel to the external agent (${session.id}). Cancellation is best effort; partial effects may be uncertain.`,
 			"Cancel ACP turn",
-			() => this.actions.cancelAcp(session.id),
+			() => this.harnessActions.cancelAcp(session.id),
 		);
 	}
 
@@ -560,7 +731,7 @@ export class HarnessesPage implements Component {
 			verdict === "approved" ? "Approve exact external action?" : "Deny exact external action?",
 			bits.filter(Boolean).join(" · "),
 			verdict === "approved" ? "Approve" : "Deny",
-			() => this.actions.resolveApproval(machinaSessionId, approval.requestId, verdict),
+			() => this.harnessActions.resolveApproval(machinaSessionId, approval.requestId, verdict),
 		);
 	}
 
@@ -574,7 +745,7 @@ export class HarnessesPage implements Component {
 			`Disconnect ${session.agent}?`,
 			`Closes ACP session ${session.id}; tears down its process${session.processId ? ` pid ${session.processId}` : ""}. Pending approvals for it are invalidated.`,
 			"Disconnect ACP",
-			() => this.actions.closeAcp(session.id),
+			() => this.harnessActions.closeAcp(session.id),
 		);
 	}
 
@@ -585,96 +756,81 @@ export class HarnessesPage implements Component {
 			return;
 		}
 		this.setFeedback(`Opening ${target.label}…`, "info");
-		void this.actions.openSession(target.sessionId).catch((error) => {
+		void this.harnessActions.openSession(target.sessionId).catch((error) => {
 			this.setFeedback(`Could not open conversation: ${message(error)}`, "error");
 		});
 	}
 
 	render(width: number): string[] {
-		const rows = Math.max(1, this.viewportRows ?? this.tui.terminal.rows ?? 24);
-		return this.renderRows(width, rows, false);
+		const rows = Math.max(1, this.tui.terminal.rows ?? 24);
+		return this.renderEmbedded(width, rows);
 	}
 
-	/** Render only the body (no page title row) for Activity's Harnesses tab. */
+	/** Render the embedded panel body for Activity's combined Fleet tab. */
 	renderEmbedded(width: number, rows: number): string[] {
-		return this.renderRows(width, Math.max(1, rows), true);
-	}
-
-	private renderRows(width: number, rows: number, embedded: boolean): string[] {
 		const columns = Math.max(1, width);
+		const heightRows = Math.max(1, rows);
 		let lines: string[];
 		try {
-			lines = this.build(columns, rows, embedded);
+			lines = this.build(columns, heightRows);
 		} catch (error) {
 			log.error("render.failed", { error: describeError(error) });
 			lines = [
-				theme.error("Harnesses are unavailable."),
+				theme.error("Fleet is unavailable."),
 				theme.dim(` ${error instanceof Error ? error.message : String(error)}`),
 			];
 		}
-		while (lines.length < rows) lines.push(" ".repeat(columns));
-		return lines.slice(0, rows).map((line) => truncateToWidth(line, columns, "", true));
+		while (lines.length < heightRows) lines.push(" ".repeat(columns));
+		return lines.slice(0, heightRows).map((line) => truncateToWidth(line, columns, "", true));
 	}
 
-	private build(width: number, rows: number, embedded = false): string[] {
+	private build(width: number, rows: number): string[] {
 		const columns = Math.max(1, width);
 		const snap = this.snapshot();
-		const allRows = buildHarnessRows(snap);
-		this.applyPreferred(allRows, snap);
-		const selected = this.syncSelection(allRows);
-		const anyData = Boolean(snap.interop || snap.fleet || allRows.length > 0);
+		const groups = buildFleetEntries(snap);
+		const allEntries = groups.flatMap((group) => group.entries);
+		this.applyPreferred(allEntries, snap);
+		const selected = this.syncSelection(allEntries);
+		const anyData = Boolean(snap.interop || snap.fleet || allEntries.length > 0);
 		const out: string[] = [];
 		const push = (line = ""): void => { out.push(line); };
 		this.hitboxes = [];
 		this.wheelRegions = [];
 
-		if (!embedded) {
-			const right = snap.updatedAt
-				? `Updated ${lineText(snap.updatedAt)}${snap.interop?.refreshing ? " · refreshing" : ""}  `
-				: snap.loading ? "Refreshing…  " : "";
-			push(between(
-				`  ${theme.bold(theme.text("Harnesses"))}${columns >= 52 ? theme.muted("  ·  live external agents") : ""}`,
-				columns >= 52 ? theme.muted(right) : "",
-				columns,
-			));
-		}
-
-		const summary = harnessSummaryLines(allRows);
-		if (summary.length > 0) {
-			if (rows < 14) {
-				const compact = summary.flatMap((line) => line.split(" · ")).join(" · ");
-				push(truncateToWidth(` ${theme.accent("◆")} ${theme.text(compact)}`, columns, "…", true));
-			} else {
-				for (const summaryLine of summary) {
-					const pieces = wrapDisplay(summaryLine, Math.max(8, columns - 3));
-					const shown = pieces.length > 0 ? pieces : [summaryLine];
-					for (const [index, piece] of shown.entries()) {
-						push(truncateToWidth(
-							index === 0
-								? ` ${theme.accent("◆")} ${theme.text(piece)}`
-								: `   ${theme.text(piece)}`,
-							columns, "…", true,
-						));
-					}
-				}
+		const summary = fleetSummaryLine(snap);
+		if (summary) {
+			const active = allEntries.some((entry) => entry.live);
+			const glyph = active ? theme.success("●") : theme.muted("○");
+			const pieces = wrapDisplay(summary, Math.max(8, columns - 4));
+			for (const [index, piece] of pieces.entries()) {
+				push(truncateToWidth(
+					index === 0 ? ` ${glyph} ${theme.muted(piece)}` : `   ${theme.muted(piece)}`,
+					columns, "…", true,
+				));
 			}
 		}
-
+		const sourceErrors = fleetSourceErrors(snap.fleet);
+		if (sourceErrors.length > 0) {
+			const wrapped = wrapDisplay(`Sources degraded — ${sourceErrors.join(" · ")}`, Math.max(8, columns - 3));
+			for (const line of wrapped.slice(0, 2)) {
+				push(truncateToWidth(` ${theme.warning("!")} ${theme.warning(line)}`, columns, "…", true));
+			}
+		}
 		if (snap.interop?.cached) {
-			const checked = snap.interop.checkedAt ? ` Last complete check: ${lineText(snap.interop.checkedAt)}.` : "";
+			const checked = snap.interop.checkedAt ? ` · checked ${lineText(snap.interop.checkedAt)}` : "";
 			push(truncateToWidth(
-				`  ${theme.info(`Cached harness snapshot — live probes refreshing in background.${checked}`)}`,
+				`  ${theme.muted(`Cached harness snapshot · live probes refreshing${checked}`)}`,
 				columns, "…", true,
 			));
 		}
 		if (snap.error) {
 			const label = anyData ? "stale" : "offline";
 			push(truncateToWidth(
-				` ${theme.warning("!")} ${theme.warning(lineText(`Harness state ${label}: ${snap.error}`))}`,
+				` ${theme.warning("!")} ${theme.warning(lineText(`Fleet ${label}: ${snap.error}`))}`,
 				columns, "…", true,
 			));
 		} else if (snap.stale && anyData) {
-			push(truncateToWidth(`  ${theme.muted("Showing the last harness snapshot (stale).")}`, columns, "…", true));
+			push(truncateToWidth(`  ${theme.muted("Showing the last fleet snapshot (stale).")}`, columns, "…", true));
 		}
 		if (this.feedback) {
 			const tone = this.feedback.tone === "success" ? theme.success
@@ -698,12 +854,10 @@ export class HarnessesPage implements Component {
 		const height = Math.max(1, bottom - out.length);
 		if (!selected) {
 			const emptyLine = snap.error
-				? "Harnesses are offline; check the gateway connection and press r to retry."
+				? "Fleet is offline; check the gateway connection and press r to retry."
 				: snap.loading
-					? "Loading live harness state…"
-					: anyData
-						? "No external harnesses detected. Press r to refresh or install a harness CLI."
-						: "No harness state yet. Press r to refresh.";
+					? "Loading fleet status…"
+					: "No harnesses or fleet work yet. Press r to refresh.";
 			push(truncateToWidth(`  ${theme.text(emptyLine)}`, columns, "…", true));
 			while (out.length < bottom) push("");
 			push(truncateToWidth(`  ${theme.muted("r Refresh  Esc Chat  ? Keys")}`, columns, "…", true));
@@ -711,9 +865,14 @@ export class HarnessesPage implements Component {
 		}
 
 		const layout = inspectLayout(columns, height);
-		const selectedIndex = Math.max(0, allRows.findIndex((row) => row.key === selected.key));
-		const start = selectionWindow(selectedIndex, layout.listRows, allRows.length);
-		const list = allRows.slice(start, start + layout.listRows);
+		const indexed: Array<{ section?: string; entry?: FleetEntry }> = [];
+		for (const group of groups) {
+			indexed.push({ section: group.label });
+			for (const entry of group.entries) indexed.push({ entry });
+		}
+		const selectedIndex = Math.max(0, indexed.findIndex((item) => item.entry?.key === selected.key));
+		const start = selectionWindow(selectedIndex, layout.listRows, indexed.length);
+		const list = indexed.slice(start, start + layout.listRows);
 		const gap = layout.split || height <= 5 ? 0 : 1;
 		const detailHeight = Math.max(1, height - (layout.split ? 0 : list.length + gap));
 		const detailContent = this.detailLines(selected, snap, layout.detailWidth);
@@ -729,14 +888,19 @@ export class HarnessesPage implements Component {
 		}
 		const detailRow = (offset: number): string => detail[offset] ?? "";
 		const listRow = (offset: number, y: number): string => {
-			const row = list[offset];
-			if (!row) return "";
-			this.hitboxes.push({ x: layout.inset, width: layout.listWidth, y, key: row.key });
-			const current = row.key === selected.key;
-			const tone = toneForState(row.stateTone);
+			const item = list[offset];
+			if (!item) return "";
+			if (item.section) {
+				return theme.dim(truncateToWidth(` ${lineText(item.section)}`, layout.listWidth, "…"));
+			}
+			const entry = item.entry!;
+			this.hitboxes.push({ x: layout.inset, width: layout.listWidth, y, key: entry.key });
+			const current = entry.key === selected.key;
+			const tone = toneForState(entry.stateTone);
+			const prefix = current ? "❯ " : `  ${entry.glyph} `;
 			const label = between(
-				`${current ? "❯" : " "} ${lineText(row.label)}`,
-				current ? row.stateLine : tone(row.stateLine),
+				`${prefix}${lineText(entry.label)}`,
+				current ? entry.listState : tone(entry.listState),
 				layout.listWidth,
 			);
 			return current ? selectionBar(label, layout.listWidth) : theme.text(label);
@@ -760,20 +924,19 @@ export class HarnessesPage implements Component {
 				push(layout.combine(listRow(index, out.length)));
 			}
 			if (gap) push("");
-			const detailRows = detail.length;
-			for (let index = 0; index < detailRows; index++) {
+			for (let index = 0; index < detail.length; index++) {
 				if (out.length >= bottom) break;
 				push(layout.combine("", detailRow(index)));
 			}
 		}
 		while (out.length < bottom) push("");
 		const expanded = this.expanded.has(selected.key);
-		const footer = `↑↓ Select  Space ${expanded ? "Less" : "More"}  r Refresh  Esc Chat  ? Keys`;
+		const footer = `↑↓ Select  Tab Filters  Space ${expanded ? "Less" : "More"}  r Refresh  Esc Chat  ? Keys`;
 		push(truncateToWidth(`  ${theme.muted(footer)}`, columns, "…", true));
 		return out;
 	}
 
-	private detailLines(row: HarnessViewRow, snap: HarnessSnapshot, width: number): string[] {
+	private detailLines(entry: FleetEntry, snap: HarnessSnapshot, width: number): string[] {
 		const lines: string[] = [];
 		const wrapWidth = Math.max(4, width);
 		const pushWrapped: WrappedPush = (text, tone = theme.text, prefix = "") => {
@@ -787,7 +950,6 @@ export class HarnessesPage implements Component {
 			for (const piece of pieces) lines.push(`${prefix}${tone(piece)}`);
 		};
 		const blank = (): void => { lines.push(""); };
-		const expanded = this.expanded.has(row.key);
 
 		if (this.prompt) {
 			pushWrapped(this.prompt.title, theme.warning);
@@ -798,19 +960,27 @@ export class HarnessesPage implements Component {
 			blank();
 		}
 
+		if (entry.kind !== "harness" || !entry.harness) {
+			if (entry.fleet && snap.fleet) {
+				this.fleetDetailLines(entry.fleet, snap.fleet, pushWrapped, blank);
+			}
+			return lines;
+		}
+		const row = entry.harness;
+		const expanded = this.expanded.has(entry.key);
 		pushWrapped(lineText(row.label), theme.bold);
-		pushWrapped(`${row.stateLine} · Harnesses · live state`, toneForState(row.stateTone));
+		pushWrapped(row.stateLine, toneForState(row.stateTone));
 		const hints = harnessActionHints(row);
 		if (hints.length) {
 			const pairs: string[] = [];
 			for (let index = 0; index + 1 < hints.length; index += 2) pairs.push(`${hints[index]} ${hints[index + 1]}`);
-			pushWrapped(`Actions: ${pairs.join("  ")}`, theme.accent);
+			pushWrapped(`Actions: ${pairs.join("  ")}`, theme.muted);
 		} else {
-			pushWrapped("Actions: none available for this harness yet.", theme.muted);
+			pushWrapped("No actions available yet.", theme.muted);
 		}
 
 		blank();
-		pushWrapped("Status", theme.bold);
+		pushWrapped("Status", theme.dim);
 		if (row.interop) {
 			const bits = [
 				row.interop.installed ? `installed${row.interop.version ? ` (${row.interop.version})` : ""}` : "not installed",
@@ -861,24 +1031,125 @@ export class HarnessesPage implements Component {
 		}
 
 		blank();
-		pushWrapped(`Live activity${row.live ? " · updating" : ""}`, theme.bold);
+		pushWrapped(row.live ? "Activity · live" : "Activity", theme.dim);
 		const jobLimit = 8;
 		if (row.jobs.length > 0) {
-			pushWrapped(row.activeJobs.length > 0 ? `Background jobs (${row.activeJobs.length} running)` : "Recent background jobs", theme.bold);
+			pushWrapped(row.activeJobs.length > 0 ? `Jobs · ${row.activeJobs.length} running` : "Recent jobs", theme.muted);
 			for (const job of row.jobs.slice(0, jobLimit)) this.pushJob(pushWrapped, job, expanded);
 			if (row.jobs.length > jobLimit) pushWrapped(`…and ${row.jobs.length - jobLimit} older job(s) not shown.`, theme.dim);
 		}
 		if (row.acpSessions.length > 0) {
-			pushWrapped(`ACP sessions (${row.acpSessions.length})`, theme.bold);
+			pushWrapped(`ACP sessions (${row.acpSessions.length})`, theme.muted);
 			for (const session of row.acpSessions) this.pushAcpSession(pushWrapped, session, expanded);
 		}
 		if (row.jobs.length === 0 && row.acpSessions.length === 0) {
-			pushWrapped("Idle — no background jobs or live ACP sessions for this harness.", theme.muted);
+			pushWrapped("No active work.", theme.muted);
 			if (row.interop && !row.registered) {
 				pushWrapped(`Press g to register Machina's MCP server with ${row.label}, or n to delegate a task.`, theme.muted);
 			}
 		}
 		return lines;
+	}
+
+	private fleetDetailLines(
+		row: FleetRow,
+		data: FleetOverview,
+		pushWrapped: WrappedPush,
+		blank: () => void,
+	): void {
+		pushWrapped(row.label, theme.bold);
+		pushWrapped(`${row.badge ? `${row.badge} · ` : ""}${row.state}`, stateStyle(row.state));
+		const hints = fleetActionHints(row, data);
+		if (hints.length) {
+			const pairs: string[] = [];
+			for (let index = 0; index + 1 < hints.length; index += 2) pairs.push(`${hints[index]} ${hints[index + 1]}`);
+			pushWrapped(`Actions: ${pairs.join("  ")}`, theme.muted);
+		}
+		blank();
+		if (row.kind === "worktree" && row.worktree) {
+			const wt = row.worktree;
+			const ship = latestShipForWorktree(data, wt.id);
+			pushWrapped(`Source: delegation_worktrees + live git inspection${wt.live === false ? " (not live)" : ""}`, theme.dim);
+			pushWrapped(`Parent session: ${wt.parentSessionId || "—"}${wt.parentTitle ? ` · ${wt.parentTitle}` : ""} · worker ${wt.sessionId || "—"}`);
+			pushWrapped(`Status: ${wt.status} · ${wt.dirty ? "dirty" : "clean"} · ahead ${wt.aheadCommits} · behind ${wt.behindCommits}${wt.unmerged ? " · UNMERGED" : ""}${wt.liveError ? ` · live error ${wt.liveError}` : ""}`, stateStyle(wt.status));
+			pushWrapped(`Branch: ${wt.branch} · base ${wt.baseCommit.slice(0, 10)} · head ${wt.headCommit.slice(0, 10)} · submodules ${wt.submoduleCount}`);
+			pushWrapped(`Repo: ${wt.repoRoot} · path: ${wt.path || "—"}`);
+			if (wt.error) pushWrapped(`Error: ${wt.error}`, theme.error);
+			pushWrapped(`Changed files (${wt.changedFiles.length}): ${wt.changedFiles.slice(0, 8).join(", ") || "none"}${wt.changedFiles.length > 8 ? " …" : ""}`);
+			if (wt.diffStat) {
+				pushWrapped("Diff stat:", theme.muted);
+				for (const line of wt.diffStat.split(/\r?\n/).slice(0, 4)) pushWrapped(`  ${line}`, theme.dim);
+			}
+			if (ship) {
+				blank();
+				pushWrapped(`Latest ship ${ship.id.slice(0, 8)} [${ship.status}] · digest ${ship.digest.slice(0, 12)}`, stateStyle(ship.status));
+				pushWrapped(`  actions commit=${Boolean(ship.plan?.actions?.commit)} push=${Boolean(ship.plan?.actions?.push)} pr=${Boolean(ship.plan?.actions?.pr)} · review ${ship.plan?.review?.total ?? 0} finding(s) · checks ${(ship.plan?.checks ?? []).map(c => c.name).join(", ") || "none"}`);
+				const blockers = ship.plan?.blockers ?? [];
+				if (blockers.length) pushWrapped(`  blockers: ${blockers.join("; ")}`, theme.warning);
+				if (ship.result?.commit) pushWrapped(`  commit ${ship.result.commit}`);
+				if (ship.result?.prUrl) pushWrapped(`  PR ${ship.result.prUrl}`, theme.success);
+				if (ship.error || ship.result?.error) pushWrapped(`  error: ${ship.error || ship.result?.error}`, theme.error);
+				if (ship.status === "planned") pushWrapped("  Planned: press x then y to execute (fixed git/gh argv), or b to abort.");
+				else pushWrapped("  Press s/P for a new plan (review/diff/checks are read-only until confirmed).", theme.muted);
+			} else {
+				pushWrapped("No ship plan yet. Press s to plan a commit ship or P to plan commit+push+draft PR (read-only until confirmed).", theme.muted);
+			}
+			pushWrapped("Worktree isolation prevents peer workers from colliding in one checkout; it is not a filesystem sandbox.", theme.dim);
+		} else if (row.kind === "ship" && row.ship) {
+			const ship = row.ship;
+			pushWrapped(`Source: ship_runs · digest ${ship.digest}`, theme.dim);
+			pushWrapped(`Workspace: ${ship.workspaceRoot} · branch ${ship.branch} → ${ship.baseBranch || "base"} · worktree ${ship.worktreeId || "—"}`);
+			pushWrapped(`Actions: commit=${Boolean(ship.plan?.actions?.commit)} push=${Boolean(ship.plan?.actions?.push)} pr=${Boolean(ship.plan?.actions?.pr)} draft=${Boolean(ship.plan?.actions?.draft)}`);
+			pushWrapped(`Review: ${ship.plan?.review?.total ?? 0} finding(s) · checks: ${(ship.plan?.checks ?? []).map(c => `${c.name} ${JSON.stringify(c.argv)}`).join("; ") || "none"}`);
+			const blockers = ship.plan?.blockers ?? [];
+			if (blockers.length) pushWrapped(`Blockers: ${blockers.join("; ")}`, theme.warning);
+			pushWrapped(`Changed files: ${(ship.plan?.changedFiles ?? []).slice(0, 10).join(", ") || "—"}${(ship.plan?.changedFiles?.length ?? 0) > 10 ? " …" : ""}`);
+			if (ship.result?.commit) pushWrapped(`Commit: ${ship.result.commit}`, theme.success);
+			if (ship.result?.prUrl) pushWrapped(`PR: ${ship.result.prUrl}`, theme.success);
+			for (const step of ship.result?.steps ?? []) pushWrapped(`  step ${step.name}: ${step.status}${step.detail ? ` · ${step.detail}` : ""}`);
+			if (ship.error || ship.result?.error) pushWrapped(`Error: ${ship.error || ship.result?.error}`, theme.error);
+			if (ship.status === "planned") pushWrapped("Press x then y to execute (explicit confirmation + digest), or b to abort.", theme.muted);
+		} else if (row.kind === "trigger" && row.trigger) {
+			const trigger = row.trigger;
+			pushWrapped(`Source: event_triggers · ${trigger.enabled ? "enabled" : "paused"}`, theme.dim);
+			pushWrapped(`Kind: ${trigger.kind} · require approval: ${trigger.requireApproval ? "yes (default pause)" : "no (auto-queue)"} · session: ${trigger.sessionId || "—"}`);
+			pushWrapped(`Verification secret env: ${trigger.secretEnv} (name only; value never shown or stored)`);
+			pushWrapped(`Allowed events: ${trigger.allowedEvents.join(", ") || "any known event"} · rate ${trigger.rateLimitPerMinute}/min · payload ≤ ${trigger.maxPayloadBytes} bytes`);
+			pushWrapped(`Pending deliveries: ${trigger.pendingDeliveries ?? 0}`);
+			const last = trigger.lastDelivery;
+			if (last) pushWrapped(`Last delivery: ${last.id.slice(0, 8)} [${last.status}] · ${last.eventType || "event"} · ${last.createdAt || ""}`);
+			pushWrapped("Transport: signed webhook / GitHub HMAC / MCP push endpoints; secrets fail closed when missing or rotated.", theme.dim);
+		} else if (row.kind === "delivery" && row.delivery) {
+			const delivery = row.delivery;
+			pushWrapped(`Source: trigger_deliveries · ${delivery.status}`, theme.dim);
+			pushWrapped(`Trigger: ${delivery.triggerName || delivery.triggerId} · event ${delivery.eventType || "event"} · key ${delivery.deliveryKey}`);
+			pushWrapped(`Body SHA-256: ${delivery.bodySha256 || "—"} · created ${delivery.createdAt || "—"}`);
+			pushWrapped(`Summary: ${JSON.stringify(delivery.summary || {}).slice(0, 400)}`);
+			if (delivery.turnId) pushWrapped(`Durable turn: ${delivery.turnId}`);
+			if (delivery.approvedBy) pushWrapped(`Decided by: ${delivery.approvedBy} · ${delivery.decidedAt || ""}`);
+			if (delivery.error) pushWrapped(`Note: ${delivery.error}`, theme.warning);
+			for (const entry of (delivery.history ?? []).slice(-6)) pushWrapped(`  ${entry.status} · ${entry.detail} · ${entry.createdAt || ""}`, theme.dim);
+			if (delivery.status === "pending_approval") pushWrapped("Pending approval: press a then y to approve (durable ask-capped turn) or x then y to reject.", theme.muted);
+		} else if (row.kind === "team" && row.team) {
+			const team = row.team;
+			pushWrapped(`Source: team_members (authorized membership view)`, theme.dim);
+			pushWrapped(`Team: ${team.name} · slug ${team.slug} · your role ${team.role || "member"}`);
+			pushWrapped(`Mode: ${data.settings.teamMode ? "team" : "single-operator"} · principal ${data.team.principal} (${data.team.method})`);
+			pushWrapped("Members:", theme.muted);
+			for (const member of (team.members ?? []).slice(0, 12)) {
+				pushWrapped(`  ${member.principal} · ${member.role}${member.displayName ? ` · ${member.displayName}` : ""}${member.email ? ` · ${member.email}` : ""}`);
+			}
+			pushWrapped("Role rules: only owners assign admin/owner; last owner cannot be removed or demoted; self role changes are refused; session ACL grants require manage access.", theme.dim);
+		} else if (row.kind === "team-summary") {
+			pushWrapped(`Source: team identity (${data.team.available ? "live" : "unavailable"})`, theme.dim);
+			pushWrapped(`Principal: ${data.team.principal} (${data.team.method}) · mode: ${data.team.teamMode ? "team" : "single-operator"}`);
+			pushWrapped(data.team.available
+				? (data.team.teams.length
+					? "Teams: see team rows above."
+					: "No team memberships for this principal. Single-operator mode keeps historical API-key/OIDC compatibility.")
+				: "Team store unavailable (database offline); single-operator API-key access is unchanged.");
+			pushWrapped("Manage locally: `machina team --help` or /api/v1/teams (operator credential required).", theme.dim);
+		}
 	}
 
 	private pushJob(pushWrapped: WrappedPush, job: HarnessJobView, expanded: boolean): void {
@@ -1040,7 +1311,7 @@ export class HarnessesPage implements Component {
 					: event.type === "done" ? theme.muted
 						: event.type === "thought" ? theme.dim
 							: theme.text;
-				pushWrapped(clipLine(acpUpdateLine(event), 600), updateTone, "    ");
+				pushWrapped(clipLine(acpEventLine(event), 600), updateTone, "    ");
 			}
 			if (!expanded && history.length > historyShown.length) {
 				pushWrapped("    Space expands the bounded history preview.", theme.dim);

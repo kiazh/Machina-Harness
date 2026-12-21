@@ -37,8 +37,7 @@ test("status keeps a work index next to the selected evidence on wide terminals"
 	assert.match(rendered, /Shells\s+│/);
 	assert.match(rendered, /foreground shell/);
 	assert.match(rendered, /MCP · mcp_call/);
-	assert.match(rendered, /Harnesses\s+│/);
-	assert.match(rendered, /Hermes/);
+	assert.doesNotMatch(rendered, /Harnesses\s+│/, "harnesses live in the combined Fleet tab");
 	assert.match(rendered, /queued guidance/);
 	assert.ok(page.render(96).every((line) => stripTerminalSequences(line).length <= 96));
 });

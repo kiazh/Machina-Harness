@@ -171,7 +171,7 @@ UI.
    weights and threshold against that set, not against anecdotal prompts.
 5. Add outcome feedback later using the existing RSI/learning store. Do not
    make routing depend on the feedback before the evaluation set exists.
-6. Add a route inspector to `/harnesses` or the desktop command palette using
+6. Add a route inspector to `/harnesses` (Activity › Fleet) or the desktop command palette using
    `meta.route` and `meta.harnesses`.
 
 ## Harness picker performance and feedback
@@ -194,7 +194,7 @@ The response carries three optional fields:
 `/interop status` uses the same fast path. `/interop refresh` is the explicit
 full live check; on this host it took ~3 s because the Hermes CLI itself takes
 seconds to answer, even with the three probes parallelized. `/harnesses` opens
-Activity › Harnesses, shows a delayed progress notice only when a blocking
+Activity › Fleet, shows a delayed progress notice only when a blocking
 listing RPC is slow (and in the action-picker fallback), and labels a cached
 snapshot so the UI never claims stale data is live. Delegated runs show a
 "Consulting <harness>" tool card with a "waiting for external harness" status.

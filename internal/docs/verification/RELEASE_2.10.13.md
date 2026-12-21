@@ -1,33 +1,40 @@
 # Machina 2.10.13
 
-Activity › Harnesses now shows live per-harness work, and this release packages
-the landscape products merged since 2.10.12: Machina Receipts, Context OS,
-the governed control plane and worktree fleet, standards compatibility, Maki's
-private resident runtime with real channel transports and Windows support, and
-crash-safe in-terminal restart/live reload.
+Activity's Harnesses and control-plane Fleet views are now one calmer live
+section, and this release packages the landscape products merged since 2.10.12:
+Machina Receipts, Context OS, the governed control plane and worktree fleet,
+standards compatibility, Maki's private resident runtime with real channel
+transports and Windows support, and crash-safe in-terminal restart/live reload.
 
 ## What changed
 
-- **Activity › Harnesses is a live fleet view**:
-  - The existing `Harnesses` tab (and `/harnesses` or `/harnesses <harness>`)
-    merges `interop.list`, ACP discovery, live ACP sessions and background
-    harness jobs into one live-first row per harness.
-  - Summary strip shows installed/registered/connected/working/approvals.
-  - Detail pane shows background jobs with streamed progress and bounded
+- **Activity › Fleet is the unified live view**:
+  - The separate `Harnesses` tab is folded into `Fleet` (shortcut `0`); `/fleet`,
+    `/harnesses`, and `/harnesses <harness>` all open it, with `/harnesses`
+    focusing the requested harness.
+  - One live row per external harness merges `interop.list`, ACP discovery,
+    live ACP sessions, and background harness jobs, followed by non-empty
+    Worktrees, Ships, Triggers, Deliveries, and Team groups in the same list.
+  - A single quiet summary line reports harnesses, connected/running counts,
+    and approvals, replacing the stacked metric banners; section labels and
+    action hints are muted, and streamed ACP updates use compact lines.
+  - The detail pane shows background jobs with streamed progress and bounded
     output, ACP sessions with streamed updates, answer stream, elapsed time,
-    exact-action approval evidence, and cached/stale/offline detection state.
+    exact-action approval evidence, and cached/stale/offline detection state,
+    plus worktree/ship/trigger/delivery/team evidence.
   - The panel refreshes every 3s, applies `harness.job` events immediately,
-    preserves selection by harness key, and supports confirmed inline actions:
-    Register, Unregister, Run task, Stop job, Connect/Prompt/Cancel/Disconnect
-    ACP, Approve/Deny, and Open session. Hosts without pages keep the action
-    picker fallback.
+    preserves selection by stable entry key, and supports confirmed inline
+    actions: Register, Unregister, Run task, Stop job, Connect/Prompt/Cancel/
+    Disconnect ACP, Approve/Deny, Open session, ship plan/execute/abort,
+    worktree cleanup, trigger pause/resume, delivery approve/reject, and team
+    inspection. Hosts without pages keep the action picker fallback.
 - **Machina Receipts**: signed, verifiable Work Receipts with evidence views in
   Changes and export/verify commands.
 - **Context OS**: standalone local context server/plugin with provenance-tagged
   memory, checkpoints and context tools.
-- **Governed control plane**: Activity › Fleet panel for live harnesses, ACP
-  sessions, worktree workers, ship plans, triggers, deliveries, team state and
-  push notifications.
+- **Governed control plane**: worktree workers, ship plans, triggers,
+  deliveries, team state, and push notifications live alongside harnesses in
+  the unified Activity › Fleet panel.
 - **Standards compatibility**: additive MCP/ACP/OpenAI-compatible surfaces with
   unchanged defaults when the new features are absent.
 - **Maki private resident**: unified mobile push, PWA outbox, channel
@@ -42,15 +49,15 @@ crash-safe in-terminal restart/live reload.
 
 - CI run on the release commit: full `lint-and-test`, `verification`, `ui`,
   `docker`, `native-notch`, and Windows/macOS cross-platform jobs.
-- Architecture ratchet clean; UI typecheck, tests and eslint clean (1,563 UI
+- Architecture ratchet clean; UI typecheck, tests and eslint clean (1,562 UI
   tests passed, 7 skipped).
 - Repository smoke suite, disposable PostgreSQL suite and pinned external
   contracts run in CI on the release commit.
 - Release artifacts rebuilt reproducibly from the tagged commit:
   - `machina-harness-2.10.13.tgz`:
-    `66ada72b5a0a9243b710e3b25eb9c89af65112dd62428f5253c41c1f57950fee`
+    `72e89c8cb63e2acf81390ab60a086599af4f7d1adc2281b7552612f2e60eb7d3`
   - `machina-setup-source-2.10.13.tar.gz`:
-    `723a1e4fe80576bae079efb2d4066d31131b16739bde3a769f8ddcdc36609d88`
+    `f6c5784d7f7cf8ca61f6098dc0bc272cdcf0aed2b86fb516c6f998b12e4a93cd`
 
 ## Install / update
 

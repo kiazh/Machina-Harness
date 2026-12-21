@@ -431,7 +431,8 @@ test("the status tab takes over the full viewport", async (t) => {
 	assert.match(screen, / MACHINA/);
 	assert.match(screen, /Recent work/);
 	assert.match(screen, /3 Agents/);
-	assert.match(screen, /7 Harnesses/);
+	assert.match(screen, /7 RSI/);
+	assert.match(screen, /0 Fleet/);
 });
 
 test("a structured question renders its options and sends the selected answer", async (t) => {

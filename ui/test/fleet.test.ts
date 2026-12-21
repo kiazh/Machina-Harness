@@ -7,6 +7,7 @@ import type { StatusHost } from "../src/app/contracts.ts";
 import { StatusPage, type StatusSnapshot } from "../src/components/StatusPage.ts";
 import { fleetCommand } from "../src/features/fleet.ts";
 import type { FeatureHost } from "../src/features/types.ts";
+import type { HarnessActionHandlers, HarnessSnapshot } from "../src/harnesses.ts";
 import {
 	acpUpdateLine,
 	approvalSummary,
@@ -19,7 +20,6 @@ import {
 	isFleetOverview,
 	latestShipForWorktree,
 	type FleetActionHandlers,
-	type FleetActivityState,
 	type FleetOverview,
 } from "../src/fleet.ts";
 
@@ -280,21 +280,86 @@ function overviewFixture(): FleetOverview {
 	};
 }
 
-function pageAt(
+function makeHarnessActions() {
+	const calls: string[] = [];
+	const overrides: Partial<HarnessActionHandlers> = {};
+	const outcome = (text: string): Promise<{ ok: boolean; message: string }> => Promise.resolve({ ok: true, message: text });
+	const base: HarnessActionHandlers = {
+		refresh: () => { calls.push("harnessRefresh"); },
+		register: async (key) => {
+			calls.push(`register:${key}`);
+			return overrides.register ? overrides.register(key) : outcome("registered");
+		},
+		unregister: async (key) => {
+			calls.push(`unregister:${key}`);
+			return overrides.unregister ? overrides.unregister(key) : outcome("unregistered");
+		},
+		runTask: async (key, prompt) => {
+			calls.push(`runTask:${key}:${prompt}`);
+			return overrides.runTask ? overrides.runTask(key, prompt) : outcome("started");
+		},
+		stopJob: async (sessionId, jobId) => {
+			calls.push(`stopJob:${sessionId}:${jobId}`);
+			return overrides.stopJob ? overrides.stopJob(sessionId, jobId) : outcome("stopped");
+		},
+		connectAgent: async (agent) => {
+			calls.push(`connectAgent:${agent}`);
+			return overrides.connectAgent ? overrides.connectAgent(agent) : outcome(`connected ${agent}`);
+		},
+		promptAcp: async (sessionId, text) => {
+			calls.push(`promptAcp:${sessionId}:${text}`);
+			return overrides.promptAcp ? overrides.promptAcp(sessionId, text) : outcome("prompt started");
+		},
+		cancelAcp: async (sessionId) => {
+			calls.push(`cancelAcp:${sessionId}`);
+			return overrides.cancelAcp ? overrides.cancelAcp(sessionId) : outcome("cancel sent");
+		},
+		resolveApproval: async (machinaSessionId, requestId, verdict) => {
+			calls.push(`resolveApproval:${machinaSessionId}:${requestId}:${verdict}`);
+			return overrides.resolveApproval ? overrides.resolveApproval(machinaSessionId, requestId, verdict) : outcome("approval resolved");
+		},
+		closeAcp: async (sessionId) => {
+			calls.push(`closeAcp:${sessionId}`);
+			return overrides.closeAcp ? overrides.closeAcp(sessionId) : outcome("session closed");
+		},
+		openSession: async (sessionId) => {
+			calls.push(`openSession:${sessionId}`);
+			if (overrides.openSession) await overrides.openSession(sessionId);
+		},
+	};
+	const wrapped = new Proxy(base, {
+		get(target, property, receiver) {
+			const override = overrides[property as keyof HarnessActionHandlers];
+			if (override) return override;
+			return Reflect.get(target, property, receiver);
+		},
+	});
+	return { actions: wrapped, calls, overrides };
+}
+
+function panelSnapshot(fleet: FleetOverview | undefined, overrides: Partial<HarnessSnapshot> = {}): HarnessSnapshot {
+	return {
+		loading: false,
+		stale: false,
+		updatedAt: "12:00:00",
+		fleet,
+		jobs: [],
+		...overrides,
+	};
+}
+
+function combinedPage(
 	width: number,
 	rows: number,
-	snapshot: () => StatusSnapshot,
+	snapshot: () => HarnessSnapshot,
 	actions?: FleetActionHandlers,
+	harnessActions?: HarnessActionHandlers,
 ): StatusPage {
 	const tui = {
 		terminal: { columns: width, rows },
 		requestRender() {},
 	} as unknown as TUI;
-	return new StatusPage(tui, snapshot, undefined, actions);
-}
-
-function fleetSnapshot(fleet: FleetActivityState): StatusSnapshot {
-	return {
+	const status: StatusSnapshot = {
 		agents: [],
 		shells: [],
 		tools: [],
@@ -302,9 +367,11 @@ function fleetSnapshot(fleet: FleetActivityState): StatusSnapshot {
 		harnesses: [],
 		queued: 0,
 		approvals: 0,
-		updatedAt: "12:00:00",
-		fleet,
+		updatedAt: "12:00:05",
 	};
+	const page = new StatusPage(tui, () => status, undefined, actions, snapshot, harnessActions ?? makeHarnessActions().actions);
+	page.setViewportRows(rows);
+	return page;
 }
 
 function plain(page: StatusPage, width: number): string[] {
@@ -323,7 +390,7 @@ function detailFlat(page: StatusPage, width: number): string {
 }
 
 function listLine(lines: string[], needle: string): number {
-	return lines.findIndex(line => line.split("│")[0]!.includes(needle));
+	return lines.findIndex(line => line.includes("│") && line.split("│")[0]!.includes(needle));
 }
 
 function clickEvent(x: number, y: number, width: number, height: number): never {
@@ -347,7 +414,7 @@ function selectRow(page: StatusPage, needle: string, width = 120, height = 40): 
 	const y = listLine(lines, needle);
 	assert.ok(y > 0, `row containing ${needle} should be visible`);
 	const handled = page.handleMouse(clickEvent(5, y, width, height));
-	assert.equal(handled?.handled, true);
+	assert.equal(handled?.handled, true, `click y=${y} needle=${needle}: ${lines[y]}`);
 }
 
 function makeActions() {
@@ -873,104 +940,116 @@ test("StatusController keeps the last fleet snapshot marked stale on errors and 
 
 // ─── Activity › Fleet panel rendering and interactions ──────────────────────
 
-test("Activity Fleet panel renders summary, grouped rows, detail, stale/offline/loading states, and stays width-safe", () => {
+test("Activity Fleet tab unifies live harnesses with fleet work and reports states width-safely", () => {
 	const overview = overviewFixture();
-	let state: FleetActivityState = { loading: false, stale: false, data: overview };
-	const page = pageAt(120, 44, () => fleetSnapshot(state));
-	page.setFilter("fleet");
+	let snap = panelSnapshot(overview);
+	const page = combinedPage(120, 40, () => snap);
+	assert.equal(page.handleInput("0"), true);
 	const lines = plain(page, 120);
-	assert.equal(lines.length, 44);
-	assert.ok(lines.every(line => line.length <= 120));
+	assert.equal(lines.length, 40);
+	assert.ok(lines.every((line) => line.length <= 120));
 	const text = lines.join("\n");
-	assert.match(text, /\[0 Fleet 10\]/);
-	assert.match(text, /◆ Connected 1\/2 found · Running 1 · Awaiting approval 1 · Errors 0/);
-	assert.match(text, /◆ Sessions 1 · Worktrees 0 active\/1 retained · Triggers 1 active\/1 pending · Teams 1/);
-	assert.match(text, /External harnesses/);
-	assert.match(text, /Live ACP sessions/);
-	assert.match(text, /Worktree workers/);
-	assert.match(text, /Ship runs/);
-	assert.match(text, /Event triggers/);
-	assert.match(text, /Trigger deliveries/);
-	assert.match(text, /❯ fixture/);
-	assert.match(text, /approval: 1 · running/);
-	assert.match(text, /Vendor: Fixture Co/);
-	assert.match(text, /Live ACP sessions: 1/);
-	assert.match(text, /Connected — select its live ACP session row to prompt/);
-	assert.match(text, /↑↓ Select\s+Tab Filters\s+0 Fleet\s+r Refresh\s+Enter Details/);
+	assert.match(text, /\[0 Fleet 9\]/);
+	assert.match(text, /● 4 harnesses · 1 connected · 1 ACP turn · 2 approvals · 1 worktree · 1 ship · 1 trigger · 1 delivery · 1 team/);
+	for (const group of ["Harnesses", "Worktrees", "Ships", "Triggers", "Deliveries", "Team"]) {
+		assert.ok(text.includes(group), `missing merged group ${group}`);
+	}
+	assert.match(text, /❯ fixture\s+approval 1 · ACP/);
+	assert.match(text, /○ missing\s+not installed/);
+	assert.match(text, /Actions: p Steer ACP/);
+	const detailText = detailFlat(page, 120).replace(/\s+/g, " ");
+	for (const hint of ["t Cancel ACP turn", "a Approve", "d Deny", "x Disconnect ACP", "o Open session"]) {
+		assert.ok(detailText.includes(hint), `missing harness action hint ${hint}`);
+	}
+	assert.match(text, /Activity · live/);
+	assert.match(text, /ACP sessions \(1\)/);
+	assert.match(text, /Streamed updates \(external · untrusted\) · showing last 6 of 10:/);
+	assert.match(text, /update line 10/);
+	assert.doesNotMatch(text, /update line 1\b/);
+	assert.match(text, /↑↓ Select\s+Tab Filters\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
 
-	// Stale snapshot with an error keeps the rows and explains the degradation.
-	state = { loading: false, stale: true, error: "timeout", data: overview };
+	// Control-plane rows keep their detailed evidence and action hints.
+	selectRow(page, "machina/w");
+	const worktreeText = screenText(page, 120);
+	assert.match(worktreeText, /Parent session: parent-1 · Parent chat · worker worker-1/);
+	assert.match(worktreeText, /Status: retained · dirty · ahead 1 · behind 0/);
+	assert.match(worktreeText, /Changed files \(2\): src\/a\.ts, src\/b\.ts/);
+	assert.match(worktreeText, /Latest ship ship-abc \[planned\]/);
+	assert.match(worktreeText, /Planned: press x then y to execute/);
+	assert.match(worktreeText, /not a filesystem sandbox/);
+	assert.match(worktreeText, /Actions: x Execute ship \(abcdef12\)/);
+
+	// Stale/error/degraded/offline/loading states keep prior rows or teach retry.
+	snap = panelSnapshot(overview, { stale: true, error: "timeout" });
 	assert.match(screenText(page, 120), /Fleet stale: timeout/);
-	assert.match(screenText(page, 120), /❯ fixture/);
-	// A stale snapshot without an error uses the quieter explanatory line.
-	state = { loading: false, stale: true, data: overview };
+	assert.match(screenText(page, 120), /❯.*machina\/wt/);
+	snap = panelSnapshot(overview, { stale: true });
 	assert.match(screenText(page, 120), /Showing the last fleet snapshot \(stale\)/);
-
-	// Degraded source is named honestly instead of hidden.
-	state = {
-		loading: false,
-		stale: false,
-		data: { ...overview, sources: [...overview.sources, { name: "triggers", ok: false, error: "database is not connected" }] },
-	};
+	const degradedOverview = structuredClone(overview);
+	degradedOverview.sources = [...degradedOverview.sources, { name: "triggers", ok: false, error: "database is not connected" }];
+	snap = panelSnapshot(degradedOverview);
 	assert.match(screenText(page, 120), /Sources degraded — triggers: database is not connected/);
-
-	// Offline (no snapshot, failed load) shows the empty state and retry hint.
-	state = { loading: false, stale: false, error: "gateway offline" };
+	snap = panelSnapshot(undefined, { loading: false, stale: true, error: "gateway offline" });
 	const offline = screenText(page, 120);
 	assert.match(offline, /Fleet offline: gateway offline/);
 	assert.match(offline, /Fleet is offline; check the gateway connection and press r to retry/);
-	assert.doesNotMatch(offline, /◆ Connected/);
+	snap = panelSnapshot(undefined, { loading: true, stale: false });
+	assert.match(screenText(page, 120), /Loading fleet status…/);
 
-	// Loading state before the first snapshot arrives.
-	state = { loading: true, stale: false };
-	const loading = screenText(page, 120);
-	assert.match(loading, /Loading fleet status…/);
-	assert.match(loading, /Waiting for fleet\.overview…/);
+	// Narrow terminals fall back to the stacked list/detail layout with no overflow.
+	snap = panelSnapshot(overview);
+	const narrow = combinedPage(56, 20, () => snap);
+	narrow.setFilter("fleet");
+	const narrowLines = plain(narrow, 56);
+	assert.ok(narrowLines.every((line) => line.length <= 56));
+	assert.ok(!narrowLines.join("\n").includes("│"), "narrow layout has no split-pane divider");
+	assert.match(narrowLines.join("\n"), /4 harnesses/);
 
-	// Narrow terminals fall back to a stacked list/detail layout with no overflow.
-	state = { loading: false, stale: false, data: overview };
-	const narrow = plain(page, 56);
-	assert.ok(narrow.every(line => line.length <= 56));
-	const narrowText = narrow.join("\n");
-	assert.match(narrowText, /❯ fixture/);
-	assert.match(narrowText, /Activity › Fleet/);
-	assert.ok(!narrowText.includes("│"), "narrow layout has no split-pane divider");
+	// Single-operator default is quiet: no empty Team group or summary row.
+	const single = structuredClone(overview);
+	single.team = { principal: "operator", method: "api_key", teamMode: false, user: null, teams: [], available: true };
+	snap = panelSnapshot(single);
+	const singlePage = combinedPage(120, 40, () => snap);
+	singlePage.setFilter("fleet");
+	assert.match(screenText(singlePage, 120), /\[0 Fleet 8\]/);
+	assert.doesNotMatch(screenText(singlePage, 120), /single-operator/);
 
-	// Reduced motion / deterministic replay: two renders of the same state match.
-	process.env.MACHINA_UI_REDUCED_MOTION = "1";
-	assert.deepEqual(plain(page, 120), plain(page, 120));
-	delete process.env.MACHINA_UI_REDUCED_MOTION;
+	// Deterministic replay.
+	snap = panelSnapshot(overview);
+	const replay = combinedPage(120, 40, () => snap);
+	replay.setFilter("fleet");
+	assert.deepEqual(plain(replay, 120), plain(replay, 120));
 });
 
-test("Activity Fleet keyboard, Tab cycling, clickable rows/filters, selection preservation, and history expand", () => {
+test("Activity Fleet keyboard, filter cycling, clicks, selection preservation and history expand", () => {
 	const overview = overviewFixture();
-	let state: FleetActivityState = { loading: false, stale: false, data: overview };
-	const { actions, calls } = makeActions();
-	const page = pageAt(120, 40, () => fleetSnapshot(state), actions);
-	// Numeric shortcut 0 jumps from All to Fleet.
+	let snap = panelSnapshot(overview);
+	const fleetSpy = makeActions();
+	const harnessSpy = makeHarnessActions();
+	const page = combinedPage(120, 40, () => snap, fleetSpy.actions, harnessSpy.actions);
+	const selected = () => screenText(page, 120).split("\n").find((line) => line.includes("❯")) ?? "";
 	assert.equal(page.filterId(), "all");
 	page.render(120);
 	assert.equal(page.handleInput("0"), true);
 	assert.equal(page.filterId(), "fleet");
-	assert.equal(calls.at(-1), "refresh");
-	calls.length = 0;
-	page.render(120);
-	const first = plain(page, 120);
-	assert.match(first.join("\n"), /❯ fixture/);
+	assert.ok(fleetSpy.calls.includes("refresh"));
+	assert.ok(harnessSpy.calls.includes("harnessRefresh"));
+	fleetSpy.calls.length = 0;
+	assert.match(selected(), /❯ fixture/);
 
 	// j/k and arrows move selection; Home/End jump bounds.
 	assert.equal(page.handleInput("j"), true);
-	assert.match(screenText(page, 120), /❯ miss/);
+	assert.match(selected(), /❯ OpenCode/);
 	assert.equal(page.handleInput("k"), true);
-	assert.match(screenText(page, 120), /❯ fixture/);
+	assert.match(selected(), /❯ fixture/);
 	page.handleInput("\x1b[B");
-	assert.match(screenText(page, 120), /❯ miss/);
+	assert.match(selected(), /❯ OpenCode/);
 	page.handleInput("\x1b[A");
-	assert.match(screenText(page, 120), /❯ fixture/);
+	assert.match(selected(), /❯ fixture/);
 	assert.equal(page.handleInput("\x1b[F"), true);
-	assert.match(screenText(page, 120), /❯ Core Team/);
+	assert.match(selected(), /❯ Core Team/);
 	assert.equal(page.handleInput("\x1b[H"), true);
-	assert.match(screenText(page, 120), /❯ fixture/);
+	assert.match(selected(), /❯ fixture/);
 
 	// Tab cycles filters; Shift-Tab returns to Fleet.
 	assert.equal(page.handleInput("\t"), true);
@@ -978,125 +1057,83 @@ test("Activity Fleet keyboard, Tab cycling, clickable rows/filters, selection pr
 	assert.equal(page.handleInput("\x1b[Z"), true);
 	assert.equal(page.filterId(), "fleet");
 
-	// Mouse click on the "0 Fleet" filter chip opens Fleet from another filter.
+	// Click the 0 Fleet chip from All.
 	page.handleInput("\t");
 	page.render(120);
-	const tabLines = plain(page, 120);
-	const tabY = tabLines.findIndex(line => line.includes("0 Fleet"));
-	assert.ok(tabY > 0);
-	const tabX = tabLines[tabY]!.indexOf("0 Fleet") + 2;
+	const tabs = plain(page, 120);
+	const tabY = tabs.findIndex((line) => line.includes("0 Fleet"));
+	const tabX = tabs[tabY]!.indexOf("0 Fleet") + 2;
 	assert.equal(page.handleMouse(clickEvent(tabX, tabY, 120, 40))?.handled, true);
 	assert.equal(page.filterId(), "fleet");
+	fleetSpy.calls.length = 0;
+	harnessSpy.calls.length = 0;
 
-	// Mouse click on a row selects it (no action fires).
+	// Mouse click selects a row without firing an action.
 	page.render(120);
-	calls.length = 0;
-	selectRow(page, "machina/…", 120, 40);
-	assert.match(screenText(page, 120), /❯ machina\/…/);
-	assert.deepEqual(calls, []);
+	selectRow(page, "machina/w", 120, 40);
+	assert.match(selected(), /❯ machina\/wt/);
+	assert.equal(fleetSpy.calls.length, 0);
+	assert.equal(harnessSpy.calls.length, 0);
 
-	// Selection survives a refresh that keeps the row, and falls back when it disappears.
-	calls.length = 0;
-	state = { loading: false, stale: false, data: { ...structuredClone(overview), generatedAt: "2026-12-20T12:05:00Z" } };
+	// Selection survives a refresh that keeps the row and falls back when it disappears.
+	fleetSpy.calls.length = 0;
+	snap = panelSnapshot({ ...structuredClone(overview), generatedAt: "2026-12-20T12:05:00Z" });
 	assert.equal(page.handleInput("r"), true);
-	assert.equal(calls.at(-1), "refresh");
+	assert.ok(fleetSpy.calls.includes("refresh"));
+	assert.equal(harnessSpy.calls.filter((call) => call === "harnessRefresh").length, 1);
 	page.render(120);
-	assert.match(screenText(page, 120), /❯ machina\/…/);
+	assert.match(selected(), /❯ machina\/wt/);
 	const withoutWorktree = structuredClone(overview);
 	withoutWorktree.worktrees = [];
-	state = { loading: false, stale: false, data: withoutWorktree };
+	snap = panelSnapshot(withoutWorktree);
 	page.render(120);
-	assert.match(screenText(page, 120), /❯ fixture/);
+	assert.match(selected(), /❯ fixture/);
 
-	// Enter expands the bounded ACP history; collapsed shows only the last 8 updates.
-	state = { loading: false, stale: false, data: overview };
+	// Enter/Space expands the bounded streamed history on the harness row.
+	snap = panelSnapshot(overview);
 	page.render(120);
-	selectRow(page, "fixture · acp", 120, 40);
-	const collapsed = screenText(page, 120);
-	assert.match(collapsed, /update line 10/);
-	assert.doesNotMatch(collapsed, /update line 1\b/);
-	assert.match(collapsed, /Enter expands the bounded history preview/);
+	assert.match(screenText(page, 120), /update line 10/);
+	assert.doesNotMatch(screenText(page, 120), /update line 1\b/);
+	assert.match(screenText(page, 120), /Space expands the bounded history preview/);
+	page.handleInput(" ");
+	assert.match(screenText(page, 120), /update line 1\b/);
+	assert.match(screenText(page, 120), /Streamed updates \(external · untrusted\)/);
+	assert.match(screenText(page, 120), /pending approvals: 1/i);
 	page.handleInput("\r");
-	const expanded = screenText(page, 120);
-	assert.match(expanded, /update line 1\b/);
-	assert.match(expanded, /Streamed updates \/ history \(external · untrusted\)/);
-	assert.match(expanded, /pending approvals: 1/i);
+	assert.doesNotMatch(screenText(page, 120), /update line 1\b/);
 });
 
-test("Activity Fleet actions require inline confirmation and never fire on cancel", async () => {
+test("Activity Fleet actions keep harness, ACP and control-plane mutations confirmed and explicit", async () => {
 	const overview = overviewFixture();
-	const connectable = structuredClone(overview);
-	connectable.acpSessions = [];
-	connectable.agents[0]!.connected = false;
-	let state: FleetActivityState = { loading: false, stale: false, data: connectable };
-	const { actions, calls, overrides } = makeActions();
-	const page = pageAt(120, 40, () => fleetSnapshot(state), actions);
+	let snap = panelSnapshot(overview);
+	const { actions, calls } = makeActions();
+	const harnessSpy = makeHarnessActions();
+	const page = combinedPage(120, 40, () => snap, actions, harnessSpy.actions);
 	page.setFilter("fleet");
 	page.render(120);
-	calls.length = 0;
 
-	// Harness connect: c -> confirm -> n cancels, Esc cancels input, y confirms.
-	assert.match(screenText(page, 120), /❯ fixture/);
-	page.handleInput("c");
-	assert.match(screenText(page, 120), /Confirm: Connect fixture over ACP\?/);
-	assert.match(screenText(page, 120), /scrubbed environment/);
-	page.handleInput("n");
-	assert.deepEqual(calls, []);
-	assert.match(screenText(page, 120), /Cancelled; nothing was changed/);
-	page.handleInput("c");
-	page.handleInput("x");
-	assert.deepEqual(calls, [], "only y confirms");
-	page.handleInput("y");
-	await tick();
-	assert.deepEqual(calls, ["connectAgent:fixture"]);
-	assert.match(screenText(page, 120), /connected fixture/);
-	// The live overview now lists the connected agent and its ACP session.
-	state = { loading: false, stale: false, data: overview };
-	page.render(120);
-
-	// Missing or connected harnesses do not open a confirm prompt.
-	selectRow(page, "miss…", 120, 40);
-	calls.length = 0;
-	page.handleInput("c");
-	assert.deepEqual(calls, []);
-	assert.match(screenText(page, 120), /missing is not installed or on PATH/);
-	selectRow(page, "fixture", 120, 40);
-	page.handleInput("c");
-	assert.match(screenText(page, 120), /fixture already has a live ACP session/);
-
-	// ACP prompt/steer input: typed text is visible, empty submit refused, Esc cancels.
-	selectRow(page, "fixture · acp", 120, 40);
+	// Harness row: ACP prompt/steer input, cancel, approve/deny, disconnect.
+	harnessSpy.calls.length = 0;
 	page.handleInput("p");
 	assert.match(screenText(page, 120), /Input: Steer fixture \(queued after current turn\)/);
 	page.handleInput("\r");
 	assert.match(screenText(page, 120), /Enter prompt text before sending/);
-	page.handleInput("hi");
-	page.handleInput("\x7f");
-	page.handleInput("\x7f");
-	page.handleInput("\r");
-	assert.match(screenText(page, 120), /Enter prompt text before sending/);
-	page.handleInput("\x1b");
-	assert.deepEqual(calls, []);
-	assert.match(screenText(page, 120), /Cancelled; nothing was sent/);
-	page.handleInput("p");
 	page.handleInput("run tests");
-	assert.match(screenText(page, 120), /Prompt: run tests/);
 	page.handleInput("\r");
 	await tick();
-	assert.deepEqual(calls, ["prompt:acp_0123456789abcdef:run tests"]);
+	assert.deepEqual(harnessSpy.calls, ["promptAcp:acp_0123456789abcdef:run tests"]);
 	assert.match(screenText(page, 120), /prompt started/);
 
-	// ACP cancel, approve, deny, and disconnect all require explicit y.
-	calls.length = 0;
-	page.handleInput("c");
+	harnessSpy.calls.length = 0;
+	page.handleInput("t");
 	assert.match(screenText(page, 120), /Confirm: Cancel fixture turn\?/);
 	page.handleInput("n");
-	page.handleInput("c");
+	page.handleInput("t");
 	page.handleInput("y");
 	await tick();
-	assert.deepEqual(calls, ["cancel:acp_0123456789abcdef"]);
+	assert.deepEqual(harnessSpy.calls, ["cancelAcp:acp_0123456789abcdef"]);
 
-	calls.length = 0;
+	harnessSpy.calls.length = 0;
 	page.handleInput("a");
 	assert.match(screenText(page, 120), /Confirm: Approve exact external action\?/);
 	const approvalPrompt = detailFlat(page, 120);
@@ -1108,83 +1145,53 @@ test("Activity Fleet actions require inline confirmation and never fire on cance
 	assert.match(approvalPrompt, /never auto-approved/);
 	page.handleInput("y");
 	await tick();
-	assert.deepEqual(calls, ["resolveApproval:sess-1:req-12345678:approved"]);
-
-	calls.length = 0;
+	assert.deepEqual(harnessSpy.calls, ["resolveApproval:sess-1:req-12345678:approved"]);
 	page.handleInput("d");
-	assert.match(screenText(page, 120), /Confirm: Deny external action\?/);
+	assert.match(screenText(page, 120), /Confirm: Deny exact external action\?/);
 	page.handleInput("y");
 	await tick();
-	assert.deepEqual(calls, ["resolveApproval:sess-1:req-12345678:denied"]);
+	assert.match(harnessSpy.calls.at(-1)!, /denied$/);
 
-	calls.length = 0;
+	harnessSpy.calls.length = 0;
 	page.handleInput("x");
 	assert.match(screenText(page, 120), /Confirm: Disconnect fixture\?/);
 	page.handleInput("y");
 	await tick();
-	assert.match(screenText(page, 120), /session closed/);
-	assert.deepEqual(calls, ["closeSession:acp_0123456789abcdef"]);
+	assert.deepEqual(harnessSpy.calls, ["closeAcp:acp_0123456789abcdef"]);
 
-	// Approval without a bound Machina session is refused client-side too.
-	const unbound = structuredClone(overview);
-	unbound.acpSessions[0]!.machinaSessionId = null;
-	unbound.acpSessions[0]!.pendingApprovals[0]!.sessionId = "";
-	state = { loading: false, stale: false, data: unbound };
-	page.render(120);
-	selectRow(page, "fixture · acp", 120, 40);
-	calls.length = 0;
-	page.handleInput("a");
-	assert.deepEqual(calls, []);
-	assert.match(screenText(page, 120), /Approval has no bound Machina session; refusing/);
-
-	// Pending approval missing and non-running cancel are honest no-ops.
-	const quiet = structuredClone(overview);
-	quiet.acpSessions[0]!.pendingApprovals = [];
-	quiet.acpSessions[0]!.pendingApprovalCount = 0;
-	quiet.acpSessions[0]!.promptState.running = false;
-	quiet.acpSessions[0]!.promptState.stopReason = "end_turn";
-	state = { loading: false, stale: false, data: quiet };
-	page.render(120);
-	selectRow(page, "fixture · acp", 120, 40);
-	page.handleInput("a");
-	assert.match(screenText(page, 120), /No pending permission request/);
+	// Missing or connected harnesses give honest connect feedback.
+	selectRow(page, "missing", 120, 40);
+	harnessSpy.calls.length = 0;
 	page.handleInput("c");
-	assert.match(screenText(page, 120), /No live ACP turn to cancel/);
+	assert.match(screenText(page, 120), /missing is not installed or on PATH/);
+	selectRow(page, "fixture", 120, 40);
+	page.handleInput("c");
+	assert.match(screenText(page, 120), /fixture already has a live ACP session/);
 
-	// A rejected action is surfaced as an error, not silently swallowed.
-	state = { loading: false, stale: false, data: connectable };
+	// Connective ACP action runs through connectAgent when no session is live.
+	const connectable = structuredClone(overview);
+	connectable.acpSessions = [];
+	connectable.agents[0]!.connected = false;
+	snap = panelSnapshot(connectable);
 	page.render(120);
 	selectRow(page, "fixture", 120, 40);
-	overrides.connectAgent = async () => {
-		throw new Error("gateway offline");
-	};
+	harnessSpy.calls.length = 0;
+	page.handleInput("c");
+	assert.match(screenText(page, 120), /Confirm: Connect fixture over ACP\?/);
+	assert.match(screenText(page, 120), /scrubbed environment/);
+	page.handleInput("n");
+	assert.deepEqual(harnessSpy.calls, []);
 	page.handleInput("c");
 	page.handleInput("y");
 	await tick();
-	assert.match(screenText(page, 120), /failed: gateway offline/);
-	delete overrides.connectAgent;
-});
+	assert.deepEqual(harnessSpy.calls, ["connectAgent:fixture"]);
+	assert.match(screenText(page, 120), /connected fixture/);
 
-test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirmed and explicit", async () => {
-	const overview = overviewFixture();
-	let state: FleetActivityState = { loading: false, stale: false, data: overview };
-	const { actions, calls } = makeActions();
-	const page = pageAt(120, 40, () => fleetSnapshot(state), actions);
-	page.setFilter("fleet");
+	// Control-plane worktree/ship actions stay confirmed and explicit.
+	snap = panelSnapshot(overview);
 	page.render(120);
+	selectRow(page, "machina/w", 120, 40);
 	calls.length = 0;
-
-	// Worktree detail shows parent, live status, files, ship plan and guardrail note.
-	selectRow(page, "machina/…", 120, 40);
-	const worktreeScreen = screenText(page, 120);
-	assert.match(worktreeScreen, /Parent session: parent-1 · Parent chat · worker worker-1/);
-	assert.match(worktreeScreen, /Status: retained · dirty · ahead 1 · behind 0/);
-	assert.match(worktreeScreen, /Changed files \(2\): src\/a\.ts, src\/b\.ts/);
-	assert.match(worktreeScreen, /Latest ship ship-abc \[planned\]/);
-	assert.match(worktreeScreen, /Planned: press x then y to execute/);
-	assert.match(worktreeScreen, /not a filesystem sandbox/);
-
-	// Read-only plan actions run without confirmation.
 	page.handleInput("s");
 	await tick();
 	assert.deepEqual(calls, ["planShip:wt-1:commit:machina/wt/w1"]);
@@ -1193,7 +1200,6 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 	await tick();
 	assert.deepEqual(calls, ["planShip:wt-1:pr:machina/wt/w1"]);
 
-	// Execute planned ship: x -> full digest confirmation -> n cancels, y executes.
 	calls.length = 0;
 	page.handleInput("x");
 	assert.match(screenText(page, 120), /Confirm: Execute ship ship-abc\?/);
@@ -1212,7 +1218,6 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 		"executeShip:ship-abcdef12:abcdef12deadbeef00112233445566778899aabbccddeeff0011223344556677",
 	]);
 
-	// Abort and discard both require explicit confirmation.
 	calls.length = 0;
 	page.handleInput("b");
 	assert.match(screenText(page, 120), /Confirm: Abort planned ship ship-abc\?/);
@@ -1221,33 +1226,23 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 	assert.deepEqual(calls, ["abortShip:ship-abcdef12"]);
 	calls.length = 0;
 	page.handleInput("d");
-	const discardPrompt = screenText(page, 120);
-	assert.match(discardPrompt, /Confirm: Discard worktree machina\/wt\/w1\?/);
-	assert.match(discardPrompt, /Uncommitted changes are lost/);
+	assert.match(screenText(page, 120), /Confirm: Discard worktree machina\/wt\/w1\?/);
+	assert.match(screenText(page, 120), /Uncommitted changes are lost/);
 	page.handleInput("y");
 	await tick();
 	assert.deepEqual(calls, ["cleanupWorktree:wt-1"]);
 
 	// Ship row detail renders steps/PR/blockers and shares execution confirmation.
 	selectRow(page, "Ship worker", 120, 40);
-	const shipScreen = screenText(page, 120);
-	assert.match(shipScreen, /Source: ship_runs · digest/);
-	assert.match(shipScreen, /Actions: commit=true push=false pr=false draft=true/);
-	assert.match(shipScreen, /Review: 0 finding\(s\) · checks: unit \["pytest","-q"\]/);
-	assert.match(shipScreen, /Press x then y to execute/);
-	calls.length = 0;
-	page.handleInput("x");
-	page.handleInput("y");
-	await tick();
-	assert.deepEqual(calls, [
-		"executeShip:ship-abcdef12:abcdef12deadbeef00112233445566778899aabbccddeeff0011223344556677",
-	]);
+	assert.match(detailFlat(page, 120), /Source: ship_runs · digest/);
+	assert.match(detailFlat(page, 120), /Actions: commit=true push=false pr=false draft=true/);
+	assert.match(detailFlat(page, 120), /Review: 0 finding\(s\) · checks: unit \["pytest","-q"\]/);
+	assert.match(detailFlat(page, 120), /Press x then y to execute/);
 
-	// Trigger pause/resume + delivery approve/reject, all via confirm.
+	// Trigger pause/resume + delivery approve/reject, all confirmed.
 	selectRow(page, "awaiting approval", 120, 40);
-	const triggerScreen = detailFlat(page, 120);
-	assert.match(triggerScreen, /Verification secret env: DEPLOY_SECRET \(name only; value never shown or stored\)/);
-	assert.match(triggerScreen, /require approval: yes \(default pause\)/);
+	assert.match(detailFlat(page, 120), /Verification secret env: DEPLOY_SECRET \(name only; value never shown or stored\)/);
+	assert.match(detailFlat(page, 120), /require approval: yes \(default pause\)/);
 	calls.length = 0;
 	page.handleInput("t");
 	assert.match(screenText(page, 120), /Confirm: Pause trigger Deploy hook\?/);
@@ -1257,7 +1252,7 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 
 	const paused = structuredClone(overview);
 	paused.triggers[0]!.enabled = false;
-	state = { loading: false, stale: false, data: paused };
+	snap = panelSnapshot(paused);
 	page.render(120);
 	selectRow(page, "Deploy hook", 120, 40);
 	calls.length = 0;
@@ -1267,14 +1262,12 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 	await tick();
 	assert.deepEqual(calls, ["setTrigger:trigger-1:true"]);
 
-	// Several rows share "Deploy hook"; click the delivery row by its unique status line.
-	state = { loading: false, stale: false, data: overview };
+	snap = panelSnapshot(overview);
 	page.render(120);
 	selectRow(page, "pending_approval", 120, 40);
-	const deliveryScreen = detailFlat(page, 120);
-	assert.match(deliveryScreen, /Source: trigger_deliveries · pending_approval/);
-	assert.match(deliveryScreen, /Body SHA-256: bodyhash123/);
-	assert.match(deliveryScreen, /Pending approval: press a then y to approve/);
+	assert.match(detailFlat(page, 120), /Source: trigger_deliveries · pending_approval/);
+	assert.match(detailFlat(page, 120), /Body SHA-256: bodyhash123/);
+	assert.match(detailFlat(page, 120), /Pending approval: press a then y to approve/);
 	calls.length = 0;
 	page.handleInput("a");
 	assert.match(screenText(page, 120), /Confirm: Approve trigger delivery\?/);
@@ -1290,22 +1283,20 @@ test("Activity Fleet worktree, ship, trigger, and delivery actions stay confirme
 	await tick();
 	assert.deepEqual(calls, ["rejectDelivery:delivery-1"]);
 
-	// Team row renders membership, roles, and role guardrails without secrets.
+	// Team row renders membership, roles, and guardrails without secrets.
 	selectRow(page, "Core Team", 120, 40);
-	const teamScreen = detailFlat(page, 120);
-	assert.match(teamScreen, /Team: Core Team · slug core-team · your role owner/);
-	assert.match(teamScreen, /oidc:alice · owner · Alice · alice@example\.com/);
-	assert.match(teamScreen, /only owners assign admin\/owner; last owner cannot be removed/);
-	assert.match(teamScreen, /principal oidc:alice \(oidc\)/);
-	assert.doesNotMatch(teamScreen, /Bearer|mti_|DEPLOY_SECRET=/);
+	const teamText = detailFlat(page, 120);
+	assert.match(teamText, /Team: Core Team · slug core-team · your role owner/);
+	assert.match(teamText, /oidc:alice · owner · Alice · alice@example\.com/);
+	assert.match(teamText, /only owners assign admin\/owner; last owner cannot be removed/);
+	assert.match(teamText, /principal oidc:alice \(oidc\)/);
+	assert.doesNotMatch(teamText, /Bearer|mti_|DEPLOY_SECRET=/);
 
 	// Hosts without fleet actions explain the limitation instead of throwing.
-	const connectableOverview = structuredClone(overview);
-	connectableOverview.acpSessions = [];
-	connectableOverview.agents[0]!.connected = false;
-	const noActions = pageAt(120, 40, () => fleetSnapshot({ loading: false, stale: false, data: connectableOverview }));
+	const noActions = combinedPage(120, 40, () => snap, undefined, harnessSpy.actions);
 	noActions.setFilter("fleet");
 	noActions.render(120);
-	noActions.handleInput("c");
+	selectRow(noActions, "machina/w", 120, 40);
+	noActions.handleInput("s");
 	assert.match(screenText(noActions, 120), /Fleet actions are unavailable in this host/);
 });

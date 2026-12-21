@@ -107,10 +107,10 @@ export class StatusController {
 		void this.refresh();
 	}
 
-	/** Open Activity › Harnesses with live per-harness state (`/harnesses`). */
+	/** Open the combined Activity › Fleet tab, optionally focused on one harness. */
 	openHarnesses(harnessKey?: string): void {
 		this.openScreen("status");
-		this.host.statusPage().setFilter("harnesses");
+		this.host.statusPage().setFilter("fleet");
 		if (harnessKey) this.host.statusPage().preferHarness(harnessKey);
 		void this.refresh();
 	}

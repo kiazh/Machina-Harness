@@ -1,4 +1,4 @@
-// Native App integration for `/harnesses`: it opens Activity › Harnesses, the
+// Native App integration for `/harnesses`: it opens Activity › Fleet, the
 // embedded live panel polls interop.list + fleet.overview + interop.jobs,
 // applies harness.job frames immediately, focuses a requested harness, and
 // returns to Chat on Esc.
@@ -94,7 +94,7 @@ const JOB = {
 const post = (fixture: Awaited<ReturnType<typeof referenceFixture>>): string =>
 	stripTerminalSequences(fixture.plain().join("\n"));
 
-test("openHarnesses opens Activity › Harnesses, streams harness.job updates, and Esc returns to Chat", async () => {
+test("openHarnesses opens Activity › Fleet, streams harness.job updates, and Esc returns to Chat", async () => {
 	const fixture = await referenceFixture(120, 40, {
 		approval: false,
 		responses: {
@@ -114,8 +114,8 @@ test("openHarnesses opens Activity › Harnesses, streams harness.job updates, a
 		assert.equal(lines.length, 40);
 		const screen = post(fixture);
 		assert.match(screen, /Recent work/);
-		assert.match(screen, /\[7 Harnesses 2\]/, "Activity's Harnesses tab is active with the live row count");
-		assert.match(screen, /Installed 2\/2 · Registered 1 · Connected 0/);
+		assert.match(screen, /\[0 Fleet 2\]/, "Activity's Fleet tab is active with the live row count");
+		assert.match(screen, /2 harnesses/);
 		assert.match(screen, /❯ Codex/);
 		assert.match(screen, /OpenCode/);
 		assert.match(screen, /Actions: g Register/);
@@ -200,7 +200,7 @@ test("openHarnesses without a key selects the most urgent harness and prefers li
 		fixture.tui.renderNow(true);
 		const screen = post(fixture);
 		assert.match(screen, /Recent work/);
-		assert.match(screen, /\[7 Harnesses 2\]/);
+		assert.match(screen, /\[0 Fleet 2\]/);
 		assert.match(screen, /❯ OpenCode/, "a working ACP harness outranks idle rows even when listed second");
 		assert.match(screen, /ACP turn running/);
 		assert.match(screen, /live ACP update/);

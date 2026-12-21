@@ -23,11 +23,11 @@ export function navView(screen: ScreenView): "chat" | "activity" | "changes" {
 	return screen === "status" ? "activity" : screen;
 }
 
-/** Keep Activity › Harnesses polling whenever the status screen refreshes on it. */
+/** Keep Activity › Fleet polling whenever the status screen refreshes on it. */
 export function refreshHarnessesIfVisible(host: StatusHost, screen: ScreenView): void {
 	if (screen !== "status") return;
 	const page = host.statusPage() as { filterId?: () => string };
-	if (typeof page.filterId === "function" && page.filterId() === "harnesses") host.refreshHarnesses?.();
+	if (typeof page.filterId === "function" && page.filterId() === "fleet") host.refreshHarnesses?.();
 }
 
 export function startScreen(

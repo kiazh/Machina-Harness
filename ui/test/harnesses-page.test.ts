@@ -1,9 +1,9 @@
-// Live Harnesses screen: split/stacked rendering, live job/ACP updates,
+// Live Fleet panel: split/stacked rendering, live job/ACP updates,
 // selection preservation, cached/stale/offline states, and confirmed actions.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { HarnessesPage } from "../src/components/HarnessesPage.ts";
+import { FleetPanel } from "../src/components/FleetPanel.ts";
 import { StatusPage, type StatusSnapshot } from "../src/components/StatusPage.ts";
 import type { FleetAcpSession, FleetOverview } from "../src/fleet.ts";
 import type {
@@ -256,12 +256,9 @@ function pageHarness(initial: HarnessSnapshot, actions = makeActions()) {
 		terminal: { columns: 120, rows: 44 },
 		requestRender: () => { renders += 1; },
 	} as unknown as TUI;
-	const page = new HarnessesPage(tui, () => snapshot, actions.actions);
+	const page = new FleetPanel(tui, () => snapshot, actions.actions);
 	const set = (next: HarnessSnapshot) => { snapshot = next; };
-	const render = (width = 120, rows = 44): string[] => {
-		page.setViewportRows(rows);
-		return page.render(width);
-	};
+	const render = (width = 120, rows = 44): string[] => page.renderEmbedded(width, rows);
 	const plain = (width = 120, rows = 44): string[] => render(width, rows).map((line) => stripTerminalSequences(line));
 	const text = (width = 120, rows = 44): string => plain(width, rows).join("\n");
 	return { page, set, render, plain, text, actions: actions.actions, calls: actions.calls, overrides: actions.overrides, renders: () => renders };
@@ -305,19 +302,17 @@ test("Harnesses page renders live per-harness rows, summary, job progress and st
 	assert.ok(lines.every((line) => visibleWidth(line) <= 120));
 	const text = fixture.text();
 
-	assert.match(text, /Harnesses\s+·\s+live external agents/);
-	assert.match(text, /Updated 12:00:05/);
-	assert.match(text, /◆ Installed 4\/4 · Registered 2 · Connected 2/);
-	assert.match(text, /◆ Working 2 \(1 job · 1 ACP turn\) · Approvals 1/);
+	assert.match(text, /● 4 harnesses · 2 connected · 1 job running · 1 ACP turn · 1 approval/);
+	assert.match(text, /Harnesses/);
 
 	// Live rows come first; selection defaults to the most urgent one.
-	const claudeRow = lines.findIndex((line) => line.includes("❯ Claude Code"));
+	const claudeRow = lines.findIndex((line) => /❯.*Claude Code/.test(line));
 	const codexRow = lines.findIndex((line) => /Codex\s+.*job running/.test(line));
 	const opencodeRow = lines.findIndex((line) => /OpenCode\s+.*registered/.test(line));
 	const fixtureRow = lines.findIndex((line) => /fixture\s+.*connected/.test(line));
 	assert.ok(claudeRow >= 0 && codexRow > claudeRow && opencodeRow > codexRow && fixtureRow > opencodeRow);
-	assert.match(text, /❯ Claude Code\s+approval 1/);
-	assert.match(text, /approval 1 · ACP turn running \d+s · Harnesses · live state/);
+	assert.match(text, /❯.*Claude Code\s+approval 1/);
+	assert.match(text, /approval 1 · ACP turn running \d+s/);
 	assert.match(text, /│/, "wide layouts keep a split list/detail pane");
 
 	// Claude detail: merged interop + ACP status, live approval, streamed updates.
@@ -330,7 +325,7 @@ test("Harnesses page renders live per-harness rows, summary, job progress and st
 	assert.match(text, /ACP agent claude-code: found at \/bin\/claude-code-acp · not configured/);
 	assert.match(text, /vendor anthropic/);
 	assert.match(text, /State file: \/tmp\/interop-state\.json/);
-	assert.match(text, /Live activity · updating/);
+	assert.match(text, /Activity · live/);
 	assert.match(text, /ACP sessions \(1\)/);
 	assert.match(text, /• ACP Claude · acp_01234567 · ready · turn running/);
 	assert.match(text, /Prompt: running/);
@@ -345,13 +340,13 @@ test("Harnesses page renders live per-harness rows, summary, job progress and st
 	assert.match(text, /update line 10/);
 	assert.doesNotMatch(text, /update line 1\b/, "collapsed history shows only recent updates");
 	assert.match(text, /Space expands the bounded history preview/);
-	assert.match(text, /↑↓ Select\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
+	assert.match(text, /↑↓ Select\s+Tab Filters\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
 
 	// Codex detail: live background job with progress; selection via preferHarness.
 	fixture.page.preferHarness("codex");
 	const codexText = fixture.text();
-	assert.match(codexText, /❯ Codex/);
-	assert.match(codexText, /Background jobs \(1 running\)/);
+	assert.match(codexText, /❯.*Codex/);
+	assert.match(codexText, /Jobs · 1 running/);
 	assert.match(codexText, /• Job job-codex1 · running/);
 	assert.match(codexText, /Task: Fix the parser/);
 	assert.match(codexText, /Progress \(live\):/);
@@ -373,7 +368,7 @@ test("Harnesses page shows live updates in place and keeps the selected harness 
 	next.jobs = [job({ progress: ["reading src/parser.py", "running tests", "editing parser"] })];
 	fixture.set(next);
 	const advanced = fixture.text();
-	assert.match(advanced, /❯ Codex/, "selection survives a refresh");
+	assert.match(advanced, /❯.*Codex/, "selection survives a refresh");
 	assert.match(advanced, /editing parser/);
 
 	const finished = fixtureSnapshot();
@@ -389,10 +384,9 @@ test("Harnesses page shows live updates in place and keeps the selected harness 
 	})];
 	fixture.set(finished);
 	const done = fixture.text();
-	assert.match(done, /Updated 12:00:08/);
-	assert.match(done, /❯ Codex/);
+	assert.match(done, /❯.*Codex/);
 	assert.doesNotMatch(done, /job running/);
-	assert.match(done, /Recent background jobs/);
+	assert.match(done, /Recent jobs/);
 	assert.match(done, /• Job job-codex1 · complete · 7s · exit 0/);
 	assert.match(done, /Output:/);
 	assert.match(done, /all tests pass/);
@@ -412,7 +406,7 @@ test("Harnesses page shows live updates in place and keeps the selected harness 
 	fixture.set(streaming);
 	const live = fixture.text();
 	assert.match(live, /update line 12/);
-	assert.match(live, /tool start · pytest \(execute\)/);
+	assert.match(live, /tool · pytest \(execute\)/);
 	assert.doesNotMatch(live, /update line 5\b/, "the window slides with the newest updates");
 	assert.match(live, /Answer stream: working on the parser — nearly done/);
 
@@ -423,16 +417,16 @@ test("Harnesses page shows live updates in place and keeps the selected harness 
 	withoutCodex.jobs = [];
 	fixture.page.preferHarness("claude");
 	fixture.set(withoutCodex);
-	assert.match(fixture.text(), /❯ Claude Code/);
+	assert.match(fixture.text(), /❯.*Claude Code/);
 
 	// Preference requested before data arrives is applied once rows load.
 	const loading: HarnessSnapshot = { loading: true, stale: false, jobs: [] };
 	const early = pageHarness(loading);
 	early.page.preferHarness("codex");
-	assert.match(early.text(), /Loading live harness state/);
+	assert.match(early.text(), /Loading fleet status…/);
 	early.set(fixtureSnapshot());
 	const loaded = early.text();
-	assert.match(loaded, /❯ Codex/);
+	assert.match(loaded, /❯.*Codex/);
 });
 
 test("Harnesses page handles cached, loading, empty, stale, offline and narrow states width-safely", () => {
@@ -440,8 +434,7 @@ test("Harnesses page handles cached, loading, empty, stale, offline and narrow s
 	const loading = pageHarness({ loading: true, stale: false, jobs: [] });
 	const loadingLines = loading.plain(120, 20);
 	assert.equal(loadingLines.length, 20);
-	assert.match(loading.text(120, 20), /Refreshing…/);
-	assert.match(loading.text(120, 20), /Loading live harness state…/);
+	assert.match(loading.text(120, 20), /Loading fleet status…/);
 	assert.match(loading.text(120, 20), /r Refresh\s+Esc Chat\s+\? Keys/);
 
 	// Empty but loaded interop list.
@@ -453,31 +446,29 @@ test("Harnesses page handles cached, loading, empty, stale, offline and narrow s
 		fleet: overview({ agents: [], acpSessions: [] }),
 		jobs: [],
 	});
-	assert.match(empty.text(), /No external harnesses detected\. Press r to refresh or install a harness CLI\./);
-	assert.doesNotMatch(empty.text(), /◆ Installed/);
+	assert.match(empty.text(), /No harnesses or fleet work yet\. Press r to refresh\./);
 
 	// Offline (no data + error).
 	const offline = pageHarness({ loading: false, stale: true, error: "gateway offline", jobs: [] });
 	const offlineText = offline.text();
-	assert.match(offlineText, /Harness state offline: gateway offline/);
-	assert.match(offlineText, /Harnesses are offline; check the gateway connection and press r to retry\./);
-	assert.doesNotMatch(offlineText, /◆ Installed/);
+	assert.match(offlineText, /Fleet offline: gateway offline/);
+	assert.match(offlineText, /Fleet is offline; check the gateway connection and press r to retry\./);
 
 	// Stale snapshot with retained data keeps rows and names the failing source.
 	const stale = fixtureSnapshot();
 	stale.stale = true;
 	stale.error = "fleet.overview: timeout";
 	const stalePage = pageHarness(stale);
-	assert.match(stalePage.text(), /Harness state stale: fleet\.overview: timeout/);
-	assert.match(stalePage.text(), /❯ Claude Code/);
-	assert.doesNotMatch(stalePage.text(), /Showing the last harness snapshot \(stale\)/);
+	assert.match(stalePage.text(), /Fleet stale: fleet\.overview: timeout/);
+	assert.match(stalePage.text(), /❯.*Claude Code/);
+	assert.doesNotMatch(stalePage.text(), /Showing the last fleet snapshot \(stale\)/);
 	stale.error = undefined;
 	stalePage.set({ ...stale });
-	assert.match(stalePage.text(), /Showing the last harness snapshot \(stale\)/);
+	assert.match(stalePage.text(), /Showing the last fleet snapshot \(stale\)/);
 
 	// Quiet stale flag without error.
 	const quiet = pageHarness({ ...fixtureSnapshot(), stale: true });
-	assert.match(quiet.text(), /Showing the last harness snapshot \(stale\)/);
+	assert.match(quiet.text(), /Showing the last fleet snapshot \(stale\)/);
 
 	// Cached interop snapshot + background refresh.
 	const cachedSnapshot = fixtureSnapshot();
@@ -485,8 +476,7 @@ test("Harnesses page handles cached, loading, empty, stale, offline and narrow s
 	cachedSnapshot.interop = interopList({ cached: true, refreshing: true });
 	const cached = pageHarness(cachedSnapshot);
 	const cachedText = cached.text();
-	assert.match(cachedText, /Updated 12:00:05 · refreshing/);
-	assert.match(cachedText, /Cached harness snapshot — live probes refreshing in background\. Last complete check: 2026-12-20T11:59:00Z\./);
+	assert.match(cachedText, /Cached harness snapshot · live probes refreshing · checked 2026-12-20T11:59:00Z/);
 	assert.match(cachedText, /Detection: cached snapshot · last complete check 2026-12-20T11:59:00Z/);
 	assert.match(cachedText, /live probes refreshing/);
 
@@ -500,8 +490,8 @@ test("Harnesses page handles cached, loading, empty, stale, offline and narrow s
 		}
 		assert.ok(!lines.join("\n").includes("│"), `narrow ${width}x${rows} stays stacked`);
 	}
-	assert.match(narrow.text(56, 20), /Idle —|Harnesses/);
-	assert.match(narrow.text(40, 10), /Harnesses/);
+	assert.match(narrow.text(56, 20), /4 harnesses/);
+	assert.match(narrow.text(40, 10), /4 harnesses/);
 
 	// Deterministic replay and hostile text sanitization (no wall-clock elapsed).
 	const source = fixtureSnapshot();
@@ -524,26 +514,26 @@ test("Harnesses page keyboard, mouse and wheel navigate without losing live sele
 	const fixture = pageHarness(fixtureSnapshot());
 	fixture.render(120, 44);
 	const selected = () => fixture.text(120, 44).split("\n").find((line) => line.includes("❯")) ?? "";
-	assert.match(selected(), /❯ Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/);
 
 	assert.equal(fixture.page.handleInput("j"), true);
-	assert.match(selected(), /❯ Codex/);
+	assert.match(selected(), /❯.*Codex/);
 	assert.equal(fixture.page.handleInput("k"), true);
-	assert.match(selected(), /❯ Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/);
 	fixture.page.handleInput("\x1b[B");
-	assert.match(selected(), /❯ Codex/);
+	assert.match(selected(), /❯.*Codex/);
 	fixture.page.handleInput("\x1b[A");
-	assert.match(selected(), /❯ Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/);
 	fixture.page.handleInput("\x1b[F");
-	assert.match(selected(), /❯ fixture/);
+	assert.match(selected(), /❯.*fixture/);
 	fixture.page.handleInput("\x1b[H");
-	assert.match(selected(), /❯ Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/);
 
 	// Refresh key requests a live cycle and reports feedback.
 	fixture.calls.length = 0;
 	assert.equal(fixture.page.handleInput("r"), true);
 	assert.deepEqual(fixture.calls, ["refresh"]);
-	assert.match(fixture.text(), /Refreshing harness state…/);
+	assert.match(fixture.text(), /Refreshing fleet…/);
 
 	// Space expands live-stream history and background job output.
 	const collapsed = fixture.text();
@@ -576,13 +566,13 @@ test("Harnesses page keyboard, mouse and wheel navigate without losing live sele
 	assert.ok(codexY > 0);
 	const click = fresh.page.handleMouse(clickEvent(6, codexY));
 	assert.equal(click?.handled, true);
-	assert.match(fresh.text(), /❯ Codex/);
+	assert.match(fresh.text(), /❯.*Codex/);
 	assert.deepEqual(fresh.calls, []);
 
 	// Wheel over the list moves selection; wheel over detail scrolls it.
 	const wheel = fresh.page.handleMouse(wheelEvent(6, codexY, 1));
 	assert.equal(wheel?.handled, true);
-	assert.match(fresh.text(), /❯ OpenCode|❯ fixture/);
+	assert.match(fresh.text(), /❯.*(?:OpenCode|fixture)/);
 	const detailWheel = fresh.page.handleMouse(wheelEvent(100, 12, 3));
 	assert.equal(detailWheel?.handled, true);
 });
@@ -841,9 +831,9 @@ test("Harnesses page ACP and job actions target the live session/job and stay co
 	assert.match(promptPage.text(), /Cancelled; nothing was sent/);
 });
 
-// ─── Activity › Harnesses section ───────────────────────────────────────────
+// ─── Activity › Fleet tab ───────────────────────────────────────────────────
 
-test("Activity Harnesses tab embeds the live panel, keeps filter shortcuts, and delegates keys/mouse", () => {
+test("Activity Fleet tab embeds the live panel, keeps filter shortcuts, and delegates keys/mouse", () => {
 	let live = fixtureSnapshot();
 	const actions = makeActions();
 	let refreshCount = 0;
@@ -884,56 +874,55 @@ test("Activity Harnesses tab embeds the live panel, keeps filter shortcuts, and 
 	};
 	const text = (width = 120, rows = 44): string => render(width, rows).join("\n");
 
-	// Pressing 7 selects the existing Activity tab and starts the live refresh.
-	assert.equal(page.handleInput("7"), true);
-	assert.equal(page.filterId(), "harnesses");
+	// Pressing 0 selects Activity's combined Fleet tab and starts the live refresh.
+	assert.equal(page.handleInput("0"), true);
+	assert.equal(page.filterId(), "fleet");
 	assert.equal(refreshCount, 1);
 	const lines = render();
 	assert.equal(lines.length, 44);
 	assert.ok(lines.every((line) => visibleWidth(line) <= 120));
 	const screen = text();
 	assert.match(screen, /Recent work/);
-	assert.match(screen, /\[7 Harnesses 4\]/, "the tab count comes from the merged live harness rows");
-	assert.match(screen, /◆ Installed 4\/4 · Registered 2 · Connected 2/);
-	assert.match(screen, /◆ Working 2 \(1 job · 1 ACP turn\) · Approvals 1/);
-	assert.match(screen, /❯ Claude Code/);
+	assert.match(screen, /\[0 Fleet 4\]/, "the tab count comes from the unified live rows");
+	assert.match(screen, /● 4 harnesses · 2 connected · 1 job running · 1 ACP turn · 1 approval/);
+	assert.match(screen, /❯.*Claude Code/);
 	assert.match(screen, /Codex\s+.*job running/);
 	assert.doesNotMatch(screen, /Harnesses\s+·\s+live external agents/, "the embedded panel does not duplicate Activity's header");
-	assert.match(screen, /↑↓ Select\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
+	assert.match(screen, /↑↓ Select\s+Tab Filters\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
 
 	// Content keys are delegated to the panel; filter shortcuts still work.
 	assert.equal(page.handleInput("j"), true);
-	assert.match(text(), /❯ Codex/);
+	assert.match(text(), /❯.*Codex/);
 	assert.equal(page.handleInput("k"), true);
-	assert.match(text(), /❯ Claude Code/);
+	assert.match(text(), /❯.*Claude Code/);
 	assert.equal(page.handleInput(" "), true);
 	assert.match(text(), /update line 1\b/);
 	assert.equal(page.handleInput("r"), true);
 	assert.equal(refreshCount, 2);
 	assert.equal(page.handleInput("3"), true);
 	assert.equal(page.filterId(), "agents");
-	assert.doesNotMatch(text(), /◆ Installed 4\/4/);
-	assert.equal(page.handleInput("7"), true);
-	assert.equal(page.filterId(), "harnesses");
-	assert.match(text(), /❯ Claude Code/, "panel selection survives switching Activity tabs");
+	assert.doesNotMatch(text(), /■|● 4 harnesses/);
+	assert.equal(page.handleInput("0"), true);
+	assert.equal(page.filterId(), "fleet");
+	assert.match(text(), /❯.*Claude Code/, "panel selection survives switching Activity tabs");
 
 	// A prompt active in the panel owns digits instead of switching filters.
 	assert.equal(page.handleInput("n"), true);
 	assert.match(text(), /Input: Run a task in Claude Code/);
 	assert.equal(page.handleInput("3"), true);
-	assert.equal(page.filterId(), "harnesses", "typing 3 inside a prompt must not jump to Agents");
+	assert.equal(page.filterId(), "fleet", "typing 3 inside a prompt must not jump to Agents");
 	assert.match(text(), /Prompt: 3/);
 	assert.equal(page.handleInput("\x1b"), true);
 	assert.match(text(), /Cancelled; nothing was sent/);
-	assert.equal(page.handleInput("7"), true);
-	assert.equal(page.filterId(), "harnesses");
+	assert.equal(page.handleInput("0"), true);
+	assert.equal(page.filterId(), "fleet");
 
 	// Mouse clicks on panel rows are offset into the embedded panel; filtering still works.
 	const before = render();
 	const codexY = before.findIndex((line) => /Codex\s+.*job running/.test(line));
 	assert.ok(codexY > 2);
 	assert.equal(page.handleMouse(clickEvent(6, codexY))?.handled, true);
-	assert.match(text(), /❯ Codex/);
+	assert.match(text(), /❯.*Codex/);
 	const pageWithFilters = render();
 	const filterY = pageWithFilters.findIndex((line) => line.includes("3 Agents"));
 	const clickX = pageWithFilters[filterY]!.indexOf("3 Agents") + 2;
@@ -945,10 +934,9 @@ test("Activity Harnesses tab embeds the live panel, keeps filter shortcuts, and 
 	live.fleet!.acpSessions[0]!.pendingApprovals = [];
 	live.fleet!.acpSessions[0]!.pendingApprovalCount = 0;
 	live.fleet!.acpSessions[0]!.promptState = { ...live.fleet!.acpSessions[0]!.promptState, running: false, stopReason: "end_turn" };
-	page.setFilter("harnesses");
-	assert.match(text(), /Approvals 0/);
-	assert.match(text(), /1 job · 0 ACP turns/);
-	assert.match(text(), /\[7 Harnesses 4\]/);
+	page.setFilter("fleet");
+	assert.match(text(), /● 4 harnesses · 2 connected · 1 job running/);
+	assert.match(text(), /\[0 Fleet 4\]/);
 
 	// Narrow widths stay inside bounds with the Activity chrome present.
 	for (const [width, rows] of [[80, 20], [56, 14], [40, 10]] as const) {

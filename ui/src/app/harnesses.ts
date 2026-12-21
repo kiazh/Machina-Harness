@@ -1,5 +1,5 @@
-// Live Harnesses controller: one coalesced refresh feeding the dedicated
-// screen from interop.list (detected/tracked harnesses, run deadline),
+// Live Harnesses controller: one coalesced refresh feeding Activity’s
+// combined Fleet panel from interop.list (detected/tracked harnesses, run deadline),
 // fleet.overview (ACP discovery + live ACP sessions) and interop.jobs
 // (background harness runs across sessions), plus immediate `harness.job`
 // event application. Actions reuse the existing gateway RPC contracts; the
@@ -37,7 +37,7 @@ export interface HarnessesControllerHost {
 	request<T>(method: string, params?: Record<string, unknown>): Promise<T>;
 	currentSessionId(): string | undefined;
 	screen(): ScreenView;
-	/** True while Activity is showing the Harnesses section (polling/fencing). */
+	/** True while Activity is showing the combined Fleet tab (polling/fencing). */
 	visible(): boolean;
 	isExiting(): boolean;
 	openFamily(sessionId: string): Promise<void>;
@@ -120,7 +120,7 @@ export class HarnessesController implements HarnessActionHandlers {
 		};
 	}
 
-	/** Coalesced post-action refresh; only the visible Harnesses section polls. */
+	/** Coalesced post-action refresh; only the visible Fleet tab polls. */
 	requestRefresh(): void {
 		if (this.disposed || this.host.isExiting()) return;
 		if (!this.host.visible()) return;
