@@ -213,14 +213,20 @@ number of seconds `interop.run` waits when the request omits `timeout`
 thread, bounded (`timeout` in seconds, 1–900, default 300; any other value is
 invalid params) and capped (stdout 32k, stderr 8k characters), with both
 streams redacted; `unsupportedReason` is set (and `ok` false) when the harness
-has no run surface. The TUI drives this as `/harnesses` (menu → Status,
-Register, Unregister, Run a task): it reads `runTimeoutSeconds`, passes it back
-as the explicit `timeout`, and sizes its client clock past it so a still-running
-harness is never abandoned early; without the field it refuses to start a run.
-Register and unregister edit platform config outside this repository behind an
-explicit confirmation. The TUI starts runs in the background and shows progress
-and output in Activity. Selecting **Stop run** asks that job's process group to
-stop. The local terminal request must name the session that owns the job.
+has no run surface. The TUI drives this as `/harnesses`: the live Harnesses
+screen polls `interop.list`, `fleet.overview` and `interop.jobs` (all sessions)
+plus immediate `harness.job` events, showing each harness's state, background
+jobs with streamed progress, live ACP sessions with streamed updates, and
+actions (Register, Unregister, Run a task, Stop job, Connect/Prompt/Cancel/
+Disconnect ACP, Approve/Deny, Open session); hosts without pages fall back to
+the Status/Register/Unregister/Run action picker. It reads `runTimeoutSeconds`,
+passes it back as the explicit `timeout`, and sizes its client clock past it so
+a still-running harness is never abandoned early; without the field it refuses
+to start a run. Register and unregister edit platform config outside this
+repository behind an explicit confirmation. The TUI starts runs in the
+background and shows progress and output in both the Harnesses screen and
+Activity. Selecting **Stop run** asks that job's process group to stop. The
+local terminal request must name the session that owns the job.
 
 ## Meta-harness routing (2026-11-08)
 

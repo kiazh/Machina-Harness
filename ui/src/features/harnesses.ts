@@ -1,6 +1,8 @@
-// /harnesses — a picker over external agent harnesses (interop.list) with
-// per-harness actions: Status, Register (enable), Unregister (disable) and
-// Run a task.
+// /harnesses — opens the live Harnesses screen when the host supports pages
+// (per-harness status, background jobs, streamed ACP sessions and actions).
+// Hosts without the screen fall back to a picker over interop.list with the
+// same per-harness actions: Status, Register (enable), Unregister (disable)
+// and Run a task.
 //
 // Running delegates one prompt into the external harness through interop.run;
 // the gateway bounds and redacts the child output. The harness executes with
@@ -236,12 +238,23 @@ async function openMenu(host: FeatureHost): Promise<void> {
 
 export const harnessesCommand: Command = {
 	name: "harnesses",
-	description: "List external harnesses; register, unregister, or run",
+	description: "Open the live Harnesses screen; [harness] focuses one",
 	argumentHint: "[harness]",
 	async run(args, host) {
 		const key = args.trim().toLowerCase();
 		if (!key) {
+			if (host.openHarnesses) {
+				host.openHarnesses();
+				return;
+			}
 			await openMenu(host);
+			return;
+		}
+		if (host.openHarnesses) {
+			const body = await listHarnesses(host);
+			const row = (body.harnesses ?? []).find((entry) => entry.key === key);
+			if (!row) throw new Error(`Unknown harness "${key}". Run /harnesses to list them.`);
+			host.openHarnesses(row.key);
 			return;
 		}
 		const body = await listHarnesses(host);

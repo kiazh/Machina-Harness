@@ -98,6 +98,15 @@ export class StatusController {
 		void this.refresh();
 	}
 
+	/** Open the live Harnesses screen (`/harnesses`), optionally focused on one key. */
+	openHarnesses(harnessKey?: string): void {
+		this.openScreen("harnesses");
+		if (harnessKey) {
+			this.host.harnessesPage().preferHarness(harnessKey);
+			this.host.tui.requestRender();
+		}
+	}
+
 	/** Coalesced post-action fleet refresh: never overlaps an in-flight refresh. */
 	requestFleetRefresh(): void {
 		if (this.host.isExiting()) return;
@@ -140,7 +149,9 @@ export class StatusController {
 			.pop() ?? "";
 		const screen = this.host.screen();
 		return {
-			view: screen === "status" ? "activity" : screen,
+			// Harnesses is a command-opened page outside the three-tab strip;
+			// keep Chat marked while Esc returns to the draft it covers.
+			view: screen === "status" ? "activity" : screen === "changes" ? "changes" : "chat",
 			title: this.host.current()?.title ?? "",
 			project,
 			branch: this.host.footer.branch,
@@ -290,14 +301,19 @@ export class StatusController {
 		this.host.log.info("screen.open", { screen, session: this.host.current()?.id ?? null, current: this.host.screen() });
 		if (this.host.screen() === screen) {
 			if (screen === "status") void this.refresh();
-			else this.host.refreshChanges();
+			else if (screen === "changes") this.host.refreshChanges();
+			else this.host.refreshHarnesses();
 			this.host.tui.requestRender();
 			return;
 		}
 		this.clearScreenTimer();
 		this.disposeActivePage();
 		this.host.setScreen(screen);
-		const page = screen === "status" ? this.host.statusPage() : this.host.changesPage();
+		const page = screen === "status"
+			? this.host.statusPage()
+			: screen === "changes"
+				? this.host.changesPage()
+				: this.host.harnessesPage();
 		this.host.setShellPage(page);
 		this.host.tui.setFocus(page);
 		this.host.footer.keyHint = "";
@@ -308,15 +324,18 @@ export class StatusController {
 			this.slowRefreshAt = 0;
 			this.host.refreshFamily();
 			void this.refresh();
-		} else {
+		} else if (screen === "changes") {
 			this.host.setChangesError("");
 			this.host.syncChangesSelection();
 			this.host.ensureChangesDiff();
 			this.host.refreshChanges();
+		} else {
+			this.host.refreshHarnesses();
 		}
 		this.timer = setInterval(() => {
 			if (this.host.screen() === "status") void this.refresh();
 			else if (this.host.screen() === "changes") this.host.refreshChanges();
+			else if (this.host.screen() === "harnesses") this.host.refreshHarnesses();
 		}, 3_000);
 		this.host.tui.requestRender();
 	}
@@ -328,7 +347,8 @@ export class StatusController {
 		this.host.setScreen("chat");
 		this.clearScreenTimer();
 		if (previous === "status") this.host.statusPage().dispose();
-		else this.host.changesPage().dispose();
+		else if (previous === "changes") this.host.changesPage().dispose();
+		else this.host.harnessesPage().dispose();
 		this.host.setShellPage(undefined);
 		this.host.footer.keyHint = "";
 		// A pending decision takes focus back on return; otherwise the composer.
@@ -346,13 +366,16 @@ export class StatusController {
 	private disposeActivePage(): void {
 		if (this.host.screen() === "status") this.host.statusPage().dispose();
 		else if (this.host.screen() === "changes") this.host.changesPage().dispose();
+		else if (this.host.screen() === "harnesses") this.host.harnessesPage().dispose();
 	}
 
-	/** App teardown: retire the refresh timer and both retained pages. */
+	/** App teardown: retire the refresh timer and the retained pages. */
 	dispose(): void {
 		this.clearScreenTimer();
 		this.host.statusPage().dispose();
 		this.host.changesPage().dispose();
+		if (typeof this.host.harnessesPage === "function") this.host.harnessesPage().dispose();
+		this.host.disposeHarnesses?.();
 	}
 
 	async inspectActivity(): Promise<void> {

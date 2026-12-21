@@ -11,9 +11,12 @@
 import type { ShellJob, ToolActivity } from "../activity.ts";
 import type { StatusRow } from "../components/StatusPage.ts";
 import type { FamilySession } from "../features/index.ts";
+import type { HarnessJobView } from "../harnesses.ts";
 import { toolCallDisplayName } from "../mcpNames.ts";
 import type { SessionInfo } from "../protocol.ts";
 import { isWorkerSession } from "../sessionVisibility.ts";
+
+export type { HarnessJobView } from "../harnesses.ts";
 
 /** One self-improvement proposal as reported by growth.proposals. */
 export interface RsiProposalView {
@@ -36,25 +39,6 @@ export interface RsiRevisionView {
 	reason: string;
 	status: string;
 	created_at?: string;
-}
-
-/** Gateway view of one background harness run (interop.jobs / harness.job). */
-export interface HarnessJobView {
-	id: string;
-	owner_session_id: string;
-	session_id: string;
-	platform: string;
-	task: string;
-	status: string;
-	needs_input: boolean;
-	started_at: string | null;
-	ended_at: string | null;
-	exit_code: number | null;
-	command: string[];
-	stdout: string;
-	stderr: string;
-	error: string;
-	progress: string[];
 }
 
 /** Turn-state reads the agent projection performs. */

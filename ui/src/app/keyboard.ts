@@ -89,6 +89,7 @@ export interface KeyboardHost {
 	reconcileFocus(): void;
 	statusPage(): KeyboardPage;
 	changesPage(): KeyboardPage;
+	harnessesPage(): KeyboardPage;
 
 	// Overlay ownership and the pre-dialog command window.
 	dialogCount(): number;
@@ -360,12 +361,12 @@ export class KeyboardRouter {
 			// Chat is reachable from either side and Esc always returns to it.
 			if (this.host.keybindings.matches(data, "statusLeft")) {
 				if (this.host.screen() === "changes") this.host.closeScreen();
-				else if (this.host.screen() === "chat") this.host.openStatus();
+				else if (this.host.screen() === "chat" || this.host.screen() === "harnesses") this.host.openStatus();
 				return { consume: true };
 			}
 			if (this.host.keybindings.matches(data, "statusRight")) {
 				if (this.host.screen() === "status") this.host.closeScreen();
-				else if (this.host.screen() === "chat") this.host.openScreen("changes");
+				else if (this.host.screen() === "chat" || this.host.screen() === "harnesses") this.host.openScreen("changes");
 				return { consume: true };
 			}
 			if (this.host.keybindings.matches(data, "showChat")) {
@@ -395,7 +396,8 @@ export class KeyboardRouter {
 			}
 			if (this.host.keybindings.matches(data, "shortcuts") || questionKey) return this.host.openShortcutReference();
 			if (this.host.screen() === "status") this.host.statusPage().handleInput(data);
-			else this.host.changesPage().handleInput(data);
+			else if (this.host.screen() === "changes") this.host.changesPage().handleInput(data);
+			else this.host.harnessesPage().handleInput(data);
 			return { consume: true };
 		}
 

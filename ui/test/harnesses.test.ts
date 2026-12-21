@@ -52,6 +52,7 @@ class HarnessesFakeHost implements FeatureHost {
 	answerQueue: Array<string | undefined> = [];
 	textQueue: Array<string | undefined> = [];
 	responses: Record<string, unknown | ((params: Record<string, unknown>) => unknown)> = {};
+	openHarnesses?: (harness?: string) => void;
 
 	async request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
 		this.calls.push({ method, params });
@@ -320,4 +321,35 @@ test("/harnesses rejects an unknown harness without opening a menu", async () =>
 test("/harnesses is registered as a slash command", () => {
 	assert.ok(SLASH_COMMANDS.some((command) => command.name === "harnesses"));
 	assert.equal(harnessesCommand.name, "harnesses");
+});
+
+test("/harnesses opens the live screen directly when the host supports pages", async () => {
+	const host = hostWithRows();
+	const opened: Array<string | undefined> = [];
+	host.openHarnesses = (harness) => { opened.push(harness); };
+	await run("/harnesses", host);
+
+	assert.deepEqual(opened, [undefined]);
+	assert.equal(host.calls.length, 0, "the live screen loads its own state; no blocking picker RPC");
+	assert.equal(host.pickCalls.length, 0);
+});
+
+test("/harnesses <key> validates the key then opens the live screen focused on it", async () => {
+	const host = hostWithRows();
+	const opened: Array<string | undefined> = [];
+	host.openHarnesses = (harness) => { opened.push(harness); };
+	await run("/harnesses codex", host);
+
+	assert.deepEqual(opened, ["codex"]);
+	assert.equal(host.calls.length, 1);
+	assert.equal(host.calls[0]!.method, "interop.list");
+	assert.equal(host.pickCalls.length, 0);
+
+	const unknown = hostWithRows();
+	const unknownOpened: Array<string | undefined> = [];
+	unknown.openHarnesses = (harness) => { unknownOpened.push(harness); };
+	await run("/harnesses nope", unknown);
+	assert.equal(unknown.last().kind, "error");
+	assert.match(unknown.last().text, /Unknown harness "nope"/);
+	assert.deepEqual(unknownOpened, [], "an unknown harness never opens the screen");
 });

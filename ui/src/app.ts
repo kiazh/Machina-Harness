@@ -25,6 +25,7 @@ import { SessionSidebar } from "./components/SessionSidebar.ts";
 import { ActivityBar, ActivityStore, type SteeringItem } from "./activity.ts";
 import { StatusPage } from "./components/StatusPage.ts";
 import { ChangesPage } from "./components/ChangesPage.ts";
+import { HarnessesPage } from "./components/HarnessesPage.ts";
 import { OutputStore, OutputViewer, type OutputRecord } from "./components/OutputViewer.ts";
 import { AnimationCoordinator, CURSOR_BLINK_INTERVAL_MS, CURSOR_BLINK_RESUME_DELAY_MS, reducedMotionFromEnv } from "./design/motion.ts";
 import type { AnimationSubscription } from "./design/motion.ts";
@@ -57,6 +58,7 @@ import type {
 import { sanitizeDisplay } from "./editor/display.ts";
 import { TurnSessionStore } from "./turnSessionStore.ts";
 import { StatusController } from "./app/status.ts";
+import { HarnessesController } from "./app/harnesses.ts";
 import { UsageController } from "./app/usage.ts";
 import { ChangesController } from "./app/changes.ts";
 import { ReceiptEvidenceController } from "./app/receiptEvidence.ts";
@@ -189,11 +191,12 @@ export class App implements FeatureHost {
 	private currentProfile: string = this.defaultProfile;
 	private running = false;
 	private readonly activity = new ActivityStore();
-	private view: "chat" | "status" | "changes" = "chat";
+	private view: ScreenView = "chat";
 	private current: SessionInfo | undefined;
 	private readonly approvals: ApprovalController;
 	private readonly sessions: SessionController;
 	private readonly status: StatusController;
+	private readonly harnesses: HarnessesController;
 	private readonly changes: ChangesController;
 	private readonly receiptEvidence: ReceiptEvidenceController;
 	private readonly fleet: FleetController;
@@ -207,6 +210,7 @@ export class App implements FeatureHost {
 	private navBar!: NavBar;
 	private statusPage!: StatusPage;
 	private changesPage!: ChangesPage;
+	private harnessesPage!: HarnessesPage;
 	/** Turn/session bindings, guards, totals, approvals and hidden tails. */
 	private readonly turnSession = new TurnSessionStore({
 		visibleSessionId: () => this.current?.id,
@@ -330,6 +334,15 @@ export class App implements FeatureHost {
 		this.approvals = new ApprovalController(this.approvalHost());
 		this.sessions = new SessionController(this.sessionHost());
 		this.status = new StatusController(this.statusHost());
+		this.harnesses = new HarnessesController({
+			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
+			currentSessionId: () => this.current?.id,
+			screen: () => this.view,
+			isExiting: () => this.exiting,
+			openFamily: (sessionId) => this.sessions.openFamily(sessionId),
+			closeScreen: () => this.closeScreen(),
+			requestRender: () => this.tui.requestRender(),
+		});
 		this.fleet = new FleetController({
 			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
 			currentSessionId: () => this.current?.id,
@@ -431,6 +444,11 @@ export class App implements FeatureHost {
 			},
 			(turnId) => this.receiptEvidence.evidenceState(turnId),
 		);
+		this.harnessesPage = new HarnessesPage(
+			this.tui,
+			() => this.harnesses.snapshot(),
+			this.harnesses,
+		);
 	}
 
 	private workspaceCoordinatorHost(): WorkspaceCoordinatorHost {
@@ -523,6 +541,9 @@ export class App implements FeatureHost {
 			setShellPage: (page) => this.shell.setPage(page),
 			statusPage: () => this.statusPage,
 			changesPage: () => this.changesPage,
+			harnessesPage: () => this.harnessesPage,
+			refreshHarnesses: () => { void this.harnesses.refresh(); },
+			disposeHarnesses: () => this.harnesses.dispose(),
 			changesCount: () => this.changes.badgeCount(),
 			changesError: () => this.changes.errorMessage(),
 			setChangesError: (text) => this.changes.setError(text),
@@ -635,6 +656,7 @@ export class App implements FeatureHost {
 			reconcileFocus: () => this.reconcileFocus(),
 			statusPage: () => this.statusPage,
 			changesPage: () => this.changesPage,
+			harnessesPage: () => this.harnessesPage,
 			dialogCount: () => this.dialogs.length,
 			hasVisibleDialog: () => this.dialogs.some((dialog) => !dialog.hidden),
 			quickOpenActive: () => this.workspaceCoordinator.quickOpenActive(),
@@ -749,7 +771,10 @@ export class App implements FeatureHost {
 			current: () => this.current,
 			featureEventHandlers: () => this.featureEventHandlers,
 			workspaceEvent: (event) => this.workspaceSurface?.onEvent(event),
-			setHarnessJob: (job) => this.status.setHarnessJob(job),
+			setHarnessJob: (job) => {
+				this.status.setHarnessJob(job);
+				this.harnesses.setJob(job);
+			},
 			refreshFamily: () => this.refreshFamily(),
 			isFamilyMember: (sessionId) => this.isFamilyMember(sessionId),
 			pruneCompletedChild: (sessionId) => this.sessions.pruneCompletedChild(sessionId),
@@ -1315,6 +1340,11 @@ export class App implements FeatureHost {
 		this.status.openFleet();
 	}
 
+	/** Open the live Harnesses screen (also `/harnesses [harness]`). */
+	openHarnesses(harness?: string): void {
+		this.status.openHarnesses(harness);
+	}
+
 	/** Open the full-screen token/skill dashboard (also `/usage`). */
 	openUsage(): void {
 		this.usage ??= new UsageController({
@@ -1616,7 +1646,7 @@ export class App implements FeatureHost {
 				// editor-scoped gates would still think the editor owns keys.
 				else if (!this.exiting) {
 					if (this.view === "chat") this.setFocusForRegion("chat-composer");
-					else this.tui.setFocus(this.view === "status" ? this.statusPage : this.changesPage);
+					else this.tui.setFocus(this.view === "status" ? this.statusPage : this.view === "changes" ? this.changesPage : this.harnessesPage);
 				}
 				// Recompute the recorded region against the component that now
 				// owns focus; a dialog close must never leave editor-scoped gates

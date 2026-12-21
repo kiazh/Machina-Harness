@@ -118,6 +118,8 @@ export interface FeatureHost {
 	openChanges?(): void;
 	/** Open Activity pre-filtered to the control-fleet panel (`/fleet`). */
 	openFleet?(): void;
+	/** Open the live Harnesses screen, optionally focused on one harness key. */
+	openHarnesses?(harness?: string): void;
 	/** Active user profile id (preferences bucket + new-chat agent scope). */
 	profileId(): string;
 	/** Switch the active profile (existing chats keep theirs). */
