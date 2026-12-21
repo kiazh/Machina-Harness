@@ -386,9 +386,17 @@ def create_app() -> FastAPI:
         rpc,
         openapi,
         a2a,
-        webapp,
     ):
         app.router.routes.extend(resource.router.routes)
+    # The hosted web shell and multi-session browser controls are mounted as
+    # sub-apps: the legacy top-level APIRoute parity table stays unchanged
+    # while ``/`` and ``/api/v1/mobile/*`` serve the new surfaces normally.
+    hosted_mobile = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    hosted_mobile.router.routes.extend(mobile.hosted_router.routes)
+    app.mount("/api/v1/mobile", hosted_mobile)
+    web_shell = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    web_shell.router.routes.extend(webapp.router.routes)
+    app.mount("/", web_shell)
     _mark_changed = getattr(app.router, "_mark_routes_changed", None)
     if callable(_mark_changed):
         _mark_changed()

@@ -1579,10 +1579,13 @@ def parse_rest_routes() -> dict[str, list[str]]:
     routes: dict[str, list[str]] = {}
     for path in sorted((ROOT / "machina/api/routes").glob("*.py")):
         text = path.read_text(encoding="utf-8")
-        found = re.findall(r'@router\.(get|post|put|delete|patch)\(\s*"([^"]+)"', text)
+        found = re.findall(
+            r'@(router|hosted_router)\.(get|post|put|delete|patch)\(\s*"([^"]+)"', text
+        )
         if found:
             routes[str(path.relative_to(ROOT))] = [
-                f"{method.upper()} {route}" for method, route in found
+                f"{method.upper()} {(('/api/v1/mobile' + route) if owner == 'hosted_router' else route)}"
+                for owner, method, route in found
             ]
     app_text = (ROOT / "machina/api/app.py").read_text(encoding="utf-8")
     extra = re.findall(r'@app\.(get|post|put|delete|patch)\(\s*"([^"]+)"', app_text)

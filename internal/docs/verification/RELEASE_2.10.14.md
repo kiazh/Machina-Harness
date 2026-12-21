@@ -44,8 +44,8 @@ and chat-only Ctrl+A copy plus prompt/transcript selection highlighting).
 - Repository smoke suite, disposable PostgreSQL suite, and pinned external
   contracts run in CI on the release commit.
 - Release artifacts rebuilt reproducibly from the tagged commit:
-  - `machina-harness-2.10.14.tgz`: `aa5c2d5bea73558ea45b8a7def1ea2db5ab248c92a2791951793d87d6567948c`
-  - `machina-setup-source-2.10.14.tar.gz`: `fbaf4c1758196643f819bff9255cc32a941fb0728156759154f00ec9a5ee2278`
+  - `machina-harness-2.10.14.tgz`: `9c0ad5273e5949dd5f876b255d9cded52c508983ffc9031d63cebbf373277f56`
+  - `machina-setup-source-2.10.14.tar.gz`: `4363b700f95eec0d4c4fac7cb288a4fe9ced7e807d0e8c796788fddc2a11d433`
 
 ## Install / update
 
