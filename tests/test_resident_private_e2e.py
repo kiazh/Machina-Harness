@@ -1594,9 +1594,19 @@ async def test_local_rpc_handlers_voice_and_cli_surface(private_env, monkeypatch
     reconciled = await rpc.resident_channels_reconcile(gw, {})
     assert reconciled["count"] >= 0
 
-    # Voice RPCs and local-only enforcement.
+    # Voice RPCs and local-only enforcement. The client explicitly reports its
+    # browser STT/TTS availability so host capabilities don't affect state.
     voice_state = await rpc.resident_voice_status(
-        gw, {"clientReport": {"micPermission": "granted", "listening": True, "held": True}}
+        gw,
+        {
+            "clientReport": {
+                "micPermission": "granted",
+                "listening": True,
+                "held": True,
+                "sttAvailable": True,
+                "ttsAvailable": True,
+            }
+        },
     )
     assert voice_state["settings"]["pushToTalk"] is True
     assert (

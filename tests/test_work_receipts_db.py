@@ -573,13 +573,9 @@ async def test_mcp_receipt_tools(disposable_postgres, monkeypatch, tmp_path):
                 break
     if tools:
         assert {"receipt_status", "receipt_verify", "receipt_emit"} <= tools
-    status_payload = json.loads(await receipt_status(session_id=str(sid)))
-    assert status_payload["count"] == 1
-    assert status_payload["receipts"][0]["turnId"] == "mcp-turn"
-    invalid = json.loads(await receipt_emit(session_id="not-a-uuid"))
-    assert invalid["status"] == "invalid_request"
     # Monkeypatch DB access for tools: the MCP helpers use _db_section which
-    # reads the connection singleton; bind it to the disposable database.
+    # reads the connection singleton; bind it to the disposable database before
+    # the first tool call (otherwise this depends on ambient DB state).
     from contextlib import asynccontextmanager
 
     import machina.mcp_server as mcp_mod
@@ -589,6 +585,11 @@ async def test_mcp_receipt_tools(disposable_postgres, monkeypatch, tmp_path):
         yield database
 
     monkeypatch.setattr(mcp_mod, "_db_section", _db_section)
+    status_payload = json.loads(await receipt_status(session_id=str(sid)))
+    assert status_payload["count"] == 1
+    assert status_payload["receipts"][0]["turnId"] == "mcp-turn"
+    invalid = json.loads(await receipt_emit(session_id="not-a-uuid"))
+    assert invalid["status"] == "invalid_request"
     emitted = json.loads(await receipt_emit(session_id=str(sid), turn_id="mcp-turn"))
     assert emitted["status"] == "emitted"
     assert Path(emitted["out_dir"], "receipt.json").is_file()
