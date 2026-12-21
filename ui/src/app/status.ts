@@ -30,6 +30,7 @@ import {
 	disposePage,
 	navView,
 	pageFor,
+	refreshHarnessesIfVisible,
 	refreshScreen,
 	startScreen,
 	type ScreenPage,
@@ -106,13 +107,12 @@ export class StatusController {
 		void this.refresh();
 	}
 
-	/** Open the live Harnesses screen (`/harnesses`), optionally focused on one key. */
+	/** Open Activity › Harnesses with live per-harness state (`/harnesses`). */
 	openHarnesses(harnessKey?: string): void {
-		this.openScreen("harnesses");
-		if (harnessKey) {
-			this.host.harnessesPage().preferHarness(harnessKey);
-			this.host.tui.requestRender();
-		}
+		this.openScreen("status");
+		this.host.statusPage().setFilter("harnesses");
+		if (harnessKey) this.host.statusPage().preferHarness(harnessKey);
+		void this.refresh();
 	}
 
 	/** Coalesced post-action fleet refresh: never overlaps an in-flight refresh. */
@@ -220,6 +220,7 @@ export class StatusController {
 		const screen = this.host.screen();
 		if ((screen !== "status" && !(allowChat && screen === "chat")) || this.refreshing) return;
 		this.refreshing = true;
+		refreshHarnessesIfVisible(this.host, screen);
 		const sessionId = this.host.current()?.id;
 		const slow = Date.now() - this.slowRefreshAt >= 15_000;
 		if (slow) this.slowRefreshAt = Date.now();
@@ -363,7 +364,7 @@ export class StatusController {
 	/** App teardown: retire the refresh timer and the retained pages. */
 	dispose(): void {
 		this.clearScreenTimer();
-		for (const screen of ["status", "changes", "harnesses"] as const) disposePage(this.host, screen);
+		for (const screen of ["status", "changes"] as const) disposePage(this.host, screen);
 		this.host.disposeHarnesses?.();
 	}
 

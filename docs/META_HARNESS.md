@@ -194,7 +194,7 @@ The response carries three optional fields:
 `/interop status` uses the same fast path. `/interop refresh` is the explicit
 full live check; on this host it took ~3 s because the Hermes CLI itself takes
 seconds to answer, even with the three probes parallelized. `/harnesses` opens
-the live Harnesses screen, shows a delayed progress notice only when a blocking
+Activity › Harnesses, shows a delayed progress notice only when a blocking
 listing RPC is slow (and in the action-picker fallback), and labels a cached
 snapshot so the UI never claims stale data is live. Delegated runs show a
 "Consulting <harness>" tool card with a "waiting for external harness" status.

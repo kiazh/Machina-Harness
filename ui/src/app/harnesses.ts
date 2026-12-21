@@ -37,6 +37,8 @@ export interface HarnessesControllerHost {
 	request<T>(method: string, params?: Record<string, unknown>): Promise<T>;
 	currentSessionId(): string | undefined;
 	screen(): ScreenView;
+	/** True while Activity is showing the Harnesses section (polling/fencing). */
+	visible(): boolean;
 	isExiting(): boolean;
 	openFamily(sessionId: string): Promise<void>;
 	closeScreen(): void;
@@ -118,10 +120,10 @@ export class HarnessesController implements HarnessActionHandlers {
 		};
 	}
 
-	/** Coalesced post-action refresh; only the visible Harnesses screen polls. */
+	/** Coalesced post-action refresh; only the visible Harnesses section polls. */
 	requestRefresh(): void {
 		if (this.disposed || this.host.isExiting()) return;
-		if (this.host.screen() !== "harnesses") return;
+		if (!this.host.visible()) return;
 		if (this.refreshing) {
 			this.pendingRefresh = true;
 			return;
@@ -130,7 +132,7 @@ export class HarnessesController implements HarnessActionHandlers {
 	}
 
 	async refresh(): Promise<void> {
-		if (this.disposed || this.host.isExiting() || this.host.screen() !== "harnesses") return;
+		if (this.disposed || this.host.isExiting() || !this.host.visible()) return;
 		if (this.refreshing) {
 			this.pendingRefresh = true;
 			return;
@@ -144,7 +146,7 @@ export class HarnessesController implements HarnessActionHandlers {
 				// No sessionId: show what every harness is doing across all chats.
 				this.host.request<{ jobs?: HarnessJobView[] }>("interop.jobs", {}),
 			]);
-			if (this.disposed || this.host.isExiting() || this.host.screen() !== "harnesses") return;
+			if (this.disposed || this.host.isExiting() || !this.host.visible()) return;
 			const errors: string[] = [];
 			let succeeded = 0;
 
@@ -201,7 +203,7 @@ export class HarnessesController implements HarnessActionHandlers {
 				this.pendingRefresh
 				&& !this.disposed
 				&& !this.host.isExiting()
-				&& this.host.screen() === "harnesses"
+				&& this.host.visible()
 			) {
 				this.pendingRefresh = false;
 				void this.refresh();
@@ -238,7 +240,7 @@ export class HarnessesController implements HarnessActionHandlers {
 		this.jobs.set(normalized.id, normalized);
 		this.jobsTouchedDuringRefresh?.add(normalized.id);
 		this.enforceJobCap();
-		if (this.host.screen() === "harnesses" && !this.host.isExiting()) this.host.requestRender();
+		if (this.host.visible() && !this.host.isExiting()) this.host.requestRender();
 	}
 
 	private enforceJobCap(): void {

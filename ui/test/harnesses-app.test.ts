@@ -1,6 +1,7 @@
-// Native App integration for `/harnesses`: the command-opened live page
-// polls interop.list + fleet.overview + interop.jobs, applies harness.job
-// frames immediately, focuses a requested harness, and returns to Chat on Esc.
+// Native App integration for `/harnesses`: it opens Activity › Harnesses, the
+// embedded live panel polls interop.list + fleet.overview + interop.jobs,
+// applies harness.job frames immediately, focuses a requested harness, and
+// returns to Chat on Esc.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
@@ -93,7 +94,7 @@ const JOB = {
 const post = (fixture: Awaited<ReturnType<typeof referenceFixture>>): string =>
 	stripTerminalSequences(fixture.plain().join("\n"));
 
-test("openHarnesses shows the live screen, streams harness.job updates, and Esc returns to Chat", async () => {
+test("openHarnesses opens Activity › Harnesses, streams harness.job updates, and Esc returns to Chat", async () => {
 	const fixture = await referenceFixture(120, 40, {
 		approval: false,
 		responses: {
@@ -108,11 +109,13 @@ test("openHarnesses shows the live screen, streams harness.job updates, and Esc 
 		await fixture.settle();
 		fixture.tui.renderNow(true);
 		const view = (fixture.app as unknown as { view: string }).view;
-		assert.equal(view, "harnesses");
+		assert.equal(view, "status", "/harnesses opens the Activity screen");
 		const lines = fixture.plain();
 		assert.equal(lines.length, 40);
 		const screen = post(fixture);
-		assert.match(screen, /Harnesses\s+·\s+live external agents/);
+		assert.match(screen, /Recent work/);
+		assert.match(screen, /\[7 Harnesses 2\]/, "Activity's Harnesses tab is active with the live row count");
+		assert.match(screen, /Installed 2\/2 · Registered 1 · Connected 0/);
 		assert.match(screen, /❯ Codex/);
 		assert.match(screen, /OpenCode/);
 		assert.match(screen, /Actions: g Register/);
@@ -120,8 +123,11 @@ test("openHarnesses shows the live screen, streams harness.job updates, and Esc 
 		assert.ok(requests.includes("interop.list"));
 		assert.ok(requests.includes("fleet.overview"));
 		assert.ok(requests.includes("interop.jobs"));
-		const jobsRequest = fixture.requests.find((request) => request.method === "interop.jobs");
-		assert.deepEqual(jobsRequest?.params, {}, "live screen lists jobs across all sessions");
+		const jobsRequest = fixture.requests.find(
+			(request) => request.method === "interop.jobs" && Object.keys(request.params ?? {}).length === 0,
+		);
+		assert.ok(jobsRequest, "the live tab lists jobs across all sessions");
+		assert.deepEqual(jobsRequest?.params, {});
 
 		// A gateway harness.job frame updates the visible harness immediately.
 		fixture.emit({ type: "harness.job", job: JOB });
@@ -132,7 +138,7 @@ test("openHarnesses shows the live screen, streams harness.job updates, and Esc 
 		assert.match(updated, /Task: Summarize the parser/);
 		assert.match(updated, /reading src\/parser\.py/);
 
-		// Page keys own the screen; Esc closes it without touching the draft.
+		// Page keys own the tab; Esc closes Activity without touching the draft.
 		fixture.type("\x1b");
 		await fixture.settle();
 		fixture.tui.renderNow(true);
@@ -142,7 +148,7 @@ test("openHarnesses shows the live screen, streams harness.job updates, and Esc 
 	}
 });
 
-test("openHarnesses without a key selects the most urgent harness and prefers live work", async () => {
+test("openHarnesses without a key selects the most urgent harness and prefers live work in Activity", async () => {
 	const liveFleet = {
 		...structuredClone(FLEET),
 		acpSessions: [{
@@ -193,6 +199,8 @@ test("openHarnesses without a key selects the most urgent harness and prefers li
 		await fixture.settle();
 		fixture.tui.renderNow(true);
 		const screen = post(fixture);
+		assert.match(screen, /Recent work/);
+		assert.match(screen, /\[7 Harnesses 2\]/);
 		assert.match(screen, /❯ OpenCode/, "a working ACP harness outranks idle rows even when listed second");
 		assert.match(screen, /ACP turn running/);
 		assert.match(screen, /live ACP update/);

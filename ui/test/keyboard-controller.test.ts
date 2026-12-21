@@ -95,12 +95,6 @@ function harness(overrides: Partial<FakeState> = {}) {
 			return true;
 		},
 	};
-	const harnessesPage = {
-		handleInput(data: string): boolean {
-			calls.push(`harnessesPage:${data}`);
-			return true;
-		},
-	};
 	const host: KeyboardHost = {
 		tui: { requestRender() {} },
 		editor: {
@@ -130,7 +124,6 @@ function harness(overrides: Partial<FakeState> = {}) {
 		reconcileFocus() {},
 		statusPage: () => statusPage,
 		changesPage: () => changesPage,
-		harnessesPage: () => harnessesPage,
 
 		dialogCount: () => state.dialogs.length,
 		hasVisibleDialog: () => state.dialogs.some(dialog => !dialog.hidden),
@@ -351,25 +344,6 @@ test("Activity ← Chat → Changes walk one strip and Esc returns to Chat", () 
 		"closeScreen",
 		"closeScreen",
 	]);
-});
-
-test("Harnesses is a command-opened page that owns its keys and Esc returns to Chat", () => {
-	const { router, state, calls } = harness({ screen: "harnesses" });
-
-	assert.deepEqual(router.handle("j"), { consume: true });
-	assert.deepEqual(router.handle("\x1b"), { consume: true });
-	assert.equal(state.screen, "chat", "Esc closes the harnesses page");
-	assert.deepEqual(calls, ["harnessesPage:j", "closeScreen"]);
-
-	// The strip remains reachable from the page: left opens Activity, right Changes.
-	state.screen = "harnesses";
-	calls.length = 0;
-	assert.deepEqual(router.handle(ALT_LEFT), { consume: true });
-	assert.equal(state.screen, "status");
-	state.screen = "harnesses";
-	assert.deepEqual(router.handle(ALT_RIGHT), { consume: true });
-	assert.equal(state.screen, "changes");
-	assert.deepEqual(calls, ["openStatus", "openScreen:changes"]);
 });
 
 test("plain arrows and editor text never navigate the shell", () => {

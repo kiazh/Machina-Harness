@@ -152,7 +152,7 @@ RSI evidence; teach, feedback, forget, rollback |
 | `/mcp` | `[url|add|list|status]` | Opens the provider/tool picker; add/list/status are direct |
 | `/plugins` | `[list]` | Lists installed plugin manifests and capabilities |
 | `/interop` | `[status|enable|disable]` | Shows cached harness state; enable/disable edit platform config with confirmation |
-| `/harnesses` | `[harness]` | Opens the live Harnesses screen (per-harness state, running jobs, streamed ACP sessions); a key focuses one. Hosts without pages fall back to the action picker |
+| `/harnesses` | `[harness]` | Opens Activity › Harnesses (live per-harness state, running jobs, streamed ACP sessions); a key focuses one. Hosts without pages fall back to the action picker |
 | `/host` | `[status|setup|...]` | Opens the remote-host menu; status/setup/start/stop/restart are direct |
 
 ## Deliberate limits

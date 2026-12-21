@@ -27,6 +27,12 @@ import {
 	type FleetOverview,
 	type FleetRow,
 } from "../fleet.ts";
+import {
+	buildHarnessRows,
+	type HarnessActionHandlers,
+	type HarnessSnapshot,
+} from "../harnesses.ts";
+import { HarnessesPage } from "./HarnessesPage.ts";
 
 const log = uiLog.scope("status");
 
@@ -139,6 +145,10 @@ export class StatusPage implements Component {
 	private readonly snapshot: () => StatusSnapshot;
 	private readonly onOpen?: (row: StatusRow, section: string | undefined) => boolean;
 	private readonly fleetActions?: FleetActionHandlers;
+	private readonly harnessSnapshot?: () => HarnessSnapshot;
+	private readonly harnessActions?: HarnessActionHandlers;
+	private readonly harnessesPanel?: HarnessesPage;
+	private harnessPanelTop = 0;
 	private fleetPrompt: FleetPromptState | undefined;
 	private fleetFeedback: { text: string; tone: "success" | "error" | "info" } | undefined;
 	private filter: StatusFilter = "all";
@@ -157,11 +167,18 @@ export class StatusPage implements Component {
 		snapshot: () => StatusSnapshot,
 		onOpen?: (row: StatusRow, section: string | undefined) => boolean,
 		fleetActions?: FleetActionHandlers,
+		harnessSnapshot?: () => HarnessSnapshot,
+		harnessActions?: HarnessActionHandlers,
 	) {
 		this.tui = tui;
 		this.snapshot = snapshot;
 		this.onOpen = onOpen;
 		this.fleetActions = fleetActions;
+		this.harnessSnapshot = harnessSnapshot;
+		this.harnessActions = harnessActions;
+		if (harnessSnapshot && harnessActions) {
+			this.harnessesPanel = new HarnessesPage(tui, harnessSnapshot, harnessActions);
+		}
 	}
 
 	setViewportRows(rows: number): void {
@@ -174,10 +191,17 @@ export class StatusPage implements Component {
 		this.filter = filter;
 		this.selectedKey = undefined;
 		this.fleetPrompt = undefined;
+		this.harnessesPanel?.resetPrompt();
 		this.logScroll = 0;
 		this.selectFirst();
 		if (changed && filter === "fleet") this.fleetActions?.refresh();
+		if (changed && filter === "harnesses") this.harnessActions?.refresh();
 		this.tui.requestRender();
+	}
+
+	/** Focus one harness in Activity › Harnesses once its live state loads. */
+	preferHarness(key: string): void {
+		this.harnessesPanel?.preferHarness(key);
 	}
 
 	/** Current filter id (tests/controllers may inspect without private access). */
@@ -186,15 +210,21 @@ export class StatusPage implements Component {
 	}
 
 	dispose(): void {
+		this.harnessesPanel?.dispose();
 		this.invalidate();
 	}
 
 	invalidate(): void {
 		this.hitboxes = [];
 		this.wheelRegions = [];
+		this.harnessesPanel?.invalidate();
 	}
 
 	handleInput(data: string): boolean {
+		if (this.filter === "harnesses" && this.harnessesPanel?.promptActive()) {
+			this.harnessesPanel.handleInput(data);
+			return true;
+		}
 		if (this.filter === "fleet" && this.fleetPrompt) {
 			this.handleFleetPromptInput(data);
 			return true;
@@ -207,7 +237,7 @@ export class StatusPage implements Component {
 				return true;
 			}
 		}
-		if (data.toLowerCase() === "w" && this.filter !== "fleet") {
+		if (data.toLowerCase() === "w" && this.filter !== "fleet" && !(this.filter === "harnesses" && this.harnessesPanel)) {
 			this.toggleWorkers();
 			return true;
 		}
@@ -216,6 +246,7 @@ export class StatusPage implements Component {
 			return true;
 		}
 		if (this.filter === "fleet" && this.handleFleetInput(data)) return true;
+		if (this.filter === "harnesses" && this.harnessesPanel) return this.harnessesPanel.handleInput(data);
 		if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.pageDown)) {
 			if (this.scrollSelectedLogs(matchesKey(data, Key.pageUp) ? -1 : 1)) {
 				this.tui.requestRender();
@@ -259,14 +290,7 @@ export class StatusPage implements Component {
 	}
 
 	private setFilterId(filter: StatusFilter): void {
-		const changed = this.filter !== filter;
-		this.filter = filter;
-		this.selectedKey = undefined;
-		this.fleetPrompt = undefined;
-		this.logScroll = 0;
-		this.selectFirst();
-		if (changed && filter === "fleet") this.fleetActions?.refresh();
-		this.tui.requestRender();
+		this.setFilter(filter);
 	}
 
 	private toggleExpanded(): void {
@@ -276,10 +300,18 @@ export class StatusPage implements Component {
 		this.tui.requestRender();
 	}
 
+	private routeHarnessMouse(event: TuiMouseEvent): { handled: boolean; focus?: boolean; render?: boolean } | undefined {
+		if (!this.harnessesPanel) return undefined;
+		const y = event.y - this.harnessPanelTop;
+		if (y < 0) return undefined;
+		return this.harnessesPanel.handleMouse({ ...event, y, screenY: event.screenY - this.harnessPanelTop } as TuiMouseEvent);
+	}
+
 	handleMouse(event: TuiMouseEvent): { handled: boolean; focus?: boolean; render?: boolean } | undefined {
 		if (event.type === "wheel") {
 			const delta = event.wheelDelta ?? 0;
 			if (!delta) return undefined;
+			if (this.filter === "harnesses" && this.harnessesPanel) return this.routeHarnessMouse(event);
 			const region = this.wheelRegions.find(area =>
 				event.x >= area.x && event.x < area.x + area.width && event.y >= area.y0 && event.y < area.y1);
 			if (!region) return undefined;
@@ -302,7 +334,10 @@ export class StatusPage implements Component {
 		const hit = this.hitboxes.find(candidate =>
 			event.y === candidate.y && event.x >= candidate.x && event.x < candidate.x + candidate.width,
 		);
-		if (!hit) return undefined;
+		if (!hit) {
+			if (this.filter === "harnesses" && this.harnessesPanel) return this.routeHarnessMouse(event);
+			return undefined;
+		}
 		if (hit.toggleWorkers) {
 			this.toggleWorkers();
 			return { handled: true, focus: true, render: true };
@@ -399,6 +434,7 @@ export class StatusPage implements Component {
 			}
 		}
 		if (this.filter === "fleet") return this.buildFleet(width, rows, snap, out, push);
+		if (this.filter === "harnesses" && this.harnessesPanel) return this.buildHarnesses(width, rows, out);
 		if (snap.error) {
 			push(truncateToWidth(` ${theme.warning("!")} ${theme.warning(lineText(snap.error))}`, width, "…", true));
 		}
@@ -554,10 +590,18 @@ export class StatusPage implements Component {
 	}
 
 	private selectFirst(): void {
-		this.selectedKey = this.filter === "fleet"
-			? this.fleetRows()[0]?.key
-			: this.rows().find(line => line.key)?.key;
+		if (this.filter === "fleet") this.selectedKey = this.fleetRows()[0]?.key;
+		else if (this.filter === "harnesses" && this.harnessesPanel) this.selectedKey = undefined;
+		else this.selectedKey = this.rows().find(line => line.key)?.key;
 		this.logScroll = 0;
+	}
+
+	private buildHarnesses(width: number, rows: number, out: string[]): string[] {
+		const remaining = Math.max(1, rows - out.length);
+		this.harnessPanelTop = out.length;
+		const lines = this.harnessesPanel!.renderEmbedded(width, remaining);
+		for (let index = 0; index < remaining; index++) out.push(lines[index] ?? "");
+		return out.slice(0, rows);
 	}
 
 	private scrollSelectedLogs(direction: 1 | -1): boolean {
@@ -1202,11 +1246,19 @@ export class StatusPage implements Component {
 			case "shells": return snap.shells.length;
 			case "tools": return snap.tools.length;
 			case "mcp": return snap.mcp.length;
-			case "harnesses": return snap.harnesses.length;
+			case "harnesses": return this.harnessFilterCount(snap);
 			case "rsi": return (snap.rsi ?? []).length;
 			case "versions": return (snap.versions ?? []).length;
 			case "fleet": return snap.fleet?.data ? fleetAllRows(snap.fleet.data).length : 0;
 			case "all": return this.visibleSessions(snap).length + snap.agents.length + snap.shells.length + snap.tools.length + snap.mcp.length + snap.harnesses.length + (snap.rsi ?? []).length + (snap.versions ?? []).length;
 		}
+	}
+
+	private harnessFilterCount(snap: StatusSnapshot): number {
+		if (this.harnessSnapshot && this.harnessesPanel) {
+			const live = this.harnessSnapshot();
+			if (live.interop || live.fleet || live.jobs.length > 0) return buildHarnessRows(live).length;
+		}
+		return snap.harnesses.length;
 	}
 }

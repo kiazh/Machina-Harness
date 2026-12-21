@@ -7,7 +7,6 @@ import type { Component, OverlayHandle, SelectItem, TUI } from "@earendil-works/
 import type { ActivityStore } from "../activity.ts";
 import type { ChangesPage } from "../components/ChangesPage.ts";
 import type { Footer } from "../components/Footer.ts";
-import type { HarnessesPage } from "../components/HarnessesPage.ts";
 import type { OutputStore } from "../components/OutputViewer.ts";
 import type { StatusPage } from "../components/StatusPage.ts";
 import type { AskTextOptions, FamilySession, NoticeKind } from "../features/index.ts";
@@ -15,8 +14,8 @@ import type { ImageAttachment } from "../images.ts";
 import type { GatewayEvent, HistoryEntry, SessionInfo } from "../protocol.ts";
 import type { TurnSessionStore } from "../turnSessionStore.ts";
 
-/** The shell screen a command-strip tab or command opens. */
-export type ScreenView = "chat" | "status" | "changes" | "harnesses";
+/** The shell screen a command-strip tab selects. */
+export type ScreenView = "chat" | "status" | "changes";
 
 /** Structured logger methods shared by the controllers. */
 export interface LogSink {
@@ -53,8 +52,7 @@ export interface StatusHost {
 	setShellPage(page: Component | undefined): void;
 	statusPage(): StatusPage;
 	changesPage(): ChangesPage;
-	harnessesPage(): HarnessesPage;
-	refreshHarnesses(): void;
+	refreshHarnesses?(): void;
 	disposeHarnesses?(): void;
 
 	changesCount(): number;

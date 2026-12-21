@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, visibleWidth, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { HarnessesPage } from "../src/components/HarnessesPage.ts";
+import { StatusPage, type StatusSnapshot } from "../src/components/StatusPage.ts";
 import type { FleetAcpSession, FleetOverview } from "../src/fleet.ts";
 import type {
 	HarnessActionHandlers,
@@ -838,4 +839,121 @@ test("Harnesses page ACP and job actions target the live session/job and stay co
 	assert.doesNotMatch(promptPage.text(), /\[Bhello/);
 	promptPage.page.handleInput("\x1b");
 	assert.match(promptPage.text(), /Cancelled; nothing was sent/);
+});
+
+// ─── Activity › Harnesses section ───────────────────────────────────────────
+
+test("Activity Harnesses tab embeds the live panel, keeps filter shortcuts, and delegates keys/mouse", () => {
+	let live = fixtureSnapshot();
+	const actions = makeActions();
+	let refreshCount = 0;
+	const statusSnapshot: StatusSnapshot = {
+		agents: [],
+		sessions: [],
+		shells: [],
+		tools: [],
+		mcp: [],
+		harnesses: [],
+		queued: 0,
+		approvals: 0,
+		updatedAt: "12:00:05",
+	};
+	const wrapped: HarnessActionHandlers = {
+		...actions.actions,
+		refresh: () => {
+			refreshCount += 1;
+			actions.actions.refresh();
+		},
+	};
+	const tui = {
+		terminal: { columns: 120, rows: 44 },
+		requestRender: () => {},
+	} as unknown as TUI;
+	const page = new StatusPage(
+		tui,
+		() => statusSnapshot,
+		undefined,
+		undefined,
+		() => live,
+		wrapped,
+	);
+	page.setViewportRows(44);
+	const render = (width = 120, rows = 44): string[] => {
+		page.setViewportRows(rows);
+		return page.render(width).map((line) => stripTerminalSequences(line));
+	};
+	const text = (width = 120, rows = 44): string => render(width, rows).join("\n");
+
+	// Pressing 7 selects the existing Activity tab and starts the live refresh.
+	assert.equal(page.handleInput("7"), true);
+	assert.equal(page.filterId(), "harnesses");
+	assert.equal(refreshCount, 1);
+	const lines = render();
+	assert.equal(lines.length, 44);
+	assert.ok(lines.every((line) => visibleWidth(line) <= 120));
+	const screen = text();
+	assert.match(screen, /Recent work/);
+	assert.match(screen, /\[7 Harnesses 4\]/, "the tab count comes from the merged live harness rows");
+	assert.match(screen, /◆ Installed 4\/4 · Registered 2 · Connected 2/);
+	assert.match(screen, /◆ Working 2 \(1 job · 1 ACP turn\) · Approvals 1/);
+	assert.match(screen, /❯ Claude Code/);
+	assert.match(screen, /Codex\s+.*job running/);
+	assert.doesNotMatch(screen, /Harnesses\s+·\s+live external agents/, "the embedded panel does not duplicate Activity's header");
+	assert.match(screen, /↑↓ Select\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
+
+	// Content keys are delegated to the panel; filter shortcuts still work.
+	assert.equal(page.handleInput("j"), true);
+	assert.match(text(), /❯ Codex/);
+	assert.equal(page.handleInput("k"), true);
+	assert.match(text(), /❯ Claude Code/);
+	assert.equal(page.handleInput(" "), true);
+	assert.match(text(), /update line 1\b/);
+	assert.equal(page.handleInput("r"), true);
+	assert.equal(refreshCount, 2);
+	assert.equal(page.handleInput("3"), true);
+	assert.equal(page.filterId(), "agents");
+	assert.doesNotMatch(text(), /◆ Installed 4\/4/);
+	assert.equal(page.handleInput("7"), true);
+	assert.equal(page.filterId(), "harnesses");
+	assert.match(text(), /❯ Claude Code/, "panel selection survives switching Activity tabs");
+
+	// A prompt active in the panel owns digits instead of switching filters.
+	assert.equal(page.handleInput("n"), true);
+	assert.match(text(), /Input: Run a task in Claude Code/);
+	assert.equal(page.handleInput("3"), true);
+	assert.equal(page.filterId(), "harnesses", "typing 3 inside a prompt must not jump to Agents");
+	assert.match(text(), /Prompt: 3/);
+	assert.equal(page.handleInput("\x1b"), true);
+	assert.match(text(), /Cancelled; nothing was sent/);
+	assert.equal(page.handleInput("7"), true);
+	assert.equal(page.filterId(), "harnesses");
+
+	// Mouse clicks on panel rows are offset into the embedded panel; filtering still works.
+	const before = render();
+	const codexY = before.findIndex((line) => /Codex\s+.*job running/.test(line));
+	assert.ok(codexY > 2);
+	assert.equal(page.handleMouse(clickEvent(6, codexY))?.handled, true);
+	assert.match(text(), /❯ Codex/);
+	const pageWithFilters = render();
+	const filterY = pageWithFilters.findIndex((line) => line.includes("3 Agents"));
+	const clickX = pageWithFilters[filterY]!.indexOf("3 Agents") + 2;
+	assert.equal(page.handleMouse(clickEvent(clickX, filterY))?.handled, true);
+	assert.equal(page.filterId(), "agents");
+
+	// Live snapshot refreshes flow into both the tab count and the embedded panel.
+	live = fixtureSnapshot();
+	live.fleet!.acpSessions[0]!.pendingApprovals = [];
+	live.fleet!.acpSessions[0]!.pendingApprovalCount = 0;
+	live.fleet!.acpSessions[0]!.promptState = { ...live.fleet!.acpSessions[0]!.promptState, running: false, stopReason: "end_turn" };
+	page.setFilter("harnesses");
+	assert.match(text(), /Approvals 0/);
+	assert.match(text(), /1 job · 0 ACP turns/);
+	assert.match(text(), /\[7 Harnesses 4\]/);
+
+	// Narrow widths stay inside bounds with the Activity chrome present.
+	for (const [width, rows] of [[80, 20], [56, 14], [40, 10]] as const) {
+		const narrow = render(width, rows);
+		assert.equal(narrow.length, rows);
+		for (const line of narrow) assert.ok(visibleWidth(line) <= width, `${width}x${rows}: ${JSON.stringify(line)}`);
+	}
 });

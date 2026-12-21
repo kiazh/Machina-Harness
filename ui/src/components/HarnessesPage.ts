@@ -1,7 +1,8 @@
-// Live Harnesses screen: one row per external harness (status + current work)
-// with a selectable detail pane showing background jobs, streamed progress,
-// live ACP sessions, approvals and actions. Rows refresh from the gateway
-// snapshot; selection stays keyed by harness so updates never lose the cursor.
+// Live Harnesses panel (embedded in Activity › Harnesses, also renderable
+// standalone): one row per external harness (status + current work) with a
+// selectable detail pane showing background jobs, streamed progress, live ACP
+// sessions, approvals and actions. Rows refresh from the gateway snapshot;
+// selection stays keyed by harness so updates never lose the cursor.
 
 import {
 	Key,
@@ -139,6 +140,16 @@ export class HarnessesPage implements Component {
 		const snap = this.snapshot();
 		this.applyPreferred(buildHarnessRows(snap), snap);
 		this.tui.requestRender();
+	}
+
+	/** True while a confirm/input prompt owns the keyboard. */
+	promptActive(): boolean {
+		return this.prompt !== undefined;
+	}
+
+	/** Drop any open prompt when Activity switches away from Harnesses. */
+	resetPrompt(): void {
+		this.prompt = undefined;
 	}
 
 	dispose(): void {
@@ -580,11 +591,20 @@ export class HarnessesPage implements Component {
 	}
 
 	render(width: number): string[] {
-		const columns = Math.max(1, width);
 		const rows = Math.max(1, this.viewportRows ?? this.tui.terminal.rows ?? 24);
+		return this.renderRows(width, rows, false);
+	}
+
+	/** Render only the body (no page title row) for Activity's Harnesses tab. */
+	renderEmbedded(width: number, rows: number): string[] {
+		return this.renderRows(width, Math.max(1, rows), true);
+	}
+
+	private renderRows(width: number, rows: number, embedded: boolean): string[] {
+		const columns = Math.max(1, width);
 		let lines: string[];
 		try {
-			lines = this.build(columns, rows);
+			lines = this.build(columns, rows, embedded);
 		} catch (error) {
 			log.error("render.failed", { error: describeError(error) });
 			lines = [
@@ -596,7 +616,7 @@ export class HarnessesPage implements Component {
 		return lines.slice(0, rows).map((line) => truncateToWidth(line, columns, "", true));
 	}
 
-	private build(width: number, rows: number): string[] {
+	private build(width: number, rows: number, embedded = false): string[] {
 		const columns = Math.max(1, width);
 		const snap = this.snapshot();
 		const allRows = buildHarnessRows(snap);
@@ -608,14 +628,16 @@ export class HarnessesPage implements Component {
 		this.hitboxes = [];
 		this.wheelRegions = [];
 
-		const right = snap.updatedAt
-			? `Updated ${lineText(snap.updatedAt)}${snap.interop?.refreshing ? " · refreshing" : ""}  `
-			: snap.loading ? "Refreshing…  " : "";
-		push(between(
-			`  ${theme.bold(theme.text("Harnesses"))}${columns >= 52 ? theme.muted("  ·  live external agents") : ""}`,
-			columns >= 52 ? theme.muted(right) : "",
-			columns,
-		));
+		if (!embedded) {
+			const right = snap.updatedAt
+				? `Updated ${lineText(snap.updatedAt)}${snap.interop?.refreshing ? " · refreshing" : ""}  `
+				: snap.loading ? "Refreshing…  " : "";
+			push(between(
+				`  ${theme.bold(theme.text("Harnesses"))}${columns >= 52 ? theme.muted("  ·  live external agents") : ""}`,
+				columns >= 52 ? theme.muted(right) : "",
+				columns,
+			));
+		}
 
 		const summary = harnessSummaryLines(allRows);
 		if (summary.length > 0) {

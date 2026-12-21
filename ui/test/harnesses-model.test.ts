@@ -391,8 +391,9 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
-function controllerHarness(initialScreen: ScreenView = "harnesses") {
-	let screen: ScreenView = initialScreen;
+function controllerHarness(initialVisible = true) {
+	let screen: ScreenView = "status";
+	let visible = initialVisible;
 	let currentSessionId: string | undefined = "sess-current";
 	let exiting = false;
 	let renders = 0;
@@ -411,9 +412,10 @@ function controllerHarness(initialScreen: ScreenView = "harnesses") {
 		},
 		currentSessionId: () => currentSessionId,
 		screen: () => screen,
+		visible: () => visible,
 		isExiting: () => exiting,
 		openFamily: async (sessionId: string) => { opened.push(sessionId); },
-		closeScreen: () => { closed += 1; screen = "chat"; },
+		closeScreen: () => { closed += 1; screen = "chat"; visible = false; },
 		requestRender: () => { renders += 1; },
 	};
 	const controller = new HarnessesController(host);
@@ -426,6 +428,7 @@ function controllerHarness(initialScreen: ScreenView = "harnesses") {
 		closed: () => closed,
 		renders: () => renders,
 		setScreen: (value: ScreenView) => { screen = value; },
+		setVisible: (value: boolean) => { visible = value; },
 		setCurrentSessionId: (value: string | undefined) => { currentSessionId = value; },
 		setExiting: (value: boolean) => { exiting = value; },
 		setAutoRespond: (handler: typeof autoRespond) => { autoRespond = handler; },
@@ -438,7 +441,7 @@ const GOOD_FLEET = overview({
 });
 
 test("HarnessesController refreshes all three live sources, coalesces, and fences off-screen work", async () => {
-	const h = controllerHarness("chat");
+	const h = controllerHarness(false);
 	const { controller } = h;
 	try {
 		assert.equal(controller.snapshot().loading, true);
@@ -447,7 +450,8 @@ test("HarnessesController refreshes all three live sources, coalesces, and fence
 		controller.requestRefresh();
 		assert.equal(h.requests.length, 0);
 
-		h.setScreen("harnesses");
+		h.setScreen("status");
+		h.setVisible(true);
 		const live = controller.refresh();
 		assert.deepEqual(h.requests.map((r) => r.method), ["interop.list", "fleet.overview", "interop.jobs"]);
 		assert.deepEqual(h.requests[2]!.params, {}, "jobs are listed across all sessions");
@@ -477,6 +481,7 @@ test("HarnessesController refreshes all three live sources, coalesces, and fence
 		// Switching away while a refresh is in flight publishes nothing.
 		h.requests.length = 0;
 		const fenced = controller.refresh();
+		h.setVisible(false);
 		h.setScreen("chat");
 		h.pending[6]!.d.resolve(list([harnessRow({ key: "other", label: "Other" })]));
 		h.pending[7]!.d.resolve(GOOD_FLEET);
@@ -485,7 +490,8 @@ test("HarnessesController refreshes all three live sources, coalesces, and fence
 		assert.equal(controller.snapshot().interop?.harnesses[0]?.key, "codex", "late off-screen result is discarded");
 
 		// Exit also fences a late response.
-		h.setScreen("harnesses");
+		h.setScreen("status");
+		h.setVisible(true);
 		const exitingRefresh = controller.refresh();
 		h.setExiting(true);
 		h.pending[9]!.d.resolve(list([]));
@@ -499,7 +505,7 @@ test("HarnessesController refreshes all three live sources, coalesces, and fence
 });
 
 test("HarnessesController keeps last known data marked stale, rejects invalid payloads, and clears on recovery", async () => {
-	const h = controllerHarness("harnesses");
+	const h = controllerHarness(true);
 	const { controller } = h;
 	try {
 		const load = controller.refresh();
@@ -561,7 +567,8 @@ test("HarnessesController keeps last known data marked stale, rejects invalid pa
 		const freshController = new HarnessesController({
 			request: async () => { throw new Error("gateway down"); },
 			currentSessionId: () => undefined,
-			screen: () => "harnesses",
+			screen: () => "status",
+			visible: () => true,
 			isExiting: () => false,
 			openFamily: async () => {},
 			closeScreen: () => {},
@@ -578,7 +585,7 @@ test("HarnessesController keeps last known data marked stale, rejects invalid pa
 });
 
 test("harness.job events apply immediately, survive an older in-flight poll, and stay capped", async () => {
-	const h = controllerHarness("harnesses");
+	const h = controllerHarness(true);
 	const { controller } = h;
 	try {
 		const load = controller.refresh();
@@ -620,7 +627,6 @@ test("harness.job events apply immediately, survive an older in-flight poll, and
 		controller.setJob(job({ id: "job-after-dispose" }));
 		assert.equal(h.renders(), rendersBefore);
 		assert.ok(!controller.snapshot().jobs.some((entry) => entry.id === "job-after-dispose"));
-		h.setScreen("chat");
 	} finally {
 		controller.dispose();
 	}
@@ -629,7 +635,7 @@ test("harness.job events apply immediately, survive an older in-flight poll, and
 // ─── Controller actions ─────────────────────────────────────────────────────
 
 test("HarnessesController actions map onto governed gateway RPCs and report honest outcomes", async () => {
-	const h = controllerHarness("harnesses");
+	const h = controllerHarness(true);
 	const { controller } = h;
 	const calls: Array<{ method: string; params: Record<string, unknown> | undefined }> = [];
 	let responses: Record<string, unknown> = {};
@@ -648,7 +654,7 @@ test("HarnessesController actions map onto governed gateway RPCs and report hone
 	try {
 		// Seed interop data (run deadline + label) with one live refresh.
 		await controller.refresh();
-		h.setScreen("chat"); // action RPCs are tested without trailing refresh traffic
+		h.setVisible(false); // action RPCs are tested without trailing refresh traffic
 
 		responses = {
 			"interop.enable": {
@@ -703,7 +709,8 @@ test("HarnessesController actions map onto governed gateway RPCs and report hone
 		const noDeadline = new HarnessesController({
 			request: async <T,>() => ({ harnesses: [] } as T),
 			currentSessionId: () => "sess-current",
-			screen: () => "chat",
+			screen: () => "status",
+			visible: () => true,
 			isExiting: () => false,
 			openFamily: async () => {},
 			closeScreen: () => {},
@@ -759,7 +766,7 @@ test("HarnessesController actions map onto governed gateway RPCs and report hone
 		assert.deepEqual(failed, { ok: false, message: "Cancel ACP turn failed: gateway offline" });
 
 		// openSession navigates to the conversation and closes the page if needed.
-		h.setScreen("harnesses");
+		h.setScreen("status");
 		await controller.openSession("child-session");
 		assert.deepEqual(h.opened, ["child-session"]);
 		assert.equal(h.closed(), 1);
