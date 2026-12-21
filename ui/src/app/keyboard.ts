@@ -79,7 +79,6 @@ export interface KeyboardHost {
 	readonly footer: KeyboardFooter;
 	readonly transcript: KeyboardTranscript;
 	readonly keybindings: AppKeybindings;
-
 	// Shell state and geometry. Read live: a key can change the screen mid-route.
 	screen(): ScreenView;
 	activeRegion(): FocusRegion;
@@ -395,9 +394,8 @@ export class KeyboardRouter {
 				return { consume: true };
 			}
 			if (this.host.keybindings.matches(data, "shortcuts") || questionKey) return this.host.openShortcutReference();
-			if (this.host.screen() === "status") this.host.statusPage().handleInput(data);
-			else if (this.host.screen() === "changes") this.host.changesPage().handleInput(data);
-			else this.host.harnessesPage().handleInput(data);
+			const page = this.host.screen() === "status" ? this.host.statusPage() : this.host.screen() === "changes" ? this.host.changesPage() : this.host.harnessesPage();
+			page.handleInput(data);
 			return { consume: true };
 		}
 

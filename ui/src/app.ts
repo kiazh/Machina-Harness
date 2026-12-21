@@ -334,15 +334,7 @@ export class App implements FeatureHost {
 		this.approvals = new ApprovalController(this.approvalHost());
 		this.sessions = new SessionController(this.sessionHost());
 		this.status = new StatusController(this.statusHost());
-		this.harnesses = new HarnessesController({
-			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
-			currentSessionId: () => this.current?.id,
-			screen: () => this.view,
-			isExiting: () => this.exiting,
-			openFamily: (sessionId) => this.sessions.openFamily(sessionId),
-			closeScreen: () => this.closeScreen(),
-			requestRender: () => this.tui.requestRender(),
-		});
+		this.harnesses = new HarnessesController(this.harnessesControllerHost());
 		this.fleet = new FleetController({
 			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
 			currentSessionId: () => this.current?.id,
@@ -526,6 +518,28 @@ export class App implements FeatureHost {
 		};
 	}
 
+	private harnessesControllerHost() {
+		return {
+			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
+			currentSessionId: () => this.current?.id,
+			screen: () => this.view,
+			isExiting: () => this.exiting,
+			openFamily: (sessionId: string) => this.sessions.openFamily(sessionId),
+			closeScreen: () => this.closeScreen(),
+			requestRender: () => this.tui.requestRender(),
+		};
+	}
+
+	private screenPageHost() {
+		return {
+			statusPage: () => this.statusPage,
+			changesPage: () => this.changesPage,
+			harnessesPage: () => this.harnessesPage,
+			refreshHarnesses: () => { void this.harnesses.refresh(); },
+			disposeHarnesses: () => this.harnesses.dispose(),
+		};
+	}
+
 	private statusHost(): StatusHost {
 		return {
 			tui: this.tui,
@@ -539,11 +553,7 @@ export class App implements FeatureHost {
 			screen: () => this.view,
 			setScreen: (view) => { this.view = view; },
 			setShellPage: (page) => this.shell.setPage(page),
-			statusPage: () => this.statusPage,
-			changesPage: () => this.changesPage,
-			harnessesPage: () => this.harnessesPage,
-			refreshHarnesses: () => { void this.harnesses.refresh(); },
-			disposeHarnesses: () => this.harnesses.dispose(),
+			...this.screenPageHost(),
 			changesCount: () => this.changes.badgeCount(),
 			changesError: () => this.changes.errorMessage(),
 			setChangesError: (text) => this.changes.setError(text),

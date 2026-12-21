@@ -502,8 +502,9 @@ test("Harnesses page handles cached, loading, empty, stale, offline and narrow s
 	assert.match(narrow.text(56, 20), /Idle —|Harnesses/);
 	assert.match(narrow.text(40, 10), /Harnesses/);
 
-	// Deterministic replay and hostile text sanitization.
+	// Deterministic replay and hostile text sanitization (no wall-clock elapsed).
 	const source = fixtureSnapshot();
+	source.fleet!.acpSessions[0]!.promptState.startedAt = null;
 	source.jobs[0]!.task = "Fix \x1b[2Jowned\nnext line";
 	source.fleet!.acpSessions[0]!.historyTail[9] = { type: "text", content: "\x1b]0;title\x07update line 10\x00tail" };
 	const hostile = pageHarness(source);

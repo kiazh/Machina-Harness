@@ -104,12 +104,8 @@ export interface ChangesHost {
 	closeScreen(): void;
 	transcriptNotice(text: string, kind: NoticeKind): void;
 }
-
 /** A dialog overlay that an approval dock can temporarily hide and restore. */
-export interface DockDialog {
-	readonly handle: OverlayHandle;
-	hidden: boolean;
-}
+export interface DockDialog { readonly handle: OverlayHandle; hidden: boolean; }
 
 /** The transcript operations an approval or question card needs. */
 export interface ApprovalTranscript {

@@ -25,7 +25,15 @@ import {
 } from "./statusRefresh.ts";
 import { sanitizeDisplay } from "../design/text.ts";
 import type { FleetActivityState } from "../fleet.ts";
-import type { ScreenView, StatusHost } from "./contracts.ts";
+import type { StatusHost } from "./contracts.ts";
+import {
+	disposePage,
+	navView,
+	pageFor,
+	refreshScreen,
+	startScreen,
+	type ScreenPage,
+} from "./statusScreens.ts";
 import {
 	type HarnessJobView,
 	type RsiProposalView,
@@ -149,9 +157,7 @@ export class StatusController {
 			.pop() ?? "";
 		const screen = this.host.screen();
 		return {
-			// Harnesses is a command-opened page outside the three-tab strip;
-			// keep Chat marked while Esc returns to the draft it covers.
-			view: screen === "status" ? "activity" : screen === "changes" ? "changes" : "chat",
+			view: navView(screen),
 			title: this.host.current()?.title ?? "",
 			project,
 			branch: this.host.footer.branch,
@@ -296,48 +302,37 @@ export class StatusController {
 		}
 	}
 
-	openScreen(screen: Exclude<ScreenView, "chat">): void {
+	openScreen(screen: ScreenPage): void {
 		if (this.host.isExiting()) return;
 		this.host.log.info("screen.open", { screen, session: this.host.current()?.id ?? null, current: this.host.screen() });
 		if (this.host.screen() === screen) {
-			if (screen === "status") void this.refresh();
-			else if (screen === "changes") this.host.refreshChanges();
-			else this.host.refreshHarnesses();
+			refreshScreen(this.host, screen, () => { void this.refresh(); });
 			this.host.tui.requestRender();
 			return;
 		}
 		this.clearScreenTimer();
 		this.disposeActivePage();
 		this.host.setScreen(screen);
-		const page = screen === "status"
-			? this.host.statusPage()
-			: screen === "changes"
-				? this.host.changesPage()
-				: this.host.harnessesPage();
+		const page = pageFor(this.host, screen);
 		this.host.setShellPage(page);
 		this.host.tui.setFocus(page);
 		this.host.footer.keyHint = "";
-		if (screen === "status") {
-			this.defaultPending = true;
-			this.updatedAt = "";
-			this.error = "";
-			this.slowRefreshAt = 0;
-			this.host.refreshFamily();
-			void this.refresh();
-		} else if (screen === "changes") {
-			this.host.setChangesError("");
-			this.host.syncChangesSelection();
-			this.host.ensureChangesDiff();
-			this.host.refreshChanges();
-		} else {
-			this.host.refreshHarnesses();
-		}
+		startScreen(this.host, screen, {
+			resetStatus: () => this.resetStatusForOpen(),
+			refreshStatus: () => { void this.refresh(); },
+		});
 		this.timer = setInterval(() => {
-			if (this.host.screen() === "status") void this.refresh();
-			else if (this.host.screen() === "changes") this.host.refreshChanges();
-			else if (this.host.screen() === "harnesses") this.host.refreshHarnesses();
+			refreshScreen(this.host, this.host.screen(), () => { void this.refresh(); });
 		}, 3_000);
 		this.host.tui.requestRender();
+	}
+
+	private resetStatusForOpen(): void {
+		this.defaultPending = true;
+		this.updatedAt = "";
+		this.error = "";
+		this.slowRefreshAt = 0;
+		this.host.refreshFamily();
 	}
 
 	closeScreen(): void {
@@ -346,9 +341,7 @@ export class StatusController {
 		this.host.log.info("screen.close", { screen: previous });
 		this.host.setScreen("chat");
 		this.clearScreenTimer();
-		if (previous === "status") this.host.statusPage().dispose();
-		else if (previous === "changes") this.host.changesPage().dispose();
-		else this.host.harnessesPage().dispose();
+		disposePage(this.host, previous);
 		this.host.setShellPage(undefined);
 		this.host.footer.keyHint = "";
 		// A pending decision takes focus back on return; otherwise the composer.
@@ -364,17 +357,13 @@ export class StatusController {
 	}
 
 	private disposeActivePage(): void {
-		if (this.host.screen() === "status") this.host.statusPage().dispose();
-		else if (this.host.screen() === "changes") this.host.changesPage().dispose();
-		else if (this.host.screen() === "harnesses") this.host.harnessesPage().dispose();
+		disposePage(this.host, this.host.screen());
 	}
 
 	/** App teardown: retire the refresh timer and the retained pages. */
 	dispose(): void {
 		this.clearScreenTimer();
-		this.host.statusPage().dispose();
-		this.host.changesPage().dispose();
-		if (typeof this.host.harnessesPage === "function") this.host.harnessesPage().dispose();
+		for (const screen of ["status", "changes", "harnesses"] as const) disposePage(this.host, screen);
 		this.host.disposeHarnesses?.();
 	}
 
