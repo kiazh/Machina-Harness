@@ -380,6 +380,9 @@ def _prepare_stdio_launch(
         "HOME": str(home),
         "PLUGIN_ROOT": root_s,
         "PLUGIN_DATA": data_s,
+        # The fixture's clean PATH intentionally lacks the host interpreter;
+        # point the launcher at the Python running this suite.
+        "MACHINA_CONTEXT_OS_PYTHON": sys.executable,
     }
     if extra_base_env:
         env.update(extra_base_env)
@@ -769,6 +772,7 @@ def test_opencode_style_client_maps_skill_and_mcp_config_and_runs(tmp_path: Path
         "HOME": str(tmp_path / "home"),
         "PLUGIN_ROOT": root_s,
         "PLUGIN_DATA": data_s,
+        "MACHINA_CONTEXT_OS_PYTHON": sys.executable,
         **local["environment"],
     }
     rpc = StdioMCPClient(local["command"], BUNDLED_11.resolve(), env)

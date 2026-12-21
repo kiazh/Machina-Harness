@@ -35,6 +35,9 @@ def installation(tmp_path, monkeypatch):
     target = tmp_path / "Applications" / desktop.APP_NAME
     env_file = tmp_path / ".env"
     monkeypatch.setenv("MACHINA_NOTCH_TOKEN_FILE", str(home / "notch.token"))
+    # These tests exercise the macOS provisioning state machine on every CI
+    # host; the real host-OS gate is covered by the portability suite.
+    monkeypatch.setattr(desktop, "supported", lambda: True)
     monkeypatch.setattr("machina.core.config.config.get", lambda _key: str(home))
     monkeypatch.setattr(desktop, "_wait_for_swift", Mock())
     monkeypatch.setattr(desktop, "_ensure_signing_identity", Mock(return_value="FIXTURE-IDENTITY"))

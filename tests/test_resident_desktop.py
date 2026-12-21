@@ -11,6 +11,12 @@ import pytest_asyncio
 from machina.permissions.policy import build_request, decide
 
 
+@pytest.fixture(autouse=True)
+def _macos_desktop_validation_host(monkeypatch):
+    """Action/sequence validation is pure; delivery itself stays macOS-only."""
+    monkeypatch.setattr("machina.resident.platform_support.is_macos", lambda: True)
+
+
 def test_focused_press_still_requires_review_in_full_mode():
     from machina.resident.desktop import action_spec
 

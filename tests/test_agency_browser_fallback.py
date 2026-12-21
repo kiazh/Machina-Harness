@@ -57,7 +57,9 @@ def test_resident_worker_fallback_is_actionable_and_fail_closed() -> None:
     assert "untrusted data" in text
 
 
-def test_desktop_step_error_teaches_the_allowed_shape() -> None:
+def test_desktop_step_error_teaches_the_allowed_shape(monkeypatch) -> None:
+    # Pure validation contract; delivery is macOS-only and tested separately.
+    monkeypatch.setattr("machina.resident.platform_support.is_macos", lambda: True)
     with pytest.raises(ToolError) as caught:
         sequence_spec(
             {
