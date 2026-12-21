@@ -78,20 +78,20 @@ const gatewayToken = crypto.randomBytes(32).toString("hex");
 const client = new GatewayClient({ python, token: gatewayToken, env: { MACHINA_GATEWAY_TOKEN: gatewayToken } });
 client.start();
 const uiModules = await Promise.all([
-	import("@earendil-works/pi-tui"),
 	import("./design/terminal.ts"),
 	import("./clipboard.ts"),
+	import("./chatTui.ts"),
 	import("./app.ts"),
 ]).catch(async (error: unknown) => {
 	await client.stop();
 	throw error;
 });
-const [{ TuiAltScreen }, { ThemedTerminal }, { tuiClipboardOptions }, { App }] = uiModules;
+const [{ ThemedTerminal }, { tuiClipboardOptions }, { createMachinaTui }, { App }] = uiModules;
 // Fullscreen alternate buffer, Codex style: the app owns the display and the
 // composer docks to the bottom (see App's layout root). Restored on exit.
 // Selection copy must hit the real clipboard (pbcopy/wl-copy/Set-Clipboard);
 // the framework's OSC 52 fallback lies "Copied!" on terminals that ignore it.
-const tui = new TuiAltScreen(new ThemedTerminal(), undefined, undefined, {
+const tui = createMachinaTui(new ThemedTerminal(), {
 	...tuiClipboardOptions(),
 	wheelScrollLines: 3,
 });

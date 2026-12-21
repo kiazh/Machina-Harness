@@ -25,6 +25,7 @@ import {
 	mixColors,
 	parseColor,
 	rgbColor,
+	sliceByColumn,
 	stripTerminalSequences,
 	styleTextWithAnsi,
 	truncateToWidth,
@@ -1664,6 +1665,81 @@ export function selectionInk(name: string = currentSkin): string {
 /** Selected-row fill hex for a skin (accent bg; codex uses its own fill). */
 export function selectionFill(name: string = currentSkin): string {
 	return colorToHex(skinSelectionFill[name] ?? skinSelectionFill["default"]!);
+}
+
+/** Length of one ANSI/OSC/APC escape sequence at *pos*, or 0 when plain. */
+function escapeLength(text: string, pos: number): number {
+	if (text.charCodeAt(pos) !== 0x1b) return 0;
+	const next = text[pos + 1];
+	if (next === "[") {
+		let i = pos + 2;
+		while (i < text.length) {
+			const code = text.charCodeAt(i);
+			if (code >= 0x40 && code <= 0x7e) return i + 1 - pos;
+			i += 1;
+		}
+		return text.length - pos;
+	}
+	if (next === "]" || next === "_" || next === "P" || next === "^") {
+		let i = pos + 2;
+		while (i < text.length) {
+			if (text[i] === "\x07") return i + 1 - pos;
+			if (text[i] === "\x1b" && text[i + 1] === "\\") return i + 2 - pos;
+			i += 1;
+		}
+		return text.length - pos;
+	}
+	return Math.min(2, text.length - pos);
+}
+
+/** Inline selection open/close marks matching the active skin and canvas. */
+function selectionMarks(): { open: string; close: string } {
+	if (!opaqueBackground) return { open: "\x1b[1m\x1b[7m", close: "\x1b[27m\x1b[22m" };
+	const { ink, fill } = selectionColors();
+	return {
+		open: `\x1b[1m${foregroundAnsi(ink, mode)}${bgAnsi(fill)}`,
+		close: "\x1b[22m\x1b[49m\x1b[39m",
+	};
+}
+
+/**
+ * Highlight an ANSI-bearing span with the skin selection fill/ink. Every SGR
+ * reset inside the span re-asserts the highlight so nested component styles
+ * cannot punch holes in the selection.
+ */
+export function styleSelectionText(text: string): string {
+	if (!text) return "";
+	const { open, close } = selectionMarks();
+	let result = open;
+	let plainStart = 0;
+	let index = 0;
+	while (index < text.length) {
+		const length = escapeLength(text, index);
+		if (length === 0) {
+			index += 1;
+			continue;
+		}
+		if (index > plainStart) result += text.slice(plainStart, index);
+		const code = text.slice(index, index + length);
+		result += code;
+		if (code.endsWith("m")) result += open;
+		index += length;
+		plainStart = index;
+	}
+	if (plainStart < text.length) result += text.slice(plainStart);
+	return `${result}${close}`;
+}
+
+/** Highlight visible columns [startCol, endCol) of one rendered line. */
+export function styleSelectionColumns(line: string, startCol: number, endCol: number): string {
+	const width = visibleWidth(line);
+	const start = Math.max(0, Math.min(width, Math.floor(startCol)));
+	const end = Math.max(0, Math.min(width, Math.floor(endCol)));
+	if (end <= start) return line;
+	const before = sliceByColumn(line, 0, start, true);
+	const middle = sliceByColumn(line, start, end - start, true);
+	const after = sliceByColumn(line, end, Math.max(0, width - end), true);
+	return `${before}${styleSelectionText(middle)}${after}`;
 }
 
 /** Selected-row fill, Codex style: accent bg with a contrast-checked ink. */

@@ -24,6 +24,7 @@ export const SHORTCUT_ROWS: readonly ShortcutRow[] = [
 	{ value: "exit", context: "Composer", label: "Ctrl+D — exit", description: "When input is empty and idle" },
 	{ value: "clear", context: "Composer", label: "Ctrl+L - clear chat", description: "When idle" },
 	{ value: "tools", context: "Composer", label: "Ctrl+O - expand or collapse the last tool", description: "Click any tool header to toggle it too. Expanded output stays inside the transcript." },
+	{ value: "copy", context: "Composer", label: "Ctrl+A — copy chat or prompt text", description: "Copies only the chat transcript text when the prompt is empty, or the whole prompt draft when it has text. Drag over the chat or prompt to highlight and copy part of it; the header, sidebar, composer chrome and footer are never included." },
 	{ value: "complete", context: "Composer", label: "Tab — complete", description: "Commands and arguments" },
 	{ value: "words", context: "Composer", label: "Ctrl+←/→ — move by word", description: "Alt+B / Alt+F also move by word when a terminal does not forward Ctrl+Arrow" },
 	{ value: "subagents", context: "Composer", label: "↓ — subagent menu", description: "On empty input: switch between the main session and its subagents" },

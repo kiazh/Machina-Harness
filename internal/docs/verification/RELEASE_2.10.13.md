@@ -28,6 +28,15 @@ transports and Windows support, and crash-safe in-terminal restart/live reload.
     Disconnect ACP, Approve/Deny, Open session, ship plan/execute/abort,
     worktree cleanup, trigger pause/resume, delivery approve/reject, and team
     inspection. Hosts without pages keep the action picker fallback.
+- **Chat copy and selection stay inside the chat**:
+  - `Ctrl+A` copies only the chat transcript text when the prompt is empty, or
+    selects and copies the whole prompt draft when it has text — never the nav
+    strip, sidebar, composer chrome, or footer. Navigation collapses a selection.
+  - Mouse drag over the transcript or prompt highlights text with the active
+    skin's contrast-checked selection colors and copies the selected span on
+    release. Prompt selection is a real edit selection: `Ctrl+C` copies it,
+    Shift+arrows/Home/End extend it, typing replaces it, and Backspace/Delete
+    remove it.
 - **Machina Receipts**: signed, verifiable Work Receipts with evidence views in
   Changes and export/verify commands.
 - **Context OS**: standalone local context server/plugin with provenance-tagged
@@ -49,15 +58,15 @@ transports and Windows support, and crash-safe in-terminal restart/live reload.
 
 - CI run on the release commit: full `lint-and-test`, `verification`, `ui`,
   `docker`, `native-notch`, and Windows/macOS cross-platform jobs.
-- Architecture ratchet clean; UI typecheck, tests and eslint clean (1,562 UI
+- Architecture ratchet clean; UI typecheck, tests and eslint clean (1,568 UI
   tests passed, 7 skipped).
 - Repository smoke suite, disposable PostgreSQL suite and pinned external
   contracts run in CI on the release commit.
 - Release artifacts rebuilt reproducibly from the tagged commit:
   - `machina-harness-2.10.13.tgz`:
-    `44cbb85e4c7440f522570a3b0e2a1d0c68252e96a7505bbcad1808a6abc60562`
+    `eb9b6d79b498a16a1742942f0448a71d615d33fcfc6650423cd0bfdabf2b1ed9`
   - `machina-setup-source-2.10.13.tar.gz`:
-    `f3e168a8f328479e248d33b3167d525d639ac58da50b301b5686e32fd796887f`
+    `9b9e8206c59b85593bf8a013873a653c76c76ee4c3702aace4be636758575aee`
 
 ## Install / update
 

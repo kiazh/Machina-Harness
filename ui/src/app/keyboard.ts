@@ -118,6 +118,7 @@ export interface KeyboardHost {
 	openShortcutReference(): { consume: boolean };
 
 	// Chat, composer and agent-family actions.
+	copyChatText?(): void;
 	familyCount(): number;
 	cycleFamily(direction: 1 | -1): void | Promise<void>;
 	closeFamilyCurrent(): void | Promise<void>;
@@ -409,6 +410,7 @@ export class KeyboardRouter {
 			}
 			return undefined;
 		}
+		if (this.host.activeRegion() === "chat-composer" && matchesKey(data, Key.ctrl("a"))) { this.host.copyChatText?.(); return { consume: true }; }
 		if (this.host.screen() === "chat" && this.host.activeRegion() !== "editor" && matchesKey(data, Key.ctrl("o"))) {
 			if (this.host.transcript.toggleLastTool()) return { consume: true };
 		}
@@ -476,11 +478,9 @@ export class KeyboardRouter {
 		}
 
 		if (this.host.keybindings.matches(data, "stop")) {
-			// A focused editor owns Ctrl+C while it has selected text; the
-			// global exit/cancel/clear route must not preempt a copy.
-			if (this.host.activeRegion() === "editor" && this.host.editorHasSelection()) {
-				return undefined;
-			}
+			// A focused editor or selected prompt draft owns Ctrl+C for copying.
+			const region = this.host.activeRegion();
+			if ((region === "editor" || region === "chat-composer") && this.host.editorHasSelection()) return undefined;
 			if (this.host.isRunning()) this.host.cancel();
 			else if (this.host.editor.getText() || this.host.hasPendingImageLoads()) { this.host.editor.setText(""); this.host.clearImages(); }
 			else void this.host.exit();

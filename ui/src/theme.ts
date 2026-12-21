@@ -27,6 +27,8 @@ export {
 	setOpaqueBackground,
 	setSkin,
 	styleComposerText,
+	styleSelectionColumns,
+	styleSelectionText,
 	surfaceLine,
 	skinArt,
 	skinBase,

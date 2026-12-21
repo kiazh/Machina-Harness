@@ -304,6 +304,9 @@ export class App implements FeatureHost {
 		);
 		this.composer = new ComposerBox(tui, editorTheme, { paddingX: 1 });
 		this.editor = this.composer.editor;
+		this.composer.editor.onCopySelection = (text) => {
+			void this.copyText(text).then((ok) => this.flash(ok ? "Copied!" : "Copy failed", ok ? undefined : 5000));
+		};
 		// Caret blink: the composer's block obeys the shared phase, and every
 		// draft edit re-derives whether a caret is actually on screen (an empty
 		// composer shows only the placeholder, so it must not burn renders).
@@ -681,6 +684,7 @@ export class App implements FeatureHost {
 			closeScreen: () => this.closeScreen(),
 			selectNav: (view) => this.selectNav(view),
 			openShortcutReference: () => this.openShortcutReference(),
+			copyChatText: () => this.copyChatText(),
 			familyCount: () => this.familyRows().length,
 			cycleFamily: (direction) => this.cycleFamily(direction),
 			closeFamilyCurrent: async () => { await this.sessions.closeCurrentFamily(); },
@@ -702,7 +706,9 @@ export class App implements FeatureHost {
 			restoreSplit: () => this.workspaceHostSurface?.restoreSplit(),
 			toggleChatMaximize: () => this.workspaceHostSurface?.toggleChatMaximize(),
 			toggleEditorMaximize: () => this.workspaceHostSurface?.toggleEditorMaximize(),
-			editorHasSelection: () => this.integration?.view.hasSelection() ?? false,
+			editorHasSelection: () => this.activeRegion === "chat-composer"
+				? this.composer.editor.hasSelection()
+				: (this.integration?.view.hasSelection() ?? false),
 			handleEditorInput: (data) => { this.integration?.view.handleInput(data); },
 			openQuickOpen: () => this.workspaceCoordinator.openQuickOpen(),
 			closeActiveWorkspaceTab: () => this.workspaceCoordinator.closeActiveWorkspaceTab(),
@@ -972,6 +978,33 @@ export class App implements FeatureHost {
 	}
 
     copyText(text: string): Promise<boolean> { return copyClipboardText(text); }
+
+	private flash(message: string, durationMs?: number): void {
+		const tui = this.tui as TUI & { flash?: (message: string, durationMs?: number) => void };
+		tui.flash?.(message, durationMs);
+	}
+
+	/**
+	 * Ctrl+A from Chat: copy only the text the user owns in the active text
+	 * surface — the prompt draft when it has text, otherwise the complete chat
+	 * transcript pane rendered at its last layout width. Never the chrome.
+	 */
+	copyChatText(): void {
+		const draft = this.composer.editor.getText();
+		if (draft.length > 0) {
+			this.composer.editor.selectAllDraft();
+			this.tui.requestRender();
+			const selected = this.composer.editor.getText();
+			void this.copyText(selected).then((ok) => this.flash(ok ? "Copied draft!" : "Copy failed", ok ? undefined : 5000));
+			return;
+		}
+		const text = this.transcriptView.copyText(this.tui.terminal.columns ?? 80);
+		if (!text) {
+			this.flash("Nothing to copy", 1600);
+			return;
+		}
+		void this.copyText(text).then((ok) => this.flash(ok ? "Copied chat!" : "Copy failed", ok ? undefined : 5000));
+	}
 
 	/**
 	 * FeatureHost: place *text* in the composer draft without submitting

@@ -23,7 +23,7 @@ import { hasTerminalPasteResidue, sanitizeDisplay, sanitizePastedText } from "./
 import { LIMITS } from "./design/tokens.ts";
 import { transcriptInset } from "./design/spacing.ts";
 import { Menu } from "./components/Menu.ts";
-import { isOpaqueBackground, styleComposerText, surfaceLine, theme } from "./theme.ts";
+import { isOpaqueBackground, styleComposerText, styleSelectionColumns, surfaceLine, theme } from "./theme.ts";
 
 export { Footer } from "./components/Footer.ts";
 
@@ -217,9 +217,38 @@ function stripFakeComposerCursor(line: string): string {
  * filled rows, so the input reads as one solid block instead of ruled lines.
  * Scroll position survives via a muted `↑ N more` marker.
  */
+interface EditorVisualLine {
+	logicalLine: number;
+	startCol: number;
+	length: number;
+}
+
+/** Runtime-private pi-tui Editor members ComposerInput reuses for selection. */
+interface EditorInternals {
+	state: { lines: string[]; cursorLine: number; cursorCol: number };
+	scrollOffset: number;
+	renderedVisibleLineCount: number;
+	lastWidth: number;
+	preferredVisualCol: number | null;
+	snappedFromCursorCol: number | null;
+	moveCursor(deltaLine: number, deltaCol: number): void;
+	moveWordBackwards(): void;
+	moveWordForwards(): void;
+	moveToLineStart(): void;
+	moveToLineEnd(): void;
+	setCursorCol(col: number): void;
+	pushUndoSnapshot(): void;
+	cancelAutocomplete(): void;
+	exitHistoryBrowsing(): void;
+	buildVisualLineMap(width: number): EditorVisualLine[];
+	segment(text: string, mode: "grapheme" | "word"): Iterable<{ segment: string; index: number }>;
+}
+
 export class ComposerInput extends Editor {
-    onPaste?: (text: string) => boolean;
-    onSubmitBlocked?: () => boolean;
+	onPaste?: (text: string) => boolean;
+	onSubmitBlocked?: () => boolean;
+	/** Copy a selected draft span through the host clipboard path. */
+	onCopySelection?: (text: string) => void;
 	/** ComposerBox's editable-row budget for the draft window (setMaxRows). */
 	windowRows: number = LIMITS.composerMaxRows;
 	/**
@@ -229,40 +258,215 @@ export class ComposerInput extends Editor {
 	 * the composer stays usable without a host.
 	 */
 	cursorBlockVisible: () => boolean = () => true;
-    private attachmentPaste: string | undefined;
+	private attachmentPaste: string | undefined;
+	private selectionAnchorOffset: number | undefined;
+	private dragSelecting = false;
 
-    override handleInput(data: string): void {
-        // A terminal with mouse reporting can deliver a raw SGR mouse report if
-        // the host did not decode it. Never let that leak into the draft.
-        // eslint-disable-next-line no-control-regex -- raw mouse reports intentionally match ESC
-        if (/\x1b\[<\d+(?:;\d+)*[Mm]/.test(data)) return;
-        if (matchesKey(data, Key.enter) && this.onSubmitBlocked?.()) return;
-        if (this.attachmentPaste !== undefined || data.includes("\x1b[200~")) {
-            if (this.attachmentPaste === undefined) {
-                const start = data.indexOf("\x1b[200~");
-                if (start > 0) super.handleInput(data.slice(0, start));
-                this.attachmentPaste = "";
-                data = data.slice(start + 6);
-            }
-            this.attachmentPaste += data;
-            const end = this.attachmentPaste.indexOf("\x1b[201~");
-            if (end < 0) return;
-            const text = sanitizePastedText(this.attachmentPaste.slice(0, end));
-            const remaining = this.attachmentPaste.slice(end + 6);
-            this.attachmentPaste = undefined;
-            if (!this.onPaste?.(text)) super.handleInput(`\x1b[200~${text}\x1b[201~`);
-            if (remaining) this.handleInput(remaining);
-            return;
-        }
-        if (hasTerminalPasteResidue(data)) {
-            // Non-bracketed paste (notably right-click paste on Windows) reaches
-            // this branch as one text chunk. Keep its controls out of the draft.
-            const clean = sanitizePastedText(data);
-            if (clean) this.insertTextAtCursor(clean);
-            return;
-        }
-        if (!this.onPaste?.(data)) super.handleInput(data);
-    }
+	private internals(): EditorInternals {
+		return this as unknown as EditorInternals;
+	}
+
+	private lineStartOffset(lineIndex: number, lines = this.getLines()): number {
+		let offset = 0;
+		for (let i = 0; i < lineIndex; i++) offset += (lines[i]?.length ?? 0) + 1;
+		return offset;
+	}
+
+	private cursorOffset(): number {
+		const cursor = this.getCursor();
+		return this.lineStartOffset(cursor.line) + cursor.col;
+	}
+
+	private offsetPoint(offset: number, text = this.getText()): { line: number; col: number } {
+		const clamped = Math.max(0, Math.min(text.length, offset));
+		const before = text.slice(0, clamped);
+		const newline = before.lastIndexOf("\n");
+		let line = 0;
+		for (let i = 0; i < before.length; i++) if (before.charCodeAt(i) === 10) line += 1;
+		return { line, col: clamped - (newline + 1) };
+	}
+
+	private setCursorOffset(offset: number): void {
+		const text = this.getText();
+		const clamped = Math.max(0, Math.min(text.length, offset));
+		const point = this.offsetPoint(clamped, text);
+		const internals = this.internals();
+		internals.state.cursorLine = point.line;
+		internals.state.cursorCol = point.col;
+		internals.setCursorCol(point.col);
+	}
+
+	/** Current non-empty draft selection range, if any. */
+	selectionRange(): { start: number; end: number } | undefined {
+		if (this.selectionAnchorOffset === undefined) return undefined;
+		const focus = this.cursorOffset();
+		if (focus === this.selectionAnchorOffset) return undefined;
+		return focus < this.selectionAnchorOffset
+			? { start: focus, end: this.selectionAnchorOffset }
+			: { start: this.selectionAnchorOffset, end: focus };
+	}
+
+	hasSelection(): boolean {
+		return this.selectionRange() !== undefined;
+	}
+
+	selectedText(): string {
+		const range = this.selectionRange();
+		return range ? this.getText().slice(range.start, range.end) : "";
+	}
+
+	clearSelection(): void {
+		this.selectionAnchorOffset = undefined;
+		this.dragSelecting = false;
+	}
+
+	/** Select the whole draft (Ctrl+A in a text field). */
+	selectAllDraft(): void {
+		const length = this.getText().length;
+		if (length === 0) {
+			this.clearSelection();
+			return;
+		}
+		this.selectionAnchorOffset = 0;
+		this.setCursorOffset(length);
+		this.tui.requestRender();
+	}
+
+	private copySelection(): boolean {
+		const text = this.selectedText();
+		if (!text) return false;
+		this.onCopySelection?.(text);
+		return true;
+	}
+
+	private deleteSelectionOnly(notify = true): boolean {
+		const range = this.selectionRange();
+		if (!range) {
+			this.selectionAnchorOffset = undefined;
+			return false;
+		}
+		const text = this.getText();
+		const next = text.slice(0, range.start) + text.slice(range.end);
+		const internals = this.internals();
+		internals.pushUndoSnapshot();
+		internals.cancelAutocomplete();
+		internals.exitHistoryBrowsing();
+		internals.state.lines = next.split("\n");
+		const point = this.offsetPoint(range.start, next);
+		internals.state.cursorLine = point.line;
+		internals.state.cursorCol = point.col;
+		internals.setCursorCol(point.col);
+		this.clearSelection();
+		if (notify) this.onChange?.(this.getText());
+		return true;
+	}
+
+	private extendSelectionKey(data: string): boolean {
+		const left = matchesKey(data, Key.shift("left"));
+		const right = matchesKey(data, Key.shift("right"));
+		const up = matchesKey(data, Key.shift("up"));
+		const down = matchesKey(data, Key.shift("down"));
+		const home = matchesKey(data, Key.shift("home"));
+		const end = matchesKey(data, Key.shift("end"));
+		const wordLeft = matchesKey(data, Key.ctrlShift("left")) || matchesKey(data, Key.shiftAlt("left"));
+		const wordRight = matchesKey(data, Key.ctrlShift("right")) || matchesKey(data, Key.shiftAlt("right"));
+		if (!(left || right || up || down || home || end || wordLeft || wordRight)) return false;
+		if (this.selectionAnchorOffset === undefined) this.selectionAnchorOffset = this.cursorOffset();
+		const internals = this.internals();
+		if (wordLeft) internals.moveWordBackwards();
+		else if (wordRight) internals.moveWordForwards();
+		else if (left) internals.moveCursor(0, -1);
+		else if (right) internals.moveCursor(0, 1);
+		else if (up) internals.moveCursor(-1, 0);
+		else if (down) internals.moveCursor(1, 0);
+		else if (home) internals.moveToLineStart();
+		else if (end) internals.moveToLineEnd();
+		this.tui.requestRender();
+		return true;
+	}
+
+	override setText(text: string): void {
+		this.clearSelection();
+		super.setText(text);
+	}
+
+	override insertTextAtCursor(text: string): void {
+		this.clearSelection();
+		super.insertTextAtCursor(text);
+	}
+
+	override handleInput(data: string): void {
+		// A terminal with mouse reporting can deliver a raw SGR mouse report if
+		// the host did not decode it. Never let that leak into the draft.
+		// eslint-disable-next-line no-control-regex -- raw mouse reports intentionally match ESC
+		if (/\x1b\[<\d+(?:;\d+)*[Mm]/.test(data)) return;
+		if (this.extendSelectionKey(data)) return;
+		const selected = this.selectionRange();
+		if (selected) {
+			if (matchesKey(data, Key.ctrl("c"))) {
+				this.copySelection();
+				return;
+			}
+			if (matchesKey(data, Key.backspace) || matchesKey(data, Key.delete)
+				|| matchesKey(data, Key.shift("backspace")) || matchesKey(data, Key.shift("delete"))) {
+				this.deleteSelectionOnly();
+				this.tui.requestRender();
+				return;
+			}
+			if (matchesKey(data, Key.left) || matchesKey(data, Key.up)
+				|| matchesKey(data, Key.home) || matchesKey(data, Key.ctrl("home"))) {
+				this.setCursorOffset(selected.start);
+				this.clearSelection();
+				this.tui.requestRender();
+				return;
+			}
+			if (matchesKey(data, Key.right) || matchesKey(data, Key.down)
+				|| matchesKey(data, Key.end) || matchesKey(data, Key.ctrl("end"))) {
+				this.setCursorOffset(selected.end);
+				this.clearSelection();
+				this.tui.requestRender();
+				return;
+			}
+			if (matchesKey(data, Key.enter) || matchesKey(data, Key.escape) || matchesKey(data, Key.tab)) {
+				this.clearSelection();
+			} else if (data.includes("\x1b[200~") || hasTerminalPasteResidue(data)
+				|| (data.length > 0 && data.charCodeAt(0) >= 32 && !data.startsWith("\x1b"))) {
+				this.deleteSelectionOnly();
+			} else {
+				this.clearSelection();
+			}
+		}
+		if (matchesKey(data, Key.ctrl("a"))) {
+			this.selectAllDraft();
+			return;
+		}
+		if (matchesKey(data, Key.enter) && this.onSubmitBlocked?.()) return;
+		if (this.attachmentPaste !== undefined || data.includes("\x1b[200~")) {
+			if (this.attachmentPaste === undefined) {
+				const start = data.indexOf("\x1b[200~");
+				if (start > 0) super.handleInput(data.slice(0, start));
+				this.attachmentPaste = "";
+				data = data.slice(start + 6);
+			}
+			this.attachmentPaste += data;
+			const end = this.attachmentPaste.indexOf("\x1b[201~");
+			if (end < 0) return;
+			const text = sanitizePastedText(this.attachmentPaste.slice(0, end));
+			const remaining = this.attachmentPaste.slice(end + 6);
+			this.attachmentPaste = undefined;
+			if (!this.onPaste?.(text)) super.handleInput(`\x1b[200~${text}\x1b[201~`);
+			if (remaining) this.handleInput(remaining);
+			return;
+		}
+		if (hasTerminalPasteResidue(data)) {
+			// Non-bracketed paste (notably right-click paste on Windows) reaches
+			// this branch as one text chunk. Keep its controls out of the draft.
+			const clean = sanitizePastedText(data);
+			if (clean) this.insertTextAtCursor(clean);
+			return;
+		}
+		if (!this.onPaste?.(data)) super.handleInput(data);
+	}
 
 	override renderTopBorder(_width: number, hiddenLineCount: number): string {
 		if (hiddenLineCount > 0) return theme.muted(`↑ ${hiddenLineCount} more`);
@@ -272,6 +476,42 @@ export class ComposerInput extends Editor {
 	override renderBottomBorder(_width: number, hiddenLineCount: number): string {
 		if (hiddenLineCount > 0) return theme.muted(`↓ ${hiddenLineCount} more`);
 		return "";
+	}
+
+	private highlightRenderedBody(body: string[], width: number): string[] {
+		const range = this.selectionRange();
+		if (!range) return body;
+		const internals = this.internals();
+		const visible = internals.buildVisualLineMap(internals.lastWidth).slice(
+			internals.scrollOffset,
+			internals.scrollOffset + internals.renderedVisibleLineCount,
+		);
+		const lines = this.getLines();
+		const starts: number[] = [];
+		let offset = 0;
+		for (const line of lines) {
+			starts.push(offset);
+			offset += line.length + 1;
+		}
+		const contentStart = internals.scrollOffset > 0 ? 1 : 0;
+		const paddingX = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
+		const out = [...body];
+		for (let row = 0; row < visible.length && contentStart + row < out.length; row++) {
+			const visual = visible[row]!;
+			const logical = lines[visual.logicalLine] ?? "";
+			const lineStart = starts[visual.logicalLine] ?? 0;
+			const chunkStart = lineStart + visual.startCol;
+			const chunkEnd = chunkStart + Math.min(visual.length, Math.max(0, logical.length - visual.startCol));
+			const from = Math.max(range.start, chunkStart);
+			const to = Math.min(range.end, chunkEnd);
+			if (to <= from) continue;
+			const localFrom = Math.max(0, from - lineStart);
+			const localTo = Math.max(0, to - lineStart);
+			const colStart = paddingX + visibleWidth(logical.slice(visual.startCol, localFrom));
+			const colEnd = colStart + visibleWidth(logical.slice(localFrom, localTo));
+			out[contentStart + row] = styleSelectionColumns(out[contentStart + row]!, colStart, colEnd);
+		}
+		return out;
 	}
 
 	override render(width: number): string[] {
@@ -293,33 +533,97 @@ export class ComposerInput extends Editor {
 			const colored = styleComposerText(line);
 			return blockVisible ? colored : stripFakeComposerCursor(colored);
 		});
-		return [...popup, ...styled];
+		return [...popup, ...this.highlightRenderedBody(styled, width)];
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Editor["handleMouse"]> {
+	private mapMouseEvent(event: TuiMouseEvent): { y: number; inPopup: boolean } | undefined {
 		const { renderedAutocompleteHeight: popupHeight } = this as unknown as EditorPopupLayout;
 		const window = composerWindow(this.render(event.width), this.windowRows, popupHeight);
 		const clipped = window.start > 0 || window.contentRows !== window.bodyRows;
 		if (!(popupHeight > 0) && !clipped) {
 			// The composer drops the editor's empty top border row; the
 			// editor's own hit-testing still counts that row.
-			return super.handleMouse({ ...event, y: event.y + 1 });
+			return { y: event.y + 1, inPopup: false };
 		}
-		// The popup is drawn above the input and the outer window may have
-		// sliced body rows: map the clicked row back to the Editor-native
-		// coordinates before delegating. Native order is
-		// [top border, content, bottom border, popup].
-		const popupCommand = event.y < popupHeight && /^\/[\w-]*$/.test(this.getText().trim());
-		let y: number;
-		if (event.y < popupHeight) {
-			y = window.bodyRows + 2 + event.y;
-		} else {
-			const contentIndex = event.y - popupHeight - window.markerAbove;
-			if (contentIndex < 0 || contentIndex >= window.contentRows) return undefined; // `↑/↓ more` marker row
-			y = 1 + window.start + contentIndex;
+		if (event.y < popupHeight) return { y: window.bodyRows + 2 + event.y, inPopup: true };
+		const contentIndex = event.y - popupHeight - window.markerAbove;
+		if (contentIndex < 0 || contentIndex >= window.contentRows) return undefined; // `↑/↓ more` marker row
+		return { y: 1 + window.start + contentIndex, inPopup: false };
+	}
+
+	private offsetAtMouse(event: TuiMouseEvent, nativeY: number): number {
+		const internals = this.internals();
+		const visualLines = internals.buildVisualLineMap(internals.lastWidth);
+		const lines = this.getLines();
+		const row = nativeY - 1;
+		const scrollOffset = internals.scrollOffset;
+		const visibleCount = Math.max(1, internals.renderedVisibleLineCount);
+		if (row < 0) {
+			const first = visualLines[scrollOffset] ?? visualLines[0];
+			return first ? this.lineStartOffset(first.logicalLine, lines) + first.startCol : 0;
 		}
-		const result = super.handleMouse({ ...event, y });
+		if (row >= visibleCount) {
+			const last = visualLines[Math.min(visualLines.length - 1, scrollOffset + visibleCount - 1)];
+			if (!last) return this.getText().length;
+			const logical = lines[last.logicalLine] ?? "";
+			return this.lineStartOffset(last.logicalLine, lines) + Math.min(logical.length, last.startCol + last.length);
+		}
+		const visualLine = visualLines[scrollOffset + row];
+		if (!visualLine) return this.getText().length;
+		const logicalLine = lines[visualLine.logicalLine] ?? "";
+		const chunk = logicalLine.slice(visualLine.startCol, visualLine.startCol + visualLine.length);
+		const paddingX = Math.min(this.getPaddingX(), Math.max(0, Math.floor((event.width - 1) / 2)));
+		const targetColumn = Math.max(0, event.x - paddingX);
+		let visibleColumn = 0;
+		let targetIndex = chunk.length;
+		let lastGraphemeIndex = 0;
+		for (const grapheme of [...internals.segment(chunk, "grapheme")]) {
+			const nextColumn = visibleColumn + visibleWidth(grapheme.segment);
+			lastGraphemeIndex = grapheme.index;
+			if (targetColumn < nextColumn) {
+				targetIndex = grapheme.index;
+				break;
+			}
+			visibleColumn = nextColumn;
+		}
+		const visualIndex = scrollOffset + row;
+		const isLastSegment = visualIndex === visualLines.length - 1
+			|| visualLines[visualIndex + 1]?.logicalLine !== visualLine.logicalLine;
+		if (!isLastSegment && targetIndex === chunk.length && chunk.length > 0) targetIndex = lastGraphemeIndex;
+		return this.lineStartOffset(visualLine.logicalLine, lines) + visualLine.startCol + targetIndex;
+	}
+
+	override handleMouse(event: TuiMouseEvent): ReturnType<Editor["handleMouse"]> {
+		const mapped = this.mapMouseEvent(event);
+		if (!mapped) return undefined;
+		if (!mapped.inPopup && event.button === "left") {
+			if (event.type === "press") {
+				const offset = this.offsetAtMouse(event, mapped.y);
+				this.selectionAnchorOffset = offset;
+				this.dragSelecting = true;
+				this.setCursorOffset(offset);
+				this.tui.requestRender();
+				return { handled: true, focus: true, capture: true, render: true };
+			}
+			if (event.type === "drag" && this.dragSelecting) {
+				this.setCursorOffset(this.offsetAtMouse(event, mapped.y));
+				this.tui.requestRender();
+				return { handled: true, focus: true, capture: true, render: true };
+			}
+			if (event.type === "release" && this.dragSelecting) {
+				this.setCursorOffset(this.offsetAtMouse(event, mapped.y));
+				this.dragSelecting = false;
+				if (this.selectionRange()) this.copySelection();
+				else this.selectionAnchorOffset = undefined;
+				this.tui.requestRender();
+				return { handled: true, focus: true, capture: true, render: true };
+			}
+			if (event.type === "click") this.clearSelection();
+		}
+		const result = super.handleMouse({ ...event, y: mapped.y });
 		// Picker-first actions open as soon as the command is selected.
+		const { renderedAutocompleteHeight: popupHeight } = this as unknown as EditorPopupLayout;
+		const popupCommand = mapped.inPopup && event.y < popupHeight && /^\/[\w-]*$/.test(this.getText().trim());
 		if (popupCommand && !this.isShowingAutocomplete() && ["/delegate", "/delete"].includes(this.getText().trim())) {
 			this.onSubmit?.(this.getText());
 		}

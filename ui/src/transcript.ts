@@ -4,6 +4,7 @@
 // rendering a plain Container, with no terminal involved.
 
 import { Container, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { transcriptCopyText } from "./chatText.ts";
 import { AssistantTurn } from "./components/AssistantTurn.ts";
 import { Notice } from "./components/Notice.ts";
 import { ToolTurn, type ToolOutcome } from "./components/ToolTurn.ts";
@@ -21,6 +22,7 @@ const log = uiLog.scope("transcript");
 /** Retain settled scrollback rows so scrolling doesn't flatten every block on every frame. */
 export class TranscriptView extends Container {
 	private cachedRows: { width: number; rows: string[] } | undefined;
+	private lastWidth = 0;
 	private hasLiveRows = () => false;
 
 	setLiveRowSource(hasLiveRows: () => boolean): void {
@@ -62,8 +64,18 @@ export class TranscriptView extends Container {
 		const live = this.hasLiveRows();
 		if (!live && this.cachedRows?.width === width) return this.cachedRows.rows;
 		const rows = super.render(width);
+		this.lastWidth = width;
 		this.cachedRows = live ? undefined : { width, rows };
 		return rows;
+	}
+
+	/**
+	 * Plain text of the retained transcript pane only (no nav/sidebar/
+	 * composer/footer chrome), rendered at the pane's last layout width.
+	 */
+	copyText(fallbackWidth = 80): string {
+		const width = this.lastWidth > 0 ? this.lastWidth : Math.max(1, fallbackWidth);
+		return transcriptCopyText(this.render(width));
 	}
 }
 

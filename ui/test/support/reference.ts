@@ -1,6 +1,7 @@
 // Deterministic native renderer fixture. No model, subprocess, or database.
-import { TuiAltScreen, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
 import { App } from "../../src/app.ts";
+import { createMachinaTui } from "../../src/chatTui.ts";
 import type { GatewayClient } from "../../src/gateway.ts";
 import type { GatewayEvent } from "../../src/protocol.ts";
 
@@ -46,7 +47,7 @@ export async function referenceFixture(columns = 140, rows = 52, options: Refere
    return {};
   },
  };
- const tui = new TuiAltScreen(term);
+ const tui = createMachinaTui(term);
  const app = new App(tui, client as unknown as GatewayClient);
  await app.start();
  const emit = (event:Record<string, unknown>) => client.onEvent?.({sessionId:"reference-session", turnId:"reference-turn", ...event} as GatewayEvent);
