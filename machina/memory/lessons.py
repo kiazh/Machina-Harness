@@ -84,7 +84,7 @@ def lesson_key(tool: str, domain: str) -> str:
     clean_domain = _SAFE.sub("-", domain.strip().lower()).strip("-") or "general"
     key = f"avoid.{clean_tool}.{clean_domain}"
     if len(key) > 64:
-        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
         key = f"{key[:55].rstrip('.-')}.{digest}"
     return key
 
