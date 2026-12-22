@@ -195,6 +195,21 @@ dispatch is still parent integration on every platform.
   and are served with a strict Content-Security-Policy (`script-src 'self'`, no
   inline script), `nosniff`, `no-referrer`, and a `Service-Worker-Allowed:
   /maki/` header on `sw.js`.
+- **Shell:** `/maki/` is a dark, mobile-first companion interface with a
+  self-hosted Bricolage Grotesque variable font, regenerated maskable icons, and
+  a live dot-matrix canvas that responds to pointer movement and resident state
+  (pairing reveal, available, working, listening, resting). It freezes under
+  `prefers-reduced-motion` or the in-app Reduce motion switch. Pairing
+  auto-formats the one-time code as it is typed. After pairing, four tabs cover
+  **Now** (presence headline, resident telemetry, budget runways, conversation
+  transcript from `GET /api/v1/mobile/sessions/{id}/history`, and a composer
+  with push-to-talk dictation and privacy indicator), **Approvals** (exact
+  action review plus outbound sends), **Journal** (redacted receipts and an
+  activity log), and **Settings** (voice and privacy switches, notifications,
+  and browser unpair). The shell keeps working without the `chat` history scope
+  by showing an honest history fallback while `resident:write` still allows
+  prompts. All user text is rendered through safe DOM nodes; no API HTML is
+  parsed.
 - The shell stores the paired device bearer token only in browser
   `localStorage`, calls only `/api/v1/mobile/*` (plus `/api/v1/devices/pair`),
   and never caches API responses: `sw.js` bypasses `/api/` entirely. The
@@ -382,11 +397,12 @@ What it does **not** protect against:
 
 ## Limitations and deferred work
 
-- **The PWA shells are minimal by design.** `/maki/` (Maki resident) and
-  `/pwa/` (control-plane mobile) are installable shells with manifests, icons,
-  service workers scoped to their own paths, and no embedded keys. Both work
-  with a Windows or macOS Machina host. They are not replacements for the TUI's
-  editor; the bundled web client is served by `machina web` at `/`.
+- **The PWA shells are focused installable surfaces.** `/maki/` (Maki resident)
+  now carries a conversation transcript, approvals, outbound sends, ledger, and
+  settings; `/pwa/` (control-plane mobile) remains a compact session/approval
+  shell. Both use path-scoped manifests, icons, and service workers with no
+  embedded keys, and work with a Windows or macOS Machina host. Neither replaces
+  the TUI's editor; the bundled web client is served by `machina web` at `/`.
 - **Bundled web/PWA client.** `web/` builds the responsive client into
   `machina/web/static` and `machina web` serves it at `/`. The main service
   worker is network-only (no offline transcript cache).

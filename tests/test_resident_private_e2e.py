@@ -1142,6 +1142,7 @@ async def test_pwa_shell_push_registration_and_mobile_resident_apis(
     assert '<script src="/maki/app.js" defer></script>' in html
     assert "onclick=" not in html and "<script>" not in html
     assert "Hold to talk" in html and "Voice &amp; privacy" in html and "Reduce motion" in html
+    assert "Maki is here." in html and 'id="threadList"' in html and 'id="budgetBox"' in html
 
     manifest = await client.get("/maki/manifest.webmanifest")
     assert manifest.status_code == 200
@@ -1153,6 +1154,9 @@ async def test_pwa_shell_push_registration_and_mobile_resident_apis(
     assert sw.headers["service-worker-allowed"] == "/maki/"
     assert "push" in sw.text and "notificationclick" in sw.text
     assert 'url.pathname.startsWith("/api/")' in sw.text
+    assert "/maki/bricolage-grotesque.woff2" in sw.text
+    font = await client.get("/maki/bricolage-grotesque.woff2")
+    assert font.status_code == 200 and font.headers["content-type"].startswith("font/woff2")
     app_js = await client.get("/maki/app.js")
     assert app_js.status_code == 200
     for marker in (
@@ -1163,6 +1167,10 @@ async def test_pwa_shell_push_registration_and_mobile_resident_apis(
         "reduceMotion",
         "pushToTalk",
         "notificationclick" if False else "pushManager",
+        "/api/v1/mobile/sessions/",
+        "/history?limit=80",
+        "confirmSendOutbox",
+        "state.prefs.reducedMotion",
     ):
         assert marker in app_js.text, marker
     icon = await client.get("/maki/icon-192.png")

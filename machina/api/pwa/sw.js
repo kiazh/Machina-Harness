@@ -1,11 +1,12 @@
 /* Maki PWA service worker: caches the static shell only, never API data. */
 "use strict";
 
-const CACHE_NAME = "maki-shell-v1";
+const CACHE_NAME = "maki-shell-v3";
 const SHELL = [
   "/maki/",
   "/maki/app.js",
   "/maki/styles.css",
+  "/maki/bricolage-grotesque.woff2",
   "/maki/manifest.webmanifest",
   "/maki/icon-192.png",
   "/maki/icon-512.png",
@@ -30,7 +31,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache API responses: approvals, receipts, tokens, and prompts stay network-only.
+  // Approvals, receipts, transcripts, and tokens stay network-only.
   if (url.pathname.startsWith("/api/")) return;
   if (url.pathname === "/maki/" || url.pathname === "/maki/index.html") {
     event.respondWith(
@@ -56,7 +57,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Maki", body: "Resident activity or an approval is waiting." };
+  let data = { title: "Maki", body: "An approval or reply is waiting." };
   try {
     if (event.data) {
       const parsed = event.data.json();

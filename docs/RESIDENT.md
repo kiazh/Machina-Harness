@@ -449,13 +449,15 @@ otherwise an honest text-only fallback).
 
 The installable PWA shell is served at `/maki/` (assets under
 `machina/api/pwa/`, strict CSP, no inline script, service worker scoped to
-`/maki/`). It pairs a device, shows resident status/budget, pending approvals
-with allow-once/deny, prompts, recent redacted receipts, an outbound messages
-list showing approved channel sends with an explicit confirm-then-send action
-(approval alone never sends), voice push-to-talk with Web Speech plus manual
-fallback, privacy indicator/reduced-motion toggles, notification permission,
-and push subscription registration. The service worker
-never caches `/api/*` responses. Mobile endpoints:
+`/maki/`). Its mobile-first interface has four tabs: Now (presence, resident
+telemetry and budget runways, conversation history, and a composer with
+push-to-talk), Approvals (exact review cards with allow-once/deny plus outbound
+messages with an explicit confirm-then-send action; approval alone never
+sends), Journal (redacted receipts and activity), and Settings (voice, privacy
+indicator, reduced motion, local speech output, notifications, and unpair). A
+dot-matrix field responds to resident state and pointer movement and freezes
+with reduced motion; the shell uses a self-hosted Bricolage Grotesque variable
+font. The service worker never caches `/api/*` responses. Mobile endpoints:
 
 | Endpoint | Scope | Purpose |
 | --- | --- | --- |

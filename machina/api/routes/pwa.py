@@ -42,6 +42,7 @@ _MAKI_ASSETS: dict[str, str] = {
     "manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "icon-192.png": "image/png",
     "icon-512.png": "image/png",
+    "bricolage-grotesque.woff2": "font/woff2",
 }
 _ASSETS = _MAKI_ASSETS
 

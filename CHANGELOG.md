@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.10.18 - 2026-12-22
+
+- `/maki/` PWA redesigned from scratch as a mobile-first private companion. The old cream cards are gone: the new shell is a deep pine-black editorial interface with a self-hosted Bricolage Grotesque variable font, one acid-lime signal color, a redrawn open-orbit mark, and a live dot-matrix field that responds to pointer movement and resident state (pairing reveal, available, working, listening, resting). The field freezes under `prefers-reduced-motion` or the in-app Reduce motion switch.
+- Pairing now uses one focused panel with automatic code formatting, a four-tab app shell (Now, Approvals, Journal, Settings), a mobile bottom dock and desktop side rail, a responsive sticky composer, and an honest history fallback when a device key lacks the `chat` scope. The `[hidden]` override bug that left the pairing form on screen after pairing is fixed.
+- Now includes the real Maki conversation transcript from `GET /api/v1/mobile/sessions/{id}/history`, safe rich-text rendering for paragraphs, lists, bold, inline code, and fenced code, optimistic prompt echo with active-turn polling, character/state telemetry, and today's budget shown as three live runway meters.
+- Approvals keeps allow-once/deny review cards and explicit outbound-send confirmation (approval alone never sends, unknown outcomes are never retried automatically). Journal lists redacted receipts and session activity. Settings adds tactile switches for push-to-talk, reduced motion, privacy indicator, and local speech output, plus push registration and browser unpair.
+- New maskable icons, strict-CSP font serving (`machina/api/pwa/bricolage-grotesque.woff2` + OFL license retained), and a `maki-shell-v3` service worker cache. No backend API contracts changed.
+
 ## 2.10.17 - 2026-12-22
 
 - Activity › Fleet cards now navigate as a spatial grid: up/down (or `j`/`k`) move between card rows while preserving the column, left/right (or `h`/`l`) move linearly. `Esc` is nested: it first cancels a Fleet prompt or returns from detail to the card grid, then a second `Esc` closes Activity back to Chat.
