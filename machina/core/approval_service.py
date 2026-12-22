@@ -64,10 +64,12 @@ class ApprovalDecision:
 class ApprovalService:
     """Own approval listing and resolution: ownership, grant, and decision."""
 
-    async def list_pending(self, session_id: str | uuid.UUID) -> list[dict[str, Any]]:
+    async def list_pending(
+        self, session_id: str | uuid.UUID, *, include_children: bool = False
+    ) -> list[dict[str, Any]]:
         from machina.permissions import store as _store
 
-        return await _store.list_pending(str(session_id))
+        return await _store.list_pending(str(session_id), include_children=include_children)
 
     async def get_owned(
         self,

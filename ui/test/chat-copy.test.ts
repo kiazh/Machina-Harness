@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex -- assertions inspect ANSI selection escapes */
 // Chat copy and in-pane text selection: Ctrl+A copies only the chat transcript
 // (or the prompt draft when it has text), mouse drag highlights the prompt or
 // transcript with the skin's selection colors, and copied text never includes
@@ -72,6 +73,37 @@ test("selection styling uses theme ink/fill, keeps nested resets highlighted and
 		assert.equal(transparent, "\x1b[1m\x1b[7mx\x1b[27m\x1b[22m");
 	} finally {
 		setOpaqueBackground(true);
+	}
+});
+
+test("selection highlight covers text glyphs only, never padding, spaces or chrome art", () => {
+	const styled = styleSelectionText("  │ hello world │  ");
+	assert.equal(stripTerminalSequences(styled), "  │ hello world │  ");
+	// Only the two text words are wrapped; spaces, box drawing and padding stay untouched.
+	assert.equal((styled.match(/\x1b\[48;/g) ?? []).length, 2);
+	assert.doesNotMatch(styled, /\x1b\[48;[^m]*m +/, "spaces never receive the selection fill");
+	assert.doesNotMatch(styled, /\x1b\[48;[^m]*m[^\x1b]{0,1}[│─]/, "box-drawing chrome is never highlighted");
+
+	const columns = styleSelectionColumns("  │ hello world │  ", 0, 17);
+	assert.equal(stripTerminalSequences(columns), "  │ hello world │  ");
+	assert.doesNotMatch(columns, /\x1b\[48;[^m]*m +/, "column selection skips whitespace");
+	assert.doesNotMatch(columns, /\x1b\[48;[^m]*m[^\x1b]{0,1}[│─]/);
+});
+
+test("a mouse press on blank background never starts a selection", async () => {
+	const fixture = await referenceFixture(120, 34, { approval: false });
+	try {
+		fixture.tui.renderNow(true);
+		const blankRow = fixture.plain().findIndex((line, row) => row > 2 && line.trim().length === 0);
+		assert.ok(blankRow > 0, "fixture has a blank transcript row");
+		const tui = fixture.tui as unknown as { getActiveSelectionText(): string | undefined };
+		fixture.type(sgr(0, 10, blankRow));
+		fixture.type(sgr(32, 40, blankRow));
+		fixture.type(sgr(0, 40, blankRow, true));
+		fixture.tui.renderNow(true);
+		assert.equal(tui.getActiveSelectionText(), undefined, "blank cell selection is ignored");
+	} finally {
+		await fixture.app.exit();
 	}
 });
 

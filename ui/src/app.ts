@@ -671,6 +671,7 @@ export class App implements FeatureHost {
 			commandRunning: () => this.commandRunning,
 			commandRunningAt: () => this.commandRunningAt,
 			approvalDialogCount: () => this.turnSession.approvalDialogCount(),
+			ensureApprovalFocus: () => this.approvals.ensureFocus(),
 			isRunning: () => this.running,
 			pendingAbortEscAt: () => this.pendingAbortEscAt,
 			armPendingAbortEsc: () => this.armPendingAbortEsc(),
@@ -2408,7 +2409,7 @@ export class App implements FeatureHost {
 	}
 
 	private promptApproval(event: Extract<GatewayEvent, { type: "needs_approval" | "permission.required" }>): void {
-		this.approvals.prompt(event);
+		this.approvals.prompt(event, { trustedChild: event.sessionId !== this.current?.id && this.isFamilyMember(event.sessionId) });
 	}
 
 	private showApprovalDock(): void {

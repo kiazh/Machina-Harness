@@ -198,6 +198,7 @@ from machina.gateway.features.memory import (
     memory_add,
     memory_approve,
     memory_approve_all,
+    memory_cleanup,
     memory_forget,
     memory_list,
     memory_pending,
@@ -329,6 +330,7 @@ from machina.gateway.features.runtime import (
 )
 from machina.gateway.features.secrets import secrets_clear, secrets_list, secrets_set
 from machina.gateway.features.sessions import (
+    context_cleanup,
     context_compress,
     context_get,
     session_delete,
@@ -488,6 +490,7 @@ METHODS: dict[str, Handler] = {
     "session.recall": session_recall,
     "session.recall.window": session_recall_window,
     "session.export": session_export,
+    "context.cleanup": context_cleanup,
     "context.get": context_get,
     "context.compress": context_compress,
     "memory.list": memory_list,
@@ -495,6 +498,7 @@ METHODS: dict[str, Handler] = {
     "memory.share": memory_share,
     "memory.add": memory_add,
     "memory.update": memory_update,
+    "memory.cleanup": memory_cleanup,
     "memory.forget": memory_forget,
     "memory.pending": memory_pending,
     "memory.approve": memory_approve,

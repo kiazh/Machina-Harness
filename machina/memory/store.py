@@ -700,6 +700,107 @@ class MemoryStore:
             result = await db.fetchval(f"SELECT COUNT(*) FROM memories {where}".strip())  # nosec B608 # Fixed SQL fragments; external values use bound parameters.
         return result or 0
 
+    async def cleanup(
+        self,
+        *,
+        agent_id: str | None = None,
+        keep_per_agent: int = 5000,
+    ) -> dict[str, int]:
+        """Clean duplicate, stale-weak, and over-cap memories in place.
+
+        Only ``memories`` rows are touched. Growth notes, RSI history,
+        resident core memory, personal projects, and Maki's self-model live in
+        separate tables and are never deleted here. Explicitly important and
+        quarantined rows are preserved.
+        """
+        result = {"duplicates": 0, "stale": 0, "over_cap": 0, "orphan_entities": 0}
+        if not getattr(db, "connected", False):
+            return result
+        from machina.db.connection import parse_command_count
+
+        scope = " AND agent_id = $1" if agent_id else ""
+        params: list[Any] = [agent_id] if agent_id else []
+        # Same normalized content for the same agent is one fact: keep the
+        # most important, most accessed, newest row.
+        duplicate_sql = f"""
+            WITH ranked AS (
+                SELECT id, row_number() OVER (
+                    PARTITION BY agent_id,
+                                 md5(lower(regexp_replace(btrim(content), '\\s+', ' ', 'g')))
+                    ORDER BY explicitly_important DESC, importance DESC,
+                             access_count DESC, COALESCE(last_accessed, created_at) DESC, id
+                ) AS rn
+                FROM memories
+                WHERE quarantined = FALSE{scope}
+            )
+            DELETE FROM memories WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+        """  # nosec B608 - fixed SQL with a fixed agent filter
+        result["duplicates"] = parse_command_count(await db.execute(duplicate_sql, *params))
+        stale_sql = f"""
+            DELETE FROM memories
+            WHERE quarantined = FALSE AND explicitly_important = FALSE{scope}
+              AND (
+                (category = 'transient' AND created_at < now() - interval '14 days'
+                 AND access_count = 0)
+                OR (created_at < now() - interval '30 days' AND importance < 0.5
+                    AND access_count = 0)
+                OR (created_at < now() - interval '180 days' AND importance < 0.6
+                    AND access_count < 2)
+              )
+        """  # nosec B608 - fixed SQL with a fixed agent filter
+        result["stale"] = parse_command_count(await db.execute(stale_sql, *params))
+        if keep_per_agent and int(keep_per_agent) > 0:
+            if agent_id:
+                agents = [agent_id]
+            else:
+                rows = await db.fetch(
+                    "SELECT DISTINCT agent_id FROM memories WHERE quarantined = FALSE"
+                )
+                agents = [str(row["agent_id"]) for row in rows]
+            cap = max(1, int(keep_per_agent))
+            for owner in agents:
+                removed = parse_command_count(
+                    await db.execute(
+                        """
+                        WITH doomed AS (
+                            SELECT id FROM memories
+                            WHERE agent_id = $1 AND quarantined = FALSE
+                              AND explicitly_important = FALSE
+                            ORDER BY importance ASC, access_count ASC,
+                                     COALESCE(last_accessed, created_at) ASC,
+                                     created_at ASC, id
+                            LIMIT GREATEST((
+                                SELECT count(*) FROM memories
+                                WHERE agent_id = $1 AND quarantined = FALSE
+                                  AND explicitly_important = FALSE
+                            ) - $2, 0)
+                        )
+                        DELETE FROM memories WHERE id IN (SELECT id FROM doomed)
+                        """,
+                        owner,
+                        cap,
+                    )
+                )
+                result["over_cap"] += removed
+        try:
+            result["orphan_entities"] = parse_command_count(
+                await db.execute(
+                    """
+                    DELETE FROM memory_entities e
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM memory_entity_mentions m WHERE m.entity_id = e.id
+                    ) AND NOT EXISTS (
+                        SELECT 1 FROM memory_edges x
+                        WHERE x.source_entity_id = e.id OR x.target_entity_id = e.id
+                    )
+                    """
+                )
+            )
+        except Exception as error:
+            logger.debug("memory cleanup orphan graph skipped: %s", type(error).__name__)
+        audit_log("memory_cleanup", agent_id=agent_id, **result)
+        return result
+
     # Session-scoped deletion; memory tests drive it, no production caller. Kept (R4-106).
     async def delete_by_session(self, session_id: uuid.UUID) -> int:
         """Delete all memories associated with a session. Returns count deleted."""

@@ -9,15 +9,15 @@
     "NOT_MODELED": "Not modeled in Lean; only existing repository tests/conformance evidence, with the unmodeled reason recorded."
   },
   "summary": {
-    "python_source_files": 607,
+    "python_source_files": 608,
     "python_source_files_cited_by_matrix_rows": 592,
-    "python_test_files": 369,
-    "typescript_source_files": 151,
+    "python_test_files": 371,
+    "typescript_source_files": 153,
     "typescript_test_files": 120,
     "typescript_feature_files": 31,
     "swift_source_files": 36,
     "swift_test_checks": 9,
-    "gateway_methods": 317,
+    "gateway_methods": 319,
     "gateway_namespaces": 44,
     "rest_routes": 121,
     "rest_route_modules": 18,
@@ -1294,7 +1294,7 @@
     },
     {
       "id": "gateway-registry",
-      "area": "Gateway JSON-RPC feature registry (all 266 methods across namespaces)",
+      "area": "Gateway JSON-RPC feature registry (all 319 methods across namespaces)",
       "status": "MODEL_CHECKED+CONFORMANCE",
       "sources": [
         "machina/gateway/features/__init__.py",
@@ -1321,7 +1321,7 @@
         "verification/lean/MachinaVerification/RuntimeSupport.lean"
       ],
       "evidence": "RuntimeSupport.lean: JSON-RPC/application error-code constants, local-only transport admission model (`local_only || notch_local`) with allow/refuse equivalence, protocol legacy-event canonicalization/idempotence; plus Auth/RPC guard model covers the HTTP bridge gate. Fixtures runtime.gateway.* and runtime.protocol.* cross-checked.",
-      "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 266-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+      "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 319-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
       "sources_expanded": [
         "machina/gateway/errors.py",
         "machina/gateway/features/__init__.py",
@@ -3029,7 +3029,7 @@
     },
     {
       "id": "ui-typescript",
-      "area": "Terminal UI (TypeScript): 136 source files, 30 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 114 test files",
+      "area": "Terminal UI (TypeScript): 153 source files, 31 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 120 test files",
       "status": "CONFORMANCE",
       "sources": [
         "ui/src",
@@ -3049,12 +3049,13 @@
         "ui/test/keyboard-controller.test.ts"
       ],
       "lean": [],
-      "evidence": "Feature surface inventory (30 files) and raw test list in JSON/appendix; targeted node --test subset run by verification/run_verification.sh.",
+      "evidence": "Feature surface inventory (31 files) and raw test list in JSON/appendix; targeted node --test subset run by verification/run_verification.sh.",
       "unmodeled": "All TypeScript UI runtime/rendering/terminal interaction semantics; conformance via node --test UI suite, not Lean.",
       "sources_expanded": [
         "ui/package.json",
         "ui/src/activity.ts",
         "ui/src/app.ts",
+        "ui/src/app/approvalScope.ts",
         "ui/src/app/approvals.ts",
         "ui/src/app/bootstrap.ts",
         "ui/src/app/changes.ts",
@@ -3067,6 +3068,7 @@
         "ui/src/app/harnesses.ts",
         "ui/src/app/keyboard.ts",
         "ui/src/app/keyboardExplorer.ts",
+        "ui/src/app/keyboardHelpers.ts",
         "ui/src/app/memory.ts",
         "ui/src/app/receiptEvidence.ts",
         "ui/src/app/sessions.ts",
@@ -3348,7 +3350,7 @@
     },
     {
       "id": "notch-swift",
-      "area": "macOS notch app (Swift): 34 source files, SwiftUI/AppKit panels, approval cards, voice/shortcuts, desktop outbox/screen requests, 8 native check tests",
+      "area": "macOS notch app (Swift): 36 source files, SwiftUI/AppKit panels, approval cards, voice/shortcuts, desktop outbox/screen requests, 9 native check tests",
       "status": "CONFORMANCE",
       "sources": [
         "notch/Sources/MachinaNotch",
@@ -4105,6 +4107,7 @@
       "machina/tools/code_intelligence.py",
       "machina/tools/compute.py",
       "machina/tools/computer.py",
+      "machina/tools/computer_guard.py",
       "machina/tools/context_recall.py",
       "machina/tools/design_extract.py",
       "machina/tools/design_rules.py",
@@ -4168,7 +4171,8 @@
       "machina/context_os/tools.py",
       "machina/context_os/validation.py",
       "machina/memory/attention.py",
-      "machina/memory/lessons.py"
+      "machina/memory/lessons.py",
+      "machina/tools/computer_guard.py"
     ],
     "python_package_dir_counts": {
       "machina/api": 31,
@@ -4200,7 +4204,7 @@
       "machina/security": 12,
       "machina/skills": 17,
       "machina/soulspec": 6,
-      "machina/tools": 41,
+      "machina/tools": 42,
       "machina/web": 1,
       "machina/workspace": 13,
       "machina (top-level modules)": 16
@@ -4265,6 +4269,7 @@
       "tests/test_compaction_task_brief.py",
       "tests/test_compression_async.py",
       "tests/test_compute_tool.py",
+      "tests/test_computer_guard.py",
       "tests/test_computer_native_live.py",
       "tests/test_computer_tool.py",
       "tests/test_config_home.py",
@@ -4346,6 +4351,7 @@
       "tests/test_head_to_head_suite.py",
       "tests/test_hermes_proxy.py",
       "tests/test_host_setup.py",
+      "tests/test_housekeeping.py",
       "tests/test_install_ps1.py",
       "tests/test_installer_contract.py",
       "tests/test_interop_fast.py",
@@ -4579,6 +4585,7 @@
     "typescript_source_files": [
       "ui/src/activity.ts",
       "ui/src/app.ts",
+      "ui/src/app/approvalScope.ts",
       "ui/src/app/approvals.ts",
       "ui/src/app/bootstrap.ts",
       "ui/src/app/changes.ts",
@@ -4591,6 +4598,7 @@
       "ui/src/app/harnesses.ts",
       "ui/src/app/keyboard.ts",
       "ui/src/app/keyboardExplorer.ts",
+      "ui/src/app/keyboardHelpers.ts",
       "ui/src/app/memory.ts",
       "ui/src/app/receiptEvidence.ts",
       "ui/src/app/sessions.ts",
@@ -4885,7 +4893,7 @@
       "ui/src/features/workspace.ts"
     ],
     "typescript_src_dir_counts": {
-      "ui/src/app": 23,
+      "ui/src/app": 25,
       "ui/src/components": 32,
       "ui/src/design": 11,
       "ui/src/editor": 13,
@@ -5009,6 +5017,7 @@
         "config.get"
       ],
       "context": [
+        "context.cleanup",
         "context.compress",
         "context.get"
       ],
@@ -5091,6 +5100,7 @@
         "memory.add",
         "memory.approve",
         "memory.approveAll",
+        "memory.cleanup",
         "memory.forget",
         "memory.list",
         "memory.pending",

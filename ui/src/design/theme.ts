@@ -1702,32 +1702,55 @@ function selectionMarks(): { open: string; close: string } {
 	};
 }
 
+/** True for a glyph that is text content, not whitespace or UI chrome art. */
+export function isSelectionTextGlyph(char: string): boolean {
+	if (!char) return false;
+	if (/\s/u.test(char)) return false;
+	// Box drawing, block/geometric shapes, braille spinners and the menu marker
+	// are chrome, not prose: never paint them as selected text.
+	return !/[\u2500-\u25ff\u276f\u2800-\u28ff]/u.test(char);
+}
+
 /**
- * Highlight an ANSI-bearing span with the skin selection fill/ink. Every SGR
- * reset inside the span re-asserts the highlight so nested component styles
- * cannot punch holes in the selection.
+ * Highlight an ANSI-bearing span with the skin selection fill/ink. Only text
+ * glyphs are highlighted: spaces, padding, card borders and icons stay
+ * untouched so the selection never fills the whole background. Every SGR
+ * reset inside a highlighted run re-asserts the highlight so nested component
+ * styles cannot punch holes in the selection.
  */
 export function styleSelectionText(text: string): string {
 	if (!text) return "";
 	const { open, close } = selectionMarks();
-	let result = open;
-	let plainStart = 0;
+	let result = "";
+	let active = false;
 	let index = 0;
 	while (index < text.length) {
 		const length = escapeLength(text, index);
-		if (length === 0) {
-			index += 1;
+		if (length > 0) {
+			const code = text.slice(index, index + length);
+			result += code;
+			if (active && code.endsWith("m")) result += open;
+			index += length;
 			continue;
 		}
-		if (index > plainStart) result += text.slice(plainStart, index);
-		const code = text.slice(index, index + length);
-		result += code;
-		if (code.endsWith("m")) result += open;
-		index += length;
-		plainStart = index;
+		const char = String.fromCodePoint(text.codePointAt(index)!);
+		if (isSelectionTextGlyph(char)) {
+			if (!active) {
+				result += open;
+				active = true;
+			}
+			result += char;
+		} else {
+			if (active) {
+				result += close;
+				active = false;
+			}
+			result += char;
+		}
+		index += char.length;
 	}
-	if (plainStart < text.length) result += text.slice(plainStart);
-	return `${result}${close}`;
+	if (active) result += close;
+	return result;
 }
 
 /** Highlight visible columns [startCol, endCol) of one rendered line. */

@@ -320,3 +320,102 @@ else:
     typed = json.loads(log.read_text(encoding="utf-8"))
     assert typed["text"] == "hello π"
     assert "hello π" not in typed["argv"]
+
+
+@pytest.mark.asyncio
+async def test_locate_instant_and_guarded_batch_verify_fresh_observation(
+    native_driver, tmp_path, monkeypatch
+):
+
+    from machina.tools.computer_guard import acting_lock
+
+    log = tmp_path / "calls.jsonl"
+    state = tmp_path / "state.json"
+    monkeypatch.setenv("MACHINA_COMPUTER_LOCK", str(tmp_path / "computer.lock"))
+    native_driver(
+        f"""import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+cmd = args[0]
+session = args[args.index('--session') + 1] if '--session' in args else 'global'
+ref = '@s' + session + ':e1'
+log = Path({str(log)!r})
+state = Path({str(state)!r})
+record = {{'cmd': cmd, 'argv': args, 'stdin': sys.stdin.read() if '--stdin' in args else ''}}
+with log.open('a', encoding='utf-8') as fh:
+    fh.write(json.dumps(record) + '\\n')
+clicked = state.exists()
+if cmd == 'snapshot':
+    label = 'Saved' if clicked else 'Save'
+    print(json.dumps({{'ok': True, 'data': {{'app': 'Finder', 'snapshot_id': 'snap-' + session, 'ref_count': 1, 'complete': True, 'tree': {{'role': 'button', 'name': label, 'ref_id': ref}}}}}}))
+elif cmd == 'click':
+    assert args[1] == ref, args
+    state.write_text('clicked')
+    print('{{"ok": true}}')
+elif cmd == 'press':
+    print('{{"ok": true}}')
+elif cmd == 'launch':
+    print('{{"ok": true}}')
+else:
+    print('{{"ok": true}}')
+"""
+    )
+    worker = uuid.uuid4()
+    token = current_session_id.set(worker)
+    try:
+        located = await computer("locate", app="Finder", text="Save")
+        assert located.startswith(f"ref=@s{worker}:e1")
+        assert "unique=true" in located
+
+        observed = await computer("instant", text="observe", app="Finder")
+        assert "Save" in observed
+
+        assert await computer("instant", text="open Finder") == "launched"
+        # Deterministic find command returns the same grounded ref.
+        found = await computer("instant", text="find Save", app="Finder")
+        assert f"@s{worker}:e1" in found
+        with pytest.raises(ToolError, match="Not a deterministic instant command"):
+            await computer("instant", text="scroll down a bit")
+
+        # Preflight rejects the entire malformed batch before invoking anything.
+        log.write_text("")
+        with pytest.raises(ToolError, match="requires a snapshot ref"):
+            await computer("run", app="Finder", steps=[{"action": "observe"}, {"action": "click"}])
+        assert log.read_text() == ""
+
+        result = json.loads(
+            await computer(
+                "run",
+                app="Finder",
+                steps=[
+                    {"action": "locate", "text": "Save"},
+                    {"action": "click", "ref": "$last"},
+                    {"action": "press", "key": "cmd+s"},
+                ],
+            )
+        )
+        assert result["ok"] is True and result["completed"] == 3
+        assert result["steps"][0]["action"] == "locate"
+        assert result["steps"][1]["output"] == "clicked"
+        assert result["steps"][1]["changed"] is True
+        assert result["steps"][2]["changed"] is False
+        calls = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+        assert [call["cmd"] for call in calls] == [
+            "snapshot",  # locate
+            "click",
+            "snapshot",  # post-click observation
+            "press",
+            "snapshot",  # post-press observation
+        ]
+        assert calls[1]["argv"][1] == f"@s{worker}:e1"
+
+        # A second computer-use task cannot act while the desktop lock is held.
+        held = acting_lock(tmp_path / "computer.lock")
+        held.__enter__()
+        try:
+            with pytest.raises(ToolError, match="already acting|Another computer-use task"):
+                await computer("instant", text="open Finder")
+        finally:
+            held.__exit__(None, None, None)
+    finally:
+        current_session_id.reset(token)

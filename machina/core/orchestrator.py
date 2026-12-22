@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import stat
 import threading
 import uuid
@@ -216,6 +217,112 @@ def keep_free_hermes_parent_route(
     return routed_provider, routed_model
 
 
+_TASK_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "into",
+        "onto",
+        "your",
+        "you",
+        "please",
+        "then",
+        "than",
+        "have",
+        "has",
+        "had",
+        "are",
+        "was",
+        "were",
+        "will",
+        "would",
+        "should",
+        "could",
+        "can",
+        "make",
+        "just",
+        "about",
+        "some",
+        "any",
+        "all",
+        "not",
+        "but",
+        "use",
+        "using",
+        "task",
+        "agent",
+        "again",
+        "also",
+        "too",
+        "same",
+        "more",
+        "next",
+        "continue",
+        "add",
+        "check",
+        "find",
+        "give",
+        "write",
+        "create",
+        "update",
+        "work",
+        "thing",
+        "stuff",
+    }
+)
+_FOLLOWUP_CUE = re.compile(
+    r"\b(?:also|again|continue|continuing|same|more|next|too|further|follow[\s-]?up|"
+    r"another|there|that|it|those|these|above|previous|existing|resume)\b",
+    re.I,
+)
+
+
+def _task_keywords(text: str) -> set[str]:
+    """Bounded subject-keywords for deterministic follow-up matching."""
+    words = re.findall(r"[a-z0-9_.-]{3,}", str(text or "").casefold())
+    return {word.strip("._-") for word in words if word.strip("._-") not in _TASK_STOPWORDS}
+
+
+def reusable_child_score(
+    task: str,
+    *,
+    last_task: str = "",
+    title: str = "",
+    last_response: str = "",
+    last_status: str = "",
+) -> float:
+    """0..1 relevance of a follow-up task to an existing idle child session.
+
+    Uses overlapping subject keywords (not model calls) and explicit
+    continuation cues. Failed/interrupted children get a small boost for
+    continuation language so a retry resumes the same chat instead of
+    spawning another subagent.
+    """
+    incoming = _task_keywords(task)
+    history = _task_keywords(" ".join((last_task, title, str(last_response or "")[:4000])))
+    cue = bool(_FOLLOWUP_CUE.search(str(task or "")))
+    failed = last_status in {"error", "failed", "interrupted", "cancelled"}
+    if not incoming or not history:
+        if cue and history:
+            return 0.55 if failed else 0.35
+        return 0.0
+    shared = incoming & history
+    overlap = len(shared) / max(1, min(len(incoming), len(history)))
+    score = overlap
+    if shared and cue:
+        score += 0.15
+    if failed and (shared or cue):
+        score += 0.2
+    if len(shared) >= 2 and overlap >= 0.5:
+        score += 0.1
+    return round(min(1.0, score), 3)
+
+
 class Orchestrator:
     """Runs tasks on named agents and records them in ``agent_messages``."""
 
@@ -287,6 +394,79 @@ class Orchestrator:
         # (same pipeline, permission broker, accounting, cancellation).
         self._owns_factory_agents = agent_factory is None
         self._agent_factory = agent_factory
+
+    async def find_reusable_child(
+        self,
+        parent_session_id: uuid.UUID | None,
+        agent_name: str,
+        task: str,
+        *,
+        exclude: set[uuid.UUID] | None = None,
+    ) -> uuid.UUID | None:
+        """Find an idle delegated child of this parent that fits *task*.
+
+        Related follow-ups message the existing worker chat instead of
+        spawning another one. Only idle children without a live claim or
+        pending approval qualify; cleanup bounds how long they are retained.
+        """
+        if parent_session_id is None or not getattr(db, "connected", False):
+            return None
+        exclude = exclude or set()
+        try:
+            rows = await db.fetch(
+                """
+                SELECT s.id, s.title, s.last_activity,
+                       latest.task AS last_task,
+                       latest.status AS last_status,
+                       LEFT(COALESCE(latest.response, ''), 4000) AS last_response,
+                       EXISTS (
+                           SELECT 1 FROM permission_approvals p
+                           WHERE p.session_id = s.id AND p.status = 'pending'
+                       ) AS has_pending
+                FROM sessions s
+                LEFT JOIN LATERAL (
+                    SELECT m.task, m.status, m.response
+                    FROM agent_messages m
+                    WHERE m.session_id = $1 AND m.child_session_id = s.id
+                    ORDER BY m.created_at DESC, m.id DESC
+                    LIMIT 1
+                ) latest ON TRUE
+                WHERE s.parent_session_id = $1
+                  AND s.agent_id = $2
+                  AND NOT s.is_fork
+                  AND s.id <> $1
+                  AND (s.claim_owner IS NULL
+                       OR s.claim_expires_at IS NULL
+                       OR s.claim_expires_at < now())
+                  AND NOT EXISTS (
+                      SELECT 1 FROM resident_profile p WHERE p.session_id = s.id
+                  )
+                ORDER BY s.last_activity DESC NULLS LAST, s.created_at DESC, s.id
+                LIMIT 40
+                """,
+                parent_session_id,
+                agent_name,
+            )
+        except Exception as error:
+            record_failure("orchestrator.reusable_child", error)
+            return None
+        best: tuple[float, uuid.UUID] | None = None
+        for row in rows:
+            candidate = row["id"]
+            if candidate in exclude or _delegation_is_live(candidate):
+                continue
+            if row["has_pending"]:
+                continue
+            score = reusable_child_score(
+                task,
+                last_task=str(row["last_task"] or ""),
+                title=str(row["title"] or ""),
+                last_response=str(row["last_response"] or ""),
+                last_status=str(row["last_status"] or ""),
+            )
+            if score >= 0.25 and (best is None or score > best[0]):
+                best = (score, candidate)
+        return best[1] if best else None
 
     async def _default_agent(
         self,
@@ -558,11 +738,11 @@ class Orchestrator:
                 or child.parent_session_id != parent_session_id
                 or child.agent_id != agent_name
                 or child.is_fork
-                or child.status not in {"active", "archived"}
+                or child.status not in {"active", "idle", "archived"}
             ):
                 raise ValueError("follow-up session is not this parent's delegated agent")
-            if child.status == "archived":
-                # Older runs left archived chats that are still resumable.
+            if child.status != "active":
+                # Retained idle/archived child chats remain resumable.
                 await session_manager.activate(child.id)
             if child.goal is None and parent_goal:
                 await session_manager.set_goal(child.id, parent_goal)
@@ -1090,7 +1270,9 @@ class Orchestrator:
                     parent_session_id,
                     paused=status == "waiting_approval",
                 )
-            delete_child = status != "waiting_approval"
+            # Keep the child chat briefly so related follow-ups resume it;
+            # time/compaction cleanup deletes idle children later.
+            delete_child = False
             return DelegationResult(
                 agent=agent_name,
                 task=task,
@@ -1144,7 +1326,8 @@ class Orchestrator:
                     return DelegationResult(
                         agent_name, task, detail, child.id, tokens, 0, "interrupted"
                     )
-                delete_child = not shutdown
+                # Interrupted/failed workers stay resumable until cleanup.
+                delete_child = False
             raise
         except Exception as e:
             if message_id is None or run_completed:
@@ -1164,7 +1347,8 @@ class Orchestrator:
                 "status",
                 f"error: {type(e).__name__}: {detail[:400]}",
             )
-            delete_child = True
+            # Keep a failed child for related follow-up/retry reuse.
+            delete_child = False
             return DelegationResult(
                 agent_name, task, f"Error: {detail}", child.id, tokens, 0, "error"
             )

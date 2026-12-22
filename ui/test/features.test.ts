@@ -634,6 +634,34 @@ test("/context accepts a bounded count", async () => {
 	assert.match(host.last().text, /Usage: \/context/);
 });
 
+test("/context cleanup prunes cold rows and reports counts honestly", async () => {
+	const host = new FakeHost();
+	host.responses["context.cleanup"] = { removed: { context_chunks: 4, context_archive: 2 } };
+	await run("/context cleanup", host);
+	assert.equal(host.calls.at(-1)?.method, "context.cleanup");
+	assert.equal(host.last().kind, "success");
+	assert.match(host.last().text, /Cleaned up 6 cold context row\(s\): context_chunks 4, context_archive 2/);
+	assert.match(host.last().text, /preserved/);
+	host.responses["context.cleanup"] = { removed: {} };
+	await run("/context prune", host);
+	assert.equal(host.last().kind, "plain");
+	assert.match(host.last().text, /Nothing to clean/);
+});
+
+test("/memory cleanup cleans this agent or all agents and reports categories", async () => {
+	const host = new FakeHost();
+	host.responses["memory.cleanup"] = { removed: { duplicates: 3, stale: 2, over_cap: 1, orphan_entities: 0 }, duplicates: 3, stale: 2, over_cap: 1 };
+	await run("/memory cleanup", host);
+	assert.deepEqual(host.calls.at(-1), { method: "memory.cleanup", params: { sessionId: SESSION.id } });
+	assert.equal(host.last().kind, "success");
+	assert.match(host.last().text, /removed 6 row\(s\): 3 duplicate, 2 stale, 1 over cap/);
+	await run("/memory cleanup all", host);
+	assert.deepEqual(host.calls.at(-1), { method: "memory.cleanup", params: {} });
+	host.responses["memory.cleanup"] = { removed: {} };
+	await run("/memory clean", host);
+	assert.match(host.last().text, /already tidy/);
+});
+
 test("unknown commands and subcommands are reported, not thrown", async () => {
 	const host = new FakeHost();
 	await run("/nope", host);

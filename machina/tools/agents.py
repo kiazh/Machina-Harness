@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 current_session_id: ContextVar[uuid.UUID | None] = ContextVar("agent_session_id", default=None)
 current_agent_id: ContextVar[str | None] = ContextVar("agent_tool_owner_id", default=None)
 _background_delegations: set[asyncio.Task] = set()
+# Child ids selected for reuse before their DB claim is acquired.
+_reserved_children: set[uuid.UUID] = set()
 
 # Inline delegation is a bounded convenience, not an unbounded fork. Callers
 # poll ``delegate_status`` for children that outlive this window. Keeping the
@@ -147,8 +149,10 @@ async def _auto_route_agent_async(task: str) -> str:
         "block and they run in parallel up to the configured concurrency limit; "
         "additional calls queue. "
         "Use list_agents with a task keyword only when the built-in roles do not fit. "
-        "The child session ID is a receipt for delegate_status. Maki keeps its completed "
-        "worker chats for inspection. Ordinary Harness turns can start a new delegation for follow-up work."
+        "The child session ID is a receipt for delegate_status. Related follow-ups "
+        "automatically resume the existing idle subagent chat instead of spawning a new one; "
+        "pass session_id to force a specific owned child. Idle/failed subagent chats are cleaned "
+        "up after compaction or the configured retention window."
     ),
     parameters={
         "type": "object",
@@ -287,6 +291,18 @@ async def delegate(
     from_agent = "delegate-tool"
     if parent_session_id is not None:
         from_agent, parent_session_id = await active_agent_scope()
+    if resume_session_id is None and parent_session_id is not None:
+        try:
+            from machina.core.orchestrator import orchestrator as _orchestrator
+
+            candidate = await _orchestrator.find_reusable_child(
+                parent_session_id, agent, task, exclude=_reserved_children
+            )
+            if candidate is not None:
+                resume_session_id = candidate
+                _reserved_children.add(candidate)
+        except Exception as _reuse_error:
+            record_failure("tools.delegate.reuse", _reuse_error)
     from machina.permissions.broker import get_current_principal
     from machina.resident.runtime import CONNECTOR_WORKER_TOOLS, is_coordinator
 
@@ -324,6 +340,7 @@ async def delegate(
         child_started = asyncio.get_running_loop().create_future()
 
         def on_started(child_session_id: uuid.UUID) -> None:
+            _reserved_children.discard(child_session_id)
             if not child_started.done():
                 child_started.set_result(child_session_id)
 
@@ -351,6 +368,8 @@ async def delegate(
         _background_delegations.add(operation)
 
         def forget(completed: asyncio.Task) -> None:
+            if resume_session_id is not None:
+                _reserved_children.discard(resume_session_id)
             _background_delegations.discard(completed)
             if not completed.cancelled():
                 error = completed.exception()

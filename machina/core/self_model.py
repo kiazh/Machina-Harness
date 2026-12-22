@@ -914,8 +914,8 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "(no model call) with exact chunk and artifact pointers, merges prior receipts "
             "instead of re-summarizing, writes a validated checkpoint (verbatim task folded), "
             "and stores the boundary in session.state. Durable transcript authoritative. "
-            "context_retention_days/context_archive_retention_days prune cold "
-            "non-summary/document rows; 0 keeps forever.",
+            "Cold context/archive self-clean at 90/180d (0 keeps); memories/subagents "
+            "self-prune; Maki state separate.",
             "Memory is structured PostgreSQL data with provenance/corrections/forgetting, "
             "importance and access tracking, an entity/time graph, dedupe, redaction, optional "
             "approval (memory_approval_enabled, with pending memories), and hybrid retrieval. "

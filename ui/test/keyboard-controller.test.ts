@@ -83,12 +83,18 @@ function harness(overrides: Partial<FakeState> = {}) {
 	const editorInputs: string[] = [];
 	const keybindings = new AppKeybindings();
 	const footer = { keyHint: "" };
+	let pageEscape = false;
 	const statusPage = {
 		handleInput(data: string): boolean {
 			calls.push(`statusPage:${data}`);
 			return true;
 		},
+		handleEscape(): boolean {
+			if (pageEscape) calls.push("statusEscape:true");
+			return pageEscape;
+		},
 	};
+	const setPageEscape = (value: boolean) => { pageEscape = value; };
 	const changesPage = {
 		handleInput(data: string): boolean {
 			calls.push(`changesPage:${data}`);
@@ -266,7 +272,7 @@ function harness(overrides: Partial<FakeState> = {}) {
 		},
 	};
 	const router = new KeyboardRouter(host);
-	return { router, state, calls, editorInputs, footer, keybindings };
+	return { router, state, calls, editorInputs, footer, keybindings, setPageEscape };
 }
 
 test("a pending approval owns chat keys but the strip may still browse away", () => {
@@ -344,6 +350,26 @@ test("Activity ← Chat → Changes walk one strip and Esc returns to Chat", () 
 		"closeScreen",
 		"closeScreen",
 	]);
+});
+
+test("nested page Esc consumes once, then the next Esc closes the page", () => {
+	const { router, state, calls, setPageEscape } = harness();
+
+	assert.deepEqual(router.handle(ALT_LEFT), { consume: true });
+	assert.equal(state.screen, "status");
+	calls.length = 0;
+
+	// First Esc belongs to nested page state (Fleet prompt/detail) and stays.
+	setPageEscape(true);
+	assert.deepEqual(router.handle(ESC), { consume: true });
+	assert.equal(state.screen, "status");
+	assert.deepEqual(calls, ["statusEscape:true"]);
+
+	// Second Esc closes Activity back to the main chat.
+	setPageEscape(false);
+	assert.deepEqual(router.handle(ESC), { consume: true });
+	assert.equal(state.screen, "chat");
+	assert.deepEqual(calls, ["statusEscape:true", "closeScreen"]);
 });
 
 test("plain arrows and editor text never navigate the shell", () => {

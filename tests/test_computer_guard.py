@@ -1,0 +1,153 @@
+"""Guardrails ported from OpenSky/Freefall: atomic batches, instant commands, lock and change gate."""
+
+from __future__ import annotations
+
+import threading
+
+import pytest
+from PIL import Image
+
+from machina.tools.computer_guard import (
+    ChangeGate,
+    ComputerBusy,
+    ComputerGuardError,
+    acting_lock,
+    classify_step,
+    instant_command,
+    locate_control,
+    validate_batch,
+)
+
+
+def test_batch_validation_is_atomic_and_bounded():
+    steps = validate_batch(
+        [
+            {"action": "observe", "app": "Finder"},
+            {"action": "click", "ref": "@s1:e1"},
+            {"action": "type", "ref": "@s1:e2", "text": "hello"},
+            {"action": "press", "key": "cmd+s"},
+            {"action": "wait", "waitMs": 5},
+        ],
+        app="Finder",
+    )
+    assert [step["action"] for step in steps] == ["observe", "click", "type", "press", "wait"]
+    assert steps[0]["app"] == "Finder"
+    assert steps[2]["risk"] == "input"
+    assert steps[2]["app"] == "Finder"
+
+    for invalid in (
+        [],
+        [{"action": "observe"}] * 9,
+        [{"action": "click"}],
+        [{"action": "type", "ref": "@s1:e1"}],
+        [{"action": "type", "ref": "@s1:e1", "text": "x" * 501}],
+        [{"action": "press", "key": "cmd+rm"}],
+        [{"action": "open_url", "url": "file:///etc/passwd"}],
+        [{"action": "desktop", "bundle": "x"}],
+        [{"action": "observe"}, {"action": "unknown"}],
+        [{"action": "observe", "extra": 1}],
+        [{"action": "wait", "waitMs": 99_999}],
+    ):
+        with pytest.raises(ComputerGuardError):
+            validate_batch(invalid)
+    # "All or nothing": a bad second step refuses the first before execution.
+    with pytest.raises(ComputerGuardError):
+        validate_batch([{"action": "observe"}, {"action": "click"}])
+
+
+def test_risk_labels_flag_irreversible_or_credential_actions():
+    assert classify_step({"action": "observe"}) == "read"
+    assert classify_step({"action": "click", "name": "Save"}) == "input"
+    assert classify_step({"action": "click", "name": "Delete account"}) == "confirm"
+    assert classify_step({"action": "type", "text": "Please send the invoice"}) == "confirm"
+    assert classify_step({"action": "type", "text": "line one\nline two"}) == "confirm"
+    assert classify_step({"action": "press", "key": "cmd+q"}) == "confirm"
+
+
+def test_instant_commands_are_deterministic_and_bounded():
+    assert instant_command("please open Finder")["action"] == "launch"
+    assert instant_command("observe") == {"action": "observe"}
+    assert instant_command("open https://example.com/x") == {
+        "action": "open_url",
+        "url": "https://example.com/x",
+    }
+    assert instant_command("find Save") == {"action": "locate", "text": "Save"}
+    assert instant_command("press cmd+l") == {"action": "press", "key": "cmd+l"}
+    assert instant_command("type hello there") == {"action": "type", "text": "hello there"}
+    with pytest.raises(ComputerGuardError):
+        instant_command("scroll down a bit")
+    with pytest.raises(ComputerGuardError):
+        instant_command("open ../evil")
+    with pytest.raises(ComputerGuardError):
+        instant_command("press cmd+rm")
+
+
+def _payload() -> dict:
+    return {
+        "ok": True,
+        "data": {
+            "app": "Finder",
+            "snapshot_id": "s9",
+            "tree": {
+                "role": "window",
+                "children": [
+                    {"role": "button", "name": "Save", "ref_id": "@s9:e1"},
+                    {"role": "button", "name": "Save As", "ref_id": "@s9:e2"},
+                    {"role": "textfield", "name": "Name", "ref_id": "@s9:e3"},
+                ],
+            },
+        },
+    }
+
+
+def test_locate_control_requires_unique_match_with_optional_role():
+    exact = locate_control(_payload(), "save")
+    assert exact["unique"] and exact["match"]["ref"] == "@s9:e1"
+    ambiguous = locate_control(_payload(), "Sa")
+    assert not ambiguous["unique"] and ambiguous["count"] == 2
+    contains = locate_control(_payload(), "Name")
+    assert contains["unique"] and contains["match"]["ref"] == "@s9:e3"
+    missing = locate_control(_payload(), "Delete")
+    assert not missing["unique"] and missing["count"] == 0
+    assert locate_control(_payload(), "Name", role="button")["count"] == 0
+
+
+def test_acting_lock_serializes_desktop_control(tmp_path):
+    lock_path = tmp_path / "acting.lock"
+    entered = threading.Event()
+    release = threading.Event()
+    outcome: list[str] = []
+
+    def holder() -> None:
+        with acting_lock(lock_path):
+            entered.set()
+            release.wait(timeout=5)
+
+    worker = threading.Thread(target=holder)
+    worker.start()
+    assert entered.wait(timeout=2)
+    try:
+        with pytest.raises(ComputerBusy):
+            with acting_lock(lock_path):
+                outcome.append("should not enter")
+    finally:
+        release.set()
+        worker.join(timeout=5)
+    with acting_lock(lock_path):
+        outcome.append("released")
+    assert outcome == ["released"]
+
+
+def test_change_gate_keeps_changed_frames_and_heartbeats():
+    gate = ChangeGate(threshold=1.5, heartbeat_s=2.0)
+    black = Image.new("RGB", (64, 48), "black")
+    white = Image.new("RGB", (64, 48), "white")
+    assert gate.check(black, 0.0) == (True, True, 255.0)
+    keep, changed, score = gate.check(black, 0.5)
+    assert not keep and not changed and score == 0.0
+    keep, changed, score = gate.check(black, 2.5)
+    assert keep and not changed, "heartbeat keeps a stable screen fresh"
+    keep, changed, score = gate.check(white, 3.0)
+    assert keep and changed and score > 200
+    gate.reset()
+    assert gate.check(white, 4.0)[0] is True

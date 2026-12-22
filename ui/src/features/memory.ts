@@ -56,8 +56,8 @@ async function resolvePending(host: FeatureHost, idOrPrefix: string): Promise<st
 
 export const memoryCommand: Command = {
 	name: "memory",
-	description: "Memory menu: browse, edit, add, forget, plus pending and learned notes",
-	argumentHint: "[menu|list|search|add|edit|forget|share|pending|approve|reject|stats]",
+	description: "Memory menu: browse, edit, add, forget, clean up, plus pending and learned notes",
+	argumentHint: "[menu|list|search|add|edit|forget|share|pending|approve|reject|stats|cleanup]",
 	getArgumentCompletions: options([
 		["menu", "Open the interactive memory manager"],
 		["list", "Recent memories [category]"],
@@ -70,6 +70,7 @@ export const memoryCommand: Command = {
 		["approve", "Approve <id|all>"],
 		["reject", "Reject <id|all>"],
 		["stats", "Counts by status"],
+		["cleanup", "Clean duplicate, stale-weak and over-cap memories"],
 	]),
 	async run(args, host) {
 		const parsed = splitSub(args);
@@ -270,6 +271,31 @@ export const memoryCommand: Command = {
 				const id = await resolvePending(host, target);
 				await host.request(sub === "approve" ? "memory.approve" : "memory.reject", { id });
 				host.print(`${sub === "approve" ? "Approved" : "Rejected"} ${shortId(id)}.`, "success");
+				return;
+			}
+			case "cleanup":
+			case "clean": {
+				const scope = rest.trim().toLowerCase();
+				if (scope && scope !== "all") throw new Error("Usage: /memory cleanup [all]");
+				// Default scopes to this session's agent; "all" cleans every agent.
+				const params: Record<string, unknown> = scope === "all" ? {} : host.session()?.id ? { sessionId: host.session()!.id } : {};
+				const result = await host.request<{
+					removed?: Record<string, unknown>;
+					duplicates?: number;
+					stale?: number;
+					over_cap?: number;
+				}>("memory.cleanup", params);
+				const counts = result.removed ?? result;
+				const duplicate = Number(counts.duplicates ?? 0);
+				const stale = Number(counts.stale ?? 0);
+				const overCap = Number(counts.over_cap ?? 0);
+				const total = duplicate + stale + overCap;
+				host.print(
+					total
+						? `Memory cleanup removed ${total} row(s): ${duplicate} duplicate, ${stale} stale, ${overCap} over cap. Maki's self-model, projects and learned notes were preserved.`
+						: "Memory is already tidy: no duplicate, stale-weak or over-cap rows were found.",
+					total ? "success" : "plain",
+				);
 				return;
 			}
 			case "stats": {

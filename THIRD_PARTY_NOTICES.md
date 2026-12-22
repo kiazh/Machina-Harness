@@ -26,3 +26,15 @@ Original Markdown and MIT license are retained under `machina/bundled_agents/ecc
 The manifest records source paths and SHA-256 hashes. See
 [the integration notes](docs/BUNDLED_AGENTS.md) for tool mappings and limitations.
 No upstream hooks, services or executable installers are activated.
+
+## Opensky and Freefall (computer-use guardrail inspiration)
+
+Sources: https://github.com/saadkamal/opensky (MIT) and
+https://github.com/walidboulanouar/freefall (MIT).
+
+Machina's `machina/tools/computer_guard.py` adapts ideas (not vendored app
+code) from these projects: bounded, preflighted action batches with per-step
+effect labels; deterministic instant commands and target lookup; one-task
+desktop acting lock; fresh post-action observation; and change-gated screens.
+Machina's own permission broker, accessibility refs and private browser remain
+the authoritative execution path.

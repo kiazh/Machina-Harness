@@ -4,7 +4,7 @@
 // network, content identity and bounded evidence. Allow once is selected first.
 // Allow options are refused while critical fields do not fit.
 
-import { Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TUI } from "@earendil-works/pi-tui";
 import { sanitizeDisplay } from "../design/text.ts";
 import { isOpaqueBackground, selectionBar, surfaceLine, theme } from "../theme.ts";
 import { renderCard } from "../design/box.ts";
@@ -128,6 +128,11 @@ export class ApprovalCard implements Component {
 			this.evidenceTop = Number.MAX_SAFE_INTEGER;
 			return;
 		}
+	}
+
+	/** Clicking the review dock keeps keyboard focus on its choices. */
+	handleMouse(_event: TuiMouseEvent): { handled: boolean; focus?: boolean } | undefined {
+		return { handled: true, focus: true };
 	}
 
 	private confirm(): void {

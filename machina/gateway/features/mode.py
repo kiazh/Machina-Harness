@@ -323,7 +323,12 @@ async def approvals_list(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     gw.require_db()
 
     session = await gw.get_session(params)
-    return {"approvals": await approval_service.list_pending(session.id)}
+    include_children = _bool(params, "includeChildren")
+    return {
+        "approvals": await approval_service.list_pending(
+            session.id, include_children=include_children
+        )
+    }
 
 
 async def approval_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:

@@ -732,6 +732,80 @@ test("A03 session switch while approval is open sends no decision", async () => 
 	await app.exit();
 });
 
+test("A03 delegated child approval prompts in the visible main chat and resolves for the child", async () => {
+	const { app, client } = makeApp();
+	await app.start();
+	client.autoSubmit = { turnId: "t" };
+	client.responses.set("approvals.resolve", {});
+	await submitTurn(app, "go");
+	client.emit(ev(SESSION_A.id, "t", { type: "message.start" }));
+	const childId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+	client.emit(ev(SESSION_A.id, "t", {
+		type: "agent.child",
+		childSessionId: childId,
+		phase: "start",
+		value: "researcher",
+	}));
+	client.emit(approvalEvent(childId, "worker-1", "req-child"));
+	const dialogs = approvalDialogsOf<{ card: { handleInput(data: string): void }; sessionId: string; parentSessionId?: string }>(app);
+	const entry = dialogs.get("req-child");
+	assert.ok(entry, "the child's approval card opens in the main chat");
+	assert.equal(entry.sessionId, childId, "the decision stays bound to the child session");
+	assert.equal(entry.parentSessionId, SESSION_A.id);
+	entry.card.handleInput("\r");
+	await drain();
+	const resolves = client.requests.filter((request) => request.method === "approvals.resolve");
+	assert.deepEqual(resolves.map((request) => request.params), [{
+		requestId: "req-child",
+		sessionId: childId,
+		verdict: "approved",
+		grant: "once",
+	}]);
+	await app.exit();
+});
+
+test("A03 child approval survives navigation and rehydrates with includeChildren", async () => {
+	const { app, client } = makeApp();
+	await app.start();
+	client.autoSubmit = { turnId: "t" };
+	await submitTurn(app, "go");
+	client.emit(ev(SESSION_A.id, "t", { type: "message.start" }));
+	const childId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+	client.emit(ev(SESSION_A.id, "t", { type: "agent.child", childSessionId: childId, phase: "start", value: "researcher" }));
+	client.emit(approvalEvent(childId, "worker-1", "req-child"));
+	assert.equal(approvalDialogsOf<unknown>(app).size, 1);
+	client.responses.set("approvals.list", {
+		approvals: [{
+			request_id: "req-child",
+			session_id: childId,
+			turn_id: "worker-1",
+			operation: "terminal",
+			target: "host",
+			status: "pending",
+			proposal: { argv: ["ls"], capabilities: ["exec"], cwd: "/tmp", backend: "host" },
+		}],
+	});
+	// Simulate a UI that never saw the live child frame: the pending copy is
+	// parked server-side, so return to the parent must rehydrate it via the
+	// parent-scoped approval list.
+	const internal = (app as unknown as { turnSession: { pendingApprovals: Map<string, unknown>; delegatedRunning: Set<string> } }).turnSession;
+	internal.pendingApprovals.clear();
+	internal.delegatedRunning.clear();
+	app.switchTo(SESSION_B, []);
+	app.switchTo(SESSION_A, []);
+	await drain();
+	const lists = client.requests.filter((request) => request.method === "approvals.list");
+	assert.ok(lists.some((request) => request.params.includeChildren === true));
+	const entry = approvalDialogsOf<{ card: { handleInput(data: string): void }; parentSessionId?: string }>(app).get("req-child");
+	assert.ok(entry, "returning to the parent rehydrates the child card");
+	assert.equal(entry.parentSessionId, SESSION_A.id);
+	client.responses.set("approvals.resolve", {});
+	entry.card.handleInput("\r");
+	await drain();
+	assert.equal(client.requests.filter((request) => request.method === "approvals.resolve").at(-1)?.params.sessionId, childId);
+	await app.exit();
+});
+
 test("A03 late approval request from another session never opens", async () => {
 	const { app, client } = makeApp();
 	await app.start();

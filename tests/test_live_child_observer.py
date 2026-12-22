@@ -81,10 +81,7 @@ async def test_gateway_observer_receives_live_child_and_settlement(monkeypatch, 
     ]
     assert all(session_id == child.id for session_id, _, _ in seen)
     assert seen[1][2] == "Found a file."
-    if pause:
-        delete.assert_not_awaited()
-    else:
-        delete.assert_awaited_once()
-        assert delete.await_args.args == (child.id,)
-        assert delete.await_args.kwargs["claim_token"]
-        assert seen[-1][2] == "deleted"
+    # Completed and paused children both stay briefly for follow-up reuse;
+    # retention/compaction cleanup deletes idle children later.
+    delete.assert_not_awaited()
+    assert seen[-1][2] == ""

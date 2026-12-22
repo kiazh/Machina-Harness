@@ -304,11 +304,15 @@ status/stats for ACP sessions, branch/parent/changed files/diff stat/ship
 blockers for worktrees, trigger secret **env name only**, delivery body
 SHA-256/history, and team roles/members. No secrets or tokens are rendered.
 
-Keyboard/mouse: arrows or `j`/`k`, Home/End, PgUp/PgDn, Enter expands bounded
-ACP history, `r` refreshes, `?` opens keys help; rows and filters are
-clickable. Context actions always show hints and require inline confirmation
-(`y` confirms, `n`/Esc cancels; prompt input shows typed text and Enter sends,
-Esc cancels):
+The Fleet grid renders calm live cards in two columns (one when narrow), each
+naming the item, what it is doing, permissions needed, and steer/run guidance.
+`Enter` opens the detail/actions view; `Esc` first cancels an inline prompt or
+returns from detail to the card grid, and a second `Esc` leaves Fleet for Chat.
+Up/down (or `k`/`j`) move between card rows while preserving the column;
+left/right (`h`/`l`) move between cards linearly. Context actions always show
+hints and require inline confirmation (`y` confirms, `n`/Esc cancels; prompt
+input shows typed text and Enter sends, Esc cancels). Home/End, PgUp/PgDn, `r`
+refresh, `?` keys help, and row/filter clicks remain available:
 
 | Row | Keys | Effect |
 | --- | --- | --- |

@@ -289,6 +289,11 @@ class MemoryConsolidator:
             )
             if removed:
                 logger.info("evicted %s weak memories for agent %s", removed, agent_id)
+            cleanup = getattr(self.store, "cleanup", None)
+            if callable(cleanup):
+                cleaned = await cleanup(agent_id=agent_id, keep_per_agent=cap if cap > 0 else 5000)
+                if any(cleaned.values()):
+                    logger.info("memory cleanup for agent %s: %s", agent_id, cleaned)
         except Exception as error:
             # Forgetting is maintenance, not part of the write contract.
             record_failure("memory.eviction", error)

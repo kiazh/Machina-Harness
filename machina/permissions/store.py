@@ -1104,16 +1104,33 @@ async def find_approved_unclaimed(
     return None
 
 
-async def list_pending(session_id: str) -> list[dict]:
+async def list_pending(session_id: str, *, include_children: bool = False) -> list[dict]:
     db = await _db()
+    owner = uuid.UUID(session_id)
     if db is not None:
         try:
-            rows = await db.fetch(
-                """SELECT * FROM permission_approvals
-                   WHERE session_id = $1 AND status = 'pending'
-                   ORDER BY created_at DESC LIMIT 50""",
-                uuid.UUID(session_id),
-            )
+            if include_children:
+                rows = await db.fetch(
+                    """SELECT * FROM permission_approvals
+                       WHERE status = 'pending'
+                         AND (
+                             session_id = $1
+                             OR session_id IN (
+                                 SELECT id FROM sessions
+                                 WHERE parent_session_id = $1
+                                    OR $1 = ANY(ancestor_session_ids)
+                             )
+                         )
+                       ORDER BY created_at DESC LIMIT 50""",
+                    owner,
+                )
+            else:
+                rows = await db.fetch(
+                    """SELECT * FROM permission_approvals
+                       WHERE session_id = $1 AND status = 'pending'
+                       ORDER BY created_at DESC LIMIT 50""",
+                    owner,
+                )
             return [public_view(_with_completeness(dict(row))) for row in rows]
         except Exception as error:
             logger.error("durable approval read failed (%s)", type(error).__name__)

@@ -24,6 +24,9 @@ a goal also enables the heartbeat without lifting an operator pause.
 An active goal gets one bounded worker attempt, with permissions checked in
 Ask mode. The worker leaves Maki’s chat available and records its result in
 For you. Pause and resume a goal to continue in its saved worker session.
+Related follow-ups resume an idle child chat instead of spawning a duplicate;
+parent compaction, `subagent_retention_minutes` (1440), and
+`subagent_max_retained` (4 per parent) clean up idle/failed child chats.
 Review the previous result before asking Maki to retry. Older goals need
 explicit reactivation. Incoming observations do not start a worker. `/agent stop`
 pauses the heartbeat, and `/agent kill` also revokes grants.
@@ -620,6 +623,11 @@ traits stay operator-owned. Motivation scores rank continue, start, reflect,
 share and rest candidates. The chosen drive is stored with the run and a rest
 extends scheduling. `resident.self.set` lets the local operator correct or
 forget an interest and adjust identity or traits.
+
+Bounded housekeeping cleans cold derived context (default 90/180 days), weak or
+duplicate memories, and settled delegated workers, but it never deletes Maki's
+resident session, self-model, core memory, growth notes, RSI history, or
+personal projects. Set a retention period to `0` to keep that table forever.
 
 The local `resident.profile.set` RPC takes `personalLife.enabled` and optional
 `intervalSeconds`, `dailyTokens`, `dailyCostMicros` and `storageBytes`. The

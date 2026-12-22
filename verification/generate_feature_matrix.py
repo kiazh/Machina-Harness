@@ -728,7 +728,7 @@ ROWS = [
     },
     {
         "id": "gateway-registry",
-        "area": "Gateway JSON-RPC feature registry (all 266 methods across namespaces)",
+        "area": "Gateway JSON-RPC feature registry (all 319 methods across namespaces)",
         "status": "MODEL_CHECKED+CONFORMANCE",
         "sources": [
             "machina/gateway/features/__init__.py",
@@ -753,7 +753,7 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/RuntimeSupport.lean"],
         "evidence": "RuntimeSupport.lean: JSON-RPC/application error-code constants, local-only transport admission model (`local_only || notch_local`) with allow/refuse equivalence, protocol legacy-event canonicalization/idempotence; plus Auth/RPC guard model covers the HTTP bridge gate. Fixtures runtime.gateway.* and runtime.protocol.* cross-checked.",
-        "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 266-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
+        "unmodeled": "Remaining deterministic gaps: JSON-RPC handler dispatch/serialization, shared param coercions (`_str/_int/_bool/_uuid`), and the 319-method handler behavior inventory. Runtime/IO boundaries: per-handler DB/provider/filesystem work, streaming/events, local transport token issuance. Full operation inventory is in FEATURE_COVERAGE.json and the Markdown appendix; repo gateway tests cover behavior.",
     },
     {
         "id": "rest-api",
@@ -1429,7 +1429,7 @@ ROWS = [
     },
     {
         "id": "ui-typescript",
-        "area": "Terminal UI (TypeScript): 136 source files, 30 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 114 test files",
+        "area": "Terminal UI (TypeScript): 153 source files, 31 feature modules, design/themes, editor/LSP, approvals, gateway JSON-RPC client, 120 test files",
         "status": "CONFORMANCE",
         "sources": ["ui/src", "ui/package.json", "ui/test"],
         "tests": [
@@ -1445,12 +1445,12 @@ ROWS = [
             "ui/test/keyboard-controller.test.ts",
         ],
         "lean": [],
-        "evidence": "Feature surface inventory (30 files) and raw test list in JSON/appendix; targeted node --test subset run by verification/run_verification.sh.",
+        "evidence": "Feature surface inventory (31 files) and raw test list in JSON/appendix; targeted node --test subset run by verification/run_verification.sh.",
         "unmodeled": "All TypeScript UI runtime/rendering/terminal interaction semantics; conformance via node --test UI suite, not Lean.",
     },
     {
         "id": "notch-swift",
-        "area": "macOS notch app (Swift): 34 source files, SwiftUI/AppKit panels, approval cards, voice/shortcuts, desktop outbox/screen requests, 8 native check tests",
+        "area": "macOS notch app (Swift): 36 source files, SwiftUI/AppKit panels, approval cards, voice/shortcuts, desktop outbox/screen requests, 9 native check tests",
         "status": "CONFORMANCE",
         "sources": [
             "notch/Sources/MachinaNotch",

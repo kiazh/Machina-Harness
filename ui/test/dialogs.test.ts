@@ -752,6 +752,44 @@ test("Enter on a live approval resolves it once", async (t) => {
 	assert.equal(resolves.length, 1, "Enter dispatches exactly one decision");
 });
 
+test("approval card reclaims focus and arrows decide after composer typing or mode controls", async (t) => {
+	const { app, tui, type, requests, client } = await boot();
+	t.after(() => app.exit());
+	await app.submitTurn("do work");
+	const emit = (event: Record<string, unknown>) =>
+		(client as unknown as { onEvent?: (e: never) => void }).onEvent?.({
+			sessionId: "s",
+			turnId: "t",
+			...event,
+		} as never);
+	emit({ type: "message.start" });
+	emit({
+		type: "needs_approval",
+		requestId: "req-focus",
+		operation: "terminal",
+		tool: "terminal",
+		target: "host",
+		argv: ["ls"],
+		cwd: "/tmp",
+		backend: "host",
+		capabilities: [],
+	});
+	tui.renderNow(true);
+	const editor = (app as unknown as { editor: { getText(): string; setText(text: string): void } }).editor;
+	editor.setText("draft");
+	// Mode/action controls or a mouse click move focus back to the composer.
+	// Previously typed characters then went into the draft and arrows moved its
+	// cursor, freezing the approval choices.
+	app.setFocusForRegion("chat-composer");
+	type("x");
+	assert.equal(editor.getText(), "draft", "approval keys never type into the composer");
+	// Down selects the second choice and Enter confirms it.
+	type("\x1b[B");
+	type("\r");
+	for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(requests.filter((method) => method === "approvals.resolve").length, 1, "Enter dispatches exactly one decision");
+});
+
 test("a stale approval is dropped and the live pending request replaces it", async (t) => {
 	const live = {
 		request_id: "req-live",

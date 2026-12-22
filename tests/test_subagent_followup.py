@@ -163,3 +163,94 @@ async def test_fresh_child_inherits_the_parent_provider_route(monkeypatch):
     assert created["goal"] == "Ship the release"
     assert created["provider"] == "kiro"
     assert created["model"] == "claude-opus-4.7"
+
+
+def test_reusable_child_score_matches_related_followups_and_failed_retries():
+    from machina.core.orchestrator import reusable_child_score
+
+    related = reusable_child_score(
+        "add tests for sums.py speedup",
+        last_task="Make sum_squares in sums.py faster without changing results",
+        title="coder: Make sum_squares in sums.py faster",
+    )
+    assert related >= 0.25
+    unrelated = reusable_child_score(
+        "Compare airline refund policies",
+        last_task="Make sum_squares in sums.py faster without changing results",
+        title="coder: Make sum_squares in sums.py faster",
+    )
+    assert unrelated < 0.25
+    retry = reusable_child_score(
+        "continue",
+        last_task="Check one source",
+        last_status="error",
+    )
+    assert retry >= 0.25, "failed worker retries resume the existing chat"
+
+
+@pytest.mark.asyncio
+async def test_find_reusable_child_prefers_related_idle_child(monkeypatch):
+    from machina.core import orchestrator as module
+    from machina.core.orchestrator import Orchestrator
+
+    parent_id = uuid.uuid4()
+    related_id = uuid.uuid4()
+    unrelated_id = uuid.uuid4()
+    live_id = uuid.uuid4()
+    pending_id = uuid.uuid4()
+    rows = [
+        {
+            "id": related_id,
+            "title": "coder: speed up sums.py",
+            "last_activity": None,
+            "last_task": "Make sum_squares in sums.py faster",
+            "last_status": "complete",
+            "last_response": "Optimized sums.py and ran tests",
+            "has_pending": False,
+        },
+        {
+            "id": unrelated_id,
+            "title": "researcher: airline policy",
+            "last_activity": None,
+            "last_task": "Compare airline refund policies",
+            "last_status": "complete",
+            "last_response": "Compared carriers",
+            "has_pending": False,
+        },
+        {
+            "id": live_id,
+            "title": "coder: live sums.py work",
+            "last_activity": None,
+            "last_task": "Make sum_squares in sums.py faster",
+            "last_status": "running",
+            "last_response": "",
+            "has_pending": False,
+        },
+        {
+            "id": pending_id,
+            "title": "coder: paused sums.py work",
+            "last_activity": None,
+            "last_task": "Make sum_squares in sums.py faster",
+            "last_status": "waiting_approval",
+            "last_response": "",
+            "has_pending": True,
+        },
+    ]
+
+    class FakeDb:
+        connected = True
+
+        async def fetch(self, _sql, *_args):
+            return rows
+
+    monkeypatch.setattr(module, "db", FakeDb())
+    monkeypatch.setattr(module, "_delegation_is_live", lambda child_id: child_id == live_id)
+    found = await Orchestrator().find_reusable_child(
+        parent_id, "coder", "please add tests for sums.py"
+    )
+    assert found == related_id
+
+    none = await Orchestrator().find_reusable_child(
+        parent_id, "coder", "book a restaurant reservation"
+    )
+    assert none is None

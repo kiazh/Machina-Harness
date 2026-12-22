@@ -78,7 +78,7 @@ set with descriptions.
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
-| `/context` | `[count]` | Shows retained chunks (default 15, count 1–100) |
+| `/context` | `[count\|cleanup]` | Shows retained chunks (default 15, count 1–100); `cleanup` prunes cold context/archive rows |
 | `/compact` | — | Summarizes older context (alias `compress`) |
 | `/artifacts` | `[tool-id]` | Opens the artifact menu; an id opens one artifact |
 
@@ -86,7 +86,7 @@ set with descriptions.
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
-| `/memory` | `[action]` | Opens the interactive menu (Memories, Learned notes, Pending) with live edit/add/forget; list/search/add/edit/forget/share/pending/approve/reject/stats remain scriptable |
+| `/memory` | `[action]` | Opens the interactive menu (Memories, Learned notes, Pending) with live edit/add/forget; list/search/add/edit/forget/share/pending/approve/reject/stats/cleanup remain scriptable |
 | `/growth` | `[action]` | Shows learned notes and
 RSI evidence; teach, feedback, forget, rollback |
 | `/rsi` | `[versions]` | Opens RSI review; `versions` opens rollback |

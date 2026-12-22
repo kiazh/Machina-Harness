@@ -156,15 +156,24 @@ disk use is capped at roughly twice the limit); an oversized single record is
 still written once. If the file cannot be written, the old metrics/log-only
 behavior applies. Include the spill file in log shipping/retention and alert on
 `audit.spill.failed`, which means an event may exist only in process logs.
-The scheduler prunes operational rows hourly according to
+The scheduler's hourly housekeeping prunes operational rows according to
 `audit_retention_days` (default 365), `usage_retention_days` (730),
 `optimization_shadow_retention_days` (30), and `artifact_retention_days` (30);
-set any of them to `0` to keep that table forever. Transcripts, archives,
-memories, approvals, and jobs are durable by default. Setting
-`session_retention_days` above `0` opts into deleting inactive sessions after
-that age, including child sessions that are themselves inactive. Completed
-subagents are deleted as soon as they hand off their result. Memory facts, RSI,
-growth evidence, and other learned improvements are kept.
+set any of them to `0` to keep that table forever. It also self-cleans cold
+derived context chunks and archive rows after `context_retention_days` (90)
+and `context_archive_retention_days` (180), weak/duplicate/over-cap memories
+above `memory_max_per_agent` (5000), and settled/failed delegated child chats
+after `subagent_retention_minutes` (1440) or above `subagent_max_retained` (4)
+per parent; set a retention period to `0` to disable that age expiry. Summaries,
+checkpoints, documents, pending approvals, live/claimed workers, and Maki's
+resident session are preserved. User sessions, durable transcripts, approvals,
+jobs, Maki's self-model and resident core memory, growth notes, RSI history, and
+personal projects are never removed by this cleanup. Related follow-ups reuse
+an idle child chat before a new one is spawned, and compacting a parent retires
+its idle children immediately. `session_retention_days` above `0` remains an
+explicit opt-in to delete inactive sessions after that age. Operators can run
+`/context cleanup` and `/memory cleanup [all]` (or the corresponding
+`context.cleanup` / `memory.cleanup` RPCs) to invoke the bounded sweeps now.
 
 Deleting a chat manually removes that session's transcript chunks and archive,
 artifacts, approvals, jobs, steering, cache, pending memories, and

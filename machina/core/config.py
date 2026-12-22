@@ -38,6 +38,12 @@ def default_config_path() -> Path:
     return Path.home() / ".machina" / "config.yaml"
 
 
+def _retention_marker(path: Path | None = None) -> Path:
+    """One-time marker: legacy configs pre-date automatic retention defaults."""
+    target = path or _resolved_config_path()
+    return target.with_name(target.name + ".retention-v2")
+
+
 # Canonical reasoning-effort vocabulary — the single source of truth shared by
 # config validation and provider normalization (machina.core.provider.reasoning
 # derives its exported set from these; config never imports the provider
@@ -595,18 +601,24 @@ DEFAULTS: dict[str, Any] = {
     # adds a provider call to every retrieval and keyword fusion is the
     # measured default. When on, the turn's provider is used with a 10s cap.
     "memory_rerank_enabled": False,
-    # Operational retention (days; 0 keeps forever). The transcript, archive,
-    # memories, approvals, and jobs are product state and are never pruned.
+    # Operational retention (days; 0 keeps forever). Session rows and the
+    # durable transcript stay product state; cold derived context/archive
+    # rows and weak memories self-clean below.
     "audit_retention_days": 365,
     "usage_retention_days": 730,
-    # 0 keeps the durable transcript and archive forever (the default).
-    # When >0, cold context/archive rows older than this are deleted in
-    # bounded batches; summaries, checkpoints, and pinned evidence survive.
-    "context_retention_days": 0,
-    "context_archive_retention_days": 0,
+    # Cold derived context/archive rows older than this self-clean in bounded
+    # batches on the maintenance cycle; summaries, checkpoints, documents and
+    # Maki's resident session survive. 0 keeps forever.
+    "context_retention_days": 90,
+    "context_archive_retention_days": 180,
     # 0 keeps sessions and transcripts forever. Set >0 to prune inactive
     # sessions (and their context) after that many days.
     "session_retention_days": 0,
+    # Delegated subagents are reusable for related follow-ups, then cleaned
+    # up. Settled/failed children expire after this age and each parent keeps
+    # at most this many idle children (running/paused workers are never reaped).
+    "subagent_retention_minutes": 1440,
+    "subagent_max_retained": 4,
     "auto_compaction_enabled": True,
     "eviction_max_tokens": 0,
     # Versioned workspace UI state (plan §21): one JSON string document
@@ -1065,6 +1077,8 @@ def _check_int_bounds(key: str, val: int) -> None:
         "context_retention_days": (0, 3650),
         "context_archive_retention_days": (0, 3650),
         "session_retention_days": (0, 3650),
+        "subagent_retention_minutes": (0, 43200),
+        "subagent_max_retained": (1, 64),
         "max_worker_routes": (1, 8),
         "delegate_inline_wait_seconds": (0, 3600),
         # 0 disables throttling (AsyncTokenBucket.acquire short-circuits);
@@ -1334,9 +1348,11 @@ class Config:
     memory_rerank_enabled: bool = False
     audit_retention_days: int = 365
     usage_retention_days: int = 730
-    context_retention_days: int = 0
-    context_archive_retention_days: int = 0
+    context_retention_days: int = 90
+    context_archive_retention_days: int = 180
     session_retention_days: int = 0
+    subagent_retention_minutes: int = 1440
+    subagent_max_retained: int = 4
     auto_compaction_enabled: bool = True
     eviction_max_tokens: int = 0
     # Pinned now-playing bar: show what is playing on this computer.
@@ -1463,6 +1479,10 @@ class Config:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
 
+        try:
+            _retention_marker(save_path).write_text("1", encoding="utf-8")
+        except OSError:
+            pass
         logger.debug("Config saved to %s", save_path)
 
     @classmethod
@@ -1512,6 +1532,39 @@ class Config:
                             exc_info=True,
                         )
 
+        # Existing configs generated before automatic retention carry explicit
+        # zeros from the old defaults. Migrate those once and persist the new
+        # values so a later process sees the same policy; a later explicit
+        # zero (after the marker/save) keeps its documented "keep forever"
+        # meaning. The marker lives beside config.yaml so no schema key or
+        # extra config surface is needed.
+        if load_path.exists():
+            marker = _retention_marker(load_path)
+            if not marker.exists():
+                changed = False
+                if getattr(config, "context_retention_days", None) == 0:
+                    config.context_retention_days = int(DEFAULTS["context_retention_days"])
+                    changed = True
+                if getattr(config, "context_archive_retention_days", None) == 0:
+                    config.context_archive_retention_days = int(
+                        DEFAULTS["context_archive_retention_days"]
+                    )
+                    changed = True
+                if changed:
+                    # save() also records the marker after the atomic replace.
+                    try:
+                        config.save(load_path)
+                    except Exception as save_error:
+                        logger.warning(
+                            "Could not persist migrated retention defaults to %s: %s",
+                            load_path,
+                            save_error,
+                        )
+                else:
+                    try:
+                        marker.write_text("1", encoding="utf-8")
+                    except OSError:
+                        pass
         # Environment and backends are resolved live by get(), so rotation
         # never leaves a stale credential copied into file configuration.
         return config

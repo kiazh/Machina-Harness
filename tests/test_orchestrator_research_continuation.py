@@ -196,7 +196,8 @@ async def test_partial_research_result_is_continued_before_handoff(monkeypatch):
     assert result.response == COMPLETE
     assert result.iterations == 2
     child_id = store.created[0].id
-    assert store.deleted == [child_id]
+    assert store.deleted == []
+    assert child_id in store.sessions, "idle child remains reusable until cleanup"
     assert calls["settles"] == 1, "usage settles once after every continuation run"
     assert calls["ends"][-1]["response"] == COMPLETE
     assert any(kind == "status" and "continuation 1" in body for kind, body in calls["events"])
@@ -213,7 +214,8 @@ async def test_second_partial_result_ends_with_an_evidence_gap_not_a_fabrication
     assert result.status == "complete"
     assert "[Evidence gap after 2 continuation(s)" in result.response
     assert "No further evidence was fabricated." in result.response
-    assert store.deleted == [store.created[0].id]
+    assert store.deleted == []
+    assert store.created[0].id in store.sessions
     continuation_events = [
         body
         for kind, body in calls["events"]

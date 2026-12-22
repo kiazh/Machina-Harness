@@ -228,13 +228,13 @@ Inspect current schemas with `machina status`, `tool_load`, or `harness_catalog`
 
 `machina mode` sets the persistent default for new sessions. `--revoke` revokes grants and returns to `ask`. Grants are explicit rows with operation/session/target patterns, expiry, and optional action limits. The resident cannot create or extend its own grants; delegated workers inherit only narrow authority from a qualifying parent. See [`permissions/`](../machina/permissions) and [`policy.py`](../machina/permissions/policy.py).
 
-Computer use is one model-facing `computer` tool. It routes native apps to agent-desktop accessibility snapshots/refs, browser tasks to the OpenCLI backend, and physical input/apps without an AX tree to the notch desktop queue. `opencli` and `resident_desktop_*` remain internal backends for policy, tests, and direct execution but are hidden from the model.
+Computer use is one model-facing `computer` tool. It routes native apps to agent-desktop accessibility snapshots/refs, browser tasks to Machina's private browser or the OpenCLI backend, and physical input/apps without an AX tree to the notch desktop queue. `locate` resolves a fresh snapshot label to a ref, `instant` executes deterministic one-line commands (`observe`, `open`, `find`, `press`, `type`), and `run` preflights an atomic 1-8 step batch, holds a non-blocking per-user acting lock, labels step risk, and observes fresh state after each input (`machina/tools/computer_guard.py`). `opencli` and `resident_desktop_*` remain internal backends for policy, tests, and direct execution but are hidden from the model.
 
 Desktop control follows the session grant. `desktop_confirmation` is `auto` (default: a live full grant opens apps, navigates, clicks, and types without a card), `always` (review every desktop sequence), or `never` (no desktop cards, even outside full). Irreversible external sends always confirm regardless. `agent_thinking` (default `false`) skips hidden reasoning tokens on routine agent steps; set it to `true` for tasks that need deeper planning. Both are ordinary config keys (`machina config set ...` or `~/.machina/config.yaml`).
 
 ### Digest-bound approvals
 
-Digest v3 covers tool or operation, mode and backend, capabilities, canonical targets, argv or shell payload, working directory, timeout, network declarations, content digest, workspace identity, and applicable file base revision. The durable approval row separately binds session, agent, and originating turn. The broker claims a matching approval once; the file tool rechecks the reviewed revision before mutation.
+Digest v3 covers tool or operation, mode and backend, capabilities, canonical targets, argv or shell payload, working directory, timeout, network declarations, content digest, workspace identity, and applicable file base revision. The durable approval row separately binds session, agent, and originating turn. The broker claims a matching approval once; the file tool rechecks the reviewed revision before mutation. A delegated child's pending approval renders in the visible parent chat but resolves against the child session id; listing and rehydration use `approvals.list` with `includeChildren`, and keyboard routing restores approval-card focus before decision keys so typing into the composer cannot strand an approval.
 
 ```mermaid
 flowchart LR
@@ -290,7 +290,7 @@ Full detail and controls are in [RESIDENT.md](RESIDENT.md); acceptance checks ar
 
 ## 6. Delegation and peer messaging
 
-[`orchestrator.py`](../machina/core/orchestrator.py) creates child sessions, records the exchange in `agent_messages`, applies parent authority, and caps active concurrency with `max_delegate_concurrency` (default 8). Product child agents cannot recursively delegate.
+[`orchestrator.py`](../machina/core/orchestrator.py) creates child sessions, records the exchange in `agent_messages`, applies parent authority, and caps active concurrency with `max_delegate_concurrency` (default 8). Product child agents cannot recursively delegate. Settled/failed child chats stay briefly so related follow-ups resume the same subagent (and parent compaction retires idle children); `subagent_retention_minutes` (1440) and `subagent_max_retained` (4) bound cleanup without touching live claims, pending approvals, user sessions, or Maki's resident session.
 
 ```mermaid
 flowchart LR

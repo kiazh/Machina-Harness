@@ -61,3 +61,23 @@ private browser. See [OPENCLI.md](OPENCLI.md).
 - `MACHINA_BROWSER_CHANNEL=chrome|msedge` pins the Chromium channel.
 - `MACHINA_PRIVATE_BROWSER_HEADED=1` opens a visible private browser.
 - `MACHINA_PRIVATE_BROWSER_PROFILE=/path` moves the private profile.
+
+## Guarded desktop batches
+
+The single `computer` tool also exposes desktop guardrails inspired by
+Opensky and Freefall:
+
+- `action="locate", text="Save"` performs a fresh accessibility snapshot and
+  returns the unique matching `ref` (or bounded candidates).
+- `action="instant", text="press cmd+l"` runs deterministic commands
+  (`observe`, `open <app|url>`, `find <label>`, `press <key chord>`,
+  `type <text>`) without model parsing. Anything conversational is refused.
+- `action="run", steps=[...]` preflights 1–8 ordered actions atomically before
+  the first one executes, serializes desktop input with a non-blocking acting
+  lock, and observes a fresh snapshot after every click/type/press/launch. A
+  step may use `ref="$last"` after `locate`. Malformed or unsafe steps refuse
+  the whole batch before any input runs.
+
+See `machina/tools/computer_guard.py` and `tests/test_computer_guard.py`;
+browser and physical desktop fallbacks keep their existing permission and
+approval contracts.

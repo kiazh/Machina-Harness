@@ -138,6 +138,7 @@ Machina stores memory as structured records with provenance:
 - A bounded memory digest for the prompt.
 - Interactive `/memory` menu: browse, edit, add, and forget stored memories, learned notes, and pending approvals live without restarting.
 - Persona memories and human-gated growth notes; repeated tool failures add compact lessons automatically (no extra model call).
+- Bounded self-cleaning prunes cold derived context, duplicate/stale/over-cap memories, and idle delegated chats without touching Maki's self-model, projects, or learned growth notes.
 
 Memory survives sessions and model changes. It can explain where a fact came
 from, and it can forget something you tell it to forget.
@@ -294,7 +295,14 @@ The model gets a fitted view. The original evidence remains recoverable.
 - 75 built-in agents: 4 core roles and 71 curated specialists.
 - Each child gets its own session, turn claim, and usage ledger.
 - The parent keeps a ledger, peer mailbox, and team events.
+- Related follow-ups reuse an idle child chat; retention and parent compaction clean up settled workers without touching live claims or pending approvals.
 - Usage rows snapshot ancestry so subtree spend survives worker deletion.
+
+### Guarded computer use
+
+- One `computer` tool covers native accessibility, private browser, OpenCLI, and physical desktop fallback.
+- Deterministic `instant` commands and `locate` resolve routine steps without model parsing.
+- `run` preflights 1–8 atomic steps, labels per-step risk, holds a non-blocking acting lock, and observes a fresh snapshot after each input (`$last` reuses a located ref).
 
 ### Terminal workbench
 

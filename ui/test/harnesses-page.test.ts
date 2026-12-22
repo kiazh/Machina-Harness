@@ -539,14 +539,19 @@ test("Harnesses page keyboard, mouse and wheel navigate without losing live sele
 	const selected = () => fixture.text(120, 44).split("\n").find((line) => line.includes("❯")) ?? "";
 	assert.match(selected(), /❯.*Claude Code/);
 
+	// Two-column grid: up/down move between rows, left/right between columns.
 	assert.equal(fixture.page.handleInput("j"), true);
-	assert.match(selected(), /❯.*Codex/);
+	assert.match(selected(), /❯.*OpenCode/, "j/down moves to the card below");
 	assert.equal(fixture.page.handleInput("k"), true);
-	assert.match(selected(), /❯.*Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/, "k/up moves back to the card above");
+	fixture.page.handleInput("\x1b[C");
+	assert.match(selected(), /❯.*Codex/, "right moves to the next column");
+	fixture.page.handleInput("\x1b[D");
+	assert.match(selected(), /❯.*Claude Code/, "left moves to the previous column");
 	fixture.page.handleInput("\x1b[B");
-	assert.match(selected(), /❯.*Codex/);
+	assert.match(selected(), /❯.*OpenCode/, "down keeps the column and moves one row");
 	fixture.page.handleInput("\x1b[A");
-	assert.match(selected(), /❯.*Claude Code/);
+	assert.match(selected(), /❯.*Claude Code/, "up keeps the column and moves one row");
 	fixture.page.handleInput("\x1b[F");
 	assert.match(selected(), /❯.*fixture/);
 	fixture.page.handleInput("\x1b[H");
@@ -919,7 +924,7 @@ test("Activity Fleet tab embeds the live panel, keeps filter shortcuts, and dele
 
 	// Content keys are delegated to the panel; filter shortcuts still work.
 	assert.equal(page.handleInput("j"), true);
-	assert.match(text(), /❯.*Codex/);
+	assert.match(text(), /❯.*OpenCode/, "down walks the embedded card grid rows");
 	assert.equal(page.handleInput("k"), true);
 	assert.match(text(), /❯.*Claude Code/);
 	assert.equal(page.handleInput("\r"), true);
@@ -973,4 +978,29 @@ test("Activity Fleet tab embeds the live panel, keeps filter shortcuts, and dele
 		assert.equal(narrow.length, rows);
 		for (const line of narrow) assert.ok(visibleWidth(line) <= width, `${width}x${rows}: ${JSON.stringify(line)}`);
 	}
+});
+
+
+
+test("Fleet prompt and detail Esc consume one step before Activity closes", () => {
+	const tui = { terminal: { columns: 120, rows: 44 }, requestRender() {} } as unknown as TUI;
+	const snapshot = () => fixtureSnapshot();
+	const status: StatusSnapshot = { agents: [], shells: [], tools: [], mcp: [], harnesses: [], queued: 0, approvals: 0, updatedAt: "12:00:05" };
+	const page = new StatusPage(tui, () => status, undefined, undefined, snapshot, makeActions().actions);
+	page.setViewportRows(44);
+	page.setFilter("fleet");
+	const screen = () => page.render(120).map((line) => stripTerminalSequences(line)).join("\n");
+	page.render(120);
+	assert.equal(page.handleInput("n"), true);
+	assert.match(screen(), /Input: Run a task in Claude Code/);
+	assert.equal(page.handleEscape(), true, "first Esc cancels the prompt");
+	assert.doesNotMatch(screen(), /Input: Run a task in Claude Code/);
+	assert.match(screen(), /● 4 harnesses/);
+	assert.equal(page.handleEscape(), false, "second Esc leaves Fleet/Activity to the router");
+
+	assert.equal(page.handleInput("\r"), true);
+	assert.match(screen(), /Actions:/, "Enter opens detail");
+	assert.equal(page.handleEscape(), true, "first Esc returns to cards");
+	assert.doesNotMatch(screen(), /Actions:/);
+	assert.equal(page.handleEscape(), false, "next Esc closes the page");
 });

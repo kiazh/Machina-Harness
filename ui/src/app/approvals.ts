@@ -20,6 +20,15 @@ import type { SelectItem } from "@earendil-works/pi-tui";
 import { ApprovalCard, type ApprovalDecision } from "../components/ApprovalCard.ts";
 import { describeError } from "../debug.ts";
 import type { GatewayEvent } from "../protocol.ts";
+import {
+	approvalCardDetails,
+	approvalEntryBound,
+	approvalSessionScope,
+	focusActiveApproval,
+	rehydrationAllowed,
+	rehydrationEvents,
+	restorableApprovalEvents,
+} from "./approvalScope.ts";
 import type { ApprovalHost } from "./contracts.ts";
 
 type ApprovalPromptEvent = Extract<GatewayEvent, { type: "needs_approval" | "permission.required" }>;
@@ -43,7 +52,7 @@ export class ApprovalController {
 	 * events for an open request are ignored; navigation, exit and
 	 * disconnect invalidate the local prompt without any resolve RPC.
 	 */
-	prompt(event: ApprovalPromptEvent): void {
+	prompt(event: ApprovalPromptEvent, options: { trustedChild?: boolean } = {}): void {
 		const binding = {
 			requestId: event.requestId,
 			sessionId: event.sessionId,
@@ -51,52 +60,23 @@ export class ApprovalController {
 			transportTurnId: event.turnId,
 		};
 		if (this.host.turnSession.hasApprovalDialog(binding.requestId)) return;
-		// A paused delegated child keeps its run in `delegatedRunning`; a
-		// parent keeps a local in-flight turn. Anything else is a stale pause
-		// and must not take over the dock.
-		if (!this.host.turnSession.isRunning(event.sessionId)) return;
+		const scope = approvalSessionScope(this.host, event.sessionId, options.trustedChild);
+		if (!scope) return;
 		this.host.log.info("approval.prompt", {
 			request: binding.requestId.slice(0, 12),
 			session: binding.sessionId,
+			child: scope.child,
 			operation: event.operation,
 			tool: event.tool ?? null,
 			target: event.target,
 			backend: event.backend,
 			timeout: event.timeout ?? null,
 		});
-		const fileDiff = event.fileDiff && typeof event.fileDiff === "object"
-			? event.fileDiff as { diff?: unknown; truncated?: unknown }
-			: undefined;
-		const card = new ApprovalCard(
-			{
-				requestId: event.requestId,
-				sessionId: event.sessionId,
-				originTurnId: event.originTurnId,
-				transportTurnId: event.turnId,
-				operation: event.operation,
-				tool: event.tool,
-				target: event.target,
-				argv: event.argv ?? [],
-				cwd: event.cwd,
-				backend: event.backend,
-				shell: event.shell,
-				timeout: event.timeout,
-				capabilities: event.capabilities ?? [],
-				network: event.network,
-				contentDigest: event.contentDigest,
-				contentPreview: event.contentPreview,
-				contentLength: event.contentLength,
-				fileDiff: fileDiff && typeof fileDiff.diff === "string"
-					? { diff: fileDiff.diff, truncated: fileDiff.truncated === true }
-					: undefined,
-				durable: event.durable,
-			},
-			{
-				tui: this.host.tui,
-				docked: true,
-				onDecision: (decision) => void this.resolve(binding.requestId, decision),
-			},
-		);
+		const card = new ApprovalCard(approvalCardDetails(event), {
+			tui: this.host.tui,
+			docked: true,
+			onDecision: (decision) => void this.resolve(binding.requestId, decision),
+		});
 		this.host.transcript.pauseForApproval();
 		let finish: () => void = () => {};
 		const dialog = new Promise<void>((done) => { finish = done; });
@@ -108,7 +88,14 @@ export class ApprovalController {
 			finish();
 			this.showDock();
 		};
-		this.host.turnSession.setApprovalDialog(binding.requestId, { ...binding, card, evidenceAdded: false, close, dialog });
+		this.host.turnSession.setApprovalDialog(binding.requestId, {
+			...binding,
+			parentSessionId: scope.parentSessionId,
+			card,
+			evidenceAdded: false,
+			close,
+			dialog,
+		});
 		this.showDock();
 		this.host.tui.requestRender();
 	}
@@ -161,12 +148,7 @@ export class ApprovalController {
 		// and post-navigation decisions never leave this UI flow. A delegated
 		// child has no local prompt turn; its live `delegatedRunning` marker is
 		// the binding, and the resolve still carries the child session id.
-		const delegated = this.host.turnSession.delegatedRunning.has(entry.sessionId);
-		const record = this.host.turnSession.turnBinding(entry.sessionId);
-		const turnBound = record !== undefined
-			&& this.host.turnSession.isInFlight(entry.sessionId)
-			&& (record.turnId === entry.transportTurnId || (entry.originTurnId !== undefined && record.turnId === entry.originTurnId));
-		const bound = entry.sessionId === this.host.current()?.id && (delegated || turnBound);
+		const bound = approvalEntryBound(this.host, entry);
 		if (!bound) {
 			this.host.log.warn("approval.unbound", { request: requestId.slice(0, 12), session: entry.sessionId });
 			entry.close();
@@ -247,10 +229,7 @@ export class ApprovalController {
 	/** Rebuild review cards retained while their session was hidden (R15). */
 	restore(sessionId: string): void {
 		if (!this.host.turnSession.isRunning(sessionId)) return;
-		for (const [requestId, event] of this.host.turnSession.pendingApprovalEntries()) {
-			if (event.sessionId !== sessionId || this.host.turnSession.hasApprovalDialog(requestId)) continue;
-			void this.prompt(event);
-		}
+		for (const event of restorableApprovalEvents(this.host, sessionId)) void this.prompt(event);
 	}
 
 	/**
@@ -264,22 +243,14 @@ export class ApprovalController {
 	 * anything by itself.
 	 */
 	async rehydrate(sessionId: string): Promise<void> {
-		if (this.host.isExiting() || this.host.current()?.id !== sessionId || !this.host.turnSession.isRunning(sessionId)) return;
+		if (!rehydrationAllowed(this.host, sessionId)) return;
 		const result = await this.host
-			.clientRequest<{ approvals?: unknown }>("approvals.list", { sessionId })
+			.clientRequest<{ approvals?: unknown }>("approvals.list", { sessionId, includeChildren: true })
 			.catch(() => undefined);
-		// Bind the answer to the session, not the moment the read started: a
-		// return that has since navigated away publishes nothing.
-		if (result === undefined || this.host.isExiting() || this.host.current()?.id !== sessionId || !this.host.turnSession.isRunning(sessionId)) return;
-		const rows = Array.isArray(result.approvals) ? result.approvals : [];
-		for (const row of rows) {
-			const event = approvalRowEvent(sessionId, row);
-			if (!event) continue;
-			// Already-live or retained prompts own their card; only rows this
-			// frame never saw need synthesis.
-			if (this.host.turnSession.hasApprovalDialog(event.requestId) || this.host.turnSession.pendingApproval(event.requestId) !== undefined) continue;
+		if (result === undefined || !rehydrationAllowed(this.host, sessionId)) return;
+		for (const event of rehydrationEvents(sessionId, result.approvals, this.host.turnSession)) {
 			this.host.turnSession.rememberPendingApproval(event);
-			this.prompt(event);
+			this.prompt(event, { trustedChild: event.sessionId !== sessionId });
 		}
 	}
 
@@ -360,61 +331,13 @@ export class ApprovalController {
 			this.host.tui.requestRender();
 		}
 	}
+
+	/** Reclaim focus for the first open approval when another control stole it. */
+	ensureFocus(): void {
+		focusActiveApproval(this.host);
+	}
 }
 
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * Synthesize the wire `needs_approval` event for a stored pending row.
- *
- * `approvals.list` returns `permission_approvals.public_view` rows; the
- * gateway's live event is built from the same record by
- * `machina/protocol.approval_fields`, so the mapping below mirrors it:
- * top-level request/operation/target/status plus the proposal fields
- * (argv/shell/cwd/backend/capabilities/network/content_*). The row's
- * `turn_id` is the reviewed origin turn and doubles as the transport turn for
- * the synthesized frame, which is what makes the restored card resolvable
- * against the live turn binding.
- */
-function approvalRowEvent(sessionId: string, row: unknown): ApprovalPromptEvent | undefined {
-	if (!row || typeof row !== "object") return undefined;
-	const record = row as Record<string, unknown>;
-	const text = (value: unknown): string => (typeof value === "string" ? value : "");
-	const list = (value: unknown): string[] => (
-		Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
-	);
-	const requestId = text(record.request_id);
-	if (!requestId) return undefined;
-	const proposal = record.proposal && typeof record.proposal === "object" && !Array.isArray(record.proposal)
-		? record.proposal as Record<string, unknown>
-		: {};
-	const turnId = text(record.turn_id);
-	return {
-		protocolVersion: 2,
-		type: "needs_approval",
-		sessionId,
-		turnId,
-		requestId,
-		operation: text(record.operation) || text(proposal.operation),
-		tool: text(proposal.tool),
-		target: text(record.target) || list(proposal.targets).join("|"),
-		argv: list(proposal.argv),
-		shell: text(proposal.shell),
-		cwd: text(proposal.cwd),
-		backend: text(proposal.backend),
-		timeout: typeof proposal.timeout === "number" ? proposal.timeout : 60,
-		network: list(proposal.network),
-		capabilities: list(proposal.capabilities),
-		contentDigest: text(proposal.content_digest),
-		contentPreview: text(record.content_preview) || text(proposal.content_preview),
-		contentLength: typeof proposal.content_length === "number" ? proposal.content_length : 0,
-		fileDiff: record.file_diff && typeof record.file_diff === "object"
-			? record.file_diff as Record<string, unknown>
-			: {},
-		durable: typeof record.durable === "boolean" || record.durable === null ? record.durable : undefined,
-		status: text(record.status) || "pending",
-		originTurnId: turnId,
-	};
 }

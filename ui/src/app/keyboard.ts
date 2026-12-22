@@ -22,6 +22,7 @@ import type { AppKeybindings } from "../keybindings.ts";
 import type { FocusRegion } from "../workspace/state.ts";
 import type { ScreenView } from "./contracts.ts";
 import { matchesExplorerKey as matchesExplorerBinding } from "./keyboardExplorer.ts";
+import { consumePageEscape, ensureApprovalFocus } from "./keyboardHelpers.ts";
 
 /** Minimal render seam the router needs from the TUI. */
 export interface KeyboardTui {
@@ -43,6 +44,7 @@ export interface KeyboardFooter {
 
 /** Page components consume their own content keys. */
 export interface KeyboardPage {
+	handleEscape?(): boolean;
 	handleInput(data: string): boolean;
 }
 
@@ -74,6 +76,8 @@ export interface KeyboardAttachment {
  * commands it forwards.
  */
 export interface KeyboardHost {
+	/** Reclaim focus for the visible approval card before a decision key. */
+	ensureApprovalFocus?(): void;
 	readonly tui: KeyboardTui;
 	readonly editor: KeyboardEditor;
 	readonly footer: KeyboardFooter;
@@ -354,7 +358,7 @@ export class KeyboardRouter {
 		// A pending approval owns decisions, not navigation: browsing Activity
 		// or Changes and coming back to decide is always allowed. While a page
 		// is open, the page owns its own keys (Esc closes it).
-		if (this.host.approvalDialogCount() && this.host.screen() === "chat" && !tabKey) return undefined;
+		if (this.host.approvalDialogCount() && this.host.screen() === "chat" && !tabKey) { ensureApprovalFocus(this.host); return undefined; }
 		if (!this.host.quickOpenActive()) {
 			// Activity ← Chat → Changes. The arrows walk one linear strip, so
 			// Chat is reachable from either side and Esc always returns to it.
@@ -389,10 +393,7 @@ export class KeyboardRouter {
 				void this.host.exit();
 				return { consume: true };
 			}
-			if (matchesKey(data, Key.escape)) {
-				this.host.closeScreen();
-				return { consume: true };
-			}
+			if (matchesKey(data, Key.escape)) return consumePageEscape(this.host);
 			if (this.host.keybindings.matches(data, "shortcuts") || questionKey) return this.host.openShortcutReference();
 			if (this.host.screen() === "status") this.host.statusPage().handleInput(data);
 			else this.host.changesPage().handleInput(data);

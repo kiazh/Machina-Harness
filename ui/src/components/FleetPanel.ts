@@ -157,6 +157,7 @@ export class FleetPanel {
 	private selectedKey: string | undefined;
 	private preferredKey: string | undefined;
 	private mode: "grid" | "detail" = "grid";
+	private lastWidth = 120;
 	private readonly expanded = new Set<string>();
 	private detailScroll = 0;
 	private detailMax = 0;
@@ -265,21 +266,60 @@ export class FleetPanel {
 		this.selectIndex(entries, index + delta);
 	}
 
+	/** Arrow up/down walks rows in the card grid, preserving the column. */
+	private moveGridRow(entries: FleetEntry[], delta: -1 | 1): void {
+		if (!entries.length) return;
+		if (this.mode !== "grid") {
+			this.moveSelection(entries, delta);
+			return;
+		}
+		const columns = this.gridColumns(this.lastWidth);
+		const index = Math.max(0, entries.findIndex((entry) => entry.key === this.selectedKey));
+		if (columns <= 1) {
+			this.selectIndex(entries, index + delta);
+			return;
+		}
+		const row = Math.floor(index / columns);
+		const column = index % columns;
+		const rows = Math.ceil(entries.length / columns);
+		const targetRow = Math.max(0, Math.min(rows - 1, row + delta));
+		let target = targetRow * columns + column;
+		if (target >= entries.length) target = entries.length - 1;
+		this.selectIndex(entries, target);
+	}
+
 	handleInput(data: string): boolean {
 		if (this.prompt) {
 			this.handlePromptInput(data);
 			return true;
 		}
+		if (matchesKey(data, Key.escape)) {
+			if (this.mode === "detail") {
+				this.mode = "grid";
+				this.detailScroll = 0;
+				this.tui.requestRender();
+				return true;
+			}
+			return false;
+		}
 		const snap = this.snapshot();
 		const entries = fleetEntriesFlat(snap);
 		this.applyPreferred(entries, snap);
 		const selected = this.syncSelection(entries);
-		if (data === "j" || data === "l" || matchesKey(data, Key.right) || matchesKey(data, Key.down)) {
+		if (data === "l" || matchesKey(data, Key.right)) {
 			this.moveSelection(entries, 1);
 			return true;
 		}
-		if (data === "k" || data === "h" || matchesKey(data, Key.left) || matchesKey(data, Key.up)) {
+		if (data === "h" || matchesKey(data, Key.left)) {
 			this.moveSelection(entries, -1);
+			return true;
+		}
+		if (data === "j" || matchesKey(data, Key.down)) {
+			this.moveGridRow(entries, 1);
+			return true;
+		}
+		if (data === "k" || matchesKey(data, Key.up)) {
+			this.moveGridRow(entries, -1);
 			return true;
 		}
 		if (matchesKey(data, Key.home)) {
@@ -970,6 +1010,7 @@ export class FleetPanel {
 	}
 
 	private build(width: number, rows: number): string[] {
+		this.lastWidth = width;
 		const columns = Math.max(1, width);
 		const snap = this.snapshot();
 		const groups = buildFleetEntries(snap);

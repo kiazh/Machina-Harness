@@ -581,9 +581,9 @@ class JobRunner:
                 if self._semantic_cache_active():
                     await SemanticCache().vacuum()
                 await prune_shadow_events()
-                from machina.core.retention import prune_expired
+                from machina.core.retention import run_housekeeping
 
-                await prune_expired()
+                await run_housekeeping()
             except Exception as error:
                 record_failure("scheduler.optimization_maintenance", error)
             try:

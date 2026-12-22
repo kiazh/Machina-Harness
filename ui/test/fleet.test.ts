@@ -1052,14 +1052,19 @@ test("Activity Fleet keyboard, filter cycling, clicks, selection preservation an
 	assert.match(selected(), /❯ fixture/);
 
 	// j/k and arrows move selection; Home/End jump bounds.
+	// Two columns: up/down move by row, left/right move by column.
 	assert.equal(page.handleInput("j"), true);
-	assert.match(selected(), /❯ OpenCode/);
+	assert.match(selected(), /❯ Hermes/, "down moves to the card in the next row");
 	assert.equal(page.handleInput("k"), true);
 	assert.match(selected(), /❯ fixture/);
 	page.handleInput("\x1b[B");
-	assert.match(selected(), /❯ OpenCode/);
+	assert.match(selected(), /❯ Hermes/);
 	page.handleInput("\x1b[A");
 	assert.match(selected(), /❯ fixture/);
+	page.handleInput("\x1b[C");
+	assert.match(selected(), /❯ OpenCode/, "right moves to the next column");
+	page.handleInput("\x1b[D");
+	assert.match(selected(), /❯ fixture/, "left moves back one column");
 	assert.equal(page.handleInput("\x1b[F"), true);
 	assert.match(selected(), /❯ Core Team/);
 	assert.equal(page.handleInput("\x1b[H"), true);

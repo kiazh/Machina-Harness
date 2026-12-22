@@ -505,6 +505,14 @@ async def compress_session(
     """
     outcome = await compress_session_with_status(session, mutation_token=mutation_token)
     if outcome.status == "completed":
+        # A parent compaction is a natural boundary to retire idle delegated
+        # chats; their work ledger in agent_messages survives.
+        try:
+            from machina.core.worker_lifecycle import cleanup_delegated_children
+
+            await cleanup_delegated_children(parent_id=session.id, force=True)
+        except Exception as _cleanup_error:
+            record_failure("services.compress_session.workers", _cleanup_error)
         return outcome.result
     if outcome.status == "failed":
         # Legacy contract: the raised exception is the original failure

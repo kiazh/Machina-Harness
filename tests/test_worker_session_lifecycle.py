@@ -1,8 +1,10 @@
-"""Ephemeral delegated workers are deleted after their turn, never archived.
+"""Delegated workers stay reusable until retention/compaction cleanup.
 
-The durable delegation row (``agent_messages``) is the Work history; the child
-session is only the running chat. Paused workers stay until their resumed turn
-resolves, and Maki's coordinator session is never a deletion target.
+The durable delegation row (``agent_messages``) is Work history; the child chat
+survives briefly so related follow-ups resume it, then idle/failed children are
+deleted by age, per-parent cap, or parent compaction. Running workers, pending
+approvals, Maki's coordinator session and user sessions are never deletion
+targets.
 """
 
 from __future__ import annotations
@@ -196,7 +198,7 @@ async def _async_value(value):
 
 
 @pytest.mark.asyncio
-async def test_completed_worker_session_is_deleted_not_archived(monkeypatch):
+async def test_completed_worker_session_is_retained_for_followup(monkeypatch):
     parent = Session(id=uuid.uuid4(), title="User chat")
     store = FakeSessions(parent)
     fakes = _install_fakes(monkeypatch, store, _completed())
@@ -208,15 +210,15 @@ async def test_completed_worker_session_is_deleted_not_archived(monkeypatch):
     assert result.status == "complete"
     assert len(store.created) == 1
     child_id = store.created[0].id
-    assert store.deleted == [child_id]
+    assert store.deleted == [], "idle child stays reusable until cleanup"
     assert store.archived == []
-    assert child_id not in store.sessions
+    assert child_id in store.sessions
     assert parent.id in store.sessions, "the user's top-level session survives"
     assert fakes["calls"]["ends"][-1]["status"] == "complete"
 
 
 @pytest.mark.asyncio
-async def test_completed_resident_worker_is_deleted_not_archived(monkeypatch):
+async def test_completed_resident_worker_is_retained_until_cleanup(monkeypatch):
     resident = Session(id=uuid.uuid4(), title="Maki", agent_id="harness")
     store = FakeSessions(resident)
     fakes = _install_fakes(
@@ -229,8 +231,9 @@ async def test_completed_resident_worker_is_deleted_not_archived(monkeypatch):
 
     assert result.status == "complete"
     child_id = store.created[0].id
-    assert store.deleted == [child_id]
+    assert store.deleted == [], "retained for a related follow-up until cleanup"
     assert store.archived == [], "resident workers are no longer archived"
+    assert child_id in store.sessions
     assert resident.id in store.sessions, "Maki's coordinator session is never deleted"
 
 
@@ -309,7 +312,7 @@ async def test_three_parallel_research_tracks_keep_distinct_worker_outcomes(monk
     assert len(fakes["calls"]["ends"]) == 3
     assert len({end["id"] for end in fakes["calls"]["ends"]}) == 3
     assert len(store.created) == 3
-    assert store.deleted == [session.id for session in store.created]
+    assert store.deleted == [], "idle workers stay reusable until cleanup"
 
     assert {end["response"] for end in fakes["calls"]["ends"]} == {
         "result booking",
@@ -341,8 +344,8 @@ async def test_paused_worker_is_retained_then_deleted_after_resume(monkeypatch):
     assert store.archived == []
     assert child_id in store.sessions
 
-    # The approval resolved: the follow-up turn resumes the same child and
-    # only then is the ephemeral session deleted.
+    # The approval resolved: the follow-up turn resumes the same child chat,
+    # which stays reusable until retention/compaction cleanup.
     fakes["orchestrator"]._agent_factory = lambda _definition: FakeAgent(_completed("Sent"))
     resumed = await fakes["orchestrator"].delegate(
         "researcher",
@@ -352,14 +355,15 @@ async def test_paused_worker_is_retained_then_deleted_after_resume(monkeypatch):
     )
 
     assert resumed.status == "complete"
-    assert store.deleted == [child_id]
+    assert resumed.session_id == child_id, "follow-up reuses the same subagent"
+    assert store.deleted == []
     assert store.archived == []
-    assert child_id not in store.sessions
+    assert child_id in store.sessions
     assert resident.id in store.sessions
 
 
 @pytest.mark.asyncio
-async def test_failed_worker_is_deleted_not_archived(monkeypatch):
+async def test_failed_worker_is_retained_for_retry_reuse(monkeypatch):
     parent = Session(id=uuid.uuid4(), title="User chat")
     store = FakeSessions(parent)
     fakes = _install_fakes(monkeypatch, store, RuntimeError("boom"))
@@ -370,8 +374,9 @@ async def test_failed_worker_is_deleted_not_archived(monkeypatch):
 
     assert result.status == "error"
     child_id = store.created[0].id
-    assert store.deleted == [child_id]
+    assert store.deleted == [], "failed child stays resumable until cleanup"
     assert store.archived == []
+    assert child_id in store.sessions
     assert parent.id in store.sessions
 
 
@@ -457,3 +462,138 @@ async def test_purge_deletes_only_archived_workers_and_work_history_survives(
             await disposable_postgres.fetchval("SELECT 1 FROM sessions WHERE id = $1", survivor)
             == 1
         ), f"session {survivor} must survive the worker purge"
+
+
+@pytest.mark.asyncio
+async def test_cleanup_deletes_idle_children_by_retention_and_compaction(
+    disposable_postgres, monkeypatch
+):
+    """Retention/compaction deletes idle children; pending, claimed, resident survive."""
+    from machina.core import context as context_module
+    from machina.core import session as session_module
+    from machina.core import worker_lifecycle
+    from machina.core.context import context_manager
+    from machina.core.session import session_manager
+
+    monkeypatch.setattr(session_module, "db", disposable_postgres)
+    monkeypatch.setattr(context_module, "db", disposable_postgres)
+    monkeypatch.setattr(worker_lifecycle, "db", disposable_postgres)
+
+    class Cfg:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    parent = await session_manager.create(title="User chat", agent_id="harness")
+    other_parent = await session_manager.create(title="Other chat", agent_id="harness")
+    resident = await session_manager.create(title="Maki", agent_id="harness")
+    await disposable_postgres.execute(
+        """INSERT INTO resident_profile (profile_key, session_id) VALUES ('default', $1)
+           ON CONFLICT (profile_key) DO UPDATE SET session_id = EXCLUDED.session_id""",
+        resident.id,
+    )
+
+    async def child(title: str, *, age_hours: int = 0, owner=None) -> uuid.UUID:
+        session = await session_manager.create(
+            title=title, agent_id="researcher", parent_session_id=(owner or parent).id
+        )
+        await disposable_postgres.execute(
+            "UPDATE sessions SET last_activity = now() - make_interval(hours => $2) WHERE id=$1",
+            session.id,
+            age_hours,
+        )
+        return session.id
+
+    async def delegation(child_id: uuid.UUID, status: str, task: str = "Check one source"):
+        await disposable_postgres.execute(
+            """INSERT INTO agent_messages
+                   (id, session_id, child_session_id, from_agent, to_agent, task, response, status)
+               VALUES ($1, $2, $3, 'harness', 'researcher', $4, 'result', $5)""",
+            uuid.uuid4(),
+            parent.id,
+            child_id,
+            task,
+            status,
+        )
+
+    old_done = await child("old done", age_hours=2)
+    old_failed = await child("old failed", age_hours=2)
+    recent_done = await child("recent done")
+    paused = await child("paused", age_hours=2)
+    claimed = await child("claimed", age_hours=2)
+    await delegation(old_done, "complete")
+    await delegation(old_failed, "error")
+    await delegation(recent_done, "complete")
+    await delegation(paused, "waiting_approval")
+    await delegation(claimed, "complete")
+    await disposable_postgres.execute(
+        """INSERT INTO permission_approvals
+               (request_id, session_id, turn_id, agent_id, principal, operation, target, digest, status)
+           VALUES ('req-pending-child', $1, 'worker-1', 'researcher', 'tui', 'terminal', 'host', 'd', 'pending')""",
+        paused,
+    )
+    await disposable_postgres.execute(
+        """UPDATE sessions SET claim_owner='worker', claim_kind='turn',
+               claim_expires_at=now() + interval '1 hour' WHERE id=$1""",
+        claimed,
+    )
+    await context_manager.add_chunk(old_done, "researcher", "assistant_message", {"content": "old"})
+
+    removed = await worker_lifecycle.cleanup_delegated_children(
+        config=Cfg({"subagent_retention_minutes": 60, "subagent_max_retained": 8})
+    )
+    assert removed == {"deleted": 2}
+    survivors = {row["id"] for row in await disposable_postgres.fetch("SELECT id FROM sessions")}
+    assert old_done not in survivors and old_failed not in survivors
+    assert {recent_done, paused, claimed, parent.id, other_parent.id, resident.id} <= survivors
+    assert (
+        await disposable_postgres.fetchval(
+            "SELECT COUNT(*) FROM context_chunks WHERE session_id=$1", old_done
+        )
+        == 0
+    )
+    assert (
+        await disposable_postgres.fetchval(
+            "SELECT COUNT(*) FROM agent_messages WHERE child_session_id=$1", old_done
+        )
+        == 1
+    ), "parent delegation ledger survives child deletion"
+
+    # Parent compaction retires every idle child immediately, but never a
+    # running/claimed worker or one waiting for a human approval.
+    removed = await worker_lifecycle.cleanup_delegated_children(
+        config=Cfg({"subagent_retention_minutes": 1440, "subagent_max_retained": 8}),
+        parent_id=parent.id,
+        force=True,
+    )
+    assert removed == {"deleted": 1}
+    survivors = {row["id"] for row in await disposable_postgres.fetch("SELECT id FROM sessions")}
+    assert recent_done not in survivors
+    assert {paused, claimed, parent.id, resident.id} <= survivors
+
+    # Per-parent cap bounds retained idle children, keeping the newest ones.
+    capped = [await child(f"recent {index}") for index in range(5)]
+    for index, child_id in enumerate(capped):
+        await delegation(child_id, "complete")
+        await disposable_postgres.execute(
+            "UPDATE sessions SET last_activity = now() - ($2 * interval '1 minute') WHERE id=$1",
+            child_id,
+            index,
+        )
+    removed = await worker_lifecycle.cleanup_delegated_children(
+        config=Cfg({"subagent_retention_minutes": 1440, "subagent_max_retained": 2}),
+        parent_id=parent.id,
+    )
+    assert removed["deleted"] >= 3
+    remaining = await disposable_postgres.fetch(
+        """SELECT id FROM sessions WHERE parent_session_id=$1
+           AND id <> ALL($2::uuid[])""",
+        parent.id,
+        [paused, claimed],
+    )
+    remaining_ids = {row["id"] for row in remaining}
+    assert {capped[0], capped[1]} <= remaining_ids, "newest idle children kept under cap"
+    assert not ({capped[2], capped[3], capped[4]} & remaining_ids)
+    assert paused in survivors and claimed in survivors

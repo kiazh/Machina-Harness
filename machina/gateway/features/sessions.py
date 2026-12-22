@@ -204,6 +204,15 @@ async def context_get(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def context_cleanup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Run cold context/archive retention now and report removed counts."""
+    gw.require_db()
+    from machina.core.retention import prune_expired
+
+    removed = await prune_expired()
+    return {"removed": removed, "expired": removed}
+
+
 async def context_compress(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Compress context (mutation claim; live turns reject, idle compresses)."""
     from machina.core.turns import begin_mutation, end_mutation, turn_active

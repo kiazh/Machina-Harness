@@ -30,6 +30,8 @@ export interface ApprovalDialog {
 	sessionId: string;
 	originTurnId: string | undefined;
 	transportTurnId: string;
+	/** Visible parent session when this card is for a delegated child. */
+	parentSessionId?: string;
 	card: ApprovalCard;
 	evidenceAdded: boolean;
 	close: () => void;

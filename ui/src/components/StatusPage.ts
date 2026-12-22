@@ -183,6 +183,12 @@ export class StatusPage implements Component {
 		this.fleetPanel?.invalidate();
 	}
 
+	/** Esc first dismisses nested Fleet prompt/detail state, then closes. */
+	handleEscape(): boolean {
+		if (this.filter === "fleet" && this.fleetPanel) return this.fleetPanel.handleInput("\x1b");
+		return false;
+	}
+
 	handleInput(data: string): boolean {
 		if (this.filter === "fleet" && this.fleetPanel?.promptActive()) {
 			this.fleetPanel.handleInput(data);

@@ -111,6 +111,30 @@ async def memory_add(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     return {"status": "stored", "memory": _memory(result)}
 
 
+async def memory_cleanup(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Clean duplicate/stale/over-cap memories for one agent (or local all)."""
+    gw.require_db()
+    from machina.memory.store import memory_store
+
+    session = await gw.get_session(params) if params.get("sessionId") else None
+    if "keepPerAgent" in params and params["keepPerAgent"] is not None:
+        keep = params["keepPerAgent"]
+    else:
+        from machina.core.config import config as app_config
+
+        try:
+            keep = int(app_config.get("memory_max_per_agent") or 5000)
+        except (TypeError, ValueError):
+            keep = 5000
+    if not isinstance(keep, int) or isinstance(keep, bool) or not 1 <= keep <= 100_000:
+        raise RpcError(INVALID_PARAMS, "keepPerAgent must be an integer between 1 and 100000")
+    removed = await memory_store.cleanup(
+        agent_id=session.agent_id if session else None,
+        keep_per_agent=keep,
+    )
+    return {"removed": removed, **removed}
+
+
 async def memory_share(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Deliver one owned memory through the recipient's identity gate."""
     gw.require_db()

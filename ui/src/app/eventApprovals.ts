@@ -13,6 +13,7 @@ import type { LogSink } from "./contracts.ts";
 import type { GatewayEvent, SessionInfo } from "../protocol.ts";
 import type { Transcript } from "../transcript.ts";
 import type { ApprovalPromptEvent, TurnSessionStore } from "../turnSessionStore.ts";
+import { approvalOwnerVisible } from "./approvalScope.ts";
 
 /** The composition-root calls approval routing makes. */
 export interface ApprovalEventHost {
@@ -22,6 +23,7 @@ export interface ApprovalEventHost {
 	readonly turnSession: TurnSessionStore;
 
 	current(): SessionInfo | undefined;
+	isFamilyMember?(sessionId: string): boolean;
 	promptApproval(event: ApprovalPromptEvent): void;
 }
 
@@ -62,9 +64,10 @@ export function handleApprovalEvent(host: ApprovalEventHost, event: GatewayEvent
 		// review card/queue). A later return rebuilds it via
 		// restoreApprovals.
 		host.turnSession.rememberPendingApproval(event);
-		if (event.sessionId !== host.current()?.id) return true;
-		// Approval card bound to this exact session/turn — switching
-		// sessions never approves the wrong session (Phase 5.6).
+		if (!approvalOwnerVisible(host, event.sessionId)) return true;
+		// Approval card bound to this exact session/turn — a delegated child
+		// in the visible family prompts in the main chat; switching sessions
+		// never approves the wrong session (Phase 5.6).
 		host.promptApproval(event);
 		host.tui.requestRender();
 		return true;
@@ -76,12 +79,12 @@ export function handleApprovalEvent(host: ApprovalEventHost, event: GatewayEvent
 		}
 		// The decision is durable regardless of which session is visible.
 		host.turnSession.deletePendingApproval(event.requestId);
-		if (event.sessionId !== host.current()?.id) return true;
+		if (!approvalOwnerVisible(host, event.sessionId)) return true;
 		const pending = host.turnSession.approvalDialog(event.requestId);
 		pending?.card.setRecorded(`approval ${event.status}`);
 		pending?.close();
 		host.transcript.addNotice(
-			`Approval ${event.requestId.slice(0, 8)} ${event.status}.`,
+			`${event.sessionId === host.current()?.id ? "Approval" : "Subagent approval"} ${event.requestId.slice(0, 8)} ${event.status}.`,
 			event.status === "approved" ? "success" : event.status === "denied" ? "error" : "warning",
 		);
 		host.tui.requestRender();
@@ -95,7 +98,7 @@ export function handleApprovalEvent(host: ApprovalEventHost, event: GatewayEvent
 			&& event.sessionId === host.current()?.id) {
 			host.transcript.apply({ ...event, type: "message.start" });
 		}
-		if (event.sessionId !== host.current()?.id) return true;
+		if (!approvalOwnerVisible(host, event.sessionId)) return true;
 		host.transcript.addNotice(`Approval ${event.requestId.slice(0, 8)} resumed.`);
 		host.tui.requestRender();
 		return true;
