@@ -102,13 +102,13 @@ installer_autoconfigure() {
       args+=(--db-backend "$MACHINA_DB_BACKEND")
     fi
     if ( : < /dev/tty ) 2>/dev/null; then
-      MACHINA_SETUP_CONTINUES=1 "$MACHINA_BIN" "${args[@]}" < /dev/tty > /dev/tty 2>&1
+      MACHINA_SETUP_CONTINUES=1 MACHINA_SCHEMA_READY=1 "$MACHINA_BIN" "${args[@]}" < /dev/tty > /dev/tty 2>&1
     else
-      MACHINA_SETUP_CONTINUES=1 "$MACHINA_BIN" "${args[@]}"
+      MACHINA_SETUP_CONTINUES=1 MACHINA_SCHEMA_READY=1 "$MACHINA_BIN" "${args[@]}"
     fi
     return $?
   fi
-  if output="$("$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
+  if output="$(MACHINA_SCHEMA_READY=1 "$MACHINA_BIN" setup --non-interactive --skip-init --interop none 2>&1)"; then
     return 0
   fi
   printf '%s\n' "$output" >&2

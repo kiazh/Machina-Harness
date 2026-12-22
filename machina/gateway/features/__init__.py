@@ -206,6 +206,7 @@ from machina.gateway.features.memory import (
     memory_search,
     memory_share,
     memory_stats,
+    memory_update,
 )
 from machina.gateway.features.meta_harness import (
     meta_harnesses,
@@ -493,6 +494,7 @@ METHODS: dict[str, Handler] = {
     "memory.search": memory_search,
     "memory.share": memory_share,
     "memory.add": memory_add,
+    "memory.update": memory_update,
     "memory.forget": memory_forget,
     "memory.pending": memory_pending,
     "memory.approve": memory_approve,

@@ -86,7 +86,7 @@ set with descriptions.
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
-| `/memory` | `[action]` | Lists memories; `add`/`search` prompt when text is missing |
+| `/memory` | `[action]` | Opens the interactive menu (Memories, Learned notes, Pending) with live edit/add/forget; list/search/add/edit/forget/share/pending/approve/reject/stats remain scriptable |
 | `/growth` | `[action]` | Shows learned notes and
 RSI evidence; teach, feedback, forget, rollback |
 | `/rsi` | `[versions]` | Opens RSI review; `versions` opens rollback |
@@ -123,7 +123,7 @@ RSI evidence; teach, feedback, forget, rollback |
 | `/usage` | `[session|details]` | Opens the usage dashboard; session/details print the breakdown |
 | `/theme` | `[skin]` | Live preview picker; a skin previews directly |
 | `/music` | `[action]` | Opens the playback menu; actions go straight through |
-| `/fleet` | `[status|help]` | Opens Activity › Fleet (harnesses, live ACP sessions, worktrees/ship, triggers, team); hosts without the panel print a live summary |
+| `/fleet` | `[status|help]` | Opens Activity › Fleet as live cards (name, doing, permissions, steer; Enter opens details/actions for harnesses, ACP sessions, worktrees/ships, triggers, team); hosts without the panel print a live summary |
 
 ### Workspace (7)
 
@@ -153,7 +153,7 @@ RSI evidence; teach, feedback, forget, rollback |
 | `/mcp` | `[url|add|list|status]` | Opens the provider/tool picker; add/list/status are direct |
 | `/plugins` | `[list]` | Lists installed plugin manifests and capabilities |
 | `/interop` | `[status|enable|disable]` | Shows cached harness state; enable/disable edit platform config with confirmation |
-| `/harnesses` | `[harness]` | Opens Activity › Fleet (live per-harness state, running jobs, streamed ACP sessions, plus fleet control-plane work); a key focuses one. Hosts without pages fall back to the action picker |
+| `/harnesses` | `[harness]` | Opens Activity › Fleet live cards (per-harness state, running jobs, streamed ACP sessions, plus fleet control-plane work); Enter opens detail/actions and a key focuses one. Hosts without pages fall back to the action picker |
 | `/host` | `[status|setup|...]` | Opens the remote-host menu; status/setup/start/stop/restart are direct |
 
 ## Deliberate limits

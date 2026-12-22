@@ -11,7 +11,6 @@ import {
 	type TUI,
 	type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import { inspectLayout, selectionWindow } from "../design/inspect.ts";
 import { sanitizeDisplay, wrapDisplay } from "../design/text.ts";
 import { describeError, uiLog } from "../debug.ts";
 import {
@@ -131,6 +130,10 @@ function acpEventLine(event: HarnessViewRow["acpSessions"][number]["historyTail"
 	return String(event.type);
 }
 
+function quitHint(current: boolean): string {
+	return current ? "Enter open details · Space more · actions in detail" : "Enter opens details and actions";
+}
+
 function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -153,6 +156,7 @@ export class FleetPanel {
 	private feedback: { text: string; tone: FeedbackTone } | undefined;
 	private selectedKey: string | undefined;
 	private preferredKey: string | undefined;
+	private mode: "grid" | "detail" = "grid";
 	private readonly expanded = new Set<string>();
 	private detailScroll = 0;
 	private detailMax = 0;
@@ -270,11 +274,11 @@ export class FleetPanel {
 		const entries = fleetEntriesFlat(snap);
 		this.applyPreferred(entries, snap);
 		const selected = this.syncSelection(entries);
-		if (data === "j" || matchesKey(data, Key.down)) {
+		if (data === "j" || data === "l" || matchesKey(data, Key.right) || matchesKey(data, Key.down)) {
 			this.moveSelection(entries, 1);
 			return true;
 		}
-		if (data === "k" || matchesKey(data, Key.up)) {
+		if (data === "k" || data === "h" || matchesKey(data, Key.left) || matchesKey(data, Key.up)) {
 			this.moveSelection(entries, -1);
 			return true;
 		}
@@ -301,7 +305,19 @@ export class FleetPanel {
 			return true;
 		}
 		if (!selected) return false;
-		if (data === " " || matchesKey(data, Key.enter)) {
+		if (matchesKey(data, Key.enter) || data === "\r" || data === "\n") {
+			this.mode = this.mode === "grid" ? "detail" : "grid";
+			this.detailScroll = 0;
+			this.tui.requestRender();
+			return true;
+		}
+		if (data === " " || data === "\x7f") {
+			if (data === "\x7f" && this.mode === "detail") {
+				this.mode = "grid";
+				this.detailScroll = 0;
+				this.tui.requestRender();
+				return true;
+			}
 			if (this.expanded.has(selected.key)) this.expanded.delete(selected.key);
 			else this.expanded.add(selected.key);
 			this.detailScroll = 0;
@@ -784,6 +800,175 @@ export class FleetPanel {
 		return lines.slice(0, heightRows).map((line) => truncateToWidth(line, columns, "", true));
 	}
 
+	/** Two calm cards per row on wide terminals; one column when narrow. */
+	private gridColumns(width: number): number {
+		return width >= 72 ? 2 : 1;
+	}
+
+	private cardLines(entry: FleetEntry, innerWidth: number, current: boolean): string[] {
+		const width = Math.max(8, innerWidth);
+		const row = entry.harness;
+		let doing = entry.stateLine;
+		let detail = "";
+		let perms = "Nothing needed";
+		let permsTone = theme.muted;
+		let steer = "Enter opens details and actions";
+		if (row) {
+			const runningJob = row.activeJobs[0] ?? row.jobs.find((job) => job.status === "running");
+			const runningAcp = row.acpSessions.find((session) => session.promptState?.running);
+			const pending = firstPendingApproval(row)?.approval;
+			const recentJob = row.jobs[0];
+			if (runningJob) {
+				const progress = [...(runningJob.progress ?? [])].reverse().map((line) => lineText(line)).find(Boolean);
+				const output = runningJob.stdout ? lineText(runningJob.stdout.split(/\r?\n/).filter((line) => line.trim()).at(-1) ?? "") : "";
+				doing = `Job ${runningJob.id.slice(0, 8)} · ${lineText(runningJob.task || "working")}`;
+				detail = progress || output || "Running in the background.";
+			} else if (runningAcp) {
+				const started = runningAcp.promptState?.startedAt;
+				const elapsed = typeof started === "number" && started > 0 ? formatElapsed(started) : "";
+				const history = [...(runningAcp.historyTail ?? [])].reverse();
+				const last = history.find((event) => event.type === "text" || event.type === "tool_call");
+				const update = last ? acpEventLine(last) : "";
+				doing = `ACP ${runningAcp.agentInfo?.name || runningAcp.agent} turn${elapsed ? ` · ${elapsed}` : ""}`;
+				detail = lineText(runningAcp.promptState?.text || runningAcp.preview || update || "Working.");
+			} else if (row.pendingApprovals > 0 || pending) {
+				doing = `Waiting for approval${row.pendingApprovals > 1 ? ` (${row.pendingApprovals})` : ""}`;
+				detail = pending ? approvalSummary(pending) : "A permission request is waiting.";
+			} else if (row.needsInput > 0) {
+				doing = "Needs your direction";
+				detail = recentJob?.task ? lineText(recentJob.task) : "Reply in the run chat.";
+			} else if (recentJob) {
+				doing = `Last job ${recentJob.status}${recentJob.exit_code !== null ? ` · exit ${recentJob.exit_code}` : ""}`;
+				detail = lineText(recentJob.task || "No task recorded.");
+			} else if (row.connected) {
+				doing = "Connected · ready for prompts";
+				detail = row.stateLine;
+			} else if (row.installed) {
+				doing = (row.interop?.running || row.fleetHarness?.running) ? "Installed · process running" : "Installed · idle";
+				detail = row.registered ? `Registered${row.scope ? ` (${row.scope})` : ""} · ready` : "Not registered with Machina MCP.";
+			} else {
+				doing = "Not installed on PATH";
+				detail = row.runHint ? lineText(row.runHint) : "Install the harness CLI or ACP adapter.";
+			}
+			if (row.pendingApprovals > 0 && pending) {
+				perms = `Needs approval (${row.pendingApprovals}) · ${approvalSummary(pending)}`;
+				permsTone = theme.warning;
+			} else if (row.needsInput > 0) {
+				perms = "Waiting for your reply in the run chat";
+				permsTone = theme.warning;
+			} else if (row.connected) {
+				const mode = preferredAcpSession(row)?.permissionMode || "ask";
+				perms = `ACP mode ${mode} · mutating/executing asks first`;
+				permsTone = theme.muted;
+			} else if (row.runSupported) {
+				perms = "External runs use host access and confirm first";
+				permsTone = theme.muted;
+			}
+			if (row.acpSessions.length > 0) {
+				steer = row.runningPrompts > 0
+					? "p steer (queued after turn) · o open chat"
+					: "p send a message · o open chat";
+			} else if (runningJob) {
+				steer = `o open run chat${row.runSupported ? " · n run another task" : ""}`;
+			} else if (row.runSupported) {
+				steer = `n run a task${row.acpAvailable && !row.connected ? " · c connect ACP" : ""}`;
+			} else if (row.acpAvailable && !row.connected) {
+				steer = "c connect ACP · Enter opens actions";
+			}
+		} else {
+			const info = entry.fleet;
+			detail = lineText(info?.detail || "");
+			if (info?.kind === "delivery" && info.delivery?.status === "pending_approval") {
+				perms = "Needs approval · Enter opens details";
+				permsTone = theme.warning;
+			}
+			steer = "Enter opens details and actions";
+		}
+		const headerLeft = current
+			? `❯ ${lineText(entry.label)}`
+			: `  ${entry.glyph} ${lineText(entry.label)}`;
+		const header = between(headerLeft, lineText(entry.listState), width);
+		const quoted = (label: string, text: string, tone: (value: string) => string): string => {
+			const body = clipLine(text || "—", Math.max(4, width - visibleWidth(label) - 1));
+			return `${theme.dim(label)}${tone(body)}`;
+		};
+		const groupLabels: Record<string, string> = {
+			harnesses: "Harnesses",
+			worktrees: "Worktrees",
+			ships: "Ships",
+			triggers: "Triggers",
+			deliveries: "Deliveries",
+			team: "Team",
+		};
+		const groupLabel = groupLabels[entry.groupId] ?? "";
+		return [
+			header,
+			"",
+			quoted("Doing  ", doing, toneForState(entry.stateTone)),
+			`${" ".repeat(7)}${theme.text(clipLine(detail || "—", Math.max(4, width - 7)))}`,
+			quoted("Perms  ", perms, permsTone),
+			quoted("Steer  ", steer, theme.text),
+			"",
+			`${theme.dim(groupLabel ? `${groupLabel} · ` : "")}${theme.text(quitHint(current))}`,
+		];
+	}
+
+	private renderCard(entry: FleetEntry, width: number, current: boolean, height = 10): string[] {
+		const cardWidth = Math.max(12, width);
+		const inner = Math.max(4, cardWidth - 4);
+		const body = this.cardLines(entry, inner, current);
+		while (body.length < height - 2) body.push("");
+		const border = current ? theme.accent : theme.border;
+		const top = border(`╭${"─".repeat(cardWidth - 2)}╮`);
+		const bottom = border(`╰${"─".repeat(cardWidth - 2)}╯`);
+		const lines = [top];
+		for (let index = 0; index < height - 2; index++) {
+			const raw = truncateToWidth(body[index] ?? "", inner, "…", true);
+			const padded = index === 0 && current
+				? selectionBar(raw, inner)
+				: `${raw}${" ".repeat(Math.max(0, inner - visibleWidth(raw)))}`;
+			lines.push(`${border("│")} ${padded} ${border("│")}`);
+		}
+		lines.push(bottom);
+		return lines;
+	}
+
+	private renderPromptPanel(columns: number, rows: number): { lines: string[]; hitboxes: Hitbox[] } {
+		const prompt = this.prompt!;
+		const width = Math.max(24, Math.min(columns - 4, 88));
+		const inner = Math.max(8, width - 4);
+		const inset = Math.max(0, Math.floor((columns - width) / 2));
+		const wrap = (text: string, max: number): string[] => wrapDisplay(text, Math.max(4, max));
+		const body: string[] = [];
+		const isConfirm = prompt.kind === "confirm";
+		body.push(theme.accentBold(`${isConfirm ? "Confirm" : "Input"}: ${prompt.title}`));
+		body.push(...wrap(prompt.detail, inner).map(theme.dim));
+		body.push("");
+		if (isConfirm) {
+			body.push(theme.text("This action runs only after you confirm."));
+			body.push("");
+			body.push(`${theme.success("[ y ] Confirm")}    ${theme.muted("[ n / Esc ] Cancel")}`);
+		} else {
+			const value = sanitizeDisplay(prompt.value ?? "");
+			const valueLines = value ? wrap(`Prompt: ${value}`, inner - 1) : [theme.dim("Prompt: …")];
+			for (let i = 0; i < valueLines.length; i++) {
+				const line = valueLines[i]!;
+				body.push(value ? theme.text(`${line}${i === valueLines.length - 1 ? "▌" : ""}`) : line);
+			}
+			body.push("");
+			body.push(theme.dim("Enter send · Esc cancel · typing supports long prompts"));
+		}
+		while (body.length > rows - 2) body.pop();
+		const border = (text: string): string => theme.border(text);
+		const lines: string[] = [`${" ".repeat(inset)}${border(`╭${"─".repeat(width - 2)}╮`)}`];
+		for (const raw of body) {
+			const clipped = truncateToWidth(raw, inner, "…", true);
+			lines.push(`${" ".repeat(inset)}${border("│")} ${clipped}${" ".repeat(Math.max(0, inner - visibleWidth(clipped)))} ${border("│")}`);
+		}
+		lines.push(`${" ".repeat(inset)}${border(`╰${"─".repeat(width - 2)}╯`)}`);
+		return { lines, hitboxes: [] };
+	}
+
 	private build(width: number, rows: number): string[] {
 		const columns = Math.max(1, width);
 		const snap = this.snapshot();
@@ -837,21 +1022,21 @@ export class FleetPanel {
 				: this.feedback.tone === "error" ? theme.error : theme.info;
 			push(truncateToWidth(` ${tone("•")} ${tone(lineText(this.feedback.text))}`, columns, "…", true));
 		}
-		if (this.prompt) {
-			const isConfirm = this.prompt.kind === "confirm";
-			push(truncateToWidth(
-				`  ${theme.warning(`${isConfirm ? "Confirm" : "Input"}: ${lineText(this.prompt.title)}`)}`,
-				columns, "…", true,
-			));
-			push(truncateToWidth(
-				`  ${theme.muted(isConfirm ? "Press y to confirm · n or Esc to cancel" : "Type the prompt · Enter send · Esc cancel")}`,
-				columns, "…", true,
-			));
-		}
-		if (rows >= 14) push("");
+		if (rows >= 12) push("");
 		const bottom = Math.max(out.length, rows - 1);
 		const bodyTop = out.length;
-		const height = Math.max(1, bottom - out.length);
+		const bodyHeight = Math.max(1, bottom - out.length);
+
+		if (this.prompt) {
+			const panel = this.renderPromptPanel(columns, bodyHeight);
+			for (const line of panel.lines) {
+				if (out.length >= bottom) break;
+				push(truncateToWidth(line, columns, "…", true));
+			}
+			while (out.length < rows) push("");
+			return out.slice(0, rows);
+		}
+
 		if (!selected) {
 			const emptyLine = snap.error
 				? "Fleet is offline; check the gateway connection and press r to retry."
@@ -864,74 +1049,73 @@ export class FleetPanel {
 			return out;
 		}
 
-		const layout = inspectLayout(columns, height);
-		const indexed: Array<{ section?: string; entry?: FleetEntry }> = [];
-		for (const group of groups) {
-			indexed.push({ section: group.label });
-			for (const entry of group.entries) indexed.push({ entry });
-		}
-		const selectedIndex = Math.max(0, indexed.findIndex((item) => item.entry?.key === selected.key));
-		const start = selectionWindow(selectedIndex, layout.listRows, indexed.length);
-		const list = indexed.slice(start, start + layout.listRows);
-		const gap = layout.split || height <= 5 ? 0 : 1;
-		const detailHeight = Math.max(1, height - (layout.split ? 0 : list.length + gap));
-		const detailContent = this.detailLines(selected, snap, layout.detailWidth);
-		const needsPager = detailHeight > 1 && detailContent.length > detailHeight;
-		const visibleHeight = needsPager ? detailHeight - 1 : detailHeight;
-		this.detailMax = Math.max(0, detailContent.length - visibleHeight);
-		this.detailPage = Math.max(1, visibleHeight - 1);
-		this.detailScroll = Math.max(0, Math.min(this.detailScroll, this.detailMax));
-		const detail = detailContent.slice(this.detailScroll, this.detailScroll + visibleHeight);
-		if (needsPager) {
-			const end = this.detailScroll + detail.length;
-			detail.push(theme.muted(`Lines ${this.detailScroll + 1}–${end} of ${detailContent.length} · PgUp/PgDn`));
-		}
-		const detailRow = (offset: number): string => detail[offset] ?? "";
-		const listRow = (offset: number, y: number): string => {
-			const item = list[offset];
-			if (!item) return "";
-			if (item.section) {
-				return theme.dim(truncateToWidth(` ${lineText(item.section)}`, layout.listWidth, "…"));
+		const inset = columns >= 40 ? 2 : 0;
+		const bodyWidth = Math.max(1, columns - inset * 2);
+		if (this.mode === "detail") {
+			const detailContent = this.detailLines(selected, snap, bodyWidth);
+			const needsPager = bodyHeight > 1 && detailContent.length > bodyHeight;
+			const visibleHeight = needsPager ? bodyHeight - 1 : bodyHeight;
+			this.detailMax = Math.max(0, detailContent.length - visibleHeight);
+			this.detailPage = Math.max(1, visibleHeight - 1);
+			this.detailScroll = Math.max(0, Math.min(this.detailScroll, this.detailMax));
+			const detail = detailContent.slice(this.detailScroll, this.detailScroll + visibleHeight);
+			if (needsPager) {
+				const end = this.detailScroll + detail.length;
+				detail.push(theme.muted(`Lines ${this.detailScroll + 1}–${end} of ${detailContent.length} · PgUp/PgDn`));
 			}
-			const entry = item.entry!;
-			this.hitboxes.push({ x: layout.inset, width: layout.listWidth, y, key: entry.key });
-			const current = entry.key === selected.key;
-			const tone = toneForState(entry.stateTone);
-			const prefix = current ? "❯ " : `  ${entry.glyph} `;
-			const label = between(
-				`${prefix}${lineText(entry.label)}`,
-				current ? entry.listState : tone(entry.listState),
-				layout.listWidth,
-			);
-			return current ? selectionBar(label, layout.listWidth) : theme.text(label);
-		};
-		const listBottom = layout.split ? bottom : Math.min(bottom, bodyTop + list.length);
-		this.wheelRegions = layout.split
-			? [
-				{ x: layout.inset, width: layout.listWidth, y0: bodyTop, y1: bottom, kind: "list" },
-				{ x: layout.inset + layout.listWidth + 3, width: layout.detailWidth, y0: bodyTop, y1: bottom, kind: "detail" },
-			]
-			: [
-				{ x: layout.inset, width: layout.listWidth, y0: bodyTop, y1: listBottom, kind: "list" },
-				{ x: layout.inset, width: layout.listWidth, y0: listBottom, y1: bottom, kind: "detail" },
-			];
-		if (layout.split) {
-			for (let index = 0; index < height; index++) {
-				push(layout.combine(listRow(index, out.length), detailRow(index)));
-			}
-		} else {
-			for (let index = 0; index < list.length; index++) {
-				push(layout.combine(listRow(index, out.length)));
-			}
-			if (gap) push("");
-			for (let index = 0; index < detail.length; index++) {
+			const prefix = " ".repeat(inset);
+			for (const line of detail) {
 				if (out.length >= bottom) break;
-				push(layout.combine("", detailRow(index)));
+				push(truncateToWidth(`${prefix}${line}`, columns, "…", true));
 			}
+			while (out.length < bottom) push("");
+			const expanded = this.expanded.has(selected.key);
+			const footer = `↑↓ Select  Enter Back  Space ${expanded ? "Less" : "More"}  r Refresh  Esc Chat  ? Keys`;
+			push(truncateToWidth(`  ${theme.muted(footer)}`, columns, "…", true));
+			return out;
+		}
+
+		const cardColumns = this.gridColumns(width);
+		const cardGap = cardColumns === 2 ? 1 : 0;
+		const cardWidth = cardColumns === 2 ? Math.max(16, Math.floor((bodyWidth - 1) / 2)) : bodyWidth;
+		const cardHeight = 10;
+		const rowStride = cardHeight + 1;
+		const rowGroups = Math.max(1, Math.ceil(allEntries.length / cardColumns));
+		const rowsFit = Math.max(1, Math.floor((bodyHeight + 1) / rowStride));
+		const selectedIndex = Math.max(0, allEntries.findIndex((entry) => entry.key === selected.key));
+		const selectedRow = Math.floor(selectedIndex / cardColumns);
+		const startRow = Math.max(0, Math.min(rowGroups - rowsFit, selectedRow - Math.floor(rowsFit / 2)));
+		this.wheelRegions = [{ x: inset, width: bodyWidth, y0: bodyTop, y1: bottom, kind: "list" }];
+		const fit = (text: string, target: number): string => {
+			const clipped = truncateToWidth(text, target, "…", true);
+			return `${clipped}${" ".repeat(Math.max(0, target - visibleWidth(clipped)))}`;
+		};
+		for (let row = startRow; row < rowGroups && out.length < bottom; row++) {
+			const rowEntries = allEntries.slice(row * cardColumns, row * cardColumns + cardColumns);
+			const cards = rowEntries.map((entry) => this.renderCard(entry, cardWidth, entry.key === selected.key, cardHeight));
+			for (let lineIndex = 0; lineIndex < cardHeight && out.length < bottom; lineIndex++) {
+				const y = out.length;
+				let line = " ".repeat(inset);
+				for (let column = 0; column < cardColumns; column++) {
+					const entry = rowEntries[column];
+					if (column > 0) line += " ".repeat(cardGap);
+					const cardLine = entry ? (cards[column]?.[lineIndex] ?? " ".repeat(cardWidth)) : " ".repeat(cardWidth);
+					line += fit(cardLine, cardWidth);
+					if (entry) {
+						this.hitboxes.push({
+							x: inset + column * (cardWidth + cardGap),
+							width: cardWidth,
+							y,
+							key: entry.key,
+						});
+					}
+				}
+				push(truncateToWidth(line, columns, "", true));
+			}
+			if (row < startRow + rowsFit - 1 && out.length < bottom) push(" ".repeat(inset));
 		}
 		while (out.length < bottom) push("");
-		const expanded = this.expanded.has(selected.key);
-		const footer = `↑↓ Select  Tab Filters  Space ${expanded ? "Less" : "More"}  r Refresh  Esc Chat  ? Keys`;
+		const footer = `←→↑↓ Move  Enter Open  n Run  p Steer  a Approve  r Refresh  Esc Chat`;
 		push(truncateToWidth(`  ${theme.muted(footer)}`, columns, "…", true));
 		return out;
 	}

@@ -128,13 +128,16 @@ Machina stores memory as structured records with provenance:
 
 - Durable facts, preferences, decisions, events, and transient records.
 - Importance, decay, access tracking, and consolidation.
+- Temporal attention (recency, importance, repeated access) breaks relevance ties without outranking relevance.
 - Entity and time graph with provenance edges.
-- Duplicate detection and redaction.
+- Explicit writes are embedded immediately; edits re-embed and reindex the graph.
+- Duplicate detection, redaction, and secret-safe editing.
 - Correction, quarantine, and forgetting as separate operations.
 - Optional approval queue before a write is trusted.
 - Hybrid dense and sparse retrieval with reranking.
 - A bounded memory digest for the prompt.
-- Persona memories and human-gated growth notes.
+- Interactive `/memory` menu: browse, edit, add, and forget stored memories, learned notes, and pending approvals live without restarting.
+- Persona memories and human-gated growth notes; repeated tool failures add compact lessons automatically (no extra model call).
 
 Memory survives sessions and model changes. It can explain where a fact came
 from, and it can forget something you tell it to forget.

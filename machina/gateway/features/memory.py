@@ -136,6 +136,50 @@ async def memory_share(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def memory_update(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
+    """Edit a stored memory in place (content, category, importance)."""
+    gw.require_db()
+    from machina.memory.store import memory_store
+
+    memory_id = _uuid(params, "id")
+    supplied = [key for key in ("content", "category", "importance") if params.get(key) is not None]
+    if not supplied:
+        raise RpcError(INVALID_PARAMS, "provide content, category, or importance to update")
+    content = _str(params, "content", max_len=5000) if "content" in supplied else None
+    category = _category(params) if "category" in supplied else None
+    if "category" in supplied and category is None:
+        raise RpcError(
+            INVALID_PARAMS,
+            f"category must be one of: {', '.join(MEMORY_CATEGORIES)}",
+        )
+    importance = params.get("importance")
+    if "importance" in supplied:
+        if (
+            not isinstance(importance, (int, float))
+            or isinstance(importance, bool)
+            or not 0 <= importance <= 1
+        ):
+            raise RpcError(INVALID_PARAMS, "importance must be a number between 0 and 1")
+        importance = float(importance)
+    if params.get("sessionId"):
+        session = await gw.get_session(params)
+        existing = await memory_store.get(memory_id)
+        if existing is None or existing.agent_id != session.agent_id:
+            raise RpcError(NOT_FOUND, "memory not found for this agent")
+    try:
+        updated = await memory_store.update(
+            memory_id,
+            content=content,
+            category=category,
+            importance=importance if "importance" in supplied else None,
+        )
+    except ValueError as exc:
+        raise RpcError(INVALID_PARAMS, str(exc)) from None
+    if updated is None:
+        raise RpcError(NOT_FOUND, "memory not found")
+    return {"memory": _memory(updated)}
+
+
 async def memory_forget(gw: Gateway, params: dict[str, Any]) -> dict[str, Any]:
     """Forget a memory."""
     gw.require_db()

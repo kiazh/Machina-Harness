@@ -125,6 +125,7 @@ export const RPC_METHODS = [
   "memory.search",
   "memory.share",
   "memory.stats",
+  "memory.update",
   "meta.harnesses",
   "meta.route",
   "mode.get",

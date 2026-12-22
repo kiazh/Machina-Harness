@@ -288,3 +288,26 @@ def test_cli_setup_reports_native_readiness_only_after_verification(
     assert (result.exit_code == 0) is verified, result.output
     assert ("Maki is running and connected" in result.output) is verified
     assert ("Native health check failed" in result.output) is not verified
+
+
+@pytest.mark.parametrize(("schema_ready", "called"), [("1", True), ("", False)])
+def test_cli_setup_skip_init_runs_desktop_only_when_schema_ready(
+    tmp_path, monkeypatch, schema_ready, called
+):
+    from machina.cli import app
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("DATABASE_URL=postgresql://localhost:5432/machina\n", encoding="utf-8")
+    monkeypatch.setenv("MACHINA_ENV_FILE", str(env_file))
+    if schema_ready:
+        monkeypatch.setenv("MACHINA_SCHEMA_READY", schema_ready)
+    else:
+        monkeypatch.delenv("MACHINA_SCHEMA_READY", raising=False)
+    monkeypatch.setattr(desktop, "supported", lambda: True)
+    native = Mock(return_value=tmp_path / "Applications" / desktop.APP_NAME)
+    monkeypatch.setattr(desktop, "setup_desktop", native)
+    result = CliRunner().invoke(
+        app, ["setup", "--non-interactive", "--skip-init", "--interop", "none"]
+    )
+    assert result.exit_code == 0, result.output
+    assert native.called is called

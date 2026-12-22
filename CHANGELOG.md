@@ -1,5 +1,14 @@
 # Release notes
 
+## 2.10.16 - 2026-12-21
+
+- Activity › Fleet now uses a calm live card grid instead of the list/detail split: each card names the harness or work item and shows what it is doing, permissions needed, how to steer/prompt it, and `Enter` opens full details and actions. Run-task, confirm, and prompt inputs render as a focused card over the grid; mouse and keyboard selection stay live.
+- Maki's macOS notch is back in the packaged install: `machina setup` now runs desktop provisioning after the installer's non-interactive setup (including updates), and the release setup source includes `notch/` so the native app can be rebuilt and launched. The already-installed app was relaunched; future updates keep it present.
+- `/memory` is now an interactive full-screen menu: browse stored memories, learned notes, and pending approvals; add, edit content/category/importance, forget, search, filter, approve/reject, and see RSI revision state. Every change reloads from durable storage immediately, so the next turn sees it without restarting the session.
+- Memory writes now embed explicitly added facts (`remember`, `/memory add`, REST/gateway writes, and approval completions), edits re-redact/re-embed/reindex the entity graph, and temporal attention (recency, importance, repeated access, inspired by Caudal-style attention memory) breaks retrieval ties while relevance stays primary.
+- When a tool fails repeatedly in a domain, a compact always-in-context lesson is saved automatically (redacted, no extra model call) and RSI proposals are refreshed; these lessons appear in `/memory` → Learned and `/growth` and are managed like other learned notes.
+- New `memory.update` RPC and generated contract entries; verification matrix counts updated for the new method.
+
 ## 2.10.15 - 2026-12-21
 
 - Fixed upgrades from older package installs: `plan_tasks.goal_id` is added by the additive runtime schema before its index is created, so `machina update`/`machina init` no longer fail with `column "goal_id" does not exist` on existing databases. The runtime schema marker was bumped so installations already at an earlier 2.10.x re-run the fix.

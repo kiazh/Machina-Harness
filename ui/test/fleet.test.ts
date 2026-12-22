@@ -383,14 +383,18 @@ function screenText(page: StatusPage, width: number): string {
 }
 
 function detailFlat(page: StatusPage, width: number): string {
-	const detail = plain(page, width)
-		.filter(line => line.includes("│"))
-		.map(line => line.slice(line.indexOf("│") + 1));
-	return detail.join(" ").replace(/\s+/g, " ");
+	let text = screenText(page, width);
+	const promptOpen = /Input:|Confirm:/.test(text);
+	if (!promptOpen && text.includes("Doing  ")) {
+		page.handleInput("\r");
+		text = screenText(page, width);
+		page.handleInput("\r");
+	}
+	return text.replace(/[│]/g, " ").replace(/\s+/g, " ");
 }
 
 function listLine(lines: string[], needle: string): number {
-	return lines.findIndex(line => line.includes("│") && line.split("│")[0]!.includes(needle));
+	return lines.findIndex(line => line.includes(needle) && line.includes("│"));
 }
 
 function clickEvent(x: number, y: number, width: number, height: number): never {
@@ -410,11 +414,22 @@ function clickEvent(x: number, y: number, width: number, height: number): never 
 }
 
 function selectRow(page: StatusPage, needle: string, width = 120, height = 40): void {
-	const lines = plain(page, width);
-	const y = listLine(lines, needle);
-	assert.ok(y > 0, `row containing ${needle} should be visible`);
-	const handled = page.handleMouse(clickEvent(5, y, width, height));
-	assert.equal(handled?.handled, true, `click y=${y} needle=${needle}: ${lines[y]}`);
+	// Cards paginate; jump to the first entry then walk until the card is visible.
+	page.handleInput("\x1b[H");
+	for (let step = 0; step < 24; step++) {
+		const lines = plain(page, width);
+		const y = listLine(lines, needle);
+		if (y > 0) {
+			const line = lines[y]!;
+			const at = line.indexOf(needle);
+			const x = at > Math.floor(width / 2) ? Math.floor(width / 2) + 5 : 5;
+			const handled = page.handleMouse(clickEvent(x, y, width, height));
+			assert.equal(handled?.handled, true, `click y=${y} needle=${needle}: ${line}`);
+			return;
+		}
+		page.handleInput("j");
+	}
+	assert.fail(`card containing ${needle} should be reachable`);
 }
 
 function makeActions() {
@@ -951,26 +966,26 @@ test("Activity Fleet tab unifies live harnesses with fleet work and reports stat
 	const text = lines.join("\n");
 	assert.match(text, /\[0 Fleet 9\]/);
 	assert.match(text, /● 4 harnesses · 1 connected · 1 ACP turn · 2 approvals · 1 worktree · 1 ship · 1 trigger · 1 delivery · 1 team/);
-	for (const group of ["Harnesses", "Worktrees", "Ships", "Triggers", "Deliveries", "Team"]) {
+	for (const group of ["Harnesses", "Worktrees", "Ships"]) {
 		assert.ok(text.includes(group), `missing merged group ${group}`);
 	}
 	assert.match(text, /❯ fixture\s+approval 1 · ACP/);
 	assert.match(text, /○ missing\s+not installed/);
-	assert.match(text, /Actions: p Steer ACP/);
-	const detailText = detailFlat(page, 120).replace(/\s+/g, " ");
+	const detailText = detailFlat(page, 120);
+	assert.match(detailText, /Actions: p Steer ACP/);
 	for (const hint of ["t Cancel ACP turn", "a Approve", "d Deny", "x Disconnect ACP", "o Open session"]) {
 		assert.ok(detailText.includes(hint), `missing harness action hint ${hint}`);
 	}
-	assert.match(text, /Activity · live/);
-	assert.match(text, /ACP sessions \(1\)/);
-	assert.match(text, /Streamed updates \(external · untrusted\) · showing last 6 of 10:/);
-	assert.match(text, /update line 10/);
-	assert.doesNotMatch(text, /update line 1\b/);
-	assert.match(text, /↑↓ Select\s+Tab Filters\s+Space More\s+r Refresh\s+Esc Chat\s+\? Keys/);
+	assert.match(detailText, /Activity · live/);
+	assert.match(detailText, /ACP sessions \(1\)/);
+	assert.match(detailText, /Streamed updates \(external · untrusted\) · showing last 6 of 10:/);
+	assert.match(detailText, /update line 10/);
+	assert.doesNotMatch(detailText, /update line 1\b/);
+	assert.match(text, /←→↑↓ Move\s+Enter Open\s+n Run\s+p Steer\s+a Approve\s+r Refresh\s+Esc Chat/);
 
 	// Control-plane rows keep their detailed evidence and action hints.
 	selectRow(page, "machina/w");
-	const worktreeText = screenText(page, 120);
+	const worktreeText = detailFlat(page, 120);
 	assert.match(worktreeText, /Parent session: parent-1 · Parent chat · worker worker-1/);
 	assert.match(worktreeText, /Status: retained · dirty · ahead 1 · behind 0/);
 	assert.match(worktreeText, /Changed files \(2\): src\/a\.ts, src\/b\.ts/);
@@ -996,13 +1011,12 @@ test("Activity Fleet tab unifies live harnesses with fleet work and reports stat
 	snap = panelSnapshot(undefined, { loading: true, stale: false });
 	assert.match(screenText(page, 120), /Loading fleet status…/);
 
-	// Narrow terminals fall back to the stacked list/detail layout with no overflow.
+	// Narrow terminals stack cards to one column with no overflow.
 	snap = panelSnapshot(overview);
 	const narrow = combinedPage(56, 20, () => snap);
 	narrow.setFilter("fleet");
 	const narrowLines = plain(narrow, 56);
 	assert.ok(narrowLines.every((line) => line.length <= 56));
-	assert.ok(!narrowLines.join("\n").includes("│"), "narrow layout has no split-pane divider");
 	assert.match(narrowLines.join("\n"), /4 harnesses/);
 
 	// Single-operator default is quiet: no empty Team group or summary row.
@@ -1089,9 +1103,10 @@ test("Activity Fleet keyboard, filter cycling, clicks, selection preservation an
 	page.render(120);
 	assert.match(selected(), /❯ fixture/);
 
-	// Enter/Space expands the bounded streamed history on the harness row.
+	// Enter opens detail; Space expands the bounded streamed history.
 	snap = panelSnapshot(overview);
 	page.render(120);
+	page.handleInput("\r");
 	assert.match(screenText(page, 120), /update line 10/);
 	assert.doesNotMatch(screenText(page, 120), /update line 1\b/);
 	assert.match(screenText(page, 120), /Space expands the bounded history preview/);

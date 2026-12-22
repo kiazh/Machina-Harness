@@ -59,6 +59,7 @@ import { TurnSessionStore } from "./turnSessionStore.ts";
 import { StatusController } from "./app/status.ts";
 import { HarnessesController } from "./app/harnesses.ts";
 import { UsageController } from "./app/usage.ts";
+import { MemoryController } from "./app/memory.ts";
 import { ChangesController } from "./app/changes.ts";
 import { ReceiptEvidenceController } from "./app/receiptEvidence.ts";
 import { ApprovalController } from "./app/approvals.ts";
@@ -200,6 +201,7 @@ export class App implements FeatureHost {
 	private readonly receiptEvidence: ReceiptEvidenceController;
 	private readonly fleet: FleetController;
 	private usage?: UsageController;
+	private memory?: MemoryController;
 	private readonly keyboard: KeyboardRouter;
 	private readonly commands: CommandController;
 	private readonly events: EventRouter;
@@ -1378,6 +1380,20 @@ export class App implements FeatureHost {
 	/** Open Activity › Fleet focused on live harness state (also `/harnesses [harness]`). */
 	openHarnesses(harness?: string): void {
 		this.status.openHarnesses(harness);
+	}
+
+	/** Open the interactive memory manager (also `/memory` with no args). */
+	openMemory(): void {
+		this.memory ??= new MemoryController({
+			tui: this.tui,
+			request: <T>(method: string, params?: Record<string, unknown>) => this.request<T>(method, params),
+			openDialog: <T>(create: (close: (value?: T) => void) => Component) => this.openDialog<T>(create),
+			askText: (options) => this.askText(options),
+			pickCentered: (title, items) => this.pickCentered(title, items),
+			currentSessionId: () => this.current?.id,
+			print: (text, kind) => this.print(text, kind),
+		});
+		this.memory.open();
 	}
 
 	/** Open the full-screen token/skill dashboard (also `/usage`). */

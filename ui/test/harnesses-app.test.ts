@@ -118,7 +118,10 @@ test("openHarnesses opens Activity › Fleet, streams harness.job updates, and E
 		assert.match(screen, /2 harnesses/);
 		assert.match(screen, /❯ Codex/);
 		assert.match(screen, /OpenCode/);
-		assert.match(screen, /Actions: g Register/);
+		fixture.type("\r");
+		fixture.tui.renderNow(true);
+		assert.match(post(fixture), /Actions: g Register/);
+		fixture.type("\r");
 		const requests = fixture.requests.map((request) => request.method);
 		assert.ok(requests.includes("interop.list"));
 		assert.ok(requests.includes("fleet.overview"));
@@ -135,7 +138,7 @@ test("openHarnesses opens Activity › Fleet, streams harness.job updates, and E
 		const updated = post(fixture);
 		assert.match(updated, /❯ Codex/);
 		assert.match(updated, /job running/);
-		assert.match(updated, /Task: Summarize the parser/);
+		assert.match(updated, /Summarize the parser/);
 		assert.match(updated, /reading src\/parser\.py/);
 
 		// Page keys own the tab; Esc closes Activity without touching the draft.
@@ -202,9 +205,13 @@ test("openHarnesses without a key selects the most urgent harness and prefers li
 		assert.match(screen, /Recent work/);
 		assert.match(screen, /\[0 Fleet 2\]/);
 		assert.match(screen, /❯ OpenCode/, "a working ACP harness outranks idle rows even when listed second");
-		assert.match(screen, /ACP turn running/);
-		assert.match(screen, /live ACP update/);
-		assert.match(screen, /Answer stream: working live/);
+		assert.match(screen, /Doing {2}ACP OpenCode turn/);
+		fixture.type("\r");
+		fixture.tui.renderNow(true);
+		const detail = post(fixture);
+		assert.match(detail, /ACP turn running/);
+		assert.match(detail, /live ACP update/);
+		assert.match(detail, /Answer stream: working live/);
 	} finally {
 		await fixture.app.exit();
 	}

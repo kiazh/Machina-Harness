@@ -871,7 +871,13 @@ def setup(
         console.print()
         output.muted("Skipped schema creation (--skip-init). Run `machina init` when ready.")
 
-    if not skip_init and not without_desktop:
+    schema_ready = not skip_init or os.environ.get("MACHINA_SCHEMA_READY", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if schema_ready and not without_desktop:
         from machina.resident import setup as desktop
 
         if desktop.supported():

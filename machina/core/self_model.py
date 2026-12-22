@@ -141,9 +141,9 @@ MECHANISMS: dict[str, str] = {
 #: orientation facts, while SECTIONS carries the answer-bearing detail.
 FEATURE_BRIEFS: dict[str, str] = {
     "persona": "SoulSpec unifies identity, /persona tone, lessons, RSI guidance; agent id is role/tooling scope, not persona. persona_memory_enabled adds interpretation and emotion recall.",
-    "growth": "Per-agent preferences, style, and verified lessons persist across sessions/models (learn_personality; /growth). Empty notes mean none saved.",
+    "growth": "Per-agent preferences, style, and verified lessons persist across sessions/models (learn_personality; /growth; /memory Learned). Repeated tool failures add compact lessons automatically; empty notes mean none saved.",
     "rsi": "RSI automatically adapts retrieval, skill ranks, tool order, and approach from weak outcomes; /rsi reviews proposals and versions. Persona trials need three human-rated episodes to stabilize or roll back. No weights, code, or permissions are rewritten.",
-    "memory": "remember/recall retrieve durable facts; session_recall searches conversations; search_documents searches RAG docs. memory_approval_enabled queues facts (/memory pending|approve|reject; `machina memory-pending|memory-approve|memory-reject`); /profile manages profiles.",
+    "memory": "remember/recall retrieve durable facts; explicit writes embed/index; /memory opens an interactive menu (edit/add/forget, learned, pending) with live updates; session_recall searches conversations; search_documents searches RAG docs. memory_approval_enabled queues facts (`machina memory-pending|memory-approve|memory-reject`); /profile manages profiles.",
     "sessions": "Sessions persist conversation, model, and goal; /sessions and /resume reopen one, /new starts one, /search finds titles, /recall searches past text; /rename /goal /fork /delete /export manage; CLI `machina sessions`.",
     "context": "Turns select evidence, not replay; /context shows retained context; /compact and `machina compress` summarize older context; context_search/context_read restore folded history; `machina context` lists chunks. Compaction: compression_enabled, auto_compaction_enabled, compression_threshold. Project AGENTS.md loads under project_instructions_* bounds.",
     "web": "web_search finds links; web_research/crawl save pages to session RAG (robots.txt honored); web_browse reads one JS-rendered page read-only; computer offers AX snapshots/ref actions and Chrome via OpenCLI; firecrawl_autostart, firecrawl_stop_on_exit, firecrawl_home.",
@@ -918,10 +918,13 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "non-summary/document rows; 0 keeps forever.",
             "Memory is structured PostgreSQL data with provenance/corrections/forgetting, "
             "importance and access tracking, an entity/time graph, dedupe, redaction, optional "
-            "approval (memory_approval_enabled, with pending memories), and hybrid retrieval. The "
-            "query-conditioned digest retrieves 16 candidates and selects at most 6 facts / "
-            "memory_digest_max_chars (1,200) by MMR, disclosing omissions. Persona memories and "
-            "growth/RSI are separate layers.",
+            "approval (memory_approval_enabled, with pending memories), and hybrid retrieval. "
+            "Temporal attention (recency/importance/access) breaks relevance ties; explicit "
+            "writes embed, edits re-embed/reindex. /memory is a live menu for stored memories, "
+            "learned notes, and pending approvals; repeated tool failures become compact "
+            "lessons without a model call. The query-conditioned digest retrieves 16 candidates "
+            "and selects at most 6 facts / memory_digest_max_chars (1,200) by MMR, disclosing "
+            "omissions. Persona memories and growth/RSI are separate layers.",
             "RAG indexes documents into PostgreSQL with pgvector. Search fuses keyword and "
             "dense branches with RRF and can rerank; embedding_backend defaults to off and "
             "reranker_backend defaults to none, so keyword-only is the validated default. A "

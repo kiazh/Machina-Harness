@@ -46,6 +46,24 @@ CREATE INDEX IF NOT EXISTS idx_memories_embedding_space ON memories(embedding_sp
 """
 
 
+async def _embed_memory_text(text: str) -> list[float] | None:
+    """Best-effort write embedding: redacted content in the shared vector space."""
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    try:
+        from machina.memory.embeddings import embed_texts
+
+        vectors = await embed_texts([clean[:2000]])
+    except Exception as error:
+        record_failure("memory.write_embedding", error)
+        return None
+    if not vectors:
+        return None
+    vector = vectors[0]
+    return vector if vector and any(vector) else None
+
+
 def _approval_gate():
     """SEAM: resolve the memory approval gate without a store↔approval cycle.
 
@@ -146,11 +164,20 @@ class MemoryStore:
         different model, and mislabeling them makes incomparable vectors look
         comparable.
         """
+        # Redact before approval/embedding so a pending row and its vector never
+        # carry a secret to the embedder or the review surface. The approval gate
+        # still receives the raw text so its pending row records the redaction
+        # categories for review (it redacts before persisting).
+        raw_content = content
+        redaction_result = self._redactor.redact(content)
+        redacted_content = redaction_result.text
         if not bypass_approval:
             gate = _approval_gate()
             if gate.is_enabled():
+                if embedding is None:
+                    embedding = await _embed_memory_text(redacted_content)
                 pending = await gate.submit(
-                    content=content,
+                    content=raw_content,
                     category=category,
                     importance=importance,
                     agent_id=agent_id,
@@ -168,10 +195,12 @@ class MemoryStore:
                     agent_id,
                 )
                 return pending
+        content = redacted_content
 
-        # Redact secrets from content before storing
-        redaction_result = self._redactor.redact(content)
-        content = redaction_result.text
+        # Explicit writes (remember/tool/API) previously skipped embedding, so
+        # dense retrieval could not see them while keyword search still could.
+        if embedding is None:
+            embedding = await _embed_memory_text(content)
 
         # The ID used for signing must be the ID actually inserted.
         memory_id = uuid.uuid4()
@@ -467,6 +496,127 @@ class MemoryStore:
         if deleted:
             audit_log("memory_delete", memory_id=str(memory_id))
         return deleted
+
+    async def update(
+        self,
+        memory_id: uuid.UUID,
+        *,
+        content: str | None = None,
+        category: str | None = None,
+        importance: float | None = None,
+    ) -> MemoryEntry | None:
+        """Edit a durable memory in place and refresh its derived indexes.
+
+        Content edits re-redact and re-embed before the row is updated (or clear
+        the stale vector when no embedder is available), then rebuild the
+        entity graph mentions/edges from the new text so retrieval never keeps
+        indexing the old wording. Returns ``None`` when the row is absent or
+        quarantined.
+        """
+        valid_categories = {"preference", "decision", "fact", "event", "transient"}
+        if category is not None and category not in valid_categories:
+            raise ValueError(f"Invalid category '{category}'")
+        if importance is not None:
+            if isinstance(importance, bool) or not isinstance(importance, (int, float)):
+                raise ValueError("importance must be a number between 0 and 1")
+            importance = max(0.0, min(1.0, float(importance)))
+        async with db.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    SELECT id, session_id, agent_id, content, category, importance,
+                           created_at, last_accessed, access_count, embedding,
+                           explicitly_important, base_strength, quarantined
+                    FROM memories WHERE id = $1 AND quarantined = FALSE FOR UPDATE
+                    """,
+                    memory_id,
+                )
+                if row is None:
+                    return None
+                existing = self._row_to_entry(row)
+                new_content = existing.content
+                if content is not None:
+                    new_content = self._redactor.redact(content).text
+                    if not new_content.strip():
+                        raise ValueError("content must not be empty")
+                new_category = existing.category if category is None else category
+                new_importance = existing.importance if importance is None else importance
+                content_changed = new_content != existing.content
+                if content_changed:
+                    vector = await _embed_memory_text(new_content)
+                    space_id: str | None = None
+                    if vector is not None:
+                        space_id = embedding_space_id()
+                        if space_id is not None and not await self._ensure_embedding_space(
+                            conn, durable=False
+                        ):
+                            space_id = None
+                    row = await conn.fetchrow(
+                        """
+                        UPDATE memories
+                        SET content = $2, category = $3, importance = $4,
+                            embedding = $5, embedding_space = $6
+                        WHERE id = $1
+                        RETURNING id, session_id, agent_id, content, category, importance,
+                                  created_at, last_accessed, access_count, embedding,
+                                  explicitly_important, base_strength, quarantined
+                        """,
+                        memory_id,
+                        new_content,
+                        new_category,
+                        new_importance,
+                        embedding_to_str(vector) if vector is not None else None,
+                        space_id,
+                    )
+                    try:
+                        provenance = await conn.fetchrow(
+                            "SELECT source_agent FROM memory_provenance WHERE memory_id = $1",
+                            memory_id,
+                        )
+                        if provenance is not None and get_secret("MACHINA_PROVENANCE_KEY"):
+                            signature = MemoryProvenance.compute_signature(
+                                memory_id, new_content, provenance["source_agent"]
+                            )
+                            await conn.execute(
+                                "UPDATE memory_provenance SET signature = $2 WHERE memory_id = $1",
+                                memory_id,
+                                signature,
+                            )
+                    except Exception as error:
+                        logger.debug("memory provenance update skipped: %s", type(error).__name__)
+                else:
+                    row = await conn.fetchrow(
+                        """
+                        UPDATE memories SET category = $2, importance = $3
+                        WHERE id = $1
+                        RETURNING id, session_id, agent_id, content, category, importance,
+                                  created_at, last_accessed, access_count, embedding,
+                                  explicitly_important, base_strength, quarantined
+                        """,
+                        memory_id,
+                        new_category,
+                        new_importance,
+                    )
+                updated = self._row_to_entry(row)
+                if content_changed:
+                    await conn.execute(
+                        "DELETE FROM memory_entity_mentions WHERE memory_id = $1", memory_id
+                    )
+                    await conn.execute("DELETE FROM memory_edges WHERE memory_id = $1", memory_id)
+                    try:
+                        from machina.memory.graph import memory_graph
+
+                        await memory_graph.ingest(updated, connection=conn)
+                    except Exception as error:
+                        logger.debug("memory graph reindex skipped: %s", type(error).__name__)
+        audit_log(
+            "memory_update",
+            memory_id=str(memory_id),
+            content_changed=content_changed,
+            category=new_category,
+            importance=new_importance,
+        )
+        return updated
 
     async def update_access(self, memory_id: uuid.UUID) -> None:
         """Update last_accessed and increment access_count.

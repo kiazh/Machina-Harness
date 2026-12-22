@@ -116,6 +116,8 @@ export interface FeatureHost {
 	openUsage?(): void;
 	/** Open the per-prompt Changes screen for the current chat. */
 	openChanges?(): void;
+	/** Open the interactive memory manager (`/memory`). */
+	openMemory?(): void;
 	/** Open Activity pre-filtered to the control-fleet panel (`/fleet`). */
 	openFleet?(): void;
 	/** Open Activity › Fleet focused on live harnesses, optionally on one harness key. */

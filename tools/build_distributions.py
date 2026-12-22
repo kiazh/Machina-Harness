@@ -36,11 +36,13 @@ SOURCE_FILES = (
     "pyproject.toml",
     "uv.lock",
 )
-SOURCE_DIRS = ("machina", "packages", "skills", "tools", "ui")
+SOURCE_DIRS = ("machina", "notch", "packages", "skills", "tools", "ui")
 SKIP_PARTS = frozenset(
     {
         ".git",
         ".venv",
+        ".build",
+        "build",
         "__pycache__",
         "node_modules",
         ".pytest_cache",

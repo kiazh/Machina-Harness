@@ -684,6 +684,8 @@ class MemoryRetriever:
             if tiers[memory_id] != 0:
                 rm.score *= CATALOG_DEMOTION_FACTOR
 
+        from machina.memory.attention import attention_score
+
         def _rank_key(rm: RetrievedMemory) -> tuple:
             memory = rm.memory
             reference = memory.last_accessed or memory.created_at
@@ -695,9 +697,14 @@ class MemoryRetriever:
                 strength = forgetting.current_strength(memory)
             except Exception:
                 strength = 1.0
+            try:
+                attention = attention_score(memory)
+            except Exception:
+                attention = 0.0
             return (
                 -rm.score,
                 tiers[memory.id],
+                -attention,
                 -timestamp,
                 -memory.importance,
                 -strength,

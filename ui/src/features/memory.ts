@@ -1,4 +1,4 @@
-// Memory commands: list, search, add, forget, share, pending, approve, reject, stats.
+// Memory commands: interactive menu, list, search, add, edit, forget, share, pending, approve, reject, stats.
 
 import { keyValues, resolvePrefix, shortId, markdownTable } from "../format.ts";
 import type { MemoryInfo, PendingMemoryInfo } from "../protocol.ts";
@@ -56,12 +56,14 @@ async function resolvePending(host: FeatureHost, idOrPrefix: string): Promise<st
 
 export const memoryCommand: Command = {
 	name: "memory",
-	description: "Long-term memory: search, add, review, and stats",
-	argumentHint: "[list|search|add|forget|share|pending|approve|reject|stats]",
+	description: "Memory menu: browse, edit, add, forget, plus pending and learned notes",
+	argumentHint: "[menu|list|search|add|edit|forget|share|pending|approve|reject|stats]",
 	getArgumentCompletions: options([
+		["menu", "Open the interactive memory manager"],
 		["list", "Recent memories [category]"],
 		["search", "Find relevant memories <query>"],
 		["add", "Remember something [category:] <text>"],
+		["edit", "Edit a memory <id> [text]"],
 		["forget", "Delete a memory <id>"],
 		["share", "Send a memory to an agent <id> <agent>"],
 		["pending", "Memories waiting for approval"],
@@ -70,9 +72,18 @@ export const memoryCommand: Command = {
 		["stats", "Counts by status"],
 	]),
 	async run(args, host) {
-		const [sub, rest] = splitSub(args);
+		const parsed = splitSub(args);
+		let sub = parsed[0];
+		const rest = parsed[1];
+		if (!sub || sub === "menu" || sub === "open") {
+			if (host.openMemory) {
+				host.openMemory();
+				return;
+			}
+			if (sub) host.print("The memory menu is unavailable in this host; showing the memory list.", "warning");
+			sub = "list";
+		}
 		switch (sub) {
-			case "":
 			case "list": {
 				const category = rest && MEMORY_CATEGORIES.includes(rest.toLowerCase()) ? rest.toLowerCase() : undefined;
 				const { memories, total } = await host.request<{ memories: MemoryInfo[]; total: number }>("memory.list", {
@@ -140,6 +151,45 @@ export const memoryCommand: Command = {
 				const memory = response.memory;
 				if (!memory) throw new Error("memory.add did not return a stored memory.");
 				host.print(`Remembered (${memory.category}, ${shortId(memory.id)}).`, "success");
+				return;
+			}
+			case "edit": {
+				const trimmed = rest.trim();
+				const cut = trimmed.search(/\s/);
+				const target = cut === -1 ? trimmed : trimmed.slice(0, cut);
+				const supplied = cut === -1 ? "" : trimmed.slice(cut + 1).trim();
+				const lookup = requireArgs(target, "/memory edit <id> [text]");
+				let id: string;
+				let currentContent = supplied;
+				if (isFullUuid(lookup)) {
+					id = lookup.trim();
+				} else {
+					const { memories } = await host.request<{ memories: MemoryInfo[] }>("memory.list", { sessionId: host.session()?.id, limit: 500 });
+					try {
+						id = resolvePrefix(lookup, memories.map((m) => m.id), "memory");
+					} catch (error) {
+						throw scopedMiss(error, "newest 500 memories");
+					}
+					const existing = memories.find((m) => m.id === id);
+					if (!currentContent && existing) currentContent = existing.content;
+				}
+				if (!currentContent && host.askText) {
+					const answer = await host.askText({
+						title: "Edit memory",
+						description: "Secrets are redacted; saving updates recall for the next turn.",
+						initial: "",
+						maxLength: 5000,
+					});
+					if (answer === undefined) return;
+					currentContent = answer.trim();
+				}
+				currentContent = requireArgs(currentContent, "/memory edit <id> <text>");
+				const { memory } = await host.request<{ memory: MemoryInfo }>("memory.update", {
+					sessionId: host.session()?.id,
+					id,
+					content: currentContent,
+				});
+				host.print(`Updated memory ${shortId(memory?.id ?? id)}.`, "success");
 				return;
 			}
 			case "forget": {

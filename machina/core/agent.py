@@ -522,20 +522,21 @@ class BaseReActAgent:
         if episode_id is None:
             return
         _growth_episode.set(None)
+        choice = dict(_rsi_choice.get() or {})
         try:
             from machina.memory.growth import growth_store
             from machina.memory.rsi import enabled, summarize_outcome
 
-            outcome = None
-            if response is not None:
-                offered = bool((_rsi_choice.get() or {}).get("computer_offered"))
-                outcome = summarize_outcome(response, computer_offered=offered)
+            offered = bool(choice.get("computer_offered"))
+            outcome = summarize_outcome(response, computer_offered=offered) if response else None
             await asyncio.wait_for(
                 growth_store.complete(
                     self.agent_id, episode_id, outcome=outcome, skills=_rsi_skills.get()
                 ),
                 2,
             )
+            if response is not None and session_id is not None:
+                await self._capture_failure_learning(choice, response, outcome)
             if session_id is not None and enabled():
                 _notify_growth(session_id, "rsi_updated", "recorded execution evidence")
         except Exception as exc:
@@ -543,6 +544,21 @@ class BaseReActAgent:
         finally:
             _rsi_choice.set(None)
             _rsi_skills.set(None)
+
+    async def _capture_failure_learning(
+        self, choice: dict, response: AgentResponse, outcome: dict | None
+    ) -> None:
+        try:
+            from machina.memory.lessons import capture_failure_learning
+
+            await capture_failure_learning(
+                self.agent_id,
+                domain=str(choice.get("domain") or "general"),
+                response=response,
+                outcome=outcome,
+            )
+        except Exception as exc:
+            record_failure("agent.lessons.capture", exc)
 
 
 class ReActAgent(BaseReActAgent):
