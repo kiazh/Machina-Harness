@@ -38,8 +38,8 @@ Fleet card layout, Maki notch packaging/relaunch, and live memory edits/lessons.
   ratchet, self-model freshness, conformance fixtures, contract export check,
   and packaged-artifact build check pass.
 - Release artifacts rebuilt reproducibly from the tagged commit:
-  - `machina-harness-2.10.16.tgz`: `726ae9ecd16156e61abc0e34c8fbbed1c46d4ff5e097915607ff2eb0cd0ca870`
-  - `machina-setup-source-2.10.16.tar.gz`: `68055f536c53c7b84c8ee8e38ea8460bdae52aed58132095f962ad5f84ba8718`
+  - `machina-harness-2.10.16.tgz`: `f1074b57aa9905aead3efb0db2eac58fd7bcb4ff9642363293c95d78ff97d80c`
+  - `machina-setup-source-2.10.16.tar.gz`: `1bd64549e2edf0f7bb0ce8814d884d76636393732294b92a51b045a4cc63fe70`
 
 ## Install / update
 
