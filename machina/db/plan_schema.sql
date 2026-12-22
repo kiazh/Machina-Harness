@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS plan_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_plan_tasks_change_position
     ON plan_tasks(change_id, position);
+ALTER TABLE plan_tasks ADD COLUMN IF NOT EXISTS goal_id UUID;
 CREATE INDEX IF NOT EXISTS idx_plan_tasks_goal
     ON plan_tasks(goal_id) WHERE goal_id IS NOT NULL;
 

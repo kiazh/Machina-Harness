@@ -1,5 +1,10 @@
 # Release notes
 
+## 2.10.15 - 2026-12-21
+
+- Fixed upgrades from older package installs: `plan_tasks.goal_id` is added by the additive runtime schema before its index is created, so `machina update`/`machina init` no longer fail with `column "goal_id" does not exist` on existing databases. The runtime schema marker was bumped so installations already at an earlier 2.10.x re-run the fix.
+- Corrected the slash-command catalog to report the actual 61 TUI commands and documented `/agent` in `docs/COMMAND_SURFACE.md`, the self-model, and conformance/Lean counts.
+
 ## 2.10.14 - 2026-12-21
 
 - Restores Maki's macOS companion, resident runtime, mobile API, and notch integration on top of the terminal harness.

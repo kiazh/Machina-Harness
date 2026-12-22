@@ -23,7 +23,7 @@ Where practical, claims name the file, test, or live registry that pins them.
 | Route roles | 4 | `machina.core.routing.types.ROLES` |
 | Built-in agents | 75 (4 core + 71 specialists) | `docs/AGENT_ROUTING.md`, `frozen_roster()` |
 | UI skins | 72 | `ui/src/design/theme.ts` |
-| Slash commands | 60 | `docs/COMMAND_SURFACE.md` |
+| Slash commands | 61 | `docs/COMMAND_SURFACE.md` |
 | CLI commands / groups | 50 / 23 | `tests/test_cli_command_set.py` |
 
 Tool, provider, surface, mechanism, playbook, mode, workflow, and config-key names

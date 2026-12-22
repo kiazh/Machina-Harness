@@ -30,12 +30,12 @@ options.
 | Metric | Before | After | Change |
 |---|---:|---:|---:|
 | `/help` output | 1,163 tokens / 4,461 chars | **173 tokens / 596 chars** | **−85.1% tokens** |
-| Commands | 57 | 60 | no dead registry entries |
+| Commands | 57 | 61 | no dead registry entries |
 | Aliases | 1 (`quit`) | 8 (`quit`, `q`, `cls`, `h`, `?`, `config`, `model`, `compress`) | real dispatch + help |
-| Commands with argument completion | 25 | 31 | `/help`, `/activity`, `/rsi`, `/profile`, `/usage`, `/fleet` |
-| Commands with `/command help` | 0 | 31 | same metadata as autocomplete |
+| Commands with argument completion | 25 | 32 | `/help`, `/activity`, `/rsi`, `/profile`, `/usage`, `/fleet`, `/agent` |
+| Commands with `/command help` | 0 | 32 | same metadata as autocomplete |
 | Parse cost | — | 0.150 µs/op | — |
-| Lookup cost | — | 0.843 µs/op | linear over 60 is below noise |
+| Lookup cost | — | 0.843 µs/op | linear over 61 is below noise |
 | Help index render | — | 11.5 µs/op | 0.06% of a 20 ms frame |
 | Help detail render | — | 5.5 µs/op (models: 39 tokens; plan: 116; jobs: 132) | — |
 
@@ -82,7 +82,7 @@ set with descriptions.
 | `/compact` | — | Summarizes older context (alias `compress`) |
 | `/artifacts` | `[tool-id]` | Opens the artifact menu; an id opens one artifact |
 
-### Learning (6)
+### Learning (7)
 
 | Command | Usage | Bare behavior / notes |
 |---|---|---|
@@ -91,6 +91,7 @@ set with descriptions.
 RSI evidence; teach, feedback, forget, rollback |
 | `/rsi` | `[versions]` | Opens RSI review; `versions` opens rollback |
 | `/skills` | `[action]` | Opens the searchable skills directory; list/search/show/learn/curator |
+| `/agent` | `[setup|status|open|inbox|memory|grants|autonomy|kill]` | Maki resident companion: status, open, inbox, memory, grants, goals, autonomy, kill |
 | `/agents` | `[action]` | Lists agents; show/delete pick an agent when no name is given |
 | `/delegate` | `[agent] [task]` | Agent picker, then a task prompt; never guesses either |
 

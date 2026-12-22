@@ -536,7 +536,7 @@ structure CatalogCounts where
   specialistAgents : Nat := 71
   coreAgents : Nat := 4
   uiSkins : Nat := 72
-  slashCommands : Nat := 60
+  slashCommands : Nat := 61
   cliCommands : Nat := 50
   cliGroups : Nat := 23
   deriving DecidableEq, Repr
@@ -556,7 +556,7 @@ theorem catalog_pinned_counts :
     canonicalCountsModel.workflows = 8 ∧
     canonicalCountsModel.routeRoles = 4 ∧
     canonicalCountsModel.uiSkins = 72 ∧
-    canonicalCountsModel.slashCommands = 60 ∧
+    canonicalCountsModel.slashCommands = 61 ∧
     canonicalCountsModel.cliCommands = 50 ∧
     canonicalCountsModel.cliGroups = 23 := by decide
 

@@ -137,3 +137,17 @@ async def test_runtime_schema_upgrades_old_db_without_drift_columns(disposable_p
     assert "idx_sessions_title_fts" in await _indexes(db, "sessions")
     assert "idx_resident_events_recent" in await _indexes(db, "resident_events")
     assert "idx_semantic_cache_workspace_created" in await _indexes(db, "semantic_cache_entries")
+
+
+async def test_runtime_schema_adds_plan_task_goal_id_on_existing_database(disposable_postgres):
+    """Old installs predate plan_tasks.goal_id; migration must add it before indexing."""
+    db = disposable_postgres
+
+    await db.execute("DROP INDEX IF EXISTS idx_plan_tasks_goal")
+    await db.execute("ALTER TABLE plan_tasks DROP COLUMN IF EXISTS goal_id")
+    await db.execute("DELETE FROM schema_meta WHERE key = 'runtime_schema_version'")
+
+    await db.initialize_runtime_schema()
+
+    assert "goal_id" in await _columns(db, "plan_tasks")
+    assert "idx_plan_tasks_goal" in await _indexes(db, "plan_tasks")

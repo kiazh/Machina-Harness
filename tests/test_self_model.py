@@ -149,7 +149,7 @@ def test_canonical_counts_match_live_sources() -> None:
 
     commands_doc = (ROOT / "docs" / "COMMAND_SURFACE.md").read_text(encoding="utf-8")
     slash_names = set(re.findall(r"^\| `/([a-z0-9-]+)`", commands_doc, re.M))
-    assert counts["slash_commands"] == len(slash_names) == 60
+    assert counts["slash_commands"] == len(slash_names) == 61
 
     from machina import cli
 
