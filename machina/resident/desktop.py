@@ -87,18 +87,28 @@ _OWNED_AFTER_LOCK = (
 
 
 def action_spec(args: dict) -> dict:
-    if not platform_support.is_macos():
+    if not (platform_support.is_macos() or platform_support.is_windows()):
         raise ToolError(
-            "Focused desktop input is delivered only by the native macOS notch and is "
-            "unavailable on this platform"
+            "Focused desktop input is delivered only by the local Maki desktop companion "
+            "and is unavailable on this platform"
         )
     bundle, label = args.get("bundle"), args.get("label")
-    if (
-        not isinstance(bundle, str)
-        or not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle)
-        or len(bundle) > 160
-    ):
-        raise ToolError("Provide the target application's exact macOS bundle identifier")
+    if platform_support.is_windows():
+        valid_bundle = (
+            isinstance(bundle, str)
+            and len(bundle) <= 160
+            and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,159}", bundle))
+        )
+        bundle_hint = "Provide the target Windows app name or executable (for example mspaint.exe)"
+    else:
+        valid_bundle = (
+            isinstance(bundle, str)
+            and len(bundle) <= 160
+            and bool(re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle))
+        )
+        bundle_hint = "Provide the target application's exact macOS bundle identifier"
+    if not valid_bundle:
+        raise ToolError(bundle_hint)
     if (
         not isinstance(label, str)
         or not label.strip()

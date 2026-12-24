@@ -321,8 +321,14 @@ class PermissionBroker:
             from machina.resident.desktop import worker_turn
 
             owner = worker_turn.get()
-            if sys.platform != "darwin" or owner is None or str(owner[0]) != req.session_id:
-                raise ApprovalDenied("This desktop action requires a local Maki worker on macOS")
+            if (
+                sys.platform not in ("darwin", "win32")
+                or owner is None
+                or str(owner[0]) != req.session_id
+            ):
+                raise ApprovalDenied(
+                    "This desktop action requires a local Maki worker on macOS or Windows"
+                )
         log_event(
             "permissions.propose",
             operation=req.operation,

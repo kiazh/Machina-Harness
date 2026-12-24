@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Maki</title>
+  <link rel="stylesheet" href="presence.css">
+</head>
+<body data-platform="darwin" data-shell="compact">
+  <div id="stage-root">
+    <div class="notch-layer">
+      <button class="notch-shell" id="notchShell" type="button" aria-label="Open Maki" aria-haspopup="dialog">
+        <canvas id="eyeCanvas" aria-hidden="true"></canvas>
+      </button>
+    </div>
+
+    <section class="glance-slip" id="glanceSlip" aria-live="polite" hidden>
+      <button class="glance-main" id="glanceMain" type="button">
+        <span class="glance-line" id="glanceLine">Maki</span>
+        <span class="glance-sub" id="glanceSub">Click to open</span>
+      </button>
+      <div class="glance-actions" id="glanceActions">
+        <button class="ink-button quiet" id="glanceStop" type="button" hidden>Stop</button>
+        <button class="ink-button" id="glanceOpen" type="button">Open</button>
+      </div>
+    </section>
+
+    <section class="panel" id="panel" role="dialog" aria-label="Maki" hidden>
+      <header class="topbar">
+        <button class="wordmark" id="wordmark" type="button" aria-label="Maki home">Maki</button>
+        <nav class="rail" aria-label="Maki views" id="rail">
+          <button class="rail-tab" type="button" data-page="now">Now</button>
+          <button class="rail-tab" type="button" data-page="work">Work</button>
+          <button class="rail-tab" type="button" data-page="world">World</button>
+          <button class="rail-tab" type="button" data-page="settings">Settings</button>
+        </nav>
+        <span class="live-state" id="liveState" hidden><span id="liveLabel">Offline</span></span>
+        <button class="icon-button" id="collapseButton" type="button" aria-label="Close Maki" title="Close">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3.2 3.2l7.6 7.6M10.8 3.2l-7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </header>
+
+      <div class="notice-strip" id="noticeStrip" hidden role="status" aria-live="polite">
+        <span id="noticeText"></span>
+      </div>
+
+      <main class="page-scroll" id="pageScroll" tabindex="-1">
+        <div class="page" id="pageHost"></div>
+      </main>
+
+      <footer class="composer-dock">
+        <form class="composer" id="composerForm" autocomplete="off">
+          <label class="sr-only" for="composerInput">Ask Maki</label>
+          <input class="composer-input" id="composerInput" name="prompt" type="text" maxlength="2000" spellcheck="false" placeholder="Ask Maki…" />
+          <button class="send-button" id="sendButton" type="submit">Send</button>
+          <button class="stop-button" id="stopButton" type="button" hidden>Stop</button>
+        </form>
+        <div class="composer-foot">
+          <span id="composerHint">Enter to send</span>
+          <span class="composer-busy" id="composerBusy" hidden></span>
+        </div>
+      </footer>
+    </section>
+
+    <div class="toast-slip" id="toastSlip" role="status" aria-live="polite" hidden></div>
+  </div>
+  <script src="presence.js"></script>
+</body>
+</html>

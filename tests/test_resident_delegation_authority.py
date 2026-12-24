@@ -183,7 +183,7 @@ async def test_queued_worker_leaves_a_single_acknowledgement_step(coordinator):
         pass
     if coordinator:
         assert not result.response.tool_calls
-        assert "handed that to a worker" in result.response.content
+        assert result.response.content == "On it."
     else:
         assert result.response.tool_calls == [{"id": "poll"}]
 

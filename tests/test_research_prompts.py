@@ -117,3 +117,19 @@ def test_maki_persona_has_operator_agency_and_no_offer_ending() -> None:
     assert "finish authorized work" in persona
     assert "offering to continue" in persona
     assert "want me to" not in persona
+    # The screen-native Maki voice: a dry, snarky person living in the machine
+    # who acts first and keeps the talk short.
+    assert "lives inside the computer" in persona
+    assert "snarky" in persona
+    assert "act first" in persona
+    assert "drawn straight on screen" in persona
+
+
+def test_coordinator_keeps_chatter_out_of_the_way_of_actions() -> None:
+    policy = " ".join(COORDINATOR_POLICY.lower().split())
+    assert "actually calling delegate in this turn" in policy
+    assert "never answer a work request with only an acknowledgement" in policy
+    assert "never narrate internal steps" in policy
+    assert "never promise to report back" in policy
+    assert "computer(action='sketch')" in policy
+    assert "acknowledgments after a queued delegate stay tiny" in policy

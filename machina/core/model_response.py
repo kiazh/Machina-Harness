@@ -75,8 +75,6 @@ async def finish_model_response(
         response.tool_calls = []
         if not (response.content or "").strip():
             response.content = (
-                "I’ve handed that to a worker. You can keep talking to me while it runs."
-                if queued_workers == 1
-                else f"I’ve queued {queued_workers} workers. You can keep talking to me while they run."
+                "On it." if queued_workers == 1 else f"On it. {queued_workers} tracks running."
             )
     return False

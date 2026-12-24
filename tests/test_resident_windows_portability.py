@@ -644,9 +644,10 @@ def test_macos_only_notch_setup_and_desktop_fail_cleanly_on_non_macos(monkeypatc
     assert "macOS-only" in str(caught.value) and called == []
 
     monkeypatch.setattr(platform_support, "is_macos", lambda: False)
+    monkeypatch.setattr(platform_support, "is_windows", lambda: False)
     with pytest.raises(ToolError) as caught:
         desktop.action_spec({"bundle": "com.example.App", "label": "Go"})
-    assert "macOS" in str(caught.value)
+    assert "desktop companion" in str(caught.value)
     with pytest.raises(ToolError):
         desktop.sequence_spec({"bundle": "com.example.App", "steps": [{"action": "read"}]})
 

@@ -1,0 +1,16 @@
+{
+  "name": "machina-maki",
+  "productName": "Maki",
+  "version": "2.10.20",
+  "private": true,
+  "description": "Maki, a cross-platform screen-native desktop companion for Machina",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "MAKI_DEV=1 electron .",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
