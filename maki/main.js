@@ -23,6 +23,7 @@ const {
 const { createGateway, homeDirectory } = require('./lib/gateway');
 const { createDesktopExecutor, createNativeBridge } = require('./lib/desktop');
 const { normalizeSketchSteps } = require('./lib/sketch');
+const { createVoiceManager, VOICE_ACCELERATOR } = require('./lib/voice');
 
 const APP_NAME = 'Maki';
 const SHORTCUT = 'CommandOrControl+Shift+Space';
@@ -47,6 +48,8 @@ let tray = null;
 let gateway = null;
 let nativeBridge = null;
 let desktopExecutor = null;
+let voiceManager = null;
+let voiceShortcutRegistered = false;
 let settings = { notifications: true, launchAtLogin: false, reduceMotion: false };
 let settingsPath = '';
 let shortcutRegistered = false;
@@ -63,6 +66,7 @@ let shellDisplay = null;
 let hoverTimer = null;
 let collapseTimer = null;
 let hoverInside = false;
+let hoverCooldownUntil = 0;
 let switchingWindow = false;
 let lastPointer = { x: 0, y: 0 };
 let pointerTimer = null;
@@ -73,6 +77,14 @@ let serviceRetryAt = 0;
 let pollingStatus = false;
 let pollingEvents = false;
 let hotUntil = 0;
+let presenceView = 'bar';
+let notchInfo = {
+  hasNotch: false,
+  width: process.platform === 'win32' ? 148 : 264,
+  height: process.platform === 'win32' ? 34 : 32,
+  radius: process.platform === 'win32' ? 17 : 16,
+  topGap: process.platform === 'win32' ? 7 : 0,
+};
 
 const state = {
   connection: 'connecting',
@@ -159,17 +171,87 @@ function primaryDisplay() {
   return screen.getPrimaryDisplay();
 }
 
+function loadNotchInfo() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const file = path.join(homeDirectory(process.env), 'maki-screen.json');
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const width = Number(parsed?.width);
+    const height = Number(parsed?.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+    if (width < 120 || width > 520 || height < 24 || height > 64) return;
+    notchInfo = {
+      hasNotch: Boolean(parsed.hasNotch),
+      width: Math.round(width),
+      height: Math.round(height),
+      radius: Math.max(8, Math.min(20, Math.round(Number(parsed.radius) || (parsed.hasNotch ? height * 0.34 : 16)))),
+      topGap: 0,
+    };
+  } catch {
+    // first run: defaults, refreshed after the helper answers
+  }
+}
+
+function saveNotchInfo() {
+  if (process.platform !== 'darwin') return;
+  try {
+    const file = path.join(homeDirectory(process.env), 'maki-screen.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, `${JSON.stringify(notchInfo, null, 2)}\n`, { mode: 0o600 });
+  } catch {
+    // cache is optional
+  }
+}
+
+async function refreshNotchMetrics() {
+  if (process.platform !== 'darwin' || !nativeBridge) return;
+  try {
+    const result = await nativeBridge.run({ action: 'screen' }, { timeoutMs: 8000 });
+    if (!result || result.outcome !== 'ok') return;
+    const width = Number(result.notchWidth);
+    const height = Number(result.notchHeight);
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+    const hasNotch = Boolean(result.hasNotch);
+    const next = {
+      hasNotch,
+      width: Math.round(width),
+      height: Math.round(height),
+      radius: hasNotch ? Math.max(10, Math.min(16, Math.round(height * 0.34))) : 16,
+      topGap: 0,
+    };
+    if (JSON.stringify(next) === JSON.stringify(notchInfo)) return;
+    notchInfo = next;
+    saveNotchInfo();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      applyShellBounds(shellState);
+      sendShellState();
+    }
+  } catch (error) {
+    log('notch metrics failed', error?.message || error);
+  }
+}
+
 function shellMetrics() {
   const display = shellDisplay || primaryDisplay();
   const workHeight = display.workArea?.height || display.bounds.height;
-  const barTop = process.platform === 'win32' ? 46 : 38;
-  const barHeight = barTop + 129;
-  const compact = process.platform === 'darwin'
-    ? { compactWidth: 264, compactHeight: 44 }
-    : { compactWidth: 172, compactHeight: 48 };
+  const isWin = process.platform === 'win32';
+  const notchWidth = isWin ? 148 : Math.max(120, Math.round(notchInfo.width));
+  const notchHeight = isWin ? 34 : Math.max(24, Math.round(notchInfo.height));
+  const notchRadius = isWin ? 17 : Math.max(8, Math.round(notchInfo.radius));
+  const notchTopGap = isWin ? 7 : 0;
+  const compactWidth = isWin ? 160 : notchWidth;
+  const compactHeight = isWin ? 48 : notchHeight;
+  const surfaceTop = isWin ? 48 : notchHeight + 4;
+  const barHeight = surfaceTop + 129;
   return {
     platform: process.platform,
-    ...compact,
+    compactWidth,
+    compactHeight,
+    notchWidth,
+    notchHeight,
+    notchRadius,
+    notchTopGap,
+    surfaceTop,
     glanceWidth: 420,
     glanceHeight: barHeight,
     panelWidth: 420,
@@ -510,6 +592,11 @@ function applyShellBounds(kind) {
   mainWindow.setBounds(boundsForShell(kind), false);
 }
 
+function settleTurnShell() {
+  if (presenceView !== 'bar') return;
+  if (shellState === 'panel' || shellState === 'glance') collapsePanel();
+}
+
 function openPanel() {
   clearTimeout(hoverTimer);
   clearTimeout(collapseTimer);
@@ -537,6 +624,8 @@ function collapsePanel() {
   collapseTimer = null;
   if (!mainWindow || mainWindow.isDestroyed()) return;
   shellState = 'compact';
+  presenceView = 'bar';
+  hoverCooldownUntil = Date.now() + 700;
   switchingWindow = true;
   applyShellBounds('compact');
   sendShellState();
@@ -560,6 +649,11 @@ function showGlance() {
 }
 
 function handleNotchHover(hovering) {
+  if (hovering && shellState === 'compact' && Date.now() < hoverCooldownUntil) {
+    // Ignore synthetic mouseenter caused by the window shrinking back under
+    // a resting pointer right after collapse.
+    return;
+  }
   hoverInside = hovering;
   if (hovering) {
     clearTimeout(collapseTimer);
@@ -627,6 +721,72 @@ function permissionState() {
   return { accessibility: false, screenRecording: false, desktopReady: false };
 }
 
+function voiceSnapshot() {
+  const fallback = {
+    supported: false,
+    accelerator: VOICE_ACCELERATOR,
+    shortcut: process.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M',
+    active: false,
+    starting: false,
+    finishing: false,
+    transcript: '',
+    error: '',
+    permission: '',
+  };
+  const base = voiceManager ? voiceManager.snapshot() : fallback;
+  return { ...base, shortcutRegistered: voiceShortcutRegistered };
+}
+
+function handleVoiceChange() {
+  scheduleBroadcast();
+}
+
+function handleVoiceComplete(result) {
+  if (!result || result.cancelled) {
+    if (shellState === 'glance') collapsePanel();
+    scheduleBroadcast();
+    return;
+  }
+  if (result.error) {
+    const suffix = result.permission ? ' Allow it in System Settings.' : '';
+    setNotice(`${shortText(result.error, 130)}${suffix}`, 9000);
+    scheduleBroadcast();
+    setTimeout(() => {
+      if (shellState === 'glance') collapsePanel();
+    }, 6500);
+    return;
+  }
+  const transcript = String(result.transcript || '').trim();
+  if (!transcript) {
+    setNotice('Didn’t catch that. Try again.', 3500);
+    scheduleBroadcast();
+    setTimeout(() => {
+      if (shellState === 'glance') collapsePanel();
+    }, 3000);
+    return;
+  }
+  state.notice = null;
+  if (shellState === 'compact') showGlance();
+  scheduleBroadcast();
+  sendPrompt(transcript).catch((error) => log('voice prompt failed', error?.message || error));
+}
+
+function toggleVoice() {
+  if (!voiceManager) return;
+  if (voiceManager.isActive()) {
+    voiceManager.stop();
+    scheduleBroadcast();
+    return;
+  }
+  if (!voiceManager.supported) {
+    setNotice('Voice input is not available on this platform.', 5000);
+    return;
+  }
+  if (shellState === 'compact') showGlance();
+  voiceManager.start().catch((error) => log('voice start failed', error?.message || error));
+  scheduleBroadcast();
+}
+
 function makeSnapshot() {
   const status = state.status || null;
   const compactView = shellState === 'compact' || shellState === 'glance';
@@ -636,6 +796,7 @@ function makeSnapshot() {
     gatewayOrigin: gateway?.origin || 'http://127.0.0.1:8000',
     connection: state.connection,
     connectionDetail: state.connectionDetail,
+    voice: voiceSnapshot(),
     status: compactView && status
       ? {
         profile: { paused: Boolean(status.profile?.paused) },
@@ -798,6 +959,12 @@ async function pollStatusOnce() {
     }
     if (workIsHot()) pollAssistantHistory();
     syncDesktopPolling();
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      // The notch is the persistent presence. If macOS ever hides the window
+      // (app hide, space change, display wake), bring it back instead of
+      // leaving Maki missing until relaunch.
+      mainWindow.showInactive();
+    }
     if (!state.localTurn && state.promptQueue.length && !status.turnRunning) {
       processQueue();
     }
@@ -1086,7 +1253,6 @@ async function startTurn(text) {
   state.localTurn = { text, turnId: null, cancelled: false, startedAt: Date.now() };
   state.sketchThisTurn = false;
   scheduleBroadcast();
-  if (shellState === 'panel') collapsePanel();
   markHot();
   syncDesktopPolling();
   restartPolling(true);
@@ -1097,6 +1263,7 @@ async function startTurn(text) {
     state.lastReply = { text: message, at: Date.now(), failed: true };
     overlay.drawResponse(message, { failed: true });
     scheduleBroadcast();
+    setTimeout(settleTurnShell, 900);
     return;
   }
   const turn = state.localTurn;
@@ -1128,6 +1295,7 @@ async function startTurn(text) {
       notify('Maki', content);
     }
     scheduleBroadcast();
+    setTimeout(settleTurnShell, 450);
     refreshKnowledge();
     processQueue();
   } catch (error) {
@@ -1149,6 +1317,8 @@ async function startTurn(text) {
       scheduleBroadcast();
     }
     log('turn failed', error?.message || error);
+    scheduleBroadcast();
+    setTimeout(settleTurnShell, 800);
     syncDesktopPolling();
     processQueue();
   }
@@ -1231,6 +1401,7 @@ async function stopCurrent() {
   syncDesktopPolling();
   restartPolling(false);
   scheduleBroadcast();
+  setTimeout(settleTurnShell, 450);
 }
 
 function processQueue() {
@@ -1253,10 +1424,13 @@ async function handleAction(payload) {
     'profile-paused', 'goal-create', 'goal-status', 'life-toggle', 'project-status',
     'memory-add', 'memory-forget', 'initiative-resolve', 'answer-question', 'setting',
     'clear-ink', 'redraw-last', 'mcp-disconnect', 'mcp-remove', 'mcp-add-context7',
-    'open-permissions',
+    'open-permissions', 'view', 'voice-toggle', 'voice-cancel',
   ].includes(payload.type)) return null;
   try {
     switch (payload.type) {
+      case 'view':
+        presenceView = payload.view === 'sheet' ? 'sheet' : 'bar';
+        break;
       case 'open':
         openPanel();
         break;
@@ -1274,6 +1448,12 @@ async function handleAction(payload) {
         break;
       case 'stop':
         await stopCurrent();
+        break;
+      case 'voice-toggle':
+        toggleVoice();
+        break;
+      case 'voice-cancel':
+        voiceManager?.cancel();
         break;
       case 'profile-paused': {
         await gateway.call('resident.profile.set', { paused: Boolean(payload.paused) });
@@ -1449,8 +1629,10 @@ function createTray() {
   tray = new Tray(trayImage());
   tray.setToolTip('Maki');
   const rebuildMenu = () => {
+    const shortcut = voiceLabel();
     const menu = Menu.buildFromTemplate([
       { label: 'Open Maki', accelerator: 'CommandOrControl+Shift+Space', click: () => openPanel() },
+      { label: `Talk to Maki (${shortcut})`, click: () => toggleVoice() },
       { label: 'Stop Maki', click: () => stopCurrent() },
       { label: 'Clear ink', click: () => overlay.clear() },
       { type: 'separator' },
@@ -1541,6 +1723,10 @@ function registerIpc() {
   ipcMain.on('maki:notch-hover', (_event, hovering) => handleNotchHover(Boolean(hovering)));
 }
 
+function voiceLabel() {
+  return process.platform === 'darwin' ? '⌘⇧M' : 'Ctrl+Shift+M';
+}
+
 function registerShortcut() {
   try {
     shortcutRegistered = globalShortcut.register(SHORTCUT, () => {
@@ -1551,6 +1737,13 @@ function registerShortcut() {
     shortcutRegistered = false;
   }
   if (!shortcutRegistered) log('shortcut registration failed');
+  try {
+    voiceShortcutRegistered = globalShortcut.register(VOICE_ACCELERATOR, () => toggleVoice());
+  } catch {
+    voiceShortcutRegistered = false;
+  }
+  if (!voiceShortcutRegistered) log('voice shortcut registration failed');
+  scheduleBroadcast();
 }
 
 function watchDisplays() {
@@ -1572,6 +1765,7 @@ function watchDisplays() {
 
 async function start() {
   loadSettings();
+  loadNotchInfo();
   gateway = createGateway({ env: process.env });
   nativeBridge = createNativeBridge({
     platform: process.platform,
@@ -1588,6 +1782,14 @@ async function start() {
       syncDesktopPolling();
       scheduleBroadcast();
     },
+  });
+  voiceManager = createVoiceManager({
+    platform: process.platform,
+    sourceRoot: __dirname,
+    env: process.env,
+    log: (...values) => log('voice', ...values),
+    onChange: handleVoiceChange,
+    onComplete: handleVoiceComplete,
   });
   registerIpc();
   closeLegacyNotch();
@@ -1607,7 +1809,10 @@ async function start() {
     // ignore
   }
   startPolling();
-  nativeBridge.ensureReady().catch(() => {});
+  nativeBridge.ensureReady().then(refreshNotchMetrics).catch(() => {});
+  setTimeout(() => {
+    voiceManager?.ensureReady().catch(() => {});
+  }, 2500);
   app.on('second-instance', () => openPanel());
 }
 
@@ -1629,11 +1834,13 @@ if (!gotLock) {
     // Maki stays alive in the tray until Quit.
   });
   app.on('before-quit', () => {
+    pollEpoch += 1;
     globalShortcut.unregisterAll();
     clearTimeout(pollStatusTimer);
     clearTimeout(pollEventsTimer);
     clearInterval(pointerTimer);
     desktopExecutor?.stop();
     nativeBridge?.stop();
+    voiceManager?.dispose();
   });
 }

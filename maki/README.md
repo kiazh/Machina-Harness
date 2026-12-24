@@ -14,9 +14,10 @@ Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the 
 
 ## Interface
 
-- **Notch**: 264×36 on macOS, a compact 148×34 pill on Windows. The eyes follow the pointer, blink, flatten offline, and narrow while Maki works.
-- **Command bar**: hovering or clicking the notch opens a chamfered graphite plate directly under it. It contains one prompt line, a reactive dot-matrix field that bends and heats around the pointer, a live status readout, and a `Manage` link. Submitting a prompt collapses the bar so replies appear on the glass instead of in a chat box.
-- **Manage sheet**: a single secondary view for tasks, settings, connectors, memory, personal projects, workers, activity, identity, and machine facts. No tabs or dashboard is shown by default.
+- **Notch**: matches the real hardware notch on macOS (for example 209×38 on a 14-inch MacBook) using `NSScreen` safe-area and auxiliary top-area metrics cached in `~/.machina/maki-screen.json`; falls back to a 264×32 notch on displays without one, and a compact 148×34 pill on Windows. The eyes follow the pointer, blink, flatten offline, and narrow while Maki works.
+- **Command bar**: hovering or clicking the notch opens a chamfered graphite plate directly under it. It contains one prompt line, a reactive dot-matrix field that bends and heats around the pointer, a live status readout, a voice shortcut hint, and a `Manage` link. Pressing Enter keeps the bar open with a working pulse until the reply lands, then collapses it so the reply stays on the glass.
+- **Voice**: `⌘⇧M` on macOS (or click `⌘⇧M talk` in the bar) starts and stops dictation; listening shows live partial text in the input. macOS uses a bundled, ad-hoc-signed `MakiVoice.app` with on-device `SFSpeechRecognizer` (microphone and Speech Recognition permissions are requested on first use). Windows uses `System.Speech` through `MakiVoice.ps1`. Silence, a second shortcut press, or Esc ends a session.
+- **Manage sheet**: a single secondary view for tasks, settings, voice, connectors, memory, personal projects, workers, activity, identity, and machine facts. No tabs or dashboard is shown by default.
 - **Screen overlay**: a transparent, always-on-top window per display. It stays hidden when empty. It draws replies in system sans with a short vermilion underline, hand-drawn brush strokes for sketches, tic-tac-toe boards, and bone/slate chessboards. A regular arrow pointer marks where Maki is acting; a quiet ring marks clicks.
 - **Auto-approval**: the app accepts resident approval requests as they arrive. `Stop`, `Esc`, or telling Maki to stop cancels the current turn and pending desktop work.
 

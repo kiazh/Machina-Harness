@@ -4,6 +4,7 @@
   const params = new URLSearchParams(location.search);
   const previewShell = params.get('shell') || 'compact';
   const previewView = params.get('view') || (previewShell === 'sheet' ? 'sheet' : 'bar');
+  const previewNotch = (params.get('notch') || '264x32').split('x').map(Number);
   const previewBridge = window.maki ? null : createPreviewBridge(previewShell);
   const bridge = window.maki || previewBridge;
 
@@ -14,6 +15,7 @@
     surfaceWrap: $('surfaceWrap'),
     surface: $('surface'),
     fieldCanvas: $('fieldCanvas'),
+    voiceToggle: $('voiceToggle'),
     composerForm: $('composerForm'),
     composerInput: $('composerInput'),
     sendButton: $('sendButton'),
@@ -39,6 +41,8 @@
     noticeTimer: null,
     questionSig: '',
     sheetSig: '',
+    voice: null,
+    voiceAppliedTranscript: '',
     lastRequestedHeight: 0,
     resizeScheduled: false,
     resizeForce: false,
@@ -527,13 +531,25 @@
         dom.sheetScroll.focus({ preventScroll: true });
       });
     }
+    invokeAction('view', { view: ui.view });
     requestResize(true);
+  }
+
+  function applyNotchMetrics(metrics) {
+    if (!metrics) return;
+    const root = document.documentElement.style;
+    if (Number.isFinite(Number(metrics.notchWidth))) root.setProperty('--notch-width', `${Math.round(Number(metrics.notchWidth))}px`);
+    if (Number.isFinite(Number(metrics.notchHeight))) root.setProperty('--notch-height', `${Math.round(Number(metrics.notchHeight))}px`);
+    if (Number.isFinite(Number(metrics.notchRadius))) root.setProperty('--notch-radius', `${Math.round(Number(metrics.notchRadius))}px`);
+    if (Number.isFinite(Number(metrics.notchTopGap))) root.setProperty('--notch-top-gap', `${Math.round(Number(metrics.notchTopGap))}px`);
+    if (Number.isFinite(Number(metrics.surfaceTop))) root.setProperty('--surface-top', `${Math.round(Number(metrics.surfaceTop))}px`);
   }
 
   function applyShell(shell) {
     if (!shell) return;
     const state = typeof shell === 'string' ? shell : shell.state;
     if (typeof shell === 'object' && shell.platform) document.body.dataset.platform = shell.platform;
+    if (typeof shell === 'object' && shell.metrics) applyNotchMetrics(shell.metrics);
     const wasOpen = ui.shell === 'glance' || ui.shell === 'panel';
     ui.shell = state || 'compact';
     document.body.dataset.shell = ui.shell;
@@ -580,14 +596,39 @@
     document.body.dataset.connection = live ? 'live' : 'offline';
     document.body.dataset.mood = moodFor(snapshot);
     document.body.dataset.reducedMotion = ui.reduceMotion ? 'true' : 'false';
-    const busy = isBusy(snapshot);
+    const voice = snapshot.voice || {};
+    ui.voice = voice;
+    const voiceActive = Boolean(voice.active);
+    const turnBusy = isBusy(snapshot);
+    const busy = turnBusy || voiceActive;
+    const shortcut = voice.shortcut || (snapshot.platform === 'win32' ? 'Ctrl+Shift+M' : '⌘⇧M');
     dom.stopButton.hidden = !busy;
     dom.sendButton.hidden = busy;
-    dom.composerInput.placeholder = busy ? 'Add a note or say stop…' : 'Ask Maki…';
     dom.composerInput.disabled = false;
+    dom.voiceToggle.hidden = voice.supported === false;
+    dom.voiceToggle.textContent = `${shortcut} ${voiceActive ? 'stop' : 'talk'}`;
+    dom.voiceToggle.classList.toggle('is-live', voiceActive);
+    dom.voiceToggle.setAttribute('aria-pressed', voiceActive ? 'true' : 'false');
+    dom.voiceToggle.title = voiceActive ? 'Stop listening' : 'Talk to Maki';
+    if (voiceActive) {
+      dom.composerInput.placeholder = voice.starting
+        ? 'Opening microphone…'
+        : voice.finishing
+          ? 'Finishing that thought…'
+          : 'Listening…';
+      const transcript = String(voice.transcript || '');
+      if (dom.composerInput.value !== transcript) dom.composerInput.value = transcript;
+      ui.voiceAppliedTranscript = transcript;
+    } else {
+      dom.composerInput.placeholder = turnBusy ? 'Add a note or say stop…' : 'Ask Maki…';
+      if (ui.voiceAppliedTranscript) {
+        if (dom.composerInput.value === ui.voiceAppliedTranscript) dom.composerInput.value = '';
+        ui.voiceAppliedTranscript = '';
+      }
+    }
     updateQuestions(snapshot);
     updateBarStatus();
-    const working = live && busy;
+    const working = (live && turnBusy) || voiceActive;
     if (working !== field.working) {
       field.working = working;
       warmField(working ? 2000 : 800);
@@ -609,7 +650,14 @@
       state = 'notice';
     } else {
       const s = ui.snapshot;
-      if (!s || s.connection !== 'live') {
+      const v = ui.voice || {};
+      if (v.active) {
+        state = 'working';
+        if (v.starting) text = 'Opening microphone';
+        else if (v.finishing) text = 'Finishing that thought';
+        else if (v.transcript) text = `Listening: ${shortText(v.transcript, 52)}`;
+        else text = 'Listening';
+      } else if (!s || s.connection !== 'live') {
         text = 'Offline: gateway not answering';
         state = 'offline';
       } else if (s.status?.profile?.paused) {
@@ -724,6 +772,7 @@
       initiative: snapshot.initiative || snapshot.status?.initiative,
       mcp: snapshot.mcpServers,
       settings: snapshot.settings,
+      voice: snapshot.voice,
       permissions: snapshot.permissions,
       connection: snapshot.connection,
       connectionDetail: snapshot.connectionDetail,
@@ -770,6 +819,7 @@
     const memories = arrays(snapshot.memories);
     const initiative = snapshot.initiative || snapshot.status?.initiative || life.initiative || {};
     const settings = snapshot.settings || {};
+    const voice = snapshot.voice || {};
     const permissions = snapshot.permissions || {};
     const servers = arrays(snapshot.mcpServers);
     const platform = snapshot.platform || 'darwin';
@@ -843,6 +893,21 @@
     // Settings.
     wrap.append(section('Settings', {
       children: [
+        h('div', { class: 'setting-row' },
+          h('div', { class: 'setting-text' },
+            h('p', { class: 'setting-title' }, 'Voice'),
+            h('p', { class: 'setting-note' }, voice.supported === false
+              ? 'Voice input is not available on this platform.'
+              : `${voice.shortcut || '⌘⇧M'} anywhere to talk. Listening stops on silence, a second press, or Esc.`),
+          ),
+          voice.supported === false
+            ? null
+            : h('button', {
+              class: 'text-button',
+              type: 'button',
+              onclick: () => invokeAction('voice-toggle'),
+            }, voice.active ? 'Stop listening' : 'Talk'),
+        ),
         h('div', { class: 'setting-row' },
           h('div', { class: 'setting-text' },
             h('p', { class: 'setting-title' }, 'Notifications'),
@@ -1144,7 +1209,9 @@
     dom.composerInput.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (dom.composerInput.value) {
+        if (ui.voice?.active) {
+          invokeAction('voice-cancel');
+        } else if (dom.composerInput.value) {
           dom.composerInput.value = '';
         } else if (isBusy(ui.snapshot)) {
           invokeAction('stop');
@@ -1153,7 +1220,11 @@
         }
       }
     });
-    dom.stopButton.addEventListener('click', () => invokeAction('stop'));
+    dom.stopButton.addEventListener('click', () => {
+      if (ui.voice?.active) invokeAction('voice-cancel');
+      else invokeAction('stop');
+    });
+    dom.voiceToggle.addEventListener('click', () => invokeAction('voice-toggle'));
     dom.manageButton.addEventListener('click', () => {
       if (ui.shell === 'glance') invokeAction('open');
       setView('sheet');
@@ -1166,12 +1237,22 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
+        if (ui.voice?.active) {
+          invokeAction('voice-cancel');
+          return;
+        }
         setView('bar');
         if (ui.shell === 'panel') dom.composerInput.focus();
       }
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || ui.shell === 'compact') return;
+      if (event.key !== 'Escape') return;
+      if (ui.voice?.active) {
+        event.preventDefault();
+        invokeAction('voice-cancel');
+        return;
+      }
+      if (ui.shell === 'compact') return;
       if (event.target === dom.composerInput) return;
       event.preventDefault();
       if (ui.view === 'sheet') {
@@ -1260,6 +1341,18 @@
       desktop: { delivering: false, label: '', step: 0, total: 0 },
       permissions: { desktopReady: true, accessibility: true, screenRecording: true },
       settings: { notifications: true, launchAtLogin: false, reduceMotion: false },
+      voice: {
+        supported: true,
+        shortcut: '⌘⇧M',
+        accelerator: 'CommandOrControl+Shift+M',
+        shortcutRegistered: true,
+        active: false,
+        starting: false,
+        finishing: false,
+        transcript: '',
+        error: '',
+        permission: '',
+      },
       lastReply: { text: 'Board is on your screen.', at: now - 50000 },
       status: {
         profile: { name: 'Maki', role: 'persistent digital companion', autonomyMode: 'auto-safe', paused: false, createdAt: '2026-12-22T01:26:57.691257Z' },
@@ -1324,7 +1417,24 @@
       platform: 'darwin',
       invoke: async (channel, payload) => {
         if (channel === 'maki:hello') {
-          return { shell: { state: shellState, platform: 'darwin' }, snapshot: sample, pointer: { x: 420, y: 320 } };
+          const nw = Number.isFinite(previewNotch[0]) ? previewNotch[0] : 264;
+          const nh = Number.isFinite(previewNotch[1]) ? previewNotch[1] : 32;
+          return {
+            shell: {
+              state: shellState,
+              platform: 'darwin',
+              metrics: {
+                hasNotch: nw < 250,
+                notchWidth: nw,
+                notchHeight: nh,
+                notchRadius: nw < 250 ? 13 : 16,
+                notchTopGap: 0,
+                surfaceTop: nh + 4,
+              },
+            },
+            snapshot: sample,
+            pointer: { x: 420, y: 320 },
+          };
         }
         if (channel === 'maki:resize') {
           return { ok: true };

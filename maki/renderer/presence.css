@@ -13,7 +13,11 @@
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --surface-top: 38px;
+  --notch-width: 264px;
+  --notch-height: 32px;
+  --notch-radius: 16px;
+  --notch-top-gap: 0px;
+  --surface-top: 36px;
   --surface-inset: 6px;
 }
 
@@ -33,10 +37,6 @@ html, body {
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-}
-
-body[data-platform="win32"] {
-  --surface-top: 46px;
 }
 
 body {
@@ -95,12 +95,12 @@ button:focus-visible {
 .notch-shell {
   position: relative;
   display: block;
-  width: 264px;
-  height: 36px;
+  width: var(--notch-width);
+  height: var(--notch-height);
   padding: 0;
-  margin: 0;
+  margin: var(--notch-top-gap) 0 0;
   border: 0;
-  border-radius: 0 0 17px 17px;
+  border-radius: 0 0 var(--notch-radius) var(--notch-radius);
   background: #050607;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1);
   cursor: pointer;
@@ -124,10 +124,6 @@ body[data-mood="working"] .notch-shell {
 }
 
 body[data-platform="win32"] .notch-shell {
-  width: 148px;
-  height: 34px;
-  margin-top: 7px;
-  border-radius: 17px;
   background: #0c0f14;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
@@ -365,6 +361,13 @@ body[data-mood="offline"] .notch-shell {
   color: var(--signal-soft);
 }
 
+.bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
 .link-button {
   flex-shrink: 0;
   padding: 2px 0;
@@ -380,6 +383,24 @@ body[data-mood="offline"] .notch-shell {
 
 .link-button:hover {
   color: var(--text);
+}
+
+.voice-link {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.voice-link.is-live {
+  color: var(--signal);
+}
+
+.voice-link.is-live::before {
+  content: "●";
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 9px;
+  vertical-align: 1px;
 }
 
 /* ─── Manage sheet ─────────────────────────────────────────────────────── */

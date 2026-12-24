@@ -270,6 +270,29 @@ case "read":
     if let wait = object["waitMs"] as? Int, wait > 0 { usleep(UInt32(min(wait, 2500)) * 1000) }
     guard let text = readFrontWindowText() else { fail("screen-permission", "No readable window text") }
     reply(["outcome": "ok", "observation": text])
+case "screen":
+    let screen = NSScreen.main ?? NSScreen.screens.first
+    let frame = screen?.frame ?? .zero
+    let safeTop = screen?.safeAreaInsets.top ?? 0
+    let hasNotch = safeTop > 0
+    var notchWidth: CGFloat = 264
+    var notchHeight: CGFloat = 32
+    if hasNotch {
+        notchHeight = max(30, safeTop)
+        if let left = screen?.auxiliaryTopLeftArea, let right = screen?.auxiliaryTopRightArea {
+            notchWidth = max(140, min(frame.width * 0.42, frame.width - left.width - right.width))
+        } else {
+            notchWidth = min(220, max(150, frame.width * 0.13))
+        }
+    }
+    reply([
+        "outcome": "ok",
+        "hasNotch": hasNotch,
+        "notchWidth": Double(notchWidth),
+        "notchHeight": Double(notchHeight),
+        "screenWidth": Double(frame.width),
+        "scale": Double(screen?.backingScaleFactor ?? 1),
+    ])
 default:
     fail("unavailable", "unknown action")
 }
