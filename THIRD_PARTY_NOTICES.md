@@ -38,15 +38,3 @@ effect labels; deterministic instant commands and target lookup; one-task
 desktop acting lock; fresh post-action observation; and change-gated screens.
 Machina's own permission broker, accessibility refs and private browser remain
 the authoritative execution path.
-
-## Fonts
-
-### Bricolage Grotesque
-
-Source: https://github.com/ateliertriay/bricolage
-Copyright 2022 The Bricolage Grotesque Project Authors.
-
-The `/maki/` PWA bundles the Latin variable font subset
-(`machina/api/pwa/bricolage-grotesque.woff2`) under the SIL Open Font License,
-Version 1.1. The complete license text is retained beside it at
-`machina/api/pwa/OFL-BricolageGrotesque.txt`.

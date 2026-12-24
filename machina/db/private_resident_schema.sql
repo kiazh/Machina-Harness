@@ -1,5 +1,5 @@
 -- Maki private resident boundaries: receipts, budget envelopes, encrypted vault
--- metadata, channel pairing/scopes/outbox, voice preferences, PWA push.
+-- metadata, channel pairing/scopes/outbox, voice preferences, Web Push.
 -- Additive only; applied by initialize_runtime_schema on existing databases.
 -- No plaintext secrets belong in these tables: channel secrets and outbox
 -- bodies live in the encrypted local vault and are referenced by opaque ids.
@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS resident_voice_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- ─── PWA / Web Push subscriptions (no external network calls here) ──────────
+-- ─── Web Push subscriptions (no external network calls here) ────────────────
 CREATE TABLE IF NOT EXISTS resident_push_subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     device_id UUID NOT NULL REFERENCES client_devices(id) ON DELETE CASCADE,

@@ -1,4 +1,4 @@
-"""Narrow mobile/PWA facade: sessions, detached turns, replay, approvals.
+"""Narrow mobile facade: sessions, detached turns, replay, approvals.
 
 This router is the only HTTP surface a paired device may use. It intentionally
 omits generic JSON-RPC, host credentials, providers, secrets, and resident

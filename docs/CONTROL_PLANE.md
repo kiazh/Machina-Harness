@@ -3,9 +3,8 @@
 This document describes the control-plane product added in the
 `feat/control-plane` line: worktree-isolated delegation plus the governed ship
 flow, a live ACP client manager, event triggers and lifecycle hooks, durable
-detached mobile turns with Web Push and an installable PWA shell, durable team
-identity/ACL, and the TUI **Activity › Fleet** panel that ties the live state
-together.
+detached mobile turns with Web Push, durable team identity/ACL, and the TUI
+**Activity › Fleet** panel that ties the live state together.
 
 Everything is additive to the existing turn engine, permission broker, and
 PostgreSQL schema. Single-operator API-key / notch deployments keep their
@@ -19,7 +18,7 @@ historical access model by default (`team_mode="single"`).
 | Event triggers & hooks | `triggers.py` (`decide_ingest`, state transitions, signature verification, redaction), `hooks.py` (argv validation, scrubbed env, bounded payload) | `TriggerService`, `/api/v1/triggers/*` + signed ingress, `event_triggers` / `trigger_deliveries` / `trigger_dedupe` / `lifecycle_hook_runs`, turn/tool/session/trigger/ship hooks |
 | Live ACP client | (bridged to existing approval kernel) | `machina/acp_client.py`: `ExternalAcpSession`, `AcpClientManager`, permission bridge, discovery; gateway `acp.*`; existing server-side `machina/acp_bridge.py` is untouched |
 | Durable detached mobile | `durable_turns.py` (claims, recovery, cancellation, status mapping) | `detached_turns` table, background runner, `mobile.py` turns/cancel/status endpoints, startup reconciliation |
-| Web Push & PWA | `push.py` (allowlisted payload redaction, dedupe key, expiry, failure classification) | RFC 8291 `aes128gcm` + VAPID ES256 sender, `push_subscriptions` / `push_notifications`, `/api/v1/mobile/push/*`, `/pwa/` static shell + service worker |
+| Web Push | `push.py` (allowlisted payload redaction, dedupe key, expiry, failure classification) | RFC 8291 `aes128gcm` + VAPID ES256 sender, `push_subscriptions` / `push_notifications`, `/api/v1/mobile/push/*` |
 | Team identity & ACL | `team.py` (role lattice, access lattice, assign/remove/change/transfer guards, ACL grants, invitations) | `users` / `teams` / `team_members` / `team_invitations` / `team_audit` / `session_acl` tables, `/api/v1/teams/*`, `/api/v1/team/me`, session ACL/owner routes, OIDC team-mode guards |
 | Activity Fleet UI | `ui/src/fleet.ts` (view model, validation, action hints, summary) | `FleetController` (`ui/src/app/fleet.ts`), `StatusPage` Fleet section, `StatusController` refresh/stale/coalescing, `/fleet` command, shortcut `0`, Tab cycle, clickable filters/rows |
 
@@ -166,7 +165,7 @@ stored or displayed.
   creation, trigger fire, and ship before/after call `emit_lifecycle_hook`
   fire-and-forget.
 
-## Durable detached mobile turns, Web Push, and PWA
+## Durable detached mobile turns and Web Push
 
 ### Durable detached turns
 
@@ -220,19 +219,6 @@ are invented).
   retry until the failure threshold disables. Duplicate/disabled/expired
   notifications are suppressed without calling the transport. Stored payloads
   are redacted. Pure decisions and limits are modeled in `ControlPlane.lean`.
-
-### PWA shell
-
-`/pwa/` serves a static, CSP-strict installable shell (`index.html`,
-`app.js`, `app.css`, `manifest.webmanifest`, `sw.js`, maskable icons) via
-`machina/pwa.py` and `machina/api/routes/pwa.py`. Assets are allowlisted from
-the package directory only; the route rejects traversal/unknown files, sets
-`Service-Worker-Allowed: /pwa/`, and serves an app manifest with
-`display="standalone"` and scope `/pwa/`. The page contains no inline scripts,
-no embedded API key, and talks only to the narrow `/api/v1/mobile/*` facade.
-The service worker caches only the `/pwa/` shell and displays allowlisted push
-notifications; tapping one focuses/opens the shell. This route is additive to
-the existing `web-hosting` root `/` surface.
 
 ## Team identity and ACL
 

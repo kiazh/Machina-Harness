@@ -150,7 +150,7 @@ async def create_pairing_code(
     req: PairingCodeRequest,
     auth: AuthContext = Depends(require_operator),
 ) -> dict[str, Any]:
-    """Mint a short-lived one-time code for a phone/PWA to exchange."""
+    """Mint a short-lived one-time code for a phone/browser to exchange."""
     try:
         scopes = normalize_scopes(req.scopes if req.scopes is not None else DEFAULT_SCOPES)
     except ValueError as error:

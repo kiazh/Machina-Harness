@@ -18,7 +18,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
 
 from machina.resident import platform_support, receipts, token, vault, voice
 from machina.resident.channels import adapters, policy
@@ -628,7 +627,7 @@ def test_windows_voice_status_reports_local_tts_or_text_only(monkeypatch):
     assert fallback["state"]["ttsMode"] == "text_only"
 
 
-# ─── macOS-only notch setup/desktop guard + life fallback + PWA serving ─────
+# ─── macOS-only notch setup/desktop guard + life fallback ────────────────────
 
 
 def test_macos_only_notch_setup_and_desktop_fail_cleanly_on_non_macos(monkeypatch):
@@ -684,52 +683,12 @@ def test_life_artifact_recovery_works_without_dir_fd_tables(tmp_path, monkeypatc
     assert life._runs_without_artifacts([absent]) == []
 
 
-def test_pwa_assets_serve_from_windows_style_path_and_reject_traversal(tmp_path, monkeypatch):
-    from machina.api.routes import pwa as pwa_routes
-
-    original = pwa_routes.PWA_DIR
-    assert original.is_absolute()
-    assert all((original / name).is_file() for name in pwa_routes._ASSETS)
-    folder = tmp_path / "Users" / "Maki User" / "AppData" / "Local" / "Machina" / "pwa"
-    folder.mkdir(parents=True)
-    (folder / "index.html").write_text(
-        "<!doctype html><title>Maki Windows</title>", encoding="utf-8"
-    )
-    (folder / "app.js").write_text("console.log('maki-windows');", encoding="utf-8")
-    (folder / "icon-192.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
-    monkeypatch.setattr(pwa_routes, "PWA_DIR", folder)
-
-    index = asyncio.run(pwa_routes.maki_pwa_index())
-    assert b"<title>Maki Windows</title>" in index.body
-    assert "default-src 'self'" in index.headers["content-security-policy"]
-    asset = asyncio.run(pwa_routes.maki_pwa_asset("app.js"))
-    assert asset.body == b"console.log('maki-windows');"
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(pwa_routes.maki_pwa_asset("../index.html"))
-    assert caught.value.status_code == 404
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(pwa_routes.maki_pwa_asset("missing.js"))
-    assert caught.value.status_code == 404
-
-    # A link-like asset path is refused even without relying on OS symlink rights.
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            pwa_routes,
-            "is_link_like",
-            lambda path: Path(path).name == "icon-192.png",
-        )
-        with pytest.raises(HTTPException) as caught:
-            asyncio.run(pwa_routes.maki_pwa_asset("icon-192.png"))
-        assert caught.value.status_code == 404
-
-
 # ─── Import hygiene: resident modules never require POSIX-only modules ──────
 
 
 def test_resident_modules_import_without_posix_only_modules():
     script = r"""
 import importlib
-import importlib.util
 import sys
 
 BLOCKED = {"fcntl", "pwd", "grp", "resource", "termios", "tty", "pty"}
@@ -753,9 +712,6 @@ for name in (
     "machina.resident.life",
 ):
     importlib.import_module(name)
-spec = importlib.util.spec_from_file_location("pwa_route_probe", "machina/api/routes/pwa.py")
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
 print("ok")
 """
     result = subprocess.run(

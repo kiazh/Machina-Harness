@@ -592,7 +592,7 @@ ROWS = [
     },
     {
         "id": "private-resident-boundaries",
-        "area": "Maki private resident boundaries: tamper-evident receipts (redaction, limits disclosure, signed/unsigned labels), hard daily budget envelopes/cooldowns/denials, encrypted local vault key-state gates/retention, channel pairing/scopes/human approvals, local voice/PWA surface",
+        "area": "Maki private resident boundaries: tamper-evident receipts (redaction, limits disclosure, signed/unsigned labels), hard daily budget envelopes/cooldowns/denials, encrypted local vault key-state gates/retention, channel pairing/scopes/human approvals, local voice and push surface",
         "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/resident/budgets.py",
@@ -604,8 +604,6 @@ ROWS = [
             "machina/resident/channels/*.py",
             "machina/gateway/features/resident_private.py",
             "machina/api/routes/channels.py",
-            "machina/api/routes/pwa.py",
-            "machina/api/pwa/*",
             "machina/cli/resident.py",
             "machina/db/private_resident_schema.sql",
             "notch/Sources/MachinaNotch/VoiceReplyPolicy.swift",
@@ -621,11 +619,11 @@ ROWS = [
         ],
         "lean": ["verification/lean/MachinaVerification/PrivateResident.lean"],
         "evidence": "PrivateResident.lean: budgetDenial_paused/disabled/vault_unavailable/cooldown/token_exhausted/cost_exhausted/action_exhausted/storage_exhausted, budgetDenial_ok_implies_fits, budgetFits_implies_denial_ok, budget_charge_monotone, budget_charge_exhausts_tokens, budget_paused_never_admits; channel scope separation (channel_scope_separation_read, channel_prompt_scope_never_approves, channel_approve_scope_never_prompts), channel_never_grants/changes_budget/widens_scope/exports_vault/kills, pairing_single_use/revoked_denied/expired_denied/used_denied/inactive_channel_denied/wrong_sender_denied, replay_does_not_reexecute, fresh_message_executes_once, rate_limit_denies_over, oversized_body_denied/oversized_text_denied, irreversible_send_requires_human, resident_cannot_self_approve_send, model_policy_cannot_approve_send, wrong_digest_never_sends, human_send_requires_approval; validReceipt_requires_limits/requires_redaction/requires_link/provenance_honest/signed_requires_signature/unsigned_has_no_signature, forged_signed_without_signature_rejected, forged_label_receipt_invalid, appendReceipt_prev_link/without_limits_invalid/preserves_redaction, tampered_payload_requires_collision, verifyFrom_requires_links, verifyFrom_append_valid, verifyFrom_rejects_wrong_prev; locked/corrupt/permission_error/missing_key/uninitialized_vault_denies, delete_all_requires_access/clears_items_and_key, deleted_vault_inaccessible, retention_future_kept/expired_dropped/no_expiry_kept, purge_length_le, purge_never_keeps_expired, vault_limit_exceeded_denied; push_to_talk_not_held_blocks, blocked_never_opens_mic, denied_permission_never_opens_mic, missing_permission_requires_consent, privacy_indicator_only_when_mic_open/visible_implies_mic_open, reduced_motion_disables_waveform, voice_output_disabled_text_only; 100+ #guard examples. Fixtures private.* cross-checked in MachinaTests.",
-        "unmodeled": "PostgreSQL transactions/advisory locks/races, asyncpg, filesystem 0700/0600 permissions, symlinks/O_NOFOLLOW, AES-256-GCM/SHA-256/Ed25519/HMAC primitives, keyring backend, Windows DPAPI/msvcrt/atomic-replace retries/PowerShell SAPI (exercised via fake Windows adapters in tests plus real DPAPI roundtrip on Windows hosts), HTTP/FastAPI transport/rate-limit middleware, local spool file writes, real model dispatch, Swift AVSpeech/Apple Speech/AppKit UI, browser Web Speech/Service Worker/PushManager, concrete hash-collision resistance. Repository tests (pure + disposable PostgreSQL + ASGI E2E + Swift native checks) cover these runtime layers; no full-program proof is claimed.",
+        "unmodeled": "PostgreSQL transactions/advisory locks/races, asyncpg, filesystem 0700/0600 permissions, symlinks/O_NOFOLLOW, AES-256-GCM/SHA-256/Ed25519/HMAC primitives, keyring backend, Windows DPAPI/msvcrt/atomic-replace retries/PowerShell SAPI (exercised via fake Windows adapters in tests plus real DPAPI roundtrip on Windows hosts), HTTP/FastAPI transport/rate-limit middleware, local spool file writes, real model dispatch, Swift AVSpeech/Apple Speech/AppKit UI, browser Web Speech/PushManager, concrete hash-collision resistance. Repository tests (pure + disposable PostgreSQL + ASGI E2E + Swift native checks) cover these runtime layers; no full-program proof is claimed.",
     },
     {
         "id": "channel-production-transports",
-        "area": "Channel production outbound transports: Slack Web API, Telegram Bot API, SMTP submission, signed HTTPS webhook; explicit per-channel transport config with vault-sealed credentials and redacted status; governed approval/single-claim/budget/unknown semantics plus mobile/PWA approved-outbox explicit send",
+        "area": "Channel production outbound transports: Slack Web API, Telegram Bot API, SMTP submission, signed HTTPS webhook; explicit per-channel transport config with vault-sealed credentials and redacted status; governed approval/single-claim/budget/unknown semantics plus mobile approved-outbox explicit send",
         "status": "CONFORMANCE",
         "sources": [
             "machina/resident/channels/policy.py",
@@ -635,8 +633,6 @@ ROWS = [
             "machina/gateway/features/resident_private.py",
             "machina/cli/resident.py",
             "machina/api/routes/mobile.py",
-            "machina/api/pwa/index.html",
-            "machina/api/pwa/app.js",
         ],
         "tests": [
             "tests/test_resident_channel_transports.py",
@@ -645,7 +641,7 @@ ROWS = [
             "tests/test_resident_private_cli.py",
         ],
         "lean": [],
-        "evidence": "Real-Python fixtures private.transport.mode_matrix/options_validation/url_denial/credentials_validation/public_config/webhook_signature/https_and_fail_closed pin transport selection, option/credential validation, URL denial, redaction, HMAC request signing, strict TLS context, and fail-closed missing-credential behavior. Pure unit tests exercise Slack/Telegram/SMTP/HTTPS transports with injected fake HTTP/SMTP senders and zero network calls (success, auth/rate-limit/channel/recipient/header-injection validation, malformed responses, timeout/ambiguous->unknown, TLS/HTTPS validation, secret redaction). Disposable-PostgreSQL E2E tests cover vault sealing/rotation/deletion and redaction, missing-vault fail-closed before approval claim, configured Slack/SMTP/Telegram/webhook governed sends, single-claim/replay/budget denial/expired approvals, and the mobile/PWA outbox approval-then-explicit-send flow.",
+        "evidence": "Real-Python fixtures private.transport.mode_matrix/options_validation/url_denial/credentials_validation/public_config/webhook_signature/https_and_fail_closed pin transport selection, option/credential validation, URL denial, redaction, HMAC request signing, strict TLS context, and fail-closed missing-credential behavior. Pure unit tests exercise Slack/Telegram/SMTP/HTTPS transports with injected fake HTTP/SMTP senders and zero network calls (success, auth/rate-limit/channel/recipient/header-injection validation, malformed responses, timeout/ambiguous->unknown, TLS/HTTPS validation, secret redaction). Disposable-PostgreSQL E2E tests cover vault sealing/rotation/deletion and redaction, missing-vault fail-closed before approval claim, configured Slack/SMTP/Telegram/webhook governed sends, single-claim/replay/budget denial/expired approvals, and the mobile outbox approval-then-explicit-send flow.",
         "unmodeled": "No Lean theorem covers concrete transport behavior: real DNS/TLS/X.509 verification, SSRF DNS pinning with actual sockets, SMTP/HTTPS library internals, provider behavior, wall-clock timeouts, or external delivery/rendering. These runtime/network layers are exercised through injected fakes and local spool tests only; no live network calls are made in the test suite, and external delivery beyond a definite provider acceptance response is not attested.",
     },
     {
@@ -1517,7 +1513,7 @@ ROWS = [
         "evidence": "decompress_compress_exact, exact_recovery_independent_of_view, page_full_roundtrip, page_never_exceeds_limit, adaptive_invalid_falls_back, receipts_mode_never_falls_back, tool_names_count, budget_constants, valid_budget_bounds, packLines_length_le/cost_le/cost_eq_kept/subset/pointers_preserved/omission_accounting/zero_omission_iff/all_fit, omitted_zero_means_complete, digest_selected_le_unique/omission_accounting/budget_bound, checkpoint_valid_fields, latest_instruction_wins, decideToken_allow_project/session, authorize_cross_project_denied, authorize_pinned_session_denied, authorize_no_cross_project/no_cross_session, cursor_valid_fields, cursor_invalidated_after_write, cursor_wrong_scope_invalid/wrong_op_invalid, offset_valid_bounds, pageEnd_le_total/ge_offset/within_limit/progress, meta_missing_capabilities_rejected, meta_unsupported_version_rejected, meta_supported_version_ok, meta_ok_requires_capabilities, context_os_no_tasks_capability, recover_preserves_committed, recover_clears_pending, recover_idempotent, compatible_schema_stays_compatible, stage_crash_no_partial_rows, commit_then_crash_durable, recover_after_commit_preserves_batch, staged_rows_not_visible_until_commit, double_commit_idempotent; fixtures context_os.* cross-checked.",
         "unmodeled": "SQLite/WAL runtime transactions, filesystem permission checks, SHA-256/base64/canonical JSON encoding, regex redaction and Unicode/whitespace transforms, Python JSON Schema validation plumbing, HTTP/stdio transport I/O, Origin/bearer/rate-limit checks, timeout/cancellation thread scheduling, subprocess plugin client behavior, Agent Skills YAML parsing details; covered by repo tests, plugin fixture clients, evals, and fixture golden.",
         "id": "control-plane-governance",
-        "area": "Governed control plane: worktree-isolated delegation + ship flow, live ACP client orchestration, event triggers + lifecycle hooks, durable detached mobile turns + Web Push + PWA, team identity/ACL, and the TUI Activity Fleet panel",
+        "area": "Governed control plane: worktree-isolated delegation + ship flow, live ACP client orchestration, event triggers + lifecycle hooks, durable detached mobile turns + Web Push, team identity/ACL, and the TUI Activity Fleet panel",
         "status": "PROVEN_MODEL+CONFORMANCE",
         "sources": [
             "machina/control_plane",
@@ -1525,11 +1521,8 @@ ROWS = [
             "machina/db/control_plane_schema.sql",
             "machina/api/routes/triggers.py",
             "machina/api/routes/push.py",
-            "machina/api/routes/pwa.py",
             "machina/api/routes/team.py",
             "machina/api/team_guard.py",
-            "machina/pwa.py",
-            "machina/mobile_pwa",
             "machina/gateway/context.py",
             "machina/gateway/features/control_plane.py",
             "machina/cli/fleet.py",
@@ -1558,7 +1551,7 @@ ROWS = [
             "verification/lean/MachinaVerification/Auth.lean",
         ],
         "evidence": "ControlPlane.lean: clampMaxActiveModel_bounds (1..64 clamp), boundsDecisionModel_allow_iff/rejects_at_limit/rejects_low_disk, cleanupDecisionModel_removed_noop/creating_remove/dirty_retained/ahead_retained/clean_removed/force_remove/retained_noop; executeGateModel_true_requires_confirm/requires_confirm/rejects_stale; trigger_constants, decideIngestModel_secret_precedence/signature_precedence/duplicate_precedence/rate_precedence/approval_pause, canTransitionModel_reflexive/pending_not_running/pending_approved; roleAllowsModel_monotone (cumulative role permissions by rank), maxAccessModel_comm/rank/manage_left/manage_right, effectiveSessionAccessModel_owner/monotone_acl, canAssignRoleModel_admin_not_owner, canRemoveMemberModel_last_owner, canChangeRoleModel_self_false/promote_owner_false/last_owner_demote_false/admin_bounded, transferRolesModel_self_none/non_owner_none/result (actor=admin,target=owner), canGrantAccessModel_requires_manage/write_denied/none_denied, invitationUsableModel_accepted_false/usable; canClaimRowModel_queued/running_self_false/terminal_false, recoveryActionModel_queued/running_self_noop/running_stale_marks/running_live_noop/marks_implies_not_self/idempotent_after_mark/terminal_noop, canCancelStatusModel_terminal_false, rowStatusForTerminalReasonModel_completed/cancelled/restart/failed, duplicateSubmitModel_requires_key; notificationActionModel_duplicate_wins/deliver_conditions, failureActionModel_ok/gone_delete/permanent_4xx_disable/threshold_disable, push_constants. Protocol.lean coreOperationPairs grew to 37 (acp/fleet/ship/team/trigger/worktree operations); Auth.lean mobileScopes includes push. Fixtures control_plane.* (worktrees/ship/triggers/team/durable/push) are cross-checked against the models.",
-        "unmodeled": "PostgreSQL schema/transactions/row locks/FOR UPDATE claims and advisory ownership, filesystem/git/gh subprocess execution and symlink/TOCTOU races, process-group kill/teardown timing, SHA-256/HMAC and RFC 8291 aes128gcm/VAPID ES256 cryptography (real functions checked by repo tests; pure decisions modeled), ACP SDK stdio JSON-RPC transport, stream queue concurrency/timeouts, FastAPI/Starlette/SSE/RPC routing and auth wiring, OIDC token exchange, Web Push network/TLS delivery, PWA service-worker/browser install behavior, TUI rendering/pi-tui input/mouse layout, CLI Typer presentation, and trigger secret environment rotation reads. Repo tests (worktrees/ship, triggers/hooks, ACP client fixture, durable mobile + push + PWA, team identity ACL/IDOR, fleet RPC with real fixture agent/worktree/ship, UI Fleet panel) cover these runtime paths.",
+        "unmodeled": "PostgreSQL schema/transactions/row locks/FOR UPDATE claims and advisory ownership, filesystem/git/gh subprocess execution and symlink/TOCTOU races, process-group kill/teardown timing, SHA-256/HMAC and RFC 8291 aes128gcm/VAPID ES256 cryptography (real functions checked by repo tests; pure decisions modeled), ACP SDK stdio JSON-RPC transport, stream queue concurrency/timeouts, FastAPI/Starlette/SSE/RPC routing and auth wiring, OIDC token exchange, Web Push network/TLS delivery, TUI rendering/pi-tui input/mouse layout, CLI Typer presentation, and trigger secret environment rotation reads. Repo tests (worktrees/ship, triggers/hooks, ACP client fixture, durable mobile + push, team identity ACL/IDOR, fleet RPC with real fixture agent/worktree/ship, UI Fleet panel) cover these runtime paths.",
     },
 ]
 

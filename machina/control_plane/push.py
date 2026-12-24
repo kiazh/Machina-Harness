@@ -479,7 +479,7 @@ def subscription_public(row: Any) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
         "endpointHash": str(row["endpoint_hash"]),
-        # Compatibility alias used by the Maki PWA/tests; still a one-way
+        # Compatibility alias used by earlier clients/tests; still a one-way
         # digest and never the endpoint itself.
         "endpointDigest": str(row["endpoint_hash"]),
         "active": bool(row["disabled_at"] is None),

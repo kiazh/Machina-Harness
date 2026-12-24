@@ -972,7 +972,7 @@ CREATE INDEX IF NOT EXISTS idx_permission_approvals_resume
 -- ─── Remote / mobile clients ───────────────────────────────────────────────
 -- Keep in sync with remote_schema.sql (applied to existing databases).
 
--- Paired phone/PWA credentials. Only a SHA-256 hash of the bearer token is
+-- Paired phone/browser credentials. Only a SHA-256 hash of the bearer token is
 -- stored; token_prefix is the public lookup key, never enough to authenticate.
 CREATE TABLE IF NOT EXISTS client_devices (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1,8 +1,8 @@
 """Local two-way voice policy, preferences, and TTS adapter for Maki.
 
 Voice stays local and explicit:
-- STT runs on device (Apple Speech in the macOS notch, Web Speech in the PWA
-  when the browser exposes it). A manual-text fallback is always available.
+- STT runs on device (Apple Speech in the macOS notch, or Web Speech in a
+  browser client when it is available). A manual-text fallback is always available.
 - TTS can run on device (AVSpeechSynthesizer in the macOS notch), through the
   local macOS ``say`` utility or Windows SAPI via fixed PowerShell argv (never
   a shell; Windows text is written to stdin), or fall back to text-only on

@@ -1,4 +1,4 @@
-"""Durable detached mobile turns, restart reconciliation, Web Push, and PWA shell."""
+"""Durable detached mobile turns, restart reconciliation, and Web Push."""
 
 from __future__ import annotations
 
@@ -556,7 +556,7 @@ async def test_restart_reconciliation_interrupts_running_keeps_queued_and_runs_a
     assert len(queued_done) == 1 and queued_done[0]["payload"]["status"] == "completed"
 
 
-# ─── Push subscriptions/notifications + PWA ─────────────────────────────────
+# ─── Push subscriptions/notifications ───────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -811,38 +811,3 @@ async def test_push_unconfigured_fails_closed_and_purge_zeroes(api_env) -> None:
     await shared_db.execute("UPDATE push_subscriptions SET expires_at = now() - interval '1 day'")
     purged = await push_service.purge_expired()
     assert purged["subscriptions"] == 1
-
-
-@pytest.mark.asyncio
-async def test_pwa_shell_is_static_scoped_and_installable(api_env) -> None:
-    app = create_app()
-    async with await _client(app) as client:
-        index = await client.get("/pwa/")
-        assert index.status_code == 200
-        assert "text/html" in index.headers["content-type"]
-        assert "script-src 'self'" in index.headers["content-security-policy"]
-        assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
-        assert '<script src="/pwa/app.js" defer></script>' in index.text
-        assert "inline" not in index.text
-        manifest_resp = await client.get("/pwa/manifest.webmanifest")
-        assert manifest_resp.status_code == 200
-        manifest = manifest_resp.json()
-        assert manifest["start_url"] == "/pwa/" and manifest["scope"] == "/pwa/"
-        assert manifest["display"] == "standalone"
-        assert any(icon["sizes"] == "512x512" for icon in manifest["icons"])
-        sw = await client.get("/pwa/sw.js")
-        assert sw.status_code == 200
-        assert sw.headers["service-worker-allowed"] == "/pwa/"
-        assert "showNotification" in sw.text and "notificationclick" in sw.text
-        assert "caches.match" in sw.text and 'url.pathname.startsWith("/pwa/")' in sw.text
-        app_js = await client.get("/pwa/app.js")
-        assert app_js.status_code == 200 and "serviceWorker.register" in app_js.text
-        assert "MACHINA_API_KEY" not in app_js.text and "mdc_" not in app_js.text
-        icon = await client.get("/pwa/icon-192.png")
-        assert icon.status_code == 200 and icon.content.startswith(b"\x89PNG")
-        assert (await client.get("/pwa/icon-512-maskable.png")).status_code == 200
-        assert (await client.get("/pwa/nope.js")).status_code == 404
-        assert (await client.get("/pwa/..%2f..%2fetc/passwd")).status_code == 404
-        # The shell never embeds credentials or opens a generic RPC route.
-        assert "api/v1/mobile" in app_js.text
-        assert "/pwa/" in manifest["icons"][0]["src"]

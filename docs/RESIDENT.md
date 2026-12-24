@@ -1,6 +1,6 @@
 # Maki, the resident companion
 
-Status: **resident foundation, private boundaries (receipts, budgets, encrypted vault, pairing-gated channels, local voice + PWA shell), and opt-in personal activity implemented.**
+Status: **resident foundation, private boundaries (receipts, budgets, encrypted vault, pairing-gated channels, local voice), and opt-in personal activity implemented.**
 
 For the product target and end-to-end checks, see [what done looks like](MAKI_AND_HARNESS_DONE.md).
 
@@ -74,7 +74,7 @@ The acceptance target is in [what done looks like](MAKI_AND_HARNESS_DONE.md).
 Hold Command and backtick to dictate with another app focused. Release the
 shortcut to send the transcript. The notch microphone button is also available.
 Recognition uses Apple’s on-device Speech framework and requires on-device
-support. Two-way local voice continues in the notch and PWA:
+support. Two-way local voice continues in the notch:
 
 - **Notch:** replies stay in text by default. Settings → *Speak replies locally*
   enables on-device `AVSpeechSynthesizer` playback with a text-only fallback.
@@ -92,9 +92,6 @@ support. Two-way local voice continues in the notch and PWA:
   stdin), or returns an honest text-only fallback on unsupported hosts or when
   the adapter is unavailable. No backend function captures or stores audio;
   tests inject a fake runner.
-- **PWA:** `/maki/` exposes push-to-talk with Web Speech when available,
-  explicit permission states, privacy indicator, reduced-motion and local
-  browser speech toggles, and manual text fallback.
 
 ## Screen and connector access
 
@@ -132,7 +129,7 @@ A changed connector or reauthorized account needs a new target.
 | Channels | `machina/resident/channels/` (`policy.py`, `adapters.py`, `store.py`, `service.py`) |
 | Voice / push helpers | `machina/resident/voice.py`, `machina/resident/push.py` |
 | Operator CLI / local RPC | `machina/cli/resident.py`, `machina/gateway/features/resident_private.py` |
-| Mobile / PWA / inbound HTTP | `machina/api/routes/mobile.py`, `machina/api/routes/pwa.py`, `machina/api/routes/channels.py`, `machina/api/pwa/` |
+| Mobile / inbound HTTP | `machina/api/routes/mobile.py`, `machina/api/routes/channels.py` |
 
 ## Authority model
 
@@ -433,7 +430,7 @@ machina resident channels reconcile
 Local RPCs mirror these as `resident.channels.*` (including
 `resident.channels.transport.set`).
 
-### Voice, privacy surface, and PWA
+### Voice and privacy surface
 
 The local voice policy is shared by `machina/resident/voice.py` and the notch's
 `VoiceReplyPolicy.swift`: push-to-talk blocks listening unless held, on-device
@@ -447,17 +444,7 @@ operator only; text is redacted before speech; macOS uses `/usr/bin/say` argv,
 Windows uses fixed PowerShell SAPI argv with text on stdin when available,
 otherwise an honest text-only fallback).
 
-The installable PWA shell is served at `/maki/` (assets under
-`machina/api/pwa/`, strict CSP, no inline script, service worker scoped to
-`/maki/`). Its mobile-first interface has four tabs: Now (presence, resident
-telemetry and budget runways, conversation history, and a composer with
-push-to-talk), Approvals (exact review cards with allow-once/deny plus outbound
-messages with an explicit confirm-then-send action; approval alone never
-sends), Journal (redacted receipts and activity), and Settings (voice, privacy
-indicator, reduced motion, local speech output, notifications, and unpair). A
-dot-matrix field responds to resident state and pointer movement and freezes
-with reduced motion; the shell uses a self-hosted Bricolage Grotesque variable
-font. The service worker never caches `/api/*` responses. Mobile endpoints:
+Mobile endpoints:
 
 | Endpoint | Scope | Purpose |
 | --- | --- | --- |
@@ -472,7 +459,7 @@ font. The service worker never caches `/api/*` responses. Mobile endpoints:
 ### Windows support
 
 Maki's resident backend, vault, budgets, receipts, channels/transports,
-CLI/RPC, mobile API, and `/maki/` PWA run natively on Windows (Python 3.12+).
+CLI/RPC, and mobile API run natively on Windows (Python 3.12+).
 The native Swift notch app (`notch/`), Apple Speech/AVSpeech voice, screen
 capture, and focused desktop input remain macOS-only: `setup_desktop` reports
 unsupported without invoking macOS tools, and desktop input specs fail with a
@@ -485,8 +472,8 @@ clear macOS-only error.
   and the normal CLI/workbench. The database can be a Windows PostgreSQL
   service or configured `MACHINA_DATABASE_URL`; budgets, approvals, outbox,
   channel, and portal concurrency use PostgreSQL transactions/advisory locks,
-  not POSIX locks. Resident CLI commands, local JSON-RPC, `/api/v1/mobile/*`,
-  and `/maki/` have no macOS dependency.
+  not POSIX locks. Resident CLI commands, local JSON-RPC, and
+  `/api/v1/mobile/*` have no macOS dependency.
 - **Vault and DPAPI:** AES-256-GCM item/index encryption and key
   rotation/delete/export behave the same on Windows. With the default `file`
   backend, `%USERPROFILE%\.machina\private-vault\key.json` (or
@@ -527,15 +514,12 @@ clear macOS-only error.
   redacted text passed on stdin (never shell or argv). Otherwise capability
   and status honestly report `text_only` (`ttsAvailable: false`, `ttsMode:
   text_only`, `preferredTts: text-only`), and `resident.voice.speak` returns a
-  text-only fallback with `windows_sapi_unavailable`. The PWA uses the
-  browser's Web Speech API/speech synthesis on Windows and uploads no audio.
-  The macOS `say` adapter, Apple Speech/AVSpeech, native notch, screen capture,
-  and desktop input remain macOS-only.
-- **PWA and mobile:** `/maki/` serves fixed allowlisted assets from
-  `machina/api/pwa/` through `pathlib` with strict CSP; Windows paths/backslashes
-  in the checkout do not affect URL routing. Pairing, approvals, resident
-  status, voice status, receipts, and the explicit approved-outbox send flow
-  are platform-neutral. Web Push/VAPID delivery remains parent integration.
+  text-only fallback with `windows_sapi_unavailable`. The macOS `say` adapter,
+  Apple Speech/AVSpeech, native notch, screen capture, and desktop input remain
+  macOS-only.
+- **Mobile:** pairing, approvals, resident status, voice status, receipts, and
+  the explicit approved-outbox send flow are platform-neutral. Web Push/VAPID
+  delivery remains parent integration.
 
 ### Honest limits
 
@@ -564,8 +548,6 @@ clear macOS-only error.
   the automated gates. Telegram's bot token necessarily travels in the fixed
   API request path to `api.telegram.org`, but it is never logged, returned,
   receipted, or included in error text.
-- The PWA registers push subscriptions and handles `push` events, but Machina
-  does not yet run a push sender; notifications work while the shell is open.
 - The local macOS `say` adapter, Swift AVSpeech/Apple Speech paths, and
   focused desktop input execute only on macOS; Windows uses the PowerShell
   SAPI adapter when available and otherwise falls back to text-only. Tests use

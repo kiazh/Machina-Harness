@@ -1,7 +1,7 @@
 # Remote mobile access
 
 Machina serves a bundled responsive web app and a narrow mobile facade at
-`/api/v1/mobile/*`. From a desktop browser or installed PWA, the client can
+`/api/v1/mobile/*`. From a desktop or phone browser, the client can
 list/create/switch Maki and Harness sessions, stream turns, queue steering,
 cancel a run, inspect context and artifacts, switch execution modes (including
 isolated sandbox sessions), and resolve approvals. It cannot call generic
@@ -9,13 +9,8 @@ isolated sandbox sessions), and resolve approvals. It cannot call generic
 grant/kill/setup authority.
 
 This page covers the pairing and HTTP contract, the narrow mobile facade, and
-the PWA/web clients. Machina serves a privacy-first Maki resident PWA at
-`/maki/` (pairing, resident status/budget, approvals, prompt, redacted
-receipts, explicit approved-outbox send, voice push-to-talk with manual
-fallback) and a compact control-plane mobile PWA at `/pwa/` (sessions,
-approvals, durable turns, push registration). Both are static, CSP-strict,
-credential-free assets that talk only to the `/api/v1/mobile/*` facade and
-share one allowlisted Web Push contract (scope `push`, VAPID keys). Durable
+the hosted web client served by `machina web`. The mobile facade and Web Push
+use an allowlisted payload contract (scope `push`, VAPID keys). Durable
 detached turns support idempotency, status, cancel, and restart reconciliation;
 team mode adds session ACL checks. See [CONTROL_PLANE.md](CONTROL_PLANE.md) for
 those endpoints and threat-model details.
@@ -172,76 +167,40 @@ All paths are under the API origin and require
 | `POST /api/v1/mobile/push/subscriptions` | `events` | Register/update this device's Web Push subscription (https endpoint, bounded base64url keys). |
 | `DELETE /api/v1/mobile/push/subscriptions/{id}` | `events` | Revoke one of this device's subscriptions. |
 
+### Approved outbound messages use two explicit human steps
+
+Approving a `channel.send` approval on a paired device only records the
+decision and marks the outbox row `approved`; it never sends. The outbox list
+(`GET /api/v1/mobile/resident/outbox`) is redacted: status, channel
+name/kind, transport, body/recipient digests, approval digest, error reason; no
+body, recipient address, or credentials. Only an `approved` row with a recorded
+human resolver is sendable, and only through an explicit confirmation before
+calling `POST /api/v1/mobile/resident/outbox/{outboxId}/execute`. The server
+re-checks the human principal, exact digest, live approval TTL, one-shot claim,
+budget/cooldown/pause/vault gates, configured transport, and receipt. Responses
+report `sent`, `failed` (definite transport rejection with reason), `unknown`
+(timeout/ambiguous failure, never retried automatically), `denied` (including
+`approval_expired`), `cancelled`, `pending_approval`, or `sending`; a replay
+returns `already` with the existing terminal state and never sends twice.
+Expired approvals show as non-executable in the list and become `denied` with
+reason `approval_expired` if executed; an already-claimed approval without an
+outbox outcome becomes `unknown`. Budget/blocked denials return `403` with the
+reason and leave the approval unclaimed for retry after the budget/state is
+restored. Without the `approve` scope the execute endpoint returns `403`.
+
 ### Windows
 
-The mobile facade and `/maki/` PWA are platform-neutral and run on a Windows
-Machina host. Serve the API on loopback over HTTPS (a private tunnel/reverse
-proxy, or Tailscale on Windows) and pair the phone exactly as above; device
-tokens, scopes, approvals, receipts, voice status, and the explicit
-approved-outbox send flow have no macOS dependency. The PWA is served from
-`machina/api/pwa/` via `pathlib` with fixed allowlisted asset names and strict
-CSP, so Windows checkout paths and separators do not affect `/maki/` URLs.
-PWA voice uses the browser's Web Speech API/speech synthesis on any OS. The
-backend `GET /api/v1/mobile/resident/voice` reports what the host supports:
-`windows-sapi` when Windows PowerShell `System.Speech` is available, or
-honest `text_only` state (`ttsAvailable: false`, `ttsMode: text_only`) with a
-`windows_sapi_unavailable` speak fallback when not; the native Swift notch,
-Apple Speech/AVSpeech, and desktop input remain macOS-only. Web Push/VAPID
-dispatch is still parent integration on every platform.
-
-### PWA shell (`/maki/`)
-
-- `GET /maki` redirects to `/maki/`; static assets live in `machina/api/pwa/`
-  and are served with a strict Content-Security-Policy (`script-src 'self'`, no
-  inline script), `nosniff`, `no-referrer`, and a `Service-Worker-Allowed:
-  /maki/` header on `sw.js`.
-- **Shell:** `/maki/` is a dark, mobile-first companion interface with a
-  self-hosted Bricolage Grotesque variable font, regenerated maskable icons, and
-  a live dot-matrix canvas that responds to pointer movement and resident state
-  (pairing reveal, available, working, listening, resting). It freezes under
-  `prefers-reduced-motion` or the in-app Reduce motion switch. Pairing
-  auto-formats the one-time code as it is typed. After pairing, four tabs cover
-  **Now** (presence headline, resident telemetry, budget runways, conversation
-  transcript from `GET /api/v1/mobile/sessions/{id}/history`, and a composer
-  with push-to-talk dictation and privacy indicator), **Approvals** (exact
-  action review plus outbound sends), **Journal** (redacted receipts and an
-  activity log), and **Settings** (voice and privacy switches, notifications,
-  and browser unpair). The shell keeps working without the `chat` history scope
-  by showing an honest history fallback while `resident:write` still allows
-  prompts. All user text is rendered through safe DOM nodes; no API HTML is
-  parsed.
-- The shell stores the paired device bearer token only in browser
-  `localStorage`, calls only `/api/v1/mobile/*` (plus `/api/v1/devices/pair`),
-  and never caches API responses: `sw.js` bypasses `/api/` entirely. The
-  service worker handles `push` notifications and notification clicks for a
-  parent push worker; Machina stores subscriptions but does not send pushes in
-  this slice.
-- **Outbound messages use two explicit human steps.** Approving a
-  `channel.send` approval on the phone only records the decision and marks the
-  outbox row `approved`; it never sends. The PWA lists redacted outbox rows
-  (`GET /api/v1/mobile/resident/outbox`: status, channel name/kind, transport,
-  body/recipient digests, approval digest, error reason; no body, recipient
-  address, or credentials). Only an `approved` row with a recorded human
-  resolver is sendable, and only through an explicit confirmation dialog that
-  names the channel, outbox id, approval digest, and transport before calling
-  `POST /api/v1/mobile/resident/outbox/{outboxId}/execute`. The server still
-  re-checks the human principal, exact digest, live approval TTL, one-shot
-  claim, budget/cooldown/pause/vault gates, configured transport, and receipt.
-  Responses report `sent`, `failed` (definite transport rejection with reason),
-  `unknown` (timeout/ambiguous failure, never retried automatically), `denied`
-  (including `approval_expired`), `cancelled`, `pending_approval`, or `sending`;
-  a replay returns `already` with the existing terminal state and never sends
-  twice. Expired approvals show as non-executable in the list and become
-  `denied` with reason `approval_expired` if executed; an already-claimed
-  approval without an outbox outcome becomes `unknown`. Budget/blocked denials
-  return `403` with the reason and leave the approval unclaimed for retry after
-  the budget/state is restored. Without the `approve` scope the execute endpoint
-  returns `403`.
-- Voice uses the browser's Web Speech API when available, with push-to-talk
-  gating, explicit permission/fallback states, a privacy indicator shown only
-  while the microphone is open, reduced-motion handling, opt-in browser speech
-  output, and manual text entry as fallback. No audio is captured by or sent
-  to Machina; the backend voice endpoint uses local adapters only.
+The mobile facade is platform-neutral and runs on a Windows Machina host.
+Serve the API on loopback over HTTPS (a private tunnel/reverse proxy, or
+Tailscale on Windows) and pair the phone exactly as above; device tokens,
+scopes, approvals, receipts, voice status, and the explicit approved-outbox
+send flow have no macOS dependency. The backend `GET /api/v1/mobile/resident/voice`
+reports what the host supports: `windows-sapi` when Windows PowerShell
+`System.Speech` is available, or honest `text_only` state (`ttsAvailable:
+false`, `ttsMode: text_only`) with a `windows_sapi_unavailable` speak fallback
+when not; the native Swift notch, Apple Speech/AVSpeech, and desktop input
+remain macOS-only. Web Push/VAPID dispatch is still parent integration on
+every platform.
 
 ### Inbound channel route (not a device surface)
 
@@ -397,15 +356,10 @@ What it does **not** protect against:
 
 ## Limitations and deferred work
 
-- **The PWA shells are focused installable surfaces.** `/maki/` (Maki resident)
-  now carries a conversation transcript, approvals, outbound sends, ledger, and
-  settings; `/pwa/` (control-plane mobile) remains a compact session/approval
-  shell. Both use path-scoped manifests, icons, and service workers with no
-  embedded keys, and work with a Windows or macOS Machina host. Neither replaces
-  the TUI's editor; the bundled web client is served by `machina web` at `/`.
-- **Bundled web/PWA client.** `web/` builds the responsive client into
-  `machina/web/static` and `machina web` serves it at `/`. The main service
-  worker is network-only (no offline transcript cache).
+- **Bundled web client.** `web/` builds the responsive client into
+  `machina/web/static` and `machina web` serves it at `/`. Its service worker
+  is network-only (no offline transcript cache). It does not replace the TUI's
+  editor.
 - **Detached turns are durable.** Turns persist in `detached_turns` with
   idempotency, cancellation, status/list endpoints, and a background runner.
   Startup reconciliation marks dead/expired running rows `interrupted`, appends

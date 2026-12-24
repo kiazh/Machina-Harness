@@ -1,4 +1,4 @@
-"""Web Push subscription validation and VAPID configuration for the PWA facade.
+"""Web Push subscription validation and VAPID configuration for the mobile facade.
 
 This module stores subscriptions and validates payloads only. It never opens
 network connections and never sends notifications; a parent push worker can

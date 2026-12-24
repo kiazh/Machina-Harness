@@ -1,5 +1,10 @@
 # Release notes
 
+## 2.10.19 - 2026-12-23
+
+- Removed both static PWA shells: `/maki/` and `/pwa/`, along with their routes, assets, tests, docs, and the bundled Bricolage Grotesque font/OFL notice. Both paths now return 404.
+- Kept Maki's resident backend, device pairing/tokens, `/api/v1/mobile/*` facade, Web Push, budgets, approvals, receipts, vault, channels, and the native macOS notch app. The hosted web client served by `machina web` at `/` is unchanged; no backend API contracts changed.
+
 ## 2.10.18 - 2026-12-22
 
 - `/maki/` PWA redesigned from scratch as a mobile-first private companion. The old cream cards are gone: the new shell is a deep pine-black editorial interface with a self-hosted Bricolage Grotesque variable font, one acid-lime signal color, a redrawn open-orbit mark, and a live dot-matrix field that responds to pointer movement and resident state (pairing reveal, available, working, listening, resting). The field freezes under `prefers-reduced-motion` or the in-app Reduce motion switch.

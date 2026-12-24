@@ -314,7 +314,7 @@ The model gets a fitted view. The original evidence remains recoverable.
 
 ### Maki companion
 
-This branch also ships Maki: the native macOS notch companion, resident heartbeat, personal projects, and the narrow paired-device mobile API. Maki uses the same turn engine, PostgreSQL state, and permission broker; the resident tools stay scoped to the resident session. Run `machina web` for the hosted responsive web app (desktop + phone) with one-command pairing, multi-session streaming, steering/cancel, inline approvals, and server-enforced sandbox sessions. The `/maki/` PWA is a focused mobile companion with a conversation thread, approvals, ledger, voice controls, and a live dot-matrix presence field. See [WEB_HOSTING.md](docs/WEB_HOSTING.md), [REMOTE_MOBILE.md](docs/REMOTE_MOBILE.md), [RESIDENT.md](docs/RESIDENT.md), and [notch/README.md](notch/README.md).
+This branch also ships Maki: the native macOS notch companion, resident heartbeat, personal projects, and the narrow paired-device mobile API. Maki uses the same turn engine, PostgreSQL state, and permission broker; the resident tools stay scoped to the resident session. Run `machina web` for the hosted responsive web app (desktop + phone) with one-command pairing, multi-session streaming, steering/cancel, inline approvals, and server-enforced sandbox sessions. See [WEB_HOSTING.md](docs/WEB_HOSTING.md), [REMOTE_MOBILE.md](docs/REMOTE_MOBILE.md), [RESIDENT.md](docs/RESIDENT.md), and [notch/README.md](notch/README.md).
 
 ### RAG in the same database
 

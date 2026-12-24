@@ -1085,7 +1085,7 @@ async def test_outbound_send_human_approval_single_claim_budget_and_crash(privat
     assert "hunter2" not in json.dumps(status, default=str)
 
 
-# ─── Mobile facade, push registrations, inbound HTTP route, PWA assets ───────
+# ─── Mobile facade, push registrations, inbound HTTP route ───────────────────
 
 
 @pytest_asyncio.fixture
@@ -1125,60 +1125,8 @@ async def _pair_http_device(client, label: str = "test phone") -> tuple[str, str
     return payload["token"], payload["device"]["id"]
 
 
-async def test_pwa_shell_push_registration_and_mobile_resident_apis(
-    api_env, private_env, monkeypatch
-):
-    client, app = api_env
-    # Installable PWA shell is public static assets only, with strict headers.
-    redirect = await client.get("/maki", follow_redirects=False)
-    assert redirect.status_code == 307 and redirect.headers["location"] == "/maki/"
-    index = await client.get("/maki/")
-    assert index.status_code == 200 and "text/html" in index.headers["content-type"]
-    assert "default-src 'self'" in index.headers["content-security-policy"]
-    assert "script-src 'self'" in index.headers["content-security-policy"]
-    assert (await client.get("/maki/")).headers["x-content-type-options"] == "nosniff"
-    html = index.text
-    assert '<link rel="manifest" href="/maki/manifest.webmanifest">' in html
-    assert '<script src="/maki/app.js" defer></script>' in html
-    assert "onclick=" not in html and "<script>" not in html
-    assert "Hold to talk" in html and "Voice &amp; privacy" in html and "Reduce motion" in html
-    assert "Maki is here." in html and 'id="threadList"' in html and 'id="budgetBox"' in html
-
-    manifest = await client.get("/maki/manifest.webmanifest")
-    assert manifest.status_code == 200
-    manifest_json = manifest.json()
-    assert manifest_json["start_url"] == "/maki/" and manifest_json["display"] == "standalone"
-    assert {icon["sizes"] for icon in manifest_json["icons"]} == {"192x192", "512x512"}
-    sw = await client.get("/maki/sw.js")
-    assert sw.status_code == 200
-    assert sw.headers["service-worker-allowed"] == "/maki/"
-    assert "push" in sw.text and "notificationclick" in sw.text
-    assert 'url.pathname.startsWith("/api/")' in sw.text
-    assert "/maki/bricolage-grotesque.woff2" in sw.text
-    font = await client.get("/maki/bricolage-grotesque.woff2")
-    assert font.status_code == 200 and font.headers["content-type"].startswith("font/woff2")
-    app_js = await client.get("/maki/app.js")
-    assert app_js.status_code == 200
-    for marker in (
-        "/api/v1/mobile/resident/prompt",
-        "/api/v1/mobile/resident/voice",
-        "/api/v1/mobile/approvals/",
-        "privacyIndicator",
-        "reduceMotion",
-        "pushToTalk",
-        "notificationclick" if False else "pushManager",
-        "/api/v1/mobile/sessions/",
-        "/history?limit=80",
-        "confirmSendOutbox",
-        "state.prefs.reducedMotion",
-    ):
-        assert marker in app_js.text, marker
-    icon = await client.get("/maki/icon-192.png")
-    assert icon.status_code == 200 and icon.content.startswith(b"\x89PNG\r\n\x1a\n")
-    assert (await client.get("/maki/unknown.txt")).status_code == 404
-    assert (await client.get("/maki/index.html")).status_code == 404
-    assert (await client.get("/maki/../README.md")).status_code == 404
-
+async def test_push_registration_and_mobile_resident_apis(api_env, private_env, monkeypatch):
+    client, _app = api_env
     # Emit one receipt so the mobile receipt list has content.
     await store.log_action(
         "approval.resolve",
@@ -2629,7 +2577,7 @@ async def test_configured_smtp_telegram_and_webhook_transports_through_service(
     assert len(https_calls) == 2
 
 
-# ─── Mobile/PWA outbox: approval is explicit, sending is a second explicit step ─
+# ─── Mobile outbox: approval is explicit, sending is a second explicit step ──
 
 
 async def test_mobile_outbox_approval_explicit_send_and_edge_states(
@@ -2857,23 +2805,3 @@ async def test_mobile_outbox_approval_explicit_send_and_edge_states(
     )
     assert recovered.status_code == 200 and recovered.json()["status"] == "sent"
     assert len(spool_files()) == 2
-
-    # PWA shell exposes explicit approval + explicit send UI and never inline JS.
-    index = await client.get("/maki/")
-    assert index.status_code == 200
-    assert "Outbound messages" in index.text and "outboxList" in index.text
-    assert "onclick=" not in index.text and "<script>" not in index.text
-    app_js = await client.get("/maki/app.js")
-    assert app_js.status_code == 200
-    for marker_text in (
-        "/api/v1/mobile/resident/outbox",
-        "Send approved message",
-        "confirmSendOutbox",
-        "window.confirm",
-        "Outbound message: ",
-        "not retried automatically",
-        "refreshOutbox",
-    ):
-        assert marker_text in app_js.text, marker_text
-    # Exactly one execute call site, only reachable from the explicit confirm action.
-    assert app_js.text.count("/execute") == 1
