@@ -129,7 +129,8 @@ def test_coordinator_keeps_chatter_out_of_the_way_of_actions() -> None:
     policy = " ".join(COORDINATOR_POLICY.lower().split())
     assert "actually calling delegate in this turn" in policy
     assert "never answer a work request with only an acknowledgement" in policy
+    assert "after a delegate call is queued" in policy
+    assert "keep the acknowledgement to one short factual sentence" in policy
     assert "never narrate internal steps" in policy
     assert "never promise to report back" in policy
     assert "computer(action='sketch')" in policy
-    assert "acknowledgments after a queued delegate stay tiny" in policy

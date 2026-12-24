@@ -83,10 +83,10 @@ def _acknowledge_queued_workers(agent: Any, state: TurnState, result: _ModelPlan
             {
                 "role": "user",
                 "content": (
-                    "The worker batch is queued. Give the operator a tiny plain-text "
-                    "acknowledgement (at most four words, like 'On it.'), never narrate the "
-                    "queue or promise to report back, and end this turn. Report only what the "
-                    "worker receipts establish."
+                    "The worker batch is queued. Give the operator a short plain-text "
+                    "acknowledgement (a few words is enough), never narrate the queue or "
+                    "promise to report back, and end this turn. Report only what the worker "
+                    "receipts establish."
                 ),
             }
         )

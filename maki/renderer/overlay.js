@@ -25,6 +25,7 @@
 
   const SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
   const MONO = 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace';
+  const SCRAMBLE = '#%&@+=<>/\\|_-';
 
   const state = {
     platform: bridge.platform || 'darwin',
@@ -40,25 +41,16 @@
     dragging: false,
     mood: 'rest',
     activeText: '',
+    idleNotified: true,
   };
 
   const orb = {
     x: 0,
     y: 0,
-    vx: 0,
-    vy: 0,
     alpha: 0,
     alphaTarget: 0,
-    radius: 16,
     visible: false,
     move: null,
-    mode: 'pointer',
-    lookX: 0,
-    lookY: 0,
-    blink: 0,
-    nextBlink: 2600,
-    lastTick: 0,
-    trail: [],
     squash: 0,
     home: { x: 0, y: 0 },
   };
@@ -132,7 +124,6 @@
     if (orb.visible || orb.alpha > 0.01 || orb.alphaTarget > 0) return true;
     if (orb.move || state.sketchActive) return true;
     if (state.ripples.length || state.particles.length) return true;
-    if (orb.trail.length) return true;
     return false;
   }
 
@@ -142,7 +133,14 @@
     lastFrame = now;
     update(now, dt);
     draw(now);
-    if (isAnimating(now)) schedule();
+    if (isAnimating(now)) {
+      schedule();
+    } else if (!state.artworks.length && !state.idleNotified) {
+      // Nothing to show: let the main process hide the overlay window until
+      // the next visible command.
+      state.idleNotified = true;
+      Promise.resolve(bridge.invoke('maki:overlay-idle')).catch(() => {});
+    }
   }
 
   // ─── Orb ───────────────────────────────────────────────────────────────
@@ -226,138 +224,46 @@
     const arcOffset = move.arc * Math.sin(Math.PI * eased);
     const nx = move.sx + dx * eased + normalX * arcOffset;
     const ny = move.sy + dy * eased + normalY * arcOffset;
-    orb.vx = (nx - orb.x) / 0.016;
-    orb.vy = (ny - orb.y) / 0.016;
     orb.x = nx;
     orb.y = ny;
     if (t >= 1) finishMove();
   }
 
-  function drawOrb(ctx, now) {
+  function drawCursor(ctx) {
     if (orb.alpha <= 0.01) return;
-    const pointerDx = state.pointer.x - orb.x;
-    const pointerDy = state.pointer.y - orb.y;
-    const pointerDistance = Math.hypot(pointerDx, pointerDy) || 1;
-    const gazeStrength = clamp(pointerDistance / 260, 0, 1) * 0.25;
-    const targetLookX = (pointerDx / pointerDistance) * gazeStrength;
-    const targetLookY = (pointerDy / pointerDistance) * gazeStrength;
-    orb.lookX += (targetLookX - orb.lookX) * 0.18;
-    orb.lookY += (targetLookY - orb.lookY) * 0.18;
-
-    // Blink rhythm.
-    const nowMs = now || performance.now();
-    if (nowMs > orb.nextBlink) {
-      orb.blink = 1;
-      orb.nextBlink = nowMs + 2600 + Math.random() * 3600;
-    }
-    if (orb.blink > 0) orb.blink = Math.max(0, orb.blink - 0.12);
-
-    // Trail.
-    for (const point of orb.trail) point.life = (point.life || 0) + 0.035;
-    orb.trail = orb.trail.filter((point) => point.life < 1).slice(-24);
-    const moving = Boolean(orb.move) || Boolean(state.sketchActive && nowMs >= state.sketchStart && nowMs <= state.sketchEnd);
-    if (moving) {
-      const last = orb.trail[orb.trail.length - 1];
-      if (!last || Math.hypot(last.x - orb.x, last.y - orb.y) > 3) {
-        orb.trail.push({ x: orb.x, y: orb.y, life: 0 });
+    orb.squash *= 0.8;
+    // A plain arrow pointer, the kind everyone already knows how to read.
+    // The hot spot stays at the tip so the arrow lands exactly on strokes and
+    // click targets instead of covering them with a mascot.
+    const scale = 1.25 * (1 - Math.min(0.1, orb.squash * 0.12));
+    const points = [
+      [0, 0], [0, 19.2], [4.9, 14.7], [8.4, 22.4],
+      [12.0, 20.9], [8.6, 13.3], [15.0, 13.3],
+    ];
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(points[0][0] * scale, points[0][1] * scale);
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i][0] * scale, points[i][1] * scale);
       }
-    }
-    if (orb.trail.length > 1) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      for (let i = 1; i < orb.trail.length; i += 1) {
-        const a = orb.trail[i - 1];
-        const b = orb.trail[i];
-        const age = clamp(1 - (b.life || 0), 0, 1);
-        ctx.strokeStyle = `rgba(242, 107, 67, ${0.28 * age})`;
-        ctx.lineWidth = 1.8 * age;
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-      }
-      for (const point of orb.trail) {
-        const age = clamp(1 - (point.life || 0), 0, 1);
-        if (age < 0.15) continue;
-        ctx.fillStyle = `rgba(242, 107, 67, ${0.34 * age})`;
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 1.2 + age * 1.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    const radius = orb.radius;
-    const speed = Math.hypot(orb.vx, orb.vy);
-    orb.vx *= 0.92;
-    orb.vy *= 0.92;
-    const stretch = clamp(speed / 2200, 0, 0.16);
-    const squish = orb.squash;
-    orb.squash *= 0.82;
-    const sx = 1 + stretch - squish * 0.35;
-    const sy = 1 - stretch * 0.55 + squish * 0.3;
-
+      ctx.closePath();
+    };
     ctx.save();
     ctx.globalAlpha = orb.alpha;
     ctx.translate(orb.x, orb.y);
-    ctx.scale(sx, sy);
-
-    // Lift shadow.
     ctx.save();
-    ctx.fillStyle = 'rgba(13, 10, 8, 0.34)';
-    ctx.filter = 'blur(8px)';
-    ctx.beginPath();
-    ctx.ellipse(0, radius * 0.72, radius * 0.95, radius * 0.42, 0, 0, Math.PI * 2);
+    ctx.translate(1.6, 2.4);
+    trace();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
     ctx.fill();
     ctx.restore();
-
-    // Porcelain disc.
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.fillStyle = C.paper;
+    trace();
+    ctx.fillStyle = '#f8f6f0';
     ctx.fill();
-    ctx.lineWidth = 1.1;
-    ctx.strokeStyle = 'rgba(23, 18, 15, 0.55)';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = '#090b0f';
     ctx.stroke();
-
-    // The tiniest rim light to keep it from feeling flat on bright windows.
-    const rim = ctx.createLinearGradient(-radius, -radius, radius, radius);
-    rim.addColorStop(0, 'rgba(255, 250, 238, 0.55)');
-    rim.addColorStop(0.55, 'rgba(244, 235, 221, 0)');
-    rim.addColorStop(1, 'rgba(23, 18, 15, 0.12)');
-    ctx.beginPath();
-    ctx.arc(0, 0, radius - 0.8, 0, Math.PI * 2);
-    ctx.fillStyle = rim;
-    ctx.fill();
-
-    // Two capsule eyes, exactly the old porcelain face.
-    const blinkScale = orb.blink > 0.55 ? 0.24 : orb.blink > 0.25 ? 0.58 : 1;
-    const eyeWidth = radius * 0.20;
-    const eyeHeight = radius * 0.48 * blinkScale;
-    const eyeSpread = radius * 0.31;
-    const eyeY = -radius * 0.03 + orb.lookY * radius * 1.1;
-    ctx.fillStyle = '#14110f';
-    for (const side of [-1, 1]) {
-      const ex = side * eyeSpread + orb.lookX * radius * 0.9;
-      ctx.beginPath();
-      const r = eyeWidth / 2;
-      ctx.roundRect(ex - eyeWidth / 2, eyeY - eyeHeight / 2, eyeWidth, eyeHeight, r);
-      ctx.fill();
-    }
-
-    // When drawing, the orb becomes a nib.
-    if (orb.mode === 'pen') {
-      ctx.beginPath();
-      ctx.moveTo(-radius * 0.18, radius * 0.62);
-      ctx.lineTo(radius * 0.22, radius * 0.62);
-      ctx.lineTo(radius * 0.08, radius * 1.18);
-      ctx.closePath();
-      ctx.fillStyle = C.vermilion;
-      ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = C.ink;
-      ctx.stroke();
-    }
     ctx.restore();
   }
 
@@ -666,6 +572,16 @@
           context.fillStyle = options.color || C.paper;
           context.fillText(line.text, left, y);
           context.restore();
+          if (fraction < 0.999) {
+            // One changing glyph rides the reveal edge so text resolves out of
+            // machine noise instead of wiping in like a slide transition.
+            const noise = SCRAMBLE[Math.floor(performance.now() / 55 + i * 3) % SCRAMBLE.length];
+            context.save();
+            context.globalAlpha = 0.9;
+            context.fillStyle = options.color === C.vermilion ? C.paper : C.vermilion;
+            context.fillText(noise, left + line.width * fraction + layout.fontSize * 0.22, y);
+            context.restore();
+          }
         }
         context.restore();
       },
@@ -1114,7 +1030,6 @@
     state.sketchActive = items.length > 0;
     state.sketchStart = start;
     state.sketchEnd = start + items.reduce((max, item) => Math.max(max, (item.delay || 0) + item.duration), 0);
-    orb.mode = items.length ? 'pen' : 'pointer';
     const first = items[0];
     if (first) {
       const startPoint = first.pointAt(0);
@@ -1147,7 +1062,6 @@
       if (orb.alpha <= 0.02) {
         orb.visible = false;
         state.sketchActive = false;
-        orb.mode = 'pointer';
       }
     } else if (elapsed < 0) {
       // Waiting for the first stroke delay.
@@ -1182,8 +1096,6 @@
     if (orb.alpha < 0.01 && orb.alphaTarget === 0) {
       orb.alpha = 0;
       orb.visible = false;
-      orb.trail = [];
-      if (orb.mode !== 'pointer') orb.mode = 'pointer';
     }
     state.ripples = state.ripples.filter((ripple) => now - ripple.start < ripple.duration);
     state.particles = state.particles.filter((particle) => now - particle.start < particle.duration);
@@ -1211,7 +1123,7 @@
       ctx.fill();
       ctx.restore();
     }
-    drawOrb(ctx, now);
+    drawCursor(ctx);
   }
 
   // ─── Commands ─────────────────────────────────────────────────────────
@@ -1219,6 +1131,7 @@
   function handleCommand(command) {
     if (!command || typeof command !== 'object') return;
     const now = performance.now();
+    if (command.type !== 'settings' && command.type !== 'ping') state.idleNotified = false;
     switch (command.type) {
       case 'settings':
         state.reducedMotion = Boolean(command.reducedMotion);
@@ -1272,7 +1185,6 @@
         state.ripples = [];
         state.particles = [];
         orb.move = null;
-        orb.mode = 'pointer';
         hideOrb(false);
         schedule();
         ack(command.ackId);
@@ -1285,18 +1197,10 @@
     }
   }
 
-  function handlePointer(point) {
-    if (!point) return;
-    state.pointer.x = Number(point.x) || 0;
-    state.pointer.y = Number(point.y) || 0;
-    if (orb.visible) schedule();
-  }
-
   async function boot() {
     resize();
     window.addEventListener('resize', resize);
     bridge.onOverlayCommand(handleCommand);
-    bridge.onPointer(handlePointer);
     try {
       const info = await bridge.invoke('maki:hello', { role: 'overlay' });
       if (info?.display) {

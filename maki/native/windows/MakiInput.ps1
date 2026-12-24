@@ -1,21 +1,6 @@
-param()
+param([switch]$Server)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-
-$raw = [Console]::In.ReadToEnd()
-try {
-  $request = $raw | ConvertFrom-Json
-  $action = [string]$request.action
-  $bundle = [string]$request.bundle
-} catch {
-  @{ outcome = "unavailable"; detail = "bad request" } | ConvertTo-Json -Compress
-  exit 0
-}
-
-function Write-Reply([hashtable]$payload) {
-  $payload | ConvertTo-Json -Compress
-  exit 0
-}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -34,6 +19,21 @@ public static class MakiWin {
 }
 "@
 
+$script:ServerMode = [bool]$Server
+$script:Reply = $null
+
+# In one-shot mode a reply prints immediately and exits. In -Server mode it
+# unwinds the current action with a marker so one long-lived PowerShell process
+# can handle every step without paying startup and Add-Type cost again.
+function Write-Reply([hashtable]$payload) {
+  if ($script:ServerMode) {
+    $script:Reply = $payload
+    throw "MAKI_REPLY"
+  }
+  $payload | ConvertTo-Json -Compress
+  exit 0
+}
+
 function Get-ForegroundProcess {
   $hwnd = [MakiWin]::GetForegroundWindow()
   [uint32]$pidValue = 0
@@ -42,7 +42,7 @@ function Get-ForegroundProcess {
   try { return Get-Process -Id $pidValue -ErrorAction Stop } catch { return $null }
 }
 
-function Test-ForegroundTarget {
+function Test-ForegroundTarget([string]$bundle) {
   $process = Get-ForegroundProcess
   if ($null -eq $process) { return $false }
   $name = ($process.ProcessName + ".exe").ToLowerInvariant()
@@ -55,8 +55,8 @@ function Test-ForegroundTarget {
   return $false
 }
 
-function Require-Foreground {
-  if (-not (Test-ForegroundTarget)) {
+function Require-Foreground([string]$bundle) {
+  if (-not (Test-ForegroundTarget $bundle)) {
     Write-Reply @{ outcome = "changed"; detail = "target app is not foreground" }
   }
 }
@@ -82,7 +82,7 @@ function Escape-SendKeys([string]$text) {
   return $builder.ToString()
 }
 
-function Open-Target {
+function Open-Target([string]$bundle) {
   if ([string]::IsNullOrWhiteSpace($bundle)) { return $false }
   try {
     Start-Process -FilePath $bundle | Out-Null
@@ -132,71 +132,119 @@ function Get-KeySequence([string]$name) {
   }
 }
 
-switch ($action) {
-  "open" {
-    if (Open-Target) { Write-Reply @{ outcome = "ok" } }
-    Write-Reply @{ outcome = "unavailable"; detail = "app unavailable" }
-  }
-  "navigate" {
-    $address = [string]$request.url
-    if ($address -notmatch '^https?://') { Write-Reply @{ outcome = "unavailable"; detail = "bad url" } }
-    try {
-      Start-Process $address | Out-Null
-      Start-Sleep -Milliseconds 400
-      Write-Reply @{ outcome = "ok" }
-    } catch {
-      Write-Reply @{ outcome = "unavailable"; detail = "url failed" }
+function Invoke-MakiAction($request) {
+  $script:Reply = $null
+  $action = [string]$request.action
+  $bundle = [string]$request.bundle
+  try {
+    switch ($action) {
+      "open" {
+        if (Open-Target $bundle) { Write-Reply @{ outcome = "ok" } }
+        Write-Reply @{ outcome = "unavailable"; detail = "app unavailable" }
+      }
+      "navigate" {
+        $address = [string]$request.url
+        if ($address -notmatch '^https?://') { Write-Reply @{ outcome = "unavailable"; detail = "bad url" } }
+        try {
+          Start-Process $address | Out-Null
+          Start-Sleep -Milliseconds 400
+          Write-Reply @{ outcome = "ok" }
+        } catch {
+          Write-Reply @{ outcome = "unavailable"; detail = "url failed" }
+        }
+      }
+      "key" {
+        Require-Foreground $bundle
+        $sequence = Get-KeySequence ([string]$request.key)
+        if ($null -eq $sequence) { Write-Reply @{ outcome = "unavailable"; detail = "unknown key" } }
+        if (Send-Keys $sequence) { Write-Reply @{ outcome = "ok" } }
+        Write-Reply @{ outcome = "unavailable"; detail = "key failed" }
+      }
+      "type" {
+        Require-Foreground $bundle
+        $text = [string]$request.text
+        if ([string]::IsNullOrEmpty($text) -or $text.Length -gt 4000) { Write-Reply @{ outcome = "unavailable"; detail = "bad text" } }
+        if (Send-Keys (Escape-SendKeys $text)) { Write-Reply @{ outcome = "ok" } }
+        Write-Reply @{ outcome = "unavailable"; detail = "typing failed" }
+      }
+      "move" {
+        Require-Foreground $bundle
+        $x = [int]$request.x
+        $y = [int]$request.y
+        Move-Pointer $x $y
+        Write-Reply @{ outcome = "ok" }
+      }
+      "click" {
+        Require-Foreground $bundle
+        $x = [int]$request.x
+        $y = [int]$request.y
+        Move-Pointer $x $y
+        if (-not (Test-ForegroundTarget $bundle)) { Write-Reply @{ outcome = "changed"; detail = "focus moved" } }
+        [MakiWin]::mouse_event([MakiWin]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 20
+        [MakiWin]::mouse_event([MakiWin]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+        Write-Reply @{ outcome = "ok" }
+      }
+      "scroll" {
+        Require-Foreground $bundle
+        $lines = [int]$request.lines
+        if ($lines -eq 0) { Write-Reply @{ outcome = "unavailable"; detail = "bad scroll" } }
+        [MakiWin]::mouse_event([MakiWin]::WHEEL, 0, 0, ($lines * 120), [UIntPtr]::Zero)
+        Write-Reply @{ outcome = "ok" }
+      }
+      "read" {
+        Require-Foreground $bundle
+        $wait = [int]$request.waitMs
+        if ($wait -gt 0) { Start-Sleep -Milliseconds ([Math]::Min($wait, 2500)) }
+        Write-Reply @{ outcome = "ok" }
+      }
+      "press_control" {
+        Write-Reply @{ outcome = "unavailable"; detail = "Use a desktop sequence on Windows" }
+      }
+      default {
+        Write-Reply @{ outcome = "unavailable"; detail = "unknown action" }
+      }
+    }
+    if ($null -eq $script:Reply) {
+      Write-Reply @{ outcome = "unavailable"; detail = "no reply" }
+    }
+  } catch {
+    if ($_.Exception.Message -ne "MAKI_REPLY") {
+      $script:Reply = @{ outcome = "unknown"; detail = [string]$_.Exception.Message }
     }
   }
-  "key" {
-    Require-Foreground
-    $sequence = Get-KeySequence ([string]$request.key)
-    if ($null -eq $sequence) { Write-Reply @{ outcome = "unavailable"; detail = "unknown key" } }
-    if (Send-Keys $sequence) { Write-Reply @{ outcome = "ok" } }
-    Write-Reply @{ outcome = "unavailable"; detail = "key failed" }
-  }
-  "type" {
-    Require-Foreground
-    $text = [string]$request.text
-    if ([string]::IsNullOrEmpty($text) -or $text.Length -gt 4000) { Write-Reply @{ outcome = "unavailable"; detail = "bad text" } }
-    if (Send-Keys (Escape-SendKeys $text)) { Write-Reply @{ outcome = "ok" } }
-    Write-Reply @{ outcome = "unavailable"; detail = "typing failed" }
-  }
-  "move" {
-    Require-Foreground
-    $x = [int]$request.x
-    $y = [int]$request.y
-    Move-Pointer $x $y
-    Write-Reply @{ outcome = "ok" }
-  }
-  "click" {
-    Require-Foreground
-    $x = [int]$request.x
-    $y = [int]$request.y
-    Move-Pointer $x $y
-    if (-not (Test-ForegroundTarget)) { Write-Reply @{ outcome = "changed"; detail = "focus moved" } }
-    [MakiWin]::mouse_event([MakiWin]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 20
-    [MakiWin]::mouse_event([MakiWin]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-    Write-Reply @{ outcome = "ok" }
-  }
-  "scroll" {
-    Require-Foreground
-    $lines = [int]$request.lines
-    if ($lines -eq 0) { Write-Reply @{ outcome = "unavailable"; detail = "bad scroll" } }
-    [MakiWin]::mouse_event([MakiWin]::WHEEL, 0, 0, ($lines * 120), [UIntPtr]::Zero)
-    Write-Reply @{ outcome = "ok" }
-  }
-  "read" {
-    Require-Foreground
-    $wait = [int]$request.waitMs
-    if ($wait -gt 0) { Start-Sleep -Milliseconds ([Math]::Min($wait, 2500)) }
-    Write-Reply @{ outcome = "ok" }
-  }
-  "press_control" {
-    Write-Reply @{ outcome = "unavailable"; detail = "Use a desktop sequence on Windows" }
-  }
-  default {
-    Write-Reply @{ outcome = "unavailable"; detail = "unknown action" }
-  }
+  $out = $script:Reply
+  $script:Reply = $null
+  return $out
 }
+
+if ($script:ServerMode) {
+  # Persistent mode: one JSON request per line in, one JSON reply per line out.
+  while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $parsed = $null
+    try { $parsed = $line | ConvertFrom-Json } catch { $parsed = $null }
+    if ($null -eq $parsed) {
+      $response = @{ outcome = "unavailable"; detail = "bad request" }
+    } else {
+      $response = Invoke-MakiAction $parsed
+    }
+    if ($null -eq $response) { $response = @{ outcome = "unavailable"; detail = "no reply" } }
+    [Console]::Out.WriteLine(($response | ConvertTo-Json -Compress))
+    [Console]::Out.Flush()
+  }
+  exit 0
+}
+
+$raw = [Console]::In.ReadToEnd()
+try {
+  $request = $raw | ConvertFrom-Json
+} catch {
+  @{ outcome = "unavailable"; detail = "bad request" } | ConvertTo-Json -Compress
+  exit 0
+}
+$response = Invoke-MakiAction $request
+if ($null -eq $response) { $response = @{ outcome = "unavailable"; detail = "no reply" } }
+$response | ConvertTo-Json -Compress

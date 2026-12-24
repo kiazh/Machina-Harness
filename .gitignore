@@ -147,3 +147,7 @@ docs/assets/readme/source/*-closeup.html
 docs/remotion/node_modules/
 docs/remotion/out/
 docs/remotion/.agents/
+
+# Maki desktop renderer modules (not Python build libs)
+!maki/lib/
+!maki/lib/**

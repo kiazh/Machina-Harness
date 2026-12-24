@@ -17,7 +17,7 @@ function fakeChild({ stdout = '', stderr = '', code = 0 } = {}) {
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
   child.kill = () => {};
-  child.stdin = { end: () => {} };
+  child.stdin = { end: () => {}, write: () => {} };
   queueMicrotask(() => {
     if (stdout) child.stdout.emit('data', Buffer.from(stdout));
     if (stderr) child.stderr.emit('data', Buffer.from(stderr));
@@ -64,7 +64,71 @@ test('windows helper invokes powershell with the bundled script', async () => {
   assert.deepEqual(result, { outcome: 'ok' });
   assert.equal(captured.command, 'powershell.exe');
   assert.ok(captured.args.includes('-File'));
-  assert.ok(captured.args.at(-1).endsWith('MakiInput.ps1'));
+  assert.ok(captured.args.some((arg) => arg.endsWith('MakiInput.ps1')));
+  assert.ok(captured.args.includes('-Server'));
+});
+
+test('windows helper reuses one persistent PowerShell process across actions', async () => {
+  let spawnCount = 0;
+  const bridge = createNativeBridge({
+    platform: 'win32',
+    sourceRoot: '/opt/maki',
+    logger: { warn() {} },
+    spawnImpl: () => {
+      spawnCount += 1;
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.killed = false;
+      child.kill = () => { child.killed = true; };
+      let buffer = '';
+      child.stdin = {
+        write: (chunk) => {
+          buffer += chunk;
+          let index;
+          while ((index = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, index);
+            buffer = buffer.slice(index + 1);
+            const request = JSON.parse(line);
+            queueMicrotask(() => {
+              child.stdout.emit('data', Buffer.from(`${JSON.stringify({ outcome: 'ok', echoed: request.text })}\n`));
+            });
+          }
+        },
+      };
+      return child;
+    },
+  });
+  const first = await bridge.run({ action: 'type', text: 'one' });
+  const second = await bridge.run({ action: 'type', text: 'two' });
+  assert.equal(first.echoed, 'one');
+  assert.equal(second.echoed, 'two');
+  assert.equal(spawnCount, 1);
+  bridge.stop();
+});
+
+test('windows helper falls back to a one-shot invocation if the server dies', async () => {
+  let spawnCount = 0;
+  const bridge = createNativeBridge({
+    platform: 'win32',
+    sourceRoot: '/opt/maki',
+    logger: { warn() {} },
+    spawnImpl: () => {
+      spawnCount += 1;
+      if (spawnCount === 1) {
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => {};
+        child.stdin = { write: () => queueMicrotask(() => child.emit('error', new Error('no powershell'))) };
+        return child;
+      }
+      return fakeChild({ stdout: '{"outcome":"ok","fallback":true}\n' });
+    },
+  });
+  const result = await bridge.run({ action: 'move', x: 1, y: 2 });
+  assert.equal(result.fallback, true);
+  assert.equal(spawnCount, 2);
 });
 
 test('step labels stay human and bounded', () => {

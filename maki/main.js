@@ -22,11 +22,19 @@ const {
 
 const { createGateway, homeDirectory } = require('./lib/gateway');
 const { createDesktopExecutor, createNativeBridge } = require('./lib/desktop');
+const { normalizeSketchSteps } = require('./lib/sketch');
 
 const APP_NAME = 'Maki';
 const SHORTCUT = 'CommandOrControl+Shift+Space';
-const POLL_STATUS_MS = 1500;
-const POLL_EVENTS_MS = 900;
+const POLL_STATUS_MS = 1400;
+const POLL_EVENTS_MS = 850;
+const HOT_STATUS_MS = 1400;
+const HOT_EVENTS_MS = 850;
+const PANEL_STATUS_MS = 3200;
+const PANEL_EVENTS_MS = 2800;
+const IDLE_STATUS_MS = 6000;
+const IDLE_EVENTS_MS = 7000;
+const HOT_GRACE_MS = 25000;
 const POLL_POINTER_MS = 50;
 const ALLOWED_KEYS = new Set(['prompt', 'stop', 'open', 'collapse', 'retry', 'refresh']);
 
@@ -60,9 +68,11 @@ let lastPointer = { x: 0, y: 0 };
 let pointerTimer = null;
 let pollStatusTimer = null;
 let pollEventsTimer = null;
+let pollEpoch = 0;
 let serviceRetryAt = 0;
 let pollingStatus = false;
 let pollingEvents = false;
+let hotUntil = 0;
 
 const state = {
   connection: 'connecting',
@@ -152,25 +162,19 @@ function primaryDisplay() {
 function shellMetrics() {
   const display = shellDisplay || primaryDisplay();
   const workHeight = display.workArea?.height || display.bounds.height;
-  if (process.platform === 'darwin') {
-    return {
-      platform: 'darwin',
-      compactWidth: 264,
-      compactHeight: 44,
-      glanceWidth: 380,
-      glanceHeight: 184,
-      panelWidth: 420,
-      panelHeight: Math.max(420, Math.min(680, workHeight - 26)),
-    };
-  }
+  const barTop = process.platform === 'win32' ? 46 : 38;
+  const barHeight = barTop + 129;
+  const compact = process.platform === 'darwin'
+    ? { compactWidth: 264, compactHeight: 44 }
+    : { compactWidth: 172, compactHeight: 48 };
   return {
     platform: process.platform,
-    compactWidth: 172,
-    compactHeight: 48,
-    glanceWidth: 380,
-    glanceHeight: 192,
+    ...compact,
+    glanceWidth: 420,
+    glanceHeight: barHeight,
     panelWidth: 420,
-    panelHeight: Math.max(420, Math.min(680, workHeight - 26)),
+    panelHeight: Math.max(460, Math.min(680, workHeight - 26)),
+    barHeight,
   };
 }
 
@@ -179,17 +183,31 @@ function boundsForShell(kind) {
   const metrics = shellMetrics();
   let width = metrics.compactWidth;
   let height = metrics.compactHeight;
-  if (kind === 'glance') {
-    width = metrics.glanceWidth;
-    height = metrics.glanceHeight;
-  } else if (kind === 'panel') {
+  if (kind === 'glance' || kind === 'panel') {
     width = metrics.panelWidth;
-    height = metrics.panelHeight;
+    height = metrics.barHeight;
   }
   const clampedWidth = Math.min(width, display.bounds.width);
   const x = Math.round(display.bounds.x + (display.bounds.width - clampedWidth) / 2);
   const y = process.platform === 'darwin' ? Math.round(display.bounds.y) : Math.round(display.bounds.y + 2);
   return { x, y, width: Math.round(clampedWidth), height: Math.round(height) };
+}
+
+function resizePresence(height) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (shellState !== 'glance' && shellState !== 'panel') return false;
+  const display = shellDisplay || primaryDisplay();
+  const metrics = shellMetrics();
+  const width = Math.min(metrics.panelWidth, display.bounds.width);
+  const wanted = Math.round(Number(height) || metrics.barHeight);
+  const clampedHeight = Math.max(metrics.barHeight, Math.min(metrics.panelHeight, wanted));
+  const x = Math.round(display.bounds.x + (display.bounds.width - width) / 2);
+  const y = process.platform === 'darwin' ? Math.round(display.bounds.y) : Math.round(display.bounds.y + 2);
+  const current = mainWindow.getBounds();
+  if (current.height !== clampedHeight || current.width !== width || current.x !== x || current.y !== y) {
+    mainWindow.setBounds({ x, y, width, height: clampedHeight }, false);
+  }
+  return true;
 }
 
 function closeLegacyNotch() {
@@ -266,7 +284,8 @@ function createOverlayWindows() {
     });
     overlayReady.set(display.id, { promise: readyPromise, resolve: resolveReady, ready: false });
     win.once('ready-to-show', () => {
-      win.showInactive();
+      // Stay hidden until Maki actually draws, moves its pointer, or clears.
+      // Showing an empty full-screen transparent window costs GPU every frame.
     });
     win.on('closed', () => {
       overlayWindows.delete(display.id);
@@ -319,7 +338,13 @@ async function waitForOverlayReady(entry, timeoutMs = 4000) {
 }
 
 function sendOverlayCommand(entry, command, { wait = false, timeoutMs = 4000 } = {}) {
-  if (!entry) return wait ? Promise.resolve(false) : undefined;
+  if (!entry || entry.window.isDestroyed()) return wait ? Promise.resolve(false) : undefined;
+  // The full-screen transparent overlay stays hidden while there is nothing to
+  // draw or point at, which keeps the GPU and compositor idle. Show it only
+  // when a visible command arrives.
+  if (!['settings', 'ping', 'cursor:hide', 'stop', 'clear'].includes(command.type) && !entry.window.isVisible()) {
+    entry.window.showInactive();
+  }
   const payload = { ...command };
   if (!wait) {
     entry.window.webContents.send('maki:overlay', payload);
@@ -502,6 +527,7 @@ function openPanel() {
     switchingWindow = false;
   }, 120);
   refreshKnowledge();
+  restartPolling(true);
 }
 
 function collapsePanel() {
@@ -522,6 +548,7 @@ function collapsePanel() {
   setTimeout(() => {
     switchingWindow = false;
   }, 120);
+  restartPolling(false);
 }
 
 function showGlance() {
@@ -570,10 +597,6 @@ function forwardPointer() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('maki:pointer', localPointerForWindow(mainWindow));
   }
-  for (const entry of overlayWindows.values()) {
-    if (entry.window.isDestroyed()) continue;
-    entry.window.webContents.send('maki:pointer', localPointerForWindow(entry.window));
-  }
 }
 
 // ─── Permissions / snapshot ─────────────────────────────────────────────
@@ -606,27 +629,19 @@ function permissionState() {
 
 function makeSnapshot() {
   const status = state.status || null;
-  const selfModel = status?.self || status?.life?.self || {};
-  const life = status?.life || null;
-  const initiative = status?.initiative || life?.initiative || {};
-  const questions = Array.isArray(status?.questions) ? status.questions : [];
-  return {
+  const compactView = shellState === 'compact' || shellState === 'glance';
+  const base = {
     platform: process.platform,
     version: app.getVersion(),
     gatewayOrigin: gateway?.origin || 'http://127.0.0.1:8000',
     connection: state.connection,
     connectionDetail: state.connectionDetail,
-    status,
-    goals: state.goals,
-    events: state.events,
-    memories: state.memories,
-    mcpServers: state.mcpServers,
-    batches: state.batches,
-    questions,
-    workers: Array.isArray(status?.workers) ? status.workers : [],
-    selfModel,
-    life,
-    initiative,
+    status: compactView && status
+      ? {
+        profile: { paused: Boolean(status.profile?.paused) },
+        turnRunning: Boolean(status.turnRunning),
+      }
+      : status,
     lastReply: state.lastReply,
     busy: Boolean(state.localTurn || state.desktop.delivering),
     localBusy: Boolean(state.localTurn),
@@ -639,9 +654,27 @@ function makeSnapshot() {
       launchAtLogin: settings.launchAtLogin,
       reduceMotion: settings.reduceMotion,
     },
-    shortcut: shortcutRegistered ? 'CommandOrControl+Shift+Space' : 'unavailable',
     notice: state.notice,
     queuedCount: state.promptQueue.length,
+  };
+  if (compactView) return base;
+  const selfModel = status?.self || status?.life?.self || {};
+  const life = status?.life || null;
+  const initiative = status?.initiative || life?.initiative || {};
+  const questions = Array.isArray(status?.questions) ? status.questions : [];
+  return {
+    ...base,
+    goals: state.goals,
+    events: state.events,
+    memories: state.memories,
+    mcpServers: state.mcpServers,
+    batches: state.batches,
+    questions,
+    workers: Array.isArray(status?.workers) ? status.workers : [],
+    selfModel,
+    life,
+    initiative,
+    shortcut: shortcutRegistered ? 'CommandOrControl+Shift+Space' : 'unavailable',
   };
 }
 
@@ -689,6 +722,46 @@ async function callSafe(method, params, fallback) {
   }
 }
 
+const ACTIVE_WORKER_STATES = new Set(['running', 'queued', 'pending', 'waiting_approval']);
+
+function activeWorkers(status = state.status) {
+  const workers = Array.isArray(status?.workers) ? status.workers : [];
+  return workers.filter((worker) => ACTIVE_WORKER_STATES.has(String(worker?.status || '').toLowerCase()));
+}
+
+function workIsHot() {
+  return Boolean(
+    state.localTurn ||
+    state.desktop.delivering ||
+    state.status?.turnRunning ||
+    activeWorkers().length ||
+    Date.now() < hotUntil,
+  );
+}
+
+function markHot(ms = HOT_GRACE_MS) {
+  hotUntil = Math.max(hotUntil, Date.now() + ms);
+}
+
+function syncDesktopPolling() {
+  if (workIsHot()) desktopExecutor?.start();
+  else if (!state.desktop.delivering) desktopExecutor?.stop();
+}
+
+function pollStatusDelay() {
+  if (state.connection !== 'live') return 2500;
+  if (workIsHot()) return HOT_STATUS_MS;
+  if (shellState === 'panel') return PANEL_STATUS_MS;
+  return IDLE_STATUS_MS;
+}
+
+function pollEventsDelay() {
+  if (state.connection !== 'live') return 3000;
+  if (workIsHot()) return HOT_EVENTS_MS;
+  if (shellState === 'panel') return PANEL_EVENTS_MS;
+  return IDLE_EVENTS_MS;
+}
+
 async function refreshKnowledge() {
   if (!gateway || state.connection !== 'live') return;
   if (Date.now() - state.lastKnowledgeAt < 700 && state.lastKnowledgeAt > 0) return;
@@ -717,12 +790,14 @@ async function pollStatusOnce() {
     state.status = status;
     state.connection = 'live';
     state.connectionDetail = '';
+    if (status?.turnRunning || activeWorkers(status).length) markHot();
     await approvePending(status);
     handleNewQuestions(status);
-    if (Date.now() - state.lastKnowledgeAt > 12000 || state.lastKnowledgeAt === 0) {
+    if (Date.now() - state.lastKnowledgeAt > 60000 || state.lastKnowledgeAt === 0) {
       refreshKnowledge();
     }
-    pollAssistantHistory();
+    if (workIsHot()) pollAssistantHistory();
+    syncDesktopPolling();
     if (!state.localTurn && state.promptQueue.length && !status.turnRunning) {
       processQueue();
     }
@@ -736,6 +811,7 @@ async function pollStatusOnce() {
       serviceRetryAt = Date.now() + 15000;
       gateway.ensureService();
     }
+    syncDesktopPolling();
     scheduleBroadcast();
   } finally {
     pollingStatus = false;
@@ -781,6 +857,7 @@ async function pollAssistantHistory() {
   const follow = state.followUp;
   const sessionId = state.status?.sessionId;
   if (!gateway || state.connection !== 'live' || !sessionId || follow.polling) return;
+  if (!workIsHot()) return;
   if (Date.now() - follow.lastCheck < 1600) return;
   follow.lastCheck = Date.now();
   follow.polling = true;
@@ -900,58 +977,35 @@ async function pollEventsOnce() {
   }
 }
 
-function ticTacToeFromLines(steps) {
-  // Workers sometimes rebuild a board from four raw line calls instead of using
-  // the tictactoe op. Recognise that geometry so it lands as the designed board.
-  if (steps.length !== 4 || !steps.every((step) => step.op === 'line')) return null;
-  const vertical = [];
-  const horizontal = [];
-  for (const step of steps) {
-    const x1 = Number(step.x1);
-    const y1 = Number(step.y1);
-    const x2 = Number(step.x2);
-    const y2 = Number(step.y2);
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
-    const dx = Math.abs(x2 - x1);
-    const dy = Math.abs(y2 - y1);
-    if (dy > dx * 2) vertical.push({ x: (x1 + x2) / 2, lo: Math.min(y1, y2), hi: Math.max(y1, y2) });
-    else if (dx > dy * 2) horizontal.push({ y: (y1 + y2) / 2, lo: Math.min(x1, x2), hi: Math.max(x1, x2) });
-    else return null;
-  }
-  if (vertical.length !== 2 || horizontal.length !== 2) return null;
-  vertical.sort((a, b) => a.x - b.x);
-  horizontal.sort((a, b) => a.y - b.y);
-  const spanX = vertical[1].x - vertical[0].x;
-  const spanY = horizontal[1].y - horizontal[0].y;
-  if (spanX < 0.04 || spanY < 0.04) return null;
-  if (horizontal[0].lo > vertical[0].x + 0.03 || horizontal[1].hi < vertical[1].x - 0.03) return null;
-  if (vertical[0].lo > horizontal[0].y + 0.03 || vertical[1].hi < horizontal[1].y - 0.03) return null;
-  const x = Math.min(0.8, Math.max(0.2, (vertical[0].x + vertical[1].x) / 2));
-  const y = Math.min(0.8, Math.max(0.2, (horizontal[0].y + horizontal[1].y) / 2));
-  return { op: 'tictactoe', x, y, size: 0.46 };
-}
-
-function normalizeSketchSteps(steps) {
-  if (!Array.isArray(steps) || !steps.length) return [];
-  const clean = steps.slice(0, 48).filter((step) => step && typeof step === 'object' && typeof step.op === 'string');
-  const board = ticTacToeFromLines(clean);
-  return board ? [board] : clean;
-}
-
 function startPolling() {
+  restartPolling(true);
+  if (!pointerTimer) pointerTimer = setInterval(forwardPointer, POLL_POINTER_MS);
+}
+
+function restartPolling(immediate = true) {
   clearTimeout(pollStatusTimer);
   clearTimeout(pollEventsTimer);
+  pollEpoch += 1;
+  const epoch = pollEpoch;
   const statusLoop = async () => {
+    if (epoch !== pollEpoch) return;
     await pollStatusOnce();
-    pollStatusTimer = setTimeout(statusLoop, POLL_STATUS_MS);
+    if (epoch !== pollEpoch) return;
+    pollStatusTimer = setTimeout(statusLoop, pollStatusDelay());
   };
   const eventsLoop = async () => {
+    if (epoch !== pollEpoch) return;
     await pollEventsOnce();
-    pollEventsTimer = setTimeout(eventsLoop, POLL_EVENTS_MS);
+    if (epoch !== pollEpoch) return;
+    pollEventsTimer = setTimeout(eventsLoop, pollEventsDelay());
   };
-  statusLoop();
-  eventsLoop();
-  pointerTimer = setInterval(forwardPointer, POLL_POINTER_MS);
+  if (immediate) {
+    statusLoop();
+    eventsLoop();
+  } else {
+    pollStatusTimer = setTimeout(statusLoop, 40);
+    pollEventsTimer = setTimeout(eventsLoop, 120);
+  }
 }
 
 // ─── Prompting / turns ──────────────────────────────────────────────────
@@ -1033,6 +1087,9 @@ async function startTurn(text) {
   state.sketchThisTurn = false;
   scheduleBroadcast();
   if (shellState === 'panel') collapsePanel();
+  markHot();
+  syncDesktopPolling();
+  restartPolling(true);
   const sessionId = state.status?.sessionId;
   if (!sessionId) {
     const message = 'Can’t reach the brain from here. Try again.';
@@ -1059,6 +1116,8 @@ async function startTurn(text) {
     const reply = await waitForReply(sessionId, receipt, previousAssistant, turn);
     if (turn.cancelled) return;
     state.localTurn = null;
+    markHot();
+    syncDesktopPolling();
     const content = String(reply?.content || '').trim();
     if (reply?.id) state.followUp.seen.add(reply.id);
     state.lastReply = { text: content, at: Date.now(), failed: Boolean(reply?.failed) };
@@ -1079,6 +1138,7 @@ async function startTurn(text) {
     }
     if (error?.status === 409 || error?.kind === 'busy') {
       state.promptQueue.unshift(text);
+      syncDesktopPolling();
       scheduleBroadcast();
       return;
     }
@@ -1089,6 +1149,7 @@ async function startTurn(text) {
       scheduleBroadcast();
     }
     log('turn failed', error?.message || error);
+    syncDesktopPolling();
     processQueue();
   }
 }
@@ -1166,6 +1227,9 @@ async function stopCurrent() {
   }
   desktopExecutor?.cancel();
   await overlay.stop();
+  hotUntil = 0;
+  syncDesktopPolling();
+  restartPolling(false);
   scheduleBroadcast();
 }
 
@@ -1461,6 +1525,18 @@ function registerIpc() {
     }
     return true;
   });
+  ipcMain.handle('maki:overlay-idle', (event) => {
+    const role = roleByWebContents.get(event.sender.id);
+    if (role?.role !== 'overlay') return false;
+    const entry = overlayWindows.get(role.displayId);
+    if (entry && !entry.window.isDestroyed() && entry.window.isVisible()) entry.window.hide();
+    return true;
+  });
+  ipcMain.handle('maki:resize', (event, payload) => {
+    const role = roleByWebContents.get(event.sender.id);
+    if (role?.role !== 'presence') return false;
+    return resizePresence(payload?.height);
+  });
   ipcMain.handle('maki:action', (_event, payload) => handleAction(payload));
   ipcMain.on('maki:notch-hover', (_event, hovering) => handleNotchHover(Boolean(hovering)));
 }
@@ -1509,6 +1585,7 @@ async function start() {
     logger: { warn: (...values) => log('desktop', ...values) },
     onState: (desktop) => {
       state.desktop = desktop;
+      syncDesktopPolling();
       scheduleBroadcast();
     },
   });
@@ -1530,7 +1607,6 @@ async function start() {
     // ignore
   }
   startPolling();
-  desktopExecutor.start();
   nativeBridge.ensureReady().catch(() => {});
   app.on('second-instance', () => openPanel());
 }
@@ -1558,5 +1634,6 @@ if (!gotLock) {
     clearTimeout(pollEventsTimer);
     clearInterval(pointerTimer);
     desktopExecutor?.stop();
+    nativeBridge?.stop();
   });
 }

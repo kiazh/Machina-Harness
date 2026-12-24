@@ -1,0 +1,40 @@
+# Maki desktop
+
+Cross-platform desktop companion for Machina, built with Electron. It runs on macOS and Windows and keeps Maki's identity: a black notch with the split white capsule eyes, a normal arrow pointer that Maki moves for desktop actions, and replies drawn directly on screen.
+
+## Run
+
+```bash
+cd maki
+npm ci
+npm start
+```
+
+Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the notch token in `~/.machina/notch.token` (or the `MACHINA_NOTCH_TOKEN` environment override). `MACHINA_GATEWAY_URL` can point at another loopback port. `MAKI_DEV=1` enables development logging. On macOS the app retires the legacy `MachinaNotch` process unless `MAKI_KEEP_LEGACY=1`.
+
+## Interface
+
+- **Notch**: 264×36 on macOS, a compact 148×34 pill on Windows. The eyes follow the pointer, blink, flatten offline, and narrow while Maki works.
+- **Command bar**: hovering or clicking the notch opens a chamfered graphite plate directly under it. It contains one prompt line, a reactive dot-matrix field that bends and heats around the pointer, a live status readout, and a `Manage` link. Submitting a prompt collapses the bar so replies appear on the glass instead of in a chat box.
+- **Manage sheet**: a single secondary view for tasks, settings, connectors, memory, personal projects, workers, activity, identity, and machine facts. No tabs or dashboard is shown by default.
+- **Screen overlay**: a transparent, always-on-top window per display. It stays hidden when empty. It draws replies in system sans with a short vermilion underline, hand-drawn brush strokes for sketches, tic-tac-toe boards, and bone/slate chessboards. A regular arrow pointer marks where Maki is acting; a quiet ring marks clicks.
+- **Auto-approval**: the app accepts resident approval requests as they arrive. `Stop`, `Esc`, or telling Maki to stop cancels the current turn and pending desktop work.
+
+## Performance notes
+
+- The command bar, polling, and overlay are demand-driven:
+  - Idle compact mode polls the gateway about once every 6–7 seconds; active turns poll at about 1.4 s.
+  - The desktop executor stops polling `resident.desktop.pending` when no turn, worker, or recent activity is hot.
+  - Follow-up history reads only happen during hot windows.
+  - Compact snapshots omit tasks, events, memory, and connectors until the surface opens.
+  - The full-screen overlay window is hidden while there is nothing to show.
+- `computer(action="sketch")` records a bounded `overlay/sketch` resident event. Raw evenly spaced line grids are normalized into the designed `tictactoe` and `chess` ops before rendering.
+- Windows uses one persistent PowerShell helper (`MakiInput.ps1 -Server`) so input steps do not pay PowerShell startup and `Add-Type` compilation on every action; a one-shot fallback handles helper restarts.
+
+## Tests
+
+```bash
+npm test
+```
+
+Covers loopback-only gateway calls, Windows helper reuse and fallback, desktop step delivery, and sketch normalization.
