@@ -456,6 +456,11 @@ async function main(args) {
     MACHINA_ENV_FILE: resolve(process.env.MACHINA_ENV_FILE || join(root, ".env")),
     MACHINA_UI_DIR: join(dir, "ui"),
     MACHINA_AUTO_UPDATE: "0",
+    MACHINA_SERVICE_AUTO_UPDATE: ["0", "false", "no", "off"].includes(
+      (process.env.MACHINA_AUTO_UPDATE || "").trim().toLowerCase(),
+    ) ? "0" : "1",
+    MACHINA_LAUNCHER: __filename,
+    MACHINA_NODE: process.execPath,
     MACHINA_INSTALL_DIR: dir,
   });
   const envFile = resolve(process.env.MACHINA_ENV_FILE || join(root, ".env"));

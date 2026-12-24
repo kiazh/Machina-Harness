@@ -1092,3 +1092,35 @@ def test_release_workflow_checks_the_tag_and_runs_tests() -> None:
 
     assert "Verify the tag matches the package version" in workflow
     assert "Run the repository smoke suite" in workflow
+
+
+@requires_node_posix
+def test_npm_launcher_passes_background_update_context_to_runtime(tmp_path) -> None:
+    home = tmp_path / "home"
+    checkout = _fake_runtime(home, NPM_VERSION)
+    executable = checkout / ".venv" / "bin" / "machina"
+    executable.write_text(
+        "#!/bin/sh\n"
+        'printf "launcher=%s\\n" "$MACHINA_LAUNCHER"\n'
+        'printf "node=%s\\n" "$MACHINA_NODE"\n'
+        'printf "service=%s\\n" "$MACHINA_SERVICE_AUTO_UPDATE"\n'
+        'printf "child=%s\\n" "$MACHINA_AUTO_UPDATE"\n',
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+
+    for user_value, expected in ((None, "1"), ("0", "0")):
+        overrides = {} if user_value is None else {"MACHINA_AUTO_UPDATE": user_value}
+        env = _launcher_env(home, "http://127.0.0.1:9", **overrides)
+        result = subprocess.run(
+            _launcher_cmd(), env=env, capture_output=True, text=True, timeout=10
+        )
+        assert result.returncode == 0, result.stderr
+        values = dict(
+            line.split("=", 1) for line in result.stdout.strip().splitlines() if "=" in line
+        )
+        assert Path(values["launcher"]).name == "machina.cjs"
+        assert Path(values["launcher"]).is_file()
+        assert Path(values["node"]).is_file()
+        assert values["service"] == expected
+        assert values["child"] == "0"

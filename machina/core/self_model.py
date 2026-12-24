@@ -1151,10 +1151,11 @@ SECTIONS: tuple[SelfModelSection, ...] = (
             "Install: `machina install` / `machina setup --wizard`; database modes auto, "
             "docker, native, existing. Writes .env at 0600, applies the schema, exits nonzero "
             "if the post-setup check fails; `machina doctor` and `machina status` verify health.",
-            "Update: clean source checkouts fast-forward origin/main; package installs use "
-            "`machina update` or the launch check (checksums verified) to switch runtimes "
-            "without Setup. MACHINA_AUTO_UPDATE=0 disables launch checks. Rollback restores a "
-            "verified backup plus prior artifacts; no destructive reverse migrations.",
+            "Update: source checkouts fast-forward origin/main; package installs use "
+            "`machina update`, launch checks, or managed-service periodic check/self-restart "
+            "to switch runtimes without Setup (checksums verified). MACHINA_AUTO_UPDATE=0 "
+            "disables them. Rollback restores a verified backup and prior artifacts; no "
+            "destructive reverse migrations.",
             "Own settings live under ~/.machina (config.yaml, providers.json, .env, mcp.json), "
             "never OpenCode/Codex/Hermes configs. Precedence: per-call/session, MACHINA_<KEY>, "
             "legacy env, config.yaml, default; secrets then <ENV_NAME>_FILE, Vault/AWS; YAML "

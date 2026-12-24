@@ -183,6 +183,7 @@ def _spawn(host: str, port: int) -> subprocess.Popen[Any]:
         "stderr": subprocess.STDOUT,
         "cwd": os.getcwd(),
         "close_fds": True,
+        "env": {**os.environ, "MACHINA_SERVICE_MANAGED": "1"},
     }
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(

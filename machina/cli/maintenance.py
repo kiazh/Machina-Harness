@@ -922,9 +922,10 @@ def serve(
     """Start the Machina HTTP API server."""
     import uvicorn
 
-    from machina.update import auto_update
+    from machina.update import ServiceAutoUpdater, auto_update
 
     auto_update()
+    service_updater = ServiceAutoUpdater()
     console.print("[bold]Machina API[/bold]")
     console.print(f"  Host: {escape(host)}")
     console.print(f"  Port: {port}")
@@ -951,6 +952,7 @@ def serve(
         console.print("[dim]Press Ctrl+C to stop[/dim]")
         console.print()
 
+        service_updater.start()
         try:
             uvicorn.run(
                 "machina.api.app:create_app",
@@ -961,6 +963,8 @@ def serve(
             )
         except KeyboardInterrupt:
             console.print("\n[dim]Server stopped.[/dim]")
+        finally:
+            service_updater.stop()
     finally:
         release_db_lease(db_lease)
 

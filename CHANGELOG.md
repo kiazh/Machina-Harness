@@ -1,5 +1,11 @@
 # Release notes
 
+## 2.10.20 - 2026-12-23
+
+- Fixed auto-update when the Machina workbench is closed: the detached `machina service` now checks for newer releases in the background (first check after 15 seconds, then every 15 minutes by default), installs the verified release, and restarts itself into the new runtime. Previously only an interactive `machina` launch or manual `machina update` checked for updates, leaving the background service on the old runtime forever.
+- Package-install runs now pass the Node launcher and effective auto-update decision to the runtime; service updates also work with older launchers (`.env` fallback plus launcher discovery) and source-checkout services fast-forward clean `origin/main`.
+- Explicit `machina update` and interactive launches keep working. `MACHINA_AUTO_UPDATE=0` disables launch and background checks; `MACHINA_AUTO_UPDATE_INTERVAL_SECONDS` and `MACHINA_AUTO_UPDATE_INITIAL_DELAY_SECONDS` override the service cadence. No API contracts changed.
+
 ## 2.10.19 - 2026-12-23
 
 - Removed both static PWA shells: `/maki/` and `/pwa/`, along with their routes, assets, tests, docs, and the bundled Bricolage Grotesque font/OFL notice. Both paths now return 404.

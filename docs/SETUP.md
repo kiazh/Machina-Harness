@@ -139,6 +139,18 @@ machina             # open the TUI
 Connector connection health is reported by `/mcp`; a saved OAuth starter is
 configured but not connected until the human authorizes it there.
 
+## Updates
+
+Clean source checkouts fast-forward `origin/main` at interactive launch. Package
+installs check the published release at interactive launch, via
+`machina update`, and in the detached `machina service` background process.
+When the workbench is closed, the managed service checks periodically, installs
+the verified release, and restarts itself into the new runtime. Set
+`MACHINA_AUTO_UPDATE=0` to disable launch and background update checks; the
+managed-service cadence defaults to 900 seconds and can be overridden with
+`MACHINA_AUTO_UPDATE_INTERVAL_SECONDS` (and
+`MACHINA_AUTO_UPDATE_INITIAL_DELAY_SECONDS` for startup).
+
 ## Guided uninstall
 
 `machina uninstall` shows an inventory first, then offers three modes:

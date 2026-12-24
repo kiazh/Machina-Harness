@@ -22,6 +22,9 @@ _VERSION_RE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 #: Auto-update pins are exact commit identities, never branch prefixes.
 _COMMIT_PIN_RE = re.compile(r"^[0-9a-f]{40}$")
 _UPDATE_STATE = "machina-update-state.json"
+_DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
+_DEFAULT_SERVICE_UPDATE_INITIAL_DELAY = 15.0
+_DEFAULT_SERVICE_UPDATE_INTERVAL = 900.0
 
 _PIN_ENV_VARS = (
     "MACHINA_UPDATE_PIN",
@@ -40,15 +43,19 @@ _ALLOW_UNPINNED_ENV_VARS = (
 )
 
 
-def _update_settings(root: Path) -> dict[str, str]:
-    # The console entry point checks for updates before Config loads dotenv.
-    # Use the installed checkout, independent of the active workspace.
+def _env_file_values(root: Path) -> dict[str, str]:
     from machina.security.env_file import find_env_file, read_env_values
 
     try:
-        values = read_env_values(find_env_file(root))
+        return read_env_values(find_env_file(root))
     except (OSError, ValueError):
-        values = {}
+        return {}
+
+
+def _update_settings(root: Path) -> dict[str, str]:
+    # The console entry point checks for updates before Config loads dotenv.
+    # Use the installed checkout, independent of the active workspace.
+    values = _env_file_values(root)
     return {
         name: os.environ.get(name, values.get(name, ""))
         for name in ("MACHINA_AUTO_UPDATE", *_PIN_ENV_VARS, *_ALLOW_UNPINNED_ENV_VARS)
@@ -461,18 +468,26 @@ class _UpdateSpinner:
         print(message, file=sys.stderr)
 
 
+class _BackgroundStatus:
+    """No-op update status for the non-interactive managed-service check."""
+
+    def set(self, label: str, detail: str | None = None) -> None:
+        return None
+
+    def finish(self, message: str, tone: str = "plain") -> None:
+        return None
+
+    def clear(self) -> None:
+        return None
+
+
 def auto_update(*, force: bool = False) -> None:
     """Fast-forward a clean checkout to origin/main and re-exec once.
 
     ``force`` is for the explicit ``machina update`` command; launch-time
     auto-update stays quiet for CI and non-interactive output.
     """
-    if not force and os.environ.get("MACHINA_AUTO_UPDATE", "1").strip().lower() in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }:
+    if not force and os.environ.get("MACHINA_AUTO_UPDATE", "1").strip().lower() in _DISABLED_VALUES:
         return
     # One-shot guard for the process that re-execs after an update. The next
     # real launch checks again; this child must not fetch twice.
@@ -484,7 +499,7 @@ def auto_update(*, force: bool = False) -> None:
     if root is None:
         return
     settings = _update_settings(root)
-    if not force and settings["MACHINA_AUTO_UPDATE"].strip().lower() in {"0", "false", "no", "off"}:
+    if not force and settings["MACHINA_AUTO_UPDATE"].strip().lower() in _DISABLED_VALUES:
         return
 
     status = _UpdateSpinner("Fetching origin/main", "checking for new commits").start()
@@ -494,9 +509,261 @@ def auto_update(*, force: bool = False) -> None:
         status.clear()
 
 
+def _background_auto_update_enabled(root: Path) -> bool:
+    """Respect user opt-out without letting the launcher's child guard disable it.
+
+    The npm launcher runs installed runtimes with ``MACHINA_AUTO_UPDATE=0`` so
+    the Python checkout updater does not run a second time. The managed-service
+    loop receives its own ``MACHINA_SERVICE_AUTO_UPDATE`` decision and also
+    honors an explicit opt-out in the installed ``.env``. Older launchers do
+    not pass the service flag yet, so for their package-install children fall
+    back to the ``.env`` setting instead of the child guard.
+    """
+    settings = _update_settings(root)
+    file_values = _env_file_values(root)
+    file_disabled = file_values.get("MACHINA_AUTO_UPDATE", "").strip().lower() in _DISABLED_VALUES
+    service_flag = os.environ.get("MACHINA_SERVICE_AUTO_UPDATE", "").strip().lower()
+    if service_flag:
+        return service_flag not in _DISABLED_VALUES and not file_disabled
+    if os.environ.get("MACHINA_INSTALL_DIR", "").strip():
+        return not file_disabled
+    return settings["MACHINA_AUTO_UPDATE"].strip().lower() not in _DISABLED_VALUES
+
+
+def _node_launcher_candidate(path: Path) -> list[str] | None:
+    try:
+        resolved = path.resolve()
+        if not resolved.is_file():
+            return None
+        with resolved.open("rb") as handle:
+            head = handle.read(256)
+    except OSError:
+        return None
+    first_line = head.split(b"\n", 1)[0].lower()
+    if b"node" not in first_line and resolved.suffix != ".cjs":
+        return None
+    node = os.environ.get("MACHINA_NODE", "").strip() or shutil.which("node")
+    if not node:
+        return None
+    return [node, str(resolved)]
+
+
+def _discover_package_launcher() -> list[str] | None:
+    seen: set[Path] = set()
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        candidate = Path(entry) / "machina"
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        command = _node_launcher_candidate(candidate)
+        if command is not None:
+            return command
+    return None
+
+
+def _package_launcher_command() -> list[str] | None:
+    script = os.environ.get("MACHINA_LAUNCHER", "").strip()
+    if not script:
+        return None
+    path = Path(script).expanduser()
+    try:
+        if not path.is_file():
+            return None
+    except OSError:
+        return None
+    node = os.environ.get("MACHINA_NODE", "").strip() or shutil.which("node")
+    if not node:
+        return None
+    return [node, str(path)]
+
+
+def _launcher_version(command: list[str]) -> str | None:
+    result = _run([*command, "--version"], cwd=Path.cwd(), timeout=15)
+    if result is None or result.returncode != 0:
+        return None
+    match = re.search(r"\bMachina\s+v?([0-9][0-9A-Za-z.+-]*)", result.stdout)
+    return match.group(1) if match else None
+
+
+def auto_update_background() -> str | None:
+    """Check once and apply an available update without an interactive UI.
+
+    Package installs delegate to the verified npm launcher; clean source
+    checkouts use the pinned/unpinned checkout updater. Returns the version
+    that should now be restarted into when an update was installed, else None.
+    """
+    from machina import __version__
+
+    root = _repo_root() or Path.cwd()
+    if not _background_auto_update_enabled(root):
+        return None
+    checkout = _repo_root()
+    launcher = _package_launcher_command()
+    if launcher is None and checkout is None:
+        launcher = _discover_package_launcher()
+    if launcher is not None:
+        updated = _run([*launcher, "update"], cwd=Path.cwd(), timeout=300)
+        if updated is None:
+            return None
+        if updated.returncode != 0:
+            detail = (updated.stderr or updated.stdout or "").strip().splitlines()
+            if detail:
+                print(f"Machina auto-update failed: {detail[-1]}", file=sys.stderr)
+            return None
+        active = _launcher_version(launcher)
+        return active if active and active != __version__ else None
+    if checkout is None:
+        return None
+    return _check_and_apply_update(
+        checkout,
+        _BackgroundStatus(),
+        settings=_update_settings(checkout),
+        reexec=False,
+        announce_restart=False,
+    )
+
+
+def _package_runtime_path(version: str) -> Path:
+    root = Path(os.environ.get("MACHINA_HOME") or Path.home() / ".machina").expanduser()
+    return root / "package-install" / version
+
+
+def _runtime_executable(checkout: Path) -> Path:
+    if os.name == "nt":
+        return checkout / ".venv" / "Scripts" / "machina.exe"
+    return checkout / ".venv" / "bin" / "machina"
+
+
+def _restart_target(version: str) -> tuple[list[str], dict[str, str]] | None:
+    """Command and env overrides that restart the managed service on a new runtime."""
+    checkout = _package_runtime_path(version)
+    executable = _runtime_executable(checkout)
+    if executable.is_file():
+        return (
+            [str(executable), "service", "restart"],
+            {
+                "MACHINA_UI_DIR": str(checkout / "ui"),
+                "MACHINA_INSTALL_DIR": str(checkout),
+            },
+        )
+    launcher = _package_launcher_command()
+    if launcher is None and _repo_root() is None:
+        launcher = _discover_package_launcher()
+    if launcher is not None:
+        return ([*launcher, "service", "restart"], {})
+    if _repo_root() is not None:
+        return ([sys.executable, "-m", "machina", "service", "restart"], {})
+    return None
+
+
+def _env_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+class ServiceAutoUpdater:
+    """Periodic update check for the detached managed service.
+
+    The workbench can be closed while ``machina serve`` keeps Maki and paired
+    devices available. This loop checks for a newer signed release, installs
+    it, and spawns a detached ``service restart`` so the running backend moves
+    to the new runtime without requiring an interactive launch.
+    """
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        if os.environ.get("MACHINA_SERVICE_MANAGED") != "1":
+            return False
+        self._thread = threading.Thread(
+            target=self._run,
+            name="machina-service-update",
+            daemon=True,
+        )
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        initial = _env_seconds(
+            "MACHINA_AUTO_UPDATE_INITIAL_DELAY_SECONDS", _DEFAULT_SERVICE_UPDATE_INITIAL_DELAY
+        )
+        if self._stop.wait(initial):
+            return
+        interval = _env_seconds(
+            "MACHINA_AUTO_UPDATE_INTERVAL_SECONDS", _DEFAULT_SERVICE_UPDATE_INTERVAL
+        )
+        while not self._stop.is_set():
+            updated = self._check_once()
+            if updated and self._restart(updated):
+                return
+            if self._stop.wait(interval):
+                return
+
+    def _check_once(self) -> str | None:
+        try:
+            return auto_update_background()
+        except Exception as error:
+            print(f"Machina auto-update check failed: {error}", file=sys.stderr)
+            return None
+
+    def _restart(self, version: str) -> bool:
+        target = _restart_target(version)
+        if target is None:
+            return False
+        command, overrides = target
+        print(
+            f"Auto-updated Machina to v{version}; restarting the background service.",
+            flush=True,
+        )
+        env = {**os.environ, **overrides}
+        kwargs: dict[str, object] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "env": env,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+            )
+        else:
+            kwargs["start_new_session"] = True
+        try:
+            subprocess.Popen(command, **kwargs)
+        except OSError as error:
+            print(
+                f"Machina updated to v{version}, but the service restart failed: {error}",
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+
 def _check_and_apply_update(
-    root: Path, status: _UpdateSpinner, *, settings: dict[str, str], reexec: bool = True
-) -> None:
+    root: Path,
+    status: _UpdateSpinner | _BackgroundStatus,
+    *,
+    settings: dict[str, str],
+    reexec: bool = True,
+    announce_restart: bool = True,
+) -> str | None:
     pin = _configured_pin(settings)
     allow_unpinned = _allow_unpinned_updates(settings)
     if pin is None and not allow_unpinned:
@@ -505,7 +772,7 @@ def _check_and_apply_update(
             "Set MACHINA_UPDATE_PIN=<commit> (or MACHINA_UPDATE_ALLOW_UNPINNED=1) to enable."
         )
         status.finish(message, "warning")
-        return
+        return None
     if pin is not None:
         pin = pin.strip().lower()
         if not _COMMIT_PIN_RE.fullmatch(pin):
@@ -514,12 +781,12 @@ def _check_and_apply_update(
                 f"commit SHA, got {pin!r}. A short prefix is ambiguous.",
                 "error",
             )
-            return
+            return None
     fetched = _fetch_origin(root)
     if fetched is None or fetched.returncode != 0:
         message = "Could not check for updates; continuing on the local version."
         status.finish(message, "error")
-        return
+        return None
     remote_head_result = _run(["git", "rev-parse", "origin/main"], cwd=root, timeout=5)
     remote_head = (
         remote_head_result.stdout.strip()
@@ -533,7 +800,7 @@ def _check_and_apply_update(
                 f"commit {pin!r} (got {remote_head or 'unknown'})."
             )
             status.finish(message, "error")
-            return
+            return None
     remote = _run(["git", "show", "origin/main:pyproject.toml"], cwd=root, timeout=5)
     remote_version = None
     if remote is not None and remote.returncode == 0:
@@ -552,12 +819,12 @@ def _check_and_apply_update(
     message = "Could not read origin/main; continuing on the local version."
     if counts is None or counts.returncode != 0:
         status.finish(message, "error")
-        return
+        return None
     try:
         ahead, behind = (int(part) for part in counts.stdout.split())
     except ValueError:
         status.finish(message, "error")
-        return
+        return None
 
     from machina import __version__
 
@@ -565,7 +832,7 @@ def _check_and_apply_update(
     if behind == 0:
         message = f"Machina is up to date (v{__version__})."
         status.finish(message, "success")
-        return
+        return None
     if ahead > 0:
         # Local commits are not on origin/main, so a fast-forward would
         # discard them. Leave that decision to the operator.
@@ -574,7 +841,7 @@ def _check_and_apply_update(
             "skipping auto-update."
         )
         status.finish(message, "warning")
-        return
+        return None
 
     dirty = _run(["git", "status", "--porcelain"], cwd=root, timeout=5)
     if dirty is None or dirty.returncode != 0 or dirty.stdout.strip():
@@ -583,7 +850,7 @@ def _check_and_apply_update(
             "not pulling automatically."
         )
         status.finish(message, "warning")
-        return
+        return None
 
     status.set(
         "Updating checkout", f"{behind} new {noun} · v{__version__} -> {remote_version or '?'}"
@@ -601,7 +868,7 @@ def _check_and_apply_update(
     if pulled is None or pulled.returncode != 0:
         message = "Could not fast-forward; continuing on the local version."
         status.finish(message, "error")
-        return
+        return None
     updated = _run(["git", "rev-parse", "HEAD"], cwd=root, timeout=5)
     updated_commit = (
         updated.stdout.strip() if updated is not None and updated.returncode == 0 else ""
@@ -634,8 +901,9 @@ def _check_and_apply_update(
         )
     else:
         status.finish(f"Updated Machina{version_note} ({behind} new {noun}).", "success")
-        print("Restart Machina to use the updated version.", file=sys.stderr)
-        return
+        if announce_restart:
+            print("Restart Machina to use the updated version.", file=sys.stderr)
+        return remote_version or __version__
     # The re-exec runs this module again; the marker is fresh, so suppress the
     # cached status it would otherwise print over the new UI's first frame.
     os.environ["MACHINA_UPDATE_REEXEC"] = "1"

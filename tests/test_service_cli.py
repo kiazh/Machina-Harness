@@ -49,6 +49,7 @@ def test_spawn_preserves_virtualenv_python_symlink(monkeypatch, tmp_path) -> Non
     service._spawn("127.0.0.1", 9000)
 
     assert popen.call_args.args[0][:3] == [str(python), "-m", "machina"]
+    assert popen.call_args.kwargs["env"]["MACHINA_SERVICE_MANAGED"] == "1"
 
 
 def test_service_start_fails_when_live_http_server_is_unready(monkeypatch) -> None:

@@ -487,3 +487,177 @@ def test_fetch_creates_origin_main_for_a_tag_pinned_installer_clone(
 
     assert result is not None and result.returncode == 0
     assert _git(checkout, "rev-parse", "origin/main").stdout.strip() == remote_head
+
+
+def _background_env(monkeypatch, tmp_path: Path, env_text: str = "") -> Path:
+    env_file = tmp_path / ".env"
+    env_file.write_text(env_text, encoding="utf-8")
+    monkeypatch.setenv("MACHINA_ENV_FILE", str(env_file))
+    for name in (
+        "MACHINA_AUTO_UPDATE",
+        "MACHINA_SERVICE_AUTO_UPDATE",
+        "MACHINA_INSTALL_DIR",
+        "MACHINA_LAUNCHER",
+        "MACHINA_NODE",
+        "MACHINA_HOME",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return env_file
+
+
+def test_background_update_delegates_to_launcher_and_reports_new_version(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _background_env(monkeypatch, tmp_path)
+    launcher = tmp_path / "machina.cjs"
+    launcher.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    monkeypatch.setenv("MACHINA_LAUNCHER", str(launcher))
+    monkeypatch.setenv("MACHINA_NODE", "/usr/bin/node")
+    monkeypatch.setenv("MACHINA_SERVICE_AUTO_UPDATE", "1")
+    monkeypatch.setattr(update, "_repo_root", lambda: None)
+    calls: list[list[str]] = []
+
+    def fake_run(args, *, cwd, timeout):
+        calls.append(list(args))
+        if args[-1] == "update":
+            return subprocess.CompletedProcess(args, 0, "Updated Machina v2.10.19 -> v99.0.0\n", "")
+        if args[-1] == "--version":
+            return subprocess.CompletedProcess(args, 0, "Machina 99.0.0\n", "")
+        raise AssertionError(args)
+
+    monkeypatch.setattr(update, "_run", fake_run)
+
+    assert update.auto_update_background() == "99.0.0"
+    assert calls == [
+        ["/usr/bin/node", str(launcher), "update"],
+        ["/usr/bin/node", str(launcher), "--version"],
+    ]
+
+
+def test_background_update_respects_disable_settings(monkeypatch, tmp_path: Path) -> None:
+    _background_env(monkeypatch, tmp_path, "MACHINA_AUTO_UPDATE=0\n")
+    launcher = tmp_path / "machina.cjs"
+    launcher.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    monkeypatch.setenv("MACHINA_LAUNCHER", str(launcher))
+    monkeypatch.setenv("MACHINA_NODE", "/usr/bin/node")
+    monkeypatch.setattr(update, "_repo_root", lambda: None)
+    monkeypatch.setattr(
+        update,
+        "_run",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("update ran")),
+    )
+
+    assert update.auto_update_background() is None
+
+    _background_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACHINA_LAUNCHER", str(launcher))
+    monkeypatch.setenv("MACHINA_NODE", "/usr/bin/node")
+    monkeypatch.setenv("MACHINA_SERVICE_AUTO_UPDATE", "off")
+    assert update.auto_update_background() is None
+
+
+def test_background_update_old_launcher_child_guard_still_allows_env_file(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _background_env(monkeypatch, tmp_path, "# MACHINA_AUTO_UPDATE=1\n")
+    monkeypatch.setenv("MACHINA_AUTO_UPDATE", "0")
+    monkeypatch.setenv("MACHINA_INSTALL_DIR", str(tmp_path / "package-install" / "2.10.20"))
+
+    assert update._background_auto_update_enabled(tmp_path) is True
+
+
+def test_discover_package_launcher_skips_shell_shim_and_finds_node_launcher(
+    monkeypatch, tmp_path: Path
+) -> None:
+    shim_dir = tmp_path / "shim"
+    shim_dir.mkdir()
+    shim = shim_dir / "machina"
+    shim.write_text('#!/usr/bin/env sh\nexec "/tmp/runtime/machina" "$@"\n', encoding="utf-8")
+    launcher_dir = tmp_path / "launcher"
+    launcher_dir.mkdir()
+    launcher = launcher_dir / "machina"
+    launcher.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    monkeypatch.setenv("MACHINA_NODE", "/usr/bin/node")
+    monkeypatch.setenv("PATH", f"{shim_dir}{update.os.pathsep}{launcher_dir}")
+
+    assert update._discover_package_launcher() == ["/usr/bin/node", str(launcher.resolve())]
+
+
+def test_background_update_fast_forwards_checkout_without_restart_message(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    checkout = _repo_pair(tmp_path)
+    _background_env(monkeypatch, tmp_path, "MACHINA_UPDATE_ALLOW_UNPINNED=1\n")
+    monkeypatch.setattr(update, "_repo_root", lambda: checkout)
+    monkeypatch.setattr(update, "_package_launcher_command", lambda: None)
+    monkeypatch.setattr(update, "_discover_package_launcher", lambda: None)
+    _skip_pip(monkeypatch)
+
+    assert update.auto_update_background() == "99.0.0"
+    assert (checkout / "app.py").read_text(encoding="utf-8") == "value = 2\n"
+    assert "Restart Machina" not in capsys.readouterr().err
+
+
+def test_service_auto_updater_restarts_after_update(monkeypatch, tmp_path: Path) -> None:
+    updater = update.ServiceAutoUpdater()
+    monkeypatch.setenv("MACHINA_SERVICE_MANAGED", "1")
+    monkeypatch.setenv("MACHINA_AUTO_UPDATE_INITIAL_DELAY_SECONDS", "0")
+    monkeypatch.setenv("MACHINA_AUTO_UPDATE_INTERVAL_SECONDS", "0")
+    monkeypatch.setattr(update, "auto_update_background", lambda: "99.0.0")
+    monkeypatch.setattr(
+        update,
+        "_restart_target",
+        lambda version: (["new-machina", "service", "restart"], {"MACHINA_UI_DIR": "/new/ui"}),
+    )
+    calls: list[tuple[list[str], dict]] = []
+
+    def fake_popen(command, **kwargs):
+        calls.append((list(command), kwargs))
+        return object()
+
+    monkeypatch.setattr(update.subprocess, "Popen", fake_popen)
+
+    assert updater.start() is True
+    assert updater._thread is not None
+    updater._thread.join(timeout=2)
+    assert not updater._thread.is_alive()
+    assert len(calls) == 1
+    command, kwargs = calls[0]
+    assert command == ["new-machina", "service", "restart"]
+    assert kwargs["env"]["MACHINA_UI_DIR"] == "/new/ui"
+    assert kwargs["stdin"] == update.subprocess.DEVNULL
+    assert kwargs["stdout"] == update.subprocess.DEVNULL
+    assert kwargs["stderr"] == update.subprocess.DEVNULL
+    if update.os.name == "nt":
+        assert kwargs["creationflags"]
+    else:
+        assert kwargs["start_new_session"] is True
+
+
+def test_service_auto_updater_requires_managed_service(monkeypatch) -> None:
+    monkeypatch.delenv("MACHINA_SERVICE_MANAGED", raising=False)
+
+    assert update.ServiceAutoUpdater().start() is False
+
+
+def test_restart_target_prefers_installed_runtime_with_env_overrides(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / ".machina"
+    checkout = home / "package-install" / "99.0.0"
+    executable = update._runtime_executable(checkout)
+    executable.parent.mkdir(parents=True)
+    executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    executable.chmod(0o755)
+    monkeypatch.setenv("MACHINA_HOME", str(home))
+    monkeypatch.setattr(update, "_repo_root", lambda: None)
+
+    target = update._restart_target("99.0.0")
+
+    assert target is not None
+    command, overrides = target
+    assert command == [str(executable), "service", "restart"]
+    assert overrides == {
+        "MACHINA_UI_DIR": str(checkout / "ui"),
+        "MACHINA_INSTALL_DIR": str(checkout),
+    }
