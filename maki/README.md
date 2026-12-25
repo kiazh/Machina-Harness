@@ -21,7 +21,7 @@ Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the 
 ## Architecture
 
 - `src/main.rs`: Tauri setup, tray, global shortcuts (`CmdOrCtrl+Shift+Space` to open, `CmdOrCtrl+Shift+M` for voice), window lifecycle.
-- `src/windows.rs`: notch and overlay window placement, hardware notch metrics, hover/glance/panel transitions. On macOS the window class overrides `constrainFrameRect:toScreen:`, raises the strip to screen-saver level, and joins every Space so the plate covers the real cutout instead of being clamped below the menu bar.
+- `src/windows.rs`: notch and overlay window placement, hardware notch metrics, hover/glance/panel transitions. The presence window is a fixed transparent canvas centered at the top of the display; the notch plate and surface live inside it and the window never moves or resizes on hover or collapse, which prevents a one-frame WebKit viewport lag from shifting the plate. Outside the active pointer region the window ignores mouse events so clicks pass through. On macOS the window class overrides `constrainFrameRect:toScreen:`, raises the strip to screen-saver level, and joins every Space so the plate covers the real cutout instead of being clamped below the menu bar.
 - `src/state.rs`: in-memory core state, settings persistence, compact/full snapshot contract for the renderer.
 - `src/gateway.rs`: loopback-only std `TcpStream` HTTP/RPC client, token refresh per call, chunked responses, and `machina service start` recovery.
 - `src/turns.rs`: prompt turns (`resident.prompt` → `resident.reply`/history fallback), queueing, Stop/Esc/"no" cancellation, screen capture attachments for screen questions, follow-up and overlay drawing.

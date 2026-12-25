@@ -213,6 +213,8 @@ pub struct Core {
     pub desktop: DesktopState,
     pub desktop_cancelling: bool,
     pub overlay_ready: bool,
+    pub presence_active_height: f64,
+    pub accepts_pointer: bool,
 }
 
 impl Core {
@@ -254,6 +256,8 @@ impl Core {
             desktop: DesktopState::default(),
             desktop_cancelling: false,
             overlay_ready: false,
+            presence_active_height: 0.0,
+            accepts_pointer: false,
         }
     }
 

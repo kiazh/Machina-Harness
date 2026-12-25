@@ -89,49 +89,55 @@ fn entry_failed(entry: &Value) -> bool {
     entry.get("failed").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-fn find_reply_entry(entries: &[Value], turn_id: &str, accepted_at: Option<&str>, previous_assistant: Option<&str>) -> Option<Value> {
+fn find_reply_entry(
+    entries: &[Value],
+    turn_id: &str,
+    accepted_at: Option<&str>,
+    known_assistant_ids: &std::collections::HashSet<String>,
+) -> Option<Value> {
+    let assistant_nonempty = |entry: &&Value| {
+        entry_role(entry) == "assistant" && !entry_content(entry).is_empty()
+    };
     // 1. Matching turn id.
     if let Some(found) = entries.iter().find(|entry| {
-        entry_role(entry) == "assistant"
+        assistant_nonempty(entry)
             && entry
                 .get("turnId")
                 .or_else(|| entry.get("turn_id"))
                 .and_then(|v| v.as_str())
                 .map(|id| id == turn_id)
                 .unwrap_or(false)
-            && !entry_content(entry).is_empty()
     }) {
         return Some(found.clone());
     }
-    // 2. Created at or after accepted time.
+    // 2. Created at or after the accepted time.
     if let Some(accepted) = accepted_at {
         if let Some(found) = entries.iter().find(|entry| {
-            entry_role(entry) == "assistant"
+            assistant_nonempty(entry)
                 && entry
                     .get("createdAt")
                     .or_else(|| entry.get("created_at"))
                     .and_then(|v| v.as_str())
                     .map(|created| created >= accepted)
                     .unwrap_or(false)
-                && !entry_content(entry).is_empty()
         }) {
             return Some(found.clone());
         }
     }
-    // 3. Any new assistant message after the previous one.
-    if let Some(previous) = previous_assistant {
-        if let Some(found) = entries.iter().find(|entry| {
-            entry_role(entry) == "assistant"
-                && entry_id(entry).as_deref() != Some(previous)
-                && !entry_content(entry).is_empty()
-        }) {
-            return Some(found.clone());
-        }
+    // 3. Any assistant entry whose id was not present before the prompt.
+    if let Some(found) = entries.iter().find(|entry| {
+        assistant_nonempty(entry)
+            && entry_id(entry)
+                .map(|id| !known_assistant_ids.contains(&id))
+                .unwrap_or(false)
+    }) {
+        return Some(found.clone());
     }
-    entries
-        .iter()
-        .find(|entry| entry_role(entry) == "assistant" && !entry_content(entry).is_empty())
-        .cloned()
+    // Only when no prior assistant history existed at all may we take the newest.
+    if known_assistant_ids.is_empty() {
+        return entries.iter().find(assistant_nonempty).cloned();
+    }
+    None
 }
 
 fn schedule_settle(app: AppHandle, state: Arc<AppState>, delay_ms: u64) {
@@ -207,13 +213,19 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
     };
     let before = state
         .gateway
-        .call("session.history", json!({"sessionId": session_id, "limit": 8}))
+        .call("session.history", json!({"sessionId": session_id, "limit": 40}))
         .unwrap_or(Value::Null);
-    let previous_assistant = before
+    let known_assistant_ids: std::collections::HashSet<String> = before
         .get("entries")
         .and_then(|v| v.as_array())
-        .and_then(|entries| entries.iter().find(|e| entry_role(e) == "assistant"))
-        .and_then(entry_id);
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| entry_role(entry) == "assistant")
+                .filter_map(entry_id)
+                .collect()
+        })
+        .unwrap_or_default();
     let image = if mentions_screen(&text) {
         crate::native::capture_screen_image(&state)
     } else {
@@ -256,6 +268,13 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
             turn.turn_id = Some(turn_id.clone());
         }
     }
+    let lookup_by_turn = {
+        let core = state.core.lock().unwrap();
+        core.status
+            .as_ref()
+            .and_then(|status| status.get("replyByTurn").and_then(|v| v.as_bool()))
+            .unwrap_or(true)
+    };
     let mut reply_entry: Option<Value> = None;
     for attempt in 0..1400 {
         thread::sleep(Duration::from_millis(if attempt == 0 { 70 } else { 110 }));
@@ -266,25 +285,35 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
                 return;
             }
         }
-        let mut pending = true;
-        if let Ok(reply) = state.gateway.call("resident.reply", json!({"sessionId": session_id, "turnId": turn_id})) {
-            let reply_state = reply.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            if reply_state == "finished" {
-                if let Some(entry) = reply.get("entry").filter(|v| v.is_object()) {
-                    reply_entry = Some(entry.clone());
-                    break;
+        let mut query_history = !lookup_by_turn;
+        if lookup_by_turn {
+            match state.gateway.call("resident.reply", json!({"sessionId": session_id, "turnId": turn_id})) {
+                Ok(reply) => {
+                    let reply_state = reply.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                    if reply_state == "finished" {
+                        if let Some(entry) = reply.get("entry").filter(|v| v.is_object()) {
+                            reply_entry = Some(entry.clone());
+                            break;
+                        }
+                        query_history = true;
+                    } else if reply_state != "running" {
+                        query_history = true;
+                    }
                 }
-                pending = false;
-            } else if reply_state != "running" {
-                pending = false;
+                Err(error) => {
+                    if error.kind == "network" || error.kind == "auth" {
+                        continue;
+                    }
+                    query_history = true;
+                }
             }
         }
-        if pending && attempt % 4 != 0 {
+        if !query_history || attempt % 3 != 0 {
             continue;
         }
         if let Ok(history) = state.gateway.call("session.history", json!({"sessionId": session_id, "limit": 40})) {
             if let Some(entries) = history.get("entries").and_then(|v| v.as_array()) {
-                if let Some(found) = find_reply_entry(entries, &turn_id, accepted_at.as_deref(), previous_assistant.as_deref()) {
+                if let Some(found) = find_reply_entry(entries, &turn_id, accepted_at.as_deref(), &known_assistant_ids) {
                     reply_entry = Some(found);
                     break;
                 }
@@ -547,5 +576,36 @@ mod tests {
             assert_eq!(bytes[14], b'4');
             assert!(matches!(bytes[19], b'8' | b'9' | b'a' | b'b'));
         }
+    }
+
+    #[test]
+    fn reply_lookup_never_returns_a_known_stale_assistant_entry() {
+        use std::collections::HashSet;
+        let mut known = HashSet::new();
+        known.insert("old-1".to_string());
+        known.insert("old-2".to_string());
+        let entries = vec![
+            json!({"id": "user-new", "role": "user", "content": "Reply with exactly: pong"}),
+            json!({"id": "old-1", "role": "assistant", "content": "stale reply", "turnId": "t-old"}),
+            json!({"id": "old-2", "role": "assistant", "content": "older reply", "turnId": "t-older"}),
+        ];
+        assert!(find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), &known).is_none());
+    }
+
+    #[test]
+    fn reply_lookup_prefers_turn_id_then_new_assistant_id() {
+        use std::collections::HashSet;
+        let mut known = HashSet::new();
+        known.insert("old-1".to_string());
+        let entries = vec![
+            json!({"id": "new-1", "role": "assistant", "content": "pong", "turnId": "t-new"}),
+            json!({"id": "old-1", "role": "assistant", "content": "stale", "turnId": "t-old"}),
+        ];
+        let with_turn = find_reply_entry(&entries, "t-new", Some("2026-12-25T00:00:00Z"), &known).unwrap();
+        assert_eq!(with_turn["content"], "pong");
+        let without_turn_id = find_reply_entry(&entries, "other", Some("2026-12-25T00:00:00Z"), &known).unwrap();
+        assert_eq!(without_turn_id["content"], "pong");
+        let no_accepted = find_reply_entry(&entries, "other", None, &known).unwrap();
+        assert_eq!(no_accepted["content"], "pong");
     }
 }

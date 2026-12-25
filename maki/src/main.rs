@@ -62,15 +62,10 @@ fn create_windows(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
     let (mx, my, mw, mh) = windows::monitor_logical(app);
     let (w, h, x, y) = {
         let core = state.core.lock().unwrap();
-        let metrics = windows::shell_metrics(state, &core, mw, mh);
-        let w = metrics["compactWidth"].as_f64().unwrap_or(264.0);
-        let h = metrics["compactHeight"].as_f64().unwrap_or(32.0);
-        let x = mx + (mw - w) / 2.0;
-        let top = my + if state.platform == "win32" { 2.0 } else { 0.0 };
-        (w, h, x, top)
+        windows::presence_fixed_bounds(state, &core, mx, my, mw, mh)
     };
     if std::env::var("MAKI_TRACE").ok().as_deref() == Some("1") {
-        eprintln!("[maki] create_windows compact={w}x{h} at {x},{y} monitor={mw}x{mh}");
+        eprintln!("[maki] create_windows fixed={w}x{h} at {x},{y} monitor={mw}x{mh}");
     }
     let presence = WebviewWindowBuilder::new(app, "presence", WebviewUrl::App("presence.html".into()))
         .title("Maki")
@@ -88,6 +83,7 @@ fn create_windows(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
         .build()?;
     windows::allow_window_over_notch(&presence, 1002);
     windows::allow_first_mouse(&presence);
+    let _ = presence.set_ignore_cursor_events(true);
 
     let overlay = WebviewWindowBuilder::new(app, "overlay-main", WebviewUrl::App("overlay.html".into()))
         .title("Maki overlay")

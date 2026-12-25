@@ -79,6 +79,15 @@ fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
             crate::actions::handle_action(app, state, &payload);
             json!({"ok": true})
         }
+        "overlay" => {
+            let visual = request.get("visual").and_then(|v| v.as_bool()).unwrap_or(true);
+            crate::windows::send_overlay_command(app, state, payload, visual);
+            json!({"ok": true})
+        }
+        "native" => {
+            let timeout = request.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(8000);
+            crate::native::run_input(state, payload, timeout)
+        }
         "hover" => {
             let value = request.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
             crate::windows::handle_notch_hover(app, state, value);

@@ -351,7 +351,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
             }
 
             if now >= next_pointer {
-                next_pointer = now + 35;
+                next_pointer = now + 16;
                 if let Some((x, y)) = windows::presence_local_pointer(&app, &state) {
                     if (x - last_pointer.0).abs() >= 0.4 || (y - last_pointer.1).abs() >= 0.4 {
                         last_pointer = (x, y);
@@ -408,7 +408,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     crate::desktop::poll_pending(&app, &state, now);
                 }
             }
-            thread::sleep(Duration::from_millis(45));
+            thread::sleep(Duration::from_millis(16));
         }
     });
 }

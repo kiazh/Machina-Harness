@@ -75,7 +75,7 @@ fn looks_like_url(name: &str) -> bool {
     if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.") {
         return true;
     }
-    if name.contains(char::is_whitespace) || name.contains('/') {
+    if lower.ends_with(".app") || name.contains(char::is_whitespace) || name.contains('/') {
         return false;
     }
     if let Some((host, tld)) = lower.rsplit_once('.') {
@@ -255,6 +255,9 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
                 break;
             }
         }
+        if name.to_lowercase().ends_with(".app") && name.len() > 4 {
+            name = name[..name.len() - 4].trim().to_string();
+        }
         if name.is_empty() || name.chars().count() > 120 || name.chars().any(|c| c.is_control()) {
             return None;
         }
@@ -334,6 +337,77 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn resolve_mac_app(name: &str) -> Option<PathBuf> {
+    let lower = name.trim().trim_end_matches(".app").to_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    let alias = match lower.as_str() {
+        "chrome" | "google chrome" => Some("Google Chrome"),
+        "vscode" | "vs code" | "code" => Some("Visual Studio Code"),
+        "edge" | "microsoft edge" => Some("Microsoft Edge"),
+        "word" => Some("Microsoft Word"),
+        "excel" => Some("Microsoft Excel"),
+        "powerpoint" => Some("Microsoft PowerPoint"),
+        "settings" | "system preferences" => Some("System Settings"),
+        "textedit" | "text edit" => Some("TextEdit"),
+        "activity" => Some("Activity Monitor"),
+        "appstore" => Some("App Store"),
+        "quicktime" => Some("QuickTime Player"),
+        _ => None,
+    };
+    let wanted: Vec<String> = if let Some(alias) = alias {
+        vec![lower.clone(), alias.to_lowercase()]
+    } else {
+        vec![lower.clone()]
+    };
+    let mut dirs: Vec<PathBuf> = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+        PathBuf::from("/System/Applications/Utilities"),
+        PathBuf::from("/Applications/Utilities"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join("Applications"));
+    }
+    let mut apps: Vec<(String, PathBuf)> = Vec::new();
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("app")).unwrap_or(false) {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    apps.push((stem.to_lowercase(), path));
+                }
+            } else if path.is_dir() {
+                // One nested level for vendor folders such as /Applications/Utilities
+                if let Ok(children) = std::fs::read_dir(&path) {
+                    for child in children.flatten() {
+                        let child_path = child.path();
+                        if child_path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("app")).unwrap_or(false) {
+                            if let Some(stem) = child_path.file_stem().and_then(|s| s.to_str()) {
+                                apps.push((stem.to_lowercase(), child_path));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (stem, path) in &apps {
+        if wanted.iter().any(|target| stem == target) {
+            return Some(path.clone());
+        }
+    }
+    for (stem, path) in &apps {
+        if wanted.iter().any(|target| stem.ends_with(&format!(" {target}")) || target.ends_with(&format!(" {stem}"))) {
+            return Some(path.clone());
+        }
+    }
+    None
+}
+
 fn run_open(target: &str) -> Result<String, String> {
     let mut url = target.to_string();
     let is_url = looks_like_url(target);
@@ -342,46 +416,57 @@ fn run_open(target: &str) -> Result<String, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let status = if is_url {
+        let try_open = |args: &[&str]| {
             Command::new("/usr/bin/open")
-                .arg(&url)
+                .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-        } else {
-            Command::new("/usr/bin/open")
-                .args(["-a", target])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
         };
-        if status.map(|s| s.success()).unwrap_or(false) {
-            return Ok(target.to_string());
+        if is_url {
+            if try_open(&[&url]) {
+                return Ok(target.to_string());
+            }
+            return Err(format!("Couldn't open {target}."));
         }
-        if !is_url {
-            // Folders or documents by path/name
-            let home = std::env::var("HOME").unwrap_or_default();
-            let expanded = if let Some(rest) = target.strip_prefix("~/") {
-                PathBuf::from(&home).join(rest)
-            } else {
-                PathBuf::from(target)
-            };
-            for candidate in [expanded, PathBuf::from(&home).join(target)] {
-                if candidate.exists() {
-                    let ok = Command::new("/usr/bin/open")
-                        .arg(&candidate)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if ok {
-                        return Ok(target.to_string());
+        let mut opened_names: Vec<String> = vec![target.trim_end_matches(".app").to_lowercase()];
+        let mut opened = try_open(&["-a", target]);
+        if !opened {
+            if let Some(app) = resolve_mac_app(target) {
+                if let Some(stem) = app.file_stem().and_then(|s| s.to_str()) {
+                    opened_names.push(stem.to_lowercase());
+                }
+                opened = try_open(&[app.to_string_lossy().as_ref()]);
+            }
+        }
+        if opened {
+            // Give LaunchServices a moment to bring the app forward so the
+            // confirmation is drawn after the app is actually on screen.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1800);
+            while std::time::Instant::now() < deadline {
+                if let Some(front) = crate::native::frontmost_app_name() {
+                    let front_lower = front.to_lowercase();
+                    if opened_names.iter().any(|name| *name == front_lower || front_lower.ends_with(name) || name.ends_with(&front_lower)) {
+                        break;
                     }
                 }
+                std::thread::sleep(std::time::Duration::from_millis(70));
+            }
+            return Ok(target.to_string());
+        }
+        // Folders or documents by path/name
+        let home = std::env::var("HOME").unwrap_or_default();
+        let expanded = if let Some(rest) = target.strip_prefix("~/") {
+            PathBuf::from(&home).join(rest)
+        } else {
+            PathBuf::from(target)
+        };
+        for candidate in [expanded, PathBuf::from(&home).join(target)] {
+            if candidate.exists() && try_open(&[candidate.to_string_lossy().as_ref()]) {
+                return Ok(target.to_string());
             }
         }
         return Err(format!("Couldn't open {target}."));
@@ -516,6 +601,8 @@ mod tests {
         assert_eq!(parse("open TextEdit", "darwin"), Some(Instant::Open { target: "TextEdit".into() }));
         assert_eq!(parse("Please open Safari.", "darwin"), Some(Instant::Open { target: "Safari".into() }));
         assert_eq!(parse("open https://example.com", "darwin"), Some(Instant::Open { target: "https://example.com".into() }));
+        assert_eq!(parse("open Chrome.app", "darwin"), Some(Instant::Open { target: "Chrome".into() }));
+        assert_eq!(parse("open example.com", "darwin"), Some(Instant::Open { target: "example.com".into() }));
         assert_eq!(parse("open the settings and turn on dark mode", "darwin"), None);
         assert_eq!(parse("open a new tab", "darwin"), None);
     }

@@ -94,13 +94,28 @@ let keyTable: [String: (CGKeyCode, CGEventFlags)] = [
     "right": (124, []),
 ]
 
+func releaseModifiers(_ flags: CGEventFlags) {
+    let modifiers: [(CGEventFlags, CGKeyCode)] = [
+        (.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59),
+    ]
+    for (flag, code) in modifiers where flags.contains(flag) {
+        if let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
+            up.flags = []
+            up.post(tap: .cghidEventTap)
+        }
+    }
+    usleep(12000)
+}
+
 func sendKey(_ name: String) -> Bool {
     guard let (code, flags) = keyTable[name] else { return false }
     for down in [true, false] {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
         event.flags = flags
         event.post(tap: .cghidEventTap)
+        usleep(12000)
     }
+    releaseModifiers(flags)
     return true
 }
 
@@ -160,6 +175,7 @@ func pressChord(_ chord: String) -> Bool {
         event.post(tap: .cghidEventTap)
         usleep(15000)
     }
+    releaseModifiers(flags)
     return true
 }
 
@@ -174,6 +190,7 @@ func sendText(_ text: String) -> Bool {
         let units = Array(String(scalar).utf16)
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { return false }
+            event.flags = []
             units.withUnsafeBufferPointer { buffer in
                 event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
             }

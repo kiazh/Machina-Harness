@@ -219,23 +219,17 @@ fn release_key(app: &AppHandle, window: &tauri::WebviewWindow) {
     }
 }
 
-fn shell_bounds(state: &AppState, core: &Core, mx: f64, my: f64, mw: f64, mh: f64) -> (f64, f64, f64, f64) {
+/// The presence window is a fixed-size transparent canvas centred at the top
+/// of the display. The notch plate (and the open surface) live inside it. By
+/// never resizing or moving the window on hover or collapse, the notch cannot
+/// shift for a frame while WebKit catches up with a new viewport width.
+pub fn presence_fixed_bounds(state: &AppState, core: &Core, mx: f64, my: f64, mw: f64, mh: f64) -> (f64, f64, f64, f64) {
     let metrics = shell_metrics(state, core, mw, mh);
-    let (w, h) = if core.shell == "glance" || core.shell == "panel" {
-        (
-            metrics["panelWidth"].as_f64().unwrap_or(420.0),
-            metrics["barHeight"].as_f64().unwrap_or(171.0),
-        )
-    } else {
-        (
-            metrics["compactWidth"].as_f64().unwrap_or(264.0),
-            metrics["compactHeight"].as_f64().unwrap_or(32.0),
-        )
-    };
-    let w = w.min(mw);
-    let x = mx + (mw - w) / 2.0;
+    let width = metrics["panelWidth"].as_f64().unwrap_or(420.0).min(mw);
+    let height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
+    let x = mx + (mw - width) / 2.0;
     let top = my + if state.platform == "win32" { 2.0 } else { 0.0 };
-    (x, top, w, h)
+    (x, top, width, height)
 }
 
 fn bounds_already(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64) -> bool {
@@ -263,6 +257,19 @@ fn set_window_frame_atomic(app: &AppHandle, window: &tauri::WebviewWindow, x: f6
             unsafe {
                 let ns_window: &NSWindow = &*(ptr as *const NSWindow);
                 ns_window.setFrame_display(frame, true);
+                if let Some(content) = ns_window.contentView() {
+                    let bounds = content.bounds();
+                    content.setFrame(bounds);
+                    let subviews = content.subviews();
+                    for index in 0..subviews.count() {
+                        let subview = subviews.objectAtIndex(index);
+                        subview.setFrame(bounds);
+                        subview.layoutSubtreeIfNeeded();
+                        subview.setNeedsDisplay(true);
+                    }
+                    content.layoutSubtreeIfNeeded();
+                    content.setNeedsDisplay(true);
+                }
             }
         }
     });
@@ -280,7 +287,7 @@ pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
     let (mx, my, mw, mh) = monitor_logical(app);
     let (x, top, w, h) = {
         let core = state.core.lock().unwrap();
-        shell_bounds(state, &core, mx, my, mw, mh)
+        presence_fixed_bounds(state, &core, mx, my, mw, mh)
     };
     let y = top_position_y(app, top);
     if bounds_already(&window, x, y, w, h) {
@@ -294,7 +301,7 @@ pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<
     let (mx, my, mw, mh) = monitor_logical(app);
     let (x, top, _, _) = {
         let core = state.core.lock().unwrap();
-        shell_bounds(state, &core, mx, my, mw, mh)
+        presence_fixed_bounds(state, &core, mx, my, mw, mh)
     };
     let y = top_position_y(app, top);
     Some((cursor_x - x, cursor_y - y))
@@ -306,28 +313,18 @@ pub fn overlay_display(app: &AppHandle) -> Value {
 }
 
 pub fn resize_presence(app: &AppHandle, state: &Arc<AppState>, height: f64) -> bool {
-    let (mx, my, mw, mh) = monitor_logical(app);
-    let bounds = {
-        let core = state.core.lock().unwrap();
-        if core.shell != "glance" && core.shell != "panel" {
-            return false;
-        }
-        let metrics = shell_metrics(state, &core, mw, mh);
-        let width = metrics["panelWidth"].as_f64().unwrap_or(420.0).min(mw);
-        let bar_height = metrics["barHeight"].as_f64().unwrap_or(171.0);
-        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
-        let wanted = if height.is_finite() && height > 0.0 { height } else { bar_height };
-        let clamped = wanted.round().clamp(bar_height, panel_height);
-        let x = mx + (mw - width) / 2.0;
-        let y = my + if state.platform == "win32" { 2.0 } else { 0.0 };
-        (x, y, width, clamped)
-    };
-    let y = top_position_y(app, bounds.1);
-    if let Some(window) = app.get_webview_window("presence") {
-        if !bounds_already(&window, bounds.0, y, bounds.2, bounds.3) {
-            set_window_frame_atomic(app, &window, bounds.0, y, bounds.2, bounds.3);
-        }
+    let (_, _, mw, mh) = monitor_logical(app);
+    let mut core = state.core.lock().unwrap();
+    if core.shell != "glance" && core.shell != "panel" {
+        return false;
     }
+    let metrics = shell_metrics(state, &core, mw, mh);
+    let bar_height = metrics["barHeight"].as_f64().unwrap_or(171.0);
+    let panel_height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
+    let wanted = if height.is_finite() && height > 0.0 { height } else { bar_height };
+    let clamped = wanted.round().clamp(bar_height, panel_height);
+    core.presence_active_height = clamped;
+    let _ = app;
     true
 }
 
@@ -338,6 +335,7 @@ pub fn open_panel(app: &AppHandle, state: &Arc<AppState>) {
         core.presence_view = "bar".into();
         core.switching_until = now_ms() + 150;
         core.hover_inside = true;
+        core.presence_active_height = 0.0;
     }
     if let Some(window) = app.get_webview_window("presence") {
         let _ = window.show();
@@ -358,6 +356,7 @@ pub fn collapse_panel(app: &AppHandle, state: &Arc<AppState>) {
         core.hover_cooldown_until = now_ms() + 700;
         core.hover_rearm = false;
         core.switching_until = now_ms() + 120;
+        core.presence_active_height = 0.0;
     }
     apply_shell_bounds(app, state);
     emit_shell(app, state);
@@ -374,6 +373,7 @@ pub fn show_glance(app: &AppHandle, state: &Arc<AppState>) {
             return;
         }
         core.shell = "glance".into();
+        core.presence_active_height = 0.0;
     }
     apply_shell_bounds(app, state);
     emit_shell(app, state);
@@ -408,6 +408,7 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
                 let ok = core.hover_inside && core.shell == "compact";
                 if ok {
                     core.shell = "glance".into();
+                    core.presence_active_height = 0.0;
                 }
                 ok
             };
@@ -439,23 +440,61 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
 /// depend on renderer mouseenter/mouseleave alone.
 pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, local_y: f64) {
     let (_, _, mw, mh) = monitor_logical(app);
-    let (shell, w, h) = {
+    let (shell, window_width, notch_width, notch_height, surface_top, bar_height, active_height) = {
         let core = state.core.lock().unwrap();
         let metrics = shell_metrics(state, &core, mw, mh);
-        let (w, h) = if core.shell == "glance" || core.shell == "panel" {
-            (
-                metrics["panelWidth"].as_f64().unwrap_or(420.0),
-                metrics["barHeight"].as_f64().unwrap_or(171.0),
-            )
+        let notch_width = metrics["notchWidth"].as_f64().unwrap_or(209.0);
+        let notch_height = metrics["notchHeight"].as_f64().unwrap_or(38.0);
+        let surface_top = metrics["surfaceTop"].as_f64().unwrap_or(42.0);
+        let bar_height = metrics["barHeight"].as_f64().unwrap_or(171.0);
+        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
+        let window_width = metrics["panelWidth"].as_f64().unwrap_or(420.0).min(mw);
+        let active_height = if core.presence_active_height > 0.0 {
+            core.presence_active_height.clamp(bar_height, panel_height)
         } else {
-            (
-                metrics["compactWidth"].as_f64().unwrap_or(209.0),
-                metrics["compactHeight"].as_f64().unwrap_or(38.0),
-            )
+            bar_height
         };
-        (core.shell.clone(), w.min(mw), h)
+        (core.shell.clone(), window_width, notch_width, notch_height, surface_top, bar_height, active_height)
     };
-    let inside = local_x >= -1.0 && local_y >= -1.0 && local_x <= w + 1.0 && local_y <= h + 1.0;
+    let _ = surface_top;
+    let inside = match shell.as_str() {
+        "compact" => {
+            let left = (window_width - notch_width) / 2.0;
+            local_x >= left - 1.0
+                && local_x <= left + notch_width + 1.0
+                && local_y >= -1.0
+                && local_y <= notch_height + 1.0
+        }
+        "glance" => {
+            local_x >= -1.0
+                && local_x <= window_width + 1.0
+                && local_y >= -1.0
+                && local_y <= bar_height + 1.0
+        }
+        "panel" => {
+            local_x >= -1.0
+                && local_x <= window_width + 1.0
+                && local_y >= -1.0
+                && local_y <= active_height + 1.0
+        }
+        _ => false,
+    };
+
+    let toggle_capture = {
+        let mut core = state.core.lock().unwrap();
+        if core.accepts_pointer != inside {
+            core.accepts_pointer = inside;
+            true
+        } else {
+            false
+        }
+    };
+    if toggle_capture {
+        if let Some(window) = app.get_webview_window("presence") {
+            let _ = window.set_ignore_cursor_events(!inside);
+        }
+    }
+
     let (go_true, go_false) = {
         let mut core = state.core.lock().unwrap();
         match shell.as_str() {
@@ -469,7 +508,7 @@ pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, 
                     (false, false)
                 }
             }
-            "glance" => {
+            "glance" | "panel" => {
                 if inside && !core.hover_inside {
                     (true, false)
                 } else if !inside && core.hover_inside {
