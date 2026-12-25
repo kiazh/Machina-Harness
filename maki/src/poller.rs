@@ -353,6 +353,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                         last_pointer = (x, y);
                         let _ = app.emit_to("presence", "maki:pointer", json!({"x": x, "y": y}));
                     }
+                    windows::poll_pointer_hover(&app, &state, x, y);
                 }
             }
 

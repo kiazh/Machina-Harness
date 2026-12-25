@@ -10,9 +10,45 @@ use tauri::AppHandle;
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+fn splitmix64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9e3779b97f4a7c15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
 fn request_id() -> String {
-    let n = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("maki-{:x}-{:x}-{:x}", now_ms(), std::process::id(), n)
+    let mut bytes = [0u8; 16];
+    let mut filled = false;
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+            if file.read_exact(&mut bytes).is_ok() {
+                filled = true;
+            }
+        }
+    }
+    if !filled {
+        let counter = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut seed = nanos ^ (std::process::id() as u64).rotate_left(32) ^ counter.wrapping_mul(0x9e3779b97f4a7c15);
+        for chunk in bytes.chunks_mut(8) {
+            seed = splitmix64(seed);
+            let word = seed.to_le_bytes();
+            chunk.copy_from_slice(&word[..chunk.len()]);
+        }
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
 }
 
 fn friendly_error(error: &GatewayError) -> &'static str {
@@ -193,6 +229,7 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
             if error.is_busy() {
                 finish_turn_failure(&app, &state, None, Some(text));
             } else {
+                crate::native::log(&state, &format!("turn prompt failed: {}", error.message));
                 finish_turn_failure(&app, &state, Some(friendly_error(&error)), None);
             }
             return;
@@ -479,5 +516,29 @@ pub fn poll_followups(app: &AppHandle, state: &Arc<AppState>, now: u64) {
             }
         }
         emit_snapshot(app, state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_request_ids_are_uuid_v4() {
+        let first = request_id();
+        let second = request_id();
+        assert_ne!(first, second);
+        for id in [first, second] {
+            let bytes = id.as_bytes();
+            assert_eq!(bytes.len(), 36);
+            for (index, byte) in bytes.iter().enumerate() {
+                match index {
+                    8 | 13 | 18 | 23 => assert_eq!(*byte, b'-'),
+                    _ => assert!(byte.is_ascii_hexdigit()),
+                }
+            }
+            assert_eq!(bytes[14], b'4');
+            assert!(matches!(bytes[19], b'8' | b'9' | b'a' | b'b'));
+        }
     }
 }

@@ -639,6 +639,9 @@ pub fn refresh_notch_metrics(app: AppHandle, state: Arc<AppState>) {
         return;
     }
     let has_notch = result.get("hasNotch").and_then(|v| v.as_bool()).unwrap_or(false);
+    if std::env::var("MAKI_TRACE").ok().as_deref() == Some("1") {
+        eprintln!("[maki] notch helper width={width} height={height} hasNotch={has_notch}");
+    }
     let next = NotchInfo {
         has_notch,
         width: width.round(),

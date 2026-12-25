@@ -150,6 +150,7 @@ pub struct VoiceState {
     pub error: String,
     pub permission: String,
     pub cancel_start: bool,
+    pub esc_shortcut: bool,
     pub session: Option<VoiceSession>,
 }
 
@@ -181,6 +182,7 @@ pub struct Core {
     pub shell: String,
     pub presence_view: String,
     pub hover_inside: bool,
+    pub hover_rearm: bool,
     pub hover_cooldown_until: u64,
     pub switching_until: u64,
     pub focused: bool,
@@ -221,6 +223,7 @@ impl Core {
             shell: "compact".into(),
             presence_view: "bar".into(),
             hover_inside: false,
+            hover_rearm: true,
             hover_cooldown_until: 0,
             switching_until: 0,
             focused: false,

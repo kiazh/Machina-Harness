@@ -68,6 +68,9 @@ fn create_windows(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
         let top = my + if state.platform == "win32" { 2.0 } else { 0.0 };
         (w, h, x, top)
     };
+    if std::env::var("MAKI_TRACE").ok().as_deref() == Some("1") {
+        eprintln!("[maki] create_windows compact={w}x{h} at {x},{y} monitor={mw}x{mh}");
+    }
     let presence = WebviewWindowBuilder::new(app, "presence", WebviewUrl::App("presence.html".into()))
         .title("Maki")
         .inner_size(w, h)
@@ -83,6 +86,7 @@ fn create_windows(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     windows::allow_window_over_notch(&presence, 1002);
+    windows::allow_first_mouse(&presence);
 
     let overlay = WebviewWindowBuilder::new(app, "overlay-main", WebviewUrl::App("overlay.html".into()))
         .title("Maki overlay")

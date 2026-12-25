@@ -7,7 +7,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 fn plist() -> &'static str {
     r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -122,6 +123,37 @@ fn kill_helper(session: &VoiceSession, platform: &str) {
     }
 }
 
+fn register_escape(app: &AppHandle, state: &Arc<AppState>) {
+    if state.core.lock().unwrap().voice.esc_shortcut {
+        return;
+    }
+    let result = app.global_shortcut().on_shortcut("Escape", |app, _shortcut, event| {
+        if event.state() != ShortcutState::Pressed {
+            return;
+        }
+        let state = app.state::<Arc<AppState>>().inner().clone();
+        voice_cancel(app, &state);
+    });
+    match result {
+        Ok(_) => {
+            state.core.lock().unwrap().voice.esc_shortcut = true;
+        }
+        Err(error) => crate::native::log(state, &format!("voice escape shortcut failed: {error}")),
+    }
+}
+
+fn unregister_escape(app: &AppHandle, state: &Arc<AppState>) {
+    let registered = {
+        let mut core = state.core.lock().unwrap();
+        let registered = core.voice.esc_shortcut;
+        core.voice.esc_shortcut = false;
+        registered
+    };
+    if registered {
+        let _ = app.global_shortcut().unregister("Escape");
+    }
+}
+
 fn reset_voice(core: &mut crate::state::Core) {
     core.voice.active = false;
     core.voice.starting = false;
@@ -148,6 +180,7 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
         core.voice.cancel_start = false;
         core.voice.session = None;
     }
+    register_escape(app, state);
     show_glance(app, state);
     emit_snapshot(app, state);
     let app = app.clone();
@@ -165,6 +198,7 @@ pub fn voice_start(app: &AppHandle, state: &Arc<AppState>) {
             let core = state.core.lock().unwrap();
             if core.voice.cancel_start || !core.voice.active {
                 drop(core);
+                unregister_escape(&app, &state);
                 let mut core = state.core.lock().unwrap();
                 reset_voice(&mut core);
                 drop(core);
@@ -247,6 +281,7 @@ pub fn voice_stop(app: &AppHandle, state: &Arc<AppState>) {
         }
     }
     if finish_now_cancel {
+        unregister_escape(app, state);
         emit_snapshot(app, state);
         if state.core.lock().unwrap().shell == "glance" {
             collapse_panel(app, state);
@@ -257,6 +292,7 @@ pub fn voice_stop(app: &AppHandle, state: &Arc<AppState>) {
 }
 
 pub fn voice_cancel(app: &AppHandle, state: &Arc<AppState>) {
+    unregister_escape(app, state);
     let session = {
         let mut core = state.core.lock().unwrap();
         core.voice.cancel_start = true;
@@ -285,6 +321,7 @@ pub fn toggle_voice(app: &AppHandle, state: &Arc<AppState>) {
 }
 
 fn finish_voice(app: &AppHandle, state: &Arc<AppState>, result: Result<String, (String, String)>) {
+    unregister_escape(app, state);
     let session = {
         let mut core = state.core.lock().unwrap();
         let session = core.voice.session.take();

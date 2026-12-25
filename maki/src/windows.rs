@@ -138,6 +138,49 @@ pub fn allow_window_over_notch(window: &tauri::WebviewWindow, level: isize) {
 #[cfg(not(target_os = "macos"))]
 pub fn allow_window_over_notch(_window: &tauri::WebviewWindow, _level: isize) {}
 
+/// WKWebView refuses the first click on an inactive window by default, which
+/// would make the notch need two clicks whenever another app is frontmost.
+#[cfg(target_os = "macos")]
+pub fn allow_first_mouse(window: &tauri::WebviewWindow) {
+    use objc2::encode::{Encode, EncodeArguments, EncodeReturn};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::sel;
+    use std::ffi::CString;
+
+    unsafe extern "C" fn accepts_first_mouse(_this: &AnyObject, _cmd: Sel, _event: *mut AnyObject) -> Bool {
+        Bool::YES
+    }
+
+    let _ = window.with_webview(|webview| {
+        let ptr = webview.inner();
+        if ptr.is_null() {
+            return;
+        }
+        unsafe {
+            let obj: &AnyObject = &*(ptr as *const AnyObject);
+            let cls = obj.class() as *const AnyClass as *mut AnyClass;
+            let ret = <Bool as EncodeReturn>::ENCODING_RETURN;
+            let args = <(*mut AnyObject,) as EncodeArguments>::ENCODINGS;
+            let mut types = format!(
+                "{ret}{}{}",
+                <*mut AnyObject as Encode>::ENCODING,
+                <Sel as Encode>::ENCODING
+            );
+            for enc in args {
+                types.push_str(&format!("{enc}"));
+            }
+            let types = CString::new(types).unwrap();
+            let imp: Imp = std::mem::transmute(
+                accepts_first_mouse as unsafe extern "C" fn(&AnyObject, Sel, *mut AnyObject) -> Bool as *const (),
+            );
+            objc2::ffi::class_addMethod(cls, sel!(acceptsFirstMouse:), imp, types.as_ptr());
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn allow_first_mouse(_window: &tauri::WebviewWindow) {}
+
 /// Show a window without activating the app. AppKit window ordering must run
 /// on the main thread, so callers from worker threads are marshalled there.
 pub fn show_inactive(app: &AppHandle, window: &tauri::WebviewWindow) {
@@ -206,6 +249,12 @@ fn bounds_already(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64)
     (cur_w - w).abs() <= 0.25 && (cur_h - h).abs() <= 0.25 && (cur_x - x).abs() <= 0.75 && (cur_y - y).abs() <= 0.25
 }
 
+fn trace(message: &str) {
+    if std::env::var("MAKI_TRACE").ok().as_deref() == Some("1") {
+        eprintln!("[maki] {message}");
+    }
+}
+
 pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
     let Some(window) = app.get_webview_window("presence") else { return };
     let (mx, my, mw, mh) = monitor_logical(app);
@@ -215,10 +264,22 @@ pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
     };
     let y = top_position_y(app, top);
     if bounds_already(&window, x, y, w, h) {
+        trace(&format!("apply_shell_bounds skip desired={x:.1},{y:.1} {w:.1}x{h:.1}"));
         return;
     }
+    trace(&format!(
+        "apply_shell_bounds set desired={x:.1},{y:.1} {w:.1}x{h:.1} current inner={:?} outer={:?} scale={:?}",
+        window.inner_size().ok(),
+        window.outer_position().ok(),
+        window.scale_factor().ok()
+    ));
     let _ = window.set_size(LogicalSize::new(w, h));
     let _ = window.set_position(LogicalPosition::new(x, y));
+    trace(&format!(
+        "apply_shell_bounds after inner={:?} outer={:?}",
+        window.inner_size().ok(),
+        window.outer_position().ok()
+    ));
 }
 
 pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<(f64, f64)> {
@@ -289,6 +350,7 @@ pub fn collapse_panel(app: &AppHandle, state: &Arc<AppState>) {
         core.shell = "compact".into();
         core.presence_view = "bar".into();
         core.hover_cooldown_until = now_ms() + 700;
+        core.hover_rearm = false;
         core.switching_until = now_ms() + 120;
     }
     apply_shell_bounds(app, state);
@@ -326,7 +388,7 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
             if core.shell == "compact" {
                 schedule_glance = true;
             }
-        } else if core.shell == "glance" {
+        } else if core.shell == "glance" && !core.voice.active {
             schedule_collapse = true;
         }
     }
@@ -357,12 +419,67 @@ pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool
             thread::sleep(Duration::from_millis(320));
             let should = {
                 let core = state.core.lock().unwrap();
-                !core.hover_inside && core.shell == "glance"
+                !core.hover_inside && core.shell == "glance" && !core.voice.active
             };
             if should {
                 collapse_panel(&app, &state);
             }
         });
+    }
+}
+
+/// Drive notch hover from the real pointer position. WKWebView stops sending
+/// DOM hover events when Maki is not the active app, so hover-to-glance cannot
+/// depend on renderer mouseenter/mouseleave alone.
+pub fn poll_pointer_hover(app: &AppHandle, state: &Arc<AppState>, local_x: f64, local_y: f64) {
+    let (_, _, mw, mh) = monitor_logical(app);
+    let (shell, w, h) = {
+        let core = state.core.lock().unwrap();
+        let metrics = shell_metrics(state, &core, mw, mh);
+        let (w, h) = if core.shell == "glance" || core.shell == "panel" {
+            (
+                metrics["panelWidth"].as_f64().unwrap_or(420.0),
+                metrics["barHeight"].as_f64().unwrap_or(171.0),
+            )
+        } else {
+            (
+                metrics["compactWidth"].as_f64().unwrap_or(209.0),
+                metrics["compactHeight"].as_f64().unwrap_or(38.0),
+            )
+        };
+        (core.shell.clone(), w.min(mw), h)
+    };
+    let inside = local_x >= -1.0 && local_y >= -1.0 && local_x <= w + 1.0 && local_y <= h + 1.0;
+    let (go_true, go_false) = {
+        let mut core = state.core.lock().unwrap();
+        match shell.as_str() {
+            "compact" => {
+                if !inside {
+                    core.hover_rearm = true;
+                    if core.hover_inside { (false, true) } else { (false, false) }
+                } else if core.hover_rearm && !core.hover_inside {
+                    (true, false)
+                } else {
+                    (false, false)
+                }
+            }
+            "glance" => {
+                if inside && !core.hover_inside {
+                    (true, false)
+                } else if !inside && core.hover_inside {
+                    (false, true)
+                } else {
+                    (false, false)
+                }
+            }
+            _ => (false, false),
+        }
+    };
+    if go_true {
+        handle_notch_hover(app, state, true);
+    }
+    if go_false {
+        handle_notch_hover(app, state, false);
     }
 }
 
