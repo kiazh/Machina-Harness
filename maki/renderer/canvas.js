@@ -51,6 +51,8 @@
   let H = 1;
   let dpr = 1;
   let drag = null;
+  let liveActions = 0;
+  let finishedSummary = null;
 
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const round1 = (value) => Math.round(value * 10) / 10;
@@ -97,6 +99,8 @@
   for (const el of document.querySelectorAll('[data-action="clear"]')) {
     el.addEventListener('click', () => {
       fillPaper();
+      liveActions = 0;
+      finishedSummary = null;
       setStatus('Paper clear');
     });
   }
@@ -245,6 +249,8 @@
   function startDrag(point, event) {
     if (event.button !== 0) return;
     event.preventDefault();
+    liveActions += 1;
+    if (!finishedSummary) setStatus(`Painting live · stroke ${liveActions}`);
     if (state.tool === 'bucket') {
       bucketFill(point.x, point.y, state.color);
       return;
@@ -890,7 +896,8 @@
   };
 
   window.__makiDone = function markDone(actions, ms) {
-    setStatus(`Live paint · ${actions} actions · ${(ms / 1000).toFixed(1)} s`);
+    finishedSummary = `Live paint · ${actions} actions · ${(ms / 1000).toFixed(1)} s`;
+    setStatus(finishedSummary);
   };
 
   window.addEventListener('resize', () => {
