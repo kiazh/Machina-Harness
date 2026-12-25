@@ -215,7 +215,6 @@
     eyeState.canvas = dom.eyeCanvas;
     eyeState.ctx = eyeState.canvas.getContext('2d');
     resizeEyes();
-    scheduleBlink();
     drawEyes(performance.now());
   }
 
@@ -234,19 +233,7 @@
 
   function scheduleBlink() {
     clearTimeout(eyeState.nextBlinkTimer);
-    if (ui.reduceMotion) return;
-    const delay = 3400 + Math.random() * 4800;
-    eyeState.nextBlinkTimer = setTimeout(() => {
-      if (ui.reduceMotion || document.hidden) {
-        scheduleBlink();
-        return;
-      }
-      eyeState.blinking = true;
-      eyeState.blinkStart = performance.now();
-      eyeState.activeUntil = performance.now() + 220;
-      requestEyeFrame();
-      scheduleBlink();
-    }, delay);
+    eyeState.blinking = false;
   }
 
   function eyeMood() {
@@ -281,17 +268,11 @@
     }
     if (offline) {
       eyeW = 6.0;
-      eyeH = 2.4;
-    }
-    if (eyeState.blinking && !offline) {
-      const elapsed = now - eyeState.blinkStart;
-      const phase = Math.max(0, 1 - Math.abs(elapsed - 80) / 80);
-      eyeH = Math.max(1.8, eyeH * (1 - phase * 0.9));
-      eyeW += phase * 1.4;
+      eyeH = 2.8;
     }
     const gx = ui.reduceMotion ? 0 : eyeState.gaze.x;
     const gy = ui.reduceMotion ? 0 : eyeState.gaze.y;
-    ctx.fillStyle = offline ? 'rgba(244, 241, 234, 0.42)' : '#f4f1ea';
+    ctx.fillStyle = offline ? 'rgba(240, 245, 255, 0.5)' : '#f0f5ff';
     for (const cx of centers) {
       ctx.beginPath();
       ctx.roundRect(cx - eyeW / 2 + gx, baseY - eyeH / 2 + gy, eyeW, eyeH, eyeW / 2);
@@ -467,26 +448,26 @@
           if (heat > 0.03) energy += heat;
         }
         if (base < 0.2) continue;
-        let alpha = 0.1 + base * 0.16;
+        let alpha = 0.12 + base * 0.17;
         let glyph = glyphs[Math.floor(fieldHash(col * 3.1 + 2, row * 1.9) * glyphs.length)];
-        let color = `rgba(241, 239, 232, ${alpha.toFixed(3)})`;
+        let color = `rgba(186, 208, 245, ${alpha.toFixed(3)})`;
         if (field.working && !still) {
           const wave = Math.sin(col * 0.36 - seconds * 2.7 + row * 0.6);
           const pulse = Math.max(0, wave);
           alpha += pulse * 0.34;
           if (pulse > 0.7) {
-            color = `rgba(255, 138, 99, ${(0.34 + pulse * 0.5).toFixed(3)})`;
+            color = `rgba(200, 255, 58, ${(0.38 + pulse * 0.52).toFixed(3)})`;
             glyph = glyphs[(Math.floor(fieldHash(col * 3.1 + 2, row * 1.9) * glyphs.length) + Math.floor(seconds * 9) + col) % glyphs.length];
           } else {
-            color = `rgba(241, 239, 232, ${alpha.toFixed(3)})`;
+            color = `rgba(186, 208, 245, ${alpha.toFixed(3)})`;
           }
         }
         if (heat > 0.06) {
           const level = Math.min(1, heat);
-          const red = Math.round(241 + (255 - 241) * level);
-          const green = Math.round(239 + (90 - 239) * level);
-          const blue = Math.round(232 + (46 - 232) * level);
-          const alphaHeat = Math.min(1, alpha + level * 0.62);
+          const red = Math.round(186 + (200 - 186) * level);
+          const green = Math.round(208 + (255 - 208) * level);
+          const blue = Math.round(245 + (58 - 245) * level);
+          const alphaHeat = Math.min(1, alpha + level * 0.64);
           color = `rgba(${red}, ${green}, ${blue}, ${alphaHeat.toFixed(3)})`;
           glyph = glyphs[(glyphs.indexOf(glyph) + Math.floor(level * 3)) % glyphs.length];
         }
@@ -1272,9 +1253,6 @@
     window.addEventListener('pointermove', (event) => {
       ui.pointer = { x: event.clientX, y: event.clientY };
       updateEyeGaze();
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) scheduleBlink();
     });
   }
 

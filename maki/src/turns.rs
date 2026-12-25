@@ -193,7 +193,7 @@ fn finish_turn_failure(app: &AppHandle, state: &Arc<AppState>, message: Option<&
         send_overlay_command(app, state, json!({"type": "response:draw", "text": message, "failed": true}), true);
     }
     emit_snapshot(app, state);
-    schedule_settle(app.clone(), state.clone(), 800);
+    schedule_settle(app.clone(), state.clone(), 460);
 }
 
 fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64) {
@@ -257,8 +257,8 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
         }
     }
     let mut reply_entry: Option<Value> = None;
-    for attempt in 0..220 {
-        thread::sleep(Duration::from_millis(if attempt == 0 { 260 } else { 700 }));
+    for attempt in 0..1400 {
+        thread::sleep(Duration::from_millis(if attempt == 0 { 70 } else { 110 }));
         {
             let core = state.core.lock().unwrap();
             let cancelled = core.local_turn.as_ref().map(|t| t.cancelled).unwrap_or(true);
@@ -266,17 +266,21 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
                 return;
             }
         }
+        let mut pending = true;
         if let Ok(reply) = state.gateway.call("resident.reply", json!({"sessionId": session_id, "turnId": turn_id})) {
             let reply_state = reply.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            if reply_state == "running" {
-                continue;
-            }
             if reply_state == "finished" {
                 if let Some(entry) = reply.get("entry").filter(|v| v.is_object()) {
                     reply_entry = Some(entry.clone());
                     break;
                 }
+                pending = false;
+            } else if reply_state != "running" {
+                pending = false;
             }
+        }
+        if pending && attempt % 4 != 0 {
+            continue;
         }
         if let Ok(history) = state.gateway.call("session.history", json!({"sessionId": session_id, "limit": 40})) {
             if let Some(entries) = history.get("entries").and_then(|v| v.as_array()) {
@@ -331,7 +335,7 @@ fn run_turn(app: AppHandle, state: Arc<AppState>, text: String, started_ms: u64)
     emit_snapshot(&app, &state);
     crate::poller::nudge();
     crate::poller::nudge_knowledge();
-    schedule_settle(app.clone(), state.clone(), 450);
+    schedule_settle(app.clone(), state.clone(), 260);
 }
 
 pub fn stop_current(app: &AppHandle, state: &Arc<AppState>) {
@@ -365,6 +369,9 @@ pub fn stop_current(app: &AppHandle, state: &Arc<AppState>) {
 pub fn submit_prompt(app: &AppHandle, state: &Arc<AppState>, raw: String) {
     let text = raw.trim().to_string();
     if text.is_empty() {
+        return;
+    }
+    if !text.starts_with('/') && crate::instant::try_run(app, state, &text) {
         return;
     }
     let now = now_ms();

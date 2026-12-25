@@ -100,23 +100,13 @@ fn deliver_sequence(app: &AppHandle, state: &Arc<AppState>, action: &Value, toke
         emit_snapshot(app, state);
 
         let action_name = step.get("action").and_then(|v| v.as_str()).unwrap_or("");
-        if action_name == "move" || action_name == "click" {
+        if action_name == "click" {
             if let (Some(x), Some(y)) = (
                 step.get("x").and_then(|v| v.as_f64()),
                 step.get("y").and_then(|v| v.as_f64()),
             ) {
-                let duration = ((x.hypot(y) * 0.25).clamp(180.0, 560.0)) as u64;
                 let (lx, ly) = local_cursor(app, x, y);
-                send_overlay_command(
-                    app,
-                    state,
-                    json!({"type": "cursor:move", "x": lx, "y": ly, "duration": duration}),
-                    true,
-                );
-                sleep(duration.min(400));
-                if action_name == "click" {
-                    send_overlay_command(app, state, json!({"type": "cursor:click", "x": lx, "y": ly}), true);
-                }
+                send_overlay_command(app, state, json!({"type": "cursor:click", "x": lx, "y": ly}), true);
             }
         }
         let mut request = step.clone();
@@ -225,7 +215,7 @@ pub fn poll_pending(app: &AppHandle, state: &Arc<AppState>, now: u64) {
     if now < next {
         return;
     }
-    NEXT_PENDING_POLL_MS.store(now + 500, Ordering::Relaxed);
+    NEXT_PENDING_POLL_MS.store(now + 140, Ordering::Relaxed);
     let Ok(pending) = state.gateway.call("resident.desktop.pending", json!({})) else { return };
     let Some(actions) = pending.get("actions").and_then(|v| v.as_array()) else { return };
     let Some(action) = actions.first().cloned() else { return };

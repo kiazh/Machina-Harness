@@ -9,18 +9,19 @@
   };
 
   const C = {
-    ink: '#0b0d11',
-    inkSoft: '#171b22',
-    paper: '#f5f2eb',
-    paperDim: '#c9c4b9',
-    clay: '#9aa3b2',
-    vermilion: '#ff6b45',
-    vermilionDeep: '#d9512e',
-    moss: '#9fb7a0',
-    woodLight: '#d9d6cf',
-    woodDark: '#2a303b',
-    frame: '#0c0f15',
-    boardInk: '#080a0e',
+    ink: '#070c16',
+    inkSoft: '#121b2e',
+    paper: '#eef4ff',
+    paperDim: '#bccbe8',
+    clay: '#8092b6',
+    vermilion: '#c8ff3a',
+    vermilionDeep: '#97d11c',
+    alert: '#ff6b9d',
+    moss: '#8fb8c9',
+    woodLight: '#d7e3f8',
+    woodDark: '#1a2742',
+    frame: '#070c16',
+    boardInk: '#050912',
   };
 
   const SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
@@ -121,8 +122,7 @@
   }
 
   function isAnimating(now) {
-    if (orb.visible || orb.alpha > 0.01 || orb.alphaTarget > 0) return true;
-    if (orb.move || state.sketchActive) return true;
+    if (state.sketchActive) return true;
     if (state.ripples.length || state.particles.length) return true;
     return false;
   }
@@ -601,7 +601,7 @@
     const flip = Boolean(step.flip);
     const showPieces = step.showPieces !== false;
     const showCoords = step.coords !== false;
-    const duration = clamp(950 + size * 1.1, 1300, 2300);
+    const duration = clamp(560 + size * 0.75, 760, 1350);
     const pieces = [];
     const ranks = ['♜', '♞', '♝', '♛', '♚', '♝', '♞', '♜'];
     const whiteRanks = ['♖', '♘', '♗', '♕', '♔', '♗', '♘', '♖'];
@@ -649,7 +649,7 @@
         context.restore();
         context.save();
         context.lineWidth = 1;
-        context.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        context.strokeStyle = 'rgba(205, 225, 255, 0.2)';
         roundRect(context, centerX - size / 2 + 0.5, centerY - size / 2 + 0.5, size - 1, size - 1, size * 0.032);
         context.stroke();
         context.restore();
@@ -705,7 +705,7 @@
         // Frame.
         context.save();
         context.lineWidth = 1.6;
-        context.strokeStyle = 'rgba(8, 10, 14, 0.7)';
+        context.strokeStyle = 'rgba(5, 9, 18, 0.75)';
         context.strokeRect(left, top, board, board);
         context.restore();
 
@@ -720,7 +720,7 @@
           for (let dr = 0; dr < 8; dr += 1) {
             for (let dc = 0; dc < 8; dc += 1) {
               const light = (dr + dc) % 2 === 0;
-              const inkColor = light ? 'rgba(11, 13, 17, 0.7)' : 'rgba(244, 241, 234, 0.78)';
+              const inkColor = light ? 'rgba(7, 12, 22, 0.72)' : 'rgba(238, 244, 255, 0.8)';
               context.fillStyle = inkColor;
               const cellLeft = left + dc * cell;
               const cellTop = top + dr * cell;
@@ -757,10 +757,10 @@
             context.scale(0.82 + pop * 0.18, 0.82 + pop * 0.18);
             context.globalAlpha = appear * pop;
             context.lineJoin = 'round';
-            context.strokeStyle = piece.color === 'white' ? C.boardInk : 'rgba(244, 241, 234, 0.55)';
+            context.strokeStyle = piece.color === 'white' ? C.boardInk : 'rgba(238, 244, 255, 0.6)';
             context.lineWidth = piece.color === 'white' ? 2.4 : 1.9;
             context.strokeText(piece.glyph, 0, 0);
-            context.fillStyle = piece.color === 'white' ? '#f7f5ef' : '#12151b';
+            context.fillStyle = piece.color === 'white' ? '#f2f7ff' : '#0d1526';
             context.fillText(piece.glyph, 0, 0);
             context.restore();
           }
@@ -945,7 +945,7 @@
         color,
         width,
         delay,
-        duration: clamp(560 + (rows + cols) * 70, 640, 1500),
+        duration: clamp(320 + (rows + cols) * 36, 380, 820),
       });
       artworks.push(artwork);
       return artwork.duration + 80;
@@ -977,14 +977,10 @@
         anchorX: W / 2,
         anchorY: H * 0.42,
         maxHeight: H * 0.56,
-        color: response.failed ? C.vermilion : C.paper,
-      }, 140);
+        color: response.failed ? C.alert : C.paper,
+        duration: clamp(180 + text.length * 6, 240, 780),
+      }, 0);
       items.push(item);
-      const underlineY = item.layout.top + item.layout.totalHeight + 24;
-      const width = Math.min(item.layout.maxWidth * 0.34, Math.max(120, item.layout.measured[0]?.width * 0.4 || 180));
-      items.push(createInkArtwork([
-        [{ x: W / 2 - width, y: underlineY }, { x: W / 2 - width * 0.2, y: underlineY + 2 }, { x: W / 2 + width * 0.25, y: underlineY - 1 }, { x: W / 2 + width, y: underlineY + 1 }],
-      ], { color: C.vermilion, width: 3.4, delay: 560, duration: 460 }));
     } else {
       let cursor = 0;
       for (const step of steps || []) {
@@ -1008,7 +1004,7 @@
               : `600 ${fontSize}px ${SANS}`,
             maxWidth: Math.min(680, W - 180),
             color: step.tone === 'accent' ? C.vermilion : step.tone === 'ink' ? C.ink : C.paper,
-            duration: clamp(420 + String(step.text || '').length * 16, 620, 2400),
+            duration: clamp(200 + String(step.text || '').length * 7, 280, 900),
           }, cursor);
           items.push(artwork);
           cursor += artwork.duration + 110;
@@ -1030,44 +1026,13 @@
     state.sketchActive = items.length > 0;
     state.sketchStart = start;
     state.sketchEnd = start + items.reduce((max, item) => Math.max(max, (item.delay || 0) + item.duration), 0);
-    const first = items[0];
-    if (first) {
-      const startPoint = first.pointAt(0);
-      showOrb(startPoint.x, startPoint.y, 1);
-    }
     schedule();
   }
 
   function updateArtworks(now) {
     if (!state.sketchActive) return;
     const elapsed = now - state.sketchStart;
-    let active = null;
-    for (const item of state.artworks) {
-      const start = item.delay || 0;
-      if (elapsed >= start && elapsed <= start + item.duration) {
-        active = item;
-        break;
-      }
-    }
-    if (active) {
-      const localT = clamp((elapsed - (active.delay || 0)) / active.duration, 0, 1);
-      const point = active.pointAt(localT);
-      orb.x = point.x;
-      orb.y = point.y;
-      orb.visible = true;
-      orb.alpha = 1;
-      orb.alphaTarget = 1;
-    } else if (elapsed > state.sketchEnd) {
-      if (orb.alphaTarget > 0) orb.alphaTarget = 0;
-      if (orb.alpha <= 0.02) {
-        orb.visible = false;
-        state.sketchActive = false;
-      }
-    } else if (elapsed < 0) {
-      // Waiting for the first stroke delay.
-      orb.visible = true;
-      orb.alphaTarget = 1;
-    }
+    if (elapsed > state.sketchEnd) state.sketchActive = false;
   }
 
   function drawArtworks(context, now) {
@@ -1083,23 +1048,9 @@
   // ─── Update & draw ────────────────────────────────────────────────────
 
   function update(now, dt) {
-    if (orb.move) {
-      handleMove(orb.move, now);
-    } else if (state.sketchActive) {
-      updateArtworks(now);
-    } else if (!orb.visible && orb.move === null) {
-      orb.x = orb.home.x;
-      orb.y = orb.home.y;
-    }
-    const fadeSpeed = state.reducedMotion ? 1 : 10;
-    orb.alpha += (orb.alphaTarget - orb.alpha) * Math.min(1, dt * fadeSpeed);
-    if (orb.alpha < 0.01 && orb.alphaTarget === 0) {
-      orb.alpha = 0;
-      orb.visible = false;
-    }
+    if (state.sketchActive) updateArtworks(now);
     state.ripples = state.ripples.filter((ripple) => now - ripple.start < ripple.duration);
     state.particles = state.particles.filter((particle) => now - particle.start < particle.duration);
-    if (orb.visible && !state.artworks.length && !orb.move) orb.squash *= 0.86;
   }
 
   function draw(now) {
@@ -1123,7 +1074,6 @@
       ctx.fill();
       ctx.restore();
     }
-    drawCursor(ctx);
   }
 
   // ─── Commands ─────────────────────────────────────────────────────────
@@ -1138,26 +1088,18 @@
         schedule();
         break;
       case 'cursor:move':
-        beginMove(command);
+        ack(command.ackId);
         break;
       case 'cursor:click': {
         const x = Number(command.x) || 0;
         const y = Number(command.y) || 0;
-        if (Number.isFinite(command.moveDuration) && command.moveDuration >= 0) {
-          beginMove({ x, y, duration: command.moveDuration, ackId: command.ackId });
-        } else {
-          showOrb(x, y, 1);
-          orb.x = x;
-          orb.y = y;
-          orb.squash = 0.5;
-          ack(command.ackId);
-        }
-        state.ripples.push({ x, y, start: now, duration: 460, color: command.color || C.vermilion });
+        state.ripples.push({ x, y, start: now, duration: 420, color: command.color || C.vermilion });
+        ack(command.ackId);
         schedule();
         break;
       }
       case 'cursor:hide':
-        hideOrb(Boolean(command.immediate));
+        hideOrb(true);
         break;
       case 'cursor:mood':
         state.mood = command.mood || 'rest';

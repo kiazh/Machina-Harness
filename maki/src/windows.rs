@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub fn monitor_geometry(app: &AppHandle) -> (f64, f64, f64, f64, f64) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -249,10 +249,30 @@ fn bounds_already(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64)
     (cur_w - w).abs() <= 0.25 && (cur_h - h).abs() <= 0.25 && (cur_x - x).abs() <= 0.75 && (cur_y - y).abs() <= 0.25
 }
 
-fn trace(message: &str) {
-    if std::env::var("MAKI_TRACE").ok().as_deref() == Some("1") {
-        eprintln!("[maki] {message}");
-    }
+/// Change position and size in one AppKit frame update so the notch strip
+/// never grows from its old origin (and appears to slide left) before moving.
+#[cfg(target_os = "macos")]
+fn set_window_frame_atomic(app: &AppHandle, window: &tauri::WebviewWindow, x: f64, top: f64, w: f64, h: f64) {
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let (_, _, _, screen_h) = monitor_logical(app);
+    let frame = NSRect::new(NSPoint::new(x, screen_h - top - h), NSSize::new(w, h));
+    let window = window.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Ok(ptr) = window.ns_window() {
+            unsafe {
+                let ns_window: &NSWindow = &*(ptr as *const NSWindow);
+                ns_window.setFrame_display(frame, true);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_window_frame_atomic(app: &AppHandle, window: &tauri::WebviewWindow, x: f64, top: f64, w: f64, h: f64) {
+    let _ = app;
+    let _ = window.set_size(tauri::LogicalSize::new(w, h));
+    let _ = window.set_position(tauri::LogicalPosition::new(x, top));
 }
 
 pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
@@ -264,22 +284,9 @@ pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
     };
     let y = top_position_y(app, top);
     if bounds_already(&window, x, y, w, h) {
-        trace(&format!("apply_shell_bounds skip desired={x:.1},{y:.1} {w:.1}x{h:.1}"));
         return;
     }
-    trace(&format!(
-        "apply_shell_bounds set desired={x:.1},{y:.1} {w:.1}x{h:.1} current inner={:?} outer={:?} scale={:?}",
-        window.inner_size().ok(),
-        window.outer_position().ok(),
-        window.scale_factor().ok()
-    ));
-    let _ = window.set_size(LogicalSize::new(w, h));
-    let _ = window.set_position(LogicalPosition::new(x, y));
-    trace(&format!(
-        "apply_shell_bounds after inner={:?} outer={:?}",
-        window.inner_size().ok(),
-        window.outer_position().ok()
-    ));
+    set_window_frame_atomic(app, &window, x, y, w, h);
 }
 
 pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<(f64, f64)> {
@@ -318,8 +325,7 @@ pub fn resize_presence(app: &AppHandle, state: &Arc<AppState>, height: f64) -> b
     let y = top_position_y(app, bounds.1);
     if let Some(window) = app.get_webview_window("presence") {
         if !bounds_already(&window, bounds.0, y, bounds.2, bounds.3) {
-            let _ = window.set_size(LogicalSize::new(bounds.2, bounds.3));
-            let _ = window.set_position(LogicalPosition::new(bounds.0, y));
+            set_window_frame_atomic(app, &window, bounds.0, y, bounds.2, bounds.3);
         }
     }
     true

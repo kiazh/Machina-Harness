@@ -341,13 +341,17 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
         let mut next_events: u64 = 0;
         let mut next_knowledge: u64 = 0;
         let mut next_pointer: u64 = 0;
+        let mut next_voice: u64 = 0;
         let mut last_pointer = (f64::MIN, f64::MIN);
         loop {
             let now = now_ms();
-            crate::voice::voice_tick(&app, &state);
+            if now >= next_voice {
+                next_voice = now + 80;
+                crate::voice::voice_tick(&app, &state);
+            }
 
             if now >= next_pointer {
-                next_pointer = now + 70;
+                next_pointer = now + 35;
                 if let Some((x, y)) = windows::presence_local_pointer(&app, &state) {
                     if (x - last_pointer.0).abs() >= 0.4 || (y - last_pointer.1).abs() >= 0.4 {
                         last_pointer = (x, y);
@@ -371,7 +375,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                 let delay = if !live(&state) {
                     2500
                 } else if hot(&state) {
-                    1400
+                    650
                 } else if shell_name(&state) == "panel" {
                     3200
                 } else {
@@ -385,7 +389,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                 let delay = if !live(&state) {
                     3000
                 } else if hot(&state) {
-                    850
+                    300
                 } else if shell_name(&state) == "panel" {
                     2800
                 } else {
@@ -404,7 +408,7 @@ pub fn spawn(app: AppHandle, state: Arc<AppState>) {
                     crate::desktop::poll_pending(&app, &state, now);
                 }
             }
-            thread::sleep(Duration::from_millis(80));
+            thread::sleep(Duration::from_millis(45));
         }
     });
 }

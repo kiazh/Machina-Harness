@@ -373,7 +373,7 @@ fn finish_voice(app: &AppHandle, state: &Arc<AppState>, result: Result<String, (
                 }
                 show_glance(app, state);
                 emit_snapshot(app, state);
-                crate::turns::start_turn(app, state, trimmed);
+                crate::turns::submit_prompt(app, state, trimmed);
             }
         }
     }

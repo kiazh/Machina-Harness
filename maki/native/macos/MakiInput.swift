@@ -104,6 +104,70 @@ func sendKey(_ name: String) -> Bool {
     return true
 }
 
+func smoothMove(to target: CGPoint, steps: Int = 14) {
+    let start = CGEvent(source: nil)?.location ?? target
+    for index in 1...steps {
+        let t = 1 - pow(1 - Double(index) / Double(steps), 3)
+        let point = CGPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
+        if let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+            event.post(tap: .cghidEventTap)
+        }
+        usleep(4500)
+    }
+}
+
+func postButton(_ type: CGEventType, at point: CGPoint, button: CGMouseButton, clicks: Int64 = 1) {
+    guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+    event.setIntegerValueField(.mouseEventClickState, value: clicks)
+    event.post(tap: .cghidEventTap)
+}
+
+func keyCodeFor(_ token: String) -> CGKeyCode? {
+    let lower = token.lowercased()
+    if let (code, _) = keyTable[lower] { return code }
+    let letters: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+        "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+        "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
+        "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "enter": 36,
+        "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45,
+        "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51,
+        "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
+        "pageup": 116, "pagedown": 121, "f1": 122, "f2": 120, "f3": 99, "f4": 118,
+        "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+    ]
+    return letters[lower]
+}
+
+func pressChord(_ chord: String) -> Bool {
+    var flags: CGEventFlags = []
+    var keyToken = ""
+    for raw in chord.lowercased().split(separator: "+") {
+        let token = String(raw).trimmingCharacters(in: .whitespaces)
+        switch token {
+        case "cmd", "command", "meta": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "option", "opt": flags.insert(.maskAlternate)
+        case "ctrl", "control": flags.insert(.maskControl)
+        case "fn": flags.insert(.maskSecondaryFn)
+        default: keyToken = token
+        }
+    }
+    guard !keyToken.isEmpty, let code = keyCodeFor(keyToken) else { return false }
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return false }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+        usleep(15000)
+    }
+    return true
+}
+
+func number(_ value: Any?) -> Double? {
+    if let number = value as? NSNumber { return number.doubleValue }
+    return nil
+}
+
 func sendText(_ text: String) -> Bool {
     guard !text.isEmpty, text.utf8.count <= 4000 else { return false }
     for scalar in text.unicodeScalars {
@@ -270,6 +334,51 @@ case "read":
     if let wait = object["waitMs"] as? Int, wait > 0 { usleep(UInt32(min(wait, 2500)) * 1000) }
     guard let text = readFrontWindowText() else { fail("screen-permission", "No readable window text") }
     reply(["outcome": "ok", "observation": text])
+case "global_move":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    guard let x = number(object["x"]), let y = number(object["y"]) else { fail("unavailable", "missing coordinates") }
+    smoothMove(to: CGPoint(x: x, y: y))
+    reply(["outcome": "ok"])
+case "global_click":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    let buttonName = (object["button"] as? String) ?? "left"
+    let count = max(1, min(2, (object["count"] as? Int) ?? 1))
+    var target = CGEvent(source: nil)?.location ?? .zero
+    if let x = number(object["x"]), let y = number(object["y"]) {
+        target = CGPoint(x: x, y: y)
+        smoothMove(to: target)
+    }
+    let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) = {
+        switch buttonName {
+        case "right": return (.rightMouseDown, .rightMouseUp, .right)
+        case "middle": return (.otherMouseDown, .otherMouseUp, .center)
+        default: return (.leftMouseDown, .leftMouseUp, .left)
+        }
+    }()
+    for click in 1...count {
+        postButton(downType, at: target, button: button, clicks: Int64(click))
+        usleep(24000)
+        postButton(upType, at: target, button: button, clicks: Int64(click))
+        if click < count { usleep(55000) }
+    }
+    reply(["outcome": "ok"])
+case "global_scroll":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    let dy = max(-200, min(200, (object["dy"] as? Int) ?? 0))
+    let dx = max(-200, min(200, (object["dx"] as? Int) ?? 0))
+    guard dy != 0 || dx != 0 else { fail("unavailable", "bad scroll") }
+    guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0) else { fail("unavailable", "scroll failed") }
+    event.post(tap: .cghidEventTap)
+    reply(["outcome": "ok"])
+case "global_key":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    guard let chord = object["chord"] as? String, !chord.isEmpty else { fail("unavailable", "missing chord") }
+    guard pressChord(chord) else { fail("unavailable", "unknown key") }
+    reply(["outcome": "ok"])
+case "global_type":
+    guard AXIsProcessTrusted() else { fail("permission", "Accessibility permission is required") }
+    guard let text = object["text"] as? String, !text.isEmpty, sendText(text) else { fail("unavailable", "bad text") }
+    reply(["outcome": "ok"])
 case "screen":
     let screen = NSScreen.main ?? NSScreen.screens.first
     let frame = screen?.frame ?? .zero

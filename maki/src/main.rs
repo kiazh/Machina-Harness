@@ -5,6 +5,7 @@ mod desktop;
 #[cfg(debug_assertions)]
 mod devctl;
 mod gateway;
+mod instant;
 mod native;
 mod poller;
 mod sketch;

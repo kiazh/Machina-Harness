@@ -35,17 +35,19 @@ Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the 
 ## Interface
 
 - **Notch**: matches the real hardware notch on macOS (for example 209×38 on this 14-inch MacBook) using `NSScreen` safe-area and auxiliary top-area metrics cached in `~/.machina/maki-screen.json`; falls back to a 264×32 notch on displays without one, and a compact 148×34 pill on Windows. The eyes follow the pointer, blink, flatten offline, and narrow while Maki works.
-- **Command bar**: hovering or clicking the notch opens a chamfered graphite plate directly under it. It contains one prompt line, a reactive dot-matrix field that bends and heats around the pointer, a live status readout, a voice shortcut hint, and a `Manage` link. Pressing Enter keeps the bar open with a working pulse until the reply lands, then collapses it so the reply stays on the glass.
+- **Command bar**: hovering or clicking the notch opens a chamfered ink-blue plate directly under it in the Volt theme (cold white type, electric lime signal). It contains one prompt line, a reactive dot-matrix field that bends and heats around the pointer, a live status readout, a voice shortcut hint, and a `Manage` link. Pressing Enter keeps the bar open with a working pulse until the reply lands, then collapses it so the reply stays on the glass. The eyes stay solid and never blink away.
 - **Voice**: `⌘⇧M` on macOS (or click `⌘⇧M talk` in the bar) starts and stops dictation; listening shows live partial text in the input. macOS uses an ad-hoc-signed `MakiVoice.app` with on-device `SFSpeechRecognizer` (microphone and Speech Recognition permissions are requested on first use). Windows uses `System.Speech` through `MakiVoice.ps1`. Silence, a second shortcut press, or Esc ends a session.
 - **Manage sheet**: a single secondary view for tasks, settings, voice, connectors, memory, personal projects, workers, activity, identity, and machine facts. No tabs or dashboard is shown by default.
-- **Screen overlay**: a transparent, always-on-top, click-through window. It stays hidden when empty. It draws replies in system sans with a short vermilion underline, hand-drawn brush strokes for sketches, tic-tac-toe boards, and bone/slate chessboards. A regular arrow pointer marks where Maki is acting; a quiet ring marks clicks.
+- **Screen overlay**: a transparent, always-on-top, click-through window. It stays hidden when empty. It draws plain replies in system sans with no underline, hand-drawn brush strokes for sketches, tic-tac-toe boards, and ice/ink chessboards. Maki does not draw a fake pointer: desktop actions move the real system cursor and click directly, while a quiet ring on the overlay marks clicks.
+- **Instant desktop commands**: common one-step commands run locally in milliseconds without a model round-trip: `open <app or URL>`, `click` / `double click` / `right click` / `click X Y`, `type <text>` (quote it if it reads like a task), `scroll up/down [N|page]`, `press <chord>`, `zoom in/out`, `undo`, and `next/previous tab`.
 - **Auto-approval**: the app accepts resident approval requests as they arrive. `Stop`, `Esc`, or telling Maki to stop cancels the current turn and pending desktop work.
 
 ## Performance notes
 
 - The command bar, polling, and overlay are demand-driven:
-  - Idle compact mode polls the gateway about once every 6–7 seconds; active turns poll at about 1.4 s.
-  - The desktop executor stops polling `resident.desktop.pending` when no turn, worker, or recent activity is hot.
+  - Idle compact mode polls the gateway about once every 6–7 seconds; active turns poll reply state every 110 ms and events/status much faster only while hot.
+  - Instant desktop commands bypass the gateway and model entirely.
+  - The desktop executor polls `resident.desktop.pending` every 140 ms only during hot windows and stops when idle.
   - Follow-up history reads only happen during hot windows.
   - Compact snapshots omit tasks, events, memory, and connectors until the surface opens.
   - The full-screen overlay window is hidden while there is nothing to show.
@@ -58,4 +60,4 @@ Maki talks only to the local Machina gateway (`http://127.0.0.1:8000`) with the 
 cargo test
 ```
 
-Covers sketch normalization, desktop step labels/outcomes, and base64 capture encoding. Debug builds also expose a loopback control endpoint when `MAKI_DEV_PORT` is set for local UI verification; release builds omit it.
+Covers sketch normalization, instant command parsing, desktop step labels/outcomes, UUID request ids, and base64 capture encoding. Debug builds also expose a loopback control endpoint when `MAKI_DEV_PORT` is set for local UI verification; release builds omit it.
