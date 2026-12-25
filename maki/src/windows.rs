@@ -1,0 +1,415 @@
+use crate::state::{now_ms, snapshot_json, AppState, Core};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
+
+pub fn monitor_geometry(app: &AppHandle) -> (f64, f64, f64, f64, f64) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let pos = monitor.position();
+        let size = monitor.size();
+        return (
+            pos.x as f64 / scale,
+            pos.y as f64 / scale,
+            size.width as f64 / scale,
+            size.height as f64 / scale,
+            scale,
+        );
+    }
+    (0.0, 0.0, 1440.0, 900.0, 1.0)
+}
+
+pub fn monitor_logical(app: &AppHandle) -> (f64, f64, f64, f64) {
+    let (x, y, w, h, _) = monitor_geometry(app);
+    (x, y, w, h)
+}
+
+pub fn shell_metrics(state: &AppState, core: &Core, work_width: f64, work_height: f64) -> Value {
+    let is_win = state.platform == "win32";
+    let notch_width = if is_win { 148.0 } else { core.notch.width.max(120.0) };
+    let notch_height = if is_win { 34.0 } else { core.notch.height.max(24.0) };
+    let notch_radius = if is_win { 17.0 } else { core.notch.radius.clamp(8.0, 20.0) };
+    let notch_top_gap = if is_win { 7.0 } else { 0.0 };
+    let surface_top = if is_win { 48.0 } else { notch_height + 4.0 };
+    let bar_height = surface_top + 129.0;
+    let compact_width = if is_win { 160.0 } else { notch_width };
+    let compact_height = if is_win { 48.0 } else { notch_height };
+    let panel_height = (work_height - 26.0).clamp(460.0, 680.0).max(460.0);
+    let _ = work_width;
+    json!({
+        "platform": state.platform,
+        "compactWidth": compact_width,
+        "compactHeight": compact_height,
+        "notchWidth": notch_width,
+        "notchHeight": notch_height,
+        "notchRadius": notch_radius,
+        "notchTopGap": notch_top_gap,
+        "surfaceTop": surface_top,
+        "glanceWidth": 420.0,
+        "glanceHeight": bar_height,
+        "panelWidth": 420.0,
+        "panelHeight": panel_height,
+        "barHeight": bar_height,
+    })
+}
+
+pub fn emit_shell(app: &AppHandle, state: &Arc<AppState>) {
+    let (_, _, mw, mh) = monitor_logical(app);
+    let payload = {
+        let core = state.core.lock().unwrap();
+        let metrics = shell_metrics(state, &core, mw, mh);
+        json!({"state": core.shell, "platform": state.platform, "metrics": metrics})
+    };
+    let _ = app.emit_to("presence", "maki:shell", payload);
+}
+
+pub fn emit_snapshot(app: &AppHandle, state: &Arc<AppState>) {
+    let payload = {
+        let core = state.core.lock().unwrap();
+        snapshot_json(state, &core)
+    };
+    let _ = app.emit_to("presence", "maki:state", payload);
+}
+
+pub fn effective_reduce_motion(core: &Core) -> bool {
+    core.settings.reduce_motion || crate::native::system_reduce_motion()
+}
+
+pub fn top_position_y(_app: &AppHandle, logical_top: f64) -> f64 {
+    logical_top
+}
+
+/// AppKit refuses to let standard windows sit above the menu bar, which on a
+/// notch Mac means the window gets clamped to the safe-area line at y=40 and
+/// can never cover the hardware cutout. Add an override to the shared Tao
+/// window class that returns the requested frame unchanged, then raise the
+/// window above the menu bar and let it join every Space.
+#[cfg(target_os = "macos")]
+pub fn allow_window_over_notch(window: &tauri::WebviewWindow, level: isize) {
+    use objc2::encode::{Encode, EncodeArguments, EncodeReturn};
+    use objc2::runtime::{AnyClass, AnyObject, Imp};
+    use objc2::sel;
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    use objc2_foundation::NSRect;
+    use std::ffi::CString;
+
+    unsafe extern "C" fn constrain_frame_rect(
+        _this: &NSWindow,
+        _cmd: objc2::runtime::Sel,
+        frame_rect: NSRect,
+        _screen: *mut AnyObject,
+    ) -> NSRect {
+        frame_rect
+    }
+
+    let Ok(ptr) = window.ns_window() else { return };
+    unsafe {
+        let ns_window: &NSWindow = &*(ptr as *const NSWindow);
+        let obj: &AnyObject = &*(ptr as *const AnyObject);
+        let cls = obj.class() as *const AnyClass as *mut AnyClass;
+        let ret = <NSRect as EncodeReturn>::ENCODING_RETURN;
+        let args = <(NSRect, *mut AnyObject) as EncodeArguments>::ENCODINGS;
+        let mut types = format!(
+            "{ret}{}{}",
+            <*mut AnyObject as Encode>::ENCODING,
+            <objc2::runtime::Sel as Encode>::ENCODING
+        );
+        for enc in args {
+            types.push_str(&format!("{enc}"));
+        }
+        let types = CString::new(types).unwrap();
+        let imp: Imp = std::mem::transmute(
+            constrain_frame_rect as unsafe extern "C" fn(&NSWindow, objc2::runtime::Sel, NSRect, *mut AnyObject) -> NSRect
+                as *const (),
+        );
+        objc2::ffi::class_addMethod(cls, sel!(constrainFrameRect:toScreen:), imp, types.as_ptr());
+
+        ns_window.setLevel(level);
+        ns_window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn allow_window_over_notch(_window: &tauri::WebviewWindow, _level: isize) {}
+
+/// Show a window without activating the app. AppKit window ordering must run
+/// on the main thread, so callers from worker threads are marshalled there.
+pub fn show_inactive(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let window = window.clone();
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(ptr) = window.ns_window() {
+                unsafe {
+                    let ns_window: &objc2_app_kit::NSWindow = &*(ptr as *const objc2_app_kit::NSWindow);
+                    ns_window.orderFrontRegardless();
+                }
+                return;
+            }
+        }
+        let _ = window.show();
+    });
+}
+
+fn release_key(app: &AppHandle, window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let window = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(ptr) = window.ns_window() {
+                unsafe {
+                    let ns_window: &objc2_app_kit::NSWindow = &*(ptr as *const objc2_app_kit::NSWindow);
+                    ns_window.resignKeyWindow();
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, window);
+    }
+}
+
+fn shell_bounds(state: &AppState, core: &Core, mx: f64, my: f64, mw: f64, mh: f64) -> (f64, f64, f64, f64) {
+    let metrics = shell_metrics(state, core, mw, mh);
+    let (w, h) = if core.shell == "glance" || core.shell == "panel" {
+        (
+            metrics["panelWidth"].as_f64().unwrap_or(420.0),
+            metrics["barHeight"].as_f64().unwrap_or(171.0),
+        )
+    } else {
+        (
+            metrics["compactWidth"].as_f64().unwrap_or(264.0),
+            metrics["compactHeight"].as_f64().unwrap_or(32.0),
+        )
+    };
+    let w = w.min(mw);
+    let x = mx + (mw - w) / 2.0;
+    let top = my + if state.platform == "win32" { 2.0 } else { 0.0 };
+    (x, top, w, h)
+}
+
+fn bounds_already(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64) -> bool {
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+    let Ok(size) = window.inner_size() else { return false };
+    let Ok(pos) = window.outer_position() else { return false };
+    let cur_w = size.width as f64 / scale;
+    let cur_h = size.height as f64 / scale;
+    let cur_x = pos.x as f64 / scale;
+    let cur_y = pos.y as f64 / scale;
+    (cur_w - w).abs() <= 0.25 && (cur_h - h).abs() <= 0.25 && (cur_x - x).abs() <= 0.75 && (cur_y - y).abs() <= 0.25
+}
+
+pub fn apply_shell_bounds(app: &AppHandle, state: &Arc<AppState>) {
+    let Some(window) = app.get_webview_window("presence") else { return };
+    let (mx, my, mw, mh) = monitor_logical(app);
+    let (x, top, w, h) = {
+        let core = state.core.lock().unwrap();
+        shell_bounds(state, &core, mx, my, mw, mh)
+    };
+    let y = top_position_y(app, top);
+    if bounds_already(&window, x, y, w, h) {
+        return;
+    }
+    let _ = window.set_size(LogicalSize::new(w, h));
+    let _ = window.set_position(LogicalPosition::new(x, y));
+}
+
+pub fn presence_local_pointer(app: &AppHandle, state: &Arc<AppState>) -> Option<(f64, f64)> {
+    let (cursor_x, cursor_y) = crate::native::cursor_position()?;
+    let (mx, my, mw, mh) = monitor_logical(app);
+    let (x, top, _, _) = {
+        let core = state.core.lock().unwrap();
+        shell_bounds(state, &core, mx, my, mw, mh)
+    };
+    let y = top_position_y(app, top);
+    Some((cursor_x - x, cursor_y - y))
+}
+
+pub fn overlay_display(app: &AppHandle) -> Value {
+    let (x, y, w, h, scale) = monitor_geometry(app);
+    json!({"x": x, "y": y, "width": w, "height": h, "scaleFactor": scale})
+}
+
+pub fn resize_presence(app: &AppHandle, state: &Arc<AppState>, height: f64) -> bool {
+    let (mx, my, mw, mh) = monitor_logical(app);
+    let bounds = {
+        let core = state.core.lock().unwrap();
+        if core.shell != "glance" && core.shell != "panel" {
+            return false;
+        }
+        let metrics = shell_metrics(state, &core, mw, mh);
+        let width = metrics["panelWidth"].as_f64().unwrap_or(420.0).min(mw);
+        let bar_height = metrics["barHeight"].as_f64().unwrap_or(171.0);
+        let panel_height = metrics["panelHeight"].as_f64().unwrap_or(680.0);
+        let wanted = if height.is_finite() && height > 0.0 { height } else { bar_height };
+        let clamped = wanted.round().clamp(bar_height, panel_height);
+        let x = mx + (mw - width) / 2.0;
+        let y = my + if state.platform == "win32" { 2.0 } else { 0.0 };
+        (x, y, width, clamped)
+    };
+    let y = top_position_y(app, bounds.1);
+    if let Some(window) = app.get_webview_window("presence") {
+        if !bounds_already(&window, bounds.0, y, bounds.2, bounds.3) {
+            let _ = window.set_size(LogicalSize::new(bounds.2, bounds.3));
+            let _ = window.set_position(LogicalPosition::new(bounds.0, y));
+        }
+    }
+    true
+}
+
+pub fn open_panel(app: &AppHandle, state: &Arc<AppState>) {
+    {
+        let mut core = state.core.lock().unwrap();
+        core.shell = "panel".into();
+        core.presence_view = "bar".into();
+        core.switching_until = now_ms() + 150;
+        core.hover_inside = true;
+    }
+    if let Some(window) = app.get_webview_window("presence") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    apply_shell_bounds(app, state);
+    emit_shell(app, state);
+    emit_snapshot(app, state);
+    crate::poller::nudge();
+    crate::poller::nudge_knowledge();
+}
+
+pub fn collapse_panel(app: &AppHandle, state: &Arc<AppState>) {
+    {
+        let mut core = state.core.lock().unwrap();
+        core.shell = "compact".into();
+        core.presence_view = "bar".into();
+        core.hover_cooldown_until = now_ms() + 700;
+        core.switching_until = now_ms() + 120;
+    }
+    apply_shell_bounds(app, state);
+    emit_shell(app, state);
+    emit_snapshot(app, state);
+    if let Some(window) = app.get_webview_window("presence") {
+        release_key(app, &window);
+    }
+}
+
+pub fn show_glance(app: &AppHandle, state: &Arc<AppState>) {
+    {
+        let mut core = state.core.lock().unwrap();
+        if core.shell != "compact" {
+            return;
+        }
+        core.shell = "glance".into();
+    }
+    apply_shell_bounds(app, state);
+    emit_shell(app, state);
+    emit_snapshot(app, state);
+}
+
+pub fn handle_notch_hover(app: &AppHandle, state: &Arc<AppState>, hovering: bool) {
+    let now = now_ms();
+    let mut schedule_glance = false;
+    let mut schedule_collapse = false;
+    {
+        let mut core = state.core.lock().unwrap();
+        if hovering && core.shell == "compact" && now < core.hover_cooldown_until {
+            return;
+        }
+        core.hover_inside = hovering;
+        if hovering {
+            if core.shell == "compact" {
+                schedule_glance = true;
+            }
+        } else if core.shell == "glance" {
+            schedule_collapse = true;
+        }
+    }
+    if schedule_glance {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(310));
+            let should = {
+                let mut core = state.core.lock().unwrap();
+                let ok = core.hover_inside && core.shell == "compact";
+                if ok {
+                    core.shell = "glance".into();
+                }
+                ok
+            };
+            if should {
+                apply_shell_bounds(&app, &state);
+                emit_shell(&app, &state);
+                emit_snapshot(&app, &state);
+            }
+        });
+    }
+    if schedule_collapse {
+        let app = app.clone();
+        let state = state.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(320));
+            let should = {
+                let core = state.core.lock().unwrap();
+                !core.hover_inside && core.shell == "glance"
+            };
+            if should {
+                collapse_panel(&app, &state);
+            }
+        });
+    }
+}
+
+pub fn set_notice(app: &AppHandle, state: &Arc<AppState>, text: &str, duration_ms: u64) {
+    let id = format!("n{}", now_ms());
+    let now = now_ms();
+    {
+        let mut core = state.core.lock().unwrap();
+        core.notice = Some((id.clone(), text.to_string(), now));
+    }
+    emit_snapshot(app, state);
+    let app = app.clone();
+    let state = state.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(duration_ms));
+        let changed = {
+            let mut core = state.core.lock().unwrap();
+            if core.notice.as_ref().map(|(nid, _, _)| nid == &id).unwrap_or(false) {
+                core.notice = None;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            emit_snapshot(&app, &state);
+        }
+    });
+}
+
+pub fn send_overlay_command(app: &AppHandle, state: &Arc<AppState>, command: Value, visual: bool) {
+    if visual {
+        if let Some(window) = app.get_webview_window("overlay-main") {
+            show_inactive(app, &window);
+        }
+        for _ in 0..80 {
+            if state.core.lock().unwrap().overlay_ready {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let _ = app.emit_to("overlay-main", "maki:overlay", command);
+}
+
+pub fn hide_overlay(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("overlay-main") {
+        let _ = window.hide();
+    }
+}

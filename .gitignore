@@ -149,5 +149,6 @@ docs/remotion/out/
 docs/remotion/.agents/
 
 # Maki desktop renderer modules (not Python build libs)
-!maki/lib/
-!maki/lib/**
+# Rust/Tauri build artifacts
+maki/target/
+maki/gen/

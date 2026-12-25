@@ -1,0 +1,11 @@
+{
+  "identifier": "default",
+  "description": "Maki desktop windows",
+  "windows": ["presence", "overlay-*"],
+  "permissions": [
+    "core:default",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-is-registered"
+  ]
+}

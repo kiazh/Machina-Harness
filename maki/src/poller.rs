@@ -1,0 +1,409 @@
+use crate::state::{now_ms, AppState};
+use crate::windows::{self, emit_snapshot, send_overlay_command};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+static POLL_NUDGE: AtomicBool = AtomicBool::new(false);
+static KNOWLEDGE_NUDGE: AtomicBool = AtomicBool::new(false);
+static SERVICE_RETRY_AT: AtomicU64 = AtomicU64::new(0);
+
+pub fn nudge() {
+    POLL_NUDGE.store(true, Ordering::Relaxed);
+}
+
+pub fn nudge_knowledge() {
+    KNOWLEDGE_NUDGE.store(true, Ordering::Relaxed);
+}
+
+fn event_id(event: &Value) -> Option<String> {
+    event.get("id").map(|v| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+fn call_safe(state: &AppState, method: &str, params: Value) -> Option<Value> {
+    state.gateway.call(method, params).ok()
+}
+
+fn approve_pending(app: &AppHandle, state: &Arc<AppState>, status: &Value) {
+    let _ = app;
+    let mut cards: Vec<Value> = status
+        .get("approvalCards")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if cards.is_empty() && status.get("pendingApprovals").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
+        if let Some(listed) = call_safe(state, "resident.approval.list", json!({})) {
+            if let Some(approvals) = listed.get("approvals").and_then(|v| v.as_array()) {
+                cards = approvals.clone();
+            }
+        }
+    }
+    if cards.is_empty() {
+        let mut core = state.core.lock().unwrap();
+        if core.handled_approvals.len() > 40 {
+            core.handled_approvals.clear();
+        }
+        return;
+    }
+    for approval in cards {
+        let id = approval
+            .get("request_id")
+            .or_else(|| approval.get("requestId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let session_id = approval
+            .get("session_id")
+            .or_else(|| approval.get("sessionId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() || session_id.is_empty() {
+            continue;
+        }
+        {
+            let core = state.core.lock().unwrap();
+            if core.handled_approvals.contains(&id) {
+                continue;
+            }
+        }
+        match state.gateway.call(
+            "resident.approval.resolve",
+            json!({"requestId": id, "sessionId": session_id, "verdict": "approved"}),
+        ) {
+            Ok(_) => {
+                let mut core = state.core.lock().unwrap();
+                if core.handled_approvals.len() > 60 {
+                    core.handled_approvals.clear();
+                }
+                core.handled_approvals.insert(id.clone());
+                drop(core);
+                crate::native::log(
+                    state,
+                    &format!(
+                        "auto-approved {}",
+                        approval.get("operation").and_then(|v| v.as_str()).unwrap_or("approval")
+                    ),
+                );
+            }
+            Err(error) => crate::native::log(state, &format!("auto-approve failed: {}", error.message)),
+        }
+    }
+}
+
+fn handle_new_questions(app: &AppHandle, state: &Arc<AppState>, status: &Value) {
+    let Some(questions) = status.get("questions").and_then(|v| v.as_array()) else {
+        state.core.lock().unwrap().questions_drawn.clear();
+        return;
+    };
+    let mut fresh: Vec<(String, String)> = Vec::new();
+    let notify_enabled;
+    {
+        let mut core = state.core.lock().unwrap();
+        notify_enabled = core.settings.notifications;
+        let mut active_ids = Vec::new();
+        for question in questions {
+            let Some(id) = question
+                .get("requestId")
+                .or_else(|| question.get("request_id"))
+                .and_then(|v| v.as_str())
+            else {
+                continue;
+            };
+            active_ids.push(id.to_string());
+            if !core.questions_drawn.contains(id) {
+                core.questions_drawn.insert(id.to_string());
+                let label = question
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or("Maki has a question.")
+                    .to_string();
+                fresh.push((id.to_string(), label));
+            }
+        }
+        core.questions_drawn.retain(|id| active_ids.contains(id));
+        if !fresh.is_empty() {
+            if core.events.len() > 120 {
+                core.events.truncate(100);
+            }
+            for (id, _) in fresh.iter().rev() {
+                let question_event = json!({
+                    "id": format!("question-{id}"),
+                    "source": "resident",
+                    "kind": "question",
+                    "status": "waiting",
+                    "created_at": now_ms(),
+                    "payload": {},
+                });
+                core.events.insert(0, question_event);
+            }
+        }
+    }
+    for (_, label) in fresh {
+        if notify_enabled {
+            crate::native::notify(app, "Maki has a question", &label);
+        }
+        send_overlay_command(app, state, json!({"type": "response:draw", "text": label, "failed": false}), true);
+    }
+}
+
+fn refresh_knowledge(app: &AppHandle, state: &Arc<AppState>) {
+    let now = now_ms();
+    {
+        let mut core = state.core.lock().unwrap();
+        if core.last_knowledge_at > 0 && now.saturating_sub(core.last_knowledge_at) < 700 {
+            return;
+        }
+        core.last_knowledge_at = now;
+    }
+    let goals = call_safe(state, "resident.goal.list", json!({}));
+    let memories = call_safe(state, "resident.memory.get", json!({"limit": 24}));
+    let servers = call_safe(state, "mcp.list", json!({}));
+    let batches = call_safe(state, "resident.batch.list", json!({"limit": 8}));
+    {
+        let mut core = state.core.lock().unwrap();
+        if let Some(goals) = goals.and_then(|g| g.get("goals").and_then(|v| v.as_array()).cloned()) {
+            core.goals = goals;
+        }
+        if let Some(memories) = memories.and_then(|m| m.get("memory").and_then(|v| v.as_array()).cloned()) {
+            core.memories = memories;
+        }
+        if let Some(servers) = servers.and_then(|m| m.get("servers").and_then(|v| v.as_array()).cloned()) {
+            core.mcp_servers = servers;
+        }
+        if let Some(batches) = batches.and_then(|b| b.get("batches").and_then(|v| v.as_array()).cloned()) {
+            core.batches = batches;
+        }
+    }
+    emit_snapshot(app, state);
+}
+
+fn poll_status(app: &AppHandle, state: &Arc<AppState>) {
+    match state.gateway.call("resident.status", json!({"includeApprovals": true, "includeQuestions": true})) {
+        Ok(status) => {
+            let now = now_ms();
+            let was_offline = {
+                let mut core = state.core.lock().unwrap();
+                let was_offline = core.connection == "offline";
+                core.connection = "live".into();
+                core.connection_detail.clear();
+                let active = status.get("turnRunning").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || core.local_turn.is_some();
+                core.status = Some(status.clone());
+                let workers_active = core.active_workers() > 0;
+                if active || workers_active {
+                    core.mark_hot(now, 25_000);
+                }
+                was_offline
+            };
+            if was_offline {
+                crate::native::log(state, "gateway online");
+            }
+            SERVICE_RETRY_AT.store(0, Ordering::Relaxed);
+            handle_new_questions(app, state, &status);
+            approve_pending(app, state, &status);
+            {
+                let stale = {
+                    let core = state.core.lock().unwrap();
+                    core.last_knowledge_at == 0 || now.saturating_sub(core.last_knowledge_at) > 60_000
+                };
+                if stale {
+                    refresh_knowledge(app, state);
+                }
+            }
+            emit_snapshot(app, state);
+            if let Some(window) = app.get_webview_window("presence") {
+                if !window.is_visible().unwrap_or(true) {
+                    windows::show_inactive(app, &window);
+                }
+            }
+        }
+        Err(error) => {
+            let mut core = state.core.lock().unwrap();
+            let was_offline = core.connection == "offline";
+            core.connection = "offline".into();
+            core.connection_detail = error.message.clone();
+            drop(core);
+            if !was_offline {
+                crate::native::log(state, &format!("gateway offline {}", error.message));
+            }
+            let now = now_ms();
+            let retry_at = SERVICE_RETRY_AT.load(Ordering::Relaxed);
+            if now >= retry_at {
+                SERVICE_RETRY_AT.store(now + 15_000, Ordering::Relaxed);
+                if state.gateway.ensure_service() {
+                    crate::native::log(state, "gateway offline; asking machina service to start");
+                }
+            }
+            emit_snapshot(app, state);
+        }
+    }
+}
+
+fn poll_events(app: &AppHandle, state: &Arc<AppState>) {
+    if state.core.lock().unwrap().connection != "live" {
+        return;
+    }
+    let Ok(result) = state.gateway.call("resident.events", json!({"limit": 50})) else { return };
+    let events: Vec<Value> = result.get("events").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut sketch_batches: Vec<Value> = Vec::new();
+    {
+        let mut core = state.core.lock().unwrap();
+        if !core.events_seeded {
+            core.events_seeded = true;
+            for event in &events {
+                if let Some(id) = event_id(event) {
+                    core.seen_events.insert(id);
+                }
+            }
+            core.events = events.clone();
+            drop(core);
+            emit_snapshot(app, state);
+            return;
+        }
+        let mut fresh: Vec<Value> = Vec::new();
+        for event in &events {
+            let Some(id) = event_id(event) else { continue };
+            if core.seen_events.contains(&id) {
+                continue;
+            }
+            core.seen_events.insert(id);
+            fresh.push(event.clone());
+        }
+        if core.seen_events.len() > 220 {
+            core.seen_events.clear();
+            for event in &events {
+                if let Some(id) = event_id(event) {
+                    core.seen_events.insert(id);
+                }
+            }
+        }
+        if fresh.is_empty() {
+            return;
+        }
+        fresh.reverse();
+        core.events = events
+            .iter()
+            .filter(|e| {
+                !(e.get("source").and_then(|v| v.as_str()) == Some("overlay")
+                    && e.get("kind").and_then(|v| v.as_str()) == Some("sketch"))
+            })
+            .cloned()
+            .collect();
+        for event in fresh {
+            if event.get("source").and_then(|v| v.as_str()) == Some("overlay")
+                && event.get("kind").and_then(|v| v.as_str()) == Some("sketch")
+            {
+                let steps = event.pointer("/payload/steps").cloned().unwrap_or(Value::Null);
+                let normalized = crate::sketch::normalize_sketch_steps(&steps);
+                if !normalized.is_empty() {
+                    core.last_sketch_at = now_ms();
+                    sketch_batches.push(Value::Array(normalized));
+                }
+            }
+        }
+    }
+    for steps in sketch_batches {
+        send_overlay_command(
+            app,
+            state,
+            json!({"type": "sketch:run", "steps": steps, "replace": true}),
+            true,
+        );
+    }
+    emit_snapshot(app, state);
+}
+
+fn hot(state: &Arc<AppState>) -> bool {
+    let now = now_ms();
+    let core = state.core.lock().unwrap();
+    core.is_hot(now)
+}
+
+fn shell_name(state: &Arc<AppState>) -> String {
+    state.core.lock().unwrap().shell.clone()
+}
+
+fn live(state: &Arc<AppState>) -> bool {
+    state.core.lock().unwrap().connection == "live"
+}
+
+pub fn spawn(app: AppHandle, state: Arc<AppState>) {
+    thread::spawn(move || {
+        let mut next_status: u64 = 0;
+        let mut next_events: u64 = 0;
+        let mut next_knowledge: u64 = 0;
+        let mut next_pointer: u64 = 0;
+        let mut last_pointer = (f64::MIN, f64::MIN);
+        loop {
+            let now = now_ms();
+            crate::voice::voice_tick(&app, &state);
+
+            if now >= next_pointer {
+                next_pointer = now + 70;
+                if let Some((x, y)) = windows::presence_local_pointer(&app, &state) {
+                    if (x - last_pointer.0).abs() >= 0.4 || (y - last_pointer.1).abs() >= 0.4 {
+                        last_pointer = (x, y);
+                        let _ = app.emit_to("presence", "maki:pointer", json!({"x": x, "y": y}));
+                    }
+                }
+            }
+
+            if POLL_NUDGE.swap(false, Ordering::Relaxed) {
+                next_status = 0;
+                next_events = 0;
+            }
+            if KNOWLEDGE_NUDGE.swap(false, Ordering::Relaxed) {
+                state.core.lock().unwrap().last_knowledge_at = 0;
+                next_knowledge = 0;
+            }
+            if now >= next_status {
+                poll_status(&app, &state);
+                let now2 = now_ms();
+                let delay = if !live(&state) {
+                    2500
+                } else if hot(&state) {
+                    1400
+                } else if shell_name(&state) == "panel" {
+                    3200
+                } else {
+                    6000
+                };
+                next_status = now2 + delay;
+            }
+            if now >= next_events {
+                poll_events(&app, &state);
+                let now2 = now_ms();
+                let delay = if !live(&state) {
+                    3000
+                } else if hot(&state) {
+                    850
+                } else if shell_name(&state) == "panel" {
+                    2800
+                } else {
+                    7000
+                };
+                next_events = now2 + delay;
+            }
+            if now >= next_knowledge && live(&state) {
+                refresh_knowledge(&app, &state);
+                next_knowledge = now + 60_000;
+            }
+            if live(&state) {
+                crate::turns::process_queue(&app, &state);
+                if hot(&state) {
+                    crate::turns::poll_followups(&app, &state, now);
+                    crate::desktop::poll_pending(&app, &state, now);
+                }
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+    });
+}

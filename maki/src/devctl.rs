@@ -1,0 +1,160 @@
+#![cfg(debug_assertions)]
+
+use crate::state::{snapshot_json, AppState};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
+
+fn window_info(app: &AppHandle, label: &str) -> Value {
+    let Some(window) = app.get_webview_window(label) else { return Value::Null };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window.outer_position().ok();
+    let size = window.inner_size().ok();
+    let mut info = json!({
+        "scale": scale,
+        "position": pos.map(|p| json!({"x": p.x, "y": p.y, "logicalX": p.x as f64 / scale, "logicalY": p.y as f64 / scale})),
+        "size": size.map(|s| json!({"width": s.width, "height": s.height, "logicalWidth": s.width as f64 / scale, "logicalHeight": s.height as f64 / scale})),
+        "visible": window.is_visible().unwrap_or(false),
+        "cursorIgnored": Value::Null
+    });
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(ptr) = window.ns_window() {
+            unsafe {
+                let ns_window: &objc2_app_kit::NSWindow = &*(ptr as *const objc2_app_kit::NSWindow);
+                info["cursorIgnored"] = json!(ns_window.ignoresMouseEvents());
+                info["isKeyWindow"] = json!(ns_window.isKeyWindow());
+                info["level"] = json!(ns_window.level());
+            }
+        }
+    }
+    info
+}
+
+fn handle(mut stream: TcpStream, app: &AppHandle, state: &Arc<AppState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut header_end = None;
+    let mut content_length: usize = 0;
+    loop {
+        let Ok(read) = stream.read(&mut buf) else { break };
+        if read == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..read]);
+        if header_end.is_none() {
+            if let Some(index) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_end = Some(index + 4);
+                let head = String::from_utf8_lossy(&raw[..index]).to_ascii_lowercase();
+                for line in head.lines() {
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        content_length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+        }
+        if let Some(start) = header_end {
+            if raw.len() >= start + content_length {
+                break;
+            }
+        }
+        if raw.len() > 2_000_000 {
+            break;
+        }
+    }
+    let body_bytes = match header_end {
+        Some(start) if raw.len() >= start => &raw[start..raw.len().min(start + content_length)],
+        _ => &[][..],
+    };
+    let request: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+    let cmd = request.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+    let payload = request.get("payload").cloned().unwrap_or(Value::Null);
+    let response = match cmd {
+        "action" => {
+            crate::actions::handle_action(app, state, &payload);
+            json!({"ok": true})
+        }
+        "hover" => {
+            let value = request.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+            crate::windows::handle_notch_hover(app, state, value);
+            json!({"ok": true})
+        }
+        "js" | "eval" => {
+            let label = request.get("window").and_then(|v| v.as_str()).unwrap_or("presence");
+            let code = request.get("code").and_then(|v| v.as_str()).unwrap_or("");
+            match app.get_webview_window(label) {
+                Some(window) => {
+                    let (tx, rx) = std::sync::mpsc::channel::<String>();
+                    match window.eval_with_callback(code.to_string(), move |value| {
+                        let _ = tx.send(value);
+                    }) {
+                        Ok(_) => match rx.recv_timeout(Duration::from_secs(3)) {
+                            Ok(value) => json!({"ok": true, "result": value}),
+                            Err(_) => json!({"ok": true, "result": null, "timeout": true}),
+                        },
+                        Err(error) => json!({"ok": false, "error": error.to_string()}),
+                    }
+                }
+                None => json!({"ok": false, "error": "no window"}),
+            }
+        }
+        "state" => {
+            let core = state.core.lock().unwrap();
+            snapshot_json(state, &core)
+        }
+        "shell" => {
+            let (_, _, mw, mh) = crate::windows::monitor_logical(app);
+            let (state_name, presence_view, connection, overlay_ready, focused, hover_inside, metrics) = {
+                let core = state.core.lock().unwrap();
+                (
+                    core.shell.clone(),
+                    core.presence_view.clone(),
+                    core.connection.clone(),
+                    core.overlay_ready,
+                    core.focused,
+                    core.hover_inside,
+                    crate::windows::shell_metrics(state, &core, mw, mh),
+                )
+            };
+            json!({
+                "state": state_name,
+                "presenceView": presence_view,
+                "connection": connection,
+                "overlayReady": overlay_ready,
+                "focused": focused,
+                "hoverInside": hover_inside,
+                "metrics": metrics,
+                "presence": window_info(app, "presence"),
+                "overlay": window_info(app, "overlay-main")
+            })
+        }
+        "ping" => json!({"ok": true, "pid": std::process::id()}),
+        _ => json!({"ok": false, "error": "unknown command"}),
+    };
+    let text = response.to_string();
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        text.len(),
+        text
+    );
+    let _ = stream.write_all(reply.as_bytes());
+    let _ = stream.flush();
+}
+
+pub fn spawn(app: AppHandle, state: Arc<AppState>) {
+    let Ok(port_text) = std::env::var("MAKI_DEV_PORT") else { return };
+    let Ok(port) = port_text.parse::<u16>() else { return };
+    thread::spawn(move || {
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { return };
+        for stream in listener.incoming().flatten() {
+            let app = app.clone();
+            let state = state.clone();
+            thread::spawn(move || handle(stream, &app, &state));
+        }
+    });
+}
