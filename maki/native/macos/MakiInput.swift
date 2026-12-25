@@ -134,14 +134,18 @@ func smoothMove(to target: CGPoint, steps: Int = 14) {
 func batchMove(to target: CGPoint, maxSteps: Int = 5) {
     let start = CGEvent(source: nil)?.location ?? target
     let distance = hypot(target.x - start.x, target.y - start.y)
-    if distance < 0.75 { return }
-    let steps = max(1, min(maxSteps, Int(distance / 36.0) + 1))
+    if distance < 0.75 {
+        postButton(.mouseMoved, at: target, button: .left)
+        usleep(1400)
+        return
+    }
+    let steps = max(1, min(maxSteps, Int(distance / 44.0) + 1))
     for index in 1...steps {
         let t = CGFloat(index) / CGFloat(steps)
         let eased = 1 - pow(1 - t, 2)
         let point = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
         postButton(.mouseMoved, at: point, button: .left)
-        usleep(1700)
+        usleep(1300)
     }
 }
 
@@ -426,31 +430,32 @@ case "paint_batch":
             let target = CGPoint(x: x, y: y)
             batchMove(to: target)
             postButton(.leftMouseDown, at: target, button: .left)
-            usleep(3600)
+            usleep(2800)
             postButton(.leftMouseUp, at: target, button: .left)
-            usleep(UInt32(pause) * 1000 + 1200)
+            usleep(UInt32(pause) * 1000 + 700)
         } else if kind == "drag" {
             guard let rawPoints = action["points"] as? [Any] else { continue }
             let points = rawPoints.compactMap { pointFrom($0) }
+            let precise = (action["precise"] as? Bool) ?? false
             guard let first = points.first, points.count >= 2 else { continue }
-            batchMove(to: first, maxSteps: 5)
-            usleep(1300)
+            batchMove(to: first, maxSteps: 4)
+            usleep(800)
             postButton(.leftMouseDown, at: first, button: .left)
-            usleep(2500)
+            usleep(1900)
             var last = first
             for point in points.dropFirst() {
                 let distance = hypot(point.x - last.x, point.y - last.y)
-                let steps = max(1, min(4, Int(distance / 28.0) + 1))
+                let steps = points.count > 2 ? 1 : max(1, min(2, Int(distance / 60.0) + 1))
                 for index in 1...steps {
                     let t = CGFloat(index) / CGFloat(steps)
                     let current = CGPoint(x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t)
                     postButton(.leftMouseDragged, at: current, button: .left)
-                    usleep(1500)
+                    usleep(precise ? 8500 : 1200)
                 }
                 last = point
             }
             postButton(.leftMouseUp, at: last, button: .left)
-            usleep(UInt32(pause) * 1000 + 900)
+            usleep(UInt32(pause) * 1000 + 700)
         }
     }
     let elapsed = Int(Date().timeIntervalSince(started) * 1000)

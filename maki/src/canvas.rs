@@ -33,7 +33,11 @@ pub fn canvas_ready(app: &AppHandle, state: &Arc<AppState>) -> bool {
 
 /// Open or focus Maki Paint and schedule a live, cursor-driven drawing job.
 pub fn show_and_draw(app: &AppHandle, state: &Arc<AppState>, variant: &str) -> Result<(), String> {
-    let variant = if variant == "2d" { "2d" } else { "3d" };
+    let variant = match variant {
+        "2d" => "2d",
+        "castle3d" => "castle3d",
+        _ => "3d",
+    };
     let pending = json!({"kind": "paint", "variant": variant, "nonce": now_ms()});
     let (exists, ready) = {
         let mut core = state.core.lock().unwrap();
@@ -208,6 +212,7 @@ fn run_paint_job(app: AppHandle, state: Arc<AppState>, variant: String) {
         }
     });
     let (text, failed) = match result {
+        Ok(()) if variant == "castle3d" => ("Drew the castle.".to_string(), false),
         Ok(()) => ("Drew the chess board.".to_string(), false),
         Err(error) => (error, true),
     };

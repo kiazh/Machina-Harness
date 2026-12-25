@@ -12,6 +12,7 @@ use tauri::AppHandle;
 enum Instant {
     Open { target: String },
     ChessBoard { variant: &'static str },
+    CastlePaint,
     Click { button: &'static str, count: u32, x: Option<f64>, y: Option<f64> },
     Type { text: String },
     Press { chord: String },
@@ -30,6 +31,19 @@ fn has_tasky(text: &str) -> bool {
         let clean: String = word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
         is_tasky(&clean)
     }) || text.chars().any(|c| matches!(c, ',' | ';' | ':' | '!' | '?'))
+}
+
+/// "draw a 3D castle", "paint a castle with brush strokes only", etc.
+/// Lands on Maki Paint's brush-only castle scene; no model call and no shapes.
+fn castle_request(low: &str) -> bool {
+    let tokens: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let verb = tokens.iter().any(|t| {
+        (t.starts_with("draw") && !t.starts_with("drawing")) || matches!(*t, "make" | "create" | "sketch" | "paint" | "put")
+    });
+    let castle = tokens.iter().any(|t| {
+        t.starts_with("castl") || t.starts_with("castel") || t.starts_with("caslte") || t.starts_with("casttle")
+    });
+    verb && castle
 }
 
 /// Recognise drawing requests for a chess board in any phrasing, e.g.
@@ -343,6 +357,9 @@ fn parse(raw: &str, platform: &str) -> Option<Instant> {
     let low = trimmed.to_lowercase();
     let lower_chars = low.to_lowercase();
 
+    if castle_request(&low) {
+        return Some(Instant::CastlePaint);
+    }
     if let Some(variant) = chess_board_request(&low) {
         return Some(Instant::ChessBoard { variant });
     }
@@ -689,6 +706,7 @@ fn execute(state: &AppState, command: &Instant) -> Result<String, String> {
     match command {
         Instant::Open { target } => run_open(target).map(|name| format!("Opened {}.", name)),
         Instant::ChessBoard { .. } => Ok("Drew the chess board.".into()),
+        Instant::CastlePaint => Ok("Drew the castle.".into()),
         Instant::Click { button, count, x, y } => {
             let mut request = json!({"action": "global_click", "button": button, "count": count});
             if let (Some(x), Some(y)) = (x, y) {
@@ -751,7 +769,11 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
     let Some(command) = parse(raw, &state.platform) else { return false };
     let app = app.clone();
     let state = state.clone();
-    let is_chess = matches!(command, Instant::ChessBoard { .. });
+    let paint_variant = match &command {
+        Instant::ChessBoard { variant } => Some(*variant),
+        Instant::CastlePaint => Some("castle3d"),
+        _ => None,
+    };
     let is_open = matches!(command, Instant::Open { .. });
     let trace = std::env::var("MAKI_TRACE").ok().as_deref() == Some("1");
     {
@@ -763,11 +785,10 @@ pub fn try_run(app: &AppHandle, state: &Arc<AppState>, raw: &str) -> bool {
     emit_snapshot(&app, &state);
     thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        if is_chess {
+        if let Some(variant) = paint_variant {
             // Maki Paint is the surface: the real cursor clicks its tools,
-            // colors, fills and stamps while the bar stays open. The paint job
-            // finishes the turn and collapses the bar itself.
-            let Instant::ChessBoard { variant } = &command else { unreachable!() };
+            // colors, fills and brush sizes while the bar stays open. The
+            // paint job finishes the turn and collapses the bar itself.
             let result = crate::canvas::show_and_draw(&app, &state, variant);
             if trace {
                 eprintln!("[instant] paint start variant={variant} result={:?} at {:?}", result.as_ref().map(|_| "ok"), t0.elapsed());
@@ -871,6 +892,10 @@ mod tests {
         assert_eq!(parse("paint a flat chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
         assert_eq!(parse("draw a non-3d chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
         assert_eq!(parse("draw a top-down chess board", "darwin"), Some(Instant::ChessBoard { variant: "2d" }));
+        assert_eq!(parse("draw a 3d castle", "darwin"), Some(Instant::CastlePaint));
+        assert_eq!(parse("paint a castle with brush strokes only", "darwin"), Some(Instant::CastlePaint));
+        assert_eq!(parse("get it to draw a 3d castle", "darwin"), Some(Instant::CastlePaint));
+        assert_eq!(parse("sketch a castel", "darwin"), Some(Instant::CastlePaint));
         // Other multi-step requests must still reach the model rather than
         // being mistaken for a single app open.
         assert_eq!(parse("open Google Drawings and write a poem", "darwin"), None);

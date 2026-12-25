@@ -20,10 +20,16 @@
     darkSquare: '#a9764f',
     whitePiece: '#f7f3ea',
     blackPiece: '#1d2740',
+    stoneLight: '#dbe2ec',
+    stoneMid: '#a9b6c9',
+    stoneDark: '#6d7d95',
+    shadow: '#33425a',
+    gold: '#ffd166',
+    banner: '#e2564e',
   };
   const PAPER = '#f5f0e6';
   const TAU = Math.PI * 2;
-  const BRUSH_WIDTH = { s: 3, m: 6, l: 11, xl: 18 };
+  const BRUSH_WIDTH = { s: 3, m: 7, l: 14, xl: 26 };
   const TILE_HEIGHT_FACTOR = { s: 0.68, m: 0.88, l: 1.10, xl: 1.32 };
 
   // Every chess piece below is built from overlapping painted ovals.
@@ -40,6 +46,7 @@
   const PIECE_EYE = [0.11, 0.74, 0.055, 0.075];
 
   const state = { tool: 'ellipse', color: COLORS.darkSquare, colorId: 'darkSquare', size: 'm' };
+  const previewVariant = new URLSearchParams(window.location.search).get('preview');
   let W = 1;
   let H = 1;
   let dpr = 1;
@@ -273,7 +280,11 @@
 
   function finishDrag(point) {
     if (!drag) return;
-    if (drag.tool === 'line') {
+    if (drag.tool === 'brush' || drag.tool === 'eraser') {
+      // Finish the stroke at the pointer-up position so a coalesced final
+      // mousemove can never leave a brush mark short of its endpoint.
+      strokeLine(baseCtx, drag.last, point, drag.color, drag.width);
+    } else if (drag.tool === 'line') {
       strokeLine(baseCtx, drag.start, point, drag.color, 4);
     } else if (drag.tool === 'rect' || drag.tool === 'ellipse') {
       drawShape(baseCtx, drag.tool, drag.start, point, drag.color, true);
@@ -306,7 +317,7 @@
     let curColor = null;
     let curSize = null;
 
-    const clickElement = (selectorOrEl, pauseMs = 5) => {
+    const clickElement = (selectorOrEl, pauseMs = 6) => {
       const el = typeof selectorOrEl === 'string' ? document.querySelector(selectorOrEl) : selectorOrEl;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -351,8 +362,14 @@
         1,
       );
     };
-    const reset = () => clickElement('[data-action="clear"]', 4);
-    return { actions, stageRect, tool, color, size, clickCanvas, dragCanvas, oval, reset };
+    const strokeCanvas = (points, pauseMs = 0, precise = false) => {
+      if (!points || points.length < 2) return;
+      const action = { kind: 'drag', points: points.map(([x, y]) => client(x, y)), pauseMs };
+      if (precise) action.precise = true;
+      actions.push(action);
+    };
+    const reset = () => clickElement('[data-action="clear"]', 6);
+    return { actions, stageRect, tool, color, size, clickCanvas, dragCanvas, oval, strokeCanvas, reset };
   }
 
   function pieceList() {
@@ -574,7 +591,301 @@
     return { variant: '3d', stage: { left: p.stageRect.left, top: p.stageRect.top, width: Wc, height: Hc }, actions: p.actions };
   }
 
+  // ─── 3D storybook castle, painted with the brush only ─────────────────
+
+  function planCastle3D() {
+    const p = makePlanBuilder();
+    p.reset();
+    const k = Math.min(W / 1120, H / 758);
+    const ox = (W - 1120 * k) / 2;
+    const oy = (H - 758 * k) / 2;
+    const map = (x, y) => [ox + x * k, oy + y * k];
+    const stroke = (points, pauseMs = 0, precise = false) => {
+      p.strokeCanvas(points.map(([x, y]) => map(x, y)), pauseMs, precise);
+    };
+    const setBrush = (color, size) => {
+      p.tool('brush');
+      p.color(color);
+      p.size(size);
+    };
+    const wob = (i, amp = 1.4) => Math.sin(i * 12.9898 + 4.1) * amp;
+    const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const SLIT = (x, top, height) => [x, top, height];
+
+    function fillQuad(color, TL, TR, BR, BL, options = {}) {
+      const size = options.size || 'xl';
+      const gap = options.gap || (size === 'xl' ? 14.5 : 9.5);
+      const cap = options.cap ?? (size === 'xl' ? 11 : 6);
+      setBrush(color, size);
+      const leftH = Math.hypot(BL[0] - TL[0], BL[1] - TL[1]);
+      const rightH = Math.hypot(BR[0] - TR[0], BR[1] - TR[1]);
+      const height = (leftH + rightH) / 2;
+      const usable = Math.max(0, height - cap * 2);
+      const rows = Math.max(1, Math.round(usable / gap) + 1);
+      for (let i = 0; i < rows; i += 1) {
+        const v = rows === 1 ? 0.5 : (cap + (usable * i) / (rows - 1)) / height;
+        const a0 = mix(TL, BL, v);
+        const b0 = mix(TR, BR, v);
+        const length = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
+        if (length < 2) continue;
+        const inset = Math.min(cap, length * 0.36);
+        const ux = (b0[0] - a0[0]) / length;
+        const uy = (b0[1] - a0[1]) / length;
+        const a = [a0[0] + ux * inset, a0[1] + uy * inset];
+        const b = [b0[0] - ux * inset, b0[1] - uy * inset];
+        const offset = wob(i, options.wobble ?? 1.5);
+        const mid = [(a[0] + b[0]) / 2 - uy * offset, (a[1] + b[1]) / 2 + ux * offset];
+        stroke(length > 72 ? [a, mid, b] : [a, b]);
+      }
+    }
+
+    function fillCylinder(colorLight, colorMid, colorDark, cx, topY, bottomY, halfW, bulge = 3.5) {
+      const cap = 11;
+      const span = Math.max(1, halfW * 2 - cap * 2);
+      const cols = Math.max(3, Math.round(span / 13.5) + 1);
+      const columns = [];
+      for (let i = 0; i < cols; i += 1) {
+        const t = i / (cols - 1);
+        const x = cx - halfW + cap + (span * i) / (cols - 1);
+        const b = ((x - cx) / halfW) * bulge;
+        let kind = 'light';
+        if (t >= 0.88) kind = 'dark';
+        else if (t < 0.2 || t >= 0.66) kind = 'mid';
+        columns.push({ kind, points: [[x, topY + cap], [x + b, (topY + bottomY) / 2], [x, bottomY - cap]] });
+      }
+      setBrush(colorLight, 'xl');
+      for (const c of columns) if (c.kind === 'light') stroke(c.points);
+      setBrush(colorMid, 'xl');
+      for (const c of columns) if (c.kind === 'mid') stroke(c.points);
+      setBrush(colorDark, 'xl');
+      for (const c of columns) if (c.kind === 'dark') stroke(c.points);
+    }
+
+    function cone(cx, apexY, baseY, halfW, color, shadeColor) {
+      const height = baseY - apexY;
+      const rows = Math.max(4, Math.round((height - 12) / 14.2));
+      setBrush(color, 'xl');
+      for (let i = 0; i < rows; i += 1) {
+        const v = (i + 0.55) / rows;
+        const y = apexY + height * v;
+        const hw = Math.max(2, halfW * v);
+        const inset = Math.min(11, hw * 0.55);
+        if (i === 0) {
+          stroke([[cx, apexY + 4], [cx + 0.4, y + 3]]);
+        } else {
+          stroke([[cx - hw + inset, y], [cx + wob(i, 1), y - 1.1], [cx + hw - inset, y]]);
+        }
+      }
+      // Light catches the left roof edge; the right flank drops into shade.
+      setBrush('whitePiece', 's');
+      const highlight = [];
+      for (let i = 1; i <= rows; i += 1) {
+        const v = (i - 0.1) / rows;
+        if (v > 0.96) break;
+        highlight.push([cx - halfW * v * 0.82, apexY + height * v]);
+      }
+      if (highlight.length > 1) stroke(highlight);
+      setBrush(shadeColor, 'm');
+      const shade = [];
+      for (let i = 1; i <= rows; i += 1) {
+        const v = (i - 0.05) / rows;
+        shade.push([cx + halfW * v * 0.86, apexY + height * v]);
+      }
+      if (shade.length > 1) stroke(shade);
+    }
+
+    function merlons(centers, topY, bottomY, color, size = 'xl', cap = 11) {
+      setBrush(color, size);
+      for (const x of centers) {
+        stroke([[x, topY + cap], [x + wob(x, 0.8), (topY + bottomY) / 2], [x, bottomY - cap]]);
+      }
+    }
+
+    function sideMerlons(centers, topEdgeL, topEdgeR, height, color = 'stoneMid') {
+      setBrush(color, 'l');
+      for (const x of centers) {
+        const t = (x - topEdgeL[0]) / (topEdgeR[0] - topEdgeL[0]);
+        const base = mix(topEdgeL, topEdgeR, t);
+        stroke([[x, base[1] - height + 6], [x, base[1] + 3 - 6]]);
+      }
+    }
+
+    // ── Ground mound and cast shadow ──
+    setBrush('stoneDark', 'xl');
+    stroke([[298, 650], [430, 632], [560, 638], [690, 632], [828, 652]]);
+    stroke([[316, 666], [456, 652], [612, 658], [772, 650], [812, 666]]);
+    stroke([[336, 678], [480, 668], [620, 674], [760, 666], [794, 678]]);
+    setBrush('stoneMid', 'xl');
+    stroke([[352, 644], [470, 634], [590, 639]]);
+    stroke([[640, 634], [740, 633], [806, 646]]);
+    stroke([[412, 660], [550, 655], [690, 659]]);
+    setBrush('shadow', 'xl');
+    stroke([[292, 684], [450, 680], [610, 688], [760, 682], [842, 688]]);
+    stroke([[360, 696], [520, 692], [690, 698], [790, 694]]);
+
+    // ── Tall central tower behind the keep ──
+    fillCylinder('stoneLight', 'stoneMid', 'stoneDark', 553, 214, 350, 44, 3);
+    cone(553, 84, 198, 54, 'banner', 'shadow');
+    merlons([523, 543, 563, 583], 176, 212, 'stoneLight', 'l', 6);
+
+    // ── Keep: side face, front face, battlements ──
+    fillQuad('stoneMid', [666, 326], [770, 288], [770, 566], [666, 604], { wobble: 1.2 });
+    fillQuad('stoneDark', [742, 300], [770, 288], [770, 566], [742, 579], { size: 'xl', gap: 14, wobble: 0.7 });
+    fillQuad('stoneLight', [434, 326], [666, 326], [666, 604], [434, 604], { wobble: 1.5 });
+    fillQuad('stoneMid', [447, 564], [653, 564], [653, 592], [447, 592], { size: 'l', gap: 16, wobble: 0.8 });
+    merlons([447, 485, 523, 561, 599, 637], 290, 330, 'stoneLight', 'xl', 11);
+
+    // Sloping side battlements.
+    sideMerlons([684, 706, 728, 750], [666, 326], [770, 288], 26, 'stoneMid');
+
+    // ── Left front tower ──
+    fillCylinder('stoneLight', 'stoneMid', 'stoneDark', 384, 330, 644, 47, 4);
+    cone(384, 212, 320, 54, 'banner', 'shadow');
+    merlons([352, 373, 394, 415], 298, 334, 'stoneLight', 'l', 6);
+
+    // ── Right front tower ──
+    fillCylinder('stoneLight', 'stoneMid', 'stoneDark', 704, 318, 640, 45, 4);
+    cone(704, 198, 308, 52, 'banner', 'shadow');
+    merlons([673, 694, 715, 736], 288, 322, 'stoneLight', 'l', 6);
+
+    // Corbel shadows under the battlements.
+    setBrush('shadow', 'm');
+    stroke([[517, 218], [553, 222], [589, 218]]);
+    stroke([[350, 340], [384, 344], [418, 340]]);
+    stroke([[670, 328], [704, 332], [738, 328]]);
+
+    // ── Painted stone courses ──
+    setBrush('stoneMid', 'm');
+    for (let r = 0; r < 8; r += 1) {
+      const y = 362 + r * 29;
+      const offset = (r % 2) * 21;
+      for (let c = 0; c < 4; c += 1) {
+        const x = 448 + offset + c * 48;
+        if (x + 20 > 654) continue;
+        stroke([[x, y], [x + 20, y + 0.7]]);
+      }
+    }
+    for (const tower of [[553, 252, 26, 1], [384, 376, 30, 4], [704, 366, 28, 4]]) {
+      const [cx, startY, halfSpan, rows] = tower;
+      for (let r = 0; r < rows; r += 1) {
+        const y = startY + r * 44;
+        if (y > 610) break;
+        stroke([[cx - halfSpan, y], [cx - halfSpan + 15, y + 0.5]]);
+        stroke([[cx + 3, y + 2], [cx + halfSpan, y + 1.4]]);
+      }
+    }
+    setBrush('stoneDark', 'm');
+    for (let r = 0; r < 5; r += 1) {
+      const v = 0.18 + r * 0.16;
+      for (let c = 0; c < 3; c += 1) {
+        const u = 0.14 + c * 0.27;
+        const base = mix(mix([666, 326], [666, 604], v), mix([770, 288], [770, 566], v), u);
+        stroke([[base[0], base[1]], [base[0] + 17, base[1] - 6]]);
+      }
+    }
+
+    // ── Arched windows with warm lantern light ──
+    const windows = [
+      SLIT(553, 236, 44),
+      SLIT(493, 426, 50),
+      SLIT(613, 426, 50),
+      SLIT(384, 394, 46),
+      SLIT(704, 384, 44),
+      SLIT(716, 402, 36),
+    ];
+    setBrush('shadow', 'l');
+    for (const [x, top, height] of windows) stroke([[x, top + 8], [x, top + height]]);
+    setBrush('ink', 'm');
+    for (const [x, top, height] of windows) stroke([[x, top + 12], [x, top + height - 4]]);
+    setBrush('gold', 'm');
+    for (const [x, top, height] of windows) stroke([[x, top + 18], [x, top + height - 10]]);
+    setBrush('whitePiece', 's');
+    for (const [x, top, height] of windows) stroke([[x - 8, top + height + 3], [x + 8, top + height + 3]]);
+
+    // ── Gatehouse arch, portcullis and warm hearth glow ──
+    const gx = 553;
+    const gTop = 486;
+    const gSpring = 528;
+    const gBase = 596;
+    const gr = 41;
+    setBrush('shadow', 'xl');
+    for (let i = 0; i < 8; i += 1) {
+      const y = gTop + 15 + ((gBase - 13 - (gTop + 15)) * i) / 7;
+      const half = y < gSpring ? Math.sqrt(Math.max(0, gr * gr - (y - gSpring) * (y - gSpring))) : gr;
+      const inset = Math.min(10, half * 0.5);
+      stroke([[gx - half + inset, y], [gx, y + 0.8], [gx + half - inset, y]]);
+    }
+    setBrush('stoneDark', 'm');
+    for (const dx of [-24, -12, 0, 12, 24]) {
+      const archY = gSpring - Math.sqrt(Math.max(0, (gr - 6) * (gr - 6) - dx * dx));
+      stroke([[gx + dx, Math.max(gTop + 9, archY + 2)], [gx + dx, gBase - 11]]);
+    }
+    for (const y of [gSpring + 10, gSpring + 36]) {
+      stroke([[gx - gr + 8, y], [gx, y + 2], [gx + gr - 8, y]]);
+    }
+    setBrush('gold', 'm');
+    stroke([[gx - 17, gBase - 14], [gx - 12, gBase - 28]]);
+    stroke([[gx + 17, gBase - 14], [gx + 12, gBase - 28]]);
+    setBrush('gold', 'l');
+    stroke([[gx - 24, gBase - 8], [gx + 24, gBase - 8]]);
+    const arc = [];
+    for (let i = 0; i <= 9; i += 1) {
+      const a = Math.PI + (Math.PI * i) / 9;
+      arc.push([gx + (gr + 8) * Math.cos(a), gSpring + (gr + 8) * Math.sin(a)]);
+    }
+    setBrush('stoneMid', 'l');
+    stroke(arc, 0, true);
+    stroke([[gx - gr - 8, gSpring], [gx - gr - 8, gBase - 4]]);
+    stroke([[gx + gr + 8, gSpring], [gx + gr + 8, gBase - 4]]);
+    setBrush('whitePiece', 'm');
+    stroke(arc.slice(0, 5), 0, true);
+    setBrush('gold', 's');
+    stroke([[gx, gTop - 3], [gx, gTop + 9]]);
+
+    // ── Ink outlines to crisp the forms ──
+    setBrush('ink', 'm');
+    const splitLine = (pts) => { for (let i = 0; i < pts.length - 1; i += 1) stroke([pts[i], pts[i + 1]], 3); };
+    // Front battlements zigzag.
+    const zig = [[434, 326], [434, 290], [460, 290], [460, 326], [472, 326], [472, 290], [498, 290], [498, 326], [510, 326], [510, 290], [536, 290], [536, 326], [548, 326], [548, 290], [574, 290], [574, 326], [586, 326], [586, 290], [612, 290], [612, 326], [624, 326], [624, 290], [650, 290], [650, 326], [666, 326]];
+    for (let i = 0; i < zig.length - 1; i += 1) stroke([zig[i], zig[i + 1]], 4);
+    stroke([[434, 326], [434, 604]]);
+    stroke([[434, 604], [666, 604]]);
+    splitLine([[666, 604], [770, 566], [770, 288]]);
+    // Left tower.
+    splitLine([[338, 634], [333, 486], [339, 336]]);
+    splitLine([[430, 636], [434, 486], [429, 336]]);
+    stroke([[384, 212], [330, 320]]);
+    stroke([[384, 212], [438, 320]]);
+    // Right tower.
+    splitLine([[660, 630], [656, 476], [661, 324]]);
+    splitLine([[748, 632], [752, 476], [747, 324]]);
+    stroke([[704, 198], [652, 308]]);
+    stroke([[704, 198], [756, 308]]);
+    // Central spire.
+    stroke([[553, 84], [500, 196]]);
+    stroke([[553, 84], [606, 196]]);
+
+    // ── Flags ──
+    function flag(x, apexY, poleHeight, color) {
+      setBrush('ink', 'm');
+      stroke([[x, apexY + 5], [x, apexY - poleHeight]]);
+      setBrush(color === 'gold' ? 'whitePiece' : 'gold', 'm');
+      stroke([[x, apexY - poleHeight], [x + 0.5, apexY - poleHeight + 0.4]]);
+      setBrush(color, 'l');
+      const top = apexY - poleHeight + 10;
+      stroke([[x, top], [x + 31, top + 5]]);
+      stroke([[x, top + 10], [x + 23, top + 14]]);
+      stroke([[x, top + 20], [x + 12, top + 22]]);
+    }
+    flag(553, 84, 42, 'banner');
+    flag(384, 212, 33, 'gold');
+    flag(704, 198, 33, 'gold');
+
+    return { variant: 'castle3d', stage: { left: p.stageRect.left, top: p.stageRect.top, width: W, height: H }, actions: p.actions };
+  }
+
   window.__makiPlan = function planFor(variant) {
+    if (variant === 'castle3d') return JSON.stringify(planCastle3D());
     return JSON.stringify(variant === '2d' ? plan2D() : plan3D());
   };
 
@@ -585,11 +896,64 @@
   window.addEventListener('resize', () => {
     const previous = [W, H];
     resize();
-    if (W !== previous[0] || H !== previous[1]) setStatus('Canvas resized');
+    if (previewVariant) {
+      renderPreview();
+    } else if (W !== previous[0] || H !== previous[1]) {
+      setStatus('Canvas resized');
+    }
   });
 
+  function simulatePlan(plan) {
+    const stageRect = stage.getBoundingClientRect();
+    let tool = state.tool;
+    let brushColor = state.color;
+    let brushWidth = BRUSH_WIDTH[state.size] || 7;
+    for (const action of plan.actions || []) {
+      if (action.kind === 'click') {
+        const el = document.elementFromPoint(action.x, action.y);
+        if (!el) continue;
+        if (el.dataset.action === 'clear') {
+          fillPaper();
+        } else if (el.dataset.tool) {
+          tool = el.dataset.tool;
+        } else if (el.dataset.color) {
+          brushColor = COLORS[el.dataset.color] || brushColor;
+        } else if (el.dataset.size) {
+          brushWidth = BRUSH_WIDTH[el.dataset.size] || brushWidth;
+        }
+      } else if (action.kind === 'drag' && tool === 'brush') {
+        baseCtx.save();
+        baseCtx.strokeStyle = brushColor;
+        baseCtx.lineWidth = brushWidth;
+        baseCtx.lineCap = 'round';
+        baseCtx.lineJoin = 'round';
+        baseCtx.beginPath();
+        action.points.forEach(([sx, sy], index) => {
+          const x = sx - stageRect.left;
+          const y = sy - stageRect.top;
+          if (index === 0) baseCtx.moveTo(x, y);
+          else baseCtx.lineTo(x, y);
+        });
+        baseCtx.stroke();
+        baseCtx.restore();
+      }
+    }
+  }
+
+  function renderPreview() {
+    try {
+      const plan = JSON.parse(window.__makiPlan(previewVariant));
+      simulatePlan(plan);
+      setStatus(`Preview · ${plan.variant} · ${plan.actions.length} actions`);
+    } catch (error) {
+      setStatus(`Preview error: ${error && error.message ? error.message : error}`);
+    }
+  }
+
   resize();
-  if (bridge) {
+  if (previewVariant) {
+    renderPreview();
+  } else if (bridge) {
     bridge.invoke('maki:canvas-ready', {}).catch(() => {});
   } else {
     setStatus('Preview mode');
